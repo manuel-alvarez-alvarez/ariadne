@@ -3457,15 +3457,20 @@ mod tests {
         // The reload gives the loaded turn to a subscriber: its header,
         // then its shown steps (rule 47).
         let tenth = &fresh.turns[0];
-        assert!(
-            loaded.iter().any(
-                |op| matches!(op, TrajectoryOpDto::TurnUpsert { turn } if turn.id == tenth.id)
+        let header = loaded
+            .iter()
+            .position(
+                |op| matches!(op, TrajectoryOpDto::TurnUpsert { turn } if turn.id == tenth.id),
             )
-        );
+            .expect("the header is sent");
         for step in &tenth.shown {
-            assert!(loaded.iter().any(
-                |op| matches!(op, TrajectoryOpDto::ItemUpsert { step: sent } if sent == step)
-            ));
+            let item = loaded
+                .iter()
+                .position(
+                    |op| matches!(op, TrajectoryOpDto::ItemUpsert { step: sent } if sent == step),
+                )
+                .expect("the shown step is sent");
+            assert!(header < item, "the header comes before its steps");
         }
         assert_eq!(hub.snapshot(0, 20, None), fresh);
     }
