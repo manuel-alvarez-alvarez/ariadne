@@ -77,18 +77,6 @@ pub async fn ingest_event(
     ingest_event_inner(store, req, None).await
 }
 
-/// The event kinds that move a session's status: what a replay reads to
-/// find the one that says what the row is.
-const STATUS_KINDS: &[&str] = &[
-    "session_start",
-    "user_prompt_submit",
-    "post_tool_use",
-    "pre_tool_use",
-    "permission.replied",
-    "stop",
-    "session_end",
-];
-
 async fn ingest_event_inner(
     store: &Store,
     req: &IngestEventRequest,
@@ -143,42 +131,14 @@ async fn ingest_event_inner(
         Some(key) => match store.create_event_once(new, key).await? {
             (event, true) => event,
             (event, false) => {
-                // Only the status it moves can be left undone by a write the
-                // daemon never finished, and only the newest status event of
-                // the session says what the row is: a stop whose update was
-                // lost moves the row to idle, while an older replayed setup
-                // moves nothing. The clock and the flags are never
-                // replayed (021).
-                // Its usage is cumulative per source, and the newest write
-                // of a source is its total, whether it rose or fell. It is
-                // restored only where nothing wrote that source after this
-                // event was stored (021).
-                if let Some((source, usage)) = usage_for_event(&req.payload)
-                    && let Some(moved) = store
-                        .restore_session_usage(&session.id, &source, usage, &event.created_at)
-                        .await?
-                {
-                    crate::metrics::record_tokens(store, &session.id, moved).await;
+                // The daemon may have stopped between storing this event and
+                // writing what it moves: a stop whose update was lost would
+                // leave the row running. An event whose updates were all
+                // written is old news; one that was not is applied now, whole.
+                if store.event_effects_applied(&event.id).await? {
+                    return Ok(Some(event));
                 }
-                // A later status event of a launch the session has moved past
-                // says nothing about the row, so it does not hide this one.
-                if !superseded
-                    && let Some(status) = status_for_event(&req.kind)
-                    && let Some(launch) = req.launch.as_deref()
-                    && !store
-                        .has_later_event_of_launch(
-                            &session.id,
-                            &event.id,
-                            STATUS_KINDS,
-                            &format!("{}:{launch}:", session.id),
-                        )
-                        .await?
-                {
-                    store
-                        .set_session_status_if_live(&session.id, status, req.launch.as_deref())
-                        .await?;
-                }
-                return Ok(Some(event));
+                event
             }
         },
         None => store.create_event(new).await?,
@@ -203,6 +163,9 @@ async fn ingest_event_inner(
             session = %session.id, kind = %req.kind, launch = ?req.launch,
             "ignoring an event from a launch this session has moved past"
         );
+        if relay_key.is_some() {
+            store.mark_event_applied(&event.id).await?;
+        }
         return Ok(Some(event));
     }
 
@@ -305,6 +268,9 @@ async fn ingest_event_inner(
         store
             .set_session_status_if_live(&session.id, status, req.launch.as_deref())
             .await?;
+    }
+    if relay_key.is_some() {
+        store.mark_event_applied(&event.id).await?;
     }
     Ok(Some(event))
 }

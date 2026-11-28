@@ -149,8 +149,8 @@ const FACTS_FILL: &str = "agent_event_facts";
 /// What `create_event` runs, whole: one statement, which is what keeps the
 /// lock over it short.
 const CREATE_EVENT: &str =
-    "INSERT INTO agent_events (id, session_id, task_id, kind, payload, payload_codec, created_at, relay_key, lane, facts)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    "INSERT INTO agent_events (id, session_id, task_id, kind, payload, payload_codec, created_at, relay_key, lane, facts, effects_applied)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(relay_key) DO NOTHING
      RETURNING *";
 
@@ -199,6 +199,7 @@ impl Store {
             .bind(relay_key)
             .bind(lane)
             .bind(facts)
+            .bind(relay_key.is_none())
             .fetch_optional(self.w())
             .await?;
         if let Some(event) = event {
@@ -212,6 +213,27 @@ impl Store {
                 .await?,
             false,
         ))
+    }
+
+    /// Whether the session updates an event moves were all written. A relay
+    /// event is stored first and applied after, so one the daemon stopped
+    /// over reads `false` until `mark_event_applied`.
+    pub async fn event_effects_applied(&self, id: &str) -> Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT effects_applied FROM agent_events WHERE id = ?")
+                .bind(id)
+                .fetch_one(self.w())
+                .await?,
+        )
+    }
+
+    /// Record that every update an event moves was written.
+    pub async fn mark_event_applied(&self, id: &str) -> Result<()> {
+        sqlx::query("UPDATE agent_events SET effects_applied = 1 WHERE id = ?")
+            .bind(id)
+            .execute(self.w())
+            .await?;
+        Ok(())
     }
 
     /// Every event a session has produced, in order: the whole transcript an
@@ -313,34 +335,6 @@ impl Store {
         .bind(before)
         .fetch_one(self.r())
         .await?)
-    }
-
-    /// Whether a session stored an event of one of `kinds` after `after` that
-    /// belongs to the launch whose relay keys start with `launch_prefix`, or
-    /// that no relay carried. An event of another launch is not counted.
-    pub async fn has_later_event_of_launch(
-        &self,
-        session_id: &str,
-        after: &str,
-        kinds: &[&str],
-        launch_prefix: &str,
-    ) -> Result<bool> {
-        let marks = vec!["?"; kinds.len()].join(", ");
-        let sql = format!(
-            "SELECT EXISTS(SELECT 1 FROM agent_events
-               WHERE session_id = ? AND id > ? AND kind IN ({marks})
-                 AND (relay_key IS NULL OR substr(relay_key, 1, length(?)) = ?))"
-        );
-        let mut q = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql))
-            .bind(session_id)
-            .bind(after);
-        for kind in kinds {
-            q = q.bind(*kind);
-        }
-        Ok(q.bind(launch_prefix)
-            .bind(launch_prefix)
-            .fetch_one(self.r())
-            .await?)
     }
 
     /// The heads of a session's events from `from` on and up to `upto`, in

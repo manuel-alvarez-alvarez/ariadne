@@ -284,14 +284,14 @@ the ACP runtime that takes a prompt (021).
   (`scheduler_attention.rs::an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done`).
   A replayed relay effect does not move the session status again
   (`acp_recovery.rs::a_replayed_relay_effect_does_not_move_the_session_status_again`).
-  A replayed event that is the newest status event of its session finishes
-  the status a stop left half done, even when an advisory event or an event
-  of a launch the session has moved past follows it
-  (`acp_recovery.rs::a_replayed_stop_left_half_applied_still_moves_the_session_to_idle`).
-  A replay restores usage the daemon never wrote, and never replaces a
-  newer write of the same source, whatever wrote it
-  (`acp_recovery.rs::a_replayed_stop_restores_its_usage_without_replacing_a_newer_write`).
-  A replay never moves the activity clock
+  The daemon marks a relay event applied once every update it moves is
+  written. A replay of an event not marked applied writes them all, a stop
+  moving the row to idle and its usage included, whatever follows it
+  (`acp_recovery.rs::a_replayed_stop_left_half_applied_still_moves_the_session_to_idle`,
+  `acp_recovery.rs::a_replayed_stop_restores_its_usage_without_replacing_a_newer_write`).
+  A replay of an applied event writes nothing, so it never replaces a newer
+  write of the same source.
+  A replay of an applied event never moves the activity clock
   (`acp_recovery.rs::a_replayed_completed_event_keeps_the_activity_clock`).
 - A situation held back from a busy orchestrator is logged once with its
   reason, however many passes find it
