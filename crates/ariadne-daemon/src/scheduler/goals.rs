@@ -447,6 +447,16 @@ impl super::Scheduler {
                 failed_tasks.push((task.id.clone(), transition_id));
             }
         }
+        // The user hears of the open goal one interval after the third
+        // repeat, whatever the orchestrator is doing then: the item is not
+        // a message to it.
+        if every_task_done(tasks)
+            && self.goal_done.get(&goal.id).is_some_and(|done| {
+                done.repeats >= GOAL_DONE_REPEATS && done.last.elapsed() >= self.goal_done_repeat
+            })
+        {
+            self.launcher.acp.mark_goal_done_open(&goal.id);
+        }
         let orchestrators = self
             .live_sessions(&goal.id, None, Seat::Orchestrator)
             .await?;

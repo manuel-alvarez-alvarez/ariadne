@@ -188,7 +188,7 @@ the ACP runtime that takes a prompt (021).
     `Timeouts::goal_done_repeat` (10 minutes), at most three times after
     the first. A repeat goes only to an idle orchestrator and never
     interrupts a turn. One more interval after the third repeat, the goal
-    has the needs-attention item of 031 rule 20. The daemon never completes
+    has the needs-attention item of 031 rule 20, whatever the orchestrator is doing then. The daemon never completes
     the goal itself. Failed tasks and quiet tasks keep their rules.
 31. An idle planning orchestrator is never nudged or flagged stalled.
     A normal turn without an opened question or `finalize_plan` raises
@@ -288,7 +288,9 @@ the ACP runtime that takes a prompt (021).
   three times at most, and then listed
   (`scheduler_attention.rs::a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed`).
   A running orchestrator gets no repeat
-  (`scheduler_attention.rs::a_repeat_does_not_interrupt_a_running_orchestrator`).
+  (`scheduler_attention.rs::a_repeat_does_not_interrupt_a_running_orchestrator`),
+  and the item appears while it runs
+  (`scheduler_attention.rs::the_goal_done_item_appears_while_the_orchestrator_runs`).
 - An idle orchestrator that outlives a daemon restart in its relay stays
   idle, and hears that every task is done when the last task ends after the
   restart

@@ -1983,6 +1983,30 @@ async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
     assert!(w.needs_attention().await.items.is_empty());
 }
 
+/// The item does not wait for an idle orchestrator: one that runs after the
+/// third repeat does not hold it back, and it is sent no fifth message.
+#[tokio::test]
+async fn the_goal_done_item_appears_while_the_orchestrator_runs() {
+    let w = World::repeating_done().await;
+    let orchestrator = w.landed_with_idle_orchestrator().await;
+    let _sched = w.scheduler();
+    eventually(TIMEOUT, "the third repeat", async || {
+        w.done_messages(&orchestrator) == 4
+    })
+    .await;
+    eventually(TIMEOUT, "the last turn to end", async || {
+        w.session_status(&orchestrator).await == SessionStatus::Idle
+    })
+    .await;
+    w.set_status(&orchestrator, SessionStatus::Running).await;
+
+    eventually(TIMEOUT, "the goal to be listed", async || {
+        !w.needs_attention().await.items.is_empty()
+    })
+    .await;
+    assert_eq!(w.done_messages(&orchestrator), 4);
+}
+
 /// The item goes when the goal leaves `active`.
 #[tokio::test]
 async fn the_goal_done_item_goes_when_the_goal_is_completed() {
