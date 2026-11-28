@@ -320,8 +320,11 @@ async fn the_terminal_draws_the_full_screen_console_at_the_client_size() {
         "the two status rows are the last rows:\n{screen}"
     );
     assert!(
-        rows[1].contains("▸") && rows[1].contains("1 step") && rows[2].contains("done"),
-        "the turns are drawn from the top, each with its answer:\n{screen}"
+        rows.iter().any(|row| row.contains("▸ tools · 1 done"))
+            && rows.iter().any(|row| row.contains("» Developer"))
+            && rows.iter().any(|row| row.contains("● Assistant"))
+            && rows.iter().any(|row| row.trim() == "done"),
+        "the transcript shows actor messages and a run handle:\n{screen}"
     );
     assert_eq!(client.statuses, [SessionStatus::Idle]);
 }
@@ -653,10 +656,10 @@ async fn a_resize_redraws_at_the_new_size() {
     assert!(screen.contains("done"), "no turn was lost:\n{screen}");
 }
 
-/// A click on a turn's row opens it, in place, with a row for each of its
-/// steps read through the steps route; a second click closes it.
+/// A click on a run's handle opens its steps through the steps route.
+/// A second click on the handle closes them.
 #[tokio::test]
-async fn a_click_message_opens_and_closes_the_turn_under_it() {
+async fn a_click_message_opens_and_closes_the_run_under_it() {
     let (_dir, _stub, _h, session, address) = idle_daemon().await;
     let mut client = Client::open(address, &session.id, 100, 30).await;
     client
@@ -664,20 +667,32 @@ async fn a_click_message_opens_and_closes_the_turn_under_it() {
             screen.contains("done") && screen.contains(READY)
         })
         .await;
-    assert!(!client.screen().contains("Read"), "{}", client.screen());
-
-    // The activity line of the only turn, which ran the tool.
-    client.mouse(TerminalMouse::Click, 4, 1).await;
-
+    let has_step = |screen: &str| {
+        screen
+            .lines()
+            .any(|row| row.trim_start().starts_with('✓') && row.contains("Read"))
+    };
+    assert!(!has_step(&client.screen()), "{}", client.screen());
+    let row = client
+        .screen()
+        .lines()
+        .position(|row| row.contains("▸ tools"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, row).await;
     client
-        .read_until("the steps of the clicked turn", |screen| {
-            screen.contains("▾") && screen.contains("Read")
+        .read_until("the steps of the clicked run", |screen| {
+            screen.contains("▾ tools") && has_step(screen)
         })
         .await;
-    client.mouse(TerminalMouse::Click, 4, 1).await;
+    let row = client
+        .screen()
+        .lines()
+        .position(|row| row.contains("▾ tools"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, row).await;
     client
-        .read_until("the clicked turn closed again", |screen| {
-            !screen.contains("Read") && screen.contains("done")
+        .read_until("the clicked run closed again", |screen| {
+            !has_step(screen) && screen.contains("done")
         })
         .await;
 }
@@ -686,16 +701,17 @@ async fn a_click_message_opens_and_closes_the_turn_under_it() {
 /// brings it back to its end.
 #[tokio::test]
 async fn a_wheel_message_scrolls_the_transcript() {
+    let has_answer = |screen: &str| screen.lines().any(|row| row.trim() == "done");
     let (_dir, _stub, _h, session, address) = idle_daemon().await;
-    // The transcript has three lines and one row to show them in: the
-    // screen less the box and the two status rows.
+    // Two transcript rows show the answer and its trailing space at the end.
+    // One wheel step reaches the run handle above the Assistant message.
     let mut client = Client::open(address, &session.id, 100, 7).await;
     client
         .read_until("the end of the transcript", |screen| {
-            screen.contains("done") && screen.contains(READY)
+            has_answer(screen) && screen.contains(READY)
         })
         .await;
-    let first = "task: Develop";
+    let first = "▸ tools";
     assert!(!client.screen().contains(first), "{}", client.screen());
 
     client.mouse(TerminalMouse::WheelUp, 4, 1).await;
@@ -705,7 +721,7 @@ async fn a_wheel_message_scrolls_the_transcript() {
         })
         .await;
     assert!(
-        !client.screen().contains("done"),
+        !has_answer(&client.screen()),
         "the end scrolled out of sight:\n{}",
         client.screen()
     );
@@ -713,7 +729,7 @@ async fn a_wheel_message_scrolls_the_transcript() {
     client.mouse(TerminalMouse::WheelDown, 4, 1).await;
     client
         .read_until("the end after a step down", |screen| {
-            screen.contains("done") && !screen.contains(first)
+            has_answer(screen) && !screen.contains(first)
         })
         .await;
 }

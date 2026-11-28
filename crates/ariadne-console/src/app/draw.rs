@@ -177,6 +177,14 @@ impl App {
             }
             self.scroll.set((top < bottom).then_some(top));
         }
+        let mut visible = self.visible_runs.borrow_mut();
+        visible.clear();
+        for row in rows.iter().skip(top).take(height) {
+            if let Some(item @ Item::Run { .. }) = &row.item {
+                visible.insert(item.clone());
+            }
+        }
+        drop(visible);
         let marked = (self.zone == Zone::Transcript)
             .then_some(self.cursor.as_ref())
             .flatten();
@@ -216,14 +224,7 @@ impl App {
             self.turn_rows(turn, width, &mut rows);
         }
         for prompt in &self.pending {
-            for (at, mut line) in markdown::plain(prompt, width.saturating_sub(2), PROMPT)
-                .into_iter()
-                .enumerate()
-            {
-                let lead = if at == 0 { theme::USER_MARKER } else { "  " };
-                line.spans.insert(0, Span::styled(lead, USER));
-                rows.push(Row::of(line, None));
-            }
+            self.message_rows("User", "❯", prompt, width, &mut rows);
             rows.push(Row::of(
                 Line::styled(format!("  {}", theme::QUEUED), DIM),
                 None,
@@ -248,6 +249,93 @@ impl App {
     /// A subagent's tab: its task, then a row for each of its steps, as an
     /// open turn of main shows them.
     fn tab_rows(&self, subagent: &SubagentStepDto, width: usize, rows: &mut Vec<Row>) {
+        if let Some(held) = self
+            .lane_turns
+            .get(&(subagent.turn_id.clone(), subagent.subagent_id.clone()))
+        {
+            let mut turn = held.clone();
+            turn.prompt = None;
+            if let Some(parent) = self.turns().iter().find(|parent| parent.id == turn.id) {
+                for live in parent
+                    .steps
+                    .iter()
+                    .filter(|step| lane_of(step) == turn.lane)
+                {
+                    if let Some(step) = turn.steps.iter_mut().find(|step| {
+                        crate::trajectory::step_id(step) == crate::trajectory::step_id(live)
+                    }) {
+                        *step = live.clone();
+                    }
+                    if let Some(step) = turn.shown.iter_mut().find(|step| {
+                        crate::trajectory::step_id(step) == crate::trajectory::step_id(live)
+                    }) {
+                        *step = live.clone();
+                    }
+                }
+            }
+            if let Some(task) = &subagent.task {
+                self.message_rows("Developer", "»", task, width, rows);
+            }
+            self.segment_rows(&turn, width, rows);
+            return;
+        }
+
+        if let Some(parent) = self
+            .turns()
+            .iter()
+            .find(|turn| turn.id == subagent.turn_id && !turn.segments.is_empty())
+        {
+            let mut turn = parent.clone();
+            turn.lane = subagent.subagent_id.clone();
+            turn.prompt = None;
+            turn.started_at = subagent.started_at.clone();
+            turn.ended_at = subagent.ended_at.clone();
+            turn.state = if subagent.ended_at.is_none() {
+                TurnState::Running
+            } else {
+                TurnState::Completed
+            };
+            turn.steps = self
+                .lane_steps(parent, &subagent.subagent_id)
+                .into_iter()
+                .cloned()
+                .collect();
+            turn.shown = turn.steps.clone();
+            turn.notices = turn
+                .steps
+                .iter()
+                .filter(|step| {
+                    matches!(
+                        step,
+                        StepDto::Compaction(_)
+                            | StepDto::Note(ariadne_api::trajectory::NoteStepDto {
+                                severity: NoteSeverity::Warning,
+                                ..
+                            })
+                    )
+                })
+                .cloned()
+                .collect();
+            turn.attention = turn
+                .steps
+                .iter()
+                .filter(|step| matches!(step, StepDto::Error(_)))
+                .cloned()
+                .collect();
+            turn.segments = segments(&turn.steps, turn.state == TurnState::Running);
+            if let Some(task) = &subagent.task {
+                self.message_rows("Developer", "»", task, width, rows);
+            }
+            self.segment_rows(&turn, width, rows);
+            if !self
+                .lanes
+                .contains_key(&(turn.id.clone(), turn.lane.clone()))
+            {
+                rows.push(Row::of(Line::styled("    reading the steps…", DIM), None));
+            }
+            return;
+        }
+
         if let Some(task) = subagent.task.as_deref().map(str::trim) {
             for mut line in markdown::plain(task, width.saturating_sub(2), DIM) {
                 line.spans.insert(0, Span::raw("  "));
@@ -317,6 +405,10 @@ impl App {
     /// A turn: its prompt, one activity line, the step rows it shows, and
     /// its answer.
     fn turn_rows(&self, turn: &TurnDto, width: usize, rows: &mut Vec<Row>) {
+        if super::segmented(turn) {
+            self.segment_rows(turn, width, rows);
+            return;
+        }
         let item = Item::Turn(turn.id.clone());
         let open = self.open.contains(&item);
         let body = width.saturating_sub(2);
@@ -1021,12 +1113,12 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
     (
         "Transcript",
         &[
-            ("↑ ↓ j k", "move between turns and steps"),
+            ("↑ ↓ j k", "move between runs and steps"),
             ("enter →", "open the item in place"),
             ("←", "close the item, or go to its turn"),
             ("r", "show the raw input and output of a call"),
             ("y", "copy the item"),
-            ("home end", "go to the first or the newest turn"),
+            ("home end", "go to the first or the newest item"),
             ("tab esc", "give the keys back to the input"),
             ("click", "open or close a turn or a step"),
         ],
@@ -1045,7 +1137,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("pgup pgdn", "scroll the transcript"),
             ("wheel", "scroll the transcript or the plan"),
-            ("ctrl-o", "open or close the newest turn"),
+            ("ctrl-o", "open or close the newest run"),
             ("ctrl-t", "open or close the plan"),
             ("click plan", "open or close the plan"),
             ("ctrl-c ctrl-c", "leave"),
@@ -1440,4 +1532,324 @@ pub(super) fn took(started: &str, ended: Option<&str>) -> Option<String> {
         60..3600 => format!("{}m {:02}s", seconds / 60, seconds % 60),
         _ => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
     })
+}
+
+impl App {
+    pub(super) fn transcript_items(&self) -> Vec<Item> {
+        self.rows(80)
+            .into_iter()
+            .filter(|row| row.head)
+            .filter_map(|row| row.item)
+            .collect()
+    }
+
+    fn message_rows(
+        &self,
+        actor: &str,
+        glyph: &str,
+        said: &str,
+        width: usize,
+        rows: &mut Vec<Row>,
+    ) {
+        rows.push(Row::of(
+            Line::styled(format!("{glyph} {actor}"), AGENT),
+            None,
+        ));
+        for mut line in markdown::render(said, width.saturating_sub(2)) {
+            line.spans.insert(0, Span::raw("  "));
+            rows.push(Row::of(line, None));
+        }
+    }
+
+    fn segment_rows(&self, turn: &TurnDto, width: usize, rows: &mut Vec<Row>) {
+        let duration = turn
+            .ended_at
+            .as_deref()
+            .and_then(|end| took(&turn.started_at, Some(end)));
+        let divider = format!(
+            "─ {}{}",
+            turn.started_at,
+            duration
+                .map(|duration| format!(" · {duration}"))
+                .unwrap_or_default()
+        );
+        rows.push(Row::of(
+            Line::styled(wrap::clip(&divider, width), DIM),
+            None,
+        ));
+        if let Some(prompt) = &turn.prompt {
+            if let Some(brief) = &prompt.brief {
+                self.message_rows("System", "◆", brief, width, rows);
+            }
+            let (actor, glyph) = if super::from_console(turn) {
+                ("User", "❯")
+            } else {
+                ("Developer", "»")
+            };
+            let said = prompt.text.clone().unwrap_or_else(|| text(&prompt.content));
+            self.message_rows(actor, glyph, &said, width, rows);
+        }
+        self.segment_entries(turn, width, rows);
+        rows.push(Row::of(Line::default(), None));
+    }
+
+    fn segment_entries(&self, turn: &TurnDto, width: usize, rows: &mut Vec<Row>) {
+        use ariadne_api::trajectory::TurnSegmentDto;
+        for segment in &turn.segments {
+            match segment {
+                TurnSegmentDto::Message { id } | TurnSegmentDto::Question { id } => {
+                    if let Some(step) = turn
+                        .steps
+                        .iter()
+                        .find(|step| crate::trajectory::step_id(step) == id)
+                        .or_else(|| {
+                            turn.shown
+                                .iter()
+                                .find(|step| crate::trajectory::step_id(step) == id)
+                        })
+                        .or_else(|| self.step(&turn.id, id))
+                    {
+                        self.whole_step_rows(step, width, rows);
+                    }
+                }
+                TurnSegmentDto::Run(run) => {
+                    let item = Self::run_item(turn, run);
+                    if let Some(read) = self.runs.get(&item)
+                        && (run.messages > 0 || run.questions > 0)
+                        && let Ok(steps) = &read.result
+                    {
+                        let mut older = turn.clone();
+                        older.prompt = None;
+                        older.notices_more = 0;
+                        older.steps = steps.clone();
+                        older.shown = steps.clone();
+                        older.notices = steps
+                            .iter()
+                            .filter(|step| {
+                                matches!(
+                                    step,
+                                    StepDto::Compaction(_)
+                                        | StepDto::Note(ariadne_api::trajectory::NoteStepDto {
+                                            severity: NoteSeverity::Warning,
+                                            ..
+                                        })
+                                )
+                            })
+                            .cloned()
+                            .collect();
+                        older.attention = steps
+                            .iter()
+                            .filter(|step| matches!(step, StepDto::Error(_)))
+                            .cloned()
+                            .collect();
+                        older.segments = segments(steps, false);
+                        self.segment_entries(&older, width, rows);
+                    } else {
+                        self.run_rows(turn, run, width, rows);
+                    }
+                }
+            }
+        }
+        for step in turn.notices.iter().rev().chain(
+            turn.attention
+                .iter()
+                .filter(|step| matches!(step, StepDto::Error(_))),
+        ) {
+            let item = Item::Step {
+                turn: turn.id.clone(),
+                step: crate::trajectory::step_id(step).to_string(),
+            };
+            if !rows
+                .iter()
+                .any(|row| row.head && row.item.as_ref() == Some(&item))
+            {
+                self.push_step_rows(&turn.id, step, 0, width, false, &mut false, rows);
+            }
+        }
+        if turn.notices_more > 0 {
+            rows.push(Row::of(
+                Line::styled(
+                    format!(
+                        "    {} more notices in the steps of the turn",
+                        turn.notices_more
+                    ),
+                    DIM,
+                ),
+                None,
+            ));
+        }
+    }
+
+    fn run_rows(
+        &self,
+        turn: &TurnDto,
+        run: &ariadne_api::trajectory::RunSegmentDto,
+        width: usize,
+        rows: &mut Vec<Row>,
+    ) {
+        let item = Self::run_item(turn, run);
+        let open = self.open.contains(&item);
+        let mut label = format!("  {}tools", if open { UNFOLDED } else { FOLDED });
+        for (count, name) in [
+            (run.completed, "done"),
+            (run.failed, "failed"),
+            (run.cancelled + run.interrupted, "cancelled"),
+            (run.running, "running"),
+        ] {
+            if count > 0 {
+                label.push_str(&format!(" · {count} {name}"));
+            }
+        }
+        if let Some(duration) = took(&run.started_at, run.ended_at.as_deref()) {
+            label.push_str(&format!(" · {duration}"));
+        }
+        rows.push(Row::head(
+            Line::styled(wrap::clip(&label, width), DIM),
+            &item,
+        ));
+        let read = self.runs.get(&item);
+        let lane_read = turn.lane != MAIN_LANE
+            && self
+                .lanes
+                .contains_key(&(turn.id.clone(), turn.lane.clone()));
+        if !lane_read && (open || run.messages > 0 || run.questions > 0) {
+            match read {
+                Some(read) => {
+                    if let Err(reason) = &read.result {
+                        for line in markdown::plain(reason, width.saturating_sub(4), FAIL) {
+                            rows.push(Row::of(line, Some(&item)));
+                        }
+                    }
+                }
+                None => rows.push(Row::of(
+                    Line::styled("    reading the steps…", DIM),
+                    Some(&item),
+                )),
+            }
+        }
+        let steps = self.run_steps(turn, run);
+        let noticed = |step: &&StepDto| {
+            turn.notices
+                .iter()
+                .chain(
+                    turn.attention
+                        .iter()
+                        .filter(|step| matches!(step, StepDto::Error(_))),
+                )
+                .any(|notice| {
+                    crate::trajectory::step_id(notice) == crate::trajectory::step_id(step)
+                })
+        };
+        let ended = super::unmarked(
+            steps
+                .iter()
+                .copied()
+                .filter(|step| !is_live(step) && !noticed(step))
+                .collect(),
+        );
+        // Live calls always sit directly below the handle, outside the fold.
+        let live = steps
+            .into_iter()
+            .filter(|step| is_live(step) && !noticed(step))
+            .map(|step| (0, step))
+            .collect();
+        self.entry_rows(&turn.id, grouped(live), width, &|_| false, &mut false, rows);
+        if open {
+            self.entry_rows(
+                &turn.id,
+                grouped(ended.into_iter().map(|step| (0, step)).collect()),
+                width,
+                &|_| false,
+                &mut false,
+                rows,
+            );
+        }
+    }
+
+    fn whole_step_rows(&self, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+        match step {
+            StepDto::Message(message) => {
+                rows.push(Row::of(Line::styled("● Assistant", AGENT), None));
+                for mut line in content_lines(&message.content, width.saturating_sub(2)) {
+                    line.spans.insert(0, Span::raw("  "));
+                    rows.push(Row::of(line, None));
+                }
+            }
+            StepDto::Question(question) => {
+                self.message_rows("Question", "?", &question.question, width, rows);
+                if !question.hint.is_empty() {
+                    self.message_rows("Hint", "·", &question.hint, width, rows);
+                }
+                for (index, option) in question.options.iter().enumerate() {
+                    let description = option.description.as_deref().unwrap_or_default();
+                    for line in markdown::render(
+                        &format!("{}. {} {description}", index + 1, option.label),
+                        width.saturating_sub(2),
+                    ) {
+                        rows.push(Row::of(line, None));
+                    }
+                }
+                if let Some(answer) = &question.answer {
+                    self.message_rows("Answer", "✓", answer, width, rows);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Split a fully read lane at each message and question.
+fn segments(steps: &[StepDto], running: bool) -> Vec<ariadne_api::trajectory::TurnSegmentDto> {
+    use ariadne_api::trajectory::{RunSegmentDto, TurnSegmentDto};
+    let mut result = Vec::new();
+    let mut run: Option<RunSegmentDto> = None;
+    for step in steps {
+        let id = crate::trajectory::step_id(step).to_string();
+        let at = crate::trajectory::step_at(step).to_string();
+        if matches!(step, StepDto::Message(_) | StepDto::Question(_)) {
+            if let Some(mut previous) = run.take() {
+                previous.before = Some(id.clone());
+                result.push(TurnSegmentDto::Run(previous));
+            }
+            result.push(if matches!(step, StepDto::Message(_)) {
+                TurnSegmentDto::Message { id }
+            } else {
+                TurnSegmentDto::Question { id }
+            });
+            continue;
+        }
+        let current = run.get_or_insert_with(|| RunSegmentDto {
+            id,
+            before: None,
+            steps: 0,
+            messages: 0,
+            questions: 0,
+            completed: 0,
+            failed: 0,
+            cancelled: 0,
+            interrupted: 0,
+            running: 0,
+            started_at: at.clone(),
+            ended_at: None,
+        });
+        current.steps += 1;
+        current.ended_at = Some(at);
+        if let StepDto::ToolCall(call) = step {
+            match call.status {
+                ToolCallStatus::Completed => current.completed += 1,
+                ToolCallStatus::Failed => current.failed += 1,
+                ToolCallStatus::Cancelled => current.cancelled += 1,
+                ToolCallStatus::Interrupted => current.interrupted += 1,
+                _ => current.running += 1,
+            }
+            current.ended_at = call.ended_at.clone();
+        }
+    }
+    if let Some(mut run) = run {
+        if running {
+            run.ended_at = None;
+        }
+        result.push(TurnSegmentDto::Run(run));
+    }
+    result
 }

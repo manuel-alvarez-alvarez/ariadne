@@ -389,6 +389,82 @@ impl Host for Posts {
         Ok(steps)
     }
 
+    async fn lane_turn(
+        &mut self,
+        turn_id: &str,
+        lane: &str,
+    ) -> Result<Option<ariadne_api::trajectory::TurnDto>, String> {
+        let mut before = None;
+        loop {
+            let snapshot = trajectory::snapshot(
+                State(self.state.clone()),
+                Path(self.id.clone()),
+                Query(ariadne_api::trajectory::TrajectoryQuery {
+                    before,
+                    limit: Some(50),
+                    subagent: Some(lane.to_string()),
+                }),
+            )
+            .await
+            .map_err(|error| error.body.error.message)?
+            .0;
+            if let Some(turn) = snapshot.turns.iter().find(|turn| turn.id == turn_id) {
+                return Ok(Some(turn.clone()));
+            }
+            if !snapshot.has_older {
+                return Ok(None);
+            }
+            let Some(first) = snapshot.turns.first() else {
+                return Ok(None);
+            };
+            before = Some(first.id.clone());
+        }
+    }
+
+    async fn step_page(
+        &mut self,
+        turn_id: &str,
+        before: Option<String>,
+        lane: &str,
+        limit: u32,
+    ) -> Result<ariadne_api::trajectory::TrajectoryStepsDto, String> {
+        trajectory::steps(
+            State(self.state.clone()),
+            Path((self.id.clone(), turn_id.to_string())),
+            Query(TrajectoryStepsQuery {
+                before,
+                limit: Some(limit),
+                subagent: (lane != ariadne_api::trajectory::MAIN_LANE).then(|| lane.to_string()),
+            }),
+        )
+        .await
+        .map(|page| page.0)
+        .map_err(|error| error.body.error.message)
+    }
+
+    async fn subagent_steps(
+        &mut self,
+        turn_id: &str,
+        subagent_id: &str,
+    ) -> Result<Vec<StepDto>, String> {
+        let mut steps = Vec::new();
+        let mut before = None;
+        loop {
+            let page = self
+                .step_page(turn_id, before, subagent_id, STEP_PAGE)
+                .await?;
+            let Some(first) = page.steps.first() else {
+                break;
+            };
+            before = Some(step_id(first).to_string());
+            steps.splice(0..0, page.steps);
+            if page.earlier_steps == 0 {
+                break;
+            }
+        }
+        Ok(steps)
+    }
+
     async fn questions(&mut self) -> Result<Vec<QuestionDto>, String> {
         Ok(self.state.launcher.acp.open_questions(&self.id).await)
     }
