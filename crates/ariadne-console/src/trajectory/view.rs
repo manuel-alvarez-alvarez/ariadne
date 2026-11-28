@@ -158,16 +158,18 @@ impl View {
                 text,
             } => {
                 let turn = self.turn_mut(&turn_id)?;
-                let step = turn
+                for step in turn
                     .steps
                     .iter_mut()
-                    .find(|step| step_id(step) == item_id)?;
-                let content = match step {
-                    StepDto::Message(message) => &mut message.content,
-                    StepDto::Thought(thought) => &mut thought.content,
-                    _ => return None,
-                };
-                append(content, &text);
+                    .chain(turn.shown.iter_mut())
+                    .filter(|step| step_id(step) == item_id)
+                {
+                    match step {
+                        StepDto::Message(message) => append(&mut message.content, &text),
+                        StepDto::Thought(thought) => append(&mut thought.content, &text),
+                        _ => {}
+                    }
+                }
                 Some(Touched::Step {
                     turn_id,
                     step_id: item_id,
@@ -175,6 +177,7 @@ impl View {
             }
             TrajectoryOpDto::ItemRemove { turn_id, item_id } => {
                 let turn = self.turn_mut(&turn_id)?;
+                turn.shown.retain(|step| step_id(step) != item_id);
                 turn.steps.retain(|step| step_id(step) != item_id);
                 turn.attention.retain(|step| step_id(step) != item_id);
                 Some(Touched::Step {
@@ -218,17 +221,24 @@ impl View {
                 if turn.state == TurnState::Running && turn.steps.is_empty() {
                     turn.steps = std::mem::take(&mut held.steps);
                 }
+                if turn.shown.is_empty() {
+                    turn.shown = std::mem::take(&mut held.shown);
+                }
                 *held = turn;
             }
             None => {
                 // The steps that came before this header join the new turn
                 // while it runs.
-                if let Some(orphans) = self.orphans.remove(&id)
-                    && turn.state == TurnState::Running
-                {
+                if let Some(orphans) = self.orphans.remove(&id) {
                     for step in orphans {
                         if waits(&step) {
                             turn.attention.insert(0, step.clone());
+                        }
+                        if matches!(step, StepDto::Message(_) | StepDto::Question(_)) {
+                            turn.shown.push(step.clone());
+                        }
+                        if turn.state != TurnState::Running {
+                            continue;
                         }
                         let id = step_id(&step).to_string();
                         match turn.steps.iter_mut().find(|held| step_id(held) == id) {
@@ -244,6 +254,20 @@ impl View {
                     .unwrap_or(self.turns.len());
                 self.turns.insert(at, turn);
             }
+        }
+        if let Some(turn) = self.turn_mut(&id)
+            && !turn.segments.is_empty()
+        {
+            let ids: Vec<&str> = turn
+                .segments
+                .iter()
+                .filter_map(|segment| match segment {
+                    ariadne_api::trajectory::TurnSegmentDto::Message { id }
+                    | ariadne_api::trajectory::TurnSegmentDto::Question { id } => Some(id.as_str()),
+                    _ => None,
+                })
+                .collect();
+            turn.shown.retain(|step| ids.contains(&step_id(step)));
         }
         Touched::Turn(id)
     }
@@ -269,6 +293,12 @@ impl View {
             match turn.steps.iter_mut().find(|held| step_id(held) == id) {
                 Some(held) => *held = step.clone(),
                 None => turn.steps.push(step.clone()),
+            }
+        }
+        if matches!(step, StepDto::Message(_) | StepDto::Question(_)) {
+            match turn.shown.iter_mut().find(|held| step_id(held) == id) {
+                Some(held) => *held = step.clone(),
+                None => turn.shown.push(step.clone()),
             }
         }
         let waits = waits(&step);

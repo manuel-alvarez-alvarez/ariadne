@@ -117,33 +117,63 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 40. The console reads the trajectory stream (040) and draws the client view of the trajectory.
     A drop, a `resync`, or an update that skips a revision shows `reconnecting` and dials the stream again.
     The next snapshot replaces the view. Thus a reconnect shows no item two times.
-41. The transcript shows each turn as its prompt, one activity line and its answer.
-    The activity line has the fold mark, the state mark, the duration, then the count of steps, then each of the files changed, failed, cancelled and subagents counts only when it is above zero. A turn with no steps shows the duration only.
-    `ariadne session logs` prints the same counts.
-    It prints no state word, for any state of the turn: the mark says it. A running, failed, cancelled or interrupted turn follows the same order.
-    The answer is markdown and appears while the turn runs.
-    The line of a daemon prompt shows the first line of the prompt that has text, without its Markdown block mark.
-    The cursor reaches that line. Enter on it opens the whole prompt in place as Markdown, and Left closes it. A typed prompt shows whole.
-    A folded running turn shows its last three steps, live.
-    The latest message supplies the running answer as text arrives. Its step row keeps the status without repeating the answer.
-42. An open turn shows a row for each step under its activity line.
-    A row has the status mark, the kind, the first line of the title and the tail (rule 59).
-    The turn's `answer_step_id` names the message step that is the answer of the turn. An open turn shows no row for it.
-    The kind of a tool call is the icon of its kind, and its row prints no kind word (rule 59).
-    The console reads the complete steps from the steps route (040), including when an open turn finishes.
+41. The interactive transcript starts each turn with a divider that shows its start time.
+    An ended turn's divider also shows its duration.
+    Each message shows whole as rendered Markdown, with its actor glyph and actor label.
+    A typed prompt is a User message. A daemon prompt is a Developer message.
+    A prompt's seat brief shows whole as a System message above the prompt.
+    Each agent message is an Assistant message, including while text arrives.
+    Each message keeps its untrusted highlight (rule 62).
+    Messages and questions stay in turn order, with each run between them as one collapsible.
+    Each question shows whole with its own glyph, its options and its answer when answered.
+    The form above the input still answers an open question (rule 48).
+    Tests: `ariadne-console::app::tests::segments_show_whole_messages_and_a_separate_run_handle`,
+    `::each_actor_keeps_its_whole_markdown_and_untrusted_highlight`,
+    `::an_answered_segment_question_keeps_its_options_and_answer`,
+    `::a_shown_message_takes_text_even_outside_the_live_step_window`,
+    `::a_completed_turn_keeps_a_message_received_before_its_header`,
+    `::a_run_handle_counts_each_status_and_a_turn_divider_has_its_times`,
+    `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`.
+42. Each run's handle shows its fold mark, its label, its done, failed, cancelled and running counts, and its elapsed time.
+    Interrupted calls count as cancelled. Zero counts do not show.
+    Enter and a click toggle a run. Right opens it. Left closes it.
+    Ctrl-O toggles the newest run in the active lane.
+    An open run reads its steps through the steps route (040), starting at its `before` cursor.
+    The read stops at the run's first step. It shows step rows and read and search groups as in rule 59.
+    Running steps stay directly under the handle, outside the fold, until they end.
+    Item updates also change cached steps in closed runs, in main and subagent lanes.
+    A completed turn keeps no stale running call outside its fold.
+    Errors, warning notes and compactions show whatever the fold, as in rule 55.
+    When the older part of a turn comes into view, the console reads it and shows its messages and questions whole between their runs.
+    A loading line shows during that read. A failed read shows its error.
+    A subagent tab shows its lane with the same design.
+    Tests: `ariadne-console::app::tests::a_segment_run_folds_finished_steps_and_keeps_running_steps_visible`,
+    `::enter_arrows_and_a_click_control_a_run`,
+    `::an_open_run_pages_from_its_cursor_and_stops_at_its_first_step`,
+    `::older_segment_messages_stay_whole_between_their_runs`,
+    `::older_messages_load_only_when_their_run_comes_into_view`,
+    `::a_subagent_lane_uses_whole_messages_questions_and_run_folds`,
+    `::a_subagent_lane_refreshes_for_new_messages_without_new_tool_steps`,
+    `ariadne-cli::commands::console::app::tests::the_host_reads_the_subagent_header_through_the_lane_query`,
+    `ariadne-console::app::tests::a_run_handle_counts_each_status_and_a_turn_divider_has_its_times`,
+    `ariadne-console::app::tests::a_segment_run_keeps_notices_outside_its_fold_and_groups_reads_inside`,
+    `ariadne-console::app::tests::a_cached_running_call_enters_its_closed_fold_when_the_turn_finishes`,
+    `ariadne-console::app::tests::a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes`,
+    `ariadne-console::app::tests::a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes`,
+    `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
 43. The screen has two zones: the transcript and the input. The input zone has the keys at the start.
-    Tab gives the keys to the transcript, with the cursor on the newest turn.
+    Tab gives the keys to the transcript, with the cursor on its newest selectable item.
     In the transcript, Tab, Escape or a typed character gives the keys back to the input.
     A typed character goes into the input box.
 44. In the input zone, Enter sends the box. Up and Down move through the rows of the box, then through the prompt history.
-    PgUp and PgDn scroll the transcript. Ctrl-O opens or closes the newest turn.
+    PgUp and PgDn scroll the transcript. Ctrl-O opens or closes the newest run (rule 42).
     Escape cancels the running turn.
     Tab completes the pick while the suggestion list is open, and moves between the questions of a form.
-45. In the transcript zone, Up, Down, `j` and `k` move the cursor between turns and the steps of open turns.
+45. In the transcript zone, Up, Down, `j` and `k` move the cursor between runs and the steps of open runs.
     The line of the item at the cursor is reversed across the full width in one style, with no coloured block.
     Enter and Right open the item in place. An open step shows its detail under its row (rule 51).
-    Left closes an open item, or moves the cursor from a step to its turn.
-    Home and End move the cursor to the first and the newest turn.
+    Left closes an open item, or moves the cursor from a step to its run.
+    Home and End move the cursor to the first and the newest selectable item.
     `y` copies the item at the cursor as `ariadne session logs` prints it. The CLI sends it to the clipboard with OSC 52.
 46. The wheel scrolls the transcript three lines in both zones. A click on an item opens or closes it, and moves the cursor to it.
     A transcript scrolled to its end follows the new lines.
@@ -161,7 +191,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A sent prompt shows `queued` until a new console turn holds its text.
     A refused prompt leaves the queue, and the console shows the refusal under the transcript.
     One Ctrl-C arms the leave and row 1 says so (rule 60). A second Ctrl-C leaves. Ctrl-D leaves at once.
-50. On leaving, the console prints the turns that this attach showed, folded, as `ariadne session logs` prints them.
+50. On leaving, the console keeps the existing printed format, distinct from the interactive transcript of rules 41 and 42.
+    It prints the turns that this attach showed, folded, as `ariadne session logs` prints them.
     It prints the newest 20 at most, then a hint to `ariadne session logs <id> --steps`.
     A session that ended before the attach leaves after its snapshot.
 51. An open tool call step reads its detail from the detail route (040) and shows it by its kind.
@@ -222,9 +253,9 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A change of a shown field draws the line again, also when the text of the turn stays the same.
 59. A tool step row has its state mark, then the icon of its kind from `theme::KINDS`, then its subject.
     A kind with no entry there has one fallback icon.
-    Consecutive tool steps of kind `read` or `search` in one turn fold into one group row, which shows the subject of each step, cut to the width.
+    Consecutive tool steps of kind `read` or `search` in one run fold into one group row, which shows the subject of each step, cut to the width.
     A group of one kind has the icon of that kind, and a group of both kinds has the group glyph `☰`.
-    A folded running turn takes its last three steps (rule 41) before it folds the groups, so it shows at most three steps, in rows or in one group.
+    Each run groups its finished read and search steps inside its fold (rule 42). Running steps stay outside it.
     A step of another kind ends a group, and a group of one step is a normal row.
     The state mark of a group is running while a step in it runs, else failed if a step failed, else completed.
     Enter on a group row opens it and shows its steps as rows, and each opens its detail (rule 51).
@@ -256,7 +287,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 2. Kill and resume keep the session row and conversation (`crates/ariadne-daemon/tests/it/acp_runtime.rs::killing_an_acp_session_kills_its_agent_process`, `::resuming_an_acp_author_replaces_the_agent_and_keeps_the_session`).
 3. Resume reuses its row and falls back from a missing worktree (`crates/ariadne-daemon/tests/it/resume.rs::reviving_a_session_revives_it_in_place`, `::a_session_with_a_deleted_worktree_revives_in_the_repository_checkout`).
 4. Console input and cancellation work, and the two old event routes are gone: each answers `404` and neither is in the OpenAPI document (`crates/ariadne-daemon/tests/it/acp_console.rs::posted_input_reaches_the_agent_and_queues_behind_a_running_turn`, `::cancelling_a_running_turn_ends_it_as_cancelled`, `::the_old_console_event_routes_are_gone`, `crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::the_retired_console_routes_of_a_worker_session_are_not_forwarded`).
-5. Rules 15 to 17: the terminal draws the full-screen console, takes keys, answers a permission, redraws on a resize, obeys the wheel and the click, and keeps the session alive when its socket closes (`crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_draws_the_full_screen_console_at_the_client_size`, `::typed_keys_and_enter_reach_the_stub_agent_as_a_prompt`, `::a_key_answers_a_pending_permission_question`, `::closing_the_socket_leaves_the_session_alive_and_the_session_ending_closes_it`, `::a_relaunch_keeps_the_socket_open_and_a_later_socket_too`, `::a_socket_opened_after_the_session_ended_gets_the_transcript_and_closes`, `::ctrl_c_twice_or_ctrl_d_closes_the_socket_and_the_session_stays_alive`, `::a_resize_redraws_at_the_new_size`, `::a_click_message_opens_and_closes_the_turn_under_it`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_wheel_message_scrolls_the_transcript`). A remote session serves the route through the forwarder (`crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::source_trajectory_stream_and_terminal_connections_reach_the_worker_session`). The OpenAPI document holds the route and its messages (`crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_endpoint_and_its_messages_are_in_the_openapi_document`). A host that reads no stored model, no detail and no subagent steps shows the step text, the reason and no model (`ariadne-console::app::tests::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`).
+5. Rules 15 to 17: the terminal draws the full-screen console, takes keys, answers a permission, redraws on a resize, obeys the wheel and the click, and keeps the session alive when its socket closes (`crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_draws_the_full_screen_console_at_the_client_size`, `::typed_keys_and_enter_reach_the_stub_agent_as_a_prompt`, `::a_key_answers_a_pending_permission_question`, `::closing_the_socket_leaves_the_session_alive_and_the_session_ending_closes_it`, `::a_relaunch_keeps_the_socket_open_and_a_later_socket_too`, `::a_socket_opened_after_the_session_ended_gets_the_transcript_and_closes`, `::ctrl_c_twice_or_ctrl_d_closes_the_socket_and_the_session_stays_alive`, `::a_resize_redraws_at_the_new_size`, `::a_click_message_opens_and_closes_the_run_under_it`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_wheel_message_scrolls_the_transcript`). A remote session serves the route through the forwarder (`crates/ariadne-daemon/tests/it/far_tasks/source_references.rs::source_trajectory_stream_and_terminal_connections_reach_the_worker_session`). The OpenAPI document holds the route and its messages (`crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_endpoint_and_its_messages_are_in_the_openapi_document`). A host that reads no stored model, no detail and no subagent steps shows the step text, the reason and no model (`ariadne-console::app::tests::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`).
 8. Session switches preserve the required conversation behavior (`crates/ariadne-daemon/tests/it/switch.rs::a_same_agent_switch_keeps_the_row_and_conversation`, `::a_switched_agent_starts_a_new_session_briefed_on_its_column`, `::a_session_already_switched_is_not_switched_again`).
 17. Naming a `subagent_id` cancels that child with its own session id and leaves the session's own turn as it is, and is refused for a child that is unknown, has ended, or never advertised the capability (`crates/ariadne-daemon/tests/it/acp_console.rs::cancelling_an_announced_subagent_sends_session_cancel_with_its_own_id`, `::cancelling_an_unknown_subagent_is_refused`, `::cancelling_an_ended_subagent_is_refused`, `::cancelling_a_subagent_that_does_not_advertise_cancel_is_refused`, `ariadne-daemon::acp_subagents::tests::a_child_may_be_cancelled_only_while_running_and_advertising_it`).
 
@@ -275,8 +306,8 @@ Number selection and question navigation use
 
 25. Rule 39: `ariadne-cli::commands::console::app::tests::the_console_takes_the_alternate_screen_and_the_mouse_and_gives_both_back`, `::the_terminal_is_given_back_when_ctrl_c_leaves_the_console_and_on_an_error`, `::the_terminal_is_given_back_when_setup_or_drive_panics`, `::terminal_restore_continues_after_a_failed_write`, `ariadne-cli::cli::tests::attach_opens_the_full_screen_console_with_no_flag`, `ariadne-cli::commands::console::terminal::tests::only_a_terminal_on_both_ends_gets_the_full_screen_console`.
 26. Rule 40: `ariadne-cli::commands::console::app::tests::an_update_that_skips_a_revision_dials_the_stream_again`, `ariadne-console::app::tests::a_reconnect_shows_no_item_two_times`.
-27. Rule 41: `ariadne-console::app::tests::a_turn_shows_its_prompt_one_activity_line_and_its_answer`, `::a_running_turn_shows_its_last_steps_live`, `::a_running_turn_draws_the_whole_answer_and_live_steps`, `::a_streamed_append_updates_the_live_answer`, `::a_daemon_prompt_shows_its_first_line_with_text_and_opens_whole_as_markdown`, `::a_daemon_prompt_keeps_an_issue_number_and_strips_a_real_heading`, `::a_turn_line_of_any_state_shows_the_duration_first_and_only_it_when_it_has_no_steps`, `::a_turn_shows_its_prompt_one_activity_line_and_its_answer`, `ariadne-console::trajectory::print::tests::a_closed_turn_prints_its_counts_without_tool_calls_or_thoughts`.
-28. Rule 42: `ariadne-console::app::tests::an_open_turn_shows_a_row_per_step_with_its_status_kind_subject_and_duration`, `::an_open_running_turn_reads_all_steps_after_it_finishes`, `::an_open_turn_does_not_show_the_message_step_that_is_its_answer_as_a_row`, `::a_step_row_shows_the_first_line_of_its_title_and_the_subject_only_beside_a_title_without_it`.
+27. Rule 41: the tests named in rule 41 prove whole Markdown messages, actor marks, questions, streaming and times.
+28. Rule 42: the tests named in rule 42 prove run controls, reads, pagination, live steps and subagent lanes.
 29. Rule 43: `ariadne-console::app::tests::tab_gives_the_keys_to_the_transcript_and_tab_escape_or_a_typed_character_gives_them_back`.
 30. Rule 44: `ariadne-console::app::tests::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::ctrl_o_opens_and_closes_the_newest_turn`, `::escape_cancels_the_running_turn`, `::a_slash_opens_the_session_commands_and_tab_completes_the_pick`.
 31. Rule 45: `ariadne-console::app::tests::the_cursor_walks_turns_and_steps_with_the_arrows_and_j_and_k`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `::home_and_end_go_to_the_first_and_the_newest_turn`, `::y_copies_the_item_at_the_cursor_to_the_clipboard`, `ariadne-cli::commands::console::app::tests::y_puts_the_text_on_the_clipboard_through_osc_52`, `::the_line_at_the_cursor_is_reversed_across_the_width_in_one_style`.
@@ -295,7 +326,7 @@ Number selection and question navigation use
 42. Rule 56: `ariadne-console::app::tests::an_answered_permission_is_a_mark_on_the_row_of_its_call`, `::the_open_detail_of_a_call_shows_its_permission_answer_and_each_decider`, `::a_learn_mode_rejection_with_an_id_of_the_agent_is_still_a_red_mark`, `::an_ask_mode_rejection_whose_option_shares_a_name_is_still_a_red_mark`.
 43. Rule 57: `ariadne-console::app::tests::row_1_shows_the_state_mark_and_word_and_the_keys_hint_and_row_2_the_facts`, `::row_1_says_the_state_of_the_session_in_one_word`, `::row_1_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn`, `::row_1_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open`, `::row_1_shows_waiting_for_you_while_a_permission_is_pending`, `::row_2_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from_95`, `::row_2_shows_the_tokens_as_input_and_output_counts`, `::a_narrow_row_2_drops_whole_facts_in_rank_order_and_row_1_drops_the_keys_hint_last`, `::row_2_ends_with_the_session_title_the_host_read`, `::a_narrow_row_2_drops_the_title_before_any_other_fact`, `::a_title_longer_than_its_room_is_cut_with_an_ellipsis_and_the_other_facts_stay_whole`, `::a_short_screen_keeps_row_1_before_row_2`, `::row_2_names_the_stored_model_where_the_agent_sends_no_model_option`, `::a_session_is_named_by_its_title_and_its_seat_with_the_step`, `ariadne-cli::commands::console::app::tests::the_session_is_named_by_its_task_title_seat_and_step`, `::a_pull_request_session_is_named_with_its_url_and_a_lost_task_falls_back_to_its_goal`, `::the_window_is_titled_with_the_session_name_and_the_title_is_put_back`, `::the_stored_model_is_read_from_the_session_row`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_shows_the_title_in_row_2_and_names_the_window_with_the_session_name`, `ariadne-console::app::tests::tab_gives_the_keys_to_the_transcript_and_tab_escape_or_a_typed_character_gives_them_back`, `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_wheel_message_scrolls_the_transcript`.
 44. Rule 58: `ariadne-console::app::tests::an_image_audio_resource_and_link_show_as_one_line_with_type_and_name`, `::a_changed_image_name_or_link_title_draws_again_while_the_text_stays`.
-45. Rule 59: `ariadne-console::app::tests::a_row_whose_subject_has_no_room_keeps_its_whole_tail`, `::a_tool_row_starts_with_its_state_mark_and_the_icon_of_its_kind_and_prints_no_kind_word`, `::a_kind_with_no_icon_shows_the_fallback_icon`, `::consecutive_read_and_search_steps_show_as_one_group_row_of_their_subjects`, `::a_group_row_cuts_its_subjects_to_the_width`, `::a_group_is_running_while_a_step_runs_failed_if_one_failed_and_completed_otherwise`, `::enter_on_a_group_row_opens_its_steps_as_rows_that_open_their_detail`, `::an_edit_row_shows_its_subject_and_the_lines_it_added_and_removed`, `::a_group_of_one_kind_has_the_icon_of_that_kind`, `::a_folded_running_turn_shows_its_last_three_steps_even_when_they_group`. Rule 41, no state word on a completed turn: `::a_turn_shows_its_prompt_one_activity_line_and_its_answer`, `::a_step_row_shows_the_first_line_of_its_title_and_the_subject_only_beside_a_title_without_it`.
+45. Rule 59: `ariadne-console::app::tests::a_row_whose_subject_has_no_room_keeps_its_whole_tail`, `::a_tool_row_starts_with_its_state_mark_and_the_icon_of_its_kind_and_prints_no_kind_word`, `::a_kind_with_no_icon_shows_the_fallback_icon`, `::consecutive_read_and_search_steps_show_as_one_group_row_of_their_subjects`, `::a_group_row_cuts_its_subjects_to_the_width`, `::a_group_is_running_while_a_step_runs_failed_if_one_failed_and_completed_otherwise`, `::enter_on_a_group_row_opens_its_steps_as_rows_that_open_their_detail`, `::an_edit_row_shows_its_subject_and_the_lines_it_added_and_removed`, `::a_group_of_one_kind_has_the_icon_of_that_kind`. Run folds and live steps: `::a_segment_run_folds_finished_steps_and_keeps_running_steps_visible`.
 46. Rule 60: `ariadne-console::app::tests::a_narrow_row_2_drops_whole_facts_in_rank_order_and_row_1_drops_the_keys_hint_last`, `::reconnecting_and_the_leave_hint_replace_the_left_side_of_the_row_while_they_apply`, `::one_ctrl_c_keeps_the_console_and_the_second_leaves_it`.
 47. Rule 61: `ariadne-console::app::tests::a_question_mark_opens_an_overlay_of_every_key_in_groups_by_zone`, `::a_question_mark_in_a_non_empty_input_types_the_character`, `::a_question_mark_or_escape_closes_the_overlay_and_the_screen_stays_as_it_was`, `::the_question_mark_opens_the_overlay_from_the_transcript_zone_too`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal`, `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`, `::an_overlay_fills_every_column_the_width_holds`, `::a_narrow_overlay_shows_one_column`, `::the_overlay_hides_the_text_cursor_and_closing_it_brings_the_cursor_back`.
 
@@ -315,6 +346,8 @@ Number selection and question navigation use
 ## Sources
 
 - crates/ariadne-console/src/app/mod.rs
+- crates/ariadne-console/src/app/draw.rs
+- crates/ariadne-console/src/app/runs.rs
 - crates/ariadne-console/src/app/detail.rs
 - crates/ariadne-console/src/app/status.rs
 - crates/ariadne-console/src/diff.rs

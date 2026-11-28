@@ -2,8 +2,8 @@
 //! the whole screen, with the input box under it.
 //!
 //! The screen has two zones. The transcript zone is every turn of the
-//! trajectory: its prompt, one activity line, its notices and its answer,
-//! and the step rows of a turn that is open. A step opens in place to its
+//! trajectory: whole actor messages and questions, with one fold for each
+//! run of tools between them. A run keeps its live steps outside its fold. A step opens in place to its
 //! detail. A subagent is one summary row, and its steps are in a tab of
 //! their own, under the bar of the tabs on the top row. The input zone is the
 //! box the next prompt is typed into, with the plan, a pending permission or
@@ -55,6 +55,7 @@ mod draw;
 mod form;
 mod history;
 mod input;
+mod runs;
 mod status;
 mod tabs;
 
@@ -117,6 +118,50 @@ pub trait Host {
     /// of the running turn alone.
     fn steps(&mut self, turn_id: &str)
     -> impl Future<Output = Result<Vec<StepDto>, String>> + Send;
+
+    /// One page of a lane, oldest first, before the supplied cursor.
+    fn step_page(
+        &mut self,
+        turn_id: &str,
+        before: Option<String>,
+        lane: &str,
+        limit: u32,
+    ) -> impl Future<Output = Result<ariadne_api::trajectory::TrajectoryStepsDto, String>> + Send
+    {
+        let read = if lane == MAIN_LANE {
+            futures_util::future::Either::Left(self.steps(turn_id))
+        } else {
+            futures_util::future::Either::Right(self.subagent_steps(turn_id, lane))
+        };
+        async move {
+            let steps = read.await?;
+            let mut steps: Vec<_> = steps
+                .into_iter()
+                .filter(|step| lane_of(step) == lane)
+                .filter(|step| {
+                    before
+                        .as_deref()
+                        .is_none_or(|before| step_id(step) < before)
+                })
+                .collect();
+            let earlier_steps = steps.len().saturating_sub(limit as usize);
+            steps.drain(..earlier_steps);
+            Ok(ariadne_api::trajectory::TrajectoryStepsDto {
+                steps,
+                earlier_steps: earlier_steps as u64,
+            })
+        }
+    }
+
+    /// The trajectory header of a subagent lane, where the host supports it.
+    fn lane_turn(
+        &mut self,
+        turn_id: &str,
+        lane: &str,
+    ) -> impl Future<Output = Result<Option<TurnDto>, String>> + Send {
+        let _ = (turn_id, lane);
+        std::future::ready(Ok(None))
+    }
 
     /// Every step of the subagent `subagent_id` in the turn `turn_id`,
     /// oldest first. A host that cannot read them says so, and the
@@ -182,6 +227,11 @@ pub enum Zone {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Item {
     Turn(String),
+    Run {
+        turn: String,
+        lane: String,
+        first: String,
+    },
     /// The prompt line of a turn that the daemon sent.
     Prompt(String),
     Step {
@@ -199,6 +249,7 @@ impl Item {
         match self {
             Item::Turn(turn)
             | Item::Prompt(turn)
+            | Item::Run { turn, .. }
             | Item::Step { turn, .. }
             | Item::Group { turn, .. } => turn,
         }
@@ -324,6 +375,11 @@ pub struct App {
     open: HashSet<Item>,
     /// The steps of closed turns, as the host read them.
     loaded: HashMap<String, Vec<StepDto>>,
+    runs: HashMap<Item, runs::Read>,
+    lane_turns: HashMap<Lane, TurnDto>,
+    asked_runs: HashMap<Item, ariadne_api::trajectory::RunSegmentDto>,
+    run_loads: VecDeque<(Item, ariadne_api::trajectory::RunSegmentDto)>,
+    visible_runs: RefCell<HashSet<Item>>,
     /// The turns whose steps the host is asked for, in that order.
     loads: VecDeque<String>,
     /// The turns whose steps were asked for once already.
@@ -417,6 +473,11 @@ impl App {
             cursor: None,
             open: HashSet::new(),
             loaded: HashMap::new(),
+            runs: HashMap::new(),
+            lane_turns: HashMap::new(),
+            asked_runs: HashMap::new(),
+            run_loads: VecDeque::new(),
+            visible_runs: RefCell::new(HashSet::new()),
             loads: VecDeque::new(),
             asked_steps: HashSet::new(),
             lanes: HashMap::new(),
@@ -486,6 +547,11 @@ impl App {
     pub fn frame(&mut self, frame: Frame) -> bool {
         match frame {
             Frame::Snapshot(snapshot, history) => {
+                self.lane_turns.clear();
+                self.asked_lanes.clear();
+                self.runs.clear();
+                self.asked_runs.clear();
+                self.run_loads.clear();
                 self.question_failures = 0;
                 self.asked_questions.clear();
                 let view = View::new(*snapshot);
@@ -505,8 +571,24 @@ impl App {
                 match view.apply(update) {
                     Ok(touched) => {
                         for touched in touched {
-                            if let Touched::Turn(id) = touched {
-                                self.saw(&id);
+                            match touched {
+                                Touched::Turn(id) => self.saw(&id),
+                                Touched::Subagent(id) => {
+                                    self.asked_lanes.retain(|((_, lane), _, _)| lane != &id)
+                                }
+                                Touched::Item(step) => {
+                                    self.update_run_step(&step);
+                                    let lane = lane_of(&step);
+                                    if lane != MAIN_LANE
+                                        && (matches!(
+                                            step.as_ref(),
+                                            StepDto::Message(_) | StepDto::Question(_)
+                                        ) || !is_live(&step))
+                                    {
+                                        self.asked_lanes.retain(|((_, held), _, _)| held != lane);
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -542,6 +624,7 @@ impl App {
     /// an item gone goes to its turn, and an open turn with no steps to show
     /// asks the host for them.
     fn settle(&mut self) {
+        self.settle_runs();
         // The tab of a subagent the session no longer lists goes back to
         // main.
         if self.tab.is_some() && self.shown_subagent().is_none() {
@@ -560,6 +643,7 @@ impl App {
             .iter()
             .filter_map(|item| match item {
                 Item::Turn(id) => Some(id.clone()),
+                Item::Run { .. } => None,
                 Item::Prompt(_) | Item::Step { .. } | Item::Group { .. } => None,
             })
             .filter(|id| self.wants_steps(id))
@@ -574,7 +658,7 @@ impl App {
             .iter()
             .filter_map(|item| match item {
                 Item::Step { turn, step } => Some((turn.clone(), step.clone())),
-                Item::Turn(_) | Item::Prompt(_) | Item::Group { .. } => None,
+                Item::Run { .. } | Item::Turn(_) | Item::Prompt(_) | Item::Group { .. } => None,
             })
             .collect();
         for (turn, step) in open_steps {
@@ -698,6 +782,7 @@ impl App {
     }
 
     pub fn tick(&mut self) {
+        self.settle_runs();
         self.tick = self.tick.wrapping_add(1);
     }
 
@@ -810,6 +895,9 @@ impl App {
     /// Every item the cursor can be on, in screen order: each turn, and the
     /// steps of each open turn under it. In a subagent's tab, its steps.
     fn items(&self) -> Vec<Item> {
+        if self.turns().iter().any(segmented) || !self.lane_turns.is_empty() {
+            return self.transcript_items();
+        }
         let mut items = Vec::new();
         if let Some(subagent) = self.shown_subagent() {
             self.entry_items(&subagent.turn_id, self.tab_entries(subagent), &mut items);
@@ -858,7 +946,6 @@ impl App {
         }
     }
 
-    /// A step of a turn, of its own lane or of one of its subagents.
     /// A step of a turn, of its own lane or of one of its subagents. A
     /// subagent's steps are found also where the view holds no turn of
     /// them.
@@ -878,13 +965,36 @@ impl App {
                 .chain(self.steps_of(shown).unwrap_or_default())
                 .chain(shown.steps.iter())
                 .chain(shown.attention.iter())
+                .chain(shown.shown.iter())
         });
         let lanes = self
             .lanes
             .iter()
-            .filter(move |((held, _), _)| *held == turn)
+            .filter({
+                let turn = turn.clone();
+                move |((held, _), _)| *held == turn
+            })
             .flat_map(|(_, steps)| steps.iter());
-        own.chain(lanes)
+        let lane_entries = self
+            .lane_turns
+            .iter()
+            .filter({
+                let turn = turn.clone();
+                move |((held, _), _)| *held == turn
+            })
+            .flat_map(|(_, turn)| {
+                turn.steps
+                    .iter()
+                    .chain(turn.shown.iter())
+                    .chain(turn.notices.iter())
+                    .chain(turn.attention.iter())
+            });
+        own.chain(lanes).chain(lane_entries).chain(
+            self.runs
+                .iter()
+                .filter(move |(item, _)| item.turn() == turn)
+                .flat_map(|(_, read)| read.result.as_ref().ok().into_iter().flatten()),
+        )
     }
 
     /// The permission that asked about a call, where the turn holds it.
@@ -995,8 +1105,14 @@ impl App {
             return Action::None;
         }
         if ctrl && key.code == KeyCode::Char('o') {
-            if let Some(newest) = self.turns().last() {
-                let item = Item::Turn(newest.id.clone());
+            let run = self
+                .transcript_items()
+                .into_iter()
+                .rev()
+                .find(|item| matches!(item, Item::Run { .. }));
+            if let Some(item) =
+                run.or_else(|| self.turns().last().map(|turn| Item::Turn(turn.id.clone())))
+            {
                 self.toggle(item);
             }
             return Action::None;
@@ -1148,7 +1264,7 @@ impl App {
     /// The first or the last item a cursor goes to: a turn in main, and a
     /// step in a subagent's tab.
     fn end(&self, last: bool) -> Option<Item> {
-        if self.tab.is_some() {
+        if self.tab.is_some() || self.turns().iter().any(segmented) {
             let items = self.items();
             return match last {
                 true => items.last().cloned(),
@@ -1169,6 +1285,11 @@ impl App {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') if plain => self.walk(false),
             KeyCode::Down | KeyCode::Char('j') if plain => self.walk(true),
+            KeyCode::Enter if matches!(self.cursor, Some(Item::Run { .. })) => {
+                if let Some(item) = self.cursor.clone() {
+                    self.toggle(item);
+                }
+            }
             KeyCode::Enter | KeyCode::Right => {
                 if let Some(tab) = self.cursor.as_ref().and_then(|item| self.tab_of(item)) {
                     self.show(Some(tab));
@@ -1197,8 +1318,23 @@ impl App {
                     self.open.remove(&cursor);
                     self.whole.remove(&cursor);
                 }
-                Some(Item::Step { turn, .. }) if self.tab.is_none() => {
-                    self.cursor = Some(Item::Turn(turn));
+                Some(item @ Item::Step { .. }) => {
+                    let items = self.items();
+                    let parent = items
+                        .iter()
+                        .position(|held| held == &item)
+                        .and_then(|at| {
+                            items[..at]
+                                .iter()
+                                .rev()
+                                .find(|held| matches!(held, Item::Run { .. }))
+                        })
+                        .cloned();
+                    self.cursor = parent.or_else(|| {
+                        self.tab
+                            .is_none()
+                            .then(|| Item::Turn(item.turn().to_string()))
+                    });
                     self.reveal.set(true);
                 }
                 _ => {}
@@ -1265,6 +1401,10 @@ impl App {
     fn copied(&self, item: &Item) -> Option<String> {
         let printer = Printer::new(chrono::Local);
         match item {
+            Item::Run { turn, .. } => Some(printer.turn(
+                self.view.as_ref()?.turn(turn)?,
+                self.loaded.get(turn).map(Vec::as_slice),
+            )),
             Item::Turn(id) => {
                 let turn = self.view.as_ref()?.turn(id)?;
                 let steps = self
@@ -1441,6 +1581,12 @@ fn unmarked(steps: Vec<&StepDto>) -> Vec<&StepDto> {
         .collect()
 }
 
+/// Older hosts omit segments. Keep their summaries when they carry activity.
+fn segmented(turn: &TurnDto) -> bool {
+    !turn.segments.is_empty()
+        || (turn.activity.steps == 0 && turn.answer.is_empty() && turn.steps.is_empty())
+}
+
 /// Whether a step is still under way.
 fn is_live(step: &StepDto) -> bool {
     !crate::trajectory::settled(step)
@@ -1493,6 +1639,40 @@ where
     }
 
     loop {
+        terminal.draw(|frame| app.render(frame))?;
+        app.settle_runs();
+        while let Some((item, run)) = app.run_loads.pop_front() {
+            let Item::Run { turn, lane, .. } = &item else {
+                continue;
+            };
+            let mut before = run.before.clone();
+            let mut steps = Vec::new();
+            let result = loop {
+                match host.step_page(turn, before.clone(), lane, 200).await {
+                    Ok(page) => {
+                        let first = page.steps.first().map(|step| step_id(step).to_string());
+                        let reached = first
+                            .as_deref()
+                            .is_none_or(|first| first <= run.id.as_str());
+                        steps.splice(
+                            0..0,
+                            page.steps
+                                .into_iter()
+                                .filter(|step| step_id(step) >= run.id.as_str()),
+                        );
+                        if reached || page.earlier_steps == 0 {
+                            break Ok(steps);
+                        }
+                        if first == before {
+                            break Err("the steps cursor did not advance".to_string());
+                        }
+                        before = first;
+                    }
+                    Err(reason) => break Err(reason),
+                }
+            };
+            app.runs.insert(item, runs::Read { result });
+        }
         while let Some(turn) = app.next_load() {
             match host.steps(&turn).await {
                 Ok(steps) => app.steps_read(turn, steps),
@@ -1502,8 +1682,18 @@ where
         while let Some(lane) = app.next_lane() {
             // A host that cannot read them leaves the subagent with the
             // live steps the view holds.
-            let steps = host.subagent_steps(&lane.0, &lane.1).await;
-            app.lane_read(lane, steps.unwrap_or_default());
+            match host.lane_turn(&lane.0, &lane.1).await {
+                Ok(Some(mut turn)) => {
+                    turn.lane = lane.1.clone();
+                    app.lane_turns.insert(lane, turn);
+                    app.settle_runs();
+                }
+                Ok(None) => {
+                    let steps = host.subagent_steps(&lane.0, &lane.1).await;
+                    app.lane_read(lane, steps.unwrap_or_default());
+                }
+                Err(reason) => app.failed(&reason),
+            }
         }
         while let Some((step, raw)) = app.next_detail() {
             let detail = host.detail(&step, raw).await;

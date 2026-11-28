@@ -141,6 +141,7 @@ fn count(screen: &[String], text: &str) -> usize {
 
 /// The steps the stub host reads back, by turn.
 type Steps = Vec<(String, Vec<StepDto>)>;
+type PageReads = Arc<Mutex<Vec<(String, Option<String>, String, u32)>>>;
 
 /// The host, in memory: what was sent, answered, cancelled and copied, and
 /// the steps and questions it reads back.
@@ -153,6 +154,9 @@ struct Stub {
     steps: Arc<Mutex<Steps>>,
     /// The turns whose steps were read.
     step_reads: Arc<Mutex<Vec<String>>>,
+    page_reads: PageReads,
+    page_size: Option<usize>,
+    lane_headers: Vec<((String, String), TurnDto)>,
     /// The steps of each subagent, by turn and subagent id.
     lanes: Vec<((String, String), Vec<StepDto>)>,
     /// The detail of each step, by step id.
@@ -226,6 +230,49 @@ impl Host for Stub {
             .find(|(id, _)| id == turn_id)
             .map(|(_, steps)| steps.clone())
             .ok_or_else(|| format!("no steps for {turn_id}"))
+    }
+
+    async fn lane_turn(&mut self, turn_id: &str, lane: &str) -> Result<Option<TurnDto>, String> {
+        Ok(self
+            .lane_headers
+            .iter()
+            .find(|((turn, held), _)| turn == turn_id && held == lane)
+            .map(|(_, turn)| turn.clone()))
+    }
+
+    async fn step_page(
+        &mut self,
+        turn_id: &str,
+        before: Option<String>,
+        lane: &str,
+        limit: u32,
+    ) -> Result<ariadne_api::trajectory::TrajectoryStepsDto, String> {
+        self.page_reads.lock().unwrap().push((
+            turn_id.to_string(),
+            before.clone(),
+            lane.to_string(),
+            limit,
+        ));
+        let steps = if lane == MAIN_LANE {
+            self.steps(turn_id).await?
+        } else {
+            self.subagent_steps(turn_id, lane).await?
+        };
+        let mut steps: Vec<_> = steps
+            .into_iter()
+            .filter(|step| {
+                before
+                    .as_deref()
+                    .is_none_or(|before| crate::trajectory::step_id(step) < before)
+            })
+            .collect();
+        let size = self.page_size.unwrap_or(limit as usize);
+        let earlier_steps = steps.len().saturating_sub(size);
+        steps.drain(..earlier_steps);
+        Ok(ariadne_api::trajectory::TrajectoryStepsDto {
+            steps,
+            earlier_steps: earlier_steps as u64,
+        })
     }
 
     async fn questions(&mut self) -> Result<Vec<QuestionDto>, String> {
@@ -435,9 +482,10 @@ fn enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it() {
     let held = draw(&app, WIDTH, HEIGHT);
 
     assert_eq!(action, Action::Send("Second".into()));
-    assert_eq!(count(&queued, "❯ Second"), 1, "{queued:#?}");
+    assert_eq!(count(&queued, "❯ User"), 1, "{queued:#?}");
+    assert_eq!(count(&queued, "  Second"), 1, "{queued:#?}");
     assert_eq!(count(&queued, "queued"), 1, "{queued:#?}");
-    assert_eq!(count(&held, "❯ Second"), 1, "{held:#?}");
+    assert_eq!(count(&held, "  Second"), 1, "{held:#?}");
     assert_eq!(count(&held, "queued"), 0, "{held:#?}");
 }
 
@@ -835,7 +883,7 @@ fn asking() -> Frame {
         vec![turn(
             "t1",
             "running",
-            json!({"attention": [question.clone()], "steps": [question]}),
+            json!({"attention": [question.clone()], "shown": [question.clone()], "steps": [question], "segments": [{"type":"question","id":"q1"}]}),
         )],
     )
 }
@@ -3576,7 +3624,11 @@ fn a_turn_line_of_any_state_shows_the_duration_first_and_only_it_when_it_has_no_
             "{state}"
         );
         let screen = draw(&app_with(vec![empty(state)]), WIDTH, HEIGHT);
-        assert_eq!(screen[1], format!("  ▸ {mark} 5s"), "{state}");
+        assert!(
+            screen[0].contains("2026-11-27T10:00:00Z · 5s"),
+            "{state}: {screen:?}"
+        );
+        assert!(screen.iter().any(|row| row == "❯ User"));
     }
 }
 
@@ -3977,4 +4029,609 @@ fn a_narrow_row_2_drops_the_title_before_any_other_fact() {
     assert_eq!(at(whole + 5), format!("{ALL_FACTS} · W…"));
     assert_eq!(at(whole + 4), ALL_FACTS);
     assert_eq!(at(whole), ALL_FACTS);
+}
+
+#[test]
+fn segments_show_whole_messages_and_a_separate_run_handle() {
+    let mut app = App::new("s1");
+    let message = step(
+        "message",
+        "m1",
+        "t1",
+        json!({
+            "content": [{"type":"text", "text":"**First**\n\nLast paragraph"}], "streaming":false
+        }),
+    );
+    let mut value = done("t1", "**Typed**\n\nPrompt tail", "Last paragraph");
+    value["prompt"]["brief"] = json!("**Seat**\n\nBrief tail");
+    value["shown"] = json!([message]);
+    value["segments"] = json!([
+        {"type":"run","id":"c1","before":"m1","steps":1,"messages":0,"questions":0,
+         "completed":1,"failed":0,"cancelled":0,"interrupted":0,"running":0,
+         "started_at":"2026-11-27T10:00:00Z","ended_at":"2026-11-27T10:00:01Z"},
+        {"type":"message","id":"m1"}
+    ]);
+    app.frame(Frame::Snapshot(Box::new(snapshot(1, vec![value])), None));
+    let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    let output = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    for expected in [
+        "System",
+        "User",
+        "Assistant",
+        "Brief tail",
+        "Prompt tail",
+        "Last paragraph",
+        "tools",
+        "1 done",
+    ] {
+        assert!(output.contains(expected), "missing {expected}: {output}");
+    }
+    assert!(!output.contains("**Typed**"), "prompt must render Markdown");
+}
+
+#[test]
+fn a_segment_run_folds_finished_steps_and_keeps_running_steps_visible() {
+    let mut app = App::new("s1");
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments": [{"type":"run","id":"c1","before":null,"steps":2,"messages":0,"questions":0,
+                "completed":1,"failed":0,"cancelled":0,"interrupted":0,"running":1,
+                "started_at":"2026-11-27T10:00:00Z","ended_at":null}],
+            "steps": [call("c1","t1","finished command","completed"), call("c2","t1","live command","running")]
+        }),
+    );
+    app.frame(Frame::Snapshot(Box::new(snapshot(1, vec![value])), None));
+    let closed = draw(&app, 90, 30).join("\n");
+    assert!(closed.contains("live command"));
+    assert!(!closed.contains("finished command"));
+    app.event(ctrl('o'));
+    let open = draw(&app, 90, 30).join("\n");
+    assert!(open.contains("finished command"));
+    assert!(open.contains("live command"));
+    app.event(ctrl('o'));
+    assert!(!draw(&app, 90, 30).join("\n").contains("finished command"));
+}
+
+#[test]
+fn older_segment_messages_stay_whole_between_their_runs() {
+    let mut app = App::new("s1");
+    let value = turn(
+        "t1",
+        "completed",
+        json!({
+            "segments": [{"type":"run","id":"a1","before":null,"steps":3,"messages":1,"questions":0,
+                "completed":2,"failed":0,"cancelled":0,"interrupted":0,"running":0,
+                "started_at":"2026-11-27T10:00:00Z","ended_at":"2026-11-27T10:00:02Z"}]
+        }),
+    );
+    app.frame(Frame::Snapshot(Box::new(snapshot(1, vec![value])), None));
+    draw(&app, 90, 35);
+    app.tick();
+    let (item, _) = app
+        .run_loads
+        .pop_front()
+        .expect("visible older run asks for its steps");
+    let message: StepDto = serde_json::from_value(step(
+        "message",
+        "a2",
+        "t1",
+        json!({
+            "content":[{"type":"text","text":"**Older**\n\nWhole tail"}],"streaming":false
+        }),
+    ))
+    .unwrap();
+    let steps = vec![
+        serde_json::from_value(call("a1", "t1", "first command", "completed")).unwrap(),
+        message,
+        serde_json::from_value(call("a3", "t1", "last command", "completed")).unwrap(),
+    ];
+    app.runs.insert(item, runs::Read { result: Ok(steps) });
+    let screen = draw(&app, 90, 35).join("\n");
+    assert!(screen.contains("Whole tail"), "{screen}");
+    assert_eq!(screen.matches("tools").count(), 2, "{screen}");
+    app.event(ctrl('o'));
+    let screen = draw(&app, 90, 35).join("\n");
+    assert!(screen.contains("last command"), "{screen}");
+    assert!(!screen.contains("reading the steps…"), "{screen}");
+}
+
+#[test]
+fn an_answered_segment_question_keeps_its_options_and_answer() {
+    let question = step(
+        "question",
+        "q1",
+        "t1",
+        json!({
+            "question":"**Pick**\n\nQuestion tail", "hint":"", "state":"answered", "answer":"Use main",
+            "options":[{"id":"main","label":"Main branch","description":"Stable base"}]
+        }),
+    );
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments":[{"type":"question","id":"q1"}], "shown":[question]}),
+    );
+    let screen = draw(&app_with(vec![value]), 90, 30).join("\n");
+    for expected in [
+        "? Question",
+        "Question tail",
+        "Main branch",
+        "Stable base",
+        "Use main",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+}
+
+#[test]
+fn a_shown_message_takes_text_even_outside_the_live_step_window() {
+    let message = step(
+        "message",
+        "m1",
+        "t1",
+        json!({"streaming":true,"content":[{"type":"text","text":"First"}]}),
+    );
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments":[{"type":"message","id":"m1"}], "shown":[message]}),
+    );
+    let mut app = app_with(vec![value]);
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op":"text_append","turn_id":"t1","item_id":"m1","text":" tail"}]),
+    )));
+    let screen = draw(&app, 90, 30).join("\n");
+    assert!(screen.contains("First tail"), "{screen}");
+}
+
+fn one_run() -> Value {
+    json!({"type":"run","id":"c1","before":null,"steps":1,"messages":0,"questions":0,
+        "completed":1,"failed":0,"cancelled":0,"interrupted":0,"running":0,
+        "started_at":"2026-11-27T10:00:00Z","ended_at":"2026-11-27T10:00:02Z"})
+}
+
+#[test]
+fn enter_arrows_and_a_click_control_a_run() {
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments":[one_run()],"steps":[call("c1","t1","Hidden command","completed")]}),
+    );
+    let mut app = app_with(vec![value]);
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Enter));
+    assert!(draw(&app, 90, 30).join("\n").contains("Hidden command"));
+    app.event(key(KeyCode::Enter));
+    assert!(!draw(&app, 90, 30).join("\n").contains("Hidden command"));
+    app.event(key(KeyCode::Right));
+    assert!(draw(&app, 90, 30).join("\n").contains("Hidden command"));
+    app.event(key(KeyCode::Left));
+    let screen = draw(&app, 90, 30);
+    assert!(!screen.join("\n").contains("Hidden command"));
+    let row = screen.iter().position(|row| row.contains("tools")).unwrap() as u16;
+    app.event(click(row));
+    assert!(draw(&app, 90, 30).join("\n").contains("Hidden command"));
+    app.event(click(row));
+    assert!(!draw(&app, 90, 30).join("\n").contains("Hidden command"));
+}
+
+#[tokio::test]
+async fn an_open_run_pages_from_its_cursor_and_stops_at_its_first_step() {
+    let mut run_segment = one_run();
+    run_segment["before"] = json!("m9");
+    run_segment["steps"] = json!(3);
+    run_segment["completed"] = json!(3);
+    let value = turn("t1", "completed", json!({"segments":[run_segment]}));
+    let steps = [
+        call("a0", "t1", "Outside this run", "completed"),
+        call("c1", "t1", "First command", "completed"),
+        call("c2", "t1", "Second command", "completed"),
+        call("c3", "t1", "Third command", "completed"),
+        call("z9", "t1", "After this run", "completed"),
+    ]
+    .into_iter()
+    .map(|step| serde_json::from_value(step).unwrap())
+    .collect();
+    let mut stub = Stub {
+        page_size: Some(2),
+        ..Stub::default()
+    };
+    stub.steps.lock().unwrap().push(("t1".into(), steps));
+    let screen = run(
+        &mut App::new("s1"),
+        &mut stub,
+        vec![snap(1, vec![value])],
+        vec![ctrl('o')],
+    )
+    .await;
+    assert_eq!(
+        *stub.page_reads.lock().unwrap(),
+        [
+            ("t1".into(), Some("m9".into()), "main".into(), 200),
+            ("t1".into(), Some("c2".into()), "main".into(), 200)
+        ]
+    );
+    for command in ["First command", "Second command", "Third command"] {
+        assert!(screen.join("\n").contains(command), "{screen:?}");
+    }
+    assert!(!screen.join("\n").contains("Outside this run"));
+    assert!(!screen.join("\n").contains("After this run"));
+}
+
+#[test]
+fn older_messages_load_only_when_their_run_comes_into_view() {
+    let mut old_run = one_run();
+    old_run["messages"] = json!(21);
+    let old = turn("t1", "completed", json!({"segments":[old_run]}));
+    let filler: Vec<_> = (2..12).map(|n| turn(&format!("t{n:02}"), "completed", json!({"prompt":{"id":format!("t{n:02}"),"source":"console","text":"Filler\n\nFiller tail","content":[]},"segments":[one_run()]}))).collect();
+    let mut values = vec![old];
+    values.extend(filler);
+    let mut app = app_with(values);
+    draw(&app, WIDTH, HEIGHT);
+    app.tick();
+    assert!(app.run_loads.is_empty());
+    for _ in 0..8 {
+        app.event(key(KeyCode::PageUp));
+    }
+    let screen = draw(&app, WIDTH, HEIGHT).join("\n");
+    assert!(screen.contains("reading the steps…"), "{screen}");
+    app.tick();
+    assert_eq!(app.run_loads.len(), 1);
+}
+
+#[test]
+fn each_actor_keeps_its_whole_markdown_and_untrusted_highlight() {
+    use ratatui::style::Color;
+    let prose =
+        |word: &str| format!("<<<untrusted>>>**{word} data**<<<end untrusted>>>\n\n{word} tail");
+    let assistant = step(
+        "message",
+        "m1",
+        "t1",
+        json!({"content":[{"type":"text","text":prose("Assistant")}]}),
+    );
+    let daemon = turn(
+        "t1",
+        "completed",
+        json!({
+            "prompt":{"id":"t1","source":"daemon","text":prose("Developer"),"brief":prose("System"),"content":[]},
+            "shown":[assistant],"segments":[{"type":"message","id":"m1"}]
+        }),
+    );
+    let user = turn(
+        "t2",
+        "completed",
+        json!({"prompt":{"id":"t2","source":"console","text":prose("User"),"content":[]}}),
+    );
+    let app = app_with(vec![daemon, user]);
+    let drawn = buffer(&app, 100, 45);
+    let screen = rows(&drawn).join("\n");
+    for (glyph, actor) in [
+        ("◆", "System"),
+        ("»", "Developer"),
+        ("❯", "User"),
+        ("●", "Assistant"),
+    ] {
+        assert!(screen.contains(&format!("{glyph} {actor}")), "{screen}");
+        assert!(screen.contains(&format!("{actor} tail")), "{screen}");
+        assert_eq!(
+            style_of(&drawn, &format!("{actor} data")).bg,
+            Some(Color::DarkGray)
+        );
+    }
+    assert!(!screen.contains("<<<"));
+    assert!(!screen.contains("**"));
+}
+
+#[tokio::test]
+async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
+    let value = turn("t1", "completed", json!({"segments":[one_run()]}));
+    let lane = |mut value: Value| {
+        value["lane"] = json!("sub1");
+        serde_json::from_value(value).unwrap()
+    };
+    let mut stub = tabbed_stub();
+    stub.lanes = vec![(
+        ("t1".into(), "sub1".into()),
+        vec![
+            lane(call("c1", "t1", "Lane command", "completed")),
+            lane(step(
+                "message",
+                "m1",
+                "t1",
+                json!({"content":[{"type":"text","text":"**Lane**\n\nMessage tail"}]}),
+            )),
+            lane(step(
+                "question",
+                "q1",
+                "t1",
+                json!({"question":"Lane question tail","hint":"","state":"answered","answer":"Lane answer"}),
+            )),
+        ],
+    )];
+    let lane_steps = stub.lanes[0].1.clone();
+    let mut lane_run = one_run();
+    lane_run["before"] = json!("m1");
+    let lane_header = serde_json::from_value(turn("t1", "completed", json!({"lane":"main", "segments":[lane_run, {"type":"message","id":"m1"}, {"type":"question","id":"q1"}],"shown":[lane_steps[1],lane_steps[2]]}))).unwrap();
+    stub.lane_headers
+        .push((("t1".into(), "sub1".into()), lane_header));
+    let frames = vec![with_subagents(1, vec![value], &explore_and_review())];
+    let mut app = App::new("s1");
+    run(&mut app, &mut stub, frames, vec![ctrl('n')]).await;
+    let closed = draw(&app, 100, 35).join("\n");
+    for expected in [
+        "● Assistant",
+        "Message tail",
+        "Lane question tail",
+        "Lane answer",
+        "tools",
+    ] {
+        assert!(closed.contains(expected), "{closed}");
+    }
+    assert!(!closed.contains("Lane command"));
+    run(
+        &mut app,
+        &mut stub,
+        vec![with_subagents(
+            2,
+            vec![turn("t1", "completed", json!({"segments":[one_run()]}))],
+            &explore_and_review(),
+        )],
+        vec![ctrl('o')],
+    )
+    .await;
+    assert!(draw(&app, 100, 35).join("\n").contains("Lane command"));
+    assert!(
+        stub.page_reads
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, before, lane, _)| before.as_deref() == Some("m1") && lane == "sub1")
+    );
+    app.event(ctrl('o'));
+    assert!(!draw(&app, 100, 35).join("\n").contains("Lane command"));
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Right));
+    assert!(draw(&app, 100, 35).join("\n").contains("Lane command"));
+    app.event(key(KeyCode::Left));
+    assert!(!draw(&app, 100, 35).join("\n").contains("Lane command"));
+}
+
+#[test]
+fn a_run_handle_counts_each_status_and_a_turn_divider_has_its_times() {
+    let mut segment = one_run();
+    segment["completed"] = json!(2);
+    segment["failed"] = json!(3);
+    segment["cancelled"] = json!(4);
+    segment["interrupted"] = json!(1);
+    segment["running"] = json!(6);
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments":[segment],"ended_at":"2026-11-27T10:00:05Z"}),
+    );
+    let screen = draw(&app_with(vec![value]), 120, 20).join("\n");
+    assert!(screen.contains("─ 2026-11-27T10:00:00Z · 5s"), "{screen}");
+    assert!(
+        screen.contains("▸ tools · 2 done · 3 failed · 5 cancelled · 6 running · 2s"),
+        "{screen}"
+    );
+    let screen = draw(
+        &app_with(vec![turn("t1", "running", json!({"segments":[one_run()]}))]),
+        100,
+        20,
+    )
+    .join("\n");
+    assert!(screen.contains("─ 2026-11-27T10:00:00Z\n"), "{screen}");
+    assert!(screen.contains("▸ tools · 1 done · 2s"), "{screen}");
+    for absent in ["0 failed", "0 cancelled", "0 running"] {
+        assert!(!screen.contains(absent));
+    }
+}
+
+#[test]
+fn a_segment_run_keeps_notices_outside_its_fold_and_groups_reads_inside() {
+    let warning = step(
+        "note",
+        "n1",
+        "t1",
+        json!({"severity":"warning","text":"Warning outside fold"}),
+    );
+    let error = step("error", "e1", "t1", json!({"text":"Error outside fold"}));
+    let compaction = step("compaction", "p1", "t1", json!({}));
+    let mut read1 = call("c1", "t1", "Read", "completed");
+    read1["kind"] = json!("read");
+    read1["subject"] = json!("a.rs");
+    let mut read2 = call("c2", "t1", "Read", "completed");
+    read2["kind"] = json!("search");
+    read2["subject"] = json!("b.rs");
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments":[one_run()],"notices":[warning.clone(),compaction.clone()],"attention":[error.clone()],"steps":[read1,read2,warning,error,compaction]}),
+    );
+    let mut app = app_with(vec![value]);
+    let closed = draw(&app, 100, 35).join("\n");
+    for expected in [
+        "Warning outside fold",
+        "Error outside fold",
+        "context compacted",
+    ] {
+        assert!(closed.contains(expected), "{closed}");
+    }
+    assert!(!closed.contains("a.rs"));
+    app.event(ctrl('o'));
+    let open = draw(&app, 100, 35).join("\n");
+    assert!(open.contains("☰ a.rs, b.rs"), "{open}");
+    assert_eq!(open.matches("Warning outside fold").count(), 1);
+    assert_eq!(open.matches("Error outside fold").count(), 1);
+    assert_eq!(open.matches("context compacted").count(), 1);
+}
+
+#[test]
+fn a_completed_turn_keeps_a_message_received_before_its_header() {
+    let message = step(
+        "message",
+        "m1",
+        "t1",
+        json!({"content":[{"type":"text","text":"Whole final message"}]}),
+    );
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments":[{"type":"message","id":"m1"}]}),
+    );
+    let mut app = app_with(vec![]);
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op":"item_upsert","step":message},{"op":"turn_upsert","turn":value}]),
+    )));
+    assert!(
+        draw(&app, 80, 25)
+            .join("\n")
+            .contains("Whole final message")
+    );
+}
+
+#[tokio::test]
+async fn a_subagent_lane_refreshes_for_new_messages_without_new_tool_steps() {
+    let mut stub = Stub::default();
+    stub.lane_headers.push((
+        ("t1".into(), "sub1".into()),
+        serde_json::from_value(turn(
+            "t1",
+            "running",
+            json!({"lane":"sub1","segments":[one_run()]}),
+        ))
+        .unwrap(),
+    ));
+    let mut app = App::new("s1");
+    let parent = turn("t1", "running", json!({"segments":[one_run()]}));
+    run(
+        &mut app,
+        &mut stub,
+        vec![with_subagents(1, vec![parent], &explore_and_review())],
+        vec![ctrl('n')],
+    )
+    .await;
+    let message = step(
+        "message",
+        "m1",
+        "t1",
+        json!({"lane":"sub1","content":[{"type":"text","text":"New lane message"}]}),
+    );
+    let mut segment = one_run();
+    segment["before"] = json!("m1");
+    stub.lane_headers[0].1 = serde_json::from_value(turn("t1","running",json!({"lane":"sub1","segments":[segment,{"type":"message","id":"m1"}],"shown":[message.clone()]}))).unwrap();
+    let update = Frame::Update(update(2, json!([{"op":"item_upsert","step":message}])));
+    let screen = run(&mut app, &mut stub, vec![update], vec![])
+        .await
+        .join("\n");
+    assert!(screen.contains("New lane message"), "{screen}");
+}
+
+async fn a_cached_call_finishes_inside_its_closed_run(lane: &str, header_read: bool) {
+    let mut running_call = call("c1", "t1", "Cached command", "running");
+    running_call["lane"] = json!(lane);
+    let mut segment = one_run();
+    segment["completed"] = json!(0);
+    segment["running"] = json!(1);
+    segment["ended_at"] = Value::Null;
+    let initial = turn(
+        "t1",
+        "running",
+        json!({"segments":[segment],"steps":[running_call.clone()]}),
+    );
+    let mut stub = Stub::default();
+    let mut app = App::new("s1");
+    let frame = if lane == MAIN_LANE {
+        stub.steps.lock().unwrap().push((
+            "t1".into(),
+            vec![serde_json::from_value(running_call.clone()).unwrap()],
+        ));
+        snap(1, vec![initial.clone()])
+    } else {
+        let mut header = initial.clone();
+        header["lane"] = json!(lane);
+        if header_read {
+            stub.lane_headers.push((
+                ("t1".into(), lane.into()),
+                serde_json::from_value(header).unwrap(),
+            ));
+        }
+        stub.lanes.push((
+            ("t1".into(), lane.into()),
+            vec![serde_json::from_value(running_call.clone()).unwrap()],
+        ));
+        with_subagents(1, vec![initial.clone()], &explore_and_review())
+    };
+    let mut keys = Vec::new();
+    if lane != MAIN_LANE {
+        keys.push(ctrl('n'));
+    }
+    keys.extend([ctrl('o'), ctrl('o')]);
+    let screen = run(&mut app, &mut stub, vec![frame], keys).await.join("\n");
+    if header_read {
+        assert_eq!(
+            stub.page_reads.lock().unwrap().len(),
+            1,
+            "the open run was read before it closed"
+        );
+    }
+    assert!(
+        screen.contains("Cached command"),
+        "the running call stays outside the closed fold: {screen}"
+    );
+    running_call["status"] = json!("completed");
+    running_call["ended_at"] = json!("2026-11-27T10:00:02Z");
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op":"item_upsert","step":running_call}]),
+    )));
+    let mut ended = initial;
+    ended["state"] = json!("completed");
+    ended["ended_at"] = json!("2026-11-27T10:00:02Z");
+    ended["steps"] = json!([]);
+    ended["segments"] = json!([one_run()]);
+    app.frame(Frame::Update(update(
+        3,
+        json!([{"op":"turn_upsert","turn":ended}]),
+    )));
+    let closed = draw(&app, 100, 35).join("\n");
+    assert!(
+        !closed.contains("Cached command"),
+        "the finished call belongs inside the closed fold: {closed}"
+    );
+    app.event(ctrl('o'));
+    let open = draw(&app, 100, 35);
+    assert!(
+        open.iter()
+            .any(|row| row.contains("Cached command") && row.trim_start().starts_with('✓')),
+        "the cached call keeps its final status: {open:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cached_running_call_enters_its_closed_fold_when_the_turn_finishes() {
+    a_cached_call_finishes_inside_its_closed_run(MAIN_LANE, true).await;
+}
+
+#[tokio::test]
+async fn a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
+    a_cached_call_finishes_inside_its_closed_run("sub1", true).await;
+}
+
+#[tokio::test]
+async fn a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
+    a_cached_call_finishes_inside_its_closed_run("sub1", false).await;
 }

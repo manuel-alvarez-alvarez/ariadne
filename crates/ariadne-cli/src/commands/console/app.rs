@@ -307,6 +307,60 @@ impl Host for Posts<'_> {
             .map_err(|e| format!("the steps of the subagent could not be read: {e}"))
     }
 
+    async fn lane_turn(
+        &mut self,
+        turn_id: &str,
+        lane: &str,
+    ) -> Result<Option<ariadne_api::trajectory::TurnDto>, String> {
+        let mut before = None;
+        loop {
+            let snapshot = self
+                .client
+                .trajectory(
+                    self.id,
+                    &ariadne_api::trajectory::TrajectoryQuery {
+                        before,
+                        limit: Some(50),
+                        subagent: Some(lane.to_string()),
+                    },
+                )
+                .await
+                .map_err(|error| error.human())?;
+            if let Some(turn) = snapshot.turns.iter().find(|turn| turn.id == turn_id) {
+                return Ok(Some(turn.clone()));
+            }
+            if !snapshot.has_older {
+                return Ok(None);
+            }
+            let Some(first) = snapshot.turns.first() else {
+                return Ok(None);
+            };
+            before = Some(first.id.clone());
+        }
+    }
+
+    async fn step_page(
+        &mut self,
+        turn_id: &str,
+        before: Option<String>,
+        lane: &str,
+        limit: u32,
+    ) -> Result<ariadne_api::trajectory::TrajectoryStepsDto, String> {
+        self.client
+            .trajectory_steps(
+                self.id,
+                turn_id,
+                &ariadne_api::trajectory::TrajectoryStepsQuery {
+                    before,
+                    limit: Some(limit),
+                    subagent: (lane != ariadne_api::trajectory::MAIN_LANE)
+                        .then(|| lane.to_string()),
+                },
+            )
+            .await
+            .map_err(|error| format!("the steps could not be read: {}", error.human()))
+    }
+
     async fn detail(&mut self, step_id: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
         self.client
             .trajectory_item(self.id, step_id, &TrajectoryItemQuery { raw })
@@ -695,6 +749,8 @@ mod tests {
     async fn the_host_reads_a_detail_and_the_steps_of_a_subagent_from_their_routes() {
         let asked: Arc<Mutex<Vec<String>>> = Arc::default();
         let seen = asked.clone();
+        let step_queries: Arc<Mutex<Vec<String>>> = Arc::default();
+        let step_seen = step_queries.clone();
         let router = Router::new()
             .route(
                 "/v1/sessions/s1/trajectory/items/c1",
@@ -712,17 +768,21 @@ mod tests {
             )
             .route(
                 "/v1/sessions/s1/trajectory/turns/t1/steps",
-                get(|request: axum::extract::Request| async move {
-                    let query = request.uri().query().unwrap_or_default().to_string();
-                    let steps = match query.contains("subagent=sub1") {
-                        true => vec![json!({
-                            "type": "note", "id": "n1", "turn_id": "t1", "lane": "sub1",
-                            "created_at": "2026-11-27T10:00:00Z", "origin": "x",
-                            "severity": "info", "text": "inside"
-                        })],
-                        false => vec![],
-                    };
-                    axum::Json(json!({"steps": steps, "earlier_steps": 0}))
+                get(move |request: axum::extract::Request| {
+                    let step_seen = step_seen.clone();
+                    async move {
+                        let query = request.uri().query().unwrap_or_default().to_string();
+                        step_seen.lock().unwrap().push(query.clone());
+                        let steps = match query.contains("subagent=sub1") {
+                            true => vec![json!({
+                                "type": "note", "id": "n1", "turn_id": "t1", "lane": "sub1",
+                                "created_at": "2026-11-27T10:00:00Z", "origin": "x",
+                                "severity": "info", "text": "inside"
+                            })],
+                            false => vec![],
+                        };
+                        axum::Json(json!({"steps": steps, "earlier_steps": 0}))
+                    }
                 }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -736,11 +796,52 @@ mod tests {
 
         let detail = host.detail("c1", true).await.unwrap();
         let steps = host.subagent_steps("t1", "sub1").await.unwrap();
+        let page = host
+            .step_page("t1", Some("m9".into()), "sub1", 17)
+            .await
+            .unwrap();
         server.abort();
 
         assert_eq!(detail.detail_rev, 2);
         assert_eq!(*asked.lock().unwrap(), vec!["raw=true".to_string()]);
         assert_eq!(steps.len(), 1);
+        assert_eq!(page.steps.len(), 1);
+        assert_eq!(
+            step_queries.lock().unwrap().last().unwrap(),
+            "before=m9&limit=17&subagent=sub1"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_host_reads_the_subagent_header_through_the_lane_query() {
+        let queries: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = queries.clone();
+        let router = Router::new().route("/v1/sessions/s1/trajectory", get(move |request: axum::extract::Request| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(request.uri().query().unwrap_or_default().to_string());
+                let mut value = snapshot(1);
+                value["turns"] = json!([{
+                    "id":"t1","lane":"sub1","prompt":null,"state":"completed","stop_reason":null,
+                    "started_at":"2026-11-27T10:00:00Z","ended_at":"2026-11-27T10:00:01Z",
+                    "activity":{"steps":0,"tool_calls":0,"files_changed":0,"failed":0,"cancelled":0,"thoughts":0,"subagents":0},
+                    "steps":[],"earlier_steps":0,"attention":[],"attention_more":0,"notices":[],"notices_more":0,"answer":[],"segments":[],"shown":[]
+                }]);
+                axum::Json(value)
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = Client::tcp(format!("http://{address}"));
+        let mut host = Posts {
+            client: &client,
+            id: "s1",
+        };
+        let turn = host.lane_turn("t1", "sub1").await.unwrap().unwrap();
+        server.abort();
+        assert_eq!(turn.lane, "sub1");
+        assert_eq!(*queries.lock().unwrap(), ["limit=50&subagent=sub1"]);
     }
 
     /// The stored model is the session row's, and a session the daemon does
