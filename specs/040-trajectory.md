@@ -362,21 +362,24 @@ Out:
     client sees, in this order, as far as the budget goes:
     - each shown turn whole, newest turn first: its prompt, its answer, its
       newest 100 permissions and questions that wait, its newest 20 errors
-      with their diagnoses, and its newest 20 notices, each compaction with
-      its newest update wherever it is (rule 27), the limits of rule 16. The first turn
-      whose whole does not fit is not shown, nor any older one, so each shown
-      turn holds the `attention` a warm hub holds. The newest turn shows its
-      prompt and answer even where its whole does not fit;
+      with their diagnoses, its newest 20 notices, each compaction with
+      its newest update wherever it is (rule 27), the limits of rule 16,
+      and the messages and questions of its `shown` with their newest
+      changes (rule 56). The wholes take at most four fifths of the
+      budget. The first turn whose whole does not fit is not shown, nor any
+      older one, so each shown turn holds the `attention` and the `shown`
+      a warm hub holds. The newest turn shows its prompt and answer even
+      where its whole does not fit. The fifth left is for the rows below: a
+      hundred rows of the 500 hold a window of 50 calls. The largest whole,
+      of 100 waiting steps, 20 errors, 20 notices and 20 shown messages
+      with their changes, is about 320 rows, and fits;
     - the last 50 steps of the newest turn's lane if it runs, each with its
       newest change, newest step first;
     - the attention of the older turns that a read holds outside the shown
       ones (rule 39), one step at a time;
     - the first event of each plan, its newest update and its newest
       event, which can be a `plan_removed` (rule 32);
-    - the first event and the newest update of each subagent;
-   - the messages and the questions that each shown turn names in its
-     `segments`, newest turn first and newest step first, each with its
-     newest change (rule 58).
+    - the first event and the newest update of each subagent.
 39. A read also holds the older turns with attention, outside the turns it
     shows, so that a later answer or diagnosis finds its step: every turn
     with a permission or a question that waits, and the newest 20 turns with
@@ -388,7 +391,9 @@ Out:
 
 41. `GET /v1/sessions/{id}/trajectory` answers the snapshot: `rev`,
     `session`, the newest `limit` turns oldest first (20 by default, at most
-    50), `has_older`, `subagents` and `plans`.
+    50), `has_older`, `subagents` and `plans`. The turns are the newest that
+    fit the budget of a read whole (rule 38): a warm hub's snapshot chooses
+    them by the same rule, so it is no larger than a read.
 42. With `before=<turn_id>`, it answers the whole turns older than that
     turn, read from the store, at `rev` 0. The prompt of `before` closes the
     last of them as it closed it in the session.
@@ -563,7 +568,7 @@ Out:
 58. The fold builds the segments of each lane as its steps open, so a header
     built at each event copies them and counts nothing again. A cold read
     and a warm hub give the same `segments` and the same `shown` for the
-    same events.
+    same events, and choose the same turns (rules 38, 41).
 
 ## Acceptance criteria
 
@@ -906,13 +911,22 @@ Out:
     `read.rs::a_warm_fold_and_a_cold_read_give_the_same_segments`.
 98. A subagent's trajectory gives the segments of its lane (rules 43, 56):
     `fold.rs::a_subagents_trajectory_gives_the_segments_of_its_lane`.
-99. The messages and questions a turn shows load after the plans and the
-    subagents, and the read stays in its budget (rules 36, 38):
-    `read.rs::the_shown_messages_load_after_the_plans_and_the_subagents`.
+99. Twenty closed turns of 25 messages and 20 warnings each, read with the
+    budget of a read, show the turns whose wholes fit, each with its whole
+    `shown`; the plan and the subagent load; and a warm snapshot of the
+    same events is the same snapshot, its segments, counts and times
+    included (rules 36, 38, 41, 56, 58):
+    `read.rs::twenty_long_turns_show_whole_windows_within_the_budget`.
+    A long open keeps its whole turns within the four fifths (rule 38):
+    `read.rs::the_open_of_a_long_session_reads_a_bounded_count_of_payloads`.
 100. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold `TurnSegmentDto`,
      its three kinds and `RunSegmentDto`, and the schema requires
      `segments` and `shown`:
      `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
+101. A leading run longer than a page of the steps route pages from its
+     cursor, and on from the first step of each page, to its first step,
+     every step once and in order (rules 44, 57):
+     `read.rs::a_leading_run_longer_than_a_page_pages_on_from_each_page`.
 
 Rules 10 and 12 hold in the tests above: every fold test puts its events in
 the running turn, and
@@ -934,10 +948,6 @@ The steps route reads the stored events. A message that still streams is in
 the stream, and not yet in a page.
 
 A page with `before` holds the subagents and plans of its own read.
-
-The messages and questions of `shown` load last in a read (rule 38). A read
-whose budget runs out first shows fewer of them, and `segments` still names
-each one.
 
 A call of more than 500 stored events shows the fields of its opener and its
 newest 499. An agent that sends each field only once, and not the whole call

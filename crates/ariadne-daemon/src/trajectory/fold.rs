@@ -28,6 +28,7 @@ use ariadne_core::event_facts::{EventFacts, facts_of, lane_of as event_lane};
 use ariadne_core::models::agent_of;
 use ariadne_store::{EventHead, SessionDisplayState};
 
+use super::read::{READ_EVENTS, Whole, choose};
 use super::steps::{
     append_text, apply_display, blocks_of, brief_of, commands_of, content_of, is_terminal, lane_of,
     locations_of, merge_call, merge_call_facts, new_call, permission_options, status_of, step_id,
@@ -1256,7 +1257,30 @@ impl Fold {
                 .collect(),
             None => self.turns.iter().collect(),
         };
-        let skip = turns.len().saturating_sub(limit);
+        let mut skip = turns.len().saturating_sub(limit);
+        // The newest turns that fit the budget of a read whole, as a cold
+        // read chooses them (rule 38): a snapshot is no larger than a read.
+        let actions: Vec<Vec<String>> = turns[skip..]
+            .iter()
+            .rev()
+            .map(|turn| self.action_ids(turn))
+            .collect();
+        let wholes: Vec<Whole> = turns[skip..]
+            .iter()
+            .rev()
+            .zip(&actions)
+            .map(|(turn, actions)| Whole {
+                prompt: turn.prompt.as_ref().map(|prompt| prompt.id.as_str()),
+                lanes: &turn.lanes,
+                answer: turn
+                    .lanes
+                    .get(MAIN_LANE)
+                    .and_then(|lane| lane.answer.as_deref()),
+                actions,
+            })
+            .collect();
+        let (shown, _) = choose(&wholes, subagent.unwrap_or(MAIN_LANE), &[], READ_EVENTS);
+        skip = turns.len() - shown;
         TrajectorySnapshotDto {
             rev,
             session: self.displayed_session(),
