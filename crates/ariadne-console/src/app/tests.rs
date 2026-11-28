@@ -3884,3 +3884,73 @@ fn a_click_on_a_link_of_the_strip_changes_the_tab() {
     app.event(at(2));
     assert_eq!(app.tab, None, "the main link goes back");
 }
+
+const ALL_FACTS: &str = " agent · develop · local · claude-acp · Opus 5.5 · high · Code · context 45% · 12.4k in 3.1k out · $0.42";
+
+#[test]
+fn row_1_shows_the_state_mark_and_word_and_the_keys_hint_and_row_2_the_facts() {
+    let screen = draw(&with_state(), 120, HEIGHT);
+    assert_eq!(bottom_row(&screen), keyed(" ◐ thinking", 120));
+    assert_eq!(facts_row(&screen), ALL_FACTS);
+    // The two rows end the screen and replace the status row and the footer.
+    assert_eq!(screen.last().unwrap(), &facts_row(&screen), "{screen:#?}");
+    for word in ["↑", "tab", "enter", "pgup"] {
+        assert!(!bottom_row(&screen).contains(word), "{word}");
+    }
+}
+
+#[test]
+fn a_narrow_row_2_drops_whole_facts_in_rank_order_and_row_1_drops_the_keys_hint_last() {
+    let app = with_state();
+    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    let mut rest = ALL_FACTS.to_string();
+    assert_eq!(at(rest.chars().count()), rest);
+    // The least important fact goes first: the host, the agent, the effort,
+    // the mode, the cost, the tokens, the step, then the context, the model
+    // and the seat. One column short of a fact drops it whole.
+    for drop in [
+        " · local",
+        " · claude-acp",
+        " · high",
+        " · Code",
+        " · $0.42",
+        " · 12.4k in 3.1k out",
+        " · develop",
+    ] {
+        let width = rest.chars().count();
+        rest = rest.replacen(drop, "", 1);
+        assert_eq!(at(width - 1), rest, "short of the fact before{drop}");
+        assert_eq!(at(rest.chars().count()), rest, "without{drop}");
+    }
+    assert_eq!(rest, " agent · Opus 5.5 · context 45%");
+    assert_eq!(at(rest.chars().count() - 1), " agent · Opus 5.5");
+    assert_eq!(at(16), " agent");
+    // Row 1: the keys hint goes after every fact of its left side.
+    let one = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    assert_eq!(one(20), keyed(" ◐ thinking", 20));
+    assert_eq!(one(10), keyed("", 10));
+    assert_eq!(one(9), "");
+}
+
+#[test]
+fn row_2_ends_with_the_session_title_the_host_read() {
+    let mut app = with_state();
+    app.named("Add the frobnicator");
+    let row = facts_row(&draw(&app, 140, HEIGHT));
+    assert_eq!(row, format!("{ALL_FACTS} · Add the frobnicator"));
+}
+
+#[test]
+fn a_narrow_row_2_drops_the_title_before_any_other_fact() {
+    let mut app = with_state();
+    app.named("Work");
+    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    let whole = ALL_FACTS.chars().count();
+    assert_eq!(at(whole + 7), format!("{ALL_FACTS} · Work"));
+    // Short of that the title is cut, and short of an ellipsis and a letter
+    // it is gone, while every other fact is whole.
+    assert_eq!(at(whole + 6), format!("{ALL_FACTS} · Wo…"));
+    assert_eq!(at(whole + 5), format!("{ALL_FACTS} · W…"));
+    assert_eq!(at(whole + 4), ALL_FACTS);
+    assert_eq!(at(whole), ALL_FACTS);
+}
