@@ -58,7 +58,51 @@ impl Store {
         source: &str,
         usage: TokenUsage,
     ) -> Result<Option<TokenUsage>> {
+        self.write_session_usage(session_id, source, usage, None)
+            .await
+    }
+
+    /// The same write for the report an event carries. Every write is
+    /// stamped with a durable sequence: the event's position here, and a
+    /// new position for a write made outside an event. The
+    /// position is stored, so it holds across restarts and never depends on
+    /// the wall clock. A report whose position is behind the stamp already
+    /// held is dropped: one seen again after a newer write never replaces it,
+    /// whatever its counters say.
+    pub async fn upsert_session_usage_of_event(
+        &self,
+        session_id: &str,
+        source: &str,
+        usage: TokenUsage,
+        event_id: &str,
+    ) -> Result<Option<TokenUsage>> {
+        self.write_session_usage(session_id, source, usage, Some(event_id))
+            .await
+    }
+
+    async fn write_session_usage(
+        &self,
+        session_id: &str,
+        source: &str,
+        usage: TokenUsage,
+        event_id: Option<&str>,
+    ) -> Result<Option<TokenUsage>> {
         let mut tx = self.w().begin().await?;
+        let report_seq: i64 = match event_id {
+            Some(id) => {
+                sqlx::query_scalar("SELECT report_seq FROM agent_events WHERE id = ?")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await?
+            }
+            None => {
+                sqlx::query_scalar(
+                    "UPDATE usage_report_order SET position = position + 1 RETURNING position",
+                )
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
         let held: Option<(i64, i64, i64)> = sqlx::query_as(
             "SELECT input_tokens, cached_input_tokens, output_tokens
                FROM session_usage WHERE session_id = ? AND source = ?",
@@ -67,18 +111,21 @@ impl Store {
         .bind(source)
         .fetch_optional(&mut *tx)
         .await?;
-        let changed = sqlx::query(
+        let written = sqlx::query(
             "INSERT INTO session_usage (session_id, source, input_tokens,
-                                        cached_input_tokens, output_tokens, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)
+                                        cached_input_tokens, output_tokens, updated_at, report_seq)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (session_id, source) DO UPDATE
                 SET input_tokens        = excluded.input_tokens,
                     cached_input_tokens = excluded.cached_input_tokens,
                     output_tokens       = excluded.output_tokens,
-                    updated_at          = excluded.updated_at
-              WHERE input_tokens        <> excluded.input_tokens
-                 OR cached_input_tokens <> excluded.cached_input_tokens
-                 OR output_tokens       <> excluded.output_tokens",
+                    updated_at          = CASE WHEN input_tokens        <> excluded.input_tokens
+                                                 OR cached_input_tokens <> excluded.cached_input_tokens
+                                                 OR output_tokens       <> excluded.output_tokens
+                                               THEN excluded.updated_at ELSE updated_at END,
+                    report_seq          = excluded.report_seq
+              WHERE report_seq IS NULL OR report_seq < excluded.report_seq
+                 OR (? AND report_seq = excluded.report_seq)",
         )
         .bind(session_id)
         .bind(source)
@@ -86,11 +133,22 @@ impl Store {
         .bind(stored(usage.cached_input_tokens))
         .bind(stored(usage.output_tokens))
         .bind(now())
+        .bind(report_seq)
+        .bind(event_id.is_none())
         .execute(&mut *tx)
         .await?
         .rows_affected()
             > 0;
         tx.commit().await?;
+        let changed = written
+            && held.is_none_or(|(input, cached, output)| {
+                (input, cached, output)
+                    != (
+                        stored(usage.input_tokens),
+                        stored(usage.cached_input_tokens),
+                        stored(usage.output_tokens),
+                    )
+            });
         if !changed {
             return Ok(None);
         }

@@ -149,22 +149,23 @@ const FACTS_FILL: &str = "agent_event_facts";
 /// What `create_event` runs, whole: one statement, which is what keeps the
 /// lock over it short.
 const CREATE_EVENT: &str =
-    "INSERT INTO agent_events (id, session_id, task_id, kind, payload, payload_codec, created_at, relay_key, lane, facts)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    "INSERT INTO agent_events (id, session_id, task_id, kind, payload, payload_codec, created_at, relay_key, lane, facts, effects_applied)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(relay_key) DO NOTHING
      RETURNING *";
 
 impl Store {
     pub async fn create_event(&self, new: NewAgentEvent) -> Result<AgentEvent> {
-        self.insert_event(new, None).await
+        Ok(self.insert_event(new, None).await?.0)
     }
 
     /// Replaying one relay effect returns its original event without publishing it twice.
+    /// The flag is `true` only where this call stored the event.
     pub async fn create_event_once(
         &self,
         new: NewAgentEvent,
         relay_key: &str,
-    ) -> Result<AgentEvent> {
+    ) -> Result<(AgentEvent, bool)> {
         self.insert_event(new, Some(relay_key)).await
     }
 
@@ -172,7 +173,7 @@ impl Store {
         &self,
         new: NewAgentEvent,
         relay_key: Option<&str>,
-    ) -> Result<AgentEvent> {
+    ) -> Result<(AgentEvent, bool)> {
         // Packed before the lock: `event_order` also holds up every live
         // console chunk of every session, so it covers the one statement and
         // nothing else.
@@ -198,18 +199,41 @@ impl Store {
             .bind(relay_key)
             .bind(lane)
             .bind(facts)
+            .bind(relay_key.is_none())
             .fetch_optional(self.w())
             .await?;
         if let Some(event) = event {
             self.publish(Change::AgentEventCreated(event.clone()));
-            return Ok(event);
+            return Ok((event, true));
         }
-        Ok(
+        Ok((
             sqlx::query_as("SELECT * FROM agent_events WHERE relay_key = ?")
                 .bind(relay_key)
                 .fetch_one(self.r())
                 .await?,
+            false,
+        ))
+    }
+
+    /// Whether the session updates an event moves were all written. A relay
+    /// event is stored first and applied after, so one the daemon stopped
+    /// over reads `false` until `mark_event_applied`.
+    pub async fn event_effects_applied(&self, id: &str) -> Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT effects_applied FROM agent_events WHERE id = ?")
+                .bind(id)
+                .fetch_one(self.w())
+                .await?,
         )
+    }
+
+    /// Record that every update an event moves was written.
+    pub async fn mark_event_applied(&self, id: &str) -> Result<()> {
+        sqlx::query("UPDATE agent_events SET effects_applied = 1 WHERE id = ?")
+            .bind(id)
+            .execute(self.w())
+            .await?;
+        Ok(())
     }
 
     /// Every event a session has produced, in order: the whole transcript an
