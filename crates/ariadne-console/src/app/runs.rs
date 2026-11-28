@@ -9,6 +9,39 @@ pub(super) struct Read {
 }
 
 impl App {
+    /// Keep read steps current even when their fold is closed.
+    pub(super) fn update_run_step(&mut self, step: &StepDto) {
+        let turn = crate::trajectory::step_turn(step);
+        let id = crate::trajectory::step_id(step);
+        let lane = lane_of(step);
+        for (item, read) in &mut self.runs {
+            if let Item::Run {
+                turn: held_turn,
+                lane: held_lane,
+                ..
+            } = item
+                && held_turn == turn
+                && held_lane == lane
+                && let Ok(steps) = &mut read.result
+                && let Some(held) = steps
+                    .iter_mut()
+                    .find(|held| crate::trajectory::step_id(held) == id)
+            {
+                *held = step.clone();
+            }
+        }
+        if let Some(held) = self
+            .lane_turns
+            .get_mut(&(turn.to_string(), lane.to_string()))
+        {
+            for kept in held.steps.iter_mut().chain(held.shown.iter_mut()) {
+                if crate::trajectory::step_id(kept) == id {
+                    *kept = step.clone();
+                }
+            }
+        }
+    }
+
     pub(super) fn run_item(turn: &TurnDto, run: &RunSegmentDto) -> Item {
         Item::Run {
             turn: turn.id.clone(),

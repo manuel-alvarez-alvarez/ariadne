@@ -576,12 +576,14 @@ impl App {
                                 Touched::Subagent(id) => {
                                     self.asked_lanes.retain(|((_, lane), _, _)| lane != &id)
                                 }
-                                Touched::Item(step) if lane_of(&step) != MAIN_LANE => {
+                                Touched::Item(step) => {
+                                    self.update_run_step(&step);
                                     let lane = lane_of(&step);
-                                    if matches!(
-                                        step.as_ref(),
-                                        StepDto::Message(_) | StepDto::Question(_)
-                                    ) || !is_live(&step)
+                                    if lane != MAIN_LANE
+                                        && (matches!(
+                                            step.as_ref(),
+                                            StepDto::Message(_) | StepDto::Question(_)
+                                        ) || !is_live(&step))
                                     {
                                         self.asked_lanes.retain(|((_, held), _, _)| held != lane);
                                     }

@@ -4535,3 +4535,90 @@ async fn a_subagent_lane_refreshes_for_new_messages_without_new_tool_steps() {
         .join("\n");
     assert!(screen.contains("New lane message"), "{screen}");
 }
+
+async fn a_cached_call_finishes_inside_its_closed_run(lane: &str) {
+    let mut running_call = call("c1", "t1", "Cached command", "running");
+    running_call["lane"] = json!(lane);
+    let mut segment = one_run();
+    segment["completed"] = json!(0);
+    segment["running"] = json!(1);
+    segment["ended_at"] = Value::Null;
+    let initial = turn(
+        "t1",
+        "running",
+        json!({"segments":[segment],"steps":[running_call.clone()]}),
+    );
+    let mut stub = Stub::default();
+    let mut app = App::new("s1");
+    let frame = if lane == MAIN_LANE {
+        stub.steps.lock().unwrap().push((
+            "t1".into(),
+            vec![serde_json::from_value(running_call.clone()).unwrap()],
+        ));
+        snap(1, vec![initial.clone()])
+    } else {
+        let mut header = initial.clone();
+        header["lane"] = json!(lane);
+        stub.lane_headers.push((
+            ("t1".into(), lane.into()),
+            serde_json::from_value(header).unwrap(),
+        ));
+        stub.lanes.push((
+            ("t1".into(), lane.into()),
+            vec![serde_json::from_value(running_call.clone()).unwrap()],
+        ));
+        with_subagents(1, vec![initial.clone()], &explore_and_review())
+    };
+    let mut keys = Vec::new();
+    if lane != MAIN_LANE {
+        keys.push(ctrl('n'));
+    }
+    keys.extend([ctrl('o'), ctrl('o')]);
+    let screen = run(&mut app, &mut stub, vec![frame], keys).await.join("\n");
+    assert_eq!(
+        stub.page_reads.lock().unwrap().len(),
+        1,
+        "the open run was read before it closed"
+    );
+    assert!(
+        screen.contains("Cached command"),
+        "the running call stays outside the closed fold: {screen}"
+    );
+    running_call["status"] = json!("completed");
+    running_call["ended_at"] = json!("2026-11-27T10:00:02Z");
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op":"item_upsert","step":running_call}]),
+    )));
+    let mut ended = initial;
+    ended["state"] = json!("completed");
+    ended["ended_at"] = json!("2026-11-27T10:00:02Z");
+    ended["steps"] = json!([]);
+    ended["segments"] = json!([one_run()]);
+    app.frame(Frame::Update(update(
+        3,
+        json!([{"op":"turn_upsert","turn":ended}]),
+    )));
+    let closed = draw(&app, 100, 35).join("\n");
+    assert!(
+        !closed.contains("Cached command"),
+        "the finished call belongs inside the closed fold: {closed}"
+    );
+    app.event(ctrl('o'));
+    let open = draw(&app, 100, 35);
+    assert!(
+        open.iter()
+            .any(|row| row.contains("Cached command") && row.trim_start().starts_with('✓')),
+        "the cached call keeps its final status: {open:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cached_running_call_enters_its_closed_fold_when_the_turn_finishes() {
+    a_cached_call_finishes_inside_its_closed_run(MAIN_LANE).await;
+}
+
+#[tokio::test]
+async fn a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
+    a_cached_call_finishes_inside_its_closed_run("sub1").await;
+}
