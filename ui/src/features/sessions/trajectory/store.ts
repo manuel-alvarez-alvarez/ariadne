@@ -301,6 +301,16 @@ export function pendingPermissions(state: TrajectoryState) {
   )
 }
 
+/** The open questions of every turn, oldest first: the cards above the composer. */
+export function openQuestions(state: TrajectoryState) {
+  return state.turns.flatMap((turn) =>
+    turn.attention.filter(
+      (step): step is Extract<StepDto, { type: "question" }> =>
+        step.type === "question" && step.state === "open",
+    ),
+  )
+}
+
 /**
  * A queued prompt leaves the queue once a newer console turn holds its text:
  * the text as it was submitted, else the prompt's content where a daemon

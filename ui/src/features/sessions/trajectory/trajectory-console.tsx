@@ -91,18 +91,20 @@ import {
   dequeuePrompt,
   emptyTrajectory,
   foldSteps,
+  openQuestions,
   pendingPermissions,
   prependTurns,
   queuePrompt,
   shownTurns,
   type TrajectoryState,
 } from "./store"
+import { SubagentStrip, stripSubagents } from "./subagent-strip"
 import {
   type ConsoleStreamStatus,
   TrajectoryStream,
   trajectoryStreamUrl,
 } from "./trajectory-stream"
-import { type PageLoad, TurnView } from "./turn-view"
+import { type PageLoad, QuestionCard, TurnView } from "./turn-view"
 
 /** Numbers the sends of every console, so a refused send never shares an id with a new one. */
 let sendCount = 0
@@ -358,6 +360,7 @@ function TrajectoryPane({
 
   const permissions = live ? pendingPermissions(state) : []
   const pending = permissions.at(-1)
+  const dockQuestions = openQuestions(state)
   const pendingId = pending?.id
   // A new permission starts on its first option, with nobody answering it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new permission resets the pick
@@ -771,13 +774,14 @@ function TrajectoryPane({
     ? { input: usageNow.input_tokens, output: usageNow.output_tokens }
     : (usage ?? { input: 0, output: 0 })
   const waiting =
-    running &&
+    pending !== undefined ||
     state.turns.some((turn) =>
       turn.attention.some((step) => step.type === "question" && step.state === "open"),
     )
   const shown = shownTurns(state)
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
+  const strip = stripSubagents(state)
   const runningTool = runningTurn?.steps.findLast(
     (step) => step.type === "tool_call" && (step.status === "running" || step.status === "pending"),
   )
@@ -828,6 +832,38 @@ function TrajectoryPane({
         sessionId={sessionId}
         trajectory={state}
         className="relative flex min-h-0 flex-1 flex-col"
+        footer={
+          <TrajectoryDock>
+            {strip.length > 0 ? <SubagentStrip subagents={strip} /> : null}
+            {docked ? (
+              <PlanLine
+                plan={docked}
+                open={open[planFoldId(docked)] === true}
+                onToggle={() => toggleFold(planFoldId(docked))}
+              />
+            ) : null}
+            {pending ? (
+              <PermissionCard
+                step={pending}
+                selected={selected}
+                answering={answering}
+                onSelect={setSelected}
+                onAnswer={answer}
+                onKeyDown={pickKey}
+              />
+            ) : null}
+            {dockQuestions.map((step) => (
+              <QuestionCard
+                key={step.id}
+                host={host}
+                sessionId={sessionId}
+                step={step}
+                live={live}
+                questions={questions}
+              />
+            ))}
+          </TrajectoryDock>
+        }
       >
         <div
           ref={log}
@@ -861,9 +897,7 @@ function TrajectoryPane({
               page={state.pages[turn.id]}
               load={loads[turn.id] ?? IDLE}
               open={open[turn.id] === true}
-              live={live}
               now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
-              questions={questions}
               plans={finished.get(turn.id) ?? NO_PLANS}
               folds={open}
               onToggle={toggleFold}
@@ -909,25 +943,6 @@ function TrajectoryPane({
           />
         ) : null}
       </StepWorkspace>
-      <TrajectoryDock>
-        {docked ? (
-          <PlanLine
-            plan={docked}
-            open={open[planFoldId(docked)] === true}
-            onToggle={() => toggleFold(planFoldId(docked))}
-          />
-        ) : null}
-        {pending ? (
-          <PermissionCard
-            step={pending}
-            selected={selected}
-            answering={answering}
-            onSelect={setSelected}
-            onAnswer={answer}
-            onKeyDown={pickKey}
-          />
-        ) : null}
-      </TrajectoryDock>
       <Composer
         fieldRef={field}
         menu={menu}
