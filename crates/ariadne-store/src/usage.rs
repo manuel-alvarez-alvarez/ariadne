@@ -58,6 +58,32 @@ impl Store {
         source: &str,
         usage: TokenUsage,
     ) -> Result<Option<TokenUsage>> {
+        self.write_session_usage(session_id, source, usage, None)
+            .await
+    }
+
+    /// The same write for a report seen a second time, `since` being when it
+    /// was first stored. It is written only where nothing wrote the source's
+    /// row after that moment, whichever path wrote it, so a replay never
+    /// replaces a newer total.
+    pub async fn restore_session_usage(
+        &self,
+        session_id: &str,
+        source: &str,
+        usage: TokenUsage,
+        since: &str,
+    ) -> Result<Option<TokenUsage>> {
+        self.write_session_usage(session_id, source, usage, Some(since))
+            .await
+    }
+
+    async fn write_session_usage(
+        &self,
+        session_id: &str,
+        source: &str,
+        usage: TokenUsage,
+        unchanged_since: Option<&str>,
+    ) -> Result<Option<TokenUsage>> {
         let mut tx = self.w().begin().await?;
         let held: Option<(i64, i64, i64)> = sqlx::query_as(
             "SELECT input_tokens, cached_input_tokens, output_tokens
@@ -76,9 +102,10 @@ impl Store {
                     cached_input_tokens = excluded.cached_input_tokens,
                     output_tokens       = excluded.output_tokens,
                     updated_at          = excluded.updated_at
-              WHERE input_tokens        <> excluded.input_tokens
+              WHERE (input_tokens        <> excluded.input_tokens
                  OR cached_input_tokens <> excluded.cached_input_tokens
-                 OR output_tokens       <> excluded.output_tokens",
+                 OR output_tokens       <> excluded.output_tokens)
+                AND (? IS NULL OR updated_at <= ?)",
         )
         .bind(session_id)
         .bind(source)
@@ -86,6 +113,8 @@ impl Store {
         .bind(stored(usage.cached_input_tokens))
         .bind(stored(usage.output_tokens))
         .bind(now())
+        .bind(unchanged_since)
+        .bind(unchanged_since)
         .execute(&mut *tx)
         .await?
         .rows_affected()

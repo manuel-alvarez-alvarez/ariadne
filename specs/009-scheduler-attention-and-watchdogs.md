@@ -288,9 +288,9 @@ the ACP runtime that takes a prompt (021).
   the status a stop left half done, even when an advisory event or an event
   of a launch the session has moved past follows it
   (`acp_recovery.rs::a_replayed_stop_left_half_applied_still_moves_the_session_to_idle`).
-  A replay restores usage the daemon never wrote, and never replaces the
-  newer report of the same source
-  (`acp_recovery.rs::a_replayed_stop_restores_its_usage_without_replacing_a_newer_report`).
+  A replay restores usage the daemon never wrote, and never replaces a
+  newer write of the same source, whatever wrote it
+  (`acp_recovery.rs::a_replayed_stop_restores_its_usage_without_replacing_a_newer_write`).
   A replay never moves the activity clock
   (`acp_recovery.rs::a_replayed_completed_event_keeps_the_activity_clock`).
 - A situation held back from a busy orchestrator is logged once with its

@@ -339,7 +339,7 @@ async fn a_replayed_completed_event_keeps_the_activity_clock() {
 }
 
 #[tokio::test]
-async fn a_replayed_stop_restores_its_usage_without_replacing_a_newer_report() {
+async fn a_replayed_stop_restores_its_usage_without_replacing_a_newer_write() {
     use ariadne_api::events::IngestEventRequest;
     use ariadne_daemon::http::ingest_relay_event;
     use ariadne_store::NewAgentEvent;
@@ -390,8 +390,13 @@ async fn a_replayed_stop_restores_its_usage_without_replacing_a_newer_report() {
         12
     );
 
-    // A later report corrected the total downward; the replay must keep it.
-    ingest_relay_event(&store, &stop(8), "output:10", 0)
+    // A later report, on an event that moves no status, corrected the total
+    // downward; the replay must keep it.
+    let progress = IngestEventRequest {
+        kind: "tool_call_update".into(),
+        ..stop(8)
+    };
+    ingest_relay_event(&store, &progress, "output:10", 0)
         .await
         .unwrap();
     ingest_relay_event(&store, &stop(12), "output:9", 0)
