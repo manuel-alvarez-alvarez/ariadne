@@ -1,3 +1,4 @@
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 /**
  * One step of a turn as a row: the icon of its status, the icon of its kind,
  * its title, its subject and its duration. The words of the status and the
@@ -164,6 +165,11 @@ export function StepRow({
     permission ? <PermissionMark key="permission" step={permission} /> : null,
     facts.count || facts.duration ? (
       <span key="time" className="ml-auto flex shrink-0 gap-2 tabular-nums text-muted-foreground">
+        {open ? (
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+        ) : (
+          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+        )}
         {spaced([
           facts.count ? <span key="count">{facts.count}</span> : null,
           facts.duration ? <span key="duration">{facts.duration}</span> : null,
@@ -190,6 +196,11 @@ export function StepRow({
       onClick={onToggle}
       className={cn(ROW, DISCLOSURE, open && "bg-muted/40")}
     >
+      {open ? (
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+      ) : (
+        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+      )}
       {cells}
     </button>
   )
@@ -220,6 +231,11 @@ export function GroupRow({
       onClick={onToggle}
       className={cn(ROW, DISCLOSURE, open && "bg-muted/40")}
     >
+      {open ? (
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+      ) : (
+        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+      )}
       {spaced([
         <StateIcon key="state" state={groupState(steps)} />,
         <NamedIcon

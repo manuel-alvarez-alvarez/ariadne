@@ -1,41 +1,23 @@
-/**
- * One turn of the turn console: its prompt, one activity line and its
- * answer. A closed turn is these three rows.
- *
- * The activity line gives the time of the turn, its steps, the files it
- * changed and its failures, and opens to the step rows of the turn. While
- * the turn runs, its last steps show under the line, live, and its newest
- * message streams as the answer.
- *
- * What waits on a person and the errors of the turn (`attention`) show
- * whatever the fold: an open question is a card, and an error is a row.
- * Where the daemon holds more of them than `attention` carries, one row
- * gives the count and opens the steps of the turn. A pending permission is
- * not drawn here: it is a card above the composer.
- *
- * A warning and a compaction always show as lines of the turn, and an info
- * note is a row of the open fold alone (`notices.tsx`). An answered
- * permission is a mark on the row of its call, and no row of its own where
- * that row shows. A finished plan shows in the turn that last changed it.
- */
+import { api, unwrap } from "@/api"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { LegacyTurnView } from "./legacy-turn-view"
+/** Ordered whole messages and questions, separated by collapsible tool runs. */
 
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react"
-import { Fragment, memo, type ReactNode, useState } from "react"
+import { ChevronDownIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react"
+import { memo, type ReactNode, useEffect, useRef, useState } from "react"
 
-import type { ContentBlockDto, Host, QuestionDto, StepDto, TurnDto } from "@/api"
+import type { Host, QuestionDto, StepDto, TurnDto } from "@/api"
 import { Markdown } from "@/components/markdown"
-import { NamedIcon } from "@/components/named-icon"
 import { Button } from "@/components/ui/button"
-import { cn, formatClock } from "@/lib/format"
+import { describeError, formatClock } from "@/lib/format"
 
-import { PromptBox } from "../console/blocks"
+import { MessageBox } from "../console/blocks"
 import { elapsed } from "../console/elapsed"
 import { FormCard } from "../console/form-card"
 import { formQuestions } from "../console/form-questions"
 import { MediaBlocks } from "./content-blocks"
 import {
   answeredPermissions,
-  isInfoNote,
   isNotice,
   NoticeLine,
   type PermissionStep,
@@ -46,10 +28,7 @@ import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { StateIcon } from "./step-icons"
 import { GroupRow } from "./step-row"
-import { contentText, foldSteps, promptText, type StepPage } from "./store"
-
-/** How many of its last steps a running turn shows under its activity line. */
-const LIVE_STEPS = 3
+import { contentText, promptText, type StepPage } from "./store"
 
 type QuestionStep = Extract<StepDto, { type: "question" }>
 
@@ -77,179 +56,377 @@ interface TurnViewProps {
   folds: Readonly<Record<string, boolean>>
   /** Open or close the fold of a turn, or of a plan's checklist, by its id. */
   onToggle: (id: string) => void
-  onEarlier: (turnId: string) => void
+  onEarlier: (turnId: string, before?: string) => void
 }
 
-export const TurnView = memo(function TurnView({
+export const TurnView = memo(function TurnView(props: TurnViewProps) {
+  return props.turn.segments.length ? (
+    <SegmentedTurnView {...props} />
+  ) : (
+    <LegacyTurnView {...props} />
+  )
+})
+
+const SegmentedTurnView = memo(function SegmentedTurnView({
   host,
   sessionId,
   turn,
   page,
   load,
-  open,
   now,
   plans,
   folds,
   onToggle,
   onEarlier,
 }: TurnViewProps) {
-  const running = turn.state === "running"
-  // A pending permission is the card above the composer, never a row too.
-  const fold = foldSteps(turn, page)
-  const answered = answeredPermissions([...fold.steps, ...turn.attention])
-  // The notices are lines of their own, and an answered permission is the
-  // mark of its call's row where that row shows.
-  const calls = new Set(fold.steps.flatMap((step) => (step.type === "tool_call" ? [step.id] : [])))
-  const marked = (step: StepDto, shown: ReadonlySet<string>) =>
-    step.type === "permission" &&
-    fold.steps.some(
-      (call) =>
-        call.type === "tool_call" && shown.has(call.id) && permissionOf(call, answered) === step,
-    )
-  const steps = open
-    ? fold.steps.filter(
-        (step) =>
-          !isPending(step) &&
-          !isNotice(step) &&
-          !marked(step, calls) &&
-          step.id !== turn.answer_step_id,
-      )
-    : []
-  const blocks = running ? liveBlocks(turn) : turn.answer
-  const answer = contentText(blocks)
-  const media = blocks.some((block) => block.type !== "text")
-  const shownIds = new Set(open ? steps.map((step) => step.id) : [])
-  const liveRows =
-    running && !open
-      ? foldSteps(turn, undefined).steps.filter(
-          (step) =>
-            step.type !== "message" && !isPending(step) && !isNotice(step) && !isInfoNote(step),
-        )
-      : []
-  const lastCalls = new Set(liveRows.slice(-LIVE_STEPS).map((step) => step.id))
-  const lastRows = liveRows.slice(-LIVE_STEPS).filter((step) => !marked(step, lastCalls))
-  for (const step of lastRows) shownIds.add(step.id)
-  const errors = turn.attention.filter((step) => step.type === "error" && !shownIds.has(step.id))
-  // The turn's own notices, and the ones among the steps the console has read:
-  // the opened steps hold the notices `notices_more` counts.
-  const held = new Set(turn.notices.map((step) => step.id))
-  // A closed fold shows the turn's own notices only: a page it loaded is
-  // dropped when the pane mounts again, so its rows would not survive.
-  const read = open ? fold.steps.filter((step) => !held.has(step.id)) : []
-  const notices = [...turn.notices, ...read]
-    .filter(isNotice)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-  const earlier = fold.earlier
+  const root = useRef<HTMLElement>(null)
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const element = root.current
+    if (!element) return
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) setVisible(true)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const steps = [...(page?.steps ?? []), ...(turn.shown ?? []), ...turn.steps, ...turn.attention]
+  const byId = new Map(
+    steps.filter((step) => step.lane === turn.lane).map((step) => [step.id, step]),
+  )
+  const { segments, loaded, history } = expandHistory(turn.segments, byId)
+  const missing =
+    Boolean(history) ||
+    turn.segments.some((segment) => segment.type !== "run" && !byId.has(segment.id))
+  const before = history?.before ?? undefined
+  useEffect(() => {
+    if (visible && missing && load.state === "idle") {
+      if (before === undefined) onEarlier(turn.id)
+      else onEarlier(turn.id, before)
+    }
+  }, [visible, missing, load.state, onEarlier, turn.id, before])
   return (
     <article
+      ref={root}
       data-turn-id={turn.id}
       data-block-id={turn.id}
       aria-label={`Turn ${formatClock(turn.started_at)}`}
-      className="space-y-1"
+      className="space-y-2"
     >
+      <div className="flex items-center gap-2 border-t pt-2 font-mono text-xs text-muted-foreground">
+        <StateIcon state={turn.state} />
+        <time dateTime={turn.started_at}>{formatClock(turn.started_at)}</time>
+        {turn.ended_at ? <span>{elapsed(turn.started_at, turn.ended_at)}</span> : null}
+      </div>
+      {turn.prompt?.brief ? <MessageBox actor="System" text={turn.prompt.brief} /> : null}
       {turn.prompt ? (
-        <PromptBox
+        <MessageBox
+          actor={turn.prompt.source === "daemon" ? "Developer" : "User"}
           text={
             turn.prompt.source === "daemon"
               ? (turn.prompt.text ?? contentText(turn.prompt.content))
               : promptText(turn.prompt)
           }
-          time={formatClock(turn.started_at)}
-          role={turn.prompt.source === "daemon" ? "Developer" : "You"}
-          fold={
-            turn.prompt.source === "daemon"
-              ? {
-                  open: folds[promptFoldId(turn.prompt.id)] === true,
-                  onToggle: () => onToggle(promptFoldId(turn.prompt?.id ?? turn.id)),
-                }
-              : undefined
-          }
         />
       ) : null}
-      <ActivityLine turn={turn} now={now} open={open} onToggle={() => onToggle(turn.id)} />
-      {open ? (
-        <div className="ml-4 space-y-0.5">
-          {earlier > 0 && page ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={load.state !== "idle"}
-              onClick={() => onEarlier(turn.id)}
-              className="font-mono text-muted-foreground"
-            >
-              Show {earlier} earlier
-            </Button>
-          ) : null}
-          <StepRows
-            label="Steps of the turn"
-            host={host}
-            sessionId={sessionId}
-            steps={steps}
-            now={now}
-            answered={answered}
-          />
-          <LoadLine load={load} />
-        </div>
-      ) : lastRows.length > 0 ? (
-        <div className="ml-4">
-          <StepRows
-            label="Last steps of the turn"
-            host={host}
-            sessionId={sessionId}
-            steps={lastRows}
-            now={now}
-            answered={answered}
-          />
-        </div>
-      ) : null}
-      {!open && load.state === "error" ? <LoadLine load={load} /> : null}
-      {errors.map((step) => (
-        <div key={step.id} className="ml-4">
-          <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
-        </div>
-      ))}
-      {notices.map((step) => (
+      {segments.map((segment) => {
+        if (segment.type === "run")
+          return (
+            <RunView
+              key={segment.id}
+              host={host}
+              sessionId={sessionId}
+              turn={turn}
+              run={segment}
+              steps={steps}
+              complete={loaded.has(segment.id) || segment.messages + segment.questions > 0}
+              now={now}
+              open={folds[segment.id] === true}
+              onToggle={() => onToggle(segment.id)}
+            />
+          )
+        const step = byId.get(segment.id)
+        return step ? (
+          <TranscriptStep key={segment.id} host={host} sessionId={sessionId} step={step} />
+        ) : null
+      })}
+      {missing ? <LoadLine load={load.state === "idle" ? { state: "loading" } : load} /> : null}
+      {turn.attention
+        .filter((step) => step.type === "error")
+        .map((step) => (
+          <StepDetail key={step.id} host={host} sessionId={sessionId} step={step} now={now} />
+        ))}
+      {turn.notices.filter(isNotice).map((step) => (
         <NoticeLine key={step.id} step={step} />
       ))}
-      {turn.notices_more > 0 ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => onToggle(turn.id)}
-          className="ml-4 flex w-[calc(100%-1rem)] cursor-pointer items-center rounded-md px-2 py-1 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          {turn.notices_more} more {turn.notices_more === 1 ? "notice" : "notices"}
-        </button>
-      ) : null}
       {turn.attention_more > 0 ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => onToggle(turn.id)}
-          className="ml-4 flex w-[calc(100%-1rem)] cursor-pointer items-center rounded-md px-2 py-1 text-left font-mono text-xs text-status-warn-fg outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          {turn.attention_more} more {turn.attention_more === 1 ? "needs" : "need"} attention
-        </button>
+        <Button size="xs" variant="ghost" onClick={() => onEarlier(turn.id)}>
+          {turn.attention_more} more need attention
+        </Button>
+      ) : null}
+      {turn.notices_more > 0 ? (
+        <Button size="xs" variant="ghost" onClick={() => onEarlier(turn.id)}>
+          {turn.notices_more} more notices
+        </Button>
       ) : null}
       {plans.map((plan) => (
-        <div key={plan.plan_id} className="ml-4">
-          <PlanLine
-            plan={plan}
-            open={folds[planFoldId(plan)] === true}
-            onToggle={() => onToggle(planFoldId(plan))}
-          />
-        </div>
+        <PlanLine
+          key={plan.plan_id}
+          plan={plan}
+          open={folds[planFoldId(plan)] === true}
+          onToggle={() => onToggle(planFoldId(plan))}
+        />
       ))}
-      {answer || media ? (
-        <div className="rounded-md bg-muted/30 px-2 py-1.5 ring-1 ring-inset ring-border/40">
-          <NamedIcon icon={BotIcon} label="Assistant" focusable className="mb-1 text-foreground" />
-          <Markdown>{answer}</Markdown>
-          <MediaBlocks host={host} blocks={blocks} />
-        </div>
-      ) : null}
     </article>
   )
 })
+
+function TranscriptStep({
+  host,
+  sessionId,
+  step,
+}: {
+  host: Host
+  sessionId: string
+  step: StepDto
+}) {
+  if (step.type === "message")
+    return (
+      <div data-step-id={step.id}>
+        <MessageBox actor="Assistant" text={contentText(step.content)}>
+          <MediaBlocks host={host} blocks={step.content} />
+        </MessageBox>
+      </div>
+    )
+  if (step.type === "question")
+    return (
+      <QuestionCard host={host} sessionId={sessionId} step={step} live={false} questions={[]} />
+    )
+  return null
+}
+
+type Run = Extract<TurnDto["segments"][number], { type: "run" }>
+/** Expand a fully read leading history into its messages, questions and intervening runs. */
+function expandHistory(segments: TurnDto["segments"], byId: ReadonlyMap<string, StepDto>) {
+  const loaded = new Set<string>()
+  let history: Run | undefined
+  const expanded = segments.flatMap((segment): TurnDto["segments"] => {
+    if (segment.type !== "run" || segment.messages + segment.questions === 0) return [segment]
+    const steps = [...byId.values()]
+      .filter((step) => step.id >= segment.id && (!segment.before || step.id < segment.before))
+      .sort((a, b) => a.id.localeCompare(b.id))
+    if (steps.length < segment.steps) {
+      history = segment
+      return [segment]
+    }
+    const entries: TurnDto["segments"] = []
+    let group: StepDto[] = []
+    const flush = (before: string | null | undefined) => {
+      const first = group[0]
+      const last = group.at(-1)
+      if (!first || !last) return
+      const tools = group.filter((step) => step.type === "tool_call")
+      const count = (status: string) => tools.filter((step) => step.status === status).length
+      entries.push({
+        type: "run",
+        id: first.id,
+        before,
+        steps: group.length,
+        messages: 0,
+        questions: 0,
+        completed: count("completed"),
+        failed: count("failed"),
+        cancelled: count("cancelled"),
+        interrupted: count("interrupted"),
+        running: count("running") + count("pending"),
+        started_at: "started_at" in first ? first.started_at : first.created_at,
+        ended_at: "ended_at" in last ? last.ended_at : last.created_at,
+      })
+      loaded.add(first.id)
+      group = []
+    }
+    for (const step of steps) {
+      if (step.type === "message" || step.type === "question") {
+        flush(step.id)
+        entries.push({ type: step.type, id: step.id })
+      } else group.push(step)
+    }
+    flush(segment.before)
+    return entries
+  })
+  return { segments: expanded, loaded, history }
+}
+
+function RunView({
+  host,
+  sessionId,
+  turn,
+  run,
+  steps,
+  complete = false,
+  now,
+  open,
+  onToggle,
+}: {
+  host: Host
+  sessionId: string
+  turn: TurnDto
+  run: Run
+  complete?: boolean
+  steps: StepDto[]
+  now: string
+  open: boolean
+  onToggle: () => void
+}) {
+  const [read, setRead] = useState<StepDto[]>([])
+  const [load, setLoad] = useState<PageLoad>({ state: "idle" })
+  const [loaded, setLoaded] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a retry repeats the read
+  useEffect(() => {
+    if (!open || complete) return
+    let active = true
+    async function fetchRun() {
+      setLoad({ state: "loading" })
+      try {
+        let before = run.before ?? undefined
+        const held: StepDto[] = []
+        while (true) {
+          const page = await unwrap(
+            api(host).GET("/v1/sessions/{id}/trajectory/turns/{turn_id}/steps", {
+              params: {
+                path: { id: sessionId, turn_id: turn.id },
+                query: { before, ...(turn.lane === "main" ? {} : { subagent: turn.lane }) },
+              },
+            }),
+          )
+          if (!active) return
+          held.push(
+            ...page.steps.filter(
+              (step) =>
+                step.lane === turn.lane &&
+                step.id >= run.id &&
+                (!run.before || step.id < run.before),
+            ),
+          )
+          const first = page.steps[0]?.id
+          if (!page.earlier_steps || !first || first <= run.id || first === before) break
+          before = first
+        }
+        setRead(held.sort((a, b) => a.id.localeCompare(b.id)))
+        setLoaded(true)
+        setLoad({ state: "idle" })
+      } catch (error) {
+        if (active)
+          setLoad({
+            state: "error",
+            message: describeError(error),
+            retry: () => setAttempt((value) => value + 1),
+          })
+      }
+    }
+    void fetchRun()
+    return () => {
+      active = false
+    }
+  }, [open, host, sessionId, turn.id, turn.lane, run.id, run.before, attempt, complete])
+  const merged = new Map(
+    [...read, ...steps]
+      .filter((step) => step.lane === turn.lane)
+      .filter(
+        (step) =>
+          step.lane === turn.lane && step.id >= run.id && (!run.before || step.id < run.before),
+      )
+      .map((step) => [step.id, step]),
+  )
+  const rows = [...merged.values()]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .filter(
+      (step) =>
+        step.type !== "message" &&
+        step.type !== "question" &&
+        !isNotice(step) &&
+        step.type !== "error" &&
+        !isPending(step),
+    )
+  const live = rows.filter(
+    (step) =>
+      (step.type === "tool_call" && step.status === "running") ||
+      (step.type === "subagent" && (!step.state || step.state === "running")),
+  )
+  const folded = rows.filter((step) => !live.includes(step))
+  const counts = [
+    [run.completed, "done"],
+    [run.failed, "failed"],
+    [run.cancelled, "cancelled"],
+    [run.interrupted, "interrupted"],
+    [run.running, "running"],
+  ] as const
+  const answered = answeredPermissions([...read, ...steps])
+  return (
+    <div data-run-id={run.id}>
+      <Collapsible open={open} onOpenChange={onToggle}>
+        <CollapsibleTrigger className="flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono text-xs text-muted-foreground">
+          {open ? (
+            <ChevronDownIcon aria-hidden className="size-3.5" />
+          ) : (
+            <ChevronRightIcon aria-hidden className="size-3.5" />
+          )}
+          <span>Tools</span>
+          {counts
+            .filter(([count]) => count > 0)
+            .map(([count, label]) => (
+              <span key={label}>
+                {count} {label}
+              </span>
+            ))}
+          <span>{elapsed(run.started_at, run.ended_at ?? now) ?? "0s"}</span>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          {loaded || complete ? (
+            <StepRows
+              label="Steps of the run"
+              host={host}
+              sessionId={sessionId}
+              steps={folded}
+              now={now}
+              answered={answered}
+            />
+          ) : null}
+          <LoadLine load={load} />
+        </CollapsibleContent>
+      </Collapsible>
+      {[...merged.values()]
+        .filter(
+          (step) =>
+            (isNotice(step) || step.type === "error") &&
+            !turn.notices.some((one) => one.id === step.id) &&
+            !turn.attention.some((one) => one.id === step.id),
+        )
+        .map((step) => (
+          <div key={step.id}>
+            {isNotice(step) ? (
+              <NoticeLine step={step} />
+            ) : (
+              <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
+            )}
+          </div>
+        ))}
+      <StepRows
+        label="Running steps of the run"
+        host={host}
+        sessionId={sessionId}
+        steps={live}
+        now={now}
+        answered={answered}
+      />
+    </div>
+  )
+}
 
 /**
  * The rows of the steps shown, with each run of read and search calls folded
@@ -324,62 +501,6 @@ function isPending(step: StepDto): boolean {
   return step.type === "permission" && step.state === "pending"
 }
 
-/** While the turn runs, the content of the newest message of the turn's own lane, else the answer so far. */
-function liveBlocks(turn: TurnDto): ContentBlockDto[] {
-  const message = turn.steps.findLast((step) => step.type === "message" && step.lane === turn.lane)
-  return message?.type === "message" ? message.content : turn.answer
-}
-
-/** The fold id of a daemon prompt, beside the turns' and the plans' in the console's kept folds. */
-function promptFoldId(promptId: string): string {
-  return `prompt:${promptId}`
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
-}
-
-function ActivityLine({
-  turn,
-  now,
-  open,
-  onToggle,
-}: {
-  turn: TurnDto
-  now: string
-  open: boolean
-  onToggle: () => void
-}) {
-  const time = elapsed(turn.started_at, turn.ended_at ?? now) ?? "0s"
-  const { steps, files_changed: files, failed, cancelled, subagents } = turn.activity
-  const Chevron = open ? ChevronDownIcon : ChevronRightIcon
-  // The steps and each count above zero: a quiet turn is its duration alone.
-  const facts = [
-    steps > 0 ? { text: plural(steps, "step", "steps") } : null,
-    files > 0 ? { text: plural(files, "file changed", "files changed") } : null,
-    failed > 0 ? { text: `${failed} failed`, danger: true } : null,
-    cancelled > 0 ? { text: `${cancelled} cancelled` } : null,
-    subagents > 0 ? { text: plural(subagents, "subagent", "subagents") } : null,
-  ].filter((fact) => fact !== null)
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      onClick={onToggle}
-      className="ml-4 flex w-[calc(100%-1rem)] min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-    >
-      <Chevron aria-hidden className="size-3.5 shrink-0" />
-      <StateIcon state={turn.state} /> <span>{time}</span>
-      {facts.map((fact) => (
-        <Fragment key={fact.text}>
-          <span aria-hidden>·</span>
-          <span className={cn(fact.danger && "text-status-danger-fg")}>{fact.text}</span>
-        </Fragment>
-      ))}
-    </button>
-  )
-}
-
 function LoadLine({ load }: { load: PageLoad }) {
   if (load.state === "loading")
     return <p className="px-2 py-1 font-mono text-xs text-muted-foreground">Loading the steps…</p>
@@ -437,6 +558,12 @@ export function QuestionCard({
         {step.hint || "Question"}
       </div>
       <Markdown>{step.question}</Markdown>
+      {step.answer ? (
+        <div className="mt-2">
+          <span className="font-semibold">Answer</span>
+          <Markdown>{step.answer}</Markdown>
+        </div>
+      ) : null}
       {step.options.length > 0 ? (
         <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
           {step.options.map((option) => (

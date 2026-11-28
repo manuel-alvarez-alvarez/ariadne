@@ -135,6 +135,8 @@ export const qk = {
      * (`GET /v1/sessions/{id}/trajectory/turns/{turn_id}/steps?subagent=`), at
      * one count of its steps: a new step is a new key.
      */
+    trajectoryLane: (host: Host, id: string, lane: string, revision: unknown) =>
+      [host, "sessions", "detail", id, "trajectory-lane", lane, revision] as const,
     subagentSteps: (host: Host, id: string, turnId: string, subagentId: string, steps: number) =>
       [host, "sessions", "detail", id, "trajectory-steps", turnId, { subagentId, steps }] as const,
   },
