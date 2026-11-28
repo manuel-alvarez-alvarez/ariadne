@@ -36,7 +36,7 @@ use super::sse;
 use crate::trajectory::detail::{
     blob_of, call_events, detail_kinds, detail_of, opens_a_step, turn_runs_at,
 };
-use crate::trajectory::read::{READ_EVENTS, Read, read_page, read_steps, read_turns};
+use crate::trajectory::read::{READ_EVENTS, Read, read_page, read_steps, read_turns, reload};
 use crate::trajectory::{Fold, session_state, step_id};
 
 /// How many turns a snapshot carries when the query names no `limit`: a
@@ -304,6 +304,20 @@ impl Hub {
                 state.ended = true;
                 let _ = self.frames.send(Frame::Resync(missed));
                 return;
+            }
+        }
+        // A stored event can make a newer turn cheaper, so that an older
+        // turn the hub holds by its heads alone now fits: a read of the
+        // store up to this event loads it, as a new open would. A live chunk
+        // waits for its stored whole, which a read can see.
+        if stored {
+            match reload(store, &mut state.fold, MAX_TURNS, &event.id).await {
+                Ok(loaded) => ops.extend(loaded),
+                Err(_) => {
+                    state.ended = true;
+                    let _ = self.frames.send(Frame::Resync(0));
+                    return;
+                }
             }
         }
         self.publish(&mut state, ops);

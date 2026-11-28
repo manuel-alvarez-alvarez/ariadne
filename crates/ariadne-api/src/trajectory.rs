@@ -218,6 +218,55 @@ pub struct TurnDto {
     pub answer_step_id: Option<String>,
     /// The last message of the session's own agent in the turn.
     pub answer: Vec<ContentBlockDto>,
+    /// The lane of the turn in order, oldest first: each message, each
+    /// question, and each run of the steps between them. Past the newest 20
+    /// messages and questions, one leading run holds the older part.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub segments: Vec<TurnSegmentDto>,
+    /// The message and question steps that `segments` names, oldest first.
+    /// A `turn_upsert` carries none: they change by `item_upsert`.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub shown: Vec<StepDto>,
+}
+
+/// One entry of a turn's lane, tagged by `type`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TurnSegmentDto {
+    /// A message step, by its id.
+    Message { id: String },
+    /// A question step, by its id.
+    Question { id: String },
+    /// The steps between two messages or questions.
+    Run(RunSegmentDto),
+}
+
+/// A run of steps: the tool calls, thoughts, subagents, permissions, notes,
+/// errors and compactions between two messages or questions. The leading
+/// run of a long turn also holds its older messages and questions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RunSegmentDto {
+    /// The id of the first step of the run.
+    pub id: String,
+    /// The `before` cursor of the steps route that pages the run. None for
+    /// the last run of the turn: the route pages it with no cursor.
+    pub before: Option<String>,
+    pub steps: u64,
+    pub messages: u64,
+    pub questions: u64,
+    /// The tool calls of the run, by their status.
+    pub completed: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub interrupted: u64,
+    /// Calls that are not done: running, or pending.
+    pub running: u64,
+    pub started_at: String,
+    /// The time of the newest event of the run; none while the last run of
+    /// a running turn goes on.
+    pub ended_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -597,8 +646,9 @@ pub struct TrajectoryUpdateDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum TrajectoryOpDto {
-    /// A turn opened or changed. `steps` is empty: the steps change by
-    /// `item_upsert`. A closed turn drops the steps a client holds for it.
+    /// A turn opened or changed. `steps` and `shown` are empty: the steps
+    /// change by `item_upsert`. A closed turn drops the steps a client holds
+    /// for it.
     TurnUpsert {
         turn: TurnDto,
     },

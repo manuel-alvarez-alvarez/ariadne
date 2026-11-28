@@ -9,7 +9,7 @@
 //! turn read as a few full events among many heads counts what a turn read
 //! whole counts.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -20,13 +20,15 @@ use ariadne_api::trajectory::{
     ActivityDto, CompactionStatus, CompactionStepDto, ContentBlockDto, ContextWindowDto,
     ErrorStepDto, MAIN_LANE, NoteSeverity, NoteStepDto, PermissionAnswerDto, PermissionState,
     PermissionStepDto, PermissionToolDto, PlanDto, PlanEntryDto, PlanVariant, PromptDto,
-    QuestionOptionDto, QuestionState, QuestionStepDto, SessionStateDto, StepDto, SubagentStepDto,
-    ToolCallStatus, TrajectoryOpDto, TrajectorySnapshotDto, TurnDto, TurnState,
+    QuestionOptionDto, QuestionState, QuestionStepDto, RunSegmentDto, SessionStateDto, StepDto,
+    SubagentStepDto, ToolCallStatus, TrajectoryOpDto, TrajectorySnapshotDto, TurnDto,
+    TurnSegmentDto, TurnState,
 };
 use ariadne_core::event_facts::{EventFacts, facts_of, lane_of as event_lane};
 use ariadne_core::models::agent_of;
 use ariadne_store::{EventHead, SessionDisplayState};
 
+use super::read::{READ_EVENTS, Whole, choose};
 use super::steps::{
     append_text, apply_display, blocks_of, brief_of, commands_of, content_of, is_terminal, lane_of,
     locations_of, merge_call, merge_call_facts, new_call, permission_options, status_of, step_id,
@@ -52,6 +54,13 @@ pub(crate) const NOTICES: usize = 20;
 /// How many of its last steps a running turn carries. Fifty steps are about
 /// one screen of a client; the rest are a page of the steps route away.
 pub(crate) const STEP_WINDOW: usize = 50;
+
+/// How many messages and questions a turn's `segments` names one by one,
+/// the newest, with their content in `shown`. Twenty are about a screen of
+/// a client, as the 20 errors and notices are. The older part is one
+/// leading run, a page of the steps route away, so a turn of a thousand
+/// messages costs a read no more payloads than a turn of twenty.
+pub(crate) const SHOWN: usize = 20;
 
 /// One thing the session's agent did, as [`Fold::history`] gives it.
 #[derive(Debug, Clone)]
@@ -105,6 +114,11 @@ pub(crate) struct Fold {
     /// even where they are none. A stored `available_commands_update`, from
     /// a daemon before the display state, then changes nothing.
     display_commands: bool,
+    /// The last reload that a read of the store refused, by the turns it
+    /// asked for and the steps the store did not hold then: a read up to
+    /// the fold's own last event refuses only for those, so the same ask is
+    /// not read again until the choice or those steps change.
+    refused: Option<(Vec<String>, Vec<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +133,9 @@ struct Turn {
     steps: Vec<StepDto>,
     /// The index of each lane, from every event of the turn.
     lanes: HashMap<String, Lane>,
+    /// Whether the fold holds the turn by its heads alone: a read kept it
+    /// and did not choose it to show. It shows only once a read loads it.
+    partial: bool,
 }
 
 /// What a lane of a turn did, counted from every event, full or head.
@@ -148,6 +165,21 @@ pub(crate) struct Lane {
     /// diff stat come from their payloads, the rest from the facts.
     pub(crate) outputs: HashMap<String, String>,
     pub(crate) diffs: HashMap<String, String>,
+    /// The lane in order, built as its steps open: each message, each
+    /// question, and each run of the steps between them.
+    segments: Vec<Segment>,
+    /// The place in `segments` of each step of the lane, by its id.
+    places: HashMap<String, usize>,
+    /// The place in `segments` of each message and question.
+    entries: Vec<usize>,
+    /// The status of each call step. A reused ACP call id opens a new step,
+    /// and the step before it keeps its own status here.
+    statuses: HashMap<String, ToolCallStatus>,
+    /// The segments before the oldest of the newest `SHOWN` entries, as one
+    /// leading run: `segments[..cut]`, counted and timed as a whole.
+    cut: usize,
+    lead: Counts,
+    lead_last: Option<Touch>,
 }
 
 /// One step a lane opened: its id on the wire, and the stored row that
@@ -158,7 +190,409 @@ pub(crate) struct Opener {
     pub(crate) row: Option<String>,
 }
 
+/// What a step that opens is in a lane's segments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opens {
+    Message,
+    Question,
+    /// A step of a run.
+    Step,
+}
+
+/// One segment of a lane: a message, a question, or a run of steps.
+#[derive(Debug, Clone)]
+enum Segment {
+    Entry {
+        question: bool,
+        step: String,
+        /// Whether the store holds the step: the steps route can page to it.
+        stored: bool,
+        span: Span,
+    },
+    Run {
+        /// The steps of the run in order. A daemon allow can take one out.
+        steps: Vec<String>,
+        counts: Counts,
+        span: Span,
+    },
+}
+
+/// When a segment ran: from its first stored event to its newest. A segment
+/// with no stored event yet takes the time of the live event that opened it.
+#[derive(Debug, Clone)]
+struct Span {
+    started_at: String,
+    stored: bool,
+    last: Option<Touch>,
+}
+
+/// A stored event, by its id and its time: ids sort in event order.
+#[derive(Debug, Clone)]
+struct Touch {
+    id: String,
+    at: String,
+}
+
+/// The counts of a run.
+#[derive(Debug, Clone, Copy, Default)]
+struct Counts {
+    steps: u64,
+    messages: u64,
+    questions: u64,
+    completed: u64,
+    failed: u64,
+    cancelled: u64,
+    interrupted: u64,
+    running: u64,
+}
+
+impl Counts {
+    fn add(&mut self, other: &Counts) {
+        self.steps += other.steps;
+        self.messages += other.messages;
+        self.questions += other.questions;
+        self.completed += other.completed;
+        self.failed += other.failed;
+        self.cancelled += other.cancelled;
+        self.interrupted += other.interrupted;
+        self.running += other.running;
+    }
+
+    /// The count of the calls in `status`: a pending call is not done, so
+    /// it counts as running.
+    fn of(&mut self, status: ToolCallStatus) -> &mut u64 {
+        match status {
+            ToolCallStatus::Completed => &mut self.completed,
+            ToolCallStatus::Failed => &mut self.failed,
+            ToolCallStatus::Cancelled => &mut self.cancelled,
+            ToolCallStatus::Interrupted => &mut self.interrupted,
+            ToolCallStatus::Pending | ToolCallStatus::Running => &mut self.running,
+        }
+    }
+}
+
+impl Span {
+    fn new(id: &str, at: &str, stored: bool) -> Self {
+        Self {
+            started_at: at.to_string(),
+            stored,
+            last: stored.then(|| Touch {
+                id: id.to_string(),
+                at: at.to_string(),
+            }),
+        }
+    }
+
+    /// A stored event of the segment: the first one sets its start, as a
+    /// read of the store sees it, and the newest its end.
+    fn touch(&mut self, id: &str, at: &str) {
+        if !self.stored {
+            self.started_at = at.to_string();
+            self.stored = true;
+        }
+        newer(&mut self.last, id, at);
+    }
+
+    fn ended_at(&self) -> String {
+        self.last
+            .as_ref()
+            .map_or_else(|| self.started_at.clone(), |last| last.at.clone())
+    }
+}
+
+/// Keep the newer of `last` and the event `id` at `at`.
+fn newer(last: &mut Option<Touch>, id: &str, at: &str) {
+    if last.as_ref().is_none_or(|last| last.id.as_str() < id) {
+        *last = Some(Touch {
+            id: id.to_string(),
+            at: at.to_string(),
+        });
+    }
+}
+
+impl Segment {
+    fn span(&self) -> &Span {
+        match self {
+            Self::Entry { span, .. } | Self::Run { span, .. } => span,
+        }
+    }
+
+    fn span_mut(&mut self) -> &mut Span {
+        match self {
+            Self::Entry { span, .. } | Self::Run { span, .. } => span,
+        }
+    }
+
+    /// The first step of the segment, where it holds one.
+    fn first(&self) -> Option<&str> {
+        match self {
+            Self::Entry { step, .. } => Some(step),
+            Self::Run { steps, .. } => steps.first().map(String::as_str),
+        }
+    }
+
+    /// What the segment adds to a leading run.
+    fn counts(&self) -> Counts {
+        match self {
+            Self::Entry { question, .. } => Counts {
+                steps: 1,
+                messages: u64::from(!question),
+                questions: u64::from(*question),
+                ..Counts::default()
+            },
+            Self::Run { counts, .. } => *counts,
+        }
+    }
+}
+
 impl Lane {
+    /// A step opens in the lane's segments: a message or a question is an
+    /// entry of its own, and any other step joins the run at the end.
+    fn place(&mut self, step: &str, opens: Opens, id: &str, at: &str, stored: bool) {
+        let at_end = self.segments.len().saturating_sub(1);
+        match (opens, self.segments.last_mut()) {
+            (
+                Opens::Step,
+                Some(Segment::Run {
+                    steps,
+                    counts,
+                    span,
+                }),
+            ) => {
+                if steps.is_empty() {
+                    *span = Span::new(id, at, stored);
+                } else if stored {
+                    span.touch(id, at);
+                }
+                steps.push(step.to_string());
+                counts.steps += 1;
+                self.places.insert(step.to_string(), at_end);
+            }
+            (Opens::Step, _) => {
+                self.places.insert(step.to_string(), self.segments.len());
+                self.segments.push(Segment::Run {
+                    steps: vec![step.to_string()],
+                    counts: Counts {
+                        steps: 1,
+                        ..Counts::default()
+                    },
+                    span: Span::new(id, at, stored),
+                });
+            }
+            (entry, _) => {
+                self.places.insert(step.to_string(), self.segments.len());
+                self.entries.push(self.segments.len());
+                self.segments.push(Segment::Entry {
+                    question: entry == Opens::Question,
+                    step: step.to_string(),
+                    stored,
+                    span: Span::new(id, at, stored),
+                });
+                self.advance_lead();
+            }
+        }
+    }
+
+    /// Past `SHOWN` entries, the segments before the oldest shown one join
+    /// the leading run.
+    fn advance_lead(&mut self) {
+        let Some(&cut) = self
+            .entries
+            .len()
+            .checked_sub(SHOWN)
+            .and_then(|oldest| self.entries.get(oldest))
+        else {
+            return;
+        };
+        for segment in &self.segments[self.cut..cut] {
+            self.lead.add(&segment.counts());
+            if let Some(last) = &segment.span().last {
+                newer(&mut self.lead_last, &last.id, &last.at);
+            }
+        }
+        self.cut = self.cut.max(cut);
+    }
+
+    /// A stored event `id` at `at` changed the step `step`: its segment
+    /// ran until then.
+    fn touch(&mut self, step: &str, id: &str, at: &str) {
+        let Some(&place) = self.places.get(step) else {
+            return;
+        };
+        self.segments[place].span_mut().touch(id, at);
+        if place < self.cut {
+            newer(&mut self.lead_last, id, at);
+        }
+    }
+
+    /// The store now holds the step `step`, which a live event opened.
+    fn stored(&mut self, step: &str) {
+        if let Some(&place) = self.places.get(step)
+            && let Segment::Entry { stored, .. } = &mut self.segments[place]
+        {
+            *stored = true;
+        }
+    }
+
+    /// The step `from` takes the id `to`: a run with no `item_id` takes
+    /// the id of its stored whole.
+    fn rename(&mut self, from: &str, to: &str) {
+        let Some(place) = self.places.remove(from) else {
+            return;
+        };
+        self.places.insert(to.to_string(), place);
+        match &mut self.segments[place] {
+            Segment::Entry { step, .. } => *step = to.to_string(),
+            Segment::Run { steps, .. } => {
+                if let Some(step) = steps.iter_mut().find(|step| *step == from) {
+                    *step = to.to_string();
+                }
+            }
+        }
+    }
+
+    /// The step `step` is gone: a daemon allow of one of Ariadne's own
+    /// tools asked nobody anything.
+    fn unplace(&mut self, step: &str) {
+        let Some(place) = self.places.remove(step) else {
+            return;
+        };
+        if let Segment::Run { steps, counts, .. } = &mut self.segments[place]
+            && let Some(at) = steps.iter().position(|kept| kept == step)
+        {
+            steps.remove(at);
+            counts.steps -= 1;
+            if place < self.cut {
+                self.lead.steps -= 1;
+            }
+        }
+    }
+
+    /// The call step `step` is now in `status`.
+    fn set_status(&mut self, step: &str, status: ToolCallStatus) {
+        let old = self.statuses.insert(step.to_string(), status);
+        if old == Some(status) {
+            return;
+        }
+        let Some(&place) = self.places.get(step) else {
+            return;
+        };
+        let Segment::Run { counts, .. } = &mut self.segments[place] else {
+            return;
+        };
+        let lead = place < self.cut;
+        for counts in [Some(counts), lead.then_some(&mut self.lead)]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(old) = old {
+                *counts.of(old) -= 1;
+            }
+            *counts.of(status) += 1;
+        }
+    }
+
+    /// End every call of the lane that is not done, in `status`.
+    fn end_calls(&mut self, status: ToolCallStatus) {
+        let open: Vec<String> = self
+            .statuses
+            .iter()
+            .filter(|(_, kept)| !is_terminal(**kept))
+            .map(|(step, _)| step.clone())
+            .collect();
+        for step in open {
+            self.set_status(&step, status);
+        }
+    }
+
+    /// The newest `SHOWN` messages and questions of the lane, oldest first.
+    pub(crate) fn shown_entries(&self) -> Vec<&str> {
+        self.entries[self.entries.len().saturating_sub(SHOWN)..]
+            .iter()
+            .filter_map(|&place| self.segments[place].first())
+            .collect()
+    }
+
+    /// The lane's segments as a client reads them. `running` says whether
+    /// the turn runs: its last run then has no end yet.
+    fn segments_dto(&self, running: bool) -> Vec<TurnSegmentDto> {
+        // The cursor that pages the run before the segment `at`: the entry
+        // there, where the store holds it. A message that still streams is
+        // the newest step of its lane (021, rule 6), so the run before it is
+        // the last the store holds, and pages with no cursor.
+        let before = |at: usize| match self.segments.get(at) {
+            Some(Segment::Entry {
+                step, stored: true, ..
+            }) => Some(step.clone()),
+            _ => None,
+        };
+        let mut out = Vec::new();
+        if self.cut > 0 {
+            let first = self.segments[..self.cut].iter().find_map(Segment::first);
+            let started_at = self.segments[..self.cut]
+                .iter()
+                .find(|segment| segment.first().is_some())
+                .map(|segment| segment.span().started_at.clone());
+            if let (Some(first), Some(started_at)) = (first, started_at) {
+                let ended_at = self
+                    .lead_last
+                    .as_ref()
+                    .map_or_else(|| started_at.clone(), |last| last.at.clone());
+                out.push(run_dto(
+                    first,
+                    before(self.cut),
+                    &self.lead,
+                    started_at,
+                    Some(ended_at),
+                ));
+            }
+        }
+        let last = self.segments.len().saturating_sub(1);
+        for (at, segment) in self.segments.iter().enumerate().skip(self.cut) {
+            match segment {
+                Segment::Entry {
+                    question: false,
+                    step,
+                    ..
+                } => out.push(TurnSegmentDto::Message { id: step.clone() }),
+                Segment::Entry { step, .. } => {
+                    out.push(TurnSegmentDto::Question { id: step.clone() });
+                }
+                Segment::Run {
+                    steps,
+                    counts,
+                    span,
+                } => {
+                    let Some(first) = steps.first() else {
+                        continue;
+                    };
+                    let ended_at = (!(running && at == last)).then(|| span.ended_at());
+                    out.push(run_dto(
+                        first,
+                        before(at + 1),
+                        counts,
+                        span.started_at.clone(),
+                        ended_at,
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// The content of the lane's newest `SHOWN` messages and questions,
+    /// oldest first, as far as `held` holds them.
+    fn shown<'a>(&self, held: impl Iterator<Item = &'a StepDto>) -> Vec<StepDto> {
+        let ids = self.shown_entries();
+        let mut found: HashMap<&str, &StepDto> = held
+            .filter(|step| matches!(step, StepDto::Message(_) | StepDto::Question(_)))
+            .filter(|step| ids.contains(&step_id(step)))
+            .map(|step| (step_id(step), step))
+            .collect();
+        ids.iter()
+            .filter_map(|id| found.remove(id).cloned())
+            .collect()
+    }
     /// The stored rows a read loads to show a step: its opener and its
     /// newest change.
     pub(crate) fn rows(&self, step: &str) -> Vec<String> {
@@ -406,6 +840,7 @@ impl Fold {
             session,
             pending: Vec::new(),
             questions: HashMap::new(),
+            refused: None,
         }
     }
 
@@ -622,7 +1057,9 @@ impl Fold {
     /// stay the windows a cold read holds.
     pub(crate) fn missing_attention(&self) -> Vec<String> {
         let mut rows = Vec::new();
-        for turn in &self.turns {
+        // A turn held by its heads alone shows nowhere: a reload loads it
+        // whole (`read::reload`).
+        for turn in self.turns.iter().filter(|turn| !turn.partial) {
             let held = |id: &str| turn.steps.iter().any(|step| step_id(step) == id);
             let mut waiting: Vec<&str> = self
                 .pending
@@ -831,7 +1268,19 @@ impl Fold {
                 .collect(),
             None => self.turns.iter().collect(),
         };
-        let skip = turns.len().saturating_sub(limit);
+        let candidates = &turns[turns.len().saturating_sub(limit)..];
+        // The newest turns that fit the budget of a read whole, as a cold
+        // read chooses them (rule 38): a snapshot is no larger than a read.
+        // A turn the fold holds by its heads alone is not shown.
+        let whole = candidates
+            .iter()
+            .rev()
+            .take_while(|turn| !turn.partial)
+            .count();
+        let shown = self
+            .chosen(candidates, subagent.unwrap_or(MAIN_LANE))
+            .min(whole);
+        let skip = turns.len() - shown;
         TrajectorySnapshotDto {
             rev,
             session: self.displayed_session(),
@@ -851,6 +1300,136 @@ impl Fold {
                 .collect(),
             plans: self.plans.iter().map(|(_, plan)| plan.clone()).collect(),
         }
+    }
+
+    /// How many of `turns`, newest first, fit the budget of a read whole
+    /// (rule 38).
+    fn chosen(&self, turns: &[&Turn], lane: &str) -> usize {
+        let actions: Vec<Vec<String>> = turns
+            .iter()
+            .rev()
+            .map(|turn| self.action_ids(turn))
+            .collect();
+        let wholes: Vec<Whole> = turns
+            .iter()
+            .rev()
+            .zip(&actions)
+            .map(|(turn, actions)| Whole {
+                prompt: turn.prompt.as_ref().map(|prompt| prompt.id.as_str()),
+                lanes: &turn.lanes,
+                answer: turn
+                    .lanes
+                    .get(MAIN_LANE)
+                    .and_then(|lane| lane.answer.as_deref()),
+                actions,
+            })
+            .collect();
+        choose(&wholes, lane, &[], READ_EVENTS).0
+    }
+
+    /// Hold every turn older than `turn_id` by its heads alone: the read
+    /// kept them and did not choose them to show.
+    pub(crate) fn mark_partial_before(&mut self, turn_id: &str) {
+        for turn in &mut self.turns {
+            turn.partial = turn.id.as_str() < turn_id;
+        }
+    }
+
+    /// The turns held by their heads alone that the newest `limit` turns
+    /// now fit whole: a later event made a newer turn cheaper. A read loads
+    /// them, and [`Self::reload_from`] takes them in.
+    pub(crate) fn partial_chosen(&self, limit: usize) -> Vec<String> {
+        let turns: Vec<&Turn> = self.turns.iter().collect();
+        let candidates = &turns[turns.len().saturating_sub(limit)..];
+        let shown = self.chosen(candidates, MAIN_LANE);
+        candidates[candidates.len() - shown..]
+            .iter()
+            .filter(|turn| turn.partial)
+            .map(|turn| turn.id.clone())
+            .collect()
+    }
+
+    pub(crate) fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// The turns that [`Self::partial_chosen`] names, unless a read of the
+    /// store refused the same ask while the same openers were live.
+    pub(crate) fn wants_reload(&mut self, limit: usize) -> Option<Vec<String>> {
+        let wanted = self.partial_chosen(limit);
+        if wanted.is_empty() {
+            // The choice changed: a later ask is a new one.
+            self.refused = None;
+            return None;
+        }
+        if self.refused.as_ref() == Some(&(wanted.clone(), self.live_openers(limit))) {
+            return None;
+        }
+        Some(wanted)
+    }
+
+    /// The steps of the newest `limit` turns that a live event opened and
+    /// the store does not hold yet: they cost a read nothing, so a fold
+    /// with them can choose a turn that a read of the store does not.
+    fn live_openers(&self, limit: usize) -> Vec<String> {
+        let mut live: Vec<String> = self.turns[self.turns.len().saturating_sub(limit)..]
+            .iter()
+            .flat_map(|turn| turn.lanes.values())
+            .flat_map(|lane| &lane.openers)
+            .filter(|opener| opener.row.is_none())
+            .map(|opener| opener.step.clone())
+            .collect();
+        live.sort();
+        live
+    }
+
+    /// An empty fold of the same session, for a read to fold into.
+    pub(crate) fn blank(&self) -> Fold {
+        let mut fold = Fold::new(&self.session_id, blank_session(self.session.status));
+        fold.set_cwd(self.cwd.clone());
+        fold
+    }
+
+    /// Take in each turn of `ids` that `fresh`, a fold of a read, holds
+    /// whole, in place of the turn held by its heads alone. The ops give each
+    /// taken turn to a subscriber: its header, then its shown steps.
+    pub(crate) fn reload_from(
+        &mut self,
+        mut fresh: Fold,
+        ids: &[String],
+        limit: usize,
+    ) -> Vec<TrajectoryOpDto> {
+        let mut ops = Ops::default();
+        let mut heads = Ops::default();
+        for id in ids {
+            let Some(at) = fresh
+                .turns
+                .iter()
+                .position(|turn| &turn.id == id && !turn.partial)
+            else {
+                continue;
+            };
+            if let Some(kept) = self.turns.iter_mut().find(|turn| &turn.id == id) {
+                *kept = fresh.turns.swap_remove(at);
+                let dto = kept.dto(0);
+                let mut sent = HashSet::new();
+                for step in dto.steps.iter().chain(&dto.shown) {
+                    if sent.insert(step_id(step).to_owned()) {
+                        ops.push(TrajectoryOpDto::ItemUpsert { step: step.clone() });
+                    }
+                }
+                heads.touch(id);
+            }
+        }
+        // A turn the read did not choose stays as it is; the same ask waits
+        // until the choice or the live openers change.
+        let refused = ids
+            .iter()
+            .any(|id| self.turns.iter().any(|turn| &turn.id == id && turn.partial));
+        self.refused = refused.then(|| (ids.to_vec(), self.live_openers(limit)));
+        let mut out = self.finish(heads);
+        out.extend(self.finish(ops));
+        out
     }
 
     /// The session's row changed: its status, attention, usage, context,
@@ -876,14 +1455,17 @@ impl Fold {
     fn finish(&self, ops: Ops) -> Vec<TrajectoryOpDto> {
         let mut out = ops.ops;
         for id in ops.turns {
+            // A turn held by its heads alone shows nowhere: its header would
+            // lack what a read loads.
             if let Some(turn) = self
                 .turns
                 .iter()
                 .chain(&self.outside)
-                .find(|turn| turn.id == id)
+                .find(|turn| turn.id == id && !turn.partial)
             {
                 let mut header = turn.dto(self.waiting_in(&turn.id));
                 header.steps.clear();
+                header.shown.clear();
                 out.push(TrajectoryOpDto::TurnUpsert { turn: header });
             }
         }
@@ -1111,6 +1693,7 @@ impl Fold {
                     call.status = call_state;
                 }
             }
+            lane.end_calls(call_state);
         }
         for step in &mut turn.steps {
             let changed = match step {
@@ -1161,28 +1744,28 @@ impl Fold {
         }
     }
 
-    /// A step opens in a lane: the index counts it, and a full event makes
-    /// it.
+    /// A step opens in a lane: the index counts it and places it in the
+    /// lane's segments, and a full event makes it.
     #[allow(clippy::too_many_arguments)]
     fn open_step(
         &mut self,
         index: usize,
+        input: &Input,
         lane: &str,
         id: &str,
         row: Option<&str>,
+        opens: Opens,
         step: Option<StepDto>,
         ops: &mut Ops,
     ) {
         self.end_streaming(index, lane, ops);
         let turn = &mut self.turns[index];
-        turn.lanes
-            .entry(lane.to_string())
-            .or_default()
-            .openers
-            .push(Opener {
-                step: id.to_string(),
-                row: row.map(str::to_string),
-            });
+        let kept = turn.lanes.entry(lane.to_string()).or_default();
+        kept.openers.push(Opener {
+            step: id.to_string(),
+            row: row.map(str::to_string),
+        });
+        kept.place(id, opens, input.id, input.created_at, row.is_some());
         ops.touch(&turn.id);
         if let Some(step) = step {
             ops.push(TrajectoryOpDto::ItemUpsert { step: step.clone() });
@@ -1246,7 +1829,8 @@ impl Fold {
             vec![ContentBlockDto::Text { text }],
             true,
         );
-        self.open_step(index, &input.lane, &id, None, Some(step), ops);
+        let opens = if thought { Opens::Step } else { Opens::Message };
+        self.open_step(index, input, &input.lane, &id, None, opens, Some(step), ops);
         let lane = self.turns[index]
             .lanes
             .entry(input.lane.clone())
@@ -1296,7 +1880,17 @@ impl Fold {
                     false,
                 )
             });
-            self.open_step(index, &input.lane, &id, input.row(), step, ops);
+            let opens = if thought { Opens::Step } else { Opens::Message };
+            self.open_step(
+                index,
+                input,
+                &input.lane,
+                &id,
+                input.row(),
+                opens,
+                step,
+                ops,
+            );
             let lane = self.turns[index]
                 .lanes
                 .entry(input.lane.clone())
@@ -1333,6 +1927,13 @@ impl Fold {
                 }
                 _ => {}
             }
+        }
+        if closed != id {
+            lane.rename(&closed, &id);
+        }
+        if input.stored {
+            lane.stored(&id);
+            lane.touch(&id, input.id, input.created_at);
         }
         if !thought {
             lane.answer = Some(id.clone());
@@ -1405,7 +2006,16 @@ impl Fold {
                     });
                     StepDto::ToolCall(call)
                 });
-                self.open_step(index, &input.lane, input.id, input.row(), step, ops);
+                self.open_step(
+                    index,
+                    input,
+                    &input.lane,
+                    input.id,
+                    input.row(),
+                    Opens::Step,
+                    step,
+                    ops,
+                );
                 self.turns[index]
                     .lanes
                     .entry(input.lane.clone())
@@ -1435,6 +2045,14 @@ impl Fold {
             if !input.facts.paths.is_empty() {
                 call.paths = input.facts.paths.clone();
             }
+        }
+        // The status of this step, by its opener: the call of a reused id is
+        // another step.
+        if let Some(status) = lane.calls.get(&call_id).map(|call| call.status) {
+            lane.set_status(&target, status);
+        }
+        if target != input.id && input.stored {
+            lane.touch(&target, input.id, input.created_at);
         }
         if target != input.id
             && let Some(row) = input.row()
@@ -1483,7 +2101,16 @@ impl Fold {
         let step = input
             .full
             .map(|event| permission_step(event, &turn_id, &input.facts));
-        self.open_step(index, MAIN_LANE, input.id, input.row(), step, ops);
+        self.open_step(
+            index,
+            input,
+            MAIN_LANE,
+            input.id,
+            input.row(),
+            Opens::Step,
+            step,
+            ops,
+        );
         self.pending.push(Pending {
             id: input.id.to_string(),
             turn: turn_id,
@@ -1524,6 +2151,7 @@ impl Fold {
         let lane = turn.lanes.entry(MAIN_LANE.into()).or_default();
         if let Some(row) = input.row() {
             lane.follows.insert(request.id.clone(), row.to_string());
+            lane.touch(&request.id, row, input.created_at);
         }
         for step in &mut turn.steps {
             if let StepDto::ToolCall(call) = step
@@ -1540,6 +2168,7 @@ impl Fold {
             // allowed by itself asked nobody anything: the call's step says
             // what the agent did.
             lane.openers.retain(|opener| opener.step != request.id);
+            lane.unplace(&request.id);
             if let Some(at) = turn
                 .steps
                 .iter()
@@ -1637,7 +2266,16 @@ impl Fold {
         let step = input
             .full
             .map(|event| StepDto::Question(question_step(event, &turn_id, &key)));
-        self.open_step(index, MAIN_LANE, input.id, input.row(), step, ops);
+        self.open_step(
+            index,
+            input,
+            MAIN_LANE,
+            input.id,
+            input.row(),
+            Opens::Question,
+            step,
+            ops,
+        );
         self.questions.insert(key, (turn_id, input.id.to_string()));
     }
 
@@ -1652,11 +2290,12 @@ impl Fold {
             return;
         };
         ops.touch(&turn_id);
-        turn.lanes
-            .entry(MAIN_LANE.into())
-            .or_default()
-            .follows
+        let lane = turn.lanes.entry(MAIN_LANE.into()).or_default();
+        lane.follows
             .insert(step_id_of.clone(), input.id.to_string());
+        if input.stored {
+            lane.touch(&step_id_of, input.id, input.created_at);
+        }
         let Some(step) = turn
             .steps
             .iter_mut()
@@ -1687,7 +2326,16 @@ impl Fold {
         let index = self.turn_for(input, ops);
         let turn_id = self.turns[index].id.clone();
         let step = input.full.map(|event| error_step(event, &turn_id));
-        self.open_step(index, MAIN_LANE, input.id, input.row(), step, ops);
+        self.open_step(
+            index,
+            input,
+            MAIN_LANE,
+            input.id,
+            input.row(),
+            Opens::Step,
+            step,
+            ops,
+        );
         self.turns[index]
             .lanes
             .entry(MAIN_LANE.into())
@@ -1716,11 +2364,9 @@ impl Fold {
         };
         ops.touch(&turn.id);
         if let Some(row) = input.row() {
-            turn.lanes
-                .entry(MAIN_LANE.into())
-                .or_default()
-                .follows
-                .insert(error_id.clone(), row.to_string());
+            let lane = turn.lanes.entry(MAIN_LANE.into()).or_default();
+            lane.follows.insert(error_id.clone(), row.to_string());
+            lane.touch(&error_id, row, input.created_at);
         }
         if let Some(event) = input.full
             && let Some(step) = turn.steps.iter_mut().find(|step| step_id(step) == error_id)
@@ -1742,7 +2388,16 @@ impl Fold {
             .map(|event| note_step(event, &turn_id, &input.lane, text, severity));
         // A note is in the lane of its event: a subagent's notice is the
         // subagent's.
-        self.open_step(index, &input.lane, input.id, input.row(), step, ops);
+        self.open_step(
+            index,
+            input,
+            &input.lane,
+            input.id,
+            input.row(),
+            Opens::Step,
+            step,
+            ops,
+        );
         if severity == NoteSeverity::Warning {
             self.turns[index]
                 .lanes
@@ -1902,9 +2557,11 @@ impl Fold {
         };
         self.open_step(
             index,
+            input,
             MAIN_LANE,
             input.id,
             input.row(),
+            Opens::Step,
             input.full.map(|_| StepDto::Subagent(step)),
             ops,
         );
@@ -1981,6 +2638,7 @@ impl Fold {
             // step shows its status and summary.
             if let Some(row) = input.row() {
                 lane.follows.insert(at.step.clone(), row.to_string());
+                lane.touch(&at.step, row, input.created_at);
             }
             ops.touch(&turn.id);
             // By id and lane: a subagent's first event also opens its
@@ -2012,7 +2670,16 @@ impl Fold {
         let step = input.full.map(|event| {
             compaction_step(event, &turn_id, &input.lane, &input.facts, &self.session_id)
         });
-        self.open_step(index, &input.lane, input.id, input.row(), step, ops);
+        self.open_step(
+            index,
+            input,
+            &input.lane,
+            input.id,
+            input.row(),
+            Opens::Step,
+            step,
+            ops,
+        );
         self.turns[index]
             .lanes
             .entry(input.lane.clone())
@@ -2033,6 +2700,7 @@ impl Turn {
             ended_at: (state != TurnState::Running).then(|| at.to_string()),
             steps: Vec::new(),
             lanes: HashMap::new(),
+            partial: false,
         }
     }
 
@@ -2068,6 +2736,7 @@ impl Turn {
             .map(|step| (*step).clone())
             .collect();
         dto.earlier_steps = (main.openers.len() as u64).saturating_sub(carried as u64);
+        dto.shown = main.shown(held.into_iter());
         dto
     }
 
@@ -2084,8 +2753,11 @@ impl Turn {
             .iter()
             .map(|step| (*step).clone())
             .collect();
-        let openers = self.lanes.get(lane).map_or(0, |lane| lane.openers.len());
-        dto.earlier_steps = (openers as u64).saturating_sub(carried as u64);
+        let empty = Lane::default();
+        let index = self.lanes.get(lane).unwrap_or(&empty);
+        dto.earlier_steps = (index.openers.len() as u64).saturating_sub(carried as u64);
+        dto.segments = index.segments_dto(self.state == TurnState::Running);
+        dto.shown = index.shown(held.into_iter());
         dto
     }
 
@@ -2153,6 +2825,8 @@ impl Turn {
                 })
                 .next_back()
                 .unwrap_or_default(),
+            segments: main.segments_dto(self.state == TurnState::Running),
+            shown: Vec::new(),
         }
     }
 }
@@ -2183,6 +2857,29 @@ impl Lane {
         activity.files_changed = changed.len() as u64;
         activity
     }
+}
+
+fn run_dto(
+    id: &str,
+    before: Option<String>,
+    counts: &Counts,
+    started_at: String,
+    ended_at: Option<String>,
+) -> TurnSegmentDto {
+    TurnSegmentDto::Run(RunSegmentDto {
+        id: id.to_string(),
+        before,
+        steps: counts.steps,
+        messages: counts.messages,
+        questions: counts.questions,
+        completed: counts.completed,
+        failed: counts.failed,
+        cancelled: counts.cancelled,
+        interrupted: counts.interrupted,
+        running: counts.running,
+        started_at,
+        ended_at,
+    })
 }
 
 fn add(a: ActivityDto, b: ActivityDto) -> ActivityDto {
@@ -2484,7 +3181,8 @@ mod tests {
     use ariadne_api::events::AgentEventDto;
     use ariadne_api::trajectory::{
         ActivityDto, CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionState,
-        PlanVariant, QuestionState, StepDto, TrajectoryOpDto, TurnState,
+        PlanVariant, QuestionState, RunSegmentDto, StepDto, TrajectoryOpDto, TurnSegmentDto,
+        TurnState,
     };
     use ariadne_core::SessionStatus;
     use serde_json::{Value, json};
@@ -3842,5 +4540,341 @@ mod tests {
         };
         assert_eq!(message.content, text("Half done."));
         assert!(!message.streaming);
+    }
+
+    /// The time the session of a test gives the event `id`.
+    fn at(id: &str) -> String {
+        let n: u32 = id.parse().unwrap();
+        format!("2026-11-26T00:00:{:02}Z", n % 60)
+    }
+
+    fn run(
+        id: &str,
+        before: Option<&str>,
+        steps: u64,
+        started: &str,
+        ended: Option<&str>,
+    ) -> RunSegmentDto {
+        RunSegmentDto {
+            id: id.into(),
+            before: before.map(str::to_string),
+            steps,
+            messages: 0,
+            questions: 0,
+            completed: 0,
+            failed: 0,
+            cancelled: 0,
+            interrupted: 0,
+            running: 0,
+            started_at: at(started),
+            ended_at: ended.map(at),
+        }
+    }
+
+    /// A turn gives its messages, its questions and the runs of steps
+    /// between them in order. A run counts its steps and its calls by
+    /// status, each opener of a reused call id apart, and runs from its
+    /// first event to its newest. `shown` holds the content of the messages
+    /// and of the question with its answer, and the answer is the last
+    /// message (rules 13, 15).
+    #[test]
+    fn a_turn_gives_its_messages_questions_and_runs_in_order() {
+        let mut s = Session::new();
+        s.prompt("Go");
+        let (thought, _) = s.event("agent_thought", json!({"text": "Think"}));
+        s.call("c-1", "edit", "completed", "a.rs");
+        s.event(
+            "pre_tool_use",
+            json!({"tool_name": "Bash", "acp": {"toolCallId": "c-2", "kind": "execute",
+                                                "status": "pending"}}),
+        );
+        let (failed, _) = s.event(
+            "post_tool_use",
+            json!({"tool_name": "Bash", "acp": {"toolCallId": "c-2", "status": "failed"}}),
+        );
+        let (looking, _) = s.event("agent_message", json!({"text": "Looking"}));
+        let (question, _) = s.event(
+            "question",
+            json!({"question": {"id": "q-1", "message": "Which?", "schema": {}}}),
+        );
+        s.event(
+            "question.resolved",
+            json!({"question_id": "q-1", "action": "accept", "content": {"pick": "a"}}),
+        );
+        // The agent opens `c-3` twice: the first opener keeps its own status.
+        let (first, _) = s.event(
+            "pre_tool_use",
+            json!({"tool_name": "Read", "acp": {"toolCallId": "c-3", "kind": "read",
+                                                "status": "pending"}}),
+        );
+        s.event(
+            "pre_tool_use",
+            json!({"tool_name": "Read", "acp": {"toolCallId": "c-3", "kind": "read",
+                                                "status": "pending"}}),
+        );
+        let (second, _) = s.event(
+            "post_tool_use",
+            json!({"tool_name": "Read", "acp": {"toolCallId": "c-3", "status": "completed"}}),
+        );
+        let (done, _) = s.event("agent_message", json!({"text": "Done"}));
+        let (_, closing) = s.event("stop", json!({"stop_reason": "end_turn"}));
+
+        let turn = &s.fold.snapshot(0, 20, None).turns[0];
+        let opening = RunSegmentDto {
+            completed: 1,
+            failed: 1,
+            ..run(&thought, Some(&looking), 3, &thought, Some(&failed))
+        };
+        let later = RunSegmentDto {
+            completed: 1,
+            interrupted: 1,
+            ..run(&first, Some(&done), 2, &first, Some(&second))
+        };
+        assert_eq!(
+            turn.segments,
+            [
+                TurnSegmentDto::Run(opening),
+                TurnSegmentDto::Message {
+                    id: looking.clone()
+                },
+                TurnSegmentDto::Question {
+                    id: question.clone()
+                },
+                TurnSegmentDto::Run(later),
+                TurnSegmentDto::Message { id: done.clone() },
+            ]
+        );
+        let [
+            StepDto::Message(m1),
+            StepDto::Question(q1),
+            StepDto::Message(m2),
+        ] = turn.shown.as_slice()
+        else {
+            panic!("two messages and the question: {:?}", turn.shown);
+        };
+        assert_eq!(
+            (m1.id.as_str(), &m1.content),
+            (looking.as_str(), &text("Looking"))
+        );
+        assert_eq!(q1.id, question);
+        assert_eq!(q1.question, "Which?");
+        assert_eq!(q1.state, QuestionState::Answered);
+        assert_eq!(q1.answer.as_deref(), Some("pick: a"));
+        assert_eq!(
+            (m2.id.as_str(), &m2.content),
+            (done.as_str(), &text("Done"))
+        );
+        assert_eq!(turn.answer_step_id.as_deref(), Some(done.as_str()));
+        assert_eq!(turn.answer, text("Done"));
+
+        let header = closing
+            .iter()
+            .find_map(|op| match op {
+                TrajectoryOpDto::TurnUpsert { turn } => Some(turn),
+                _ => None,
+            })
+            .expect("the stop changes its turn");
+        assert_eq!(
+            header.segments, turn.segments,
+            "an upsert carries the segments"
+        );
+        assert!(
+            header.shown.is_empty(),
+            "an upsert carries no shown content"
+        );
+    }
+
+    /// A question that waits is in `shown` with its content, and the last
+    /// run of a running turn has no end and no cursor.
+    #[test]
+    fn a_running_turn_shows_its_open_question_and_its_last_run_goes_on() {
+        let mut s = Session::new();
+        s.prompt("Go");
+        let (question, _) = s.event(
+            "question",
+            json!({"question": {"id": "q-1", "message": "Which?", "schema": {}}}),
+        );
+        let (call, _) = s.event(
+            "pre_tool_use",
+            json!({"tool_name": "Read", "acp": {"toolCallId": "c-1", "kind": "read",
+                                                "status": "pending"}}),
+        );
+
+        let turn = &s.fold.snapshot(0, 20, None).turns[0];
+        assert_eq!(
+            turn.segments,
+            [
+                TurnSegmentDto::Question {
+                    id: question.clone()
+                },
+                TurnSegmentDto::Run(RunSegmentDto {
+                    running: 1,
+                    ..run(&call, None, 1, &call, None)
+                }),
+            ]
+        );
+        let [StepDto::Question(open)] = turn.shown.as_slice() else {
+            panic!("the question: {:?}", turn.shown);
+        };
+        assert_eq!(open.state, QuestionState::Open);
+        assert_eq!(open.question, "Which?");
+    }
+
+    /// Past the newest 20 messages and questions, the older part of a turn
+    /// is one leading run that counts its messages and its questions, and
+    /// `shown` holds the newest 20 alone.
+    #[test]
+    fn past_twenty_messages_the_older_part_is_one_leading_run() {
+        let mut s = Session::new();
+        s.prompt("Go");
+        let mut messages = Vec::new();
+        let mut opened = Vec::new();
+        let mut question = String::new();
+        for n in 0..25 {
+            s.call(&format!("c-{n}"), "read", "completed", "a.rs");
+            opened.push(s.next.to_string());
+            messages.push(
+                s.event("agent_message", json!({"text": format!("m-{n}")}))
+                    .0,
+            );
+            if n == 0 {
+                question = s
+                    .event(
+                        "question",
+                        json!({"question": {"id": "q-1", "message": "Which?", "schema": {}}}),
+                    )
+                    .0;
+            }
+        }
+        s.stop();
+
+        let turn = &s.fold.snapshot(0, 20, None).turns[0];
+        assert_eq!(super::SHOWN, 20);
+        // 26 entries: the oldest six — five messages and the question —
+        // and the six calls before the sixth message are the leading run.
+        let lead = TurnSegmentDto::Run(RunSegmentDto {
+            messages: 5,
+            questions: 1,
+            completed: 6,
+            ..run(
+                &format!("{:04}", 2),
+                Some(&messages[5]),
+                12,
+                &format!("{:04}", 2),
+                Some(&format!("{:04}", opened[5].parse::<u32>().unwrap())),
+            )
+        });
+        assert_eq!(turn.segments.first(), Some(&lead));
+        assert_eq!(
+            turn.segments.len(),
+            1 + 20 + 19,
+            "the lead, 20 messages and 19 runs"
+        );
+        assert_eq!(
+            turn.segments[1],
+            TurnSegmentDto::Message {
+                id: messages[5].clone()
+            }
+        );
+        let shown: Vec<&str> = turn.shown.iter().map(step_id).collect();
+        let newest: Vec<&str> = messages[5..].iter().map(String::as_str).collect();
+        assert_eq!(shown, newest);
+        assert!(
+            !turn.shown.iter().any(|step| step_id(step) == question),
+            "the old question is in the lead"
+        );
+    }
+
+    /// A run before a message that still streams pages with no cursor: the
+    /// store does not hold the message, and the run is the last it holds.
+    /// Once the message is stored, the run pages before it.
+    #[test]
+    fn a_run_before_a_streaming_message_pages_with_no_cursor() {
+        let mut s = Session::new();
+        s.prompt("Go");
+        let (call, _) = s.event(
+            "pre_tool_use",
+            json!({"tool_name": "Read", "acp": {"toolCallId": "c-1", "kind": "read",
+                                                "status": "pending"}}),
+        );
+        let (ended, _) = s.event(
+            "post_tool_use",
+            json!({"tool_name": "Read", "acp": {"toolCallId": "c-1", "status": "completed"}}),
+        );
+        s.event(
+            "agent_message_chunk",
+            json!({"text": "Half", "item_id": "item-1"}),
+        );
+
+        let streaming = RunSegmentDto {
+            completed: 1,
+            ..run(&call, None, 1, &call, Some(&ended))
+        };
+        let turn = &s.fold.snapshot(0, 20, None).turns[0];
+        assert_eq!(
+            turn.segments,
+            [
+                TurnSegmentDto::Run(streaming.clone()),
+                TurnSegmentDto::Message {
+                    id: "item-1".into()
+                },
+            ]
+        );
+
+        s.event(
+            "agent_message",
+            json!({"text": "Half done", "item_id": "item-1"}),
+        );
+        let turn = &s.fold.snapshot(0, 20, None).turns[0];
+        assert_eq!(
+            turn.segments[0],
+            TurnSegmentDto::Run(RunSegmentDto {
+                before: Some("item-1".into()),
+                ..streaming
+            })
+        );
+    }
+
+    /// The trajectory of a subagent gives the segments of its own lane.
+    #[test]
+    fn a_subagents_trajectory_gives_the_segments_of_its_lane() {
+        let mut s = Session::new();
+        s.prompt("Explore");
+        s.event("agent_message", json!({"text": "Starting"}));
+        let child = json!({"id": "child-1", "title": "explorer"});
+        s.event(
+            "subagent_update",
+            json!({"subagent": child, "state": "running"}),
+        );
+        let (call, _) = s.event(
+            "pre_tool_use",
+            json!({"tool_name": "Read", "subagent": {"id": "child-1"},
+                   "acp": {"toolCallId": "c-1", "kind": "read", "status": "pending"}}),
+        );
+        let (ended, _) = s.event(
+            "post_tool_use",
+            json!({"tool_name": "Read", "subagent": {"id": "child-1"},
+                   "acp": {"toolCallId": "c-1", "status": "completed"}}),
+        );
+        let (found, _) = s.event(
+            "agent_message",
+            json!({"text": "Found it", "subagent": {"id": "child-1"}}),
+        );
+
+        let turn = &s.fold.snapshot(0, 20, Some("child-1")).turns[0];
+        assert_eq!(
+            turn.segments,
+            [
+                TurnSegmentDto::Run(RunSegmentDto {
+                    completed: 1,
+                    ..run(&call, Some(&found), 1, &call, Some(&ended))
+                }),
+                TurnSegmentDto::Message { id: found.clone() },
+            ]
+        );
+        let [StepDto::Message(message)] = turn.shown.as_slice() else {
+            panic!("the subagent's message: {:?}", turn.shown);
+        };
+        assert_eq!(message.content, text("Found it"));
     }
 }
