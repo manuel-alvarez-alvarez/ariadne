@@ -642,6 +642,12 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
         })
         .await
         .unwrap();
+    p.far.store.create_event(ariadne_store::NewAgentEvent {
+        session_id: Some(session.id.clone()),
+        task_id: Some(source.id.clone()),
+        kind: "pre_tool_use".into(),
+        payload: json!({"acp": {"toolCallId": "call-1", "title": "Forwarded command", "kind": "other", "status": "completed"}}),
+    }).await.unwrap();
     let alias = format!("far~{}~{}", source.id, session.id);
     let source_address = Front::default().serve(&p.local).await;
     let client = ariadne_client::Client::tcp(format!("http://{source_address}"));
@@ -676,18 +682,32 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
         &mut socket,
         &mut emulator,
         "the worker transcript",
-        |screen| screen.contents().contains("worker transcript"),
+        |screen| {
+            screen.contents().contains("worker transcript") && screen.contents().contains("▸ tools")
+        },
     )
     .await;
     assert!(emulator.screen().alternate_screen());
-    // Mouse messages and a resize cross the forwarder without losing the
-    // transcript, and the status rows move to the new last rows.
-    for kind in ["wheel_up", "wheel_down", "click"] {
-        socket
-            .send(send(json!({"type":"mouse","kind":kind,"col":2,"row":1})))
-            .await
-            .unwrap();
-    }
+    // Open the run through the forwarder, then resize the worker console.
+    let row = emulator
+        .screen()
+        .contents()
+        .lines()
+        .position(|line| line.contains("▸ tools"))
+        .unwrap();
+    socket
+        .send(send(
+            json!({"type":"mouse","kind":"click","col":2,"row":row}),
+        ))
+        .await
+        .unwrap();
+    draw_until(
+        &mut socket,
+        &mut emulator,
+        "the clicked run open",
+        |screen| screen.contents().contains("Forwarded command"),
+    )
+    .await;
     socket
         .send(send(json!({"type":"resize","cols":60,"rows":20})))
         .await
@@ -700,6 +720,7 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
         |screen| {
             let contents = screen.contents();
             contents.contains("worker transcript")
+                && contents.contains("Forwarded command")
                 && contents
                     .lines()
                     .nth(18)
