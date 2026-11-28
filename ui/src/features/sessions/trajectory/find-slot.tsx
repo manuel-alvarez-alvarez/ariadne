@@ -56,7 +56,8 @@ function findEntries(
       entries.push({ id: step.id, text: stepText(step) })
     }
     const answer = contentText(turn.answer)
-    if (answer) entries.push({ id: `${turn.id}:answer`, text: answer })
+    if (answer && (!turn.answer_step_id || !seen.has(turn.answer_step_id)))
+      entries.push({ id: `${turn.id}:answer`, text: answer })
     return entries.filter((entry) => entry.text.length > 0)
   })
 }

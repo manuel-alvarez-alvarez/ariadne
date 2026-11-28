@@ -3312,13 +3312,14 @@ The control is an icon button with the accessible name "Find in transcript", in 
 Ctrl/Cmd+F opens the find pane below the header row.
 Text fields, editors, the composer, and nested dialogs retain keyboard ownership.
 Search uses the current view's loaded block text, including folded activity and tool details.
-Each occurrence has a count and an active mark in a separate result pane.
+Each occurrence has a count and an active mark in a separate result pane. A final answer indexed as a message is counted once.
 Previous and Next controls select occurrences. Enter and Shift+Enter in the search field also select occurrences.
 The pane leaves transcript folds, reading position, pending requests, and drafts intact.
 Escape closes find and restores focus. Stream updates retain the selected block and occurrence offset while available.
 The coverage message identifies unloaded history. Load earlier history uses the existing page action.
 
 Acceptance: `ui/src/features/sessions/console/transcript-find.test.tsx` proves result navigation, history selection stability, focus return, and shortcut ownership.
+`ui/src/features/sessions/trajectory/console-state.test.tsx::counts a displayed final answer once` proves the final answer count.
 `ui/src/features/sessions/trajectory/console-state.test.tsx::puts the find icon in the header row and opens the find pane below it` proves the place of the control and the pane.
 
 ### Session panel facts and console name
