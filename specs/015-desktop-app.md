@@ -361,7 +361,7 @@ Out: the daemon endpoints themselves (012).
     `kbd` and inline code styled, a single newline in a prompt still a line
     break, and a fenced block a `CodeBlock`
     (`ui/src/features/sessions/console/blocks.test.tsx::renders a prompt as Markdown: headings, task lists, a fenced block, and a single newline still breaks`,
-    `::renders a developer prompt as Markdown, folded to 4 lines with Show more where it is longer`,
+    `::renders developer prompts as full Markdown without a fold`,
     `::draws <kbd> in a prompt as a kbd element, and leaves other raw HTML as text`,
     `::shows the time of a prompt and marks a queued one`).
 22. An input box posts a prompt as `{"text"}` to
@@ -2177,7 +2177,7 @@ view.
 114. Display untrusted prose between `<<<untrusted>>>` and `<<<end untrusted>>>`
      with a highlight and a tooltip on hover and keyboard focus. Hide the markers.
      Preserve Markdown formatting and literal markers in code. An open marker
-     highlights through the current end of streamed text. Folded prompt previews
+     highlights through the current end of streamed text. Whole prompts
      retain the highlight. Stored text, input, copy, export and raw data stay unchanged.
 117. Multi-host lists follow rule 113 until the hosts list and every read host answer or fail.
      They retain arrived rows and append skeleton rows while other hosts load.
@@ -2248,9 +2248,9 @@ view.
   (`ui/src/components/markdown.test.tsx::offers the trust tooltip on keyboard focus`).
 - Streaming keeps an open span highlighted and fenced code markers literal
   (`ui/src/components/markdown.test.tsx::updates an open untrusted span as text streams and keeps code markers literal`).
-- Folded prompts retain the highlight
-  (`ui/src/features/sessions/console/blocks.test.tsx::keeps untrusted text highlighted in a folded prompt`,
-  `ui/src/features/sessions/console/blocks.test.tsx::preserves Markdown code boundaries in a folded prompt`).
+- Whole prompts retain the highlight
+  (`ui/src/features/sessions/console/blocks.test.tsx::keeps untrusted text highlighted in a whole prompt`,
+  `ui/src/features/sessions/console/blocks.test.tsx::preserves Markdown code boundaries in a whole prompt`).
 - Daemon prompts and agent questions highlight untrusted prose
   (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::highlights untrusted text in a daemon prompt without its seat brief`,
   `ui/src/features/goals/attention-forms.test.tsx::highlights untrusted prose in an agent question`).
