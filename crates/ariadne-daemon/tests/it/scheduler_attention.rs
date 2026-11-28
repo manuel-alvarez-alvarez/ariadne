@@ -1987,7 +1987,18 @@ async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
 /// third repeat does not hold it back, and it is sent no fifth message.
 #[tokio::test]
 async fn the_goal_done_item_appears_while_the_orchestrator_runs() {
-    let w = World::repeating_done().await;
+    // An interval much longer than the turns of the stub: the orchestrator
+    // is set running well before the item is due.
+    let w = World::build(
+        harness()
+            .timeouts(Timeouts {
+                goal_done_repeat: RUNS_OUT,
+                full_reconcile: Duration::from_millis(50),
+                ..Timeouts::default()
+            })
+            .await,
+    )
+    .await;
     let orchestrator = w.landed_with_idle_orchestrator().await;
     let _sched = w.scheduler();
     eventually(TIMEOUT, "the third repeat", async || {
@@ -1999,11 +2010,20 @@ async fn the_goal_done_item_appears_while_the_orchestrator_runs() {
     })
     .await;
     w.set_status(&orchestrator, SessionStatus::Running).await;
+    assert!(
+        w.needs_attention().await.items.is_empty(),
+        "the item is not due before one more interval"
+    );
 
     eventually(TIMEOUT, "the goal to be listed", async || {
         !w.needs_attention().await.items.is_empty()
     })
     .await;
+    assert_eq!(
+        w.session_status(&orchestrator).await,
+        SessionStatus::Running,
+        "the orchestrator ran when the item appeared"
+    );
     assert_eq!(w.done_messages(&orchestrator), 4);
 }
 
