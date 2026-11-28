@@ -682,7 +682,7 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
     assert!(emulator.screen().alternate_screen());
     // A mouse message crosses the forwarder as the worker reads it: the
     // click opens the first turn, and a resize after it draws the screen
-    // again, with the bottom row on the new last row.
+    // again, with the two status rows on the new last rows.
     for kind in ["wheel_up", "wheel_down", "click"] {
         socket
             .send(send(json!({"type":"mouse","kind":kind,"col":2,"row":1})))
@@ -703,8 +703,12 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
             contents.contains("▾")
                 && contents
                     .lines()
-                    .nth(19)
+                    .nth(18)
                     .is_some_and(|row| row.ends_with("? keys"))
+                && contents
+                    .lines()
+                    .nth(19)
+                    .is_some_and(|row| row.contains("test-model"))
         },
     )
     .await;
