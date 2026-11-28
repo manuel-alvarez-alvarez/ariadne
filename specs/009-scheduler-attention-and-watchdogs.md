@@ -289,8 +289,10 @@ the ACP runtime that takes a prompt (021).
   moving the row to idle and its usage included, whatever follows it
   (`acp_recovery.rs::a_replayed_stop_left_half_applied_still_moves_the_session_to_idle`,
   `acp_recovery.rs::a_replayed_stop_restores_its_usage_without_replacing_a_newer_write`).
-  A replay of an applied event writes nothing, so it never replaces a newer
-  write of the same source.
+  A replay of an applied event writes nothing. Each usage write carries an
+  id that grows with time, and one older than the id the source holds is
+  dropped, so a replay never replaces a newer write of the same source
+  (`acp_recovery.rs::a_replayed_unfinished_stop_keeps_a_newer_usage_write_of_the_same_source`).
   A replay never moves the activity clock, applied or not
   (`acp_recovery.rs::a_replayed_completed_event_keeps_the_activity_clock`,
   `acp_recovery.rs::a_replayed_unfinished_event_keeps_the_activity_clock`).

@@ -468,3 +468,75 @@ async fn a_replayed_unfinished_event_keeps_the_activity_clock() {
         None
     );
 }
+
+#[tokio::test]
+async fn a_replayed_unfinished_stop_keeps_a_newer_usage_write_of_the_same_source() {
+    use ariadne_api::events::IngestEventRequest;
+    use ariadne_core::TokenUsage;
+    use ariadne_daemon::http::ingest_relay_event;
+    use ariadne_store::NewAgentEvent;
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path().join("store.db")).await.unwrap();
+    let session = store
+        .create_session(NewSession {
+            goal_id: None,
+            task_id: None,
+            seat: None,
+            task_agent_id: None,
+            model: "stub:model".into(),
+            effort: None,
+            worktree_path: None,
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+    let payload = json!({"session_id": "conversation", "ariadne_usage": {
+        "source": "conversation", "input_tokens": 12,
+        "cached_input_tokens": 4, "output_tokens": 3}});
+    // Stored and not applied, so the daemon never wrote its usage.
+    store
+        .create_event_once(
+            NewAgentEvent {
+                session_id: Some(session.id.clone()),
+                task_id: None,
+                kind: "stop".into(),
+                payload: payload.clone(),
+            },
+            &format!("{}:launch:output:9:0", session.id),
+        )
+        .await
+        .unwrap();
+    // A newer write of the same source, with the same counters as the replay
+    // brings and then with others.
+    for input in [12, 20] {
+        store
+            .upsert_session_usage(
+                &session.id,
+                "conversation",
+                TokenUsage {
+                    input_tokens: input,
+                    cached_input_tokens: 4,
+                    output_tokens: 3,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    ingest_relay_event(
+        &store,
+        &IngestEventRequest {
+            session_id: session.id.clone(),
+            launch: Some("launch".into()),
+            kind: "stop".into(),
+            payload,
+        },
+        "output:9",
+        0,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.session_usage(&session.id).await.unwrap().input_tokens,
+        20
+    );
+}

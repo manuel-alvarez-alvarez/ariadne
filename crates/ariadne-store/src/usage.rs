@@ -7,6 +7,7 @@
 //! over those rows, grouped by whatever the reader groups by, and a session
 //! nothing has reported for sums to zero rather than to nothing.
 
+use ariadne_core::id::new_id;
 use ariadne_core::{Seat, TokenUsage};
 
 use crate::{Change, Result, Store, now};
@@ -58,6 +59,32 @@ impl Store {
         source: &str,
         usage: TokenUsage,
     ) -> Result<Option<TokenUsage>> {
+        self.write_session_usage(session_id, source, usage, &new_id())
+            .await
+    }
+
+    /// The same write for the report an event carries. Every write is stamped
+    /// with an id that grows with time, the event's own here, and one that is
+    /// older than the stamp already held is dropped: a report seen again
+    /// after a newer one never replaces it, whatever its counters say.
+    pub async fn upsert_session_usage_of_event(
+        &self,
+        session_id: &str,
+        source: &str,
+        usage: TokenUsage,
+        event_id: &str,
+    ) -> Result<Option<TokenUsage>> {
+        self.write_session_usage(session_id, source, usage, event_id)
+            .await
+    }
+
+    async fn write_session_usage(
+        &self,
+        session_id: &str,
+        source: &str,
+        usage: TokenUsage,
+        report_id: &str,
+    ) -> Result<Option<TokenUsage>> {
         let mut tx = self.w().begin().await?;
         let held: Option<(i64, i64, i64)> = sqlx::query_as(
             "SELECT input_tokens, cached_input_tokens, output_tokens
@@ -67,18 +94,20 @@ impl Store {
         .bind(source)
         .fetch_optional(&mut *tx)
         .await?;
-        let changed = sqlx::query(
+        let written = sqlx::query(
             "INSERT INTO session_usage (session_id, source, input_tokens,
-                                        cached_input_tokens, output_tokens, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)
+                                        cached_input_tokens, output_tokens, updated_at, report_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (session_id, source) DO UPDATE
                 SET input_tokens        = excluded.input_tokens,
                     cached_input_tokens = excluded.cached_input_tokens,
                     output_tokens       = excluded.output_tokens,
-                    updated_at          = excluded.updated_at
-              WHERE input_tokens        <> excluded.input_tokens
-                 OR cached_input_tokens <> excluded.cached_input_tokens
-                 OR output_tokens       <> excluded.output_tokens",
+                    updated_at          = CASE WHEN input_tokens        <> excluded.input_tokens
+                                                 OR cached_input_tokens <> excluded.cached_input_tokens
+                                                 OR output_tokens       <> excluded.output_tokens
+                                               THEN excluded.updated_at ELSE updated_at END,
+                    report_id           = excluded.report_id
+              WHERE report_id IS NULL OR report_id < excluded.report_id",
         )
         .bind(session_id)
         .bind(source)
@@ -86,11 +115,21 @@ impl Store {
         .bind(stored(usage.cached_input_tokens))
         .bind(stored(usage.output_tokens))
         .bind(now())
+        .bind(report_id)
         .execute(&mut *tx)
         .await?
         .rows_affected()
             > 0;
         tx.commit().await?;
+        let changed = written
+            && held.is_none_or(|(input, cached, output)| {
+                (input, cached, output)
+                    != (
+                        stored(usage.input_tokens),
+                        stored(usage.cached_input_tokens),
+                        stored(usage.output_tokens),
+                    )
+            });
         if !changed {
             return Ok(None);
         }
