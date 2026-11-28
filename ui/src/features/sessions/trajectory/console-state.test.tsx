@@ -16,6 +16,7 @@ import { latestSource, stubEventSource } from "@/test/event-source"
 import { aSession } from "@/test/fixtures"
 import { daemonFetch, renderScreen } from "@/test/harness"
 import {
+  aMessageStep,
   anErrorStep,
   anId,
   anUpdate,
@@ -666,6 +667,21 @@ it("finds the text of the loaded turns and the loaded steps", async () => {
   expect(within(find).getByRole("status").textContent).toBe("No matches in loaded messages")
   await act(async () => release())
   await waitFor(() => expect(within(find).getByRole("status").textContent).toBe("1 of 1"))
+})
+
+it("counts a displayed final answer once", () => {
+  const turn = aTurn()
+  const message = aMessageStep(turn.id, { content: text("Unique final answer") })
+  renderConsole(
+    aSnapshot([{ ...turn, shown: [message], answer: message.content, answer_step_id: message.id }]),
+  )
+
+  fireEvent.click(screen.getByRole("button", { name: "Find in transcript" }))
+  const field = screen.getByRole("textbox", { name: "Find in transcript" })
+  fireEvent.change(field, { target: { value: "Unique final answer" } })
+  expect(within(field.closest("search") as HTMLElement).getByRole("status").textContent).toBe(
+    "1 of 1",
+  )
 })
 
 it("finds the shown prompt of a daemon turn, not its seat brief", async () => {

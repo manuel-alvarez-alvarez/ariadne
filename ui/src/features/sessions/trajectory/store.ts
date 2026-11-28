@@ -392,6 +392,7 @@ function changeSteps(
     ...turn,
     steps: added && added.lane !== turn.lane ? changeHeld(turn.steps, change) : change(turn.steps),
     attention: changeHeld(turn.attention, change),
+    shown: changeHeld(turn.shown, change),
   }
   const page = state.pages[turnId]
   const pages = page

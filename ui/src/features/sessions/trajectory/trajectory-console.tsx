@@ -90,7 +90,6 @@ import {
   contentText,
   dequeuePrompt,
   emptyTrajectory,
-  foldSteps,
   openQuestions,
   pendingPermissions,
   prependTurns,
@@ -550,13 +549,12 @@ function TrajectoryPane({
   }, [])
 
   const earlierSteps = useCallback(
-    (turnId: string) => {
+    (turnId: string, before?: string) => {
       // The page before the first row shown, which may be a live step older
       // than the page loaded.
-      const turn = latest.current.turns.find((one) => one.id === turnId)
       const page = latest.current.pages[turnId]
-      const first = turn ? foldSteps(turn, page).steps[0] : page?.steps[0]
-      void loadSteps(turnId, "earlier", first?.id)
+      const first = page?.steps[0]
+      void loadSteps(turnId, "earlier", first?.id ?? before)
     },
     [loadSteps],
   )
