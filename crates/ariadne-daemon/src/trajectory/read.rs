@@ -707,21 +707,31 @@ async fn read_turns_within(
 
 /// Load whole the turns that `fold`, of the newest `turns` turns, holds by
 /// their heads alone and now fits: a later event made a newer turn cheaper,
-/// and a read of the store now chooses them (rule 38). A turn a fresh read
-/// does not choose either stays as it is.
+/// and a read of the store now chooses them (rule 38). The read stops at
+/// `upto`, the last stored event the fold holds, so it sees the events the
+/// fold has seen and no later one that waits to reach it.
 pub(crate) async fn reload(
     store: &Store,
     fold: &mut Fold,
     turns: usize,
+    upto: &str,
 ) -> Result<bool, StoreError> {
-    let wanted = fold.partial_chosen(turns);
-    if wanted.is_empty() {
+    let Some(wanted) = fold.wants_reload(turns) else {
         return Ok(false);
-    }
-    let read = read_turns(store, fold.session_id(), None, turns, None, READ_EVENTS).await?;
+    };
+    let read = read_turns_within(
+        store,
+        fold.session_id(),
+        upto,
+        upto,
+        turns,
+        None,
+        READ_EVENTS,
+    )
+    .await?;
     let mut fresh = fold.blank();
     read.fold_into(&mut fresh, Vec::new());
-    fold.reload_from(fresh, &wanted);
+    fold.reload_from(fresh, &wanted, turns);
     Ok(true)
 }
 
@@ -3337,6 +3347,95 @@ mod tests {
         assert_eq!(paged[0], lead.id);
     }
 
+    /// Twenty turns of 25 messages and 19 warnings, the newest running on
+    /// with 20 answered questions, two rows each, and a last message; and
+    /// a fold opened on a read of them, as a hub opens. It shows nine.
+    async fn a_hub_of_costly_turns(store: &Store, session: &str) -> Fold {
+        for turn in 0..20 {
+            prompt(store, session).await;
+            for n in 0..25 {
+                if n < 19 {
+                    commit(
+                        store,
+                        session,
+                        "notice",
+                        json!({"severity": "warning", "title": format!("w-{n}")}),
+                    )
+                    .await;
+                }
+                commit(
+                    store,
+                    session,
+                    "agent_message",
+                    json!({"text": format!("m-{turn}-{n}")}),
+                )
+                .await;
+            }
+            if turn < 19 {
+                stop(store, session).await;
+            }
+        }
+        for q in 0..20 {
+            answered(store, session, &format!("q-{q}")).await;
+        }
+        commit(store, session, "agent_message", json!({"text": "last"})).await;
+
+        let mut hub = scratch(session);
+        read_turns(store, session, None, 50, None, super::READ_EVENTS)
+            .await
+            .unwrap()
+            .fold_into(&mut hub, Vec::new());
+        // 59 rows for the newest turn and 40 for each older one: nine fit
+        // in the 400 rows of four fifths.
+        assert_eq!(hub.snapshot(0, 20, None).turns.len(), 9);
+        hub
+    }
+
+    /// A question and its answer.
+    async fn answered(store: &Store, session: &str, id: &str) -> (String, String) {
+        let asked = commit(
+            store,
+            session,
+            "question",
+            json!({"question": {"id": id, "message": "Which?", "schema": {}}}),
+        )
+        .await;
+        let answer = commit(
+            store,
+            session,
+            "question.resolved",
+            json!({"question_id": id, "action": "accept", "content": {"pick": "a"}}),
+        )
+        .await;
+        (asked, answer)
+    }
+
+    /// Apply the stored event `id` to `hub`, and reload, as a hub does.
+    async fn stored(store: &Store, hub: &mut Fold, id: &str) {
+        let event = store
+            .events_by_ids(&[id.to_string()])
+            .await
+            .unwrap()
+            .remove(0);
+        hub.apply(&crate::http::convert::event_dto(event), true);
+        super::reload(store, hub, 50, id).await.unwrap();
+    }
+
+    async fn message(store: &Store, session: &str, text: String) -> String {
+        commit(store, session, "agent_message", json!({"text": text})).await
+    }
+
+    /// A fresh read of the newest 20 turns.
+    async fn fresh(store: &Store, session: &str) -> ariadne_api::trajectory::TrajectorySnapshotDto {
+        folded(
+            session,
+            read_turns(store, session, None, 20, None, super::READ_EVENTS)
+                .await
+                .unwrap(),
+        )
+        .snapshot(0, 20, None)
+    }
+
     /// A hub opens on a read that holds its older turns by their heads
     /// alone. Later events make the newest turn cheaper, so an older turn
     /// now fits: the reload loads it whole, and the hub's snapshot is a
@@ -3344,81 +3443,99 @@ mod tests {
     #[tokio::test]
     async fn a_hub_loads_an_older_turn_that_later_events_let_fit() {
         let (store, session, _dir) = session().await;
-        for turn in 0..20 {
-            prompt(&store, &session).await;
-            for n in 0..25 {
-                if n < 19 {
-                    commit(
-                        &store,
-                        &session,
-                        "notice",
-                        json!({"severity": "warning", "title": format!("w-{n}")}),
-                    )
-                    .await;
-                }
-                commit(
-                    &store,
-                    &session,
-                    "agent_message",
-                    json!({"text": format!("m-{turn}-{n}")}),
-                )
-                .await;
-            }
-            if turn < 19 {
-                stop(&store, &session).await;
-            }
-        }
-        // The newest turn runs on: 20 answered questions, two rows each,
-        // and a last message.
-        for q in 0..20 {
-            commit(
-                &store,
-                &session,
-                "question",
-                json!({"question": {"id": format!("q-{q}"), "message": "Which?", "schema": {}}}),
-            )
-            .await;
-            commit(
-                &store,
-                &session,
-                "question.resolved",
-                json!({"question_id": format!("q-{q}"), "action": "accept",
-                       "content": {"pick": "a"}}),
-            )
-            .await;
-        }
-        commit(&store, &session, "agent_message", json!({"text": "last"})).await;
-
-        let mut hub = scratch(&session);
-        read_turns(&store, &session, None, 50, None, super::READ_EVENTS)
-            .await
-            .unwrap()
-            .fold_into(&mut hub, Vec::new());
-        // 59 rows for the newest turn and 40 for each older one: nine fit
-        // in the 400 rows of four fifths.
-        assert_eq!(hub.snapshot(0, 20, None).turns.len(), 9);
+        let mut hub = a_hub_of_costly_turns(&store, &session).await;
 
         for n in 0..20 {
-            let id = commit(
-                &store,
-                &session,
-                "agent_message",
-                json!({"text": format!("later-{n}")}),
-            )
-            .await;
-            let event = store.events_by_ids(&[id]).await.unwrap().remove(0);
-            hub.apply(&crate::http::convert::event_dto(event), true);
-            super::reload(&store, &mut hub, 50).await.unwrap();
+            let id = message(&store, &session, format!("later-{n}")).await;
+            stored(&store, &mut hub, &id).await;
         }
-        let fresh = folded(
+        let fresh = fresh(&store, &session).await;
+        // The newest turn now shows 20 messages, 40 rows: ten turns fit.
+        assert_eq!(fresh.turns.len(), 10);
+        assert_eq!(hub.snapshot(0, 20, None), fresh);
+    }
+
+    /// Events the store holds before the hub applies them keep no older
+    /// turn out: the reload reads up to the hub's own last event, and a
+    /// later event that lets the turn fit again finds it (rules 47, 58).
+    #[tokio::test]
+    async fn events_that_wait_to_reach_the_hub_keep_no_older_turn_out() {
+        let (store, session, _dir) = session().await;
+        let mut hub = a_hub_of_costly_turns(&store, &session).await;
+        for n in 0..18 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            stored(&store, &mut hub, &id).await;
+        }
+        // The nineteenth message lets the tenth turn fit. A question and its
+        // answer reach the store before the hub applies that message.
+        let nineteenth = message(&store, &session, "later-18".into()).await;
+        let (asked, answer) = answered(&store, &session, "q-late").await;
+        stored(&store, &mut hub, &nineteenth).await;
+        let at_nineteenth = folded(
             &session,
-            read_turns(&store, &session, None, 20, None, super::READ_EVENTS)
+            super::read_turns_upto(&store, &session, &nineteenth, 20, None, super::READ_EVENTS)
                 .await
                 .unwrap(),
         )
         .snapshot(0, 20, None);
-        // The newest turn now shows 20 messages, 40 rows: ten turns fit.
+        assert_eq!(at_nineteenth.turns.len(), 10);
+        assert_eq!(
+            hub.snapshot(0, 20, None),
+            at_nineteenth,
+            "the hub is a read up to its own last event"
+        );
+        stored(&store, &mut hub, &asked).await;
+        stored(&store, &mut hub, &answer).await;
+        assert_eq!(hub.snapshot(0, 20, None), fresh(&store, &session).await);
+        for n in 19..39 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            stored(&store, &mut hub, &id).await;
+        }
+        let fresh = fresh(&store, &session).await;
         assert_eq!(fresh.turns.len(), 10);
         assert_eq!(hub.snapshot(0, 20, None), fresh);
+    }
+
+    /// A reload that a read refused is not asked again for the same choice
+    /// and the same live steps, and is asked again once a later event
+    /// changes the choice (rule 47).
+    #[tokio::test]
+    async fn a_refused_reload_waits_for_the_choice_to_change() {
+        let (store, session, _dir) = session().await;
+        let mut hub = a_hub_of_costly_turns(&store, &session).await;
+        let apply = |hub: &mut Fold, event: ariadne_store::AgentEvent| {
+            hub.apply(&crate::http::convert::event_dto(event), true);
+        };
+        for n in 0..19 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            apply(
+                &mut hub,
+                store.events_by_ids(&[id]).await.unwrap().remove(0),
+            );
+        }
+        let wanted = hub.wants_reload(50).expect("the tenth turn fits");
+        // A read that holds none of them refuses the ask.
+        let blank = hub.blank();
+        hub.reload_from(blank, &wanted, 50);
+        assert_eq!(hub.wants_reload(50), None, "the same ask waits");
+
+        // The question costs the newest turn a row more: the tenth turn no
+        // longer fits, and the next fit is a new ask.
+        let (asked, answer) = answered(&store, &session, "q-late").await;
+        for id in [asked, answer] {
+            apply(
+                &mut hub,
+                store.events_by_ids(&[id]).await.unwrap().remove(0),
+            );
+        }
+        assert_eq!(hub.wants_reload(50), None, "nothing fits");
+        for n in 19..39 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            apply(
+                &mut hub,
+                store.events_by_ids(&[id]).await.unwrap().remove(0),
+            );
+        }
+        assert_eq!(hub.wants_reload(50), Some(wanted), "the ask comes again");
     }
 }

@@ -431,10 +431,15 @@ Out:
       snapshot and in no `turn_upsert`.
     - A later stored event can make a newer turn cheaper, so that one of
       those turns now fits. The hub then reads the store as a new open
-      does and takes that turn whole from it, in the same revision as the
-      event, so its snapshot is a fresh read's. A turn that the fresh read
-      does not choose either is not read again. A read that fails ends the
-      hub with `resync`.
+      does, up to that event, and takes that turn whole from it, in the
+      same revision as the event. A stored event that waits to reach the
+      hub is not in that read, so the read sees what the hub has seen, and
+      the hub's snapshot is a fresh read's. A read that fails ends the hub
+      with `resync`.
+    - Such a read can refuse a turn only for a step a live event opened and
+      the store does not hold yet. The hub does not ask the same again while
+      the turns it asks for and those steps stay the same, and asks again
+      once either changes.
 48. A session on a remote host serves the same routes through the
     forwarder, with the session named by its alias (037). The forwarder
     names the host of the task as `host` in the `session` of a snapshot and
@@ -941,6 +946,12 @@ Out:
      later events make the newest turn cheaper, and its snapshot is then
      a fresh read's (rules 38, 41, 47, 58):
      `read.rs::a_hub_loads_an_older_turn_that_later_events_let_fit`.
+     Stored events that wait to reach the hub keep no older turn out: the
+     hub is a read up to its own last event, and then a fresh read's
+     (rule 47): `read.rs::events_that_wait_to_reach_the_hub_keep_no_older_turn_out`.
+     A refused reload waits while the ask stays the same, and comes again
+     once the choice changes (rule 47):
+     `read.rs::a_refused_reload_waits_for_the_choice_to_change`.
 
 Rules 10 and 12 hold in the tests above: every fold test puts its events in
 the running turn, and

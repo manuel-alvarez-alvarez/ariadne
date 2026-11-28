@@ -114,9 +114,11 @@ pub(crate) struct Fold {
     /// even where they are none. A stored `available_commands_update`, from
     /// a daemon before the display state, then changes nothing.
     display_commands: bool,
-    /// The turns held by their heads alone that a read was asked to load:
-    /// a turn that a fresh read does not choose either is not read again.
-    reloads: BTreeSet<String>,
+    /// The last reload that a read of the store refused, by the turns it
+    /// asked for and the steps the store did not hold then: a read up to
+    /// the fold's own last event refuses only for those, so the same ask is
+    /// not read again until the choice or those steps change.
+    refused: Option<(Vec<String>, Vec<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -838,7 +840,7 @@ impl Fold {
             session,
             pending: Vec::new(),
             questions: HashMap::new(),
-            reloads: BTreeSet::new(),
+            refused: None,
         }
     }
 
@@ -1342,13 +1344,43 @@ impl Fold {
         let shown = self.chosen(candidates, MAIN_LANE);
         candidates[candidates.len() - shown..]
             .iter()
-            .filter(|turn| turn.partial && !self.reloads.contains(&turn.id))
+            .filter(|turn| turn.partial)
             .map(|turn| turn.id.clone())
             .collect()
     }
 
     pub(crate) fn session_id(&self) -> &str {
         &self.session_id
+    }
+
+    /// The turns that [`Self::partial_chosen`] names, unless a read of the
+    /// store refused the same ask while the same openers were live.
+    pub(crate) fn wants_reload(&mut self, limit: usize) -> Option<Vec<String>> {
+        let wanted = self.partial_chosen(limit);
+        if wanted.is_empty() {
+            // The choice changed: a later ask is a new one.
+            self.refused = None;
+            return None;
+        }
+        if self.refused.as_ref() == Some(&(wanted.clone(), self.live_openers(limit))) {
+            return None;
+        }
+        Some(wanted)
+    }
+
+    /// The steps of the newest `limit` turns that a live event opened and
+    /// the store does not hold yet: they cost a read nothing, so a fold
+    /// with them can choose a turn that a read of the store does not.
+    fn live_openers(&self, limit: usize) -> Vec<String> {
+        let mut live: Vec<String> = self.turns[self.turns.len().saturating_sub(limit)..]
+            .iter()
+            .flat_map(|turn| turn.lanes.values())
+            .flat_map(|lane| &lane.openers)
+            .filter(|opener| opener.row.is_none())
+            .map(|opener| opener.step.clone())
+            .collect();
+        live.sort();
+        live
     }
 
     /// An empty fold of the same session, for a read to fold into.
@@ -1360,8 +1392,7 @@ impl Fold {
 
     /// Take in each turn of `ids` that `fresh`, a fold of a read, holds
     /// whole, in place of the turn held by its heads alone.
-    pub(crate) fn reload_from(&mut self, mut fresh: Fold, ids: &[String]) {
-        self.reloads.extend(ids.iter().cloned());
+    pub(crate) fn reload_from(&mut self, mut fresh: Fold, ids: &[String], limit: usize) {
         for id in ids {
             let Some(at) = fresh
                 .turns
@@ -1374,6 +1405,12 @@ impl Fold {
                 *kept = fresh.turns.swap_remove(at);
             }
         }
+        // A turn the read did not choose stays as it is; the same ask waits
+        // until the choice or the live openers change.
+        let refused = ids
+            .iter()
+            .any(|id| self.turns.iter().any(|turn| &turn.id == id && turn.partial));
+        self.refused = refused.then(|| (ids.to_vec(), self.live_openers(limit)));
     }
 
     /// The session's row changed: its status, attention, usage, context,

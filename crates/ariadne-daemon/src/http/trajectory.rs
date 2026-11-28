@@ -308,9 +308,13 @@ impl Hub {
         }
         // A stored event can make a newer turn cheaper, so that an older
         // turn the hub holds by its heads alone now fits: a read of the
-        // store loads it, as a new open would. A live chunk waits for its
-        // stored whole, which a read can see.
-        if stored && reload(store, &mut state.fold, MAX_TURNS).await.is_err() {
+        // store up to this event loads it, as a new open would. A live chunk
+        // waits for its stored whole, which a read can see.
+        if stored
+            && reload(store, &mut state.fold, MAX_TURNS, &event.id)
+                .await
+                .is_err()
+        {
             state.ended = true;
             let _ = self.frames.send(Frame::Resync(0));
             return;
