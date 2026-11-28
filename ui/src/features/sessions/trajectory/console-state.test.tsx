@@ -367,6 +367,15 @@ it("drops whole facts of a narrow second row in rank order, and the seat, the mo
   }
 })
 
+it("limits the dock to a share of the window and scrolls it, so a long question keeps its answers in reach", () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  renderConsole(aSnapshot([{ ...turn, attention: [aPermissionStep(turn.id)] }]), "running")
+
+  const dock = screen.getByRole("region", { name: "Console dock" })
+  expect(dock.className).toContain("max-h-[45vh]")
+  expect(dock.className).toContain("overflow-y-auto")
+})
+
 it("drops a model that is wider than the row whole, never cut", () => {
   layOut(300, (text) => (text === "opus" ? 585 : 100))
   renderConsole(allFacts())

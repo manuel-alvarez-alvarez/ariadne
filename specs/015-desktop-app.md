@@ -1942,11 +1942,13 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     and no permission either. The strip is the first block of the dock: a plan
     line, a pending permission and each open question follow it, so the
     pending block stays the nearest to the composer. A turn draws no open
-    question in the transcript. A subagent that no longer
+    question in the transcript. The dock is at most 45% of the window high and
+    scrolls, so a long question keeps its answers and the composer in reach. A subagent that no longer
     qualifies stays reachable from its step row in the transcript (rule 106)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::links each running subagent and each subagent of the newest turn above the composer, and opens one in the full view`,
     `::shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row`,
-    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, and counts the rest in one row`).
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, and counts the rest in one row`,
+    `ui/src/features/sessions/trajectory/console-state.test.tsx::limits the dock to a share of the window and scrolls it, so a long question keeps its answers in reach`).
 
 #### What the console of events had and the turn console does not
 
