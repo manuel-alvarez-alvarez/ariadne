@@ -434,17 +434,16 @@ async fn a_replayed_unfinished_event_keeps_the_activity_clock() {
         kind: kind.into(),
         payload: json!({"session_id": "conversation"}),
     };
-    ingest_relay_event(&store, &event("session_start"), "setup", 1)
-        .await
-        .unwrap();
-    let before = store
-        .get_session(&session.id)
-        .await
-        .unwrap()
-        .last_activity_at;
+    assert_eq!(
+        store
+            .get_session(&session.id)
+            .await
+            .unwrap()
+            .last_activity_at,
+        None
+    );
 
-    // A stop stored and not applied: the clock moves a millisecond on
-    // before it is replayed.
+    // A stop stored and not applied, before the daemon stamped any clock.
     store
         .create_event_once(
             NewAgentEvent {
@@ -457,10 +456,6 @@ async fn a_replayed_unfinished_event_keeps_the_activity_clock() {
         )
         .await
         .unwrap();
-    let started = std::time::Instant::now();
-    while started.elapsed() < std::time::Duration::from_millis(3) {
-        tokio::task::yield_now().await;
-    }
     ingest_relay_event(&store, &event("stop"), "output:9", 0)
         .await
         .unwrap();
@@ -470,6 +465,6 @@ async fn a_replayed_unfinished_event_keeps_the_activity_clock() {
             .await
             .unwrap()
             .last_activity_at,
-        before
+        None
     );
 }
