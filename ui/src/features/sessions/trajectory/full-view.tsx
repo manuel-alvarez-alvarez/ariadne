@@ -203,6 +203,14 @@ export function StepWorkspace({
                 if (event.key === "Escape") event.stopPropagation()
               }}
             >
+              {/* The dock and its strip sit behind the modal: `main` is also here. */}
+              {step?.type === "subagent" ? (
+                <div className="border-b px-3 py-1.5">
+                  <Button size="xs" variant="outline" onClick={dismiss}>
+                    main
+                  </Button>
+                </div>
+              ) : null}
               {header}
               {body}
             </SheetContent>

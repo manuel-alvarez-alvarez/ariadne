@@ -69,11 +69,8 @@ interface TurnViewProps {
   page?: StepPage
   load: PageLoad
   open: boolean
-  live: boolean
   /** Now, as an ISO instant, for the clock of what still runs. */
   now: string
-  /** The session's open questions, with their forms. */
-  questions: readonly QuestionDto[]
   /** The finished plans that this turn last changed. */
   plans: readonly Plan[]
   /** The open folds of the console, by id: a plan's checklist among them. */
@@ -90,9 +87,7 @@ export const TurnView = memo(function TurnView({
   page,
   load,
   open,
-  live,
   now,
-  questions,
   plans,
   folds,
   onToggle,
@@ -144,9 +139,6 @@ export const TurnView = memo(function TurnView({
   const notices = [...turn.notices, ...read]
     .filter(isNotice)
     .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-  const asked = turn.attention.filter(
-    (step): step is QuestionStep => step.type === "question" && step.state === "open",
-  )
   const earlier = fold.earlier
   return (
     <article
@@ -239,16 +231,6 @@ export const TurnView = memo(function TurnView({
           {turn.attention_more} more {turn.attention_more === 1 ? "needs" : "need"} attention
         </button>
       ) : null}
-      {asked.map((step) => (
-        <QuestionCard
-          key={step.id}
-          host={host}
-          sessionId={sessionId}
-          step={step}
-          live={live}
-          questions={questions}
-        />
-      ))}
       {plans.map((plan) => (
         <div key={plan.plan_id} className="ml-4">
           <PlanLine
@@ -421,7 +403,7 @@ function LoadLine({ load }: { load: PageLoad }) {
  * questions it is the card of today, which answers on the question's own
  * route. Until the form is read it shows the question and its choices.
  */
-function QuestionCard({
+export function QuestionCard({
   host,
   sessionId,
   step,

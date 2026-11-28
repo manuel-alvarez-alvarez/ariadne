@@ -94,7 +94,7 @@ export interface StatusFact {
   hint?: string
   /** The colour class of a fact that warns. */
   tone?: string
-  /** Where the fact drops when the row is too narrow: the highest first. None never drops. */
+  /** Where the fact drops when the row is too narrow: the highest first. */
   drop?: number
 }
 
@@ -230,7 +230,7 @@ function Facts({ facts }: { facts: StatusFact[] }) {
   )
 }
 
-/** The keys to drop so that the rest fit `room` pixels: the highest rank first, never a fact with no rank. */
+/** The keys to drop so that the rest fit `room` pixels: the highest rank first, each whole. */
 function fitFacts(facts: StatusFact[], widths: number[], room: number): string[] {
   if (room <= 0 || widths.length !== facts.length) return []
   const kept = new Set(facts.map((fact) => fact.key))

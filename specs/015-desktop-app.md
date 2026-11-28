@@ -1852,13 +1852,16 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     part of its words or draws text over other text. The row measures each
     fact at its whole width and its own width, and drops facts until the rest
     fit. The rank, the first to drop first: the cost, the tokens, the mode,
-    the effort, the agent, the host and the step. The seat, the model and the
-    context have no rank and drop last: the row drops a long step or host
-    before it drops them. The row also wraps inside a clip of exactly one
-    line, with its padding outside the clip, as a backstop for the facts that
-    never drop
+    the effort, the agent, the host, the step, the seat, the model and the
+    context. The seat, the model and the context drop last, and each drops
+    whole when it alone does not fit, so a long model name is never cut. The
+    row leaves out a host that the trajectory does not give. The row also
+    wraps inside a clip of exactly one line, with its padding outside the
+    clip, as a backstop
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::drops whole facts of a narrow second row in rank order, and the seat, the model and the context last`,
     `::keeps the seat, the model and the context when a long step fills the row`,
+    `::drops a model that is wider than the row whole, never cut`,
+    `::opens a console whose daemon sends no host, and shows no host fact`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`).
     jsdom lays out nothing, so those tests give the widths. The widths have
     a browser proof: headless Chrome 1400 px wide, on the built stylesheet,
@@ -1933,14 +1936,17 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     with its state icon (rule 112) and its title. A link opens the subagent in
     the full view (rule 107). While the full view shows a subagent, a `main`
     link comes first in the strip and closes the view, and the link of the
-    shown subagent has `aria-current`. With no subagent that qualifies, the
+    shown subagent has `aria-current`. Where the full view is a drawer, the
+    drawer holds a `main` button too, as the dock is behind the modal. With no subagent that qualifies, the
     console shows no strip, and the dock shows nothing where it has no plan
     and no permission either. The strip is the first block of the dock: a plan
-    line and then a pending permission or question follow it, so the pending
-    block stays the nearest to the composer. A subagent that no longer
+    line, a pending permission and each open question follow it, so the
+    pending block stays the nearest to the composer. A turn draws no open
+    question in the transcript. A subagent that no longer
     qualifies stays reachable from its step row in the transcript (rule 106)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::links each running subagent and each subagent of the newest turn above the composer, and opens one in the full view`,
-    `::shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row`).
+    `::shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, and counts the rest in one row`).
 
 #### What the console of events had and the turn console does not
 

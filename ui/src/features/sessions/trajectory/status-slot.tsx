@@ -28,11 +28,22 @@ const CONTEXT_WARN = 80
 const CONTEXT_DANGER = 95
 
 /**
- * The rank at which each fact that can drop leaves a row that is too narrow:
- * the highest first. The seat, the model and the context take none, so they
- * drop last, and only the clip of the row ever takes them.
+ * The rank at which each fact leaves a row that is too narrow: the highest
+ * first. The context, the model and the seat rank lowest, so they drop last,
+ * and each still drops whole when it alone does not fit.
  */
-const DROP = { step: 1, host: 2, agent: 3, effort: 4, mode: 5, tokens: 6, cost: 7 } as const
+const DROP = {
+  context: 1,
+  model: 2,
+  seat: 3,
+  step: 4,
+  host: 5,
+  agent: 6,
+  effort: 7,
+  mode: 8,
+  tokens: 9,
+  cost: 10,
+} as const
 
 export function TrajectoryStatus({
   status,
@@ -115,17 +126,25 @@ export function ConsoleSubtitle({
 function stateFacts(session: SessionState, tokens: TokenTotals): StatusFact[] {
   const facts: StatusFact[] = []
   if (session.seat) {
-    facts.push({ key: "seat", text: session.seat, name: `Seat: ${SEAT_LABELS[session.seat]}` })
+    facts.push({
+      key: "seat",
+      text: session.seat,
+      name: `Seat: ${SEAT_LABELS[session.seat]}`,
+      drop: DROP.seat,
+    })
   }
   if (session.step) {
     facts.push({ key: "step", text: session.step, name: `Step: ${session.step}`, drop: DROP.step })
   }
-  facts.push({
-    key: "host",
-    text: <HostLabel host={session.host} className="h-4 px-1.5 py-0 text-xs" />,
-    name: `Host: ${session.host}`,
-    drop: DROP.host,
-  })
+  // A daemon that predates the session facts sends no host.
+  if (session.host) {
+    facts.push({
+      key: "host",
+      text: <HostLabel host={session.host} className="h-4 px-1.5 py-0 text-xs" />,
+      name: `Host: ${session.host}`,
+      drop: DROP.host,
+    })
+  }
   facts.push({
     key: "agent",
     text: session.agent,
@@ -133,7 +152,7 @@ function stateFacts(session: SessionState, tokens: TokenTotals): StatusFact[] {
     drop: DROP.agent,
   })
   const model = optionName(session, "model", session.model)
-  if (model) facts.push({ key: "model", text: model, name: `Model: ${model}` })
+  if (model) facts.push({ key: "model", text: model, name: `Model: ${model}`, drop: DROP.model })
   if (session.effort) {
     facts.push({
       key: "effort",
@@ -157,6 +176,7 @@ function stateFacts(session: SessionState, tokens: TokenTotals): StatusFact[] {
       text: `context ${share}%`,
       name: `Context used: ${share}%`,
       hint: `${formatTokens(context.used)} of ${formatTokens(context.size)} tokens`,
+      drop: DROP.context,
       tone:
         exact >= CONTEXT_DANGER
           ? "text-status-danger-fg"

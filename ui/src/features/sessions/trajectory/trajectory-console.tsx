@@ -91,6 +91,7 @@ import {
   dequeuePrompt,
   emptyTrajectory,
   foldSteps,
+  openQuestions,
   pendingPermissions,
   prependTurns,
   queuePrompt,
@@ -103,7 +104,7 @@ import {
   TrajectoryStream,
   trajectoryStreamUrl,
 } from "./trajectory-stream"
-import { type PageLoad, TurnView } from "./turn-view"
+import { type PageLoad, QuestionCard, TurnView } from "./turn-view"
 
 /** Numbers the sends of every console, so a refused send never shares an id with a new one. */
 let sendCount = 0
@@ -359,6 +360,7 @@ function TrajectoryPane({
 
   const permissions = live ? pendingPermissions(state) : []
   const pending = permissions.at(-1)
+  const dockQuestions = openQuestions(state)
   const pendingId = pending?.id
   // A new permission starts on its first option, with nobody answering it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new permission resets the pick
@@ -850,6 +852,16 @@ function TrajectoryPane({
                 onKeyDown={pickKey}
               />
             ) : null}
+            {dockQuestions.map((step) => (
+              <QuestionCard
+                key={step.id}
+                host={host}
+                sessionId={sessionId}
+                step={step}
+                live={live}
+                questions={questions}
+              />
+            ))}
           </TrajectoryDock>
         }
       >
@@ -885,9 +897,7 @@ function TrajectoryPane({
               page={state.pages[turn.id]}
               load={loads[turn.id] ?? IDLE}
               open={open[turn.id] === true}
-              live={live}
               now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
-              questions={questions}
               plans={finished.get(turn.id) ?? NO_PLANS}
               folds={open}
               onToggle={toggleFold}

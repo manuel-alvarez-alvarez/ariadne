@@ -275,7 +275,11 @@ it("always shows an open question and each error, and counts the rest in one row
   renderConsole(aSnapshot([{ ...turn, attention: [question, error] }]), "running")
 
   within(transcript()).getByText("The agent crashed")
-  const card = await within(transcript()).findByRole("region", { name: "Agent question" })
+  const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
+    "region",
+    { name: "Agent question" },
+  )
+  expect(within(transcript()).queryByRole("region", { name: "Agent question" })).toBeNull()
   within(card).getByText("Which database?")
   await user.click(within(card).getByRole("button", { name: /sqlite/ }))
   await waitFor(() => expect(posts(`/questions/${question.request_id}/answer`)).toHaveLength(1))
@@ -604,7 +608,10 @@ it("says a failed read of the questions, and reads them again on Retry", async (
   const alert = await within(transcript()).findByText(/Could not read the open questions/)
   await user.click(within(alert).getByRole("button", { name: "Retry" }))
 
-  const card = await within(transcript()).findByRole("region", { name: "Agent question" })
+  const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
+    "region",
+    { name: "Agent question" },
+  )
   within(card).getByRole("button", { name: /sqlite/ })
   expect(within(transcript()).queryByText(/Could not read the open questions/)).toBeNull()
 })
@@ -651,7 +658,9 @@ it("draws every part with the app's tokens, shared cards included, in both theme
     aSnapshot([{ ...turn, attention: [question, permission, anErrorStep(turn.id)] }]),
     "running",
   )
-  await within(transcript()).findByRole("region", { name: "Agent question" })
+  await within(screen.getByRole("region", { name: "Console dock" })).findByRole("region", {
+    name: "Agent question",
+  })
   // The parts are drawn by hand: what the claim covers is their colours. The
   // rows of an open fold are this folder's own, which the source scan reads.
   fireEvent.change(input(), { target: { value: "x", selectionStart: 1 } })

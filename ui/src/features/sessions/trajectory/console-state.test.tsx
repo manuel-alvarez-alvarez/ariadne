@@ -355,6 +355,31 @@ it("drops whole facts of a narrow second row in rank order, and the seat, the mo
     vi.restoreAllMocks()
   }
   expect(left).toEqual(["Seat", "Model", "Context used"])
+
+  // Then the seat, the model and the context drop, each whole, in that order.
+  for (const gone of ["Seat", "Model", "Context used"]) {
+    layOut(left.length * 100 + (left.length - 1) * 12 - 1, () => 100)
+    renderConsole(allFacts())
+    left = left.filter((name) => name !== gone)
+    expect(shownFacts()).toEqual(left)
+    cleanup()
+    vi.restoreAllMocks()
+  }
+})
+
+it("drops a model that is wider than the row whole, never cut", () => {
+  layOut(300, (text) => (text === "opus" ? 585 : 100))
+  renderConsole(allFacts())
+
+  expect(shownFacts()).not.toContain("Model")
+})
+
+it("opens a console whose daemon sends no host, and shows no host fact", () => {
+  const snapshot = allFacts()
+  delete (snapshot.session as { host?: string }).host
+  renderConsole(snapshot)
+
+  expect(shownFacts()).not.toContain("Host")
 })
 
 it("keeps the seat, the model and the context when a long step fills the row", () => {
@@ -460,8 +485,11 @@ it("links each running subagent and each subagent of the newest turn above the c
   await user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
   const view = await screen.findByRole("dialog")
   within(view).getByText("Explore the tests")
-  const back = within(strip).getByRole("button", { name: "main", hidden: true })
-  expect(strip.firstElementChild).toBe(back)
+  // The dock sits behind the modal drawer: `main` is in the drawer too, and reachable.
+  const back = within(view).getByRole("button", { name: "main" })
+  expect(within(strip).getByRole("button", { name: "main", hidden: true })).toBe(
+    strip.firstElementChild,
+  )
   expect(
     within(strip)
       .getByRole("button", { name: "Open subagent Explore the tests", hidden: true })
