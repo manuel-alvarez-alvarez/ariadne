@@ -3454,8 +3454,8 @@ mod tests {
         let fresh = fresh(&store, &session).await;
         // The newest turn now shows 20 messages, 40 rows: ten turns fit.
         assert_eq!(fresh.turns.len(), 10);
-        // The reload gives the loaded turn to a subscriber: its header and
-        // its shown steps (rule 47).
+        // The reload gives the loaded turn to a subscriber: its header,
+        // then its shown steps (rule 47).
         let tenth = &fresh.turns[0];
         assert!(
             loaded.iter().any(
