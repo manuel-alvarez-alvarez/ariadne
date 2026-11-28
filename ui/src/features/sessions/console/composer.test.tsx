@@ -38,13 +38,15 @@ function resetViewStates() {
   }
 }
 
-/** The daemon, answering the questions list apart from the routes under test. */
+/** The daemon, answering the questions and hosts lists apart from the routes under test. */
 function answer(reply: (path: string) => Response = () => new Response(null, { status: 204 })) {
   posts.length = 0
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const path = new URL(request.url).pathname
     if (request.method === "GET" && path.endsWith("/questions")) return Response.json([])
+    // The host pill of the status row reads the hosts list, which no route under test is.
+    if (request.method === "GET" && path === "/v1/hosts") return Response.json([])
     posts.push({ path, body: await request.text() })
     return reply(path)
   })

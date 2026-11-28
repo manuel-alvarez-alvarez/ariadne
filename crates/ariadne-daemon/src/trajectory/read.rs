@@ -5,11 +5,12 @@
 //! it needs — their kind, lane and facts, and no payload — and folds them
 //! once to learn what each turn holds. Then it picks the few events whose
 //! payloads a client sees — the prompts, the answers, what waits on a person,
-//! the last steps of the running turn, the subagents and the plans — and
-//! loads at most the budget of them. Every query of one read stops at the
-//! one newest id the read began with.
+//! the last steps of the running turn, the subagents, the plans, and the
+//! messages and questions each turn shows — and loads at most the budget of
+//! them. Every query of one read stops at the one newest id the read began
+//! with.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ariadne_api::events::AgentEventDto;
 use ariadne_api::trajectory::{MAIN_LANE, SessionStateDto};
@@ -17,7 +18,7 @@ use ariadne_core::SessionStatus;
 use ariadne_core::event_facts::EventFacts;
 use ariadne_store::{AgentEvent, EventHead, Store, StoreError};
 
-use super::fold::{ATTENTION_ERRORS, ATTENTION_WAITS, Fold, NOTICES, STEP_WINDOW, TurnIndex};
+use super::fold::{ATTENTION_ERRORS, ATTENTION_WAITS, Fold, Lane, NOTICES, STEP_WINDOW, TurnIndex};
 
 /// The most full event payloads one read loads: an open of a trajectory, a
 /// page of older turns, or a page of a turn's steps. Five hundred events
@@ -81,8 +82,11 @@ pub(crate) struct Read {
     pub(crate) items: Vec<Item>,
     /// The newest stored id the read stopped at.
     pub(crate) upper: Option<String>,
-    /// The oldest turn the read shows: the turns before it are outside.
+    /// The oldest turn the read holds: the turns before it are outside.
     pub(crate) first_turn: Option<String>,
+    /// The oldest turn the read chose to show whole: the fold holds the
+    /// turns between `first_turn` and it by their heads alone.
+    pub(crate) chosen_from: Option<String>,
     /// Whether turns older than `first_turn` exist.
     pub(crate) has_older: bool,
     /// The prompt after the read, which a page folds to close its last turn
@@ -147,6 +151,9 @@ impl Read {
         if let Some(first) = &self.first_turn {
             fold.retire_before(first);
         }
+        if let Some(chosen) = &self.chosen_from {
+            fold.mark_partial_before(chosen);
+        }
         if let Some(successor) = &self.successor {
             fold.drop_turn(successor);
         }
@@ -169,6 +176,12 @@ fn scratch(session_id: &str) -> Fold {
             usage: Default::default(),
             cost: None,
             commands: Vec::new(),
+            seat: None,
+            step: None,
+            host: ariadne_api::tasks::LOCAL_HOST.into(),
+            agent: String::new(),
+            model: None,
+            effort: None,
         },
     )
 }
@@ -252,8 +265,18 @@ async fn queued_lifecycle(
     Ok((queued, waiting))
 }
 
+/// How much of a read's budget the wholes of its shown turns may take: four
+/// fifths. The fifth left keeps room for the running turn's last steps, the
+/// attention of older turns, the plans and the subagents, which load after
+/// them: a hundred rows of a 500-row budget hold a window of 50 calls. The
+/// largest whole, of 100 waiting steps, 20 errors, 20 notices and 20 shown
+/// messages with their changes, is about 320 rows, and fits.
+fn whole_budget(budget: usize) -> usize {
+    budget - budget / 5
+}
+
 /// The ids a read loads, under one budget.
-struct Picks {
+pub(crate) struct Picks {
     ids: BTreeSet<String>,
     budget: usize,
 }
@@ -277,54 +300,133 @@ impl Picks {
     }
 }
 
-/// The rows a turn shows whatever its state: its prompt and its answer.
-fn mandatory(turn: &TurnIndex, prompt: bool) -> Vec<String> {
-    let mut ids = Vec::new();
-    if prompt {
-        ids.push(turn.id.clone());
-    }
-    if let (Some(lane), Some(answer)) = (turn.lanes.get(MAIN_LANE), &turn.answer) {
-        ids.extend(lane.rows(answer));
-    }
-    ids
+/// One turn as the choice of the shown turns reads it, from a fold of its
+/// heads or of its full events alike.
+pub(crate) struct Whole<'a> {
+    /// The id of its prompt, where a prompt opened it.
+    pub(crate) prompt: Option<&'a str>,
+    pub(crate) lanes: &'a HashMap<String, Lane>,
+    pub(crate) answer: Option<&'a str>,
+    /// The steps that wait on a person.
+    pub(crate) actions: &'a [String],
 }
 
-/// The steps of a turn's `attention`, newest first, with the rows that show
-/// each: its newest waiting permissions and questions, and its newest
-/// errors with their diagnoses.
-fn attention(turn: &TurnIndex, errors: bool) -> Vec<Vec<String>> {
-    let Some(lane) = turn.lanes.get(MAIN_LANE) else {
-        return Vec::new();
-    };
-    let (ids, limit) = if errors {
-        (&lane.errors, ATTENTION_ERRORS)
-    } else {
-        (&turn.actions, ATTENTION_WAITS)
-    };
-    ids.iter()
-        .rev()
-        .take(limit)
-        .map(|id| lane.rows(id))
-        .collect()
+impl TurnIndex {
+    fn whole(&self, prompt: bool) -> Whole<'_> {
+        Whole {
+            prompt: prompt.then_some(self.id.as_str()),
+            lanes: &self.lanes,
+            answer: self.answer.as_deref(),
+            actions: &self.actions,
+        }
+    }
 }
 
-/// The steps of a turn's `notices`, newest first, with the rows that show
-/// each: its newest warning notes and compactions, a compaction with its
-/// newest update wherever in the session that update is.
-fn notices(turn: &TurnIndex, compactions: &[CompactionRows]) -> Vec<Vec<String>> {
-    let Some(lane) = turn.lanes.get(MAIN_LANE) else {
-        return Vec::new();
+impl Whole<'_> {
+    fn main(&self) -> Option<&Lane> {
+        self.lanes.get(MAIN_LANE)
+    }
+
+    /// The rows a turn shows whatever its state: its prompt and its answer.
+    fn mandatory(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.prompt.map(str::to_string).into_iter().collect();
+        if let (Some(lane), Some(answer)) = (self.main(), self.answer) {
+            ids.extend(lane.rows(answer));
+        }
+        ids
+    }
+
+    /// The steps of the turn's `attention`, newest first, with the rows that
+    /// show each: its newest waiting permissions and questions, and its
+    /// newest errors with their diagnoses.
+    fn attention(&self, errors: bool) -> Vec<Vec<String>> {
+        let Some(lane) = self.main() else {
+            return Vec::new();
+        };
+        let (ids, limit) = if errors {
+            (lane.errors.as_slice(), ATTENTION_ERRORS)
+        } else {
+            (self.actions, ATTENTION_WAITS)
+        };
+        ids.iter()
+            .rev()
+            .take(limit)
+            .map(|id| lane.rows(id))
+            .collect()
+    }
+
+    /// The steps of the turn's `notices`, newest first, with the rows that
+    /// show each: its newest warning notes and compactions, a compaction
+    /// with its newest update wherever in the session that update is.
+    fn notices(&self, compactions: &[CompactionRows]) -> Vec<Vec<String>> {
+        let Some(lane) = self.main() else {
+            return Vec::new();
+        };
+        lane.notices
+            .iter()
+            .rev()
+            .take(NOTICES)
+            .map(|id| {
+                let mut rows = lane.rows(id);
+                rows.extend(newest_update(compactions, id, MAIN_LANE));
+                rows
+            })
+            .collect()
+    }
+
+    /// The messages and questions of the turn's `shown` in `lane`, newest
+    /// first, with the rows that show each.
+    fn shown(&self, lane: &str) -> Vec<Vec<String>> {
+        let Some(index) = self.lanes.get(lane) else {
+            return Vec::new();
+        };
+        index
+            .shown_entries()
+            .into_iter()
+            .rev()
+            .map(|step| index.rows(step))
+            .collect()
+    }
+
+    /// Every row that shows the turn whole: the limits of rule 16 and the
+    /// `shown` of rule 56.
+    fn rows(&self, lane: &str, compactions: &[CompactionRows]) -> Vec<String> {
+        self.mandatory()
+            .into_iter()
+            .chain(self.attention(false).into_iter().flatten())
+            .chain(self.attention(true).into_iter().flatten())
+            .chain(self.notices(compactions).into_iter().flatten())
+            .chain(self.shown(lane).into_iter().flatten())
+            .collect()
+    }
+}
+
+/// Choose the turns a read shows, newest first, each whole, within
+/// [`whole_budget`]. The first turn whose whole does not fit is not shown,
+/// nor any older one, so each shown turn holds what a warm hub holds; the
+/// newest shows its prompt and its answer whatever. Answers how many of
+/// `turns` show, and the rows they take. A cold read and a warm snapshot
+/// choose by this one rule.
+pub(crate) fn choose(
+    turns: &[Whole],
+    lane: &str,
+    compactions: &[CompactionRows],
+    budget: usize,
+) -> (usize, Picks) {
+    let mut picks = Picks {
+        ids: BTreeSet::new(),
+        budget: whole_budget(budget),
     };
-    lane.notices
-        .iter()
-        .rev()
-        .take(NOTICES)
-        .map(|id| {
-            let mut rows = lane.rows(id);
-            rows.extend(newest_update(compactions, id, MAIN_LANE));
-            rows
-        })
-        .collect()
+    let mut shown = 0;
+    for (rank, turn) in turns.iter().enumerate() {
+        if !picks.take(turn.rows(lane, compactions)) && !(rank == 0 && picks.take(turn.mandatory()))
+        {
+            break;
+        }
+        shown += 1;
+    }
+    picks.budget = budget;
+    (shown.max(turns.len().min(1)), picks)
 }
 
 /// The newest update of the compaction whose first event is `step` in
@@ -504,28 +606,31 @@ async fn read_turns_within(
         .map(|turn| (turn.id.clone(), turn))
         .collect();
     let prompt = |at: usize| starts[at].kind == PROMPT;
-    let mut picks = Picks {
-        ids: BTreeSet::new(),
-        budget,
-    };
     // Each shown turn whole, newest first: its prompt and answer, the
-    // waiting steps and the errors its `attention` holds, and the steps its
-    // `notices` holds, so a cold read holds what a warm hub holds. A turn that does not fit is not shown, nor
-    // any older one. The newest turn's step window comes after them.
-    let mut first_shown = None;
-    for (rank, &at) in shown.iter().rev().enumerate() {
-        let Some(turn) = index.get(&starts[at].id) else {
-            continue;
-        };
-        let essentials: Vec<String> = mandatory(turn, prompt(at))
-            .into_iter()
-            .chain(attention(turn, false).into_iter().flatten())
-            .chain(attention(turn, true).into_iter().flatten())
-            .chain(notices(turn, &compaction_firsts).into_iter().flatten())
-            .collect();
-        if !picks.take(essentials) && !(rank == 0 && picks.take(mandatory(turn, prompt(at)))) {
-            break;
-        }
+    // waiting steps and the errors its `attention` holds, the steps its
+    // `notices` holds and the messages and questions of its `shown`, so a
+    // cold read holds what a warm hub holds.
+    let newest: Vec<(usize, &TurnIndex)> = shown
+        .iter()
+        .rev()
+        .filter_map(|&at| index.get(&starts[at].id).map(|turn| (at, turn)))
+        .collect();
+    let wholes: Vec<Whole> = newest
+        .iter()
+        .map(|(at, turn)| turn.whole(prompt(*at)))
+        .collect();
+    let (count, mut picks) = choose(
+        &wholes,
+        lane.unwrap_or(MAIN_LANE),
+        &compaction_firsts,
+        budget,
+    );
+    let first_shown = newest
+        .get(count.saturating_sub(1))
+        .map_or(shown[shown.len() - 1], |(at, _)| *at);
+    // The last steps of the newest turn if it runs, or with a lane the last
+    // steps of that lane in each shown turn, newest first.
+    for (rank, (_, turn)) in newest.iter().take(count).enumerate() {
         match lane {
             Some(lane) => take_window(&mut picks, window(turn, lane)),
             None if rank == 0 && turn.running => {
@@ -533,9 +638,7 @@ async fn read_turns_within(
             }
             None => {}
         }
-        first_shown = Some(at);
     }
-    let first_shown = first_shown.unwrap_or(shown[shown.len() - 1]);
     // The attention of the turns outside the shown ones, as far as the
     // budget goes, for the answers that may still come.
     for errors in [false, true] {
@@ -544,7 +647,7 @@ async fn read_turns_within(
             .rev()
             .filter(|turn| turn.id < starts[first_shown].id)
         {
-            for rows in attention(turn, errors) {
+            for rows in turn.whole(false).attention(errors) {
                 picks.take(rows);
             }
         }
@@ -585,18 +688,51 @@ async fn read_turns_within(
     let loaded = store
         .events_by_ids(&picks.ids.into_iter().collect::<Vec<_>>())
         .await?;
-    let first_turn = starts[first_shown].id.clone();
+    // The read holds every candidate turn, the older ones by their heads
+    // alone, so that a later event that makes a newer turn cheaper lets a
+    // hub load the next older one (`reload`).
     Ok(Read {
         items: merge(heads, pairs, loaded, &starts, &updates),
         upper: Some(upper.to_string()),
-        has_older: candidates.first().is_some_and(|&first| first < first_shown),
-        first_turn: Some(first_turn),
+        has_older: candidates.first().is_some_and(|&first| first < shown[0]),
+        first_turn: Some(starts[shown[0]].id.clone()),
+        chosen_from: Some(starts[first_shown].id.clone()),
         successor: None,
         plan_firsts,
         compaction_firsts,
         subagent_firsts,
         lifecycle: Vec::new(),
     })
+}
+
+/// Load whole the turns that `fold`, of the newest `turns` turns, holds by
+/// their heads alone and now fits: a later event made a newer turn cheaper,
+/// and a read of the store now chooses them (rule 38). The read stops at
+/// `upto`, the last stored event the fold holds, so it sees the events the
+/// fold has seen and no later one that waits to reach it. The ops give the
+/// loaded turns to a subscriber.
+pub(crate) async fn reload(
+    store: &Store,
+    fold: &mut Fold,
+    turns: usize,
+    upto: &str,
+) -> Result<Vec<ariadne_api::trajectory::TrajectoryOpDto>, StoreError> {
+    let Some(wanted) = fold.wants_reload(turns) else {
+        return Ok(Vec::new());
+    };
+    let read = read_turns_within(
+        store,
+        fold.session_id(),
+        upto,
+        upto,
+        turns,
+        None,
+        READ_EVENTS,
+    )
+    .await?;
+    let mut fresh = fold.blank();
+    read.fold_into(&mut fresh, Vec::new());
+    Ok(fold.reload_from(fresh, &wanted, turns))
 }
 
 /// A page of the whole turns older than the turn `before`. The prompt of
@@ -741,6 +877,7 @@ pub(crate) async fn read_steps(
             items,
             upper: Some(upper),
             first_turn: Some(turn_id.to_string()),
+            chosen_from: None,
             has_older: at > 0,
             successor: successor_id,
             plan_firsts: Vec::new(),
@@ -1004,7 +1141,10 @@ fn attention_turns(
 
 #[cfg(test)]
 mod tests {
-    use ariadne_api::trajectory::{MAIN_LANE, QuestionState, StepDto, TrajectoryOpDto, TurnState};
+    use ariadne_api::trajectory::{
+        MAIN_LANE, QuestionState, RunSegmentDto, StepDto, TrajectoryOpDto, TurnSegmentDto,
+        TurnState,
+    };
     use ariadne_store::{NewAgentEvent, Store};
     use serde_json::{Value, json};
 
@@ -1133,11 +1273,11 @@ mod tests {
             stop(&store, &session).await;
         }
 
-        let read = read_turns(&store, &session, None, 50, None, 10)
+        let read = read_turns(&store, &session, None, 50, None, 12)
             .await
             .unwrap();
         assert!(
-            read.loaded() <= 10,
+            read.loaded() <= 12,
             "the budget, and no more: {}",
             read.loaded()
         );
@@ -1147,7 +1287,7 @@ mod tests {
         assert_eq!(
             snapshot.turns.len(),
             5,
-            "five prompts and five answers fit in ten"
+            "five prompts and five answers fit in ten, four fifths of twelve"
         );
         assert_eq!(snapshot.turns[0].id, prompts[7]);
         assert!(snapshot.has_older);
@@ -2885,5 +3025,537 @@ mod tests {
         assert_eq!(ids, [a.as_str()], "the page ends at its cursor");
         assert_eq!(paged.turns[0].notices, warm_a.notices);
         assert_eq!(paged.turns[0].notices_more, warm_a.notices_more);
+    }
+
+    /// A turn of many messages and steps: a call and a message 25 times, an
+    /// answered question among them, and a call id the agent opens twice.
+    async fn a_long_turn(store: &Store, session: &str) {
+        prompt(store, session).await;
+        for n in 0..25 {
+            call(store, session, &format!("c-{n}"), "read", "completed").await;
+            commit(
+                store,
+                session,
+                "agent_message",
+                json!({"text": format!("m-{n}")}),
+            )
+            .await;
+            if n == 3 {
+                commit(
+                    store,
+                    session,
+                    "question",
+                    json!({"question": {"id": "q-1", "message": "Which?", "schema": {}}}),
+                )
+                .await;
+                commit(
+                    store,
+                    session,
+                    "question.resolved",
+                    json!({"question_id": "q-1", "action": "accept", "content": {"pick": "a"}}),
+                )
+                .await;
+            }
+            if n == 22 {
+                commit(
+                    store,
+                    session,
+                    "question",
+                    json!({"question": {"id": "q-2", "message": "Now?", "schema": {}}}),
+                )
+                .await;
+                commit(
+                    store,
+                    session,
+                    "pre_tool_use",
+                    json!({"tool_name": "Read", "acp": {"toolCallId": "again", "kind": "read",
+                                                        "status": "pending"}}),
+                )
+                .await;
+                call(store, session, "again", "read", "completed").await;
+            }
+        }
+    }
+
+    /// A cold read and a warm fold of the same events give the same
+    /// segments and the same `shown`, for a closed turn and for a running
+    /// one, and a `turn_upsert` carries the same segments (rule 45).
+    #[tokio::test]
+    async fn a_warm_fold_and_a_cold_read_give_the_same_segments() {
+        let (store, session, _dir) = session().await;
+        a_long_turn(&store, &session).await;
+        stop(&store, &session).await;
+        a_long_turn(&store, &session).await;
+
+        let mut warm = scratch(&session);
+        let mut last_ops = Vec::new();
+        for event in store.list_session_events(&session).await.unwrap() {
+            last_ops = warm.apply(&crate::http::convert::event_dto(event), true);
+        }
+        let cold = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        );
+
+        let warm = warm.snapshot(0, 20, None).turns;
+        let cold = cold.snapshot(0, 20, None).turns;
+        assert_eq!(cold.len(), 2);
+        assert_eq!(warm[0].state, TurnState::Completed);
+        assert_eq!(warm[1].state, TurnState::Running);
+        for (warm, cold) in warm.iter().zip(&cold) {
+            // The question after `m-22` has no run before it.
+            assert_eq!(
+                warm.segments.len(),
+                1 + 20 + 18,
+                "the lead, 20 entries, 18 runs"
+            );
+            assert_eq!(cold.segments, warm.segments);
+            assert_eq!(warm.shown.len(), 20);
+            assert_eq!(cold.shown, warm.shown);
+        }
+        let update = last_ops
+            .iter()
+            .find_map(|op| match op {
+                TrajectoryOpDto::TurnUpsert { turn } => Some(turn),
+                _ => None,
+            })
+            .expect("the last event changes its turn");
+        assert_eq!(update.segments, warm[1].segments);
+        assert!(update.shown.is_empty());
+    }
+
+    /// The steps route pages each run from the cursor of the run: the
+    /// leading run with its messages and its questions, and the run before
+    /// a message that still streams with no cursor (rules 44, 45).
+    #[tokio::test]
+    async fn the_steps_route_pages_each_run_from_its_cursor() {
+        let (store, session, _dir) = session().await;
+        a_long_turn(&store, &session).await;
+        let turn = store.list_session_events(&session).await.unwrap()[0]
+            .id
+            .clone();
+        let tail = call(&store, &session, "c-last", "read", "completed").await;
+        let mut fold = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        );
+        fold.apply(
+            &ariadne_api::events::AgentEventDto {
+                id: "live-chunk".into(),
+                session_id: Some(session.clone()),
+                task_id: None,
+                kind: "agent_message_chunk".into(),
+                payload: json!({"text": "Half", "item_id": "item-live"}),
+                summary: String::new(),
+                created_at: "2026-11-28T00:00:00Z".into(),
+            },
+            false,
+        );
+        let segments = fold.snapshot(0, 20, None).turns[0].segments.clone();
+        assert_eq!(
+            segments.last(),
+            Some(&TurnSegmentDto::Message {
+                id: "item-live".into()
+            })
+        );
+
+        let runs: Vec<&RunSegmentDto> = segments
+            .iter()
+            .filter_map(|segment| match segment {
+                TurnSegmentDto::Run(run) => Some(run),
+                _ => None,
+            })
+            .collect();
+        let lead = runs[0];
+        assert!(lead.messages > 0 && lead.questions == 1, "{lead:?}");
+        let last = runs[runs.len() - 1];
+        assert_eq!(last.id, tail);
+        assert_eq!(last.before, None, "the message after it is not stored");
+        for run in runs {
+            let page = read_steps(
+                &store,
+                &session,
+                &turn,
+                MAIN_LANE,
+                run.before.as_deref(),
+                run.steps as usize,
+                500,
+            )
+            .await
+            .unwrap()
+            .expect("the turn exists");
+            assert_eq!(page.page.len() as u64, run.steps, "{run:?}");
+            assert_eq!(page.page[0], run.id, "{run:?}");
+            let paged = folded(&session, page.read).held_steps(&turn, MAIN_LANE);
+            let kinds = |message: bool| {
+                paged
+                    .iter()
+                    .filter(|step| page.page.iter().any(|id| id == step_id(step)))
+                    .filter(|step| match message {
+                        true => matches!(step, StepDto::Message(_)),
+                        false => matches!(step, StepDto::Question(_)),
+                    })
+                    .count() as u64
+            };
+            assert_eq!(kinds(true), run.messages, "{run:?}");
+            assert_eq!(kinds(false), run.questions, "{run:?}");
+        }
+    }
+
+    /// Twenty closed turns of 25 messages and 20 warnings each, read with
+    /// the budget of a read: each turn the read shows holds its whole
+    /// `shown`, the plan and the subagent load, and a warm snapshot of the
+    /// same events chooses the same turns and gives the same snapshot, its
+    /// segments, counts and times included (rules 38, 56, 58).
+    #[tokio::test]
+    async fn twenty_long_turns_show_whole_windows_within_the_budget() {
+        let (store, session, _dir) = session().await;
+        for turn in 0..20 {
+            prompt(&store, &session).await;
+            if turn == 19 {
+                commit(
+                    &store,
+                    &session,
+                    "plan_update",
+                    json!({"plan": {"type": "items", "plan_id": "plan-1",
+                                    "entries": [{"content": "a", "status": "pending"}]}}),
+                )
+                .await;
+                commit(
+                    &store,
+                    &session,
+                    "subagent_update",
+                    json!({"subagent": {"id": "child-1", "title": "child"}, "state": "running"}),
+                )
+                .await;
+            }
+            for n in 0..25 {
+                if n < 20 {
+                    commit(
+                        &store,
+                        &session,
+                        "notice",
+                        json!({"severity": "warning", "title": format!("w-{n}")}),
+                    )
+                    .await;
+                }
+                commit(
+                    &store,
+                    &session,
+                    "agent_message",
+                    json!({"text": format!("m-{turn}-{n}")}),
+                )
+                .await;
+            }
+            stop(&store, &session).await;
+        }
+
+        let read = read_turns(&store, &session, None, 20, None, super::READ_EVENTS)
+            .await
+            .unwrap();
+        assert!(read.loaded() <= super::READ_EVENTS, "{}", read.loaded());
+        let cold = folded(&session, read).snapshot(0, 20, None);
+        let mut warm = scratch(&session);
+        for event in store.list_session_events(&session).await.unwrap() {
+            warm.apply(&crate::http::convert::event_dto(event), true);
+        }
+        let warm = warm.snapshot(0, 20, None);
+
+        // A turn's whole is its prompt, its 20 warnings and its 20 shown
+        // messages: nine of them fit in the 400 rows of four fifths.
+        assert_eq!(cold.turns.len(), 9);
+        assert!(cold.has_older);
+        for turn in &cold.turns {
+            assert_eq!(turn.notices.len(), 20);
+            assert_eq!(turn.shown.len(), 20, "{}", turn.id);
+            let StepDto::Message(first) = &turn.shown[0] else {
+                panic!("a message: {:?}", turn.shown[0]);
+            };
+            let ariadne_api::trajectory::ContentBlockDto::Text { text } = &first.content[0] else {
+                panic!("a text: {:?}", first.content);
+            };
+            assert!(text.ends_with("-5"), "the sixth message leads: {text}");
+        }
+        assert_eq!(cold.plans.len(), 1, "the plan loads");
+        assert_eq!(cold.subagents.len(), 1, "the subagent loads");
+        assert_eq!(cold, warm, "a warm snapshot chooses and gives the same");
+    }
+
+    /// A leading run longer than a page of the steps route pages from its
+    /// cursor, and on from the first step of each page, to its first step:
+    /// every step once, in order, messages included (rules 44, 57).
+    #[tokio::test]
+    async fn a_leading_run_longer_than_a_page_pages_on_from_each_page() {
+        let (store, session, _dir) = session().await;
+        let turn = prompt(&store, &session).await;
+        let mut opened = Vec::new();
+        for n in 0..230 {
+            opened.push(call(&store, &session, &format!("c-{n}"), "read", "completed").await);
+        }
+        for n in 0..25 {
+            opened.push(
+                commit(
+                    &store,
+                    &session,
+                    "agent_message",
+                    json!({"text": format!("m-{n}")}),
+                )
+                .await,
+            );
+        }
+        stop(&store, &session).await;
+        let segments = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        )
+        .snapshot(0, 20, None)
+        .turns[0]
+            .segments
+            .clone();
+        let TurnSegmentDto::Run(lead) = &segments[0] else {
+            panic!("a leading run: {segments:?}");
+        };
+        assert_eq!((lead.steps, lead.messages), (235, 5));
+
+        let mut paged: Vec<String> = Vec::new();
+        let mut before = lead.before.clone();
+        while (paged.len() as u64) < lead.steps {
+            let left = lead.steps as usize - paged.len();
+            let page = read_steps(
+                &store,
+                &session,
+                &turn,
+                MAIN_LANE,
+                before.as_deref(),
+                left.min(200),
+                500,
+            )
+            .await
+            .unwrap()
+            .expect("the turn exists");
+            assert!(!page.page.is_empty(), "a page holds steps");
+            before = Some(page.page[0].clone());
+            paged.splice(0..0, page.page);
+        }
+        assert_eq!(paged, opened[..235]);
+        assert_eq!(paged[0], lead.id);
+    }
+
+    /// Twenty turns of 25 messages and 19 warnings, the newest running on
+    /// with 20 answered questions, two rows each, and a last message; and
+    /// a fold opened on a read of them, as a hub opens. It shows nine.
+    async fn a_hub_of_costly_turns(store: &Store, session: &str) -> Fold {
+        for turn in 0..20 {
+            prompt(store, session).await;
+            for n in 0..25 {
+                if n < 19 {
+                    commit(
+                        store,
+                        session,
+                        "notice",
+                        json!({"severity": "warning", "title": format!("w-{n}")}),
+                    )
+                    .await;
+                }
+                commit(
+                    store,
+                    session,
+                    "agent_message",
+                    json!({"text": format!("m-{turn}-{n}")}),
+                )
+                .await;
+            }
+            if turn < 19 {
+                stop(store, session).await;
+            }
+        }
+        for q in 0..20 {
+            answered(store, session, &format!("q-{q}")).await;
+        }
+        commit(store, session, "agent_message", json!({"text": "last"})).await;
+
+        let mut hub = scratch(session);
+        read_turns(store, session, None, 50, None, super::READ_EVENTS)
+            .await
+            .unwrap()
+            .fold_into(&mut hub, Vec::new());
+        // 59 rows for the newest turn and 40 for each older one: nine fit
+        // in the 400 rows of four fifths.
+        assert_eq!(hub.snapshot(0, 20, None).turns.len(), 9);
+        hub
+    }
+
+    /// A question and its answer.
+    async fn answered(store: &Store, session: &str, id: &str) -> (String, String) {
+        let asked = commit(
+            store,
+            session,
+            "question",
+            json!({"question": {"id": id, "message": "Which?", "schema": {}}}),
+        )
+        .await;
+        let answer = commit(
+            store,
+            session,
+            "question.resolved",
+            json!({"question_id": id, "action": "accept", "content": {"pick": "a"}}),
+        )
+        .await;
+        (asked, answer)
+    }
+
+    /// Apply the stored event `id` to `hub`, and reload, as a hub does. The
+    /// ops are the reload's: the turns it loaded.
+    async fn stored(store: &Store, hub: &mut Fold, id: &str) -> Vec<TrajectoryOpDto> {
+        let event = store
+            .events_by_ids(&[id.to_string()])
+            .await
+            .unwrap()
+            .remove(0);
+        hub.apply(&crate::http::convert::event_dto(event), true);
+        super::reload(store, hub, 50, id).await.unwrap()
+    }
+
+    async fn message(store: &Store, session: &str, text: String) -> String {
+        commit(store, session, "agent_message", json!({"text": text})).await
+    }
+
+    /// A fresh read of the newest 20 turns.
+    async fn fresh(store: &Store, session: &str) -> ariadne_api::trajectory::TrajectorySnapshotDto {
+        folded(
+            session,
+            read_turns(store, session, None, 20, None, super::READ_EVENTS)
+                .await
+                .unwrap(),
+        )
+        .snapshot(0, 20, None)
+    }
+
+    /// A hub opens on a read that holds its older turns by their heads
+    /// alone. Later events make the newest turn cheaper, so an older turn
+    /// now fits: the reload loads it whole, and the hub's snapshot is a
+    /// fresh read's (rules 38, 41, 58).
+    #[tokio::test]
+    async fn a_hub_loads_an_older_turn_that_later_events_let_fit() {
+        let (store, session, _dir) = session().await;
+        let mut hub = a_hub_of_costly_turns(&store, &session).await;
+
+        let mut loaded = Vec::new();
+        for n in 0..20 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            loaded.extend(stored(&store, &mut hub, &id).await);
+        }
+        let fresh = fresh(&store, &session).await;
+        // The newest turn now shows 20 messages, 40 rows: ten turns fit.
+        assert_eq!(fresh.turns.len(), 10);
+        // The reload gives the loaded turn to a subscriber: its header,
+        // then its shown steps (rule 47).
+        let tenth = &fresh.turns[0];
+        let header = loaded
+            .iter()
+            .position(
+                |op| matches!(op, TrajectoryOpDto::TurnUpsert { turn } if turn.id == tenth.id),
+            )
+            .expect("the header is sent");
+        for step in &tenth.shown {
+            let item = loaded
+                .iter()
+                .position(
+                    |op| matches!(op, TrajectoryOpDto::ItemUpsert { step: sent } if sent == step),
+                )
+                .expect("the shown step is sent");
+            assert!(header < item, "the header comes before its steps");
+        }
+        assert_eq!(hub.snapshot(0, 20, None), fresh);
+    }
+
+    /// Events the store holds before the hub applies them keep no older
+    /// turn out: the reload reads up to the hub's own last event, and a
+    /// later event that lets the turn fit again finds it (rules 47, 58).
+    #[tokio::test]
+    async fn events_that_wait_to_reach_the_hub_keep_no_older_turn_out() {
+        let (store, session, _dir) = session().await;
+        let mut hub = a_hub_of_costly_turns(&store, &session).await;
+        for n in 0..18 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            stored(&store, &mut hub, &id).await;
+        }
+        // The nineteenth message lets the tenth turn fit. A question and its
+        // answer reach the store before the hub applies that message.
+        let nineteenth = message(&store, &session, "later-18".into()).await;
+        let (asked, answer) = answered(&store, &session, "q-late").await;
+        stored(&store, &mut hub, &nineteenth).await;
+        let at_nineteenth = folded(
+            &session,
+            super::read_turns_upto(&store, &session, &nineteenth, 20, None, super::READ_EVENTS)
+                .await
+                .unwrap(),
+        )
+        .snapshot(0, 20, None);
+        assert_eq!(at_nineteenth.turns.len(), 10);
+        assert_eq!(
+            hub.snapshot(0, 20, None),
+            at_nineteenth,
+            "the hub is a read up to its own last event"
+        );
+        stored(&store, &mut hub, &asked).await;
+        stored(&store, &mut hub, &answer).await;
+        assert_eq!(hub.snapshot(0, 20, None), fresh(&store, &session).await);
+        for n in 19..39 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            stored(&store, &mut hub, &id).await;
+        }
+        let fresh = fresh(&store, &session).await;
+        assert_eq!(fresh.turns.len(), 10);
+        assert_eq!(hub.snapshot(0, 20, None), fresh);
+    }
+
+    /// A reload that a read refused is not asked again for the same choice
+    /// and the same live steps, and is asked again once a later event
+    /// changes the choice (rule 47).
+    #[tokio::test]
+    async fn a_refused_reload_waits_for_the_choice_to_change() {
+        let (store, session, _dir) = session().await;
+        let mut hub = a_hub_of_costly_turns(&store, &session).await;
+        let apply = |hub: &mut Fold, event: ariadne_store::AgentEvent| {
+            hub.apply(&crate::http::convert::event_dto(event), true);
+        };
+        for n in 0..19 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            apply(
+                &mut hub,
+                store.events_by_ids(&[id]).await.unwrap().remove(0),
+            );
+        }
+        let wanted = hub.wants_reload(50).expect("the tenth turn fits");
+        // A read that holds none of them refuses the ask.
+        let blank = hub.blank();
+        hub.reload_from(blank, &wanted, 50);
+        assert_eq!(hub.wants_reload(50), None, "the same ask waits");
+
+        // The question costs the newest turn a row more: the tenth turn no
+        // longer fits, and the next fit is a new ask.
+        let (asked, answer) = answered(&store, &session, "q-late").await;
+        for id in [asked, answer] {
+            apply(
+                &mut hub,
+                store.events_by_ids(&[id]).await.unwrap().remove(0),
+            );
+        }
+        assert_eq!(hub.wants_reload(50), None, "nothing fits");
+        for n in 19..39 {
+            let id = message(&store, &session, format!("later-{n}")).await;
+            apply(
+                &mut hub,
+                store.events_by_ids(&[id]).await.unwrap().remove(0),
+            );
+        }
+        assert_eq!(hub.wants_reload(50), Some(wanted), "the ask comes again");
     }
 }

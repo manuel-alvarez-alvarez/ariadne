@@ -25,6 +25,8 @@ pub const QUESTION: Style = Style::new().add_modifier(Modifier::BOLD);
 pub const PICKED: Style = Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD);
 /// The rules that frame the picker.
 pub const FRAME: Style = Style::new().add_modifier(Modifier::DIM);
+/// A warning: a question waiting on a person, a context near its end.
+pub const WARNING: Style = Style::new().fg(Color::Yellow);
 pub const FAIL: Style = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
 pub const DIM: Style = Style::new().add_modifier(Modifier::DIM);
 /// A tool's output body: the terminal's own foreground, not dimmed. A file's

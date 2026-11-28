@@ -17,6 +17,7 @@ tests:
   - crates/ariadne-daemon/tests/it/trajectory.rs
   - crates/ariadne-daemon/tests/it/trajectory_acp.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
+  - crates/ariadne-daemon/tests/it/seat_brief.rs
   - crates/ariadne-daemon/tests/it/docs.rs
 ---
 
@@ -103,6 +104,14 @@ Out:
    session before its first prompt are a turn with no prompt, opened by the
    first event that is not a lifecycle note.
    Lifecycle notes alone before the first prompt open no turn.
+   `brief` holds that seat brief, as its own field, for each prompt that
+   carried one, and is null for each other prompt. The prompt of the first
+   turn after a launch or a model switch carries one. The note of a
+   cancelled turn, which may stand before the brief in the content, is not
+   part of it. `content` and `text` keep their values. The daemon reads
+   `brief` from the stored fields `prompt` and `text`: it is what `prompt`
+   holds ahead of `text`. So a prompt stored before this field has its
+   `brief`, and no store migration runs.
 10. An event joins the running turn. Where no turn runs, it joins the newest
    turn. A lifecycle note received while a turn runs stays in that turn.
     A lifecycle note received without a running turn starts the next turn.
@@ -114,7 +123,8 @@ Out:
 12. When a turn ends, its text stops streaming. Its open tool calls become
    `cancelled` in a cancelled turn and `interrupted` in every other.
 13. A closed turn carries its prompt, its activity, its attention, its
-   notices and its answer, and no steps. `earlier_steps` counts its steps.
+   notices, its answer, its `segments` and its `shown` (rule 56), and no
+   steps. `earlier_steps` counts its steps.
 14. A running turn carries its last 50 steps, and `earlier_steps` counts the
     rest. Fifty steps are about one screen of a client.
 15. `answer` is the content of the newest message of the session's own agent
@@ -305,6 +315,21 @@ Out:
       reaches it live.
     - A live `display_state_update` sets each field it carries, and a
       change is a `session_patch`.
+    - `seat`, `step`, `agent`, `model` and `effort` start from the row, and a
+      `session_updated` event of the session carries each change of them as
+      a `session_patch`, a switch to another model of the same agent
+      included. `seat` is the seat of the session, and `step` is the workflow
+      column of its task agent, null where it has none. `agent` is the ACP
+      agent id of the session: the registry agent its model pin names.
+    - `model` is the current value of the config option of the category
+      `model`, and `effort` is the current value of the option of the
+      category `thought_level`. An option that is offered gives its current
+      value, null where it has none. Only where the agent offers no such
+      option, `model` is the model of the row's pin, without its agent, and
+      `effort` is the effort of the row.
+    - `host` is the name of the host that runs the task of the session, and
+      `local` for a session with no task and for a task that names no host.
+      It does not change while a hub follows the session.
     - A config option lists the values of every group of a grouped select.
       A value that is not text, such as a boolean, reads as its JSON.
     - The agent's own `available_commands_update` sets `commands`. A stored
@@ -337,11 +362,17 @@ Out:
     client sees, in this order, as far as the budget goes:
     - each shown turn whole, newest turn first: its prompt, its answer, its
       newest 100 permissions and questions that wait, its newest 20 errors
-      with their diagnoses, and its newest 20 notices, each compaction with
-      its newest update wherever it is (rule 27), the limits of rule 16. The first turn
-      whose whole does not fit is not shown, nor any older one, so each shown
-      turn holds the `attention` a warm hub holds. The newest turn shows its
-      prompt and answer even where its whole does not fit;
+      with their diagnoses, its newest 20 notices, each compaction with
+      its newest update wherever it is (rule 27), the limits of rule 16,
+      and the messages and questions of its `shown` with their newest
+      changes (rule 56). The wholes take at most four fifths of the
+      budget. The first turn whose whole does not fit is not shown, nor any
+      older one, so each shown turn holds the `attention` and the `shown`
+      a warm hub holds. The newest turn shows its prompt and answer even
+      where its whole does not fit. The fifth left is for the rows below: a
+      hundred rows of the 500 hold a window of 50 calls. The largest whole,
+      of 100 waiting steps, 20 errors, 20 notices and 20 shown messages
+      with their changes, is about 320 rows, and fits;
     - the last 50 steps of the newest turn's lane if it runs, each with its
       newest change, newest step first;
     - the attention of the older turns that a read holds outside the shown
@@ -360,7 +391,9 @@ Out:
 
 41. `GET /v1/sessions/{id}/trajectory` answers the snapshot: `rev`,
     `session`, the newest `limit` turns oldest first (20 by default, at most
-    50), `has_older`, `subagents` and `plans`.
+    50), `has_older`, `subagents` and `plans`. The turns are the newest that
+    fit the budget of a read whole (rule 38): a warm hub's snapshot chooses
+    them by the same rule, so it is no larger than a read.
 42. With `before=<turn_id>`, it answers the whole turns older than that
     turn, read from the store, at `rev` 0. The prompt of `before` closes the
     last of them as it closed it in the session.
@@ -372,7 +405,8 @@ Out:
     `before` (50 by default, at most 200), and `earlier_steps`. The page
     comes from the cursor, whatever an open holds: `before` names a step,
     and the page holds the steps the lane opened before it, by their place.
-    A `before` that names no step of the lane is an empty page. A page cut
+    A `before` that names no step of the lane is an empty page. The
+    `before` of a run pages that run (rule 57). A page cut
     short by the budget keeps its newest steps, and `earlier_steps` counts
     the rest. The prompt after the turn closes it as it closed it in the
     session, so a call that prompt cut short reads as `interrupted`. With
@@ -380,8 +414,10 @@ Out:
     turn is a 404.
 45. `GET /v1/sessions/{id}/trajectory/stream` sends one `snapshot`, then an
     `update` frame `{rev, ops}` per revision. Each `rev` is one more than the
-    revision before it. A `turn_upsert` carries the turn with no steps. A
-    reconnect gets a new snapshot.
+    revision before it. A `turn_upsert` carries the turn with its
+    `segments`, and no steps and no `shown`: a message that streams grows
+    by its `item_upsert` and its `text_append` ops (rule 19). A reconnect
+    gets a new snapshot.
 46. All the subscribers of a session share one hub: one merge of the stored and
     the live events (`Merge`) feeds one fold, and one broadcast sends each
     revision. So two subscribers receive the same `rev` sequence. Two that
@@ -390,8 +426,25 @@ Out:
     The hub ends when its last subscriber leaves.
 47. A hub keeps the newest 100 turns, and the older ones with attention
     outside them.
+    - The read a hub opens on holds the older turns of its 50 that do not
+      fit whole by their heads alone (rule 38). Such a turn shows in no
+      snapshot and in no `turn_upsert`.
+    - A later stored event can make a newer turn cheaper, so that one of
+      those turns now fits. The hub then reads the store as a new open
+      does, up to that event, and takes that turn whole from it, in the
+      same revision as the event. A stored event that waits to reach the
+      hub is not in that read, so the read sees what the hub has seen, and
+      the hub's snapshot is a fresh read's. A read that fails ends the hub
+      with `resync`.
+    - Such a read can refuse a turn only for a step a live event opened and
+      the store does not hold yet. The hub does not ask the same again while
+      the turns it asks for and those steps stay the same, and asks again
+      once either changes.
 48. A session on a remote host serves the same routes through the
-    forwarder, with the session named by its alias (037).
+    forwarder, with the session named by its alias (037). The forwarder
+    names the host of the task as `host` in the `session` of a snapshot and
+    in each `session_patch`, and in no other place: the worker names its own
+    host `local`.
 
 ### The detail of a call
 
@@ -488,6 +541,49 @@ Out:
     (rule 48). The forwarder passes a blob's bytes as they are, and gives
     the session's alias to each `blob` URL of a content block. It passes a
     call's `raw` as the agent sent it: no session id or URL in it changes.
+
+### The segments of a turn
+
+56. `segments` gives the lane of a turn in order, oldest first: each
+    `message` and each `question` by its id, and each `run` of the steps
+    between them. The lane is the session's own, and the subagent's lane
+    for a subagent query (rule 43). A run holds the tool calls, the
+    thoughts, the subagents, the permissions, the notes, the errors and the
+    compactions between two messages or questions. `shown` holds the steps
+    of the newest 20 messages and questions that `segments` names, oldest
+    first, as far as the fold holds them: a question with its content open
+    or answered, and with its answer once it has one. `answer` and
+    `answer_step_id` keep their values, the last message of `segments`
+    (rule 15).
+    - Past 20 messages and questions, the older part of the turn is one
+      leading run: every step before the oldest of the newest 20, its
+      messages and its questions included.
+    - Twenty are about a screen of a client, as the 20 errors and notices
+      are (rule 16). The older part is a page of the steps route away, so a
+      turn of a thousand messages costs a read no more payloads than a turn
+      of twenty.
+57. A run gives its `id`, the id of its first step; `before`, the cursor of
+    the steps route that pages it (rule 44); and its counts: `steps`,
+    `messages`, `questions`, and its tool calls by status — `completed`,
+    `failed`, `cancelled`, `interrupted`, and `running` for a call not done
+    yet, a pending one included. A call counts by its own step: a later call
+    of the same ACP id is another step, and the earlier one keeps its status.
+    - `before` is the message or the question after the run, where the store
+      holds it. It is null for the last run of the turn, and for a run
+      before a message that still streams: that message is the newest step
+      of its lane (021, rule 6), so the store holds no step after the run,
+      and the route pages the run with no cursor.
+    - `started_at` is the time of the first stored event of the run, and
+      `ended_at` the time of its newest: its openers, its calls' updates, the
+      reply of a permission, the diagnosis of an error and the update of a
+      compaction. A run that no stored event reached yet takes the time of
+      the live event that opened it. `ended_at` is null for the last run of
+      a running turn.
+58. The fold builds the segments of each lane as its steps open, so a header
+    built at each event copies them and counts nothing again. A cold read
+    and a warm hub give the same `segments` and the same `shown` for the
+    same events, and choose the same turns (rules 38, 41), also after
+    later events (rule 47).
 
 ## Acceptance criteria
 
@@ -786,6 +882,76 @@ Out:
     does, and a call that opens after its turn ended stays `pending`
     (rules 21, 49):
     `detail.rs::a_pending_call_executes_unless_it_waits_for_a_permission`.
+
+89. The session state gives its seat, step, host, agent, model and effort,
+    and a switch to another model of the same agent is a `session_patch`
+    (rule 33):
+    `fold.rs::the_session_state_names_its_seat_step_host_agent_model_and_effort_and_patches_each_change`
+    and `trajectory.rs::the_session_state_names_where_it_runs_and_a_switch_patches_it`.
+    The model and the effort are the config options' values, null for an
+    option with no current value, and the stored ones where no option is:
+    `fold.rs::the_model_and_the_effort_are_the_config_options_values_else_the_stored_ones`.
+90. A remote session gives the name of its host through the forwarder, in the
+    snapshot and in a patch (rule 48):
+    `far_tasks/source_references.rs::source_trajectory_routes_reach_the_worker_session`.
+91. A prompt holds its seat brief as `brief`, the note of a cancelled turn
+    left out, and no brief for a prompt without one; a prompt stored before
+    the field reads the same (rule 9):
+    `fold.rs::a_prompt_holds_the_seat_brief_ahead_of_its_text` and
+    `seat_brief.rs::a_prompt_of_the_trajectory_holds_the_seat_brief_it_carried`.
+92. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold the new fields, and
+    the schema requires each of them (rules 9, 33):
+    `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
+93. A turn gives its messages, its question and its runs in order, with
+    each run's cursor, counts and times, a reused call id counted by each
+    step, the content of each message and of the answered question in
+    `shown`, and the answer as the last message; a `turn_upsert` carries
+    the segments and no `shown` (rules 13, 15, 45, 56, 57):
+    `fold.rs::a_turn_gives_its_messages_questions_and_runs_in_order`. An
+    open question is in `shown`, and the last run of a running turn has no
+    end and no cursor (rules 56, 57):
+    `fold.rs::a_running_turn_shows_its_open_question_and_its_last_run_goes_on`.
+94. Past 20 messages and questions, the older part is one leading run that
+    counts its messages and its questions, and `shown` holds the newest 20
+    (rule 56): `fold.rs::past_twenty_messages_the_older_part_is_one_leading_run`.
+95. A run before a message that still streams has no cursor, and the
+    message's run takes it once the message is stored (rule 57):
+    `fold.rs::a_run_before_a_streaming_message_pages_with_no_cursor`.
+96. The steps route pages each run from its cursor, the leading run with its
+    messages and its questions, and the run before a message that still
+    streams with no cursor (rules 44, 57):
+    `read.rs::the_steps_route_pages_each_run_from_its_cursor`.
+97. A cold read and a warm fold give the same `segments` and `shown`, for a
+    closed turn and a running one (rules 45, 58):
+    `read.rs::a_warm_fold_and_a_cold_read_give_the_same_segments`.
+98. A subagent's trajectory gives the segments of its lane (rules 43, 56):
+    `fold.rs::a_subagents_trajectory_gives_the_segments_of_its_lane`.
+99. Twenty closed turns of 25 messages and 20 warnings each, read with the
+    budget of a read, show the turns whose wholes fit, each with its whole
+    `shown`; the plan and the subagent load; and a warm snapshot of the
+    same events is the same snapshot, its segments, counts and times
+    included (rules 36, 38, 41, 56, 58):
+    `read.rs::twenty_long_turns_show_whole_windows_within_the_budget`.
+    A long open keeps its whole turns within the four fifths (rule 38):
+    `read.rs::the_open_of_a_long_session_reads_a_bounded_count_of_payloads`.
+100. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold `TurnSegmentDto`,
+     its three kinds and `RunSegmentDto`, and the schema requires
+     `segments` and `shown`:
+     `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
+101. A leading run longer than a page of the steps route pages from its
+     cursor, and on from the first step of each page, to its first step,
+     every step once and in order (rules 44, 57):
+     `read.rs::a_leading_run_longer_than_a_page_pages_on_from_each_page`.
+102. A hub that opened on a bounded read loads an older turn whole once
+     later events make the newest turn cheaper, and its snapshot is then
+     a fresh read's (rules 38, 41, 47, 58):
+     `read.rs::a_hub_loads_an_older_turn_that_later_events_let_fit`.
+     Stored events that wait to reach the hub keep no older turn out: the
+     hub is a read up to its own last event, and then a fresh read's
+     (rule 47): `read.rs::events_that_wait_to_reach_the_hub_keep_no_older_turn_out`.
+     A refused reload waits while the ask stays the same, and comes again
+     once the choice changes (rule 47):
+     `read.rs::a_refused_reload_waits_for_the_choice_to_change`.
 
 Rules 10 and 12 hold in the tests above: every fold test puts its events in
 the running turn, and

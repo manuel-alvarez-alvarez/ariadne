@@ -682,7 +682,7 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
     assert!(emulator.screen().alternate_screen());
     // A mouse message crosses the forwarder as the worker reads it: the
     // click opens the first turn, and a resize after it draws the screen
-    // again, with the bottom row on the new last row.
+    // again, with the two status rows on the new last rows.
     for kind in ["wheel_up", "wheel_down", "click"] {
         socket
             .send(send(json!({"type":"mouse","kind":kind,"col":2,"row":1})))
@@ -703,8 +703,12 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
             contents.contains("▾")
                 && contents
                     .lines()
-                    .nth(19)
+                    .nth(18)
                     .is_some_and(|row| row.ends_with("? keys"))
+                && contents
+                    .lines()
+                    .nth(19)
+                    .is_some_and(|row| row.contains("test-model"))
         },
     )
     .await;
@@ -787,6 +791,12 @@ async fn source_trajectory_routes_reach_the_worker_session() {
         .unwrap_or_else(|| panic!("the worker's turn: {snapshot}"));
     assert_eq!(turn["state"], "completed");
     assert_eq!(turn["answer"][0]["text"], "worker answer");
+    let own: Value = p
+        .far
+        .get(&format!("/v1/sessions/{}/trajectory", session.id))
+        .await;
+    assert_eq!(own["session"]["host"], "local", "the worker's own word");
+    assert_eq!(snapshot["session"]["host"], "far", "the host that runs it");
     let page: Value = p
         .local
         .get(&format!(
@@ -855,6 +865,39 @@ async fn source_trajectory_routes_reach_the_worker_session() {
         .unwrap();
     assert_eq!(opening.event, "snapshot");
     assert!(opening.data.contains("worker answer"));
+    let opened: Value = serde_json::from_str(&opening.data).unwrap();
+    assert_eq!(opened["session"]["host"], "far");
+    p.far
+        .store
+        .set_session_pin(
+            &session.id,
+            &ariadne_store::AgentPin {
+                model: format!(
+                    "{}:switched",
+                    ariadne_core::models::agent_of(&session.model)
+                ),
+                effort: Some("low".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let patched = loop {
+        let frame = tokio::time::timeout(TIMEOUT, stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let update: Value = serde_json::from_str(&frame.data).unwrap();
+        if let Some(op) = update["ops"]
+            .as_array()
+            .and_then(|ops| ops.iter().find(|op| op["op"] == "session_patch"))
+        {
+            break op.clone();
+        }
+    };
+    assert_eq!(patched["session"]["host"], "far", "a patch names it too");
+    assert_eq!(patched["session"]["model"], "switched");
+    assert_eq!(patched["session"]["effort"], "low");
 }
 
 #[tokio::test]

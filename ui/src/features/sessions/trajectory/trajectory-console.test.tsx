@@ -275,7 +275,11 @@ it("always shows an open question and each error, and counts the rest in one row
   renderConsole(aSnapshot([{ ...turn, attention: [question, error] }]), "running")
 
   within(transcript()).getByText("The agent crashed")
-  const card = await within(transcript()).findByRole("region", { name: "Agent question" })
+  const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
+    "region",
+    { name: "Agent question" },
+  )
+  expect(within(transcript()).queryByRole("region", { name: "Agent question" })).toBeNull()
   within(card).getByText("Which database?")
   await user.click(within(card).getByRole("button", { name: /sqlite/ }))
   await waitFor(() => expect(posts(`/questions/${question.request_id}/answer`)).toHaveLength(1))
@@ -307,7 +311,7 @@ it("sends a prompt as queued, and drops the queued block once a turn holds it", 
           turn: aTurn({
             state: "running",
             ended_at: null,
-            prompt: { id: "p", content: text("Add a test"), source: "console" },
+            prompt: { brief: null, id: "p", content: text("Add a test"), source: "console" },
           }),
         },
       ]),
@@ -476,9 +480,8 @@ it("shows the session's status, the running turn and the token totals in the sta
   renderConsole(snapshot, "running")
 
   const row = screen.getByRole("region", { name: "Session status" })
-  within(row).getByText("running")
   within(row).getByText("thinking")
-  within(row).getByText(/↑1\.2k ↓340/)
+  within(row).getByLabelText("Tokens: 1.2k in, 340 out")
 })
 
 it("takes the state word and the busy state from the trajectory once its snapshot came", () => {
@@ -488,7 +491,7 @@ it("takes the state word and the busy state from the trajectory once its snapsho
   renderConsole(snapshot, "running")
 
   const row = screen.getByRole("region", { name: "Session status" })
-  expect(row.textContent).toBe("idle")
+  expect((row.querySelector("[data-row=state]") as HTMLElement).textContent).toBe("idle")
   expect(within(row).queryByText("thinking")).toBeNull()
   expect(screen.queryByRole("button", { name: "Stop the turn" })).toBeNull()
 })
@@ -500,16 +503,6 @@ it("shows a turn activity and Stop while running_turn_id names a turn, whatever 
 
   within(screen.getByRole("region", { name: "Session status" })).getByText("thinking")
   screen.getByRole("button", { name: "Stop the turn" })
-})
-
-it("shows no waiting-for-you activity for an open question while no turn runs", () => {
-  const turn = aTurn()
-  const snapshot = aSnapshot([{ ...turn, attention: [aQuestionStep(turn.id)] }])
-  renderConsole(snapshot, "running")
-
-  const row = screen.getByRole("region", { name: "Session status" })
-  expect(within(row).queryByText("waiting for you")).toBeNull()
-  expect(screen.queryByRole("button", { name: "Stop the turn" })).toBeNull()
 })
 
 it("moves the keyboard to the pane's Close button on ⌘Escape, and closes nothing", async () => {
@@ -615,7 +608,10 @@ it("says a failed read of the questions, and reads them again on Retry", async (
   const alert = await within(transcript()).findByText(/Could not read the open questions/)
   await user.click(within(alert).getByRole("button", { name: "Retry" }))
 
-  const card = await within(transcript()).findByRole("region", { name: "Agent question" })
+  const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
+    "region",
+    { name: "Agent question" },
+  )
   within(card).getByRole("button", { name: /sqlite/ })
   expect(within(transcript()).queryByText(/Could not read the open questions/)).toBeNull()
 })
@@ -662,7 +658,9 @@ it("draws every part with the app's tokens, shared cards included, in both theme
     aSnapshot([{ ...turn, attention: [question, permission, anErrorStep(turn.id)] }]),
     "running",
   )
-  await within(transcript()).findByRole("region", { name: "Agent question" })
+  await within(screen.getByRole("region", { name: "Console dock" })).findByRole("region", {
+    name: "Agent question",
+  })
   // The parts are drawn by hand: what the claim covers is their colours. The
   // rows of an open fold are this folder's own, which the source scan reads.
   fireEvent.change(input(), { target: { value: "x", selectionStart: 1 } })
@@ -872,7 +870,9 @@ it("shows the state of a turn line as an icon, with the time and the counts", ()
 
 it("shows the author of each turn part as an icon, its word as the name", () => {
   const turn = aTurn()
-  const daemon = aTurn({ prompt: { id: anId(), content: text("Resume"), source: "daemon" } })
+  const daemon = aTurn({
+    prompt: { brief: null, id: anId(), content: text("Resume"), source: "daemon" },
+  })
   renderConsole(aSnapshot([turn, daemon]))
 
   for (const role of ["You", "Developer"]) {
@@ -888,6 +888,7 @@ const BRIEF_LINES = ["# Resume", "line two", "line three", "line four", "line fi
 function aDaemonTurn(body: string) {
   return aTurn({
     prompt: {
+      brief: null,
       id: anId(),
       content: text(`Seat brief\n\n${body}`),
       text: body,
@@ -973,7 +974,7 @@ it("folds a daemon prompt of more than 4 lines, and keeps its fold off the scree
 
 it("shows a typed prompt whole, and a daemon prompt of 4 lines whole", () => {
   const typed = aTurn({
-    prompt: { id: anId(), content: text("1\n2\n3\n4\n5\n6"), source: "console" },
+    prompt: { brief: null, id: anId(), content: text("1\n2\n3\n4\n5\n6"), source: "console" },
   })
   const short = aDaemonTurn("a\nb\nc\nd")
   renderConsole(aSnapshot([typed, short]))

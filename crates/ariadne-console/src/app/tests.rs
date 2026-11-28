@@ -703,7 +703,7 @@ fn the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item() {
         app.event(wheel(MouseEventKind::ScrollUp));
         let up = draw(&app, WIDTH, HEIGHT);
         // The transcript zone: the screen less the box and the bottom row.
-        let zone_rows = usize::from(HEIGHT) - 4;
+        let zone_rows = usize::from(HEIGHT) - 5;
         assert_eq!(
             up[3..zone_rows],
             end[..zone_rows - 3],
@@ -1235,12 +1235,7 @@ fn one_ctrl_c_keeps_the_console_and_the_second_leaves_it() {
     let mut app = app_with(vec![]);
 
     assert_eq!(app.event(ctrl('c')), Action::None);
-    assert!(
-        draw(&app, WIDTH, HEIGHT)
-            .last()
-            .unwrap()
-            .contains("ctrl-c again to leave")
-    );
+    assert!(bottom_row(&draw(&app, WIDTH, HEIGHT)).contains("ctrl-c again to leave"));
     typed(&mut app, "x");
     assert_eq!(
         app.event(ctrl('c')),
@@ -1267,8 +1262,8 @@ fn a_reconnect_shows_no_item_two_times() {
     ));
     let back = draw(&app, WIDTH, HEIGHT);
 
-    assert!(down.last().unwrap().contains("reconnecting"), "{down:#?}");
-    assert!(!back.last().unwrap().contains("reconnecting"), "{back:#?}");
+    assert!(bottom_row(&down).contains("reconnecting"), "{down:#?}");
+    assert!(!bottom_row(&back).contains("reconnecting"), "{back:#?}");
     assert_eq!(count(&back, "◐ message"), 1, "{back:#?}");
     for text in ["❯ One", "first answer", "Bash", "❯ Two", "second answer"] {
         assert_eq!(count(&back, text), 1, "{text}: {back:#?}");
@@ -1727,7 +1722,7 @@ async fn tabbed(stub: &mut Stub, events: Vec<TermEvent>) -> (App, Vec<String>) {
 }
 
 #[test]
-fn the_top_row_is_a_tab_bar_of_main_and_each_subagent_in_start_order() {
+fn the_top_row_is_a_strip_of_the_subagents_in_start_order_and_main_joins_it_in_a_tab() {
     let mut app = App::new("s1");
     app.frame(with_subagents(
         1,
@@ -1737,17 +1732,23 @@ fn the_top_row_is_a_tab_bar_of_main_and_each_subagent_in_start_order() {
 
     let screen = draw(&app, WIDTH, HEIGHT);
 
-    assert_eq!(screen[0], "[main] ✓ Explore  ✗ Review", "{screen:#?}");
-    assert_eq!(screen[1], "❯ Fix it", "the transcript starts under the bar");
+    assert_eq!(screen[0], " ✓ Explore  ✗ Review", "{screen:#?}");
+    assert_eq!(
+        screen[1], "❯ Fix it",
+        "the transcript starts under the strip"
+    );
+    app.event(ctrl('n'));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(screen[0], " main [✓ Explore] ✗ Review", "{screen:#?}");
     let buffer = buffer(&app, WIDTH, HEIGHT);
     assert!(
-        buffer[(1, 0)]
+        buffer[(7, 0)]
             .modifier
             .contains(ratatui::style::Modifier::REVERSED),
         "the active tab is reversed as well as bracketed"
     );
     assert!(
-        !buffer[(9, 0)]
+        !buffer[(2, 0)]
             .modifier
             .contains(ratatui::style::Modifier::REVERSED)
     );
@@ -1771,7 +1772,7 @@ fn a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen() {
         vec![done("t1", "Fix it", "Fixed.")],
         &explore_and_review(),
     ));
-    assert_eq!(draw(&app, 22, HEIGHT)[0], "[main] ✓ Exp…  ✗ Rev…");
+    assert_eq!(draw(&app, 16, HEIGHT)[0], " ✓ Exp…  ✗ Rev…");
 
     let four: Vec<Value> = ["Alpha", "Beta", "Gamma", "Delta"]
         .iter()
@@ -1794,7 +1795,7 @@ fn a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen() {
     ));
     assert_eq!(
         draw(&app, 20, HEIGHT)[0],
-        " [main] ✓ Alp… ›",
+        "  ✓ Alp…  ✓ Beta ›",
         "the tabs past the right edge are marked"
     );
     for _ in 0..3 {
@@ -1819,13 +1820,11 @@ fn from_five_columns_the_active_tab_its_mark_and_the_edge_marks_fit_whole() {
     assert_eq!(draw(&app, 8, HEIGHT)[0], "‹[✓ E…]›");
     assert_eq!(draw(&app, 5, HEIGHT)[0], "‹[✓]›");
     app.event(ctrl('p'));
-    assert_eq!(draw(&app, 5, HEIGHT)[0], " […]›");
+    // In main no link is the active one: the strip starts at the first.
+    assert_eq!(draw(&app, 5, HEIGHT)[0], "  ✓ ›");
 
-    for (active, mark) in [
-        ("main", None),
-        ("Explore", Some("✓")),
-        ("Review", Some("✗")),
-    ] {
+    app.event(ctrl('n'));
+    for (active, mark) in [("Explore", Some("✓")), ("Review", Some("✗"))] {
         for width in 5..=30u16 {
             let bar = draw(&app, width, HEIGHT)[0].clone();
             let (Some(open), Some(close)) = (bar.find('['), bar.find(']')) else {
@@ -1886,7 +1885,7 @@ async fn a_subagent_in_main_is_one_summary_row_that_does_not_open_in_place() {
     );
     let mut stub = tabbed_stub();
     let (_, screen) = tabbed(&mut stub, vec![key(KeyCode::Enter), key(KeyCode::Esc)]).await;
-    assert_eq!(screen[0], "[main] ✓ Explore  ✗ Review", "{screen:#?}");
+    assert_eq!(screen[0], " ✓ Explore  ✗ Review", "{screen:#?}");
     assert_eq!(count(&screen, "Grep"), 0, "{screen:#?}");
     assert_eq!(count(&screen, "Explore task"), 0, "{screen:#?}");
 }
@@ -1922,11 +1921,7 @@ fn ctrl_n_and_ctrl_p_move_between_tabs_and_escape_returns_to_main() {
     app.event(ctrl('n'));
     assert_eq!(bar(&app), " main  ✓ Explore [✗ Review]");
     app.event(ctrl('n'));
-    assert_eq!(
-        bar(&app),
-        "[main] ✓ Explore  ✗ Review",
-        "the last tab wraps"
-    );
+    assert_eq!(bar(&app), " ✓ Explore  ✗ Review", "the last tab wraps");
     app.event(ctrl('p'));
     assert_eq!(
         bar(&app),
@@ -1941,7 +1936,7 @@ fn ctrl_n_and_ctrl_p_move_between_tabs_and_escape_returns_to_main() {
     assert_eq!(bar(&app), " main  ✓ Explore [✗ Review]");
 
     app.event(key(KeyCode::Esc));
-    assert_eq!(bar(&app), "[main] ✓ Explore  ✗ Review");
+    assert_eq!(bar(&app), " ✓ Explore  ✗ Review");
 }
 
 #[test]
@@ -2311,7 +2306,11 @@ fn a_row_whose_subject_has_no_room_keeps_its_whole_tail() {
             .any(|row| row.trim_end().ends_with("+12 -3 2s")),
         "{screen:#?}"
     );
-    assert!(screen.iter().all(|row| !row.contains('…')), "{screen:#?}");
+    let transcript = screen.iter().take_while(|row| !row.starts_with("───"));
+    assert!(
+        transcript.into_iter().all(|row| !row.contains('…')),
+        "{screen:#?}"
+    );
 }
 
 #[test]
@@ -2334,10 +2333,18 @@ async fn the_open_detail_of_a_call_shows_its_permission_answer_and_each_decider(
 }
 
 fn with_state() -> App {
-    let mut snapshot = snapshot(1, vec![done("t1", "Work", "Done.")]);
+    in_state("running", None, vec![done("t1", "Work", "Done.")])
+}
+
+/// A session of `status`, which runs the turn `running_turn_id`, with the
+/// facts of a developer seat.
+fn in_state(status: &str, running_turn_id: Option<&str>, turns: Vec<Value>) -> App {
+    let mut snapshot = snapshot(1, turns);
     snapshot.session = serde_json::from_value(json!({
-        "status": "running", "attention_reason": null, "running_turn_id": null,
+        "status": status, "attention_reason": null, "running_turn_id": running_turn_id,
         "title": null,
+        "seat": "agent", "step": "develop", "host": "local", "agent": "claude-acp",
+        "model": "opus", "effort": "high",
         "mode": {"current_id": "code", "available": [
             {"id": "code", "name": "Code", "description": null}]},
         "config_options": [{"id": "model", "name": "Model", "description": null,
@@ -2362,6 +2369,15 @@ fn bottom_row(screen: &[String]) -> String {
     screen[rule + 1].clone()
 }
 
+/// The second row under the input: the facts of the session.
+fn facts_row(screen: &[String]) -> String {
+    let rule = screen
+        .iter()
+        .rposition(|row| row.starts_with("───"))
+        .unwrap();
+    screen[rule + 2].clone()
+}
+
 /// A row of `width` columns: `left` at the start and `? keys` at the end.
 fn keyed(left: &str, width: usize) -> String {
     let pad = width - left.chars().count() - "? keys".len() - 1;
@@ -2369,90 +2385,15 @@ fn keyed(left: &str, width: usize) -> String {
 }
 
 #[test]
-fn the_bottom_row_shows_the_state_mark_model_mode_context_and_cost_and_the_keys_hint() {
-    let app = with_state();
-    let screen = draw(&app, 80, HEIGHT);
-    assert_eq!(
-        bottom_row(&screen),
-        keyed(" ◐ · Opus 5.5 · Code · context 45% · $0.42", 80)
-    );
-    // The one row replaces the status row and the footer.
-    assert_eq!(screen.last().unwrap(), &bottom_row(&screen), "{screen:#?}");
-    let row = bottom_row(&screen);
-    for word in ["running", "↑", "tab", "enter", "pgup"] {
-        assert!(!row.contains(word), "{word}: {row}");
-    }
-}
-
-#[test]
-fn a_narrow_bottom_row_drops_whole_items_in_rank_order_and_the_keys_hint_last() {
-    let app = with_state();
-    let at = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    assert_eq!(
-        at(51),
-        keyed(" ◐ · Opus 5.5 · Code · context 45% · $0.42", 51)
-    );
-    assert_eq!(at(50), keyed(" ◐ · Opus 5.5 · Code · context 45%", 50));
-    assert_eq!(at(42), keyed(" ◐ · Opus 5.5 · Code", 42));
-    assert_eq!(at(28), keyed(" ◐ · Opus 5.5", 28));
-    assert_eq!(at(21), keyed(" ◐", 21));
-    assert_eq!(at(10), keyed("", 10));
-    assert_eq!(at(9), "");
-}
-
-#[test]
-fn the_bottom_row_names_the_session_after_the_state_mark() {
+fn a_title_longer_than_its_room_is_cut_with_an_ellipsis_and_the_other_facts_stay_whole() {
     let mut app = with_state();
-    app.named("Add the frobnicator · agent · develop");
-    assert_eq!(
-        bottom_row(&draw(&app, 100, HEIGHT)),
-        keyed(
-            " ◐ · Add the frobnicator · agent · develop · Opus 5.5 · Code · context 45% · $0.42",
-            100
-        )
-    );
-}
-
-#[test]
-fn a_narrow_bottom_row_drops_the_name_before_any_other_item() {
-    let mut app = with_state();
-    app.named("Work");
-    let at = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    let rest = " ◐ · Opus 5.5 · Code · context 45% · $0.42";
-    // The name needs its own room and a separator.
-    assert_eq!(
-        at(58),
-        keyed(" ◐ · Work · Opus 5.5 · Code · context 45% · $0.42", 58)
-    );
-    // Short of that the name is cut, and short of an ellipsis and a letter
-    // it is gone, while every other item is whole.
-    assert_eq!(
-        at(57),
-        keyed(" ◐ · Wo… · Opus 5.5 · Code · context 45% · $0.42", 57)
-    );
-    assert_eq!(
-        at(56),
-        keyed(" ◐ · W… · Opus 5.5 · Code · context 45% · $0.42", 56)
-    );
-    assert_eq!(at(55), keyed(rest, 55));
-    assert_eq!(at(51), keyed(rest, 51));
-    assert_eq!(at(50), keyed(" ◐ · Opus 5.5 · Code · context 45%", 50));
-}
-
-#[test]
-fn a_name_longer_than_its_room_is_cut_with_an_ellipsis_and_the_other_items_stay_whole() {
-    let mut app = with_state();
-    app.named("Add the frobnicator · agent · develop");
-    let row = bottom_row(&draw(&app, 70, HEIGHT));
+    app.named("Add the frobnicator and more");
+    let row = facts_row(&draw(&app, 120, HEIGHT));
     assert_eq!(
         row,
-        keyed(
-            " ◐ · Add the frobnic… · Opus 5.5 · Code · context 45% · $0.42",
-            70
-        )
+        " agent · develop · local · claude-acp · Opus 5.5 · high · Code · context 45% · 12.4k in 3.1k out · $0.42 · Add the frob…"
     );
 }
-
 #[test]
 fn a_session_is_named_by_its_title_and_its_seat_with_the_step() {
     use ariadne_core::Seat;
@@ -2911,21 +2852,21 @@ fn every_entry_of_a_checklist_taller_than_its_room_is_reached_with_the_wheel() {
 }
 
 #[test]
-fn the_bottom_row_names_the_stored_model_where_the_agent_sends_no_model_option() {
+fn row_2_names_the_stored_model_where_the_agent_sends_no_model_option() {
     let mut app = app_with(vec![done("t1", "Work", "Done.")]);
     app.stored_model("claude-acp:opus-5");
-    assert_eq!(
-        bottom_row(&draw(&app, 80, HEIGHT)),
-        keyed(" ◐ · opus-5", 80)
+    assert!(
+        facts_row(&draw(&app, 80, HEIGHT)).contains(" opus-5 "),
+        "{:#?}",
+        draw(&app, 80, HEIGHT)
     );
 
     // The agent's model option wins over the stored model.
     let mut app = with_state();
     app.stored_model("claude-acp:opus-5");
-    let row = bottom_row(&draw(&app, 80, HEIGHT));
-    assert!(row.starts_with(" ◐ · Opus 5.5 · Code · "), "{row}");
+    let row = facts_row(&draw(&app, 120, HEIGHT));
+    assert!(row.contains(" · Opus 5.5 · high · Code · "), "{row}");
 }
-
 #[test]
 fn a_changed_image_name_or_link_title_draws_again_while_the_text_stays() {
     let answer = |uri: &str, title: &str| {
@@ -3748,4 +3689,292 @@ fn daemon_prompt_preview_skips_delimiter_lines_and_keeps_trust() {
         style_of(&drawn, "Important task").bg,
         Some(ratatui::style::Color::DarkGray)
     );
+}
+
+#[test]
+fn row_1_says_the_state_of_the_session_in_one_word() {
+    let word = |status: &str| bottom_row(&draw(&in_state(status, None, vec![]), 60, HEIGHT));
+    assert_eq!(word("starting"), keyed(" ◐ starting", 60));
+    assert_eq!(word("idle"), keyed(" ● idle", 60));
+    assert_eq!(word("failed"), keyed(" ✗ failed", 60));
+    assert_eq!(word("exited"), keyed(" ■ ended", 60));
+}
+
+#[test]
+fn row_1_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() {
+    let row = |steps: Vec<Value>| {
+        let turns = vec![running("t1", "Work", steps)];
+        bottom_row(&draw(&in_state("running", Some("t1"), turns), 60, HEIGHT))
+    };
+    let thinking = row(vec![]);
+    let clock = thinking
+        .strip_prefix(" ◐ thinking ")
+        .unwrap_or_else(|| panic!("{thinking}"));
+    assert!(
+        clock.trim_start().starts_with(|c: char| c.is_ascii_digit()),
+        "{thinking}"
+    );
+    // The last step that runs gives its title, not its subject, and a
+    // finished one does not.
+    let tool = row(vec![call("c1", "t1", "Bash", "running")]);
+    assert!(tool.starts_with(" ◐ running Bash "), "{tool}");
+    assert!(!tool.contains("subject"), "{tool}");
+    let finished = row(vec![call("c1", "t1", "Bash", "completed")]);
+    assert!(finished.starts_with(" ◐ thinking "), "{finished}");
+    // No turn runs where the trajectory names none, whatever its turn says.
+    let named_none = bottom_row(&draw(
+        &in_state("idle", None, vec![running("t1", "Work", vec![])]),
+        60,
+        HEIGHT,
+    ));
+    assert_eq!(named_none, keyed(" ● idle", 60));
+}
+
+#[test]
+fn a_narrow_row_1_drops_the_clock_before_it_cuts_the_state_word() {
+    let turns = vec![running(
+        "t1",
+        "Work",
+        vec![call("c1", "t1", "Bash", "running")],
+    )];
+    let app = in_state("running", Some("t1"), turns);
+    let at = |width: u16| bottom_row(&draw(&app, width, HEIGHT));
+    let whole = at(60);
+    assert!(whole.starts_with(" ◐ running Bash "), "{whole}");
+    for width in [30, 24, 20] {
+        let row = at(width);
+        assert!(
+            row.starts_with(" ◐ running") || row.starts_with(" ◐ run"),
+            "{width}: {row}"
+        );
+        assert!(
+            !row.chars().any(|c| c.is_ascii_digit()),
+            "{width}: the clock drops first: {row}"
+        );
+    }
+}
+
+#[test]
+fn row_1_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() {
+    let mut app = App::new("s1");
+    app.frame(asking());
+    let buffer = buffer(&app, 60, HEIGHT);
+    let screen = rows(&buffer);
+    let at = screen
+        .iter()
+        .rposition(|row| row.starts_with("───"))
+        .unwrap()
+        + 1;
+    assert!(screen[at].starts_with(" ? waiting for you"), "{screen:#?}");
+    for column in [1, 3, 10] {
+        assert_eq!(
+            buffer[(column, u16::try_from(at).unwrap())].fg,
+            ratatui::style::Color::Yellow
+        );
+    }
+}
+
+#[test]
+fn row_1_shows_waiting_for_you_while_a_permission_is_pending() {
+    let mut app = App::new("s1");
+    app.frame(snap(
+        1,
+        vec![turn(
+            "t1",
+            "running",
+            json!({"attention": [permission()], "steps": [permission()]}),
+        )],
+    ));
+    assert!(bottom_row(&draw(&app, 60, HEIGHT)).starts_with(" ? waiting for you"));
+}
+
+#[test]
+fn row_2_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from_95() {
+    let colour = |used: u64| {
+        let mut app = with_state();
+        let mut snapshot = snapshot(2, vec![done("t1", "Work", "Done.")]);
+        snapshot.session = serde_json::from_value(json!({
+            "status": "idle", "attention_reason": null, "running_turn_id": null,
+            "title": null, "mode": null, "config_options": [],
+            "context": {"used": used, "size": 100},
+            "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+            "cost": null, "commands": []
+        }))
+        .unwrap();
+        app.frame(Frame::Snapshot(Box::new(snapshot), None));
+        let buffer = buffer(&app, 60, HEIGHT);
+        let screen = rows(&buffer);
+        let row = screen.len() - 1;
+        let column = screen[row].find("context").unwrap();
+        buffer[(u16::try_from(column).unwrap(), u16::try_from(row).unwrap())].fg
+    };
+    use ratatui::style::Color;
+    assert_eq!(colour(79), Color::Reset);
+    assert_eq!(colour(80), Color::Yellow);
+    assert_eq!(colour(94), Color::Yellow);
+    assert_eq!(colour(95), Color::Red);
+}
+
+#[test]
+fn row_2_shows_the_tokens_as_input_and_output_counts() {
+    let row = facts_row(&draw(&with_state(), 120, HEIGHT));
+    assert!(row.contains(" · 12.4k in 3.1k out · "), "{row}");
+}
+
+#[test]
+fn a_short_screen_keeps_row_1_before_row_2() {
+    let app = with_state();
+    let screen = draw(&app, 60, 4);
+    assert!(screen.last().unwrap().contains("thinking"), "{screen:#?}");
+}
+
+fn later_turn_with_older_subagents() -> Frame {
+    with_subagents(
+        1,
+        vec![done("t1", "Old", "Old."), done("t2", "New", "New.")],
+        &[
+            subagent("old", "t1", "Finished", "completed", "2026-11-27T10:00:00Z"),
+            subagent("live", "t1", "Still", "running", "2026-11-27T10:00:01Z"),
+            subagent("new", "t2", "Fresh", "completed", "2026-11-27T10:00:02Z"),
+        ],
+    )
+}
+
+#[test]
+fn the_strip_links_each_running_subagent_and_each_subagent_of_the_newest_turn() {
+    let mut app = App::new("s1");
+    app.frame(later_turn_with_older_subagents());
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(screen[0], " ◐ Still  ✓ Fresh", "{screen:#?}");
+    assert_eq!(
+        count(&screen, "Finished"),
+        0,
+        "an older subagent has no link"
+    );
+}
+
+#[test]
+fn no_strip_shows_in_main_while_no_subagent_runs_or_belongs_to_the_newest_turn() {
+    let mut app = App::new("s1");
+    app.frame(with_subagents(
+        1,
+        vec![done("t1", "Old", "Old."), done("t2", "New", "New.")],
+        &[subagent(
+            "old",
+            "t1",
+            "Finished",
+            "completed",
+            "2026-11-27T10:00:00Z",
+        )],
+    ));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(screen[0], "❯ Old", "{screen:#?}");
+}
+
+#[test]
+fn an_open_older_subagent_shows_in_the_strip_after_a_main_link() {
+    let mut app = App::new("s1");
+    app.frame(with_subagents(
+        1,
+        vec![done("t1", "Old", "Old."), done("t2", "New", "New.")],
+        &[subagent(
+            "old",
+            "t1",
+            "Finished",
+            "completed",
+            "2026-11-27T10:00:00Z",
+        )],
+    ));
+    app.show(Some("old".into()));
+    assert_eq!(draw(&app, WIDTH, HEIGHT)[0], " main [✓ Finished]");
+}
+
+#[test]
+fn a_click_on_a_link_of_the_strip_changes_the_tab() {
+    let mut app = App::new("s1");
+    app.frame(later_turn_with_older_subagents());
+    draw(&app, WIDTH, HEIGHT);
+    let at = |column: u16| {
+        TermEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    app.event(at(10));
+    assert_eq!(app.tab.as_deref(), Some("new"));
+    draw(&app, WIDTH, HEIGHT);
+    app.event(at(2));
+    assert_eq!(app.tab, None, "the main link goes back");
+}
+
+const ALL_FACTS: &str = " agent · develop · local · claude-acp · Opus 5.5 · high · Code · context 45% · 12.4k in 3.1k out · $0.42";
+
+#[test]
+fn row_1_shows_the_state_mark_and_word_and_the_keys_hint_and_row_2_the_facts() {
+    let screen = draw(&with_state(), 120, HEIGHT);
+    assert_eq!(bottom_row(&screen), keyed(" ◐ thinking", 120));
+    assert_eq!(facts_row(&screen), ALL_FACTS);
+    // The two rows end the screen and replace the status row and the footer.
+    assert_eq!(screen.last().unwrap(), &facts_row(&screen), "{screen:#?}");
+    for word in ["↑", "tab", "enter", "pgup"] {
+        assert!(!bottom_row(&screen).contains(word), "{word}");
+    }
+}
+
+#[test]
+fn a_narrow_row_2_drops_whole_facts_in_rank_order_and_row_1_drops_the_keys_hint_last() {
+    let app = with_state();
+    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    let mut rest = ALL_FACTS.to_string();
+    assert_eq!(at(rest.chars().count()), rest);
+    // The least important fact goes first: the host, the agent, the effort,
+    // the mode, the cost, the tokens, the step, then the context, the model
+    // and the seat. One column short of a fact drops it whole.
+    for drop in [
+        " · local",
+        " · claude-acp",
+        " · high",
+        " · Code",
+        " · $0.42",
+        " · 12.4k in 3.1k out",
+        " · develop",
+    ] {
+        let width = rest.chars().count();
+        rest = rest.replacen(drop, "", 1);
+        assert_eq!(at(width - 1), rest, "short of the fact before{drop}");
+        assert_eq!(at(rest.chars().count()), rest, "without{drop}");
+    }
+    assert_eq!(rest, " agent · Opus 5.5 · context 45%");
+    assert_eq!(at(rest.chars().count() - 1), " agent · Opus 5.5");
+    assert_eq!(at(16), " agent");
+    // Row 1: the keys hint goes after every fact of its left side.
+    let one = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    assert_eq!(one(20), keyed(" ◐ thinking", 20));
+    assert_eq!(one(10), keyed("", 10));
+    assert_eq!(one(9), "");
+}
+
+#[test]
+fn row_2_ends_with_the_session_title_the_host_read() {
+    let mut app = with_state();
+    app.named("Add the frobnicator");
+    let row = facts_row(&draw(&app, 140, HEIGHT));
+    assert_eq!(row, format!("{ALL_FACTS} · Add the frobnicator"));
+}
+
+#[test]
+fn a_narrow_row_2_drops_the_title_before_any_other_fact() {
+    let mut app = with_state();
+    app.named("Work");
+    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    let whole = ALL_FACTS.chars().count();
+    assert_eq!(at(whole + 7), format!("{ALL_FACTS} · Work"));
+    // Short of that the title is cut, and short of an ellipsis and a letter
+    // it is gone, while every other fact is whole.
+    assert_eq!(at(whole + 6), format!("{ALL_FACTS} · Wo…"));
+    assert_eq!(at(whole + 5), format!("{ALL_FACTS} · W…"));
+    assert_eq!(at(whole + 4), ALL_FACTS);
+    assert_eq!(at(whole), ALL_FACTS);
 }
