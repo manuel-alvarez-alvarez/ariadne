@@ -315,6 +315,34 @@ impl Store {
         .await?)
     }
 
+    /// Whether a session stored an event of one of `kinds` after `after` that
+    /// belongs to the launch whose relay keys start with `launch_prefix`, or
+    /// that no relay carried. An event of another launch is not counted.
+    pub async fn has_later_event_of_launch(
+        &self,
+        session_id: &str,
+        after: &str,
+        kinds: &[&str],
+        launch_prefix: &str,
+    ) -> Result<bool> {
+        let marks = vec!["?"; kinds.len()].join(", ");
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM agent_events
+               WHERE session_id = ? AND id > ? AND kind IN ({marks})
+                 AND (relay_key IS NULL OR substr(relay_key, 1, length(?)) = ?))"
+        );
+        let mut q = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql))
+            .bind(session_id)
+            .bind(after);
+        for kind in kinds {
+            q = q.bind(*kind);
+        }
+        Ok(q.bind(launch_prefix)
+            .bind(launch_prefix)
+            .fetch_one(self.r())
+            .await?)
+    }
+
     /// The heads of a session's events from `from` on and up to `upto`, in
     /// order, payloads unread. With `kinds`, of those kinds alone. An unset
     /// bound is open.

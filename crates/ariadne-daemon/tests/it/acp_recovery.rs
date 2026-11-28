@@ -273,6 +273,14 @@ async fn a_replayed_stop_left_half_applied_still_moves_the_session_to_idle() {
     ingest_relay_event(&store, &event("session.diagnosis"), "diagnosis", 0)
         .await
         .unwrap();
+    // A tool call of a launch the session has moved past follows it too.
+    let old_launch = IngestEventRequest {
+        launch: Some("old".into()),
+        ..event("post_tool_use")
+    };
+    ingest_relay_event(&store, &old_launch, "output:10", 0)
+        .await
+        .unwrap();
     let replayed = ingest_relay_event(&store, &event("stop"), "output:9", 0)
         .await
         .unwrap()

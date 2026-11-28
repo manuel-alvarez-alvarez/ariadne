@@ -285,7 +285,8 @@ the ACP runtime that takes a prompt (021).
   A replayed relay effect does not move the session status again
   (`acp_recovery.rs::a_replayed_relay_effect_does_not_move_the_session_status_again`).
   A replayed event that is the newest status event of its session finishes
-  the status a stop left half done, even when an advisory event follows it
+  the status a stop left half done, even when an advisory event or an event
+  of a launch the session has moved past follows it
   (`acp_recovery.rs::a_replayed_stop_left_half_applied_still_moves_the_session_to_idle`).
   A replay restores usage the daemon never wrote, and never replaces the
   newer report of the same source

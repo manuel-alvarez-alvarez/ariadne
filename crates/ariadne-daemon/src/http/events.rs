@@ -176,9 +176,19 @@ async fn ingest_event_inner(
                         crate::metrics::record_tokens(store, &session.id, moved).await;
                     }
                 }
+                // A later status event of a launch the session has moved past
+                // says nothing about the row, so it does not hide this one.
                 if !superseded
                     && let Some(status) = status_for_event(&req.kind)
-                    && later.iter().all(|head| head.id == event.id)
+                    && let Some(launch) = req.launch.as_deref()
+                    && !store
+                        .has_later_event_of_launch(
+                            &session.id,
+                            &event.id,
+                            STATUS_KINDS,
+                            &format!("{}:{launch}:", session.id),
+                        )
+                        .await?
                 {
                     store
                         .set_session_status_if_live(&session.id, status, req.launch.as_deref())
