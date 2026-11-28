@@ -1668,53 +1668,37 @@ the ops of each update by id.
 89. The session view shows the turn console, and it reads
     `GET /v1/sessions/{id}/trajectory/stream` (rule 21)
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the turn console in the session view, with no parameter`).
-90. A turn shows its prompt, one activity line and its answer. A closed turn
-    with nothing in its `attention` is these three rows. The activity line
-    gives the duration of the turn, then the count of its steps, then each of
-    the files changed, the failed, the cancelled and the subagents only where
-    it is above zero, as `1m 04s · 5 steps · 2 files changed · 1 failed`,
-    after the icon of the turn's state (rule 112). A turn with no steps shows
-    the duration alone
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a closed turn as its prompt, one activity line and its answer`,
-    `::shows the duration, then the steps, then each count above zero`).
-90a. A daemon prompt shows its `text`, the prompt without the seat brief, and
-    without its `untrusted` marks. Where it is more than 4 lines, it shows its
-    first 4 lines and a `Show more` control, which opens the whole prompt as
-    Markdown; `Show less` folds it again. A typed prompt shows whole. The
-    console keeps the fold of each prompt with its other folds
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a daemon prompt without its seat brief and its untrusted marks`,
-    `::folds a daemon prompt of more than 4 lines, and keeps its fold off the screen`,
-    `::shows a typed prompt whole, and a daemon prompt of 4 lines whole`).
-91. The activity line is a button with `aria-expanded`. It opens to the step
-    rows of the turn, which it reads from
-    `GET /v1/sessions/{id}/trajectory/turns/{turn_id}/steps`. A row shows the
-    status and the kind of its step as icons (rule 112), then the title, the
-    subject and the duration of its step.
-    Where earlier steps exist, `Show N earlier` reads the page before the
-    first row. Each row is drawn by the slot for the detail of its step
-    (`trajectory/step-detail.tsx`), which rules 100 to 109 describe. A step that an
-    update brought stays a row of the open fold after its turn ends, and its
-    live version wins over a page read before it. The rows keep the turn's
-    order: a live step that the page does not hold goes before the next live
-    step that the page holds. `N` counts the earlier steps that no row shows,
-    and `Show N earlier` reads the page before the first row shown
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::opens the activity line to the step rows of the turn`,
-    `ui/src/features/sessions/trajectory/store.test.ts::keeps a row seen live in an open fold after its turn ends`,
-    `::shows the live status of a step over a page read before it`,
-    `::shows the steps of an open fold in the turn's order, each counted once`).
-    A row shows the first line of the title, and the subject after it only
-    where the title does not contain the subject. An open turn does not show
-    the message step that is its `answer_step_id` as a row
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the first line of a title, and a subject only when the title lacks it`,
-    `::does not show the message step that is the answer of an open turn`).
-92. The running turn shows its last 3 steps under its activity line, and
-    each new step pushes the oldest one out. Its newest message is its
-    answer, and a `text_append` op extends it as it streams. The rows and
-    the open fold hold the steps of the turn's own lane: the steps of a
-    subagent are its own lane's
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the last steps of the running turn live, and streams its text`,
-    `::keeps the steps of a subagent out of its parent's last rows`,
-    `ui/src/features/sessions/trajectory/store.test.ts::keeps the steps of a subagent out of its parent's live steps`).
+90. A turn starts with a divider. It shows the start time and, after the turn ends, its duration.
+    The transcript follows `TurnDto.segments` in order. Each message and question shows whole between its tool runs.
+    Each run has one collapsible.
+    (`ui/src/features/sessions/trajectory/segments.test.tsx::shows whole messages and answered questions between tool runs`,
+    `::pages one open run by its cursor and keeps messages between run handles`).
+    Older snapshots without segments retain the previous turn layout.
+90a. Messages show rendered Markdown, a visible actor label, and the actor icon.
+    The actors are System, Developer, User and Assistant. A prompt's `brief` shows whole as System above the prompt.
+    Prompts have no `Show more` control. Untrusted prose keeps rule 114's highlight in every message.
+    (`ui/src/features/sessions/trajectory/segments.test.tsx::shows the seat brief above the whole prompt with actor labels and untrusted highlights`,
+    `ui/src/features/sessions/console/blocks.test.tsx::renders developer prompts as full Markdown without a fold`).
+91. A run handle is a button with a chevron, the label Tools, and `aria-expanded`.
+    It shows elapsed time and its done, failed, cancelled, interrupted and running counts above zero.
+    Opening a run reads its steps through the steps route with the run's `before` cursor.
+    Paging stops at the first step of that run. Read and search groups stay inside the run.
+    Each step disclosure and group disclosure has a chevron.
+    (`ui/src/features/sessions/trajectory/segments.test.tsx::pages one open run by its cursor and keeps messages between run handles`).
+92. Running steps show below their run handle outside the fold. They enter the fold when they end.
+    The latest streamed step wins over a previously read step.
+    Errors, warning notes and compactions remain visible when the run closes.
+    (`ui/src/features/sessions/trajectory/segments.test.tsx::keeps a running step outside a closed run and moves it into the fold when it ends`,
+    `::keeps errors, warnings and compactions visible when a run closes`).
+92a. A missing message or question loads when its turn enters view.
+    A loading line shows during that read. Each question keeps its icon, options and recorded answer.
+    The dock still answers open questions through rule 94's form.
+    Find includes shown messages, questions, options, answers and seat briefs.
+    A subagent's full view reads its lane and uses the same turn renderer.
+    (`ui/src/features/sessions/trajectory/segments.test.tsx::reads missing older messages when the turn enters view and shows a loading line`,
+    `::shows whole messages and answered questions between tool runs`,
+    `::finds shown messages, seat briefs, question options and answers`,
+    `ui/src/features/sessions/trajectory/step-detail.test.tsx::opens the whole step beside the conversation on a panel of 880 px or wider`).
 93. A pending permission in the `attention` of a turn is a card above the
     composer, in the dock (`trajectory/dock-slot.tsx`), and never a row of
     its turn, in the last rows or in the open fold. The card shows the call,
@@ -1884,7 +1868,7 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     the open activity fold alone: it is not a line of the turn, nor one of
     the last rows of a running turn (`trajectory/notices.tsx`)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the warnings and the compaction of a closed turn from its notices, and reads no steps for them`,
-    `ui/src/features/sessions/trajectory/console-state.test.tsx::always shows a warning, an error and a compaction in their turn, and an info notice in the fold alone`).
+    `::keeps errors, warnings and compactions visible when a run closes`).
 99c1. Where `notices_more` is above zero, one row gives the count, open fold
     or closed, as `N more notices`. It is a disclosure with `aria-expanded`,
     and it opens the steps of the turn. In an open fold, a warning or a compaction among the
@@ -1988,7 +1972,7 @@ kind. `trajectory/step-detail.tsx` draws the row and the detail,
 content blocks that are not text, and `trajectory/full-view.tsx` the full
 view.
 
-100. A step row is a button with `aria-expanded`. A click, Enter or Space
+100. A step row is a button with a chevron and `aria-expanded`. A click, Enter or Space
      opens the detail of the step under the row, to a set height, and the
      same action closes it. The rows of an open fold, the last rows of a
      running turn and the errors of a turn's `attention` all open this way
@@ -2157,8 +2141,7 @@ view.
        subject of each step, else its title, cut to the width. A group of one
        kind has the icon of that kind, and a group of both kinds has a group
        icon. A step of another kind ends a group, and a group of one step is
-       a normal step row. A running turn takes its last 3 steps (rule 92)
-       before it folds them. A browser probe of a session panel at viewports
+       a normal step row. Each run groups its own steps (rule 91). A browser probe of a session panel at viewports
        of 1400, 900 and 640 CSS pixels found the subjects cut with an
        ellipsis inside the group row, and each row one line of 20 pixels
        (`::folds consecutive read and search steps into one group row of their subjects`,
@@ -2173,7 +2156,7 @@ view.
      - An edit step row shows its subject and `+N -N` from `diff_stat`, in
        the diff colours, when the step carries one
        (`::shows the subject of an edit row and the lines it added and removed`).
-     - The activity line shows the time and the counts. A state icon
+     - For snapshots without segments, the activity line shows the time and the counts. A state icon
        replaces the state word, which stays in the accessible name
        (`::shows the state of a turn line as an icon, with the time and the counts`).
      - The prompt and the answer of a turn show an icon for the user, the

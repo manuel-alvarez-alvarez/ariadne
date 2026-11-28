@@ -1,89 +1,75 @@
-import { CodeIcon, Loader2Icon, UserIcon } from "lucide-react"
-import type { KeyboardEvent } from "react"
-
-import { Markdown, PlainPreview } from "@/components/markdown"
+import { BotIcon, CodeIcon, Loader2Icon, ScrollTextIcon, UserIcon } from "lucide-react"
+import type { KeyboardEvent, ReactNode } from "react"
+import { Markdown } from "@/components/markdown"
 import { NamedIcon } from "@/components/named-icon"
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/format"
 
 import type { PermissionOption } from "./transcript"
 
-/** A daemon prompt of more lines than this shows its first lines and a Show more. */
-const FOLDED_LINES = 4
+/** Who a message is from: the daemon's seat brief, a daemon prompt, a person, or the agent. */
+type Actor = "System" | "Developer" | "User" | "Assistant"
+
+const ACTOR_ICONS = {
+  System: ScrollTextIcon,
+  Developer: CodeIcon,
+  User: UserIcon,
+  Assistant: BotIcon,
+} as const
+
+const ACTOR_FRAMES: Record<Actor, string> = {
+  System: "bg-muted/30 ring-1 ring-inset ring-border/60",
+  Developer: "bg-muted/50 ring-1 ring-inset ring-border/60",
+  User: "bg-primary/12 ring-1 ring-inset ring-border/50",
+  Assistant: "bg-muted/30 ring-1 ring-inset ring-border/40",
+}
 
 /**
- * What a person typed is a message: set apart and full size, with the time it
- * was sent. An icon names who typed it, with the role as its name and tooltip.
+ * One message, whole, as Markdown: its actor's icon and label, then the
+ * time it was sent. Text between the `untrusted` marks keeps its highlight.
  */
-export function PromptBox({
+export function MessageBox({
+  actor,
   text,
   queued,
   time,
-  role = "You",
-  fold,
+  children,
 }: {
+  actor: Actor
   text: string
   queued?: boolean
   time?: string
-  role?: string
-  /** Folds a prompt of more than `FOLDED_LINES` lines; its state is the caller's. */
-  fold?: { open: boolean; onToggle: () => void }
+  /** What the message shows under its text: its media blocks. */
+  children?: ReactNode
 }) {
-  const lines = text.split("\n")
-  const folded = fold !== undefined && lines.length > FOLDED_LINES
-  const shut = folded && !fold.open
+  const Icon = ACTOR_ICONS[actor]
   return (
-    <div
-      className={cn(
-        "rounded-md px-2 py-1.5",
-        role === "Developer" && "bg-muted/50 ring-1 ring-inset ring-border/60",
-        role === "You" && "bg-primary/12 ring-1 ring-inset ring-border/50",
-      )}
+    <section
+      aria-label={`${actor} message`}
+      data-actor={actor}
+      className={cn("rounded-md px-2 py-1.5", ACTOR_FRAMES[actor])}
     >
-      <NamedIcon
-        icon={role === "Developer" ? CodeIcon : UserIcon}
-        label={role}
-        focusable
-        className="mb-1 text-foreground"
-      />
-      <div className="min-w-0 flex-1">
+      <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+        <NamedIcon icon={Icon} label={actor} />
+        <span>{actor}</span>
         {queued ? (
-          <span className="mb-1 inline-block rounded bg-muted px-1 font-mono text-[11px] text-muted-foreground">
+          <span className="rounded bg-muted px-1 font-mono text-[11px] font-normal text-muted-foreground">
             queued
           </span>
         ) : null}
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            {shut ? (
-              <p className="whitespace-pre-wrap break-words text-sm">
-                <PlainPreview text={text} length={lines.slice(0, FOLDED_LINES).join("\n").length} />
-              </p>
-            ) : (
-              <Markdown>{text}</Markdown>
-            )}
-            {folded ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                aria-expanded={fold.open}
-                onClick={fold.onToggle}
-                className="mt-1 font-mono text-muted-foreground"
-              >
-                {fold.open ? "Show less" : "Show more"}
-              </Button>
-            ) : null}
-          </div>
-          {time ? (
-            <span
-              data-block-time
-              className="shrink-0 pt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums"
-            >
-              {time}
-            </span>
-          ) : null}
-        </div>
+        {time ? (
+          <span
+            data-block-time
+            className="ml-auto shrink-0 font-mono text-[11px] font-normal text-muted-foreground tabular-nums"
+          >
+            {time}
+          </span>
+        ) : null}
       </div>
-    </div>
+      <div className="min-w-0">
+        <Markdown>{text}</Markdown>
+        {children}
+      </div>
+    </section>
   )
 }
 
@@ -133,5 +119,28 @@ export function PermissionPicker({
         </div>
       ))}
     </div>
+  )
+}
+
+/** A prompt uses the same whole-message frame as agent messages. */
+export function PromptBox({
+  text,
+  actor = "User",
+  time,
+  queued,
+}: {
+  text: string
+  actor?: string
+  time?: string
+  queued?: boolean
+  fold?: { open: boolean; onToggle: () => void }
+}) {
+  return (
+    <MessageBox
+      actor={actor === "You" ? "User" : (actor as Actor)}
+      text={text}
+      time={time}
+      queued={queued}
+    />
   )
 }

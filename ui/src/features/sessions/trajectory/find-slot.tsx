@@ -42,10 +42,12 @@ function findEntries(
 ): { id: string; text: string }[] {
   return turns.flatMap((turn) => {
     const entries: { id: string; text: string }[] = []
+    if (turn.prompt?.brief) entries.push({ id: `${turn.id}:brief`, text: turn.prompt.brief })
     if (turn.prompt) entries.push({ id: `${turn.id}:prompt`, text: promptText(turn.prompt) })
     const seen = new Set<string>()
     for (const step of [
       ...foldSteps(turn, pages[turn.id]).steps,
+      ...turn.shown,
       ...turn.attention,
       ...turn.notices,
     ]) {
@@ -72,7 +74,9 @@ function stepText(step: StepDto): string {
         .filter(Boolean)
         .join("\n")
     case "question":
-      return [step.hint, step.question, step.answer].filter(Boolean).join("\n")
+      return [step.hint, step.question, ...step.options.map((option) => option.label), step.answer]
+        .filter(Boolean)
+        .join("\n")
     case "note":
       return step.text
     case "error":

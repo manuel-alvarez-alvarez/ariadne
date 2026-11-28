@@ -875,12 +875,12 @@ it("shows the author of each turn part as an icon, its word as the name", () => 
   })
   renderConsole(aSnapshot([turn, daemon]))
 
-  for (const role of ["You", "Developer"]) {
+  for (const role of ["User", "Developer"]) {
     within(transcript()).getByRole("img", { name: role })
-    expect(within(transcript()).queryByText(role)).toBeNull()
+    expect(within(transcript()).getByText(role)).toBeTruthy()
   }
   expect(within(transcript()).getAllByRole("img", { name: "Assistant" })).toHaveLength(2)
-  expect(within(transcript()).queryByText("Assistant")).toBeNull()
+  expect(within(transcript()).getAllByText("Assistant")).toHaveLength(2)
 })
 
 const BRIEF_LINES = ["# Resume", "line two", "line three", "line four", "line five", "line six"]
@@ -949,27 +949,12 @@ it("highlights untrusted text in a daemon prompt without its seat brief", () => 
   expect(transcript().textContent).not.toContain("untrusted")
 })
 
-it("folds a daemon prompt of more than 4 lines, and keeps its fold off the screen", async () => {
-  const user = userEvent.setup()
+it("shows a daemon prompt whole as Markdown without a fold", () => {
   const turn = aDaemonTurn(BRIEF_LINES.join("\n"))
-  const first = renderConsole(aSnapshot([turn]))
-
-  expect(transcript().textContent).toContain("line four")
-  expect(transcript().textContent).not.toContain("line five")
-  await user.click(within(transcript()).getByRole("button", { name: "Show more" }))
+  renderConsole(aSnapshot([turn]))
   expect(transcript().querySelector("h1")?.textContent).toBe("Resume")
   expect(transcript().textContent).toContain("line six")
-
-  // A change of tab unmounts the pane, and coming back mounts a new one.
-  first.rerender(<div />)
-  first.rerender(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="idle" />)
-  act(() => {
-    latestSource().succeed()
-    latestSource().emit("snapshot", aSnapshot([turn]))
-  })
-  expect(transcript().textContent).toContain("line six")
-  await user.click(within(transcript()).getByRole("button", { name: "Show less" }))
-  expect(transcript().textContent).not.toContain("line five")
+  expect(within(transcript()).queryByRole("button", { name: "Show more" })).toBeNull()
 })
 
 it("shows a typed prompt whole, and a daemon prompt of 4 lines whole", () => {

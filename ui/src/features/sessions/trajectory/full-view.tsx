@@ -18,6 +18,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { cn } from "@/lib/format"
 
 import { ChildStepsContext, type FullView, FullViewContext } from "./full-view-context"
+import { LaneTranscript } from "./lane-transcript"
 import { StepBody } from "./step-detail"
 import type { TrajectoryState } from "./store"
 
@@ -154,14 +155,24 @@ export function StepWorkspace({
   const body = step ? (
     <div ref={bodyBox} className="min-h-0 flex-1 overflow-y-auto p-3">
       {/* A new step is a new body: nothing the last one showed, its Raw included, stays. */}
-      <StepBody
-        key={step.id}
-        host={host}
-        sessionId={sessionId}
-        step={step}
-        now={new Date().toISOString()}
-        full
-      />
+      {step.type === "subagent" ? (
+        <LaneTranscript
+          host={host}
+          sessionId={sessionId}
+          lane={step.subagent_id}
+          live={trajectory.children}
+          now={new Date().toISOString()}
+        />
+      ) : (
+        <StepBody
+          key={step.id}
+          host={host}
+          sessionId={sessionId}
+          step={step}
+          now={new Date().toISOString()}
+          full
+        />
+      )}
     </div>
   ) : null
 

@@ -63,6 +63,37 @@ beforeEach(() => {
       })
     }
     const subagent = url.searchParams.get("subagent")
+    if (url.pathname.endsWith("/trajectory") && subagent) {
+      const steps = subagentSteps[subagent] ?? []
+      const turn = aTurn({
+        id: steps[0]?.turn_id,
+        lane: subagent,
+        steps,
+        state: "running",
+        ended_at: null,
+        answer: [],
+        segments: steps.length
+          ? [
+              {
+                type: "run",
+                id: steps[0]?.id ?? "",
+                before: null,
+                steps: steps.length,
+                completed: 0,
+                failed: 0,
+                cancelled: 0,
+                interrupted: 0,
+                running: steps.length,
+                messages: 0,
+                questions: 0,
+                started_at: "2026-11-14T10:00:00Z",
+                ended_at: null,
+              },
+            ]
+          : [],
+      })
+      return Response.json(aSnapshot([turn]))
+    }
     if (url.pathname.endsWith("/steps")) {
       // The newest page before `before`, as the daemon pages a lane.
       const before = url.searchParams.get("before")
@@ -486,6 +517,7 @@ it("opens the whole step beside the conversation on a panel of 880 px or wider",
   await user.click(row(subagent))
   await user.click(within(detailOf(subagent) as HTMLElement).getByRole("button", { name: "Open" }))
   const view = screen.getByRole("complementary", { name: "Full view" })
+  await user.click(await within(view).findByRole("button", { name: /Tools/ }))
   expect(transcript().contains(view)).toBe(false)
   // The subagent's whole work: its steps, in the full view.
   await within(view).findByRole("button", { name: /Run one test/ })
@@ -707,6 +739,8 @@ it("keeps the keyboard in the full view when an Open inside it shows another ste
   const view = screen.getByRole("complementary", { name: "Full view" })
   const close = within(view).getByRole("button", { name: "Close the full view" })
   await waitFor(() => expect(document.activeElement).toBe(close))
+
+  await user.click(await within(view).findByRole("button", { name: /Tools/ }))
 
   // Down the subagent's work by keyboard, to the Open of one of its steps.
   const innerRow = await within(view).findByRole("button", { name: /Run one test/ })
