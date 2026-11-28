@@ -1689,8 +1689,13 @@ the ops of each update by id.
     The latest streamed step wins over a previously read step.
     Errors, warning notes and compactions remain visible when the run closes.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::keeps a running step outside a closed run and moves it into the fold when it ends`,
-    `::keeps errors, warnings and compactions visible when a run closes`).
+    `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`).
 92a. A missing message or question loads when its turn enters view.
+    A leading run with messages or questions reads from its cursor through all older pages.
+    Once read, its messages and questions show whole between the tool runs.
+    Opening these tool runs uses the pages already read.
+    (`ui/src/features/sessions/trajectory/history.test.tsx::loads leading main history once per page with whole ordered content and Find`,
+    `ui/src/features/sessions/trajectory/history.test.tsx::loads leading subagent history once per page with whole ordered content`).
     A loading line shows during that read. Each question keeps its icon, options and recorded answer.
     The dock still answers open questions through rule 94's form.
     Find includes shown messages, questions, options, answers and seat briefs.
@@ -1868,7 +1873,7 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     the open activity fold alone: it is not a line of the turn, nor one of
     the last rows of a running turn (`trajectory/notices.tsx`)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the warnings and the compaction of a closed turn from its notices, and reads no steps for them`,
-    `::keeps errors, warnings and compactions visible when a run closes`).
+    `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`).
 99c1. Where `notices_more` is above zero, one row gives the count, open fold
     or closed, as `N more notices`. It is a disclosure with `aria-expanded`,
     and it opens the steps of the turn. In an open fold, a warning or a compaction among the

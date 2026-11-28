@@ -56,7 +56,7 @@ interface TurnViewProps {
   folds: Readonly<Record<string, boolean>>
   /** Open or close the fold of a turn, or of a plan's checklist, by its id. */
   onToggle: (id: string) => void
-  onEarlier: (turnId: string) => void
+  onEarlier: (turnId: string, before?: string) => void
 }
 
 export const TurnView = memo(function TurnView(props: TurnViewProps) {
@@ -98,10 +98,17 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
   const byId = new Map(
     steps.filter((step) => step.lane === turn.lane).map((step) => [step.id, step]),
   )
-  const missing = turn.segments.some((segment) => segment.type !== "run" && !byId.has(segment.id))
+  const { segments, loaded, history } = expandHistory(turn.segments, byId)
+  const missing =
+    Boolean(history) ||
+    turn.segments.some((segment) => segment.type !== "run" && !byId.has(segment.id))
+  const before = history?.before ?? undefined
   useEffect(() => {
-    if (visible && missing && load.state === "idle") onEarlier(turn.id)
-  }, [visible, missing, load.state, onEarlier, turn.id])
+    if (visible && missing && load.state === "idle") {
+      if (before === undefined) onEarlier(turn.id)
+      else onEarlier(turn.id, before)
+    }
+  }, [visible, missing, load.state, onEarlier, turn.id, before])
   return (
     <article
       ref={root}
@@ -126,7 +133,7 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
           }
         />
       ) : null}
-      {turn.segments.map((segment) => {
+      {segments.map((segment) => {
         if (segment.type === "run")
           return (
             <RunView
@@ -136,6 +143,7 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
               turn={turn}
               run={segment}
               steps={steps}
+              complete={loaded.has(segment.id) || segment.messages + segment.questions > 0}
               now={now}
               open={folds[segment.id] === true}
               onToggle={() => onToggle(segment.id)}
@@ -202,12 +210,64 @@ function TranscriptStep({
 }
 
 type Run = Extract<TurnDto["segments"][number], { type: "run" }>
+/** Expand a fully read leading history into its messages, questions and intervening runs. */
+function expandHistory(segments: TurnDto["segments"], byId: ReadonlyMap<string, StepDto>) {
+  const loaded = new Set<string>()
+  let history: Run | undefined
+  const expanded = segments.flatMap((segment): TurnDto["segments"] => {
+    if (segment.type !== "run" || segment.messages + segment.questions === 0) return [segment]
+    const steps = [...byId.values()]
+      .filter((step) => step.id >= segment.id && (!segment.before || step.id < segment.before))
+      .sort((a, b) => a.id.localeCompare(b.id))
+    if (steps.length < segment.steps) {
+      history = segment
+      return [segment]
+    }
+    const entries: TurnDto["segments"] = []
+    let group: StepDto[] = []
+    const flush = (before: string | null | undefined) => {
+      const first = group[0]
+      const last = group.at(-1)
+      if (!first || !last) return
+      const tools = group.filter((step) => step.type === "tool_call")
+      const count = (status: string) => tools.filter((step) => step.status === status).length
+      entries.push({
+        type: "run",
+        id: first.id,
+        before,
+        steps: group.length,
+        messages: 0,
+        questions: 0,
+        completed: count("completed"),
+        failed: count("failed"),
+        cancelled: count("cancelled"),
+        interrupted: count("interrupted"),
+        running: count("running") + count("pending"),
+        started_at: "started_at" in first ? first.started_at : first.created_at,
+        ended_at: "ended_at" in last ? last.ended_at : last.created_at,
+      })
+      loaded.add(first.id)
+      group = []
+    }
+    for (const step of steps) {
+      if (step.type === "message" || step.type === "question") {
+        flush(step.id)
+        entries.push({ type: step.type, id: step.id })
+      } else group.push(step)
+    }
+    flush(segment.before)
+    return entries
+  })
+  return { segments: expanded, loaded, history }
+}
+
 function RunView({
   host,
   sessionId,
   turn,
   run,
   steps,
+  complete = false,
   now,
   open,
   onToggle,
@@ -216,6 +276,7 @@ function RunView({
   sessionId: string
   turn: TurnDto
   run: Run
+  complete?: boolean
   steps: StepDto[]
   now: string
   open: boolean
@@ -227,7 +288,7 @@ function RunView({
   const [attempt, setAttempt] = useState(0)
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry repeats the read
   useEffect(() => {
-    if (!open) return
+    if (!open || complete) return
     let active = true
     async function fetchRun() {
       setLoad({ state: "loading" })
@@ -272,7 +333,7 @@ function RunView({
     return () => {
       active = false
     }
-  }, [open, host, sessionId, turn.id, turn.lane, run.id, run.before, attempt])
+  }, [open, host, sessionId, turn.id, turn.lane, run.id, run.before, attempt, complete])
   const merged = new Map(
     [...read, ...steps]
       .filter((step) => step.lane === turn.lane)
@@ -326,7 +387,7 @@ function RunView({
           <span>{elapsed(run.started_at, run.ended_at ?? now) ?? "0s"}</span>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          {loaded ? (
+          {loaded || complete ? (
             <StepRows
               label="Steps of the run"
               host={host}

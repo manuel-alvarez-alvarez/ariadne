@@ -38,14 +38,14 @@ export function LaneTranscript({
   const [loads, setLoads] = useState<Record<string, PageLoad>>({})
   const [folds, setFolds] = useState<Record<string, boolean>>({})
   const earlier = useCallback(
-    async (turnId: string) => {
+    async (turnId: string, before?: string) => {
       setLoads((current) => ({ ...current, [turnId]: { state: "loading" } }))
       try {
         const page = await unwrap(
           api(host).GET("/v1/sessions/{id}/trajectory/turns/{turn_id}/steps", {
             params: {
               path: { id: sessionId, turn_id: turnId },
-              query: { subagent: lane, before: pages[turnId]?.steps[0]?.id },
+              query: { subagent: lane, before: pages[turnId]?.steps[0]?.id ?? before },
             },
           }),
         )
