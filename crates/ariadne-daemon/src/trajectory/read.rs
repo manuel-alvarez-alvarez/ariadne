@@ -82,8 +82,11 @@ pub(crate) struct Read {
     pub(crate) items: Vec<Item>,
     /// The newest stored id the read stopped at.
     pub(crate) upper: Option<String>,
-    /// The oldest turn the read shows: the turns before it are outside.
+    /// The oldest turn the read holds: the turns before it are outside.
     pub(crate) first_turn: Option<String>,
+    /// The oldest turn the read chose to show whole: the fold holds the
+    /// turns between `first_turn` and it by their heads alone.
+    pub(crate) chosen_from: Option<String>,
     /// Whether turns older than `first_turn` exist.
     pub(crate) has_older: bool,
     /// The prompt after the read, which a page folds to close its last turn
@@ -147,6 +150,9 @@ impl Read {
         }
         if let Some(first) = &self.first_turn {
             fold.retire_before(first);
+        }
+        if let Some(chosen) = &self.chosen_from {
+            fold.mark_partial_before(chosen);
         }
         if let Some(successor) = &self.successor {
             fold.drop_turn(successor);
@@ -682,18 +688,41 @@ async fn read_turns_within(
     let loaded = store
         .events_by_ids(&picks.ids.into_iter().collect::<Vec<_>>())
         .await?;
-    let first_turn = starts[first_shown].id.clone();
+    // The read holds every candidate turn, the older ones by their heads
+    // alone, so that a later event that makes a newer turn cheaper lets a
+    // hub load the next older one (`reload`).
     Ok(Read {
         items: merge(heads, pairs, loaded, &starts, &updates),
         upper: Some(upper.to_string()),
-        has_older: candidates.first().is_some_and(|&first| first < first_shown),
-        first_turn: Some(first_turn),
+        has_older: candidates.first().is_some_and(|&first| first < shown[0]),
+        first_turn: Some(starts[shown[0]].id.clone()),
+        chosen_from: Some(starts[first_shown].id.clone()),
         successor: None,
         plan_firsts,
         compaction_firsts,
         subagent_firsts,
         lifecycle: Vec::new(),
     })
+}
+
+/// Load whole the turns that `fold`, of the newest `turns` turns, holds by
+/// their heads alone and now fits: a later event made a newer turn cheaper,
+/// and a read of the store now chooses them (rule 38). A turn a fresh read
+/// does not choose either stays as it is.
+pub(crate) async fn reload(
+    store: &Store,
+    fold: &mut Fold,
+    turns: usize,
+) -> Result<bool, StoreError> {
+    let wanted = fold.partial_chosen(turns);
+    if wanted.is_empty() {
+        return Ok(false);
+    }
+    let read = read_turns(store, fold.session_id(), None, turns, None, READ_EVENTS).await?;
+    let mut fresh = fold.blank();
+    read.fold_into(&mut fresh, Vec::new());
+    fold.reload_from(fresh, &wanted);
+    Ok(true)
 }
 
 /// A page of the whole turns older than the turn `before`. The prompt of
@@ -838,6 +867,7 @@ pub(crate) async fn read_steps(
             items,
             upper: Some(upper),
             first_turn: Some(turn_id.to_string()),
+            chosen_from: None,
             has_older: at > 0,
             successor: successor_id,
             plan_firsts: Vec::new(),
@@ -3305,5 +3335,90 @@ mod tests {
         }
         assert_eq!(paged, opened[..235]);
         assert_eq!(paged[0], lead.id);
+    }
+
+    /// A hub opens on a read that holds its older turns by their heads
+    /// alone. Later events make the newest turn cheaper, so an older turn
+    /// now fits: the reload loads it whole, and the hub's snapshot is a
+    /// fresh read's (rules 38, 41, 58).
+    #[tokio::test]
+    async fn a_hub_loads_an_older_turn_that_later_events_let_fit() {
+        let (store, session, _dir) = session().await;
+        for turn in 0..20 {
+            prompt(&store, &session).await;
+            for n in 0..25 {
+                if n < 19 {
+                    commit(
+                        &store,
+                        &session,
+                        "notice",
+                        json!({"severity": "warning", "title": format!("w-{n}")}),
+                    )
+                    .await;
+                }
+                commit(
+                    &store,
+                    &session,
+                    "agent_message",
+                    json!({"text": format!("m-{turn}-{n}")}),
+                )
+                .await;
+            }
+            if turn < 19 {
+                stop(&store, &session).await;
+            }
+        }
+        // The newest turn runs on: 20 answered questions, two rows each,
+        // and a last message.
+        for q in 0..20 {
+            commit(
+                &store,
+                &session,
+                "question",
+                json!({"question": {"id": format!("q-{q}"), "message": "Which?", "schema": {}}}),
+            )
+            .await;
+            commit(
+                &store,
+                &session,
+                "question.resolved",
+                json!({"question_id": format!("q-{q}"), "action": "accept",
+                       "content": {"pick": "a"}}),
+            )
+            .await;
+        }
+        commit(&store, &session, "agent_message", json!({"text": "last"})).await;
+
+        let mut hub = scratch(&session);
+        read_turns(&store, &session, None, 50, None, super::READ_EVENTS)
+            .await
+            .unwrap()
+            .fold_into(&mut hub, Vec::new());
+        // 59 rows for the newest turn and 40 for each older one: nine fit
+        // in the 400 rows of four fifths.
+        assert_eq!(hub.snapshot(0, 20, None).turns.len(), 9);
+
+        for n in 0..20 {
+            let id = commit(
+                &store,
+                &session,
+                "agent_message",
+                json!({"text": format!("later-{n}")}),
+            )
+            .await;
+            let event = store.events_by_ids(&[id]).await.unwrap().remove(0);
+            hub.apply(&crate::http::convert::event_dto(event), true);
+            super::reload(&store, &mut hub, 50).await.unwrap();
+        }
+        let fresh = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, super::READ_EVENTS)
+                .await
+                .unwrap(),
+        )
+        .snapshot(0, 20, None);
+        // The newest turn now shows 20 messages, 40 rows: ten turns fit.
+        assert_eq!(fresh.turns.len(), 10);
+        assert_eq!(hub.snapshot(0, 20, None), fresh);
     }
 }

@@ -114,6 +114,9 @@ pub(crate) struct Fold {
     /// even where they are none. A stored `available_commands_update`, from
     /// a daemon before the display state, then changes nothing.
     display_commands: bool,
+    /// The turns held by their heads alone that a read was asked to load:
+    /// a turn that a fresh read does not choose either is not read again.
+    reloads: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -128,6 +131,9 @@ struct Turn {
     steps: Vec<StepDto>,
     /// The index of each lane, from every event of the turn.
     lanes: HashMap<String, Lane>,
+    /// Whether the fold holds the turn by its heads alone: a read kept it
+    /// and did not choose it to show. It shows only once a read loads it.
+    partial: bool,
 }
 
 /// What a lane of a turn did, counted from every event, full or head.
@@ -832,6 +838,7 @@ impl Fold {
             session,
             pending: Vec::new(),
             questions: HashMap::new(),
+            reloads: BTreeSet::new(),
         }
     }
 
@@ -1048,7 +1055,9 @@ impl Fold {
     /// stay the windows a cold read holds.
     pub(crate) fn missing_attention(&self) -> Vec<String> {
         let mut rows = Vec::new();
-        for turn in &self.turns {
+        // A turn held by its heads alone shows nowhere: a reload loads it
+        // whole (`read::reload`).
+        for turn in self.turns.iter().filter(|turn| !turn.partial) {
             let held = |id: &str| turn.steps.iter().any(|step| step_id(step) == id);
             let mut waiting: Vec<&str> = self
                 .pending
@@ -1257,30 +1266,19 @@ impl Fold {
                 .collect(),
             None => self.turns.iter().collect(),
         };
-        let mut skip = turns.len().saturating_sub(limit);
+        let candidates = &turns[turns.len().saturating_sub(limit)..];
         // The newest turns that fit the budget of a read whole, as a cold
         // read chooses them (rule 38): a snapshot is no larger than a read.
-        let actions: Vec<Vec<String>> = turns[skip..]
+        // A turn the fold holds by its heads alone is not shown.
+        let whole = candidates
             .iter()
             .rev()
-            .map(|turn| self.action_ids(turn))
-            .collect();
-        let wholes: Vec<Whole> = turns[skip..]
-            .iter()
-            .rev()
-            .zip(&actions)
-            .map(|(turn, actions)| Whole {
-                prompt: turn.prompt.as_ref().map(|prompt| prompt.id.as_str()),
-                lanes: &turn.lanes,
-                answer: turn
-                    .lanes
-                    .get(MAIN_LANE)
-                    .and_then(|lane| lane.answer.as_deref()),
-                actions,
-            })
-            .collect();
-        let (shown, _) = choose(&wholes, subagent.unwrap_or(MAIN_LANE), &[], READ_EVENTS);
-        skip = turns.len() - shown;
+            .take_while(|turn| !turn.partial)
+            .count();
+        let shown = self
+            .chosen(candidates, subagent.unwrap_or(MAIN_LANE))
+            .min(whole);
+        let skip = turns.len() - shown;
         TrajectorySnapshotDto {
             rev,
             session: self.displayed_session(),
@@ -1299,6 +1297,82 @@ impl Fold {
                 .map(|child| child.step.clone())
                 .collect(),
             plans: self.plans.iter().map(|(_, plan)| plan.clone()).collect(),
+        }
+    }
+
+    /// How many of `turns`, newest first, fit the budget of a read whole
+    /// (rule 38).
+    fn chosen(&self, turns: &[&Turn], lane: &str) -> usize {
+        let actions: Vec<Vec<String>> = turns
+            .iter()
+            .rev()
+            .map(|turn| self.action_ids(turn))
+            .collect();
+        let wholes: Vec<Whole> = turns
+            .iter()
+            .rev()
+            .zip(&actions)
+            .map(|(turn, actions)| Whole {
+                prompt: turn.prompt.as_ref().map(|prompt| prompt.id.as_str()),
+                lanes: &turn.lanes,
+                answer: turn
+                    .lanes
+                    .get(MAIN_LANE)
+                    .and_then(|lane| lane.answer.as_deref()),
+                actions,
+            })
+            .collect();
+        choose(&wholes, lane, &[], READ_EVENTS).0
+    }
+
+    /// Hold every turn older than `turn_id` by its heads alone: the read
+    /// kept them and did not choose them to show.
+    pub(crate) fn mark_partial_before(&mut self, turn_id: &str) {
+        for turn in &mut self.turns {
+            turn.partial = turn.id.as_str() < turn_id;
+        }
+    }
+
+    /// The turns held by their heads alone that the newest `limit` turns
+    /// now fit whole: a later event made a newer turn cheaper. A read loads
+    /// them, and [`Self::reload_from`] takes them in.
+    pub(crate) fn partial_chosen(&self, limit: usize) -> Vec<String> {
+        let turns: Vec<&Turn> = self.turns.iter().collect();
+        let candidates = &turns[turns.len().saturating_sub(limit)..];
+        let shown = self.chosen(candidates, MAIN_LANE);
+        candidates[candidates.len() - shown..]
+            .iter()
+            .filter(|turn| turn.partial && !self.reloads.contains(&turn.id))
+            .map(|turn| turn.id.clone())
+            .collect()
+    }
+
+    pub(crate) fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    /// An empty fold of the same session, for a read to fold into.
+    pub(crate) fn blank(&self) -> Fold {
+        let mut fold = Fold::new(&self.session_id, blank_session(self.session.status));
+        fold.set_cwd(self.cwd.clone());
+        fold
+    }
+
+    /// Take in each turn of `ids` that `fresh`, a fold of a read, holds
+    /// whole, in place of the turn held by its heads alone.
+    pub(crate) fn reload_from(&mut self, mut fresh: Fold, ids: &[String]) {
+        self.reloads.extend(ids.iter().cloned());
+        for id in ids {
+            let Some(at) = fresh
+                .turns
+                .iter()
+                .position(|turn| &turn.id == id && !turn.partial)
+            else {
+                continue;
+            };
+            if let Some(kept) = self.turns.iter_mut().find(|turn| &turn.id == id) {
+                *kept = fresh.turns.swap_remove(at);
+            }
         }
     }
 
@@ -1325,11 +1399,13 @@ impl Fold {
     fn finish(&self, ops: Ops) -> Vec<TrajectoryOpDto> {
         let mut out = ops.ops;
         for id in ops.turns {
+            // A turn held by its heads alone shows nowhere: its header would
+            // lack what a read loads.
             if let Some(turn) = self
                 .turns
                 .iter()
                 .chain(&self.outside)
-                .find(|turn| turn.id == id)
+                .find(|turn| turn.id == id && !turn.partial)
             {
                 let mut header = turn.dto(self.waiting_in(&turn.id));
                 header.steps.clear();
@@ -2568,6 +2644,7 @@ impl Turn {
             ended_at: (state != TurnState::Running).then(|| at.to_string()),
             steps: Vec::new(),
             lanes: HashMap::new(),
+            partial: false,
         }
     }
 

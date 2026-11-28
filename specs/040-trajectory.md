@@ -426,6 +426,15 @@ Out:
     The hub ends when its last subscriber leaves.
 47. A hub keeps the newest 100 turns, and the older ones with attention
     outside them.
+    - The read a hub opens on holds the older turns of its 50 that do not
+      fit whole by their heads alone (rule 38). Such a turn shows in no
+      snapshot and in no `turn_upsert`.
+    - A later stored event can make a newer turn cheaper, so that one of
+      those turns now fits. The hub then reads the store as a new open
+      does and takes that turn whole from it, in the same revision as the
+      event, so its snapshot is a fresh read's. A turn that the fresh read
+      does not choose either is not read again. A read that fails ends the
+      hub with `resync`.
 48. A session on a remote host serves the same routes through the
     forwarder, with the session named by its alias (037). The forwarder
     names the host of the task as `host` in the `session` of a snapshot and
@@ -568,7 +577,8 @@ Out:
 58. The fold builds the segments of each lane as its steps open, so a header
     built at each event copies them and counts nothing again. A cold read
     and a warm hub give the same `segments` and the same `shown` for the
-    same events, and choose the same turns (rules 38, 41).
+    same events, and choose the same turns (rules 38, 41), also after
+    later events (rule 47).
 
 ## Acceptance criteria
 
@@ -927,6 +937,10 @@ Out:
      cursor, and on from the first step of each page, to its first step,
      every step once and in order (rules 44, 57):
      `read.rs::a_leading_run_longer_than_a_page_pages_on_from_each_page`.
+102. A hub that opened on a bounded read loads an older turn whole once
+     later events make the newest turn cheaper, and its snapshot is then
+     a fresh read's (rules 38, 41, 47, 58):
+     `read.rs::a_hub_loads_an_older_turn_that_later_events_let_fit`.
 
 Rules 10 and 12 hold in the tests above: every fold test puts its events in
 the running turn, and
