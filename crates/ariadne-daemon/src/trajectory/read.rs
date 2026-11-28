@@ -709,15 +709,16 @@ async fn read_turns_within(
 /// their heads alone and now fits: a later event made a newer turn cheaper,
 /// and a read of the store now chooses them (rule 38). The read stops at
 /// `upto`, the last stored event the fold holds, so it sees the events the
-/// fold has seen and no later one that waits to reach it.
+/// fold has seen and no later one that waits to reach it. The ops give the
+/// loaded turns to a subscriber.
 pub(crate) async fn reload(
     store: &Store,
     fold: &mut Fold,
     turns: usize,
     upto: &str,
-) -> Result<bool, StoreError> {
+) -> Result<Vec<ariadne_api::trajectory::TrajectoryOpDto>, StoreError> {
     let Some(wanted) = fold.wants_reload(turns) else {
-        return Ok(false);
+        return Ok(Vec::new());
     };
     let read = read_turns_within(
         store,
@@ -731,8 +732,7 @@ pub(crate) async fn reload(
     .await?;
     let mut fresh = fold.blank();
     read.fold_into(&mut fresh, Vec::new());
-    fold.reload_from(fresh, &wanted, turns);
-    Ok(true)
+    Ok(fold.reload_from(fresh, &wanted, turns))
 }
 
 /// A page of the whole turns older than the turn `before`. The prompt of
@@ -3410,15 +3410,16 @@ mod tests {
         (asked, answer)
     }
 
-    /// Apply the stored event `id` to `hub`, and reload, as a hub does.
-    async fn stored(store: &Store, hub: &mut Fold, id: &str) {
+    /// Apply the stored event `id` to `hub`, and reload, as a hub does. The
+    /// ops are the reload's: the turns it loaded.
+    async fn stored(store: &Store, hub: &mut Fold, id: &str) -> Vec<TrajectoryOpDto> {
         let event = store
             .events_by_ids(&[id.to_string()])
             .await
             .unwrap()
             .remove(0);
         hub.apply(&crate::http::convert::event_dto(event), true);
-        super::reload(store, hub, 50, id).await.unwrap();
+        super::reload(store, hub, 50, id).await.unwrap()
     }
 
     async fn message(store: &Store, session: &str, text: String) -> String {
@@ -3445,13 +3446,27 @@ mod tests {
         let (store, session, _dir) = session().await;
         let mut hub = a_hub_of_costly_turns(&store, &session).await;
 
+        let mut loaded = Vec::new();
         for n in 0..20 {
             let id = message(&store, &session, format!("later-{n}")).await;
-            stored(&store, &mut hub, &id).await;
+            loaded.extend(stored(&store, &mut hub, &id).await);
         }
         let fresh = fresh(&store, &session).await;
         // The newest turn now shows 20 messages, 40 rows: ten turns fit.
         assert_eq!(fresh.turns.len(), 10);
+        // The reload gives the loaded turn to a subscriber: its header and
+        // its shown steps (rule 47).
+        let tenth = &fresh.turns[0];
+        assert!(
+            loaded.iter().any(
+                |op| matches!(op, TrajectoryOpDto::TurnUpsert { turn } if turn.id == tenth.id)
+            )
+        );
+        for step in &tenth.shown {
+            assert!(loaded.iter().any(
+                |op| matches!(op, TrajectoryOpDto::ItemUpsert { step: sent } if sent == step)
+            ));
+        }
         assert_eq!(hub.snapshot(0, 20, None), fresh);
     }
 

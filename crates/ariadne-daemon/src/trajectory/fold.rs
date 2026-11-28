@@ -9,7 +9,7 @@
 //! turn read as a few full events among many heads counts what a turn read
 //! whole counts.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -1391,8 +1391,15 @@ impl Fold {
     }
 
     /// Take in each turn of `ids` that `fresh`, a fold of a read, holds
-    /// whole, in place of the turn held by its heads alone.
-    pub(crate) fn reload_from(&mut self, mut fresh: Fold, ids: &[String], limit: usize) {
+    /// whole, in place of the turn held by its heads alone. The ops give each
+    /// taken turn to a subscriber: its shown steps, then its header.
+    pub(crate) fn reload_from(
+        &mut self,
+        mut fresh: Fold,
+        ids: &[String],
+        limit: usize,
+    ) -> Vec<TrajectoryOpDto> {
+        let mut ops = Ops::default();
         for id in ids {
             let Some(at) = fresh
                 .turns
@@ -1403,6 +1410,14 @@ impl Fold {
             };
             if let Some(kept) = self.turns.iter_mut().find(|turn| &turn.id == id) {
                 *kept = fresh.turns.swap_remove(at);
+                let dto = kept.dto(0);
+                let mut sent = HashSet::new();
+                for step in dto.steps.iter().chain(&dto.shown) {
+                    if sent.insert(step_id(step).to_owned()) {
+                        ops.push(TrajectoryOpDto::ItemUpsert { step: step.clone() });
+                    }
+                }
+                ops.touch(id);
             }
         }
         // A turn the read did not choose stays as it is; the same ask waits
@@ -1411,6 +1426,7 @@ impl Fold {
             .iter()
             .any(|id| self.turns.iter().any(|turn| &turn.id == id && turn.partial));
         self.refused = refused.then(|| (ids.to_vec(), self.live_openers(limit)));
+        self.finish(ops)
     }
 
     /// The session's row changed: its status, attention, usage, context,
