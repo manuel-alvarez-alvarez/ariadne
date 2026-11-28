@@ -49,7 +49,7 @@ use ariadne_store::{AgentSession, Goal, NewTaskAgent, SessionFilter, Task};
 
 #[cfg(unix)]
 use common::sh;
-use common::{Harness, RUNS_OUT, eventually, harness, test_pin};
+use common::{Harness, QUIET, RUNS_OUT, eventually, harness, test_pin};
 
 /// The budget the goal's orchestrator spends: how many attempts starting one is
 /// worth, as the scheduler has it.
@@ -1870,6 +1870,149 @@ async fn a_goal_whose_tasks_all_landed_wakes_its_orchestrator() {
         GoalStatus::Active,
         "the daemon does not decide the goal is met"
     );
+}
+
+impl World {
+    /// An active goal whose done message repeats twice inside a `QUIET` listen, and whose
+    /// scheduler reconciles often.
+    async fn repeating_done() -> World {
+        World::build(
+            harness()
+                .timeouts(Timeouts {
+                    goal_done_repeat: QUIET / 2,
+                    full_reconcile: Duration::from_millis(50),
+                    ..Timeouts::default()
+                })
+                .await,
+        )
+        .await
+    }
+
+    /// The task lands, and the orchestrator is idle to hear it.
+    async fn landed_with_idle_orchestrator(&self) -> AgentSession {
+        let orchestrator = self.orchestrator_session(&self.goal).await;
+        self.agent_runs(&orchestrator).await;
+        self.set_status(&orchestrator, SessionStatus::Idle).await;
+        self.advance_to(&self.task, "merge").await;
+        self.store
+            .transition_task(
+                &self.task.id,
+                TaskStatus::Finished,
+                Actor::Agent,
+                None,
+                Some("cafe1234"),
+            )
+            .await
+            .unwrap();
+        orchestrator
+    }
+
+    fn done_messages(&self, orchestrator: &AgentSession) -> usize {
+        self.prompted(orchestrator)
+            .matches("Every task is done.")
+            .count()
+    }
+
+    async fn needs_attention(&self) -> ariadne_api::attention::AttentionListDto {
+        self.get("/v1/attention").await
+    }
+}
+
+/// While every task is done and the goal is active, an idle orchestrator
+/// hears the message again after each interval, three times at most. One
+/// interval after the third repeat the goal has one item, and no fifth
+/// message follows.
+#[tokio::test]
+async fn a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed() {
+    let w = World::repeating_done().await;
+    let orchestrator = w.landed_with_idle_orchestrator().await;
+    let _sched = w.scheduler();
+
+    eventually(TIMEOUT, "the goal to be listed", async || {
+        !w.needs_attention().await.items.is_empty()
+    })
+    .await;
+    assert_eq!(
+        w.done_messages(&orchestrator),
+        4,
+        "the first message and three repeats"
+    );
+    let list = w.needs_attention().await;
+    assert_eq!(list.items.len(), 1, "{:?}", list.items);
+    let item = &list.items[0];
+    assert!(item.summary.contains("Every task is done"), "{item:?}");
+    assert!(item.summary.contains("still open"), "{item:?}");
+    assert!(
+        item.required_action.contains("orchestrator console")
+            && item.required_action.contains("complete the goal"),
+        "{item:?}"
+    );
+    assert_eq!(
+        item.target,
+        ariadne_api::attention::AttentionTarget::Goal {
+            goal_id: w.goal.id.clone()
+        }
+    );
+
+    // Nothing more is sent: a message the daemon would still send arrives
+    // inside the listen, which spans two intervals.
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(w.done_messages(&orchestrator), 4);
+    assert_eq!(w.needs_attention().await.items.len(), 1);
+}
+
+/// A repeat goes only to an idle orchestrator: one mid-turn is not
+/// interrupted, however many intervals pass.
+#[tokio::test]
+async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
+    let w = World::repeating_done().await;
+    let orchestrator = w.landed_with_idle_orchestrator().await;
+    let _sched = w.scheduler();
+    eventually(TIMEOUT, "the first message", async || {
+        w.done_messages(&orchestrator) == 1
+    })
+    .await;
+    eventually(TIMEOUT, "the first turn to end", async || {
+        w.session_status(&orchestrator).await == SessionStatus::Idle
+    })
+    .await;
+    w.set_status(&orchestrator, SessionStatus::Running).await;
+
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(w.done_messages(&orchestrator), 1);
+    assert!(w.needs_attention().await.items.is_empty());
+}
+
+/// The item goes when the goal leaves `active`.
+#[tokio::test]
+async fn the_goal_done_item_goes_when_the_goal_is_completed() {
+    let w = World::repeating_done().await;
+    let _orchestrator = w.landed_with_idle_orchestrator().await;
+    let _sched = w.scheduler();
+    eventually(TIMEOUT, "the goal to be listed", async || {
+        !w.needs_attention().await.items.is_empty()
+    })
+    .await;
+
+    w.store.complete_goal(&w.goal.id).await.unwrap();
+    assert!(w.needs_attention().await.items.is_empty());
+}
+
+/// The item goes when a task of the goal is no longer finished or
+/// cancelled.
+#[tokio::test]
+async fn the_goal_done_item_goes_when_a_task_is_open_again() {
+    let w = World::repeating_done().await;
+    let _orchestrator = w.landed_with_idle_orchestrator().await;
+    let _sched = w.scheduler();
+    eventually(TIMEOUT, "the goal to be listed", async || {
+        !w.needs_attention().await.items.is_empty()
+    })
+    .await;
+
+    let repo = w.store.get_repository(&w.task.repo_id).await.unwrap();
+    w.task_on(&w.goal, &repo, "more work", test_pin()).await;
+    assert!(w.needs_attention().await.items.is_empty());
 }
 
 /// An orchestrator between turns outlives a daemon restart in its relay

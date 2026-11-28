@@ -2,6 +2,7 @@
 //! tasks while it is active, and nothing running once it is over.
 
 use std::collections::HashSet;
+use std::time::Instant;
 
 use tracing::{info, warn};
 
@@ -12,7 +13,7 @@ use ariadne_store::{AgentSession, Goal, SessionFilter, Task, TaskFilter};
 
 use crate::agents::prompts;
 
-use super::SPAWN_RETRY_BUDGET;
+use super::{GOAL_DONE_REPEATS, GoalDone, SPAWN_RETRY_BUDGET};
 
 impl super::Scheduler {
     pub(super) async fn reconcile_goal(&mut self, goal_id: &str) -> anyhow::Result<()> {
@@ -422,6 +423,10 @@ impl super::Scheduler {
     /// a resume, since the session is up and the user may be mid-
     /// conversation with it.
     async fn tell_orchestrator(&mut self, goal: &Goal, tasks: &[Task]) -> anyhow::Result<()> {
+        if !every_task_done(tasks) {
+            self.goal_done.remove(&goal.id);
+            self.launcher.acp.clear_goal_done_open(&goal.id);
+        }
         let Some(situation) = goal_attention(tasks) else {
             self.goal_told.remove(&goal.id);
             self.goal_held.remove(&goal.id);
@@ -480,13 +485,33 @@ impl super::Scheduler {
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
         let all_confirmed = failed_tasks.iter().all(|pair| confirmed.contains(pair));
+        // A goal with every task done is told again after each interval,
+        // up to three times. One interval after the last repeat, the goal
+        // has an attention item for the user.
+        let mut repeating = false;
         if self.goal_told.get(&goal.id) == Some(&situation) && all_confirmed {
-            self.hold_goal_attention(
-                &goal.id,
-                &situation,
-                "the orchestrator was already told this situation".to_string(),
-            );
-            return Ok(());
+            let due = self
+                .goal_done
+                .get(&goal.id)
+                .filter(|done| {
+                    every_task_done(tasks) && done.last.elapsed() >= self.goal_done_repeat
+                })
+                .map(|done| done.repeats);
+            match due {
+                Some(sent) if sent < GOAL_DONE_REPEATS => repeating = true,
+                Some(_) => {
+                    self.launcher.acp.mark_goal_done_open(&goal.id);
+                    return Ok(());
+                }
+                None => {
+                    self.hold_goal_attention(
+                        &goal.id,
+                        &situation,
+                        "the orchestrator was already told this situation".to_string(),
+                    );
+                    return Ok(());
+                }
+            }
         }
         let template = prompts::template_for(PromptKind::GoalAttention);
         let text = prompts::goal_attention_briefing(template, goal, &situation);
@@ -501,6 +526,16 @@ impl super::Scheduler {
         info!(goal = %goal.id, session = %orchestrator.id, "the goal's tasks need the orchestrator");
         self.goal_told.insert(goal.id.clone(), situation.clone());
         self.goal_held.remove(&goal.id);
+        if every_task_done(tasks) {
+            let repeats = self.goal_done.get(&goal.id).map_or(0, |d| d.repeats);
+            self.goal_done.insert(
+                goal.id.clone(),
+                GoalDone {
+                    repeats: repeats + u32::from(repeating),
+                    last: Instant::now(),
+                },
+            );
+        }
         Ok(())
     }
 
@@ -571,14 +606,18 @@ fn goal_attention(tasks: &[Task]) -> Option<String> {
     // Every task done is the end of the goal, and it is worth saying on its
     // own line: a goal that ends with a task cancelled and the rest finished
     // is still a goal that is over.
-    let done = !tasks.is_empty()
-        && tasks
-            .iter()
-            .all(|t| matches!(t.status(), TaskStatus::Finished | TaskStatus::Cancelled));
-    if done {
+    if every_task_done(tasks) {
         lines.push("- Every task is done.".to_string());
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Whether a goal has tasks and each one is finished or cancelled.
+pub(crate) fn every_task_done(tasks: &[Task]) -> bool {
+    !tasks.is_empty()
+        && tasks
+            .iter()
+            .all(|t| matches!(t.status(), TaskStatus::Finished | TaskStatus::Cancelled))
 }
 
 #[cfg(test)]

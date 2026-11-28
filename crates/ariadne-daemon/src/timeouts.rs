@@ -152,6 +152,11 @@ pub struct Timeouts {
     /// about what a wake alone does lengthens it, so the tick cannot do the
     /// work the wake is being watched for.
     pub full_reconcile: Duration,
+    /// How long the daemon waits before it sends "Every task is done" to an
+    /// idle orchestrator again, at most three times, while the goal stays
+    /// active (009, rule 30). One more interval after the third repeat, the
+    /// goal gets a needs-attention item (031).
+    pub goal_done_repeat: Duration,
     /// How often the write-ahead log is folded back into the database
     /// (`crate::checkpoint`). Nothing waits on it: it is the period of a
     /// clock, and a tick that finds readers in the way costs the next one
@@ -222,6 +227,7 @@ impl Default for Timeouts {
             forge_rate_limit_pause: Duration::from_secs(900),
             forge_poll_backoff_cap: Duration::from_secs(3600),
             forge_wake_debounce: Duration::from_secs(5),
+            goal_done_repeat: Duration::from_secs(600),
             checkpoint: Duration::from_secs(30),
             telemetry_retention: Duration::from_secs(3600),
             dead_launch_patience: Duration::from_secs(30),
