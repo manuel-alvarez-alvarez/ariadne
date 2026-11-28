@@ -4536,7 +4536,7 @@ async fn a_subagent_lane_refreshes_for_new_messages_without_new_tool_steps() {
     assert!(screen.contains("New lane message"), "{screen}");
 }
 
-async fn a_cached_call_finishes_inside_its_closed_run(lane: &str) {
+async fn a_cached_call_finishes_inside_its_closed_run(lane: &str, header_read: bool) {
     let mut running_call = call("c1", "t1", "Cached command", "running");
     running_call["lane"] = json!(lane);
     let mut segment = one_run();
@@ -4559,10 +4559,12 @@ async fn a_cached_call_finishes_inside_its_closed_run(lane: &str) {
     } else {
         let mut header = initial.clone();
         header["lane"] = json!(lane);
-        stub.lane_headers.push((
-            ("t1".into(), lane.into()),
-            serde_json::from_value(header).unwrap(),
-        ));
+        if header_read {
+            stub.lane_headers.push((
+                ("t1".into(), lane.into()),
+                serde_json::from_value(header).unwrap(),
+            ));
+        }
         stub.lanes.push((
             ("t1".into(), lane.into()),
             vec![serde_json::from_value(running_call.clone()).unwrap()],
@@ -4575,11 +4577,13 @@ async fn a_cached_call_finishes_inside_its_closed_run(lane: &str) {
     }
     keys.extend([ctrl('o'), ctrl('o')]);
     let screen = run(&mut app, &mut stub, vec![frame], keys).await.join("\n");
-    assert_eq!(
-        stub.page_reads.lock().unwrap().len(),
-        1,
-        "the open run was read before it closed"
-    );
+    if header_read {
+        assert_eq!(
+            stub.page_reads.lock().unwrap().len(),
+            1,
+            "the open run was read before it closed"
+        );
+    }
     assert!(
         screen.contains("Cached command"),
         "the running call stays outside the closed fold: {screen}"
@@ -4615,10 +4619,15 @@ async fn a_cached_call_finishes_inside_its_closed_run(lane: &str) {
 
 #[tokio::test]
 async fn a_cached_running_call_enters_its_closed_fold_when_the_turn_finishes() {
-    a_cached_call_finishes_inside_its_closed_run(MAIN_LANE).await;
+    a_cached_call_finishes_inside_its_closed_run(MAIN_LANE, true).await;
 }
 
 #[tokio::test]
 async fn a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
-    a_cached_call_finishes_inside_its_closed_run("sub1").await;
+    a_cached_call_finishes_inside_its_closed_run("sub1", true).await;
+}
+
+#[tokio::test]
+async fn a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
+    a_cached_call_finishes_inside_its_closed_run("sub1", false).await;
 }

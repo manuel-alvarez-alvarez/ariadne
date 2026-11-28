@@ -30,6 +30,13 @@ impl App {
                 *held = step.clone();
             }
         }
+        if let Some(steps) = self.lanes.get_mut(&(turn.to_string(), lane.to_string()))
+            && let Some(held) = steps
+                .iter_mut()
+                .find(|held| crate::trajectory::step_id(held) == id)
+        {
+            *held = step.clone();
+        }
         if let Some(held) = self
             .lane_turns
             .get_mut(&(turn.to_string(), lane.to_string()))

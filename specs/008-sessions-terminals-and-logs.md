@@ -159,6 +159,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `ariadne-console::app::tests::a_segment_run_keeps_notices_outside_its_fold_and_groups_reads_inside`,
     `ariadne-console::app::tests::a_cached_running_call_enters_its_closed_fold_when_the_turn_finishes`,
     `ariadne-console::app::tests::a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes`,
+    `ariadne-console::app::tests::a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes`,
     `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
 43. The screen has two zones: the transcript and the input. The input zone has the keys at the start.
     Tab gives the keys to the transcript, with the cursor on its newest selectable item.
