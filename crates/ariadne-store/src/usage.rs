@@ -7,7 +7,6 @@
 //! over those rows, grouped by whatever the reader groups by, and a session
 //! nothing has reported for sums to zero rather than to nothing.
 
-use ariadne_core::id::new_id;
 use ariadne_core::{Seat, TokenUsage};
 
 use crate::{Change, Result, Store, now};
@@ -59,14 +58,17 @@ impl Store {
         source: &str,
         usage: TokenUsage,
     ) -> Result<Option<TokenUsage>> {
-        self.write_session_usage(session_id, source, usage, &new_id())
+        self.write_session_usage(session_id, source, usage, None)
             .await
     }
 
-    /// The same write for the report an event carries. Every write is stamped
-    /// with an id that grows with time, the event's own here, and one that is
-    /// older than the stamp already held is dropped: a report seen again
-    /// after a newer one never replaces it, whatever its counters say.
+    /// The same write for the report an event carries. Every write is
+    /// stamped with a position in the event table: the event's own row here,
+    /// and the newest row so far for a write made outside an event. The
+    /// position is stored, so it holds across restarts and never depends on
+    /// the wall clock. A report whose position is behind the stamp already
+    /// held is dropped: one seen again after a newer write never replaces it,
+    /// whatever its counters say.
     pub async fn upsert_session_usage_of_event(
         &self,
         session_id: &str,
@@ -74,7 +76,7 @@ impl Store {
         usage: TokenUsage,
         event_id: &str,
     ) -> Result<Option<TokenUsage>> {
-        self.write_session_usage(session_id, source, usage, event_id)
+        self.write_session_usage(session_id, source, usage, Some(event_id))
             .await
     }
 
@@ -83,9 +85,22 @@ impl Store {
         session_id: &str,
         source: &str,
         usage: TokenUsage,
-        report_id: &str,
+        event_id: Option<&str>,
     ) -> Result<Option<TokenUsage>> {
         let mut tx = self.w().begin().await?;
+        let report_seq: i64 = match event_id {
+            Some(id) => {
+                sqlx::query_scalar("SELECT rowid FROM agent_events WHERE id = ?")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await?
+            }
+            None => {
+                sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) FROM agent_events")
+                    .fetch_one(&mut *tx)
+                    .await?
+            }
+        };
         let held: Option<(i64, i64, i64)> = sqlx::query_as(
             "SELECT input_tokens, cached_input_tokens, output_tokens
                FROM session_usage WHERE session_id = ? AND source = ?",
@@ -96,7 +111,7 @@ impl Store {
         .await?;
         let written = sqlx::query(
             "INSERT INTO session_usage (session_id, source, input_tokens,
-                                        cached_input_tokens, output_tokens, updated_at, report_id)
+                                        cached_input_tokens, output_tokens, updated_at, report_seq)
              VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (session_id, source) DO UPDATE
                 SET input_tokens        = excluded.input_tokens,
@@ -106,8 +121,9 @@ impl Store {
                                                  OR cached_input_tokens <> excluded.cached_input_tokens
                                                  OR output_tokens       <> excluded.output_tokens
                                                THEN excluded.updated_at ELSE updated_at END,
-                    report_id           = excluded.report_id
-              WHERE report_id IS NULL OR report_id < excluded.report_id",
+                    report_seq          = excluded.report_seq
+              WHERE report_seq IS NULL OR report_seq < excluded.report_seq
+                 OR (? AND report_seq = excluded.report_seq)",
         )
         .bind(session_id)
         .bind(source)
@@ -115,7 +131,8 @@ impl Store {
         .bind(stored(usage.cached_input_tokens))
         .bind(stored(usage.output_tokens))
         .bind(now())
-        .bind(report_id)
+        .bind(report_seq)
+        .bind(event_id.is_none())
         .execute(&mut *tx)
         .await?
         .rows_affected()
