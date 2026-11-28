@@ -1824,13 +1824,13 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     only until the first snapshot. `thinking` and `running` show only while
     `session.running_turn_id` names a turn, and the composer shows Stop only
     then (rule 22). `waiting for you` shows in the warning colour while a
-    permission or a question is open. The title of the tool is cut with an
+    permission or a question is open, whether a turn runs or not. The title of the tool is cut with an
     ellipsis and takes no more than half of the row
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
     `::shows waiting for you in the warning colour while a permission or a question is open`,
+    `::shows waiting for you for an open question while no turn runs`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the state word and the busy state from the trajectory once its snapshot came`,
-    `::shows no waiting-for-you activity for an open question while no turn runs`,
     `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`).
     Row 2 shows these facts, in this order: the seat, the step, the host, the
     agent, the model, the effort, the mode, the context, the tokens and the
@@ -1841,34 +1841,28 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     from `session.mode`, else from the config option of category `mode`, and
     the model shows by the name of its config option where there is one. The
     context is a share of the window. It shows in the warning colour from 80%
-    and in the danger colour from 95%. Each fact has an accessible name that
+    and in the danger colour from 95%, compared before the share is rounded. Each fact has an accessible name that
     says what it is, such as `Model: Opus 5.5` or `Context used: 25%`
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the seat, the step, the host, the agent, the model, the effort, the mode, the context, the tokens and the cost in order, named`,
     `::takes the seat, the step, the host, the agent, the model and the effort from the session state, and follows a session_patch`,
     `::shows the context in the warning colour from 80% and in the danger colour from 95%`,
     `::shows the mode one time when the mode state and a mode option both name it`,
     `::counts no running subagent in the status row, and draws no bar of views for one`).
-    Row 2 drops whole facts when it is narrow, and never cuts a fact to a part
-    of its words or draws text over other text. The rank, the last to drop
-    first: the cost, the tokens, the mode, the effort, the agent, the host and
-    the step. The seat, the model and the context drop last: no width of the
-    row drops them. The row is a container, and each fact that can drop shows
-    from a width of the row: the step from 21rem, the host 25rem, the agent
-    31rem, the effort 34rem, the mode 38rem, the tokens 43rem and the cost
-    47rem. The row also wraps inside a clip of exactly one line, with its
-    padding outside the clip, so a fact that still does not fit drops out of
-    view with every fact after it
+    Row 2 drops whole facts when it is too narrow, and never cuts a fact to a
+    part of its words or draws text over other text. The row measures each
+    fact at its whole width and its own width, and drops facts until the rest
+    fit. The rank, the first to drop first: the cost, the tokens, the mode,
+    the effort, the agent, the host and the step. The seat, the model and the
+    context have no rank and drop last: the row drops a long step or host
+    before it drops them. The row also wraps inside a clip of exactly one
+    line, with its padding outside the clip, as a backstop for the facts that
+    never drop
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::drops whole facts of a narrow second row in rank order, and the seat, the model and the context last`,
+    `::keeps the seat, the model and the context when a long step fills the row`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`).
-    jsdom lays out nothing, so the tests assert classes. The widths have a
-    browser proof: headless Chrome on the built stylesheet, with a pill, a
-    model name of 15 characters and all ten facts, at a panel of 34rem (the
-    narrowest), 40rem and 50rem. At 34rem the seat, the step, the host, the
-    agent, the model and the context showed whole on one line and the effort,
-    the mode, the tokens and the cost dropped. At 40rem the effort and the
-    mode came back, and at 50rem all ten facts showed. No two facts overlapped
-    and no fact was cut. The row does not count the running subagents: the
-    strip of rule 99i links them
+    jsdom lays out nothing, so those tests give the widths.
+    The row does not count the
+    running subagents: the strip of rule 99i links them
 99c. A warning note and a compaction always show as lines of their turn,
     whatever the fold, and an error shows as rule 94 says. The console takes
     the warning notes and the compactions from the `notices` field of the

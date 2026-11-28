@@ -5,9 +5,9 @@
  * running turn. The second shows the session's facts, from the session state
  * of the trajectory and not from the URL: the seat, the step, the host, the
  * agent, the model, the effort, the mode, the context, the tokens and the
- * cost, in that order. The row is one line at every width: a fact that does
- * not fit is dropped whole, never cut, and the facts drop in the rank of
- * `DROP`.
+ * cost, in that order. The row is one line at every width: the facts that do
+ * not fit are dropped whole, never cut, and they drop in the rank of `DROP`,
+ * measured against the width of each fact.
  *
  * The subtitle is the title the agent gave the session, else the heading the
  * session panel shows.
@@ -28,21 +28,11 @@ const CONTEXT_WARN = 80
 const CONTEXT_DANGER = 95
 
 /**
- * The widths of the row, in rem, from which each fact that can drop shows.
- * Highest rank last to drop: the seat, the model and the context never take
- * a class here. Then, as the row narrows, the step, the host, the agent, the
- * effort, the mode, the tokens and the cost go, the cost first. Written whole
- * so the stylesheet sees each class.
+ * The rank at which each fact that can drop leaves a row that is too narrow:
+ * the highest first. The seat, the model and the context take none, so they
+ * drop last, and only the clip of the row ever takes them.
  */
-const DROP = {
-  step: "hidden @min-[21rem]:list-item",
-  host: "hidden @min-[25rem]:list-item",
-  agent: "hidden @min-[31rem]:list-item",
-  effort: "hidden @min-[34rem]:list-item",
-  mode: "hidden @min-[38rem]:list-item",
-  tokens: "hidden @min-[43rem]:list-item",
-  cost: "hidden @min-[47rem]:list-item",
-} as const
+const DROP = { step: 1, host: 2, agent: 3, effort: 4, mode: 5, tokens: 6, cost: 7 } as const
 
 export function TrajectoryStatus({
   status,
@@ -160,16 +150,17 @@ function stateFacts(session: SessionState, tokens: TokenTotals): StatusFact[] {
     facts.push({ key: "mode", text: `mode ${mode}`, name: `Mode: ${mode}`, drop: DROP.mode })
   const context = session.context
   if (context && context.size > 0) {
-    const share = Math.round((context.used / context.size) * 100)
+    const exact = (context.used / context.size) * 100
+    const share = Math.round(exact)
     facts.push({
       key: "context",
       text: `context ${share}%`,
       name: `Context used: ${share}%`,
       hint: `${formatTokens(context.used)} of ${formatTokens(context.size)} tokens`,
       tone:
-        share >= CONTEXT_DANGER
+        exact >= CONTEXT_DANGER
           ? "text-status-danger-fg"
-          : share >= CONTEXT_WARN
+          : exact >= CONTEXT_WARN
             ? "text-status-warn"
             : undefined,
     })

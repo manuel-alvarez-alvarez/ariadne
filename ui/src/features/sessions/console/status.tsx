@@ -9,7 +9,7 @@ import {
   PlugZapIcon,
   RotateCcwIcon,
 } from "lucide-react"
-import type { ReactNode } from "react"
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react"
 
 import { IconButton } from "@/components/icon-button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -94,8 +94,8 @@ export interface StatusFact {
   hint?: string
   /** The colour class of a fact that warns. */
   tone?: string
-  /** The classes that drop the fact whole on a narrow row (a container query). */
-  drop?: string
+  /** Where the fact drops when the row is too narrow: the highest first. None never drops. */
+  drop?: number
 }
 
 /** The words of the first row. */
@@ -122,9 +122,9 @@ const STATE_LOOKS: Record<StateWord, { icon: LucideIcon; tone: string; spin?: bo
  * The two status rows under the composer. The first is the state icon, the
  * state word and the clock of the running turn. The second is the session's
  * facts, in the order the caller gives. Each row is one line: the second
- * wraps inside a clip of exactly one line, so a fact that does not fit drops
- * out of sight whole with every fact after it, and a fact that carries a
- * `drop` class leaves earlier, by the width of the row. The tool of a running
+ * wraps inside a clip of exactly one line. A row too narrow for its facts
+ * drops the ones with a `drop` rank whole, the highest rank first, until the
+ * rest fit; the clip is only the backstop for facts that never drop. The tool of a running
  * turn is cut with an ellipsis at half of the first row.
  */
 export function StatusRow({
@@ -141,7 +141,7 @@ export function StatusRow({
   const look = STATE_LOOKS[state]
   const Icon = look.icon
   return (
-    <section aria-label="Session status" className="@container border-t px-3 py-1">
+    <section aria-label="Session status" className="border-t px-3 py-1">
       <div
         data-row="state"
         className={cn(
@@ -164,24 +164,89 @@ export function StatusRow({
           <span className="shrink-0 text-muted-foreground">{clock(turn.seconds)}</span>
         )}
       </div>
+      <Facts facts={facts} />
+    </section>
+  )
+}
+
+const FACT_GAP_PX = 12
+
+/**
+ * The facts of the second row. A copy of every fact, unseen, is measured at
+ * its whole width; the row then shows the facts that fit its own width, and
+ * drops the others whole in rank order. Where the row has no layout yet, all
+ * show.
+ */
+function Facts({ facts }: { facts: StatusFact[] }) {
+  const list = useRef<HTMLUListElement>(null)
+  const ghost = useRef<HTMLUListElement>(null)
+  const [dropped, setDropped] = useState("")
+  const [width, setWidth] = useState(0)
+
+  useLayoutEffect(() => {
+    const element = list.current
+    if (!element) return
+    setWidth(element.clientWidth)
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const widths = [...(ghost.current?.children ?? [])].map(
+      (child) => (child as HTMLElement).offsetWidth,
+    )
+    setDropped(fitFacts(facts, widths, width).join(" "))
+  }, [facts, width])
+
+  const gone = dropped.split(" ")
+  return (
+    <div className="relative h-4 overflow-hidden">
       <ul
+        ref={list}
         aria-label="Session facts"
         data-row="facts"
         className="flex h-4 flex-wrap items-center gap-x-3 overflow-hidden whitespace-nowrap font-mono text-xs leading-4 text-muted-foreground *:h-4"
       >
+        {facts
+          .filter((fact) => !gone.includes(fact.key))
+          .map((fact) => (
+            <li key={fact.key} aria-label={fact.name} title={fact.hint} className={fact.tone}>
+              {fact.text}
+            </li>
+          ))}
+      </ul>
+      <ul
+        ref={ghost}
+        aria-hidden
+        className="pointer-events-none invisible absolute top-0 left-0 flex w-max items-center gap-x-3 whitespace-nowrap font-mono text-xs leading-4 *:h-4"
+      >
         {facts.map((fact) => (
-          <li
-            key={fact.key}
-            aria-label={fact.name}
-            title={fact.hint}
-            className={cn(fact.tone, fact.drop)}
-          >
-            {fact.text}
-          </li>
+          <li key={fact.key}>{fact.text}</li>
         ))}
       </ul>
-    </section>
+    </div>
   )
+}
+
+/** The keys to drop so that the rest fit `room` pixels: the highest rank first, never a fact with no rank. */
+function fitFacts(facts: StatusFact[], widths: number[], room: number): string[] {
+  if (room <= 0 || widths.length !== facts.length) return []
+  const kept = new Set(facts.map((fact) => fact.key))
+  const total = () =>
+    facts.reduce((sum, fact, at) => (kept.has(fact.key) ? sum + (widths[at] ?? 0) : sum), 0) +
+    FACT_GAP_PX * Math.max(0, kept.size - 1)
+  const order = facts
+    .filter((fact) => fact.drop !== undefined)
+    .sort((a, b) => (b.drop ?? 0) - (a.drop ?? 0))
+  const dropped: string[] = []
+  for (const fact of order) {
+    if (total() <= room) break
+    kept.delete(fact.key)
+    dropped.push(fact.key)
+  }
+  return dropped
 }
 
 export function StreamStatusLine({

@@ -773,10 +773,9 @@ function TrajectoryPane({
     : (usage ?? { input: 0, output: 0 })
   const waiting =
     pending !== undefined ||
-    (running &&
-      state.turns.some((turn) =>
-        turn.attention.some((step) => step.type === "question" && step.state === "open"),
-      ))
+    state.turns.some((turn) =>
+      turn.attention.some((step) => step.type === "question" && step.state === "open"),
+    )
   const shown = shownTurns(state)
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)

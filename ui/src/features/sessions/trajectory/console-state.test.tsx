@@ -9,7 +9,7 @@
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, expect, it } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
@@ -42,6 +42,10 @@ type CompactionStep = Extract<StepDto, { type: "compaction" }>
 const requests: { method: string; path: string; query: URLSearchParams }[] = []
 /** Replies by `GET path`, else the steps of no turn, else the open questions, else an empty 204. */
 let replies: Record<string, (Response | (() => Promise<Response>))[]> = {}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 beforeEach(() => {
   updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
@@ -281,9 +285,28 @@ it("shows the context in the warning colour from 80% and in the danger colour fr
   expect(colourOf(80)).toContain("text-status-warn")
   expect(colourOf(94)).toContain("text-status-warn")
   expect(colourOf(95)).toContain("text-status-danger-fg")
+  // The share is not rounded before it meets a threshold.
+  expect(colourOf(79.5)).not.toMatch(/status-warn|status-danger/)
+  expect(colourOf(94.5)).not.toContain("text-status-danger-fg")
 })
 
-it("drops whole facts of a narrow second row in rank order, and the seat, the model and the context last", () => {
+/** Lay the row out: each fact is `width` px wide, the facts row `room`, and `wide` facts by label are wider. */
+function layOut(room: number, widthOf: (text: string) => number) {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.getAttribute("aria-label") === "Session facts" ? room : 0
+  })
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.parentElement?.getAttribute("aria-hidden") === "true"
+      ? widthOf(this.textContent ?? "")
+      : 0
+  })
+}
+
+function allFacts(): TrajectorySnapshotDto {
   const snapshot = aSnapshot([aTurn()])
   snapshot.session = {
     ...snapshot.session,
@@ -294,18 +317,51 @@ it("drops whole facts of a narrow second row in rank order, and the seat, the mo
     cost: { amount: 1, currency: "USD" },
     usage: { input_tokens: 10, output_tokens: 10, cached_input_tokens: 0 },
   }
-  renderConsole(snapshot)
+  return snapshot
+}
 
-  const minRem = (label: RegExp) => {
-    const match = screen.getByLabelText(label).className.match(/@min-\[(\d+)rem\]/)
-    return match ? Number(match[1]) : 0
+const shownFacts = () =>
+  within(screen.getByRole("list", { name: "Session facts" }))
+    .queryAllByRole("listitem")
+    .map((fact) => fact.getAttribute("aria-label")?.split(":")[0])
+
+it("drops whole facts of a narrow second row in rank order, and the seat, the model and the context last", () => {
+  // Ten facts of 100 px and nine gaps of 12 px need 1108 px.
+  layOut(1108, () => 100)
+  renderConsole(allFacts())
+  expect(shownFacts()).toHaveLength(10)
+  cleanup()
+
+  // Each narrower room drops the next fact in rank: cost, tokens, mode, effort, agent, host, step.
+  const order = ["Cost", "Tokens", "Mode", "Effort", "Agent", "Host", "Step"]
+  let left = [
+    "Seat",
+    "Step",
+    "Host",
+    "Agent",
+    "Model",
+    "Effort",
+    "Mode",
+    "Context used",
+    "Tokens",
+    "Cost",
+  ]
+  for (const gone of order) {
+    layOut(left.length * 100 + (left.length - 1) * 12 - 1, () => 100)
+    renderConsole(allFacts())
+    left = left.filter((name) => name !== gone)
+    expect(shownFacts()).toEqual(left)
+    cleanup()
+    vi.restoreAllMocks()
   }
-  const rank = [/^Cost/, /^Tokens/, /^Mode:/, /^Effort/, /^Agent/, /^Host/, /^Step/].map(minRem)
-  // The lowest rank needs the widest row, and each fact shows from a narrower row than the one before.
-  expect(rank).toEqual([...rank].sort((x, y) => y - x))
-  expect(new Set(rank).size).toBe(rank.length)
-  for (const last of [/^Seat/, /^Model/, /^Context used/]) expect(minRem(last)).toBe(0)
-  expect(screen.getByRole("region", { name: "Session status" }).className).toContain("@container")
+  expect(left).toEqual(["Seat", "Model", "Context used"])
+})
+
+it("keeps the seat, the model and the context when a long step fills the row", () => {
+  layOut(500, (text) => (text === "develop" ? 400 : 100))
+  renderConsole(allFacts())
+
+  expect(shownFacts()).toEqual(["Seat", "Model", "Context used"])
 })
 
 it("shows waiting for you in the warning colour while a permission or a question is open", () => {
@@ -323,6 +379,17 @@ it("shows waiting for you in the warning colour while a permission or a question
   renderConsole(aSnapshot([{ ...turn, attention: [aQuestionStep(turn.id)] }]), "running")
   expect(state().textContent).toContain("waiting for you")
   expect(state().className).toContain("text-status-warn")
+})
+
+it("shows waiting for you for an open question while no turn runs", () => {
+  const turn = aTurn()
+  renderConsole(aSnapshot([{ ...turn, attention: [aQuestionStep(turn.id)] }]), "running")
+
+  const state = screen
+    .getByRole("region", { name: "Session status" })
+    .querySelector("[data-row=state]") as HTMLElement
+  expect(state.textContent).toBe("waiting for you")
+  expect(state.className).toContain("text-status-warn")
 })
 
 it("words the state as starting, idle, thinking, running with the tool, failed or ended", () => {
@@ -437,7 +504,7 @@ it("shows the mode one time when the mode state and a mode option both name it",
   renderConsole(snapshot)
 
   const row = screen.getByRole("region", { name: "Session status" })
-  expect(row.textContent?.match(/mode/gi)).toHaveLength(1)
+  expect(within(row).getAllByLabelText(/^Mode/)).toHaveLength(1)
 })
 
 it("counts no running subagent in the status row, and draws no bar of views for one", () => {
