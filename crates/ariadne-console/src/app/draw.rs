@@ -1,6 +1,6 @@
-//! The whole screen, drawn from the state: the bar of the tabs, the
+//! The whole screen, drawn from the state: the strip of subagent links, the
 //! transcript of turns or the steps of a subagent, the plan, the permission or the question above the input, the suggestion
-//! list, the input box and the bottom row, and over them the list of keys.
+//! list, the input box and the two status rows, and over them the list of keys.
 
 use ratatui::Frame as Draw;
 use ratatui::layout::Rect;
@@ -31,7 +31,7 @@ pub(super) const FOLDED: &str = "▸ ";
 pub(super) const UNFOLDED: &str = "▾ ";
 /// The marks of a turn or a step that was cancelled, and of a question.
 const CANCELLED: &str = "⊘";
-const WAITS: &str = "?";
+pub(super) const WAITS: &str = "?";
 const NOTE: &str = "·";
 /// How far a step row is indented under its turn, and its body under it.
 /// Each level of a subagent adds [`DEPTH_INDENT`].
@@ -74,8 +74,8 @@ impl App {
     pub fn render(&self, frame: &mut Draw) {
         let whole = frame.area();
         let width = usize::from(whole.width);
-        let bar = self.tab_bar(width).filter(|_| whole.height > 1);
-        let bar_rows = u16::from(bar.is_some());
+        let strip = self.strip(width).filter(|_| whole.height > 1);
+        let bar_rows = u16::from(strip.is_some());
         let area = Rect::new(
             whole.x,
             whole.y + bar_rows,
@@ -83,7 +83,7 @@ impl App {
             whole.height - bar_rows,
         );
         let input = self.input.height(area.width).min(area.height);
-        let bottom = u16::from(area.height > input);
+        let bottom = area.height.saturating_sub(input).min(2);
         let below = input + bottom;
         let most = (area.height.saturating_sub(below) / 2) as usize;
         let attention = self.attention_lines(width, most);
@@ -131,12 +131,14 @@ impl App {
         let input_area = next(input);
         let bottom_area = next(bottom);
 
-        if let Some(bar) = bar {
+        let links = strip.map(|(line, links)| {
             frame.render_widget(
-                Paragraph::new(bar),
+                Paragraph::new(line),
                 Rect::new(whole.x, whole.y, whole.width, 1),
             );
-        }
+            links
+        });
+        self.layout.borrow_mut().strip = (whole.y, links.unwrap_or_default());
         self.draw_transcript(frame, transcript_area);
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
@@ -148,7 +150,10 @@ impl App {
             self.hint(),
             self.zone == Zone::Input && !self.keys_open,
         );
-        frame.render_widget(Paragraph::new(self.bottom_row(width)), bottom_area);
+        frame.render_widget(
+            Paragraph::new(Text::from(self.status_rows(width, usize::from(bottom)))),
+            bottom_area,
+        );
         if self.keys_open {
             self.draw_keys(frame, whole);
         }
@@ -802,9 +807,10 @@ impl App {
         self.form_lines(width, most).unwrap_or_default()
     }
 
-    /// The row under the input box: the state of the session and the hint
-    /// for the keys, or the state of the link while it needs saying.
-    fn bottom_row(&self, width: usize) -> Line<'static> {
+    /// The rows under the input box, `rows` of them: row 1 has the state of
+    /// the session and the hint for the keys, or the state of the link while
+    /// it needs saying, and row 2 has the facts of the session.
+    fn status_rows(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut said = Vec::new();
         if !self.live {
             said.push("reconnecting");
@@ -813,13 +819,19 @@ impl App {
             said.push("ctrl-c again to leave");
         }
         let said = (!said.is_empty()).then(|| said.join(theme::SEPARATOR));
-        status::bottom_row(
-            self.view.as_ref().map(|view| view.session()),
-            self.model.as_deref(),
-            self.name.as_deref(),
-            said.as_deref(),
-            width,
-        )
+        let view = self.view.as_ref();
+        vec![
+            status::state_row(view, said.as_deref(), width),
+            status::facts_row(
+                view.map(|view| view.session()),
+                self.model.as_deref(),
+                self.name.as_deref(),
+                width,
+            ),
+        ]
+        .into_iter()
+        .take(rows)
+        .collect()
     }
 
     /// The list of every key, over the screen, in a group for each zone. The
@@ -1416,7 +1428,7 @@ fn permission_lines(
 
 /// How long something took from `started` to `ended`, or until now while it
 /// runs.
-fn took(started: &str, ended: Option<&str>) -> Option<String> {
+pub(super) fn took(started: &str, ended: Option<&str>) -> Option<String> {
     let started = chrono::DateTime::parse_from_rfc3339(started).ok()?;
     let ended = match ended {
         Some(ended) => chrono::DateTime::parse_from_rfc3339(ended).ok()?,

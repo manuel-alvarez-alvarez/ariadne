@@ -116,14 +116,14 @@ async fn run(state: AppState, id: String, socket: WebSocket) -> Result<()> {
     let forwarder = tokio::spawn(forward(drain, outbound));
     let _ = bytes.send(status_frame(&state, &id).await);
     let _ = bytes.send(Message::binary(FULL_SCREEN_ON.to_vec()));
-    let name = name_of(&state, &id).await;
+    let (session_title, name) = names_of(&state, &id).await;
     if !name.is_empty() {
         let _ = bytes.send(Message::binary(title(&name)));
     }
 
     let mut terminal = AnsiBackend::full_screen(Pipe::new(bytes.clone()), window.clone())?;
     let mut app = App::new(&id);
-    app.named(&name);
+    app.named(&session_title);
     let mut posts = Posts {
         state: state.clone(),
         id: id.clone(),
@@ -154,17 +154,21 @@ async fn run(state: AppState, id: String, socket: WebSocket) -> Result<()> {
     outcome
 }
 
-/// The name of the session, as `ariadne session ls` shows it and the
-/// console of `ariadne attach` names it: the title behind it, its seat and
-/// its step. A session the store does not know has none.
-async fn name_of(state: &AppState, id: &str) -> String {
+/// The title of the session, which row 2 shows, and its name, which titles
+/// the window: the name is as `ariadne session ls` shows it and the console
+/// of `ariadne attach` names it, the title behind it, its seat and its step.
+/// A session the store does not know has neither.
+async fn names_of(state: &AppState, id: &str) -> (String, String) {
     let Ok(session) = state.store.get_session(id).await else {
-        return String::new();
+        return Default::default();
     };
     let title = crate::acp_sessions::title_of(state, &session).await;
     match session_dto_of(&state.store, session).await {
-        Ok(row) => session_name(title.as_deref(), row.seat, row.step.as_deref()),
-        Err(_) => String::new(),
+        Ok(row) => (
+            title.clone().unwrap_or_default(),
+            session_name(title.as_deref(), row.seat, row.step.as_deref()),
+        ),
+        Err(_) => Default::default(),
     }
 }
 

@@ -7,7 +7,7 @@
 //! detail. A subagent is one summary row, and its steps are in a tab of
 //! their own, under the bar of the tabs on the top row. The input zone is the
 //! box the next prompt is typed into, with the plan, a pending permission or
-//! an open question above it and the bottom row under it. One zone at a time
+//! an open question above it and two status rows under it. One zone at a time
 //! has the keys, and Tab moves them (008, rules 39 to 61).
 //!
 //! The console draws from the client [`View`] of the trajectory and nothing
@@ -273,6 +273,9 @@ struct Layout {
     items: Vec<Option<Item>>,
     /// The rows of the plan above the input.
     plan: Rect,
+    /// The row of the strip of subagent links, and the columns of each link
+    /// with the tab it opens: `None` is `main`.
+    strip: (u16, Vec<(u16, u16, Option<String>)>),
 }
 
 impl Layout {
@@ -351,9 +354,9 @@ pub struct App {
     /// most one notch of the wheel moves it, so no entry is skipped.
     plan_shown: Cell<usize>,
     /// The model the session was launched with, as the host read it: what
-    /// the bottom row names where the agent reports no model option.
+    /// row 2 names where the agent reports no model option.
     model: Option<String>,
-    /// What the bottom row calls the session: its title and its seat.
+    /// The title that row 2 shows for the session.
     name: Option<String>,
     /// The first line of the transcript on the screen. `None` follows the
     /// end of the transcript.
@@ -456,13 +459,14 @@ impl App {
     }
 
     /// The model the session was launched with, `<agent>:<model>`, which
-    /// the bottom row names where the agent reports no model option.
+    /// row 2 names where the agent reports no model option.
     pub fn stored_model(&mut self, model: &str) {
         let model = model.split_once(':').map_or(model, |(_, model)| model);
         self.model = (!model.is_empty()).then(|| model.to_string());
     }
 
-    /// What the bottom row calls the session; see [`session_name`].
+    /// The title that row 2 under the input shows for the session. The
+    /// window title is [`session_name`].
     pub fn named(&mut self, name: &str) {
         self.name = (!name.is_empty()).then(|| name.to_string());
     }
@@ -1336,6 +1340,19 @@ impl App {
             MouseEventKind::ScrollUp => self.scroll_by(WHEEL, false),
             MouseEventKind::ScrollDown => self.scroll_by(WHEEL, true),
             MouseEventKind::Down(MouseButton::Left) => {
+                let link = {
+                    let layout = self.layout.borrow();
+                    let (row, links) = &layout.strip;
+                    links
+                        .iter()
+                        .filter(|_| mouse.row == *row)
+                        .find(|(from, to, _)| (*from..*to).contains(&mouse.column))
+                        .map(|(_, _, tab)| tab.clone())
+                };
+                if let Some(tab) = link {
+                    self.show(tab);
+                    return Action::None;
+                }
                 let plan = self.layout.borrow().plan;
                 if mouse.row >= plan.y && mouse.row < plan.y + plan.height {
                     self.plan_open = !self.plan_open;
