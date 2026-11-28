@@ -1,6 +1,7 @@
 //! The tabs of the console (008, rule 53): `main`, the session's own
 //! transcript, and one tab for each subagent of the session, in start order.
-//! While the session has a subagent, the bar of the tabs is the top row.
+//! The strip of links on the top row opens the tabs of the subagents that
+//! run now and of the newest turn.
 
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -27,9 +28,11 @@ pub(super) struct Place {
     cursor: Option<Item>,
 }
 
-/// One tab of the bar: the state mark of its subagent, where it has one, its
-/// name and whether it is on the screen.
+/// One tab of the strip: the tab it opens (`None` for `main`), the state
+/// mark of its subagent, where it has one, its name and whether it is on the
+/// screen.
 struct Tab {
+    target: Option<String>,
     mark: Option<(&'static str, Style)>,
     name: String,
     active: bool,
@@ -179,35 +182,54 @@ impl App {
         self.settle();
     }
 
-    /// The bar of the tabs at `width`, while the session has a subagent.
-    /// Names are cut before a tab leaves the bar, and the state marks stay.
-    /// From five columns, the active tab, its mark and the marks of the
-    /// tabs past the edges fit whole.
-    pub(super) fn tab_bar(&self, width: usize) -> Option<Line<'static>> {
-        let subagents = self.subagents();
-        if subagents.is_empty() {
+    /// The strip of links at `width`, with the columns of each link and the
+    /// tab it opens. It links each subagent that runs now and each subagent
+    /// of the newest turn, and the subagent on the screen, after `main` while
+    /// a subagent tab is open. No subagent that qualifies and `main` on the
+    /// screen: no strip.
+    /// Names are cut before a link leaves the strip, and the state marks
+    /// stay. From five columns, the active tab, its mark and the marks of
+    /// the links past the edges fit whole.
+    pub(super) fn strip(&self, width: usize) -> Option<(Line<'static>, Vec<Link>)> {
+        let newest = self
+            .view
+            .as_ref()
+            .and_then(|view| view.turns().last())
+            .map(|turn| turn.id.as_str());
+        let mut tabs = Vec::new();
+        if self.tab.is_some() {
+            tabs.push(Tab {
+                target: None,
+                mark: None,
+                name: MAIN.to_string(),
+                active: false,
+            });
+        }
+        tabs.extend(
+            self.subagents()
+                .into_iter()
+                .filter(|subagent| {
+                    let active = self.tab.as_deref() == Some(subagent.subagent_id.as_str());
+                    active || runs(subagent) || Some(subagent.turn_id.as_str()) == newest
+                })
+                .map(|subagent| Tab {
+                    target: Some(subagent.subagent_id.clone()),
+                    mark: Some(subagent_mark(subagent)),
+                    name: subagent
+                        .title
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
+                    active: self.tab.as_deref() == Some(subagent.subagent_id.as_str()),
+                }),
+        );
+        if tabs.is_empty() {
             return None;
         }
-        let mut tabs = vec![Tab {
-            mark: None,
-            name: MAIN.to_string(),
-            active: self.tab.is_none(),
-        }];
-        tabs.extend(subagents.iter().map(|subagent| {
-            Tab {
-                mark: Some(subagent_mark(subagent)),
-                name: subagent
-                    .title
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .to_string(),
-                active: self.tab.as_deref() == Some(subagent.subagent_id.as_str()),
-            }
-        }));
         let longest = tabs
             .iter()
-            .skip(1)
+            .filter(|tab| tab.mark.is_some())
             .map(|tab| wrap::width(&tab.name))
             .max()
             .unwrap_or(0);
@@ -218,11 +240,7 @@ impl App {
         };
         let least = LEAST_NAME.min(longest);
         if let Some(name) = (least..=longest).rev().find(|name| total(*name) <= width) {
-            return Some(Line::from(
-                tabs.iter()
-                    .flat_map(|tab| tab.spans(tab.room(name)))
-                    .collect::<Vec<_>>(),
-            ));
+            return Some(laid(&tabs, 0, tabs.len(), false, |tab, _| tab.room(name)));
         }
         // The tabs round the active one, out to the right and then to the
         // left, with a column on each side for the mark of more tabs. The
@@ -244,11 +262,50 @@ impl App {
             from -= 1;
             used += tabs[from].width(name(from));
         }
-        let mut spans = vec![Span::raw(if from > 0 { MORE_LEFT } else { " " })];
-        spans.extend((from..to).flat_map(|at| tabs[at].spans(name(at))));
-        if to < tabs.len() {
-            spans.push(Span::raw(MORE_RIGHT));
-        }
-        Some(Line::from(spans))
+        Some(laid(&tabs, from, to, true, |_, at| name(at)))
     }
+}
+
+/// The columns of a link and the tab it opens: `None` is `main`.
+pub(super) type Link = (u16, u16, Option<String>);
+
+/// Whether the subagent runs now.
+fn runs(subagent: &SubagentStepDto) -> bool {
+    match subagent.state.as_deref() {
+        Some("completed" | "failed" | "cancelled") => false,
+        _ => subagent.ended_at.is_none(),
+    }
+}
+
+/// The line of `tabs[from..to]`, each cut to the columns `name` gives it
+/// from its place, and the columns of its links. With `edges`, a column on
+/// each side holds the mark of the tabs past it.
+fn laid(
+    tabs: &[Tab],
+    from: usize,
+    to: usize,
+    edges: bool,
+    name: impl Fn(&Tab, usize) -> usize,
+) -> (Line<'static>, Vec<Link>) {
+    let mut spans = Vec::new();
+    if edges {
+        spans.push(Span::raw(if from > 0 { MORE_LEFT } else { " " }));
+    }
+    let mut links = Vec::new();
+    let mut column = spans.len();
+    for (at, tab) in tabs.iter().enumerate().take(to).skip(from) {
+        let drawn = tab.spans(name(tab, at));
+        let width: usize = drawn.iter().map(|span| wrap::width(&span.content)).sum();
+        links.push((
+            u16::try_from(column).unwrap_or(u16::MAX),
+            u16::try_from(column + width).unwrap_or(u16::MAX),
+            tab.target.clone(),
+        ));
+        column += width;
+        spans.extend(drawn);
+    }
+    if edges && to < tabs.len() {
+        spans.push(Span::raw(MORE_RIGHT));
+    }
+    (Line::from(spans), links)
 }

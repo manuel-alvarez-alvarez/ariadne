@@ -316,8 +316,8 @@ async fn the_terminal_draws_the_full_screen_console_at_the_client_size() {
     let rows: Vec<&str> = screen.lines().collect();
     assert_eq!(rows.len(), 40, "the console fills the terminal:\n{screen}");
     assert!(
-        rows[39].ends_with(READY),
-        "the bottom row is the last row:\n{screen}"
+        rows[38].ends_with(READY) && rows[39].starts_with(" agent · develop"),
+        "the two status rows are the last rows:\n{screen}"
     );
     assert!(
         rows[1].contains("▸") && rows[1].contains("1 step") && rows[2].contains("done"),
@@ -330,7 +330,7 @@ async fn the_terminal_draws_the_full_screen_console_at_the_client_size() {
 /// terminal window is titled with it while the console is open and given its
 /// title back when the console closes.
 #[tokio::test]
-async fn the_terminal_names_the_session_in_the_bottom_row_and_the_window_title() {
+async fn the_terminal_shows_the_title_in_row_2_and_names_the_window_with_the_session_name() {
     let (_dir, _stub, h, session, address) = idle_daemon().await;
     let task = h
         .store
@@ -344,10 +344,11 @@ async fn the_terminal_names_the_session_in_the_bottom_row_and_the_window_title()
         .read_until("the console", |screen| screen.contains(READY))
         .await;
     let screen = client.screen();
-    let bottom = screen.lines().last().unwrap();
+    let facts = screen.lines().last().unwrap();
     assert!(
-        bottom.starts_with(&format!(" ◐ · {name}")) || bottom.starts_with(&format!(" ● · {name}")),
-        "the name follows the state mark:\n{bottom}"
+        facts.starts_with(" agent · develop · local · stub")
+            && facts.ends_with(&format!(" · {}", task.title)),
+        "row 2 has the seat, the step and, last, the title:\n{facts}"
     );
     let set = format!("\x1b]0;{name}\x07");
     assert!(
@@ -621,7 +622,7 @@ async fn ctrl_c_twice_or_ctrl_d_closes_the_socket_and_the_session_stays_alive() 
 }
 
 /// A resize sent after the first draw draws the whole screen again at the new
-/// size: the bottom row moves to the new last row, and no row of the old screen
+/// size: the two status rows move to the new last rows, and no row of the old screen
 /// is left under or beside it.
 #[tokio::test]
 async fn a_resize_redraws_at_the_new_size() {
@@ -639,7 +640,7 @@ async fn a_resize_redraws_at_the_new_size() {
         .read_until("the console redrawn at 20 rows", |screen| {
             screen
                 .lines()
-                .nth(19)
+                .nth(18)
                 .is_some_and(|row| row.ends_with(READY))
         })
         .await;
@@ -687,8 +688,8 @@ async fn a_click_message_opens_and_closes_the_turn_under_it() {
 async fn a_wheel_message_scrolls_the_transcript() {
     let (_dir, _stub, _h, session, address) = idle_daemon().await;
     // The transcript has three lines and one row to show them in: the
-    // screen less the box and the bottom row.
-    let mut client = Client::open(address, &session.id, 100, 6).await;
+    // screen less the box and the two status rows.
+    let mut client = Client::open(address, &session.id, 100, 7).await;
     client
         .read_until("the end of the transcript", |screen| {
             screen.contains("done") && screen.contains(READY)
