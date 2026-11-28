@@ -63,8 +63,8 @@ impl Store {
     }
 
     /// The same write for the report an event carries. Every write is
-    /// stamped with a position in the event table: the event's own row here,
-    /// and the newest row so far for a write made outside an event. The
+    /// stamped with a durable sequence: the event's position here, and a
+    /// new position for a write made outside an event. The
     /// position is stored, so it holds across restarts and never depends on
     /// the wall clock. A report whose position is behind the stamp already
     /// held is dropped: one seen again after a newer write never replaces it,
@@ -90,15 +90,17 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let report_seq: i64 = match event_id {
             Some(id) => {
-                sqlx::query_scalar("SELECT rowid FROM agent_events WHERE id = ?")
+                sqlx::query_scalar("SELECT report_seq FROM agent_events WHERE id = ?")
                     .bind(id)
                     .fetch_one(&mut *tx)
                     .await?
             }
             None => {
-                sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) FROM agent_events")
-                    .fetch_one(&mut *tx)
-                    .await?
+                sqlx::query_scalar(
+                    "UPDATE usage_report_order SET position = position + 1 RETURNING position",
+                )
+                .fetch_one(&mut *tx)
+                .await?
             }
         };
         let held: Option<(i64, i64, i64)> = sqlx::query_as(
