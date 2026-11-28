@@ -11490,6 +11490,87 @@
         },
         "additionalProperties": false
       },
+      "RunSegmentDto": {
+        "type": "object",
+        "description": "A run of steps: the tool calls, thoughts, subagents, permissions, notes,\nerrors and compactions between two messages or questions. The leading\nrun of a long turn also holds its older messages and questions.",
+        "required": [
+          "id",
+          "steps",
+          "messages",
+          "questions",
+          "completed",
+          "failed",
+          "cancelled",
+          "interrupted",
+          "running",
+          "started_at"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `before` cursor of the steps route that pages the run. None for\nthe last run of the turn: the route pages it with no cursor."
+          },
+          "cancelled": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The tool calls of the run, by their status.",
+            "minimum": 0
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The time of the newest event of the run; none while the last run of\na running turn goes on."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "description": "The id of the first step of the run."
+          },
+          "interrupted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "questions": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Calls that are not done: running, or pending.",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "SearchDetailDto": {
         "type": "object",
         "properties": {
@@ -13968,7 +14049,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "A turn opened or changed. `steps` is empty: the steps change by\n`item_upsert`. A closed turn drops the steps a client holds for it.",
+            "description": "A turn opened or changed. `steps` and `shown` are empty: the steps\nchange by `item_upsert`. A closed turn drops the steps a client holds\nfor it.",
             "required": [
               "turn",
               "op"
@@ -14253,7 +14334,9 @@
           "notices",
           "notices_more",
           "answer_step_id",
-          "answer"
+          "answer",
+          "segments",
+          "shown"
         ],
         "properties": {
           "activity": {
@@ -14329,6 +14412,20 @@
               }
             ]
           },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TurnSegmentDto"
+            },
+            "description": "The lane of the turn in order, oldest first: each message, each\nquestion, and each run of the steps between them. Past the newest 20\nmessages and questions, one leading run holds the older part."
+          },
+          "shown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepDto"
+            },
+            "description": "The message and question steps that `segments` names, oldest first.\nA `turn_upsert` carries none: they change by `item_upsert`."
+          },
           "started_at": {
             "type": "string"
           },
@@ -14350,6 +14447,72 @@
             "description": "The ACP stop reason, once a `stop` ended the turn."
           }
         }
+      },
+      "TurnSegmentDto": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A message step, by its id.",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A question step, by its id.",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "question"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunSegmentDto",
+                "description": "The steps between two messages or questions."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "run"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The steps between two messages or questions."
+          }
+        ],
+        "description": "One entry of a turn's lane, tagged by `type`."
       },
       "TurnState": {
         "type": "string",

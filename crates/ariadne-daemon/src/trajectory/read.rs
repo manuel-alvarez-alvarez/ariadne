@@ -5,9 +5,10 @@
 //! it needs — their kind, lane and facts, and no payload — and folds them
 //! once to learn what each turn holds. Then it picks the few events whose
 //! payloads a client sees — the prompts, the answers, what waits on a person,
-//! the last steps of the running turn, the subagents and the plans — and
-//! loads at most the budget of them. Every query of one read stops at the
-//! one newest id the read began with.
+//! the last steps of the running turn, the subagents, the plans, and the
+//! messages and questions each turn shows — and loads at most the budget of
+//! them. Every query of one read stops at the one newest id the read began
+//! with.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -586,6 +587,24 @@ async fn read_turns_within(
         }
         picks.take(rows);
     }
+    // The messages and questions each shown turn names in its segments,
+    // newest turn first and newest step first, as far as the budget goes:
+    // the content of its `shown`.
+    let shown_lane = lane.unwrap_or(MAIN_LANE);
+    for &at in shown.iter().rev().filter(|&&at| at >= first_shown) {
+        let Some(index) = index
+            .get(&starts[at].id)
+            .and_then(|turn| turn.lanes.get(shown_lane))
+        else {
+            continue;
+        };
+        for step in index.shown_entries().into_iter().rev() {
+            if picks.full() {
+                break;
+            }
+            picks.take(index.rows(step));
+        }
+    }
 
     let updates = updates_of(&compaction_firsts);
     let loaded = store
@@ -1010,7 +1029,10 @@ fn attention_turns(
 
 #[cfg(test)]
 mod tests {
-    use ariadne_api::trajectory::{MAIN_LANE, QuestionState, StepDto, TrajectoryOpDto, TurnState};
+    use ariadne_api::trajectory::{
+        MAIN_LANE, QuestionState, RunSegmentDto, StepDto, TrajectoryOpDto, TurnSegmentDto,
+        TurnState,
+    };
     use ariadne_store::{NewAgentEvent, Store};
     use serde_json::{Value, json};
 
@@ -2891,5 +2913,236 @@ mod tests {
         assert_eq!(ids, [a.as_str()], "the page ends at its cursor");
         assert_eq!(paged.turns[0].notices, warm_a.notices);
         assert_eq!(paged.turns[0].notices_more, warm_a.notices_more);
+    }
+
+    /// A turn of many messages and steps: a call and a message 25 times, an
+    /// answered question among them, and a call id the agent opens twice.
+    async fn a_long_turn(store: &Store, session: &str) {
+        prompt(store, session).await;
+        for n in 0..25 {
+            call(store, session, &format!("c-{n}"), "read", "completed").await;
+            commit(
+                store,
+                session,
+                "agent_message",
+                json!({"text": format!("m-{n}")}),
+            )
+            .await;
+            if n == 3 {
+                commit(
+                    store,
+                    session,
+                    "question",
+                    json!({"question": {"id": "q-1", "message": "Which?", "schema": {}}}),
+                )
+                .await;
+                commit(
+                    store,
+                    session,
+                    "question.resolved",
+                    json!({"question_id": "q-1", "action": "accept", "content": {"pick": "a"}}),
+                )
+                .await;
+            }
+            if n == 22 {
+                commit(
+                    store,
+                    session,
+                    "question",
+                    json!({"question": {"id": "q-2", "message": "Now?", "schema": {}}}),
+                )
+                .await;
+                commit(
+                    store,
+                    session,
+                    "pre_tool_use",
+                    json!({"tool_name": "Read", "acp": {"toolCallId": "again", "kind": "read",
+                                                        "status": "pending"}}),
+                )
+                .await;
+                call(store, session, "again", "read", "completed").await;
+            }
+        }
+    }
+
+    /// A cold read and a warm fold of the same events give the same
+    /// segments and the same `shown`, for a closed turn and for a running
+    /// one, and a `turn_upsert` carries the same segments (rule 45).
+    #[tokio::test]
+    async fn a_warm_fold_and_a_cold_read_give_the_same_segments() {
+        let (store, session, _dir) = session().await;
+        a_long_turn(&store, &session).await;
+        stop(&store, &session).await;
+        a_long_turn(&store, &session).await;
+
+        let mut warm = scratch(&session);
+        let mut last_ops = Vec::new();
+        for event in store.list_session_events(&session).await.unwrap() {
+            last_ops = warm.apply(&crate::http::convert::event_dto(event), true);
+        }
+        let cold = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        );
+
+        let warm = warm.snapshot(0, 20, None).turns;
+        let cold = cold.snapshot(0, 20, None).turns;
+        assert_eq!(cold.len(), 2);
+        assert_eq!(warm[0].state, TurnState::Completed);
+        assert_eq!(warm[1].state, TurnState::Running);
+        for (warm, cold) in warm.iter().zip(&cold) {
+            // The question after `m-22` has no run before it.
+            assert_eq!(
+                warm.segments.len(),
+                1 + 20 + 18,
+                "the lead, 20 entries, 18 runs"
+            );
+            assert_eq!(cold.segments, warm.segments);
+            assert_eq!(warm.shown.len(), 20);
+            assert_eq!(cold.shown, warm.shown);
+        }
+        let update = last_ops
+            .iter()
+            .find_map(|op| match op {
+                TrajectoryOpDto::TurnUpsert { turn } => Some(turn),
+                _ => None,
+            })
+            .expect("the last event changes its turn");
+        assert_eq!(update.segments, warm[1].segments);
+        assert!(update.shown.is_empty());
+    }
+
+    /// The steps route pages each run from the cursor of the run: the
+    /// leading run with its messages and its questions, and the run before
+    /// a message that still streams with no cursor (rules 44, 45).
+    #[tokio::test]
+    async fn the_steps_route_pages_each_run_from_its_cursor() {
+        let (store, session, _dir) = session().await;
+        a_long_turn(&store, &session).await;
+        let turn = store.list_session_events(&session).await.unwrap()[0]
+            .id
+            .clone();
+        let tail = call(&store, &session, "c-last", "read", "completed").await;
+        let mut fold = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        );
+        fold.apply(
+            &ariadne_api::events::AgentEventDto {
+                id: "live-chunk".into(),
+                session_id: Some(session.clone()),
+                task_id: None,
+                kind: "agent_message_chunk".into(),
+                payload: json!({"text": "Half", "item_id": "item-live"}),
+                summary: String::new(),
+                created_at: "2026-11-28T00:00:00Z".into(),
+            },
+            false,
+        );
+        let segments = fold.snapshot(0, 20, None).turns[0].segments.clone();
+        assert_eq!(
+            segments.last(),
+            Some(&TurnSegmentDto::Message {
+                id: "item-live".into()
+            })
+        );
+
+        let runs: Vec<&RunSegmentDto> = segments
+            .iter()
+            .filter_map(|segment| match segment {
+                TurnSegmentDto::Run(run) => Some(run),
+                _ => None,
+            })
+            .collect();
+        let lead = runs[0];
+        assert!(lead.messages > 0 && lead.questions == 1, "{lead:?}");
+        let last = runs[runs.len() - 1];
+        assert_eq!(last.id, tail);
+        assert_eq!(last.before, None, "the message after it is not stored");
+        for run in runs {
+            let page = read_steps(
+                &store,
+                &session,
+                &turn,
+                MAIN_LANE,
+                run.before.as_deref(),
+                run.steps as usize,
+                500,
+            )
+            .await
+            .unwrap()
+            .expect("the turn exists");
+            assert_eq!(page.page.len() as u64, run.steps, "{run:?}");
+            assert_eq!(page.page[0], run.id, "{run:?}");
+            let paged = folded(&session, page.read).held_steps(&turn, MAIN_LANE);
+            let kinds = |message: bool| {
+                paged
+                    .iter()
+                    .filter(|step| page.page.iter().any(|id| id == step_id(step)))
+                    .filter(|step| match message {
+                        true => matches!(step, StepDto::Message(_)),
+                        false => matches!(step, StepDto::Question(_)),
+                    })
+                    .count() as u64
+            };
+            assert_eq!(kinds(true), run.messages, "{run:?}");
+            assert_eq!(kinds(false), run.questions, "{run:?}");
+        }
+    }
+
+    /// The messages and questions a turn shows load after the plans and the
+    /// subagents, newest first, and the read stays in its budget (rule 38).
+    #[tokio::test]
+    async fn the_shown_messages_load_after_the_plans_and_the_subagents() {
+        let (store, session, _dir) = session().await;
+        prompt(&store, &session).await;
+        commit(
+            &store,
+            &session,
+            "plan_update",
+            json!({"plan": {"type": "items", "plan_id": "plan-1",
+                            "entries": [{"content": "a", "status": "pending"}]}}),
+        )
+        .await;
+        commit(
+            &store,
+            &session,
+            "subagent_update",
+            json!({"subagent": {"id": "child-1", "title": "child"}, "state": "running"}),
+        )
+        .await;
+        let mut messages = Vec::new();
+        for n in 0..25 {
+            messages.push(
+                commit(
+                    &store,
+                    &session,
+                    "agent_message",
+                    json!({"text": format!("m-{n}")}),
+                )
+                .await,
+            );
+        }
+        stop(&store, &session).await;
+
+        // The prompt, the answer, the plan, the subagent, and two more.
+        let read = read_turns(&store, &session, None, 20, None, 6)
+            .await
+            .unwrap();
+        assert!(read.loaded() <= 6, "{}", read.loaded());
+        let snapshot = folded(&session, read).snapshot(0, 20, None);
+        assert_eq!(snapshot.plans.len(), 1, "the plan loads");
+        assert_eq!(snapshot.subagents.len(), 1, "the subagent loads");
+        let shown: Vec<&str> = snapshot.turns[0].shown.iter().map(step_id).collect();
+        assert_eq!(shown, [&messages[22], &messages[23], &messages[24]]);
+        assert_eq!(
+            snapshot.turns[0].segments.len(),
+            1 + 20,
+            "the lead, with the subagent and five messages, and 20 messages"
+        );
     }
 }

@@ -5232,6 +5232,48 @@ export interface components {
             /** @description A short title of the defect; the comment opens on `[P0] Title`. */
             title?: string;
         };
+        /**
+         * @description A run of steps: the tool calls, thoughts, subagents, permissions, notes,
+         *     errors and compactions between two messages or questions. The leading
+         *     run of a long turn also holds its older messages and questions.
+         */
+        RunSegmentDto: {
+            /**
+             * @description The `before` cursor of the steps route that pages the run. None for
+             *     the last run of the turn: the route pages it with no cursor.
+             */
+            before?: string | null;
+            /** Format: int64 */
+            cancelled: number;
+            /**
+             * Format: int64
+             * @description The tool calls of the run, by their status.
+             */
+            completed: number;
+            /**
+             * @description The time of the newest event of the run; none while the last run of
+             *     a running turn goes on.
+             */
+            ended_at?: string | null;
+            /** Format: int64 */
+            failed: number;
+            /** @description The id of the first step of the run. */
+            id: string;
+            /** Format: int64 */
+            interrupted: number;
+            /** Format: int64 */
+            messages: number;
+            /** Format: int64 */
+            questions: number;
+            /**
+             * Format: int64
+             * @description Calls that are not done: running, or pending.
+             */
+            running: number;
+            started_at: string;
+            /** Format: int64 */
+            steps: number;
+        };
         SearchDetailDto: {
             query?: string | null;
             text?: string | null;
@@ -6188,6 +6230,17 @@ export interface components {
              */
             notices_more: number;
             prompt?: components["schemas"]["PromptDto"] | null;
+            /**
+             * @description The lane of the turn in order, oldest first: each message, each
+             *     question, and each run of the steps between them. Past the newest 20
+             *     messages and questions, one leading run holds the older part.
+             */
+            segments: components["schemas"]["TurnSegmentDto"][];
+            /**
+             * @description The message and question steps that `segments` names, oldest first.
+             *     A `turn_upsert` carries none: they change by `item_upsert`.
+             */
+            shown: components["schemas"]["StepDto"][];
             started_at: string;
             state: components["schemas"]["TurnState"];
             /**
@@ -6198,6 +6251,19 @@ export interface components {
             /** @description The ACP stop reason, once a `stop` ended the turn. */
             stop_reason?: string | null;
         };
+        /** @description One entry of a turn's lane, tagged by `type`. */
+        TurnSegmentDto: {
+            id: string;
+            /** @enum {string} */
+            type: "message";
+        } | {
+            id: string;
+            /** @enum {string} */
+            type: "question";
+        } | (components["schemas"]["RunSegmentDto"] & {
+            /** @enum {string} */
+            type: "run";
+        });
         /** @enum {string} */
         TurnState: "running" | "completed" | "cancelled" | "failed" | "interrupted";
         /** @description Body of `PUT /v1/agents/{id}`: the whole new flag list, empty included. */

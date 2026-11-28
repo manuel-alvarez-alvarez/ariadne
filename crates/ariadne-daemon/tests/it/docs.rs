@@ -58,6 +58,8 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
         "CostDto",
         "CommandDto",
         "TurnDto",
+        "TurnSegmentDto",
+        "RunSegmentDto",
         "PromptDto",
         "TurnState",
         "ActivityDto",
@@ -104,6 +106,7 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
             &["seat", "step", "host", "agent", "model", "effort"][..],
         ),
         ("PromptDto", &["brief"][..]),
+        ("TurnDto", &["segments", "shown"][..]),
     ] {
         for field in fields {
             assert!(
@@ -158,6 +161,10 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
     assert_eq!(
         kinds("ToolDetailDto", "type"),
         ["command", "diff", "file", "search", "fetch", "generic"]
+    );
+    assert_eq!(
+        kinds("TurnSegmentDto", "type"),
+        ["message", "question", "run"]
     );
     for path in [
         "/v1/sessions/{id}/trajectory/items/{item_id}",

@@ -123,7 +123,8 @@ Out:
 12. When a turn ends, its text stops streaming. Its open tool calls become
    `cancelled` in a cancelled turn and `interrupted` in every other.
 13. A closed turn carries its prompt, its activity, its attention, its
-   notices and its answer, and no steps. `earlier_steps` counts its steps.
+   notices, its answer, its `segments` and its `shown` (rule 56), and no
+   steps. `earlier_steps` counts its steps.
 14. A running turn carries its last 50 steps, and `earlier_steps` counts the
     rest. Fifty steps are about one screen of a client.
 15. `answer` is the content of the newest message of the session's own agent
@@ -372,7 +373,10 @@ Out:
       ones (rule 39), one step at a time;
     - the first event of each plan, its newest update and its newest
       event, which can be a `plan_removed` (rule 32);
-    - the first event and the newest update of each subagent.
+    - the first event and the newest update of each subagent;
+   - the messages and the questions that each shown turn names in its
+     `segments`, newest turn first and newest step first, each with its
+     newest change (rule 58).
 39. A read also holds the older turns with attention, outside the turns it
     shows, so that a later answer or diagnosis finds its step: every turn
     with a permission or a question that waits, and the newest 20 turns with
@@ -396,7 +400,8 @@ Out:
     `before` (50 by default, at most 200), and `earlier_steps`. The page
     comes from the cursor, whatever an open holds: `before` names a step,
     and the page holds the steps the lane opened before it, by their place.
-    A `before` that names no step of the lane is an empty page. A page cut
+    A `before` that names no step of the lane is an empty page. The
+    `before` of a run pages that run (rule 57). A page cut
     short by the budget keeps its newest steps, and `earlier_steps` counts
     the rest. The prompt after the turn closes it as it closed it in the
     session, so a call that prompt cut short reads as `interrupted`. With
@@ -404,8 +409,10 @@ Out:
     turn is a 404.
 45. `GET /v1/sessions/{id}/trajectory/stream` sends one `snapshot`, then an
     `update` frame `{rev, ops}` per revision. Each `rev` is one more than the
-    revision before it. A `turn_upsert` carries the turn with no steps. A
-    reconnect gets a new snapshot.
+    revision before it. A `turn_upsert` carries the turn with its
+    `segments`, and no steps and no `shown`: a message that streams grows
+    by its `item_upsert` and its `text_append` ops (rule 19). A reconnect
+    gets a new snapshot.
 46. All the subscribers of a session share one hub: one merge of the stored and
     the live events (`Merge`) feeds one fold, and one broadcast sends each
     revision. So two subscribers receive the same `rev` sequence. Two that
@@ -515,6 +522,48 @@ Out:
     (rule 48). The forwarder passes a blob's bytes as they are, and gives
     the session's alias to each `blob` URL of a content block. It passes a
     call's `raw` as the agent sent it: no session id or URL in it changes.
+
+### The segments of a turn
+
+56. `segments` gives the lane of a turn in order, oldest first: each
+    `message` and each `question` by its id, and each `run` of the steps
+    between them. The lane is the session's own, and the subagent's lane
+    for a subagent query (rule 43). A run holds the tool calls, the
+    thoughts, the subagents, the permissions, the notes, the errors and the
+    compactions between two messages or questions. `shown` holds the steps
+    of the newest 20 messages and questions that `segments` names, oldest
+    first, as far as the fold holds them: a question with its content open
+    or answered, and with its answer once it has one. `answer` and
+    `answer_step_id` keep their values, the last message of `segments`
+    (rule 15).
+    - Past 20 messages and questions, the older part of the turn is one
+      leading run: every step before the oldest of the newest 20, its
+      messages and its questions included.
+    - Twenty are about a screen of a client, as the 20 errors and notices
+      are (rule 16). The older part is a page of the steps route away, so a
+      turn of a thousand messages costs a read no more payloads than a turn
+      of twenty.
+57. A run gives its `id`, the id of its first step; `before`, the cursor of
+    the steps route that pages it (rule 44); and its counts: `steps`,
+    `messages`, `questions`, and its tool calls by status — `completed`,
+    `failed`, `cancelled`, `interrupted`, and `running` for a call not done
+    yet, a pending one included. A call counts by its own step: a later call
+    of the same ACP id is another step, and the earlier one keeps its status.
+    - `before` is the message or the question after the run, where the store
+      holds it. It is null for the last run of the turn, and for a run
+      before a message that still streams: that message is the newest step
+      of its lane (021, rule 6), so the store holds no step after the run,
+      and the route pages the run with no cursor.
+    - `started_at` is the time of the first stored event of the run, and
+      `ended_at` the time of its newest: its openers, its calls' updates, the
+      reply of a permission, the diagnosis of an error and the update of a
+      compaction. A run that no stored event reached yet takes the time of
+      the live event that opened it. `ended_at` is null for the last run of
+      a running turn.
+58. The fold builds the segments of each lane as its steps open, so a header
+    built at each event copies them and counts nothing again. A cold read
+    and a warm hub give the same `segments` and the same `shown` for the
+    same events.
 
 ## Acceptance criteria
 
@@ -833,6 +882,37 @@ Out:
 92. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold the new fields, and
     the schema requires each of them (rules 9, 33):
     `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
+93. A turn gives its messages, its question and its runs in order, with
+    each run's cursor, counts and times, a reused call id counted by each
+    step, the content of each message and of the answered question in
+    `shown`, and the answer as the last message; a `turn_upsert` carries
+    the segments and no `shown` (rules 13, 15, 45, 56, 57):
+    `fold.rs::a_turn_gives_its_messages_questions_and_runs_in_order`. An
+    open question is in `shown`, and the last run of a running turn has no
+    end and no cursor (rules 56, 57):
+    `fold.rs::a_running_turn_shows_its_open_question_and_its_last_run_goes_on`.
+94. Past 20 messages and questions, the older part is one leading run that
+    counts its messages and its questions, and `shown` holds the newest 20
+    (rule 56): `fold.rs::past_twenty_messages_the_older_part_is_one_leading_run`.
+95. A run before a message that still streams has no cursor, and the
+    message's run takes it once the message is stored (rule 57):
+    `fold.rs::a_run_before_a_streaming_message_pages_with_no_cursor`.
+96. The steps route pages each run from its cursor, the leading run with its
+    messages and its questions, and the run before a message that still
+    streams with no cursor (rules 44, 57):
+    `read.rs::the_steps_route_pages_each_run_from_its_cursor`.
+97. A cold read and a warm fold give the same `segments` and `shown`, for a
+    closed turn and a running one (rules 45, 58):
+    `read.rs::a_warm_fold_and_a_cold_read_give_the_same_segments`.
+98. A subagent's trajectory gives the segments of its lane (rules 43, 56):
+    `fold.rs::a_subagents_trajectory_gives_the_segments_of_its_lane`.
+99. The messages and questions a turn shows load after the plans and the
+    subagents, and the read stays in its budget (rules 36, 38):
+    `read.rs::the_shown_messages_load_after_the_plans_and_the_subagents`.
+100. `ui/openapi.json` and `ui/src/api/schema.d.ts` hold `TurnSegmentDto`,
+     its three kinds and `RunSegmentDto`, and the schema requires
+     `segments` and `shown`:
+     `docs.rs::the_committed_api_pair_holds_every_trajectory_type`.
 
 Rules 10 and 12 hold in the tests above: every fold test puts its events in
 the running turn, and
@@ -854,6 +934,10 @@ The steps route reads the stored events. A message that still streams is in
 the stream, and not yet in a page.
 
 A page with `before` holds the subagents and plans of its own read.
+
+The messages and questions of `shown` load last in a read (rule 38). A read
+whose budget runs out first shows fewer of them, and `segments` still names
+each one.
 
 A call of more than 500 stored events shows the fields of its opener and its
 newest 499. An agent that sends each field only once, and not the whole call
