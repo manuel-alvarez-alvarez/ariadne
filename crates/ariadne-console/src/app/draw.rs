@@ -1589,11 +1589,11 @@ impl App {
             let said = prompt.text.clone().unwrap_or_else(|| text(&prompt.content));
             self.message_rows(actor, glyph, &said, width, rows);
         }
-        self.segment_entries(turn, width, rows);
+        self.segment_entries(turn, width, rows, false);
         rows.push(Row::of(Line::default(), None));
     }
 
-    fn segment_entries(&self, turn: &TurnDto, width: usize, rows: &mut Vec<Row>) {
+    fn segment_entries(&self, turn: &TurnDto, width: usize, rows: &mut Vec<Row>, loaded: bool) {
         use ariadne_api::trajectory::TurnSegmentDto;
         for segment in &turn.segments {
             match segment {
@@ -1643,9 +1643,9 @@ impl App {
                             .cloned()
                             .collect();
                         older.segments = segments(steps, false);
-                        self.segment_entries(&older, width, rows);
+                        self.segment_entries(&older, width, rows, true);
                     } else {
-                        self.run_rows(turn, run, width, rows);
+                        self.run_rows(turn, run, width, rows, loaded);
                     }
                 }
             }
@@ -1686,6 +1686,7 @@ impl App {
         run: &ariadne_api::trajectory::RunSegmentDto,
         width: usize,
         rows: &mut Vec<Row>,
+        loaded: bool,
     ) {
         let item = Self::run_item(turn, run);
         let open = self.open.contains(&item);
@@ -1712,7 +1713,7 @@ impl App {
             && self
                 .lanes
                 .contains_key(&(turn.id.clone(), turn.lane.clone()));
-        if !lane_read && (open || run.messages > 0 || run.questions > 0) {
+        if !loaded && !lane_read && (open || run.messages > 0 || run.questions > 0) {
             match read {
                 Some(read) => {
                     if let Err(reason) = &read.result {

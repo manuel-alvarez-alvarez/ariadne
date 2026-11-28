@@ -1683,7 +1683,8 @@ where
             // A host that cannot read them leaves the subagent with the
             // live steps the view holds.
             match host.lane_turn(&lane.0, &lane.1).await {
-                Ok(Some(turn)) => {
+                Ok(Some(mut turn)) => {
+                    turn.lane = lane.1.clone();
                     app.lane_turns.insert(lane, turn);
                     app.settle_runs();
                 }

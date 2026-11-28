@@ -4138,6 +4138,10 @@ fn older_segment_messages_stay_whole_between_their_runs() {
     let screen = draw(&app, 90, 35).join("\n");
     assert!(screen.contains("Whole tail"), "{screen}");
     assert_eq!(screen.matches("tools").count(), 2, "{screen}");
+    app.event(ctrl('o'));
+    let screen = draw(&app, 90, 35).join("\n");
+    assert!(screen.contains("last command"), "{screen}");
+    assert!(!screen.contains("reading the steps…"), "{screen}");
 }
 
 #[test]
@@ -4358,7 +4362,7 @@ async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
     let lane_steps = stub.lanes[0].1.clone();
     let mut lane_run = one_run();
     lane_run["before"] = json!("m1");
-    let lane_header = serde_json::from_value(turn("t1", "completed", json!({"lane":"sub1", "segments":[lane_run, {"type":"message","id":"m1"}, {"type":"question","id":"q1"}],"shown":[lane_steps[1],lane_steps[2]]}))).unwrap();
+    let lane_header = serde_json::from_value(turn("t1", "completed", json!({"lane":"main", "segments":[lane_run, {"type":"message","id":"m1"}, {"type":"question","id":"q1"}],"shown":[lane_steps[1],lane_steps[2]]}))).unwrap();
     stub.lane_headers
         .push((("t1".into(), "sub1".into()), lane_header));
     let frames = vec![with_subagents(1, vec![value], &explore_and_review())];
