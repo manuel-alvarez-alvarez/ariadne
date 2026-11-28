@@ -507,8 +507,11 @@ shares in `src/features/sessions/console/`:
   or wider, else a drawer. Its Escape stops at the view, so it never cancels
   the turn. A detail reaches it, and the live subagent steps, through
   `full-view-context.ts`. `status-slot.tsx`,
-  `dock-slot.tsx` and `find-slot.tsx` are the mount points of the status row,
-  the dock above the composer and the find control.
+  `dock-slot.tsx` and `find-slot.tsx` are the mount points of the two status
+  rows, the dock above the composer and the find control. `subagent-strip.tsx`
+  is the strip of subagent links at the top of the dock; it reads the full
+  view through `full-view-context.ts`, and `StepWorkspace` mounts the dock as
+  its `footer` so the strip sits inside that context.
 - `step-row.tsx` draws a step row and the group row of consecutive read and
   search calls. `step-groups.ts` holds the group rule, which the terminal
   console shares (008, rule 59), and `step-icons.tsx` the state and kind
@@ -531,7 +534,7 @@ The parts in `console/` are:
   and the session actions. Switch and Resume are `SwitchSessionDialog` and
   `useResumeAction` from `../session-actions.tsx`, the same ones the session
   panel uses.
-- `status.tsx` draws the status row, the stream and history lines and a failed
+- `status.tsx` draws the two status rows, the stream and history lines and a failed
   send. `blocks.tsx` draws the prompt box and the permission picker.
   `transcript-find.tsx` is the find control.
 - `form-card.tsx` draws a question the agent asks with its own tool (an ACP

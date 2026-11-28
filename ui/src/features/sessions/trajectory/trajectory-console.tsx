@@ -97,6 +97,7 @@ import {
   shownTurns,
   type TrajectoryState,
 } from "./store"
+import { SubagentStrip, stripSubagents } from "./subagent-strip"
 import {
   type ConsoleStreamStatus,
   TrajectoryStream,
@@ -771,13 +772,15 @@ function TrajectoryPane({
     ? { input: usageNow.input_tokens, output: usageNow.output_tokens }
     : (usage ?? { input: 0, output: 0 })
   const waiting =
-    running &&
-    state.turns.some((turn) =>
-      turn.attention.some((step) => step.type === "question" && step.state === "open"),
-    )
+    pending !== undefined ||
+    (running &&
+      state.turns.some((turn) =>
+        turn.attention.some((step) => step.type === "question" && step.state === "open"),
+      ))
   const shown = shownTurns(state)
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
+  const strip = stripSubagents(state)
   const runningTool = runningTurn?.steps.findLast(
     (step) => step.type === "tool_call" && (step.status === "running" || step.status === "pending"),
   )
@@ -828,6 +831,28 @@ function TrajectoryPane({
         sessionId={sessionId}
         trajectory={state}
         className="relative flex min-h-0 flex-1 flex-col"
+        footer={
+          <TrajectoryDock>
+            {strip.length > 0 ? <SubagentStrip subagents={strip} /> : null}
+            {docked ? (
+              <PlanLine
+                plan={docked}
+                open={open[planFoldId(docked)] === true}
+                onToggle={() => toggleFold(planFoldId(docked))}
+              />
+            ) : null}
+            {pending ? (
+              <PermissionCard
+                step={pending}
+                selected={selected}
+                answering={answering}
+                onSelect={setSelected}
+                onAnswer={answer}
+                onKeyDown={pickKey}
+              />
+            ) : null}
+          </TrajectoryDock>
+        }
       >
         <div
           ref={log}
@@ -909,25 +934,6 @@ function TrajectoryPane({
           />
         ) : null}
       </StepWorkspace>
-      <TrajectoryDock>
-        {docked ? (
-          <PlanLine
-            plan={docked}
-            open={open[planFoldId(docked)] === true}
-            onToggle={() => toggleFold(planFoldId(docked))}
-          />
-        ) : null}
-        {pending ? (
-          <PermissionCard
-            step={pending}
-            selected={selected}
-            answering={answering}
-            onSelect={setSelected}
-            onAnswer={answer}
-            onKeyDown={pickKey}
-          />
-        ) : null}
-      </TrajectoryDock>
       <Composer
         fieldRef={field}
         menu={menu}

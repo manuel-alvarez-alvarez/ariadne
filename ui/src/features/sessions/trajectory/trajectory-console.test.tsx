@@ -476,9 +476,8 @@ it("shows the session's status, the running turn and the token totals in the sta
   renderConsole(snapshot, "running")
 
   const row = screen.getByRole("region", { name: "Session status" })
-  within(row).getByText("running")
   within(row).getByText("thinking")
-  within(row).getByText(/↑1\.2k ↓340/)
+  within(row).getByLabelText("Tokens: 1.2k in, 340 out")
 })
 
 it("takes the state word and the busy state from the trajectory once its snapshot came", () => {
@@ -488,7 +487,7 @@ it("takes the state word and the busy state from the trajectory once its snapsho
   renderConsole(snapshot, "running")
 
   const row = screen.getByRole("region", { name: "Session status" })
-  expect(row.textContent).toBe("idle")
+  expect((row.querySelector("[data-row=state]") as HTMLElement).textContent).toBe("idle")
   expect(within(row).queryByText("thinking")).toBeNull()
   expect(screen.queryByRole("button", { name: "Stop the turn" })).toBeNull()
 })

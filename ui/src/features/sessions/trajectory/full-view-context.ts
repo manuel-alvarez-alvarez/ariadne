@@ -12,6 +12,10 @@ import type { StepDto } from "@/api"
 export interface FullView {
   /** Show `step` whole. The keyboard goes back to `trigger` when the view closes. */
   show: (step: StepDto, trigger?: HTMLElement | null) => void
+  /** The step the view shows now, if it shows one. */
+  shown?: StepDto
+  /** Close the view; the keyboard goes back as it does on Escape. */
+  close: () => void
 }
 
 export const FullViewContext = createContext<FullView | null>(null)

@@ -1796,13 +1796,13 @@ the ops of each update by id.
 99. The status row (`trajectory/status-slot.tsx`), the dock above the
     composer (`trajectory/dock-slot.tsx`) and the find control
     (`trajectory/find-slot.tsx`) are named mount points, each in its own
-    file. The status row shows the session's status, the running turn and
-    the token totals (rule 99b)
+    file. The status rows show the session's state, the running turn and the
+    session's facts (rule 99b)
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the session's status, the running turn and the token totals in the status row`).
 
 #### The live state of the session
 
-Rules 99a to 99h show the live state of the session outside the activity
+Rules 99a to 99i show the live state of the session outside the activity
 fold, and keep the reader's view. The data comes from the session state, the
 plans and the `note` and `compaction` steps of the trajectory (040).
 
@@ -1816,46 +1816,59 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     as the same line, closed. A removed plan and a plan with no entries show
     nowhere
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the composer while a plan has an open entry, and a finished plan in its turn`).
-99b. The status row is one line of whole facts. The row shows, highest rank
-    first: the state, the turn activity, the token totals, the context use as
-    a share of the window, the model, the mode, each other config option
-    with its current value, then the cost in its currency. The state is
-    the `session.status` of the trajectory, and the status of the session row
-    only until the first snapshot. After the first snapshot the row shows a turn
-    activity (`thinking`, `running <tool>` and its clock) only while
-    `session.running_turn_id` names a turn (`waiting for you` too, whatever the session's liveness), and the composer shows Stop only
-    then (rule 22). When the facts do not fit, the row drops whole facts, the
-    lowest rank first. It never cuts a fact to a part of its words and it
-    draws no text over other text. The turn activity is cut with an ellipsis
-    and takes no more than half of the row. The mode shows one time, from
-    `session.mode`, else from the config option of category `mode`. The row
-    does not count the running subagents, and it has no bar of views: the
-    console of events said `running N subagents`, and that ends here. A running
-    subagent shows as its own step row, with its state and its step count
-    (rule 106). The row wraps inside a clip of exactly one line, with its padding outside
-    the clip, so no part of a second line shows and a fact that
-    does not fit drops out of view with every fact after it. The tokens are
-    third, not at the right end
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::counts no running subagent in the status row, and draws no bar of views for one`,
-    `::shows the status, the tokens, the context use, the model, the mode, the options and the cost in rank order`,
-    `::shows the mode one time when the mode state and a mode option both name it`,
+99b. Two status rows show under the composer, one line each. Row 1 shows the
+    state icon, the state word and, while a turn runs, its clock. The state
+    word is one of `starting`, `idle`, `thinking`, `running <title of the
+    tool>`, `waiting for you`, `failed` and `ended`. It comes from the
+    `session.status` of the trajectory, and from the status of the session row
+    only until the first snapshot. `thinking` and `running` show only while
+    `session.running_turn_id` names a turn, and the composer shows Stop only
+    then (rule 22). `waiting for you` shows in the warning colour while a
+    permission or a question is open. The title of the tool is cut with an
+    ellipsis and takes no more than half of the row
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
+    `::shows waiting for you in the warning colour while a permission or a question is open`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the state word and the busy state from the trajectory once its snapshot came`,
     `::shows no waiting-for-you activity for an open question while no turn runs`,
     `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`).
-    The widths have a browser proof, as jsdom lays out nothing: a Playwright
-    probe on a temporary daemon, with four config options injected, at a pane
-    of 384 px (the narrowest, 24rem), 420, 480, 560, 720 and 960 px and the
-    expanded console on a 1600 px window. At each width, with a long running
-    command and with `npm test`, no two facts overlapped, every shown fact fit
-    whole in the row, and the facts dropped in rank order. The long command
-    took 0.50 of the row at every width, cut with an ellipsis. `npm test`
-    took 182 px, whole from 480 px up and at 0.50 with an ellipsis at 384 and
-    420 px. At 384 to 480 px only the state, the turn and the tokens show; the
-    context comes at 560 px. The model, the mode and the effort come at
-    960 px with `npm test` only. In the expanded console `npm test` shows
-    all nine facts, and the long command shows seven of them: the cost and
-    the fast-mode option drop
+    Row 2 shows these facts, in this order: the seat, the step, the host, the
+    agent, the model, the effort, the mode, the context, the tokens and the
+    cost. The seat, the step, the host, the agent, the model and the effort
+    come from the session state of the trajectory, and a `session_patch`
+    moves them: no URL parameter says them. A fact the state does not have is
+    left out. The host shows as its pill (rule 82). The mode shows one time,
+    from `session.mode`, else from the config option of category `mode`, and
+    the model shows by the name of its config option where there is one. The
+    context is a share of the window. It shows in the warning colour from 80%
+    and in the danger colour from 95%. Each fact has an accessible name that
+    says what it is, such as `Model: Opus 5.5` or `Context used: 25%`
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the seat, the step, the host, the agent, the model, the effort, the mode, the context, the tokens and the cost in order, named`,
+    `::takes the seat, the step, the host, the agent, the model and the effort from the session state, and follows a session_patch`,
+    `::shows the context in the warning colour from 80% and in the danger colour from 95%`,
+    `::shows the mode one time when the mode state and a mode option both name it`,
+    `::counts no running subagent in the status row, and draws no bar of views for one`).
+    Row 2 drops whole facts when it is narrow, and never cuts a fact to a part
+    of its words or draws text over other text. The rank, the last to drop
+    first: the cost, the tokens, the mode, the effort, the agent, the host and
+    the step. The seat, the model and the context drop last: no width of the
+    row drops them. The row is a container, and each fact that can drop shows
+    from a width of the row: the step from 21rem, the host 25rem, the agent
+    31rem, the effort 34rem, the mode 38rem, the tokens 43rem and the cost
+    47rem. The row also wraps inside a clip of exactly one line, with its
+    padding outside the clip, so a fact that still does not fit drops out of
+    view with every fact after it
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::drops whole facts of a narrow second row in rank order, and the seat, the model and the context last`,
+    `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`).
+    jsdom lays out nothing, so the tests assert classes. The widths have a
+    browser proof: headless Chrome on the built stylesheet, with a pill, a
+    model name of 15 characters and all ten facts, at a panel of 34rem (the
+    narrowest), 40rem and 50rem. At 34rem the seat, the step, the host, the
+    agent, the model and the context showed whole on one line and the effort,
+    the mode, the tokens and the cost dropped. At 40rem the effort and the
+    mode came back, and at 50rem all ten facts showed. No two facts overlapped
+    and no fact was cut. The row does not count the running subagents: the
+    strip of rule 99i links them
 99c. A warning note and a compaction always show as lines of their turn,
     whatever the fold, and an error shows as rule 94 says. The console takes
     the warning notes and the compactions from the `notices` field of the
@@ -1910,13 +1923,29 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::loads back to the oldest turn it had loaded before it puts the reader's place back`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::puts the place back once the open folds read their rows, not before`).
 
+99i. A strip of subagent links shows in the dock above the composer
+    (`trajectory/subagent-strip.tsx`). It links each subagent that runs now
+    and each subagent of the newest turn, in the order the daemon gave, each
+    with its state icon (rule 112) and its title. A link opens the subagent in
+    the full view (rule 107). While the full view shows a subagent, a `main`
+    link comes first in the strip and closes the view, and the link of the
+    shown subagent has `aria-current`. With no subagent that qualifies, the
+    console shows no strip, and the dock shows nothing where it has no plan
+    and no permission either. The strip is the first block of the dock: a plan
+    line and then a pending permission or question follow it, so the pending
+    block stays the nearest to the composer. A subagent that no longer
+    qualifies stays reachable from its step row in the transcript (rule 106)
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::links each running subagent and each subagent of the newest turn above the composer, and opens one in the full view`,
+    `::shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row`).
+
 #### What the console of events had and the turn console does not
 
 These behaviors of the console of events (rules 21 to 24i before this
 change) end. Each has the place that now serves its need.
 
 - A bar of views for a subagent, and a view of one child: the subagent is a
-  step row that opens to its own steps (rule 106). The `main` lines per child
+  step row that opens to its own steps (rule 106), and the strip of rule 99i
+  links the live ones to the full view. The `main` lines per child
   announcement and end, and the status row's `running N subagents`, end.
 - Escape cancelling a running child that may be cancelled, and Escape in a
   child's view going back to `main`: Escape cancels the running turn, or
@@ -3088,7 +3117,7 @@ view.
 - The goals screen narrows the board by title and names the search when nothing matches.
 - The console shows the plan, the session state, the notices, the
   marks of answered permissions, the title and find, and keeps the view of
-  each session (rules 99a to 99h) (`ui/src/features/sessions/trajectory/console-state.test.tsx`).
+  each session (rules 99a to 99i) (`ui/src/features/sessions/trajectory/console-state.test.tsx`).
 - The console (rules 89 to 99) draws a closed turn as three rows, opens its activity line to step rows, shows the
   running turn live, answers a pending permission from a card above the
   composer, always shows the attention of a turn, keeps the composer of

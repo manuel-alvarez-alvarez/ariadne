@@ -29,6 +29,7 @@ export function StepWorkspace({
   sessionId,
   className,
   trajectory,
+  footer,
   children,
 }: {
   host: Host
@@ -36,6 +37,8 @@ export function StepWorkspace({
   trajectory: TrajectoryState
   /** The classes of the conversation's own box. */
   className?: string
+  /** What sits under the conversation and the view, and reads the view: the dock. */
+  footer?: ReactNode
   children: ReactNode
 }) {
   const root = useRef<HTMLDivElement>(null)
@@ -90,8 +93,11 @@ export function StepWorkspace({
     target?.focus()
   }, [wide, returnTarget])
 
+  const shownStep = step
   const view = useMemo<FullView>(
     () => ({
+      shown: shownStep,
+      close: dismiss,
       show: (next, from) => {
         // An Open inside the view keeps the control that opened the view at first.
         if (!from || !bodyBox.current?.contains(from)) trigger.current = from ?? null
@@ -99,7 +105,7 @@ export function StepWorkspace({
         setSelected(next)
       },
     }),
-    [],
+    [shownStep, dismiss],
   )
 
   // The aside is inside the console, whose own Escape cancels the turn: the
@@ -180,6 +186,7 @@ export function StepWorkspace({
             </aside>
           ) : null}
         </div>
+        {footer}
         {wide ? null : (
           <Sheet
             open={step !== undefined}
