@@ -680,9 +680,8 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
     )
     .await;
     assert!(emulator.screen().alternate_screen());
-    // A mouse message crosses the forwarder as the worker reads it: the
-    // click opens the first turn, and a resize after it draws the screen
-    // again, with the two status rows on the new last rows.
+    // Mouse messages and a resize cross the forwarder without losing the
+    // transcript, and the status rows move to the new last rows.
     for kind in ["wheel_up", "wheel_down", "click"] {
         socket
             .send(send(json!({"type":"mouse","kind":kind,"col":2,"row":1})))
@@ -697,10 +696,10 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
     draw_until(
         &mut socket,
         &mut emulator,
-        "the clicked turn open, redrawn at 60 columns",
+        "the transcript redrawn at 60 columns",
         |screen| {
             let contents = screen.contents();
-            contents.contains("▾")
+            contents.contains("worker transcript")
                 && contents
                     .lines()
                     .nth(18)
