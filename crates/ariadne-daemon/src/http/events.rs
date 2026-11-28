@@ -122,8 +122,27 @@ async fn ingest_event_inner(
         kind: req.kind.clone(),
         payload: req.payload.clone(),
     };
+    // A relay replay of an effect already stored is old news: the first
+    // ingest moved the row for it. A reconnect replays the setup of its
+    // launch, `session_start` among it, and read again that would put an
+    // idle agent back to `running` with no turn to end it — a goal's
+    // orchestrator would then never hear what its tasks need (009).
+    let mut replayed = false;
     let event = match relay_key {
-        Some(key) => store.create_event_once(new, key).await?,
+        Some(key) => match store.create_event_once(new, key).await? {
+            (event, true) => event,
+            (event, false) => {
+                // The daemon may have stopped between storing this event and
+                // writing what it moves: a stop whose update was lost would
+                // leave the row running. An event whose updates were all
+                // written is old news; one that was not is applied now, whole.
+                if store.event_effects_applied(&event.id).await? {
+                    return Ok(Some(event));
+                }
+                replayed = true;
+                event
+            }
+        },
         None => store.create_event(new).await?,
     };
 
@@ -135,7 +154,7 @@ async fn ingest_event_inner(
     // its source is its own launch, which nothing later replaces.
     if let Some((source, usage)) = usage_for_event(&req.payload)
         && let Some(moved) = store
-            .upsert_session_usage(&session.id, &source, usage)
+            .upsert_session_usage_of_event(&session.id, &source, usage, &event.id)
             .await?
     {
         crate::metrics::record_tokens(store, &session.id, moved).await;
@@ -146,6 +165,9 @@ async fn ingest_event_inner(
             session = %session.id, kind = %req.kind, launch = ?req.launch,
             "ignoring an event from a launch this session has moved past"
         );
+        if relay_key.is_some() {
+            store.mark_event_applied(&event.id).await?;
+        }
         return Ok(Some(event));
     }
 
@@ -220,14 +242,20 @@ async fn ingest_event_inner(
     // for a call a turn left open (021, rule 7): the clock keeps the pace it
     // had before the daemon stored either, so a call that only reports
     // progress is stalled as soon as it was before.
-    if !matches!(
-        req.kind.as_str(),
-        "session_end"
-            | "session.error"
-            | "session.diagnosis"
-            | "tool_call_update"
-            | "tool_call_abandoned"
-    ) {
+    //
+    // Nor is the replay of an event the daemon stopped over: the clock it
+    // stamped before then stays, and one it never reached is not made up
+    // from the reconnect (021, rule 19).
+    if !replayed
+        && !matches!(
+            req.kind.as_str(),
+            "session_end"
+                | "session.error"
+                | "session.diagnosis"
+                | "tool_call_update"
+                | "tool_call_abandoned"
+        )
+    {
         store.touch_session(&session.id).await?;
     }
 
@@ -248,6 +276,9 @@ async fn ingest_event_inner(
         store
             .set_session_status_if_live(&session.id, status, req.launch.as_deref())
             .await?;
+    }
+    if relay_key.is_some() {
+        store.mark_event_applied(&event.id).await?;
     }
     Ok(Some(event))
 }

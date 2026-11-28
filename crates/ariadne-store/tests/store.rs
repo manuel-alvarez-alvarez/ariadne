@@ -3478,6 +3478,45 @@ async fn usage_rows_at(path: &std::path::Path) -> i64 {
     rows
 }
 
+#[tokio::test]
+async fn fresh_usage_survives_deletion_of_the_latest_event() {
+    let w = World::new().await;
+    let doomed = w.agent_session().await;
+    let survivor = loose_session(&w.store).await;
+    w.store
+        .create_event(NewAgentEvent {
+            session_id: Some(doomed.id),
+            task_id: Some(w.task.id.clone()),
+            kind: "stop".into(),
+            payload: serde_json::json!({}),
+        })
+        .await
+        .unwrap();
+    w.store
+        .upsert_session_usage(&survivor.id, "source", usage(12, 0, 0))
+        .await
+        .unwrap();
+    w.store.delete_goal(&w.goal.id).await.unwrap();
+    let event = w
+        .store
+        .create_event(NewAgentEvent {
+            session_id: Some(survivor.id.clone()),
+            task_id: None,
+            kind: "stop".into(),
+            payload: serde_json::json!({}),
+        })
+        .await
+        .unwrap();
+    w.store
+        .upsert_session_usage_of_event(&survivor.id, "source", usage(24, 0, 0), &event.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        w.store.session_usage(&survivor.id).await.unwrap(),
+        usage(24, 0, 0)
+    );
+}
+
 /// A report is the whole of one transcript, not an increment: reporting the
 /// same source again leaves the session at the new figures rather than at the
 /// sum of both, and only a second source adds to it.
