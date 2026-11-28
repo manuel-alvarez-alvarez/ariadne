@@ -1860,8 +1860,18 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::drops whole facts of a narrow second row in rank order, and the seat, the model and the context last`,
     `::keeps the seat, the model and the context when a long step fills the row`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`).
-    jsdom lays out nothing, so those tests give the widths.
-    The row does not count the
+    jsdom lays out nothing, so those tests give the widths. The widths have
+    a browser proof: headless Chrome 1400 px wide, on the built stylesheet,
+    with the real row over ten facts, a pill for the host and a model name of
+    15 characters. At a panel of 34rem the row showed the seat, the step, the
+    host, the agent, the model, the effort and the context. At 24rem it showed
+    the seat, the step, the model and the context, at 40rem it added the host,
+    the agent, the effort and the mode, and at 50rem it showed all ten. With
+    a step of 37 characters and a host of 33, the row showed the seat, the
+    model and the context at 34rem, and the step also at 40rem. No fact was
+    cut or clipped at any width. A change of the panel width with no new
+    render, from 50rem to 24rem and back, dropped and restored the facts the
+    same way. The row does not count the
     running subagents: the strip of rule 99i links them
 99c. A warning note and a compaction always show as lines of their turn,
     whatever the fold, and an error shows as rule 94 says. The console takes
