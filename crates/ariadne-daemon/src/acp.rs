@@ -277,6 +277,11 @@ struct Inner {
     /// long as the last one already held it, never on anything of its
     /// own.
     goal_attention: Arc<tokio::sync::Mutex<()>>,
+    /// The goals whose "Every task is done" message and its repeats went
+    /// unanswered, by goal id, with the time the last interval ended
+    /// (RFC 3339). The scheduler writes it and the goal-done attention
+    /// producer reads it.
+    goal_done_open: Mutex<HashMap<String, String>>,
 }
 
 /// The branch one session works on, shared between the runtime and the
@@ -905,6 +910,7 @@ impl AcpRuntime {
                 portable_config: None,
                 failure_diagnosis: None,
                 goal_attention: Arc::new(tokio::sync::Mutex::new(())),
+                goal_done_open: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -1128,6 +1134,24 @@ impl AcpRuntime {
     /// up a borrow of this runtime itself.
     pub(crate) fn goal_attention_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
         self.inner.goal_attention.clone()
+    }
+
+    /// Mark a goal whose done message and its repeats got no answer.
+    pub(crate) fn mark_goal_done_open(&self, goal_id: &str) {
+        let mut open = self.inner.goal_done_open.lock().unwrap();
+        open.entry(goal_id.to_string())
+            .or_insert_with(|| chrono::Utc::now().to_rfc3339());
+    }
+
+    /// Take the mark off a goal.
+    pub(crate) fn clear_goal_done_open(&self, goal_id: &str) {
+        self.inner.goal_done_open.lock().unwrap().remove(goal_id);
+    }
+
+    /// The marked goals, each with the time it was marked.
+    pub(crate) fn goals_done_open(&self) -> Vec<(String, String)> {
+        let open = self.inner.goal_done_open.lock().unwrap();
+        open.iter().map(|(g, t)| (g.clone(), t.clone())).collect()
     }
 
     /// Give the runtime the scheduler's waker. Called once, from the

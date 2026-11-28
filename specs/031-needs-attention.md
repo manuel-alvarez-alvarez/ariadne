@@ -13,6 +13,7 @@ tests:
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
   - crates/ariadne-daemon/tests/it/pull_requests.rs
   - crates/ariadne-daemon/src/attention/planning.rs
+  - crates/ariadne-daemon/src/attention/goal_done.rs
   - crates/ariadne-daemon/src/attention/recovery.rs
   - crates/ariadne-daemon/src/attention/pull_requests.rs
   - crates/ariadne-daemon/src/attention/mod.rs
@@ -457,8 +458,8 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
 10. Registering a further producer is adding its own module beside
     `recovery` (`crate::attention::<name>`) and a call to it from
     `crate::attention::collect`; nothing about the route or the DTO
-    changes to add one. `agent_requests` and `pull_requests` are complete
-    producers, below.
+    changes to add one. `agent_requests`, `goal_done` and `pull_requests`
+    are complete producers, below.
 
 11. The session producer (`crate::attention::agent_requests`) raises one
     item for a live session whose work is active and whose attention reason
@@ -673,6 +674,24 @@ proves normal turns, question suppression, cancellation, and clearing at turn st
 `attention.rs::planning_input_clears_when_planning_ends_and_excludes_failed_turns_and_other_seats`
 proves goal transitions, failed turns, and seat exclusions. Spec 009 rule 31 owns the
 scheduler's separate prohibition on nudging idle planning orchestrators.
+
+## The goal-done producer
+
+20. `crate::attention::goal_done` raises one item for an active goal whose
+tasks are all finished or cancelled, after the daemon sent "Every task is
+done" and its three repeats (009 rule 30) and one more
+`Timeouts::goal_done_repeat` passed. The item is `recovery`-produced with
+cause `unknown`, targets the goal, and says that every task is done and the
+goal is still open. The action tells the user to write to the orchestrator
+console or to complete the goal. The item goes when the goal leaves `active`,
+or when a task of the goal is no longer finished or cancelled. The daemon
+keeps the mark in memory, so a restart counts the intervals again.
+
+`scheduler_attention.rs::a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed`
+proves the item and its text. `scheduler_attention.rs::the_goal_done_item_goes_when_the_goal_is_completed`
+and `scheduler_attention.rs::the_goal_done_item_goes_when_a_task_is_open_again`
+prove both removals. `scheduler_attention.rs::the_goal_done_item_appears_while_the_orchestrator_runs`
+proves the item needs no idle orchestrator.
 
 ## Acceptance criteria
 

@@ -183,7 +183,13 @@ the ACP runtime that takes a prompt (021).
     prompt has actually gone out: the orchestrator's runtime entry can be
     gone in the moment between the liveness check and the hand-off, and
     told at the attempt regardless, that situation would never be said
-    again.
+    again. While the goal is active and every task is finished or
+    cancelled, the daemon sends the same message again after each
+    `Timeouts::goal_done_repeat` (10 minutes), at most three times after
+    the first. A repeat goes only to an idle orchestrator and never
+    interrupts a turn. One more interval after the third repeat, the goal
+    has the needs-attention item of 031 rule 20, whatever the orchestrator is doing then. The daemon never completes
+    the goal itself. Failed tasks and quiet tasks keep their rules.
 31. An idle planning orchestrator is never nudged or flagged stalled.
     A normal turn without an opened question or `finalize_plan` raises
     the console-input item defined in 031. Cancelled and failed turns raise
@@ -278,6 +284,13 @@ the ACP runtime that takes a prompt (021).
   (`::a_situation_survives_a_failed_hand_off_and_is_told_on_the_next_pass`).
   The test restores the same agent's prompt channel after the refusal,
   so a concurrent relaunch cannot replace the agent under observation.
+- A goal left open with every task done is told again after each interval,
+  three times at most, and then listed
+  (`scheduler_attention.rs::a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed`).
+  A running orchestrator gets no repeat
+  (`scheduler_attention.rs::a_repeat_does_not_interrupt_a_running_orchestrator`),
+  and the item appears while it runs
+  (`scheduler_attention.rs::the_goal_done_item_appears_while_the_orchestrator_runs`).
 - An idle orchestrator that outlives a daemon restart in its relay stays
   idle, and hears that every task is done when the last task ends after the
   restart

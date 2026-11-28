@@ -14,7 +14,7 @@
 
 pub(crate) mod auto_switch;
 mod coalesce;
-mod goals;
+pub(crate) mod goals;
 mod pull_requests;
 mod quiet;
 mod sweeps;
@@ -186,6 +186,12 @@ pub(crate) struct Scheduler {
     /// with the situation, by goal id: what keeps the log to one line per
     /// reason and situation rather than one per pass.
     goal_held: HashMap<String, (String, HashSet<String>)>,
+    /// How many times each goal's "Every task is done" message was repeated,
+    /// and when the last one went out, by goal id. In memory like
+    /// `goal_told`.
+    goal_done: HashMap<String, GoalDone>,
+    /// The interval of those repeats.
+    goal_done_repeat: Duration,
     /// Exhausted switches the task's orchestrator has not received yet.
     exhausted_notices: HashMap<String, ExhaustedNotice>,
     pull_request_cleanup_retry: HashMap<String, std::time::Instant>,
@@ -204,6 +210,15 @@ pub(crate) struct Scheduler {
     /// Whether taking that inhibition is wanted at all (`prevent_sleep`).
     prevent_sleep: bool,
 }
+
+/// What the daemon did about a goal whose tasks are all done.
+struct GoalDone {
+    repeats: u32,
+    last: Instant,
+}
+
+/// The most times "Every task is done" is sent again after the first.
+const GOAL_DONE_REPEATS: u32 = 3;
 
 /// Start the scheduler; returns the event sender for the HTTP layer.
 pub fn start(
@@ -226,6 +241,8 @@ pub fn start(
         quiet: HashMap::new(),
         goal_told: HashMap::new(),
         goal_held: HashMap::new(),
+        goal_done: HashMap::new(),
+        goal_done_repeat: timeouts.goal_done_repeat,
         exhausted_notices: HashMap::new(),
         pull_request_cleanup_retry: HashMap::new(),
         pull_request_read_retry: HashMap::new(),
