@@ -127,6 +127,7 @@ async fn ingest_event_inner(
     // launch, `session_start` among it, and read again that would put an
     // idle agent back to `running` with no turn to end it — a goal's
     // orchestrator would then never hear what its tasks need (009).
+    let mut replayed = false;
     let event = match relay_key {
         Some(key) => match store.create_event_once(new, key).await? {
             (event, true) => event,
@@ -138,6 +139,7 @@ async fn ingest_event_inner(
                 if store.event_effects_applied(&event.id).await? {
                     return Ok(Some(event));
                 }
+                replayed = true;
                 event
             }
         },
@@ -240,14 +242,20 @@ async fn ingest_event_inner(
     // for a call a turn left open (021, rule 7): the clock keeps the pace it
     // had before the daemon stored either, so a call that only reports
     // progress is stalled as soon as it was before.
-    if !matches!(
-        req.kind.as_str(),
-        "session_end"
-            | "session.error"
-            | "session.diagnosis"
-            | "tool_call_update"
-            | "tool_call_abandoned"
-    ) {
+    //
+    // Nor is the replay of an event the daemon stopped over: the clock it
+    // stamped before then stays, and one it never reached is not made up
+    // from the reconnect (021, rule 19).
+    if !replayed
+        && !matches!(
+            req.kind.as_str(),
+            "session_end"
+                | "session.error"
+                | "session.diagnosis"
+                | "tool_call_update"
+                | "tool_call_abandoned"
+        )
+    {
         store.touch_session(&session.id).await?;
     }
 

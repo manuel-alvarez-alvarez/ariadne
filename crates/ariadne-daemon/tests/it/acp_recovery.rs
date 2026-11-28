@@ -407,3 +407,69 @@ async fn a_replayed_stop_restores_its_usage_without_replacing_a_newer_write() {
         8
     );
 }
+
+#[tokio::test]
+async fn a_replayed_unfinished_event_keeps_the_activity_clock() {
+    use ariadne_api::events::IngestEventRequest;
+    use ariadne_daemon::http::ingest_relay_event;
+    use ariadne_store::NewAgentEvent;
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(home.path().join("store.db")).await.unwrap();
+    let session = store
+        .create_session(NewSession {
+            goal_id: None,
+            task_id: None,
+            seat: None,
+            task_agent_id: None,
+            model: "stub:model".into(),
+            effort: None,
+            worktree_path: None,
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+    let event = |kind: &str| IngestEventRequest {
+        session_id: session.id.clone(),
+        launch: Some("launch".into()),
+        kind: kind.into(),
+        payload: json!({"session_id": "conversation"}),
+    };
+    ingest_relay_event(&store, &event("session_start"), "setup", 1)
+        .await
+        .unwrap();
+    let before = store
+        .get_session(&session.id)
+        .await
+        .unwrap()
+        .last_activity_at;
+
+    // A stop stored and not applied: the clock moves a millisecond on
+    // before it is replayed.
+    store
+        .create_event_once(
+            NewAgentEvent {
+                session_id: Some(session.id.clone()),
+                task_id: None,
+                kind: "stop".into(),
+                payload: json!({"session_id": "conversation"}),
+            },
+            &format!("{}:launch:output:9:0", session.id),
+        )
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_millis(3) {
+        tokio::task::yield_now().await;
+    }
+    ingest_relay_event(&store, &event("stop"), "output:9", 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_session(&session.id)
+            .await
+            .unwrap()
+            .last_activity_at,
+        before
+    );
+}

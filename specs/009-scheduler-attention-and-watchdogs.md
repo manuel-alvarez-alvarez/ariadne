@@ -291,8 +291,9 @@ the ACP runtime that takes a prompt (021).
   `acp_recovery.rs::a_replayed_stop_restores_its_usage_without_replacing_a_newer_write`).
   A replay of an applied event writes nothing, so it never replaces a newer
   write of the same source.
-  A replay of an applied event never moves the activity clock
-  (`acp_recovery.rs::a_replayed_completed_event_keeps_the_activity_clock`).
+  A replay never moves the activity clock, applied or not
+  (`acp_recovery.rs::a_replayed_completed_event_keeps_the_activity_clock`,
+  `acp_recovery.rs::a_replayed_unfinished_event_keeps_the_activity_clock`).
 - A situation held back from a busy orchestrator is logged once with its
   reason, however many passes find it
   (`scheduler_attention.rs::a_held_back_goal_message_is_logged_once_with_its_reason`).
