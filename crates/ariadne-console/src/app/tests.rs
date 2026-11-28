@@ -3714,9 +3714,11 @@ fn row_1_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() 
         clock.trim_start().starts_with(|c: char| c.is_ascii_digit()),
         "{thinking}"
     );
-    // The last step that runs gives its subject, and a finished one does not.
+    // The last step that runs gives its title, not its subject, and a
+    // finished one does not.
     let tool = row(vec![call("c1", "t1", "Bash", "running")]);
-    assert!(tool.starts_with(" ◐ running Bash subject "), "{tool}");
+    assert!(tool.starts_with(" ◐ running Bash "), "{tool}");
+    assert!(!tool.contains("subject"), "{tool}");
     let finished = row(vec![call("c1", "t1", "Bash", "completed")]);
     assert!(finished.starts_with(" ◐ thinking "), "{finished}");
     // No turn runs where the trajectory names none, whatever its turn says.

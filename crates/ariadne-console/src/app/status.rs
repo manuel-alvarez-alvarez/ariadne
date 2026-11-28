@@ -165,7 +165,7 @@ fn state_of(view: &View) -> State {
                         ToolCallStatus::Running | ToolCallStatus::Pending
                     ) =>
                 {
-                    Some(call.subject.as_ref().unwrap_or(&call.title))
+                    Some(&call.title)
                 }
                 _ => None,
             })
