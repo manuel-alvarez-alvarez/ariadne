@@ -263,13 +263,11 @@ fn compose(mut facts: Vec<Fact>, gap: &str, hint: bool, width: usize) -> Line<'s
     while used(&facts, hint) > width && (hint || !facts.is_empty()) {
         // The fact that cuts takes the room the rest leaves, with an
         // ellipsis, and drops where that room holds no letter.
-        let at = facts.iter().position(|fact| fact.cuts).or_else(|| {
-            facts
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, fact)| fact.rank)
-                .map(|(at, _)| at)
-        });
+        let at = facts
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, fact)| fact.rank)
+            .map(|(at, _)| at);
         let Some(at) = at else {
             hint = false;
             continue;
@@ -316,8 +314,8 @@ pub(super) fn state_row(view: Option<&View>, said: Option<&str>, width: usize) -
     } else if let Some(view) = view {
         let state = state_of(view);
         let mut facts = vec![
-            Fact::new(1, state.mark, state.style),
-            Fact::new(2, state.word, state.word_style).cut(),
+            Fact::new(2, state.mark, state.style),
+            Fact::new(1, state.word, state.word_style).cut(),
         ];
         facts.extend(state.clock.map(|clock| Fact::new(0, clock, DIM)));
         facts

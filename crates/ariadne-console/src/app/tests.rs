@@ -3731,6 +3731,30 @@ fn row_1_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() 
 }
 
 #[test]
+fn a_narrow_row_1_drops_the_clock_before_it_cuts_the_state_word() {
+    let turns = vec![running(
+        "t1",
+        "Work",
+        vec![call("c1", "t1", "Bash", "running")],
+    )];
+    let app = in_state("running", Some("t1"), turns);
+    let at = |width: u16| bottom_row(&draw(&app, width, HEIGHT));
+    let whole = at(60);
+    assert!(whole.starts_with(" ◐ running Bash "), "{whole}");
+    for width in [30, 24, 20] {
+        let row = at(width);
+        assert!(
+            row.starts_with(" ◐ running") || row.starts_with(" ◐ run"),
+            "{width}: {row}"
+        );
+        assert!(
+            !row.chars().any(|c| c.is_ascii_digit()),
+            "{width}: the clock drops first: {row}"
+        );
+    }
+}
+
+#[test]
 fn row_1_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() {
     let mut app = App::new("s1");
     app.frame(asking());
