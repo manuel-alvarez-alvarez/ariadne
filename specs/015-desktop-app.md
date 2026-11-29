@@ -2225,6 +2225,7 @@ view.
      `Raw`, which still shows the source text (rule 103). The task summary
      draws the task reason as Markdown, as the task history does
      (`ui/src/lib/whole-json.test.ts::draws a JSON scalar as JSON`,
+     `::keeps the source digits of a number JavaScript cannot hold`,
      `::indents a text that parses whole as a JSON object or array`,
      `::leaves prose, partial JSON and untrusted text alone`,
      `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws output that parses whole as JSON indented and coloured, and the rest as Markdown`,
@@ -2237,6 +2238,7 @@ view.
      `::draws an error and its diagnosis as Markdown`,
      `::draws the error of a compaction as Markdown`,
      `::draws the permission question as Markdown, in its step and in its card`,
+     `::draws the permission question as Markdown when it equals the tool title`,
      `::keeps the highlight of untrusted text in inline and fenced code`,
      `ui/src/features/sessions/session-activity.test.tsx::draws an event payload as indented, coloured JSON`,
      `::keeps the untrusted highlight in an event payload, with the markers hidden`,
