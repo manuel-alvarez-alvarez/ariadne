@@ -9,7 +9,7 @@
 
 import type { QuestionDto, StepDto, TurnDto } from "@/api"
 
-import { formFields, questionSteps } from "../console/form-questions"
+import { choiceLabel, formFields, questionSteps } from "../console/form-questions"
 import { TranscriptFind } from "../console/transcript-find"
 import { contentText, foldSteps, promptText, type StepPage } from "./store"
 
@@ -80,11 +80,13 @@ function stepText(step: StepDto, forms: Readonly<Record<string, QuestionDto>>): 
         .filter(Boolean)
         .join("\n")
     case "question":
+      // The form lists every choice the transcript draws; the step's options are its first field's.
       return [
         step.hint,
         step.question,
-        ...step.options.map((option) => option.label),
-        ...formText(forms[step.request_id]),
+        ...(forms[step.request_id]
+          ? formText(forms[step.request_id], step.question)
+          : step.options.map((option) => option.label)),
         step.answer,
       ]
         .filter(Boolean)
@@ -101,13 +103,16 @@ function stepText(step: StepDto, forms: Readonly<Record<string, QuestionDto>>): 
 }
 
 /** The titles, descriptions and choices of every question of a form the transcript draws. */
-function formText(form: QuestionDto | undefined): string[] {
+function formText(form: QuestionDto | undefined, question: string): string[] {
   if (!form) return []
   return questionSteps(formFields(form.schema)).flatMap(({ field }) => [
-    field.title,
+    field.title === field.key || question.includes(field.title) ? "" : field.title,
     field.description ?? "",
     ...(field.kind.type === "single" || field.kind.type === "multi"
-      ? field.kind.choices.flatMap((choice) => [choice.title, choice.description ?? ""])
+      ? field.kind.choices.flatMap((choice) => [
+          choiceLabel(choice.title),
+          choice.description ?? "",
+        ])
       : []),
   ])
 }

@@ -11,7 +11,7 @@ afterEach(cleanup)
 
 it("finds a choice of a later field of a question form the transcript draws", () => {
   const turn = aTurn()
-  const question = aQuestionStep(turn.id)
+  const question = aQuestionStep(turn.id, { options: [{ id: "Yes", label: "Yes" }] })
   turn.shown = [question]
   const form = {
     id: question.request_id,
@@ -41,6 +41,11 @@ it("finds a choice of a later field of a question form the transcript draws", ()
   fireEvent.click(screen.getByRole("button", { name: "Find in transcript" }))
   fireEvent.change(screen.getByRole("textbox", { name: "Find in transcript" }), {
     target: { value: "SQLite" },
+  })
+  expect(screen.getByRole("status").textContent).toContain("1 of 1")
+  // A choice of the first field is in the step and in the form: it counts once.
+  fireEvent.change(screen.getByRole("textbox", { name: "Find in transcript" }), {
+    target: { value: "Yes" },
   })
   expect(screen.getByRole("status").textContent).toContain("1 of 1")
 })
