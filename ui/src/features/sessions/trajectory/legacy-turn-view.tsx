@@ -23,7 +23,7 @@
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { Fragment, memo, type ReactNode, useState } from "react"
 
-import type { ContentBlockDto, Host, StepDto, TurnDto } from "@/api"
+import type { ContentBlockDto, Host, QuestionDto, StepDto, TurnDto } from "@/api"
 import { Button } from "@/components/ui/button"
 import { cn, formatClock } from "@/lib/format"
 
@@ -73,6 +73,8 @@ interface TurnViewProps {
   /** Open or close the fold of a turn, or of a plan's checklist, by its id. */
   onToggle: (id: string) => void
   onEarlier: (turnId: string) => void
+  /** Every form of a question the console has read, by question id. */
+  forms?: Readonly<Record<string, QuestionDto>>
 }
 
 export const LegacyTurnView = memo(function LegacyTurnView({
@@ -87,6 +89,7 @@ export const LegacyTurnView = memo(function LegacyTurnView({
   folds,
   onToggle,
   onEarlier,
+  forms = {},
 }: TurnViewProps) {
   const running = turn.state === "running"
   // A pending permission is the card above the composer, never a row too.
@@ -243,7 +246,7 @@ export const LegacyTurnView = memo(function LegacyTurnView({
         </div>
       ))}
       {questions.map((step) => (
-        <QuestionMessage key={step.id} step={step} />
+        <QuestionMessage key={step.id} step={step} form={forms[step.request_id]} />
       ))}
       {answer || media ? (
         <MessageBox actor="Assistant" text={answer}>

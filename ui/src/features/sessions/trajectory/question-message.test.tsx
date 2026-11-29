@@ -153,3 +153,22 @@ it("draws a question of a turn without segments the same way, before the answer"
   ])
   expect(screen.getAllByText("Second question")).toHaveLength(1)
 })
+
+it("marks a choice whose label ends with (Recommended) where the step names no recommendation", () => {
+  const turn = aTurn()
+  const question = aQuestionStep(turn.id, {
+    options: [
+      { id: "Postgres (Recommended)", label: "Postgres (Recommended)" },
+      { id: "SQLite", label: "SQLite" },
+    ],
+    recommended: null,
+  })
+  turn.shown = [question]
+  turn.segments = [{ type: "question", id: question.id }]
+  renderTurn(turn)
+
+  const choices = within(screen.getByRole("region", { name: "Question message" })).getAllByRole(
+    "listitem",
+  )
+  expect(choices.map((one) => one.textContent)).toEqual(["PostgresRecommended", "SQLite"])
+})

@@ -201,6 +201,8 @@ function TrajectoryPane({
   const [streamStatus, setStreamStatus] = useState<ConsoleStreamStatus>("connecting")
   const [streamError, setStreamError] = useState<string | null>(null)
   const [questions, setQuestions] = useState<QuestionDto[]>([])
+  /** Every question any read listed, by id: its form stays in the transcript once it closes. */
+  const [forms, setForms] = useState<Readonly<Record<string, QuestionDto>>>({})
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [loads, setLoads] = useState<Record<string, PageLoad>>({})
   const [history, setHistory] = useState<History>({ state: "idle" })
@@ -262,6 +264,11 @@ function TrajectoryPane({
       (listed) => {
         if (read !== questionReads.current) return
         setQuestions(listed)
+        if (listed.length > 0)
+          setForms((kept) => ({
+            ...kept,
+            ...Object.fromEntries(listed.map((one) => [one.id, one])),
+          }))
         setQuestionsError(null)
       },
       (error) => {
@@ -283,6 +290,7 @@ function TrajectoryPane({
     restore.current = kept.following ? null : { scrollTop: kept.scrollTop, oldest: kept.oldest }
     setLoads({})
     setQuestions([])
+    setForms({})
     setQuestionsError(null)
     asked.current.clear()
     setHistory({ state: "idle" })
@@ -901,6 +909,7 @@ function TrajectoryPane({
               folds={open}
               onToggle={toggleFold}
               onEarlier={earlierSteps}
+              forms={forms}
             />
           ))}
           {state.queued.map((prompt) => (

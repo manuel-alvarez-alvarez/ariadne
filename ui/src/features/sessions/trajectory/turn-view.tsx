@@ -6,7 +6,7 @@ import { LegacyTurnView } from "./legacy-turn-view"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { memo, type ReactNode, useEffect, useRef, useState } from "react"
 
-import type { Host, StepDto, TurnDto } from "@/api"
+import type { Host, QuestionDto, StepDto, TurnDto } from "@/api"
 import { Button } from "@/components/ui/button"
 import { describeError, formatClock } from "@/lib/format"
 
@@ -50,7 +50,11 @@ interface TurnViewProps {
   /** Open or close the fold of a turn, or of a plan's checklist, by its id. */
   onToggle: (id: string) => void
   onEarlier: (turnId: string, before?: string) => void
+  /** Every form of a question the console has read, by question id. */
+  forms?: Readonly<Record<string, QuestionDto>>
 }
+
+const NO_FORMS: Readonly<Record<string, QuestionDto>> = {}
 
 export const TurnView = memo(function TurnView(props: TurnViewProps) {
   return props.turn.segments.length ? (
@@ -71,6 +75,7 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
   folds,
   onToggle,
   onEarlier,
+  forms = NO_FORMS,
 }: TurnViewProps) {
   const root = useRef<HTMLElement>(null)
   const [visible, setVisible] = useState(false)
@@ -143,7 +148,9 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
             />
           )
         const step = byId.get(segment.id)
-        return step ? <TranscriptStep key={segment.id} host={host} step={step} /> : null
+        return step ? (
+          <TranscriptStep key={segment.id} host={host} step={step} forms={forms} />
+        ) : null
       })}
       {missing ? <LoadLine load={load.state === "idle" ? { state: "loading" } : load} /> : null}
       {turn.attention
@@ -176,7 +183,15 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
   )
 })
 
-function TranscriptStep({ host, step }: { host: Host; step: StepDto }) {
+function TranscriptStep({
+  host,
+  step,
+  forms,
+}: {
+  host: Host
+  step: StepDto
+  forms: Readonly<Record<string, QuestionDto>>
+}) {
   if (step.type === "message")
     return (
       <div data-step-id={step.id}>
@@ -185,7 +200,7 @@ function TranscriptStep({ host, step }: { host: Host; step: StepDto }) {
         </MessageBox>
       </div>
     )
-  if (step.type === "question") return <QuestionMessage step={step} />
+  if (step.type === "question") return <QuestionMessage step={step} form={forms[step.request_id]} />
   return null
 }
 

@@ -1,18 +1,20 @@
 /**
  * A question the agent asks, as a message of the transcript: the frame and
  * the header of the other messages under the label `Question`, the question
- * as Markdown, and each choice with its description. The recommended choice
- * has a `Recommended` mark and the agent's reason. The answer is a User
+ * as Markdown, and each choice with its description. A form the console has
+ * read adds each of its questions. The recommended choice has a
+ * `Recommended` mark and the agent's reason. The answer is a User
  * message after it, and a declined or cancelled question has one status
  * line. The answer bar above the composer answers an open one.
  */
 
 import type { Host, QuestionDto, StepDto } from "@/api"
+import { Markdown } from "@/components/markdown"
 import { Badge } from "@/components/ui/badge"
 
 import { MessageBox } from "../console/blocks"
 import { FormCard } from "../console/form-card"
-import { formQuestions } from "../console/form-questions"
+import { choiceLabel, formFields, formQuestions, questionSteps } from "../console/form-questions"
 
 type QuestionStep = Extract<StepDto, { type: "question" }>
 
@@ -24,33 +26,99 @@ const CLOSED: Partial<Record<QuestionStep["state"], string>> = {
   cancelled: "Cancelled",
 }
 
-export function QuestionMessage({ step }: { step: QuestionStep }) {
+/** One choice as the transcript draws it, with the `(Recommended)` suffix read off its label. */
+interface Choice {
+  id: string
+  label: string
+  description?: string | null
+  recommended: boolean
+  reason?: string | null
+}
+
+/** One question of the message: a field of a form, or the step's own question. */
+interface Part {
+  key: string
+  title?: string
+  description?: string
+  choices: Choice[]
+}
+
+function choiceOf(id: string, title: string, description?: string | null): Choice {
+  return {
+    id,
+    label: choiceLabel(title),
+    description,
+    recommended: choiceLabel(title) !== title,
+  }
+}
+
+/**
+ * The questions of the message. A form the console has read gives each of its
+ * questions, with its description and its choices: the step lists the first
+ * choice field alone. Without it the step's own options are the choices.
+ */
+function partsOf(step: QuestionStep, form: QuestionDto | undefined): Part[] {
+  if (form) {
+    const steps = questionSteps(formFields(form.schema))
+    return steps.map(({ field }) => ({
+      key: field.key,
+      title: steps.length > 1 && field.title !== field.key ? field.title : undefined,
+      description: field.description,
+      choices:
+        field.kind.type === "single" || field.kind.type === "multi"
+          ? field.kind.choices.map((choice) =>
+              choiceOf(String(choice.value), choice.title, choice.description),
+            )
+          : [],
+    }))
+  }
+  return [
+    {
+      key: step.id,
+      choices: step.options.map((option) => {
+        const choice = choiceOf(option.id, option.label, option.description)
+        return option.id === step.recommended
+          ? { ...choice, recommended: true, reason: step.recommendation_reason }
+          : choice
+      }),
+    },
+  ]
+}
+
+export function QuestionMessage({ step, form }: { step: QuestionStep; form?: QuestionDto }) {
   const closed = CLOSED[step.state]
   return (
     <div data-step-id={step.id} className="space-y-2">
       <MessageBox actor="Question" text={step.question}>
-        {step.options.length > 0 ? (
-          <ul aria-label="Choices" className="mt-1 space-y-1">
-            {step.options.map((option) => (
-              <li key={option.id} className="rounded px-2 py-1 ring-1 ring-inset ring-border/60">
-                <span className="font-medium">{option.label}</span>
-                {option.id === step.recommended ? (
-                  <Badge variant="secondary" className="ml-2">
-                    Recommended
-                  </Badge>
-                ) : null}
-                {option.description ? (
-                  <span className="block text-muted-foreground">{option.description}</span>
-                ) : null}
-                {option.id === step.recommended && step.recommendation_reason ? (
-                  <span className="block text-muted-foreground italic">
-                    {step.recommendation_reason}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {partsOf(step, form).map((part) => (
+          <div key={part.key} className="mt-1">
+            {part.title ? <strong className="block">{part.title}</strong> : null}
+            {part.description ? <Markdown>{part.description}</Markdown> : null}
+            {part.choices.length > 0 ? (
+              <ul aria-label="Choices" className="mt-1 space-y-1">
+                {part.choices.map((choice) => (
+                  <li
+                    key={choice.id}
+                    className="rounded px-2 py-1 ring-1 ring-inset ring-border/60"
+                  >
+                    <span className="font-medium">{choice.label}</span>
+                    {choice.recommended ? (
+                      <Badge variant="secondary" className="ml-2">
+                        Recommended
+                      </Badge>
+                    ) : null}
+                    {choice.description ? (
+                      <span className="block text-muted-foreground">{choice.description}</span>
+                    ) : null}
+                    {choice.reason ? (
+                      <span className="block text-muted-foreground italic">{choice.reason}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ))}
         {closed ? (
           <p role="status" className="mt-1 font-mono text-xs text-muted-foreground">
             {closed}

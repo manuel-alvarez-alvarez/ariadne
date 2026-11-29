@@ -266,3 +266,105 @@ it("says the session waits for the user while a question is open", async () => {
     "waiting for you",
   )
 })
+
+// The shape claude-agent-acp sends: the question text is in each field's
+// description, the recommendation is a title suffix, and each choice field has
+// an own-answer companion. The daemon's step lists the first choice field alone.
+const CLAUDE = {
+  type: "object",
+  properties: {
+    question_0: {
+      type: "string",
+      title: "Database",
+      description: "Choose **storage**",
+      oneOf: [
+        { const: "Postgres (Recommended)", title: "Postgres (Recommended)", description: "Shared" },
+        { const: "SQLite", title: "SQLite" },
+      ],
+    },
+    question_0_custom: { type: "string", title: "Other" },
+    question_1: {
+      type: "array",
+      title: "Extras",
+      description: "Choose _extras_",
+      items: { anyOf: [{ const: "CI", title: "CI", description: "Runs the checks" }] },
+    },
+    question_1_custom: { type: "string", title: "Other" },
+  },
+}
+
+it("draws every question of a form in the transcript, and keeps it after its own answer", async () => {
+  listed = [
+    {
+      id: "Q1",
+      session_id: SESSION_ID,
+      message: "Please answer the following questions.",
+      schema: CLAUDE,
+      created_at: "2026-11-25T10:00:00Z",
+    },
+  ]
+  const turn = aTurn({ state: "running", ended_at: null })
+  const step = aQuestionStep(turn.id, {
+    request_id: "Q1",
+    hint: "Database",
+    question: "Please answer the following questions.",
+    options: [
+      { id: "Postgres (Recommended)", label: "Postgres (Recommended)", description: "Shared" },
+      { id: "SQLite", label: "SQLite" },
+    ],
+  })
+  const segmented = {
+    ...turn,
+    shown: [step],
+    segments: [{ type: "question" as const, id: step.id }],
+  }
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  const source = latestSource()
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", aSnapshot([{ ...segmented, attention: [step] }]))
+  })
+  await opened()
+  const message = () =>
+    within(screen.getByRole("log", { name: "Console transcript" })).getByRole("region", {
+      name: "Question message",
+    })
+  const drawn = () => {
+    const box = within(message())
+    expect(box.getByText("storage").tagName).toBe("STRONG")
+    expect(box.getByText("extras").tagName).toBe("EM")
+    expect(box.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
+      "PostgresRecommendedShared",
+      "SQLite",
+      "CIRuns the checks",
+    ])
+    expect(message().textContent).not.toContain("(Recommended)")
+  }
+  drawn()
+
+  const bar = within(card())
+  fireEvent.change(bar.getByRole("textbox"), { target: { value: "Redis" } })
+  fireEvent.keyDown(bar.getByRole("textbox"), { key: "Enter" })
+  fireEvent.click(bar.getByRole("checkbox", { name: /CI/ }))
+  fireEvent.click(bar.getByRole("button", { name: "Send" }))
+  await waitFor(() =>
+    expect(posts).toEqual([
+      {
+        path: ANSWER_PATH,
+        body: { action: "accept", content: { question_0_custom: "Redis", question_1: ["CI"] } },
+      },
+    ]),
+  )
+
+  // The daemon closes the question, and the list no longer holds it.
+  listed = []
+  const answered = { ...step, state: "answered" as const, answer: "question_0_custom: Redis" }
+  act(() => {
+    source.emit("snapshot", aSnapshot([{ ...segmented, shown: [answered] }], { rev: 2 }))
+  })
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Answer bar" })).toBeNull())
+  drawn()
+  within(screen.getByRole("log", { name: "Console transcript" })).getByText(
+    "question_0_custom: Redis",
+  )
+})
