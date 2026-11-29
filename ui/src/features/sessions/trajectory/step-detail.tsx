@@ -26,7 +26,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { BracesIcon, CopyIcon, Maximize2Icon } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
@@ -203,8 +203,12 @@ function ToolBody({
   })
   // The read at a new `detail_rev` is output of the stream.
   useStreamGrowth(detail.data)
-  // The raw read at a new `detail_rev` grows a visible raw result on its own.
-  useStreamGrowth(raw ? rawRead.data : undefined)
+  // The raw read at a new `detail_rev` grows a visible raw result on its own,
+  // when Raw was open before the revision came. Opening Raw is the reader's own.
+  const rawOpenedAt = useRef<number | undefined>(undefined)
+  if (!raw) rawOpenedAt.current = undefined
+  else if (rawOpenedAt.current === undefined) rawOpenedAt.current = step.detail_rev
+  useStreamGrowth(raw && step.detail_rev !== rawOpenedAt.current ? rawRead.data : undefined)
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">
