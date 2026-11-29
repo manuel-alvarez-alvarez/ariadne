@@ -87,6 +87,7 @@ impl Row {
 impl App {
     /// Draw the whole screen.
     pub fn render(&self, frame: &mut Draw) {
+        self.markdown.sweep();
         let whole = frame.area();
         let width = usize::from(whole.width);
         let area = whole;
@@ -510,7 +511,7 @@ impl App {
                     &at,
                 ));
                 if self.open.contains(&at) {
-                    for line in markdown::render(said.trim_end(), body) {
+                    for line in self.markdown.render(said.trim_end(), body) {
                         let mut spans = vec![Span::raw("  ")];
                         spans.extend(line.spans);
                         rows.push(Row::of(Line::from(spans).style(line.style), Some(&at)));
@@ -673,7 +674,7 @@ impl App {
         {
             return lines.clone();
         }
-        let lines = content_lines(blocks, width);
+        let lines = content_lines(&self.markdown, blocks, width);
         answers.insert(id.to_string(), (width, answer, lines.clone()));
         lines
     }
@@ -734,6 +735,7 @@ impl App {
                         _ => false,
                     };
                     let mut lines: Vec<Line<'static>> = detail::lines(
+                        &self.markdown,
                         read,
                         raw,
                         whole,
@@ -752,8 +754,10 @@ impl App {
                     lines
                 }
                 Some(Detail::Failed(reason)) => {
-                    let mut lines: Vec<Line<'static>> =
-                        step_body(step, room).into_iter().map(indent).collect();
+                    let mut lines: Vec<Line<'static>> = step_body(&self.markdown, step, room)
+                        .into_iter()
+                        .map(indent)
+                        .collect();
                     lines.push(body(&wrap::clip(reason, room_of_body)));
                     lines.extend(permission_body(item.turn()));
                     lines
@@ -770,7 +774,10 @@ impl App {
                     .collect(),
                 None => Vec::new(),
             },
-            _ => step_body(step, room).into_iter().map(indent).collect(),
+            _ => step_body(&self.markdown, step, room)
+                .into_iter()
+                .map(indent)
+                .collect(),
         }
     }
 
@@ -971,7 +978,7 @@ impl App {
     /// The pending permission or the open question, above the input.
     fn attention_lines(&self, width: usize, most: usize) -> Vec<Line<'static>> {
         if let Some(permission) = self.permission() {
-            return permission_lines(permission, self.picked.1, width, most);
+            return permission_lines(&self.markdown, permission, self.picked.1, width, most);
         }
         self.form_lines(width, most).unwrap_or_default()
     }
@@ -1456,12 +1463,16 @@ fn answered_on_its_call(step: &StepDto, steps: &[StepDto]) -> bool {
 
 /// Content blocks as lines: the text as markdown, and a block that is not
 /// text as one line with its type and its name.
-fn content_lines(blocks: &[ContentBlockDto], width: usize) -> Vec<Line<'static>> {
+fn content_lines(
+    memo: &markdown::Memo,
+    blocks: &[ContentBlockDto],
+    width: usize,
+) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut said = String::new();
     let flush = |said: &mut String, lines: &mut Vec<Line<'static>>| {
         if !said.trim().is_empty() {
-            lines.extend(markdown::render(said.trim_end(), width));
+            lines.extend(memo.render(said.trim_end(), width));
         }
         said.clear();
     };
@@ -1480,7 +1491,7 @@ fn content_lines(blocks: &[ContentBlockDto], width: usize) -> Vec<Line<'static>>
 
 /// An open step, in place under its row: what it says whole, as the log
 /// prints it.
-fn step_body(step: &StepDto, width: usize) -> Vec<Line<'static>> {
+fn step_body(memo: &markdown::Memo, step: &StepDto, width: usize) -> Vec<Line<'static>> {
     let room = width.saturating_sub(BODY_INDENT.len());
     let indent = |line: Line<'static>| {
         let mut spans = vec![Span::raw(BODY_INDENT)];
@@ -1488,11 +1499,12 @@ fn step_body(step: &StepDto, width: usize) -> Vec<Line<'static>> {
         Line::from(spans).style(line.style)
     };
     match step {
-        StepDto::Message(message) => content_lines(&message.content, room)
+        StepDto::Message(message) => content_lines(memo, &message.content, room)
             .into_iter()
             .map(indent)
             .collect(),
-        StepDto::Thought(thought) => markdown::render(text(&thought.content).trim_end(), room)
+        StepDto::Thought(thought) => memo
+            .render(text(&thought.content).trim_end(), room)
             .into_iter()
             .map(|line| indent(line.patch_style(DIM)))
             .collect(),
@@ -1508,7 +1520,7 @@ fn step_body(step: &StepDto, width: usize) -> Vec<Line<'static>> {
                     .skip(1)
                     .map(|line| line.strip_prefix(STEP_INDENT).unwrap_or(line).to_string()),
             );
-            markdown::styled_render(&said.join("\n"), room, DIM)
+            memo.styled(&said.join("\n"), room, DIM)
                 .into_iter()
                 .map(indent)
                 .collect()
@@ -1520,6 +1532,7 @@ fn step_body(step: &StepDto, width: usize) -> Vec<Line<'static>> {
 /// asks about, why the AI permission model had a part, and the options,
 /// numbered, the pick marked.
 fn permission_lines(
+    memo: &markdown::Memo,
     permission: &PermissionStepDto,
     picked: usize,
     width: usize,
@@ -1537,7 +1550,7 @@ fn permission_lines(
     if let Some(by) = &permission.subagent {
         asked.push_str(&format!(" · asked by subagent {}", by.title));
     }
-    for mut line in markdown::styled_render(&asked, width.saturating_sub(2), QUESTION) {
+    for mut line in memo.styled(&asked, width.saturating_sub(2), QUESTION) {
         line.spans
             .insert(0, Span::styled(theme::OPTION_PICKED, ASK));
         lines.push(line);
@@ -1625,7 +1638,7 @@ impl App {
             Line::styled(format!("{glyph} {actor}"), AGENT),
             None,
         ));
-        for mut line in markdown::render(said, width.saturating_sub(2)) {
+        for mut line in self.markdown.render(said, width.saturating_sub(2)) {
             line.spans.insert(0, Span::raw("  "));
             rows.push(Row::of(line, None));
         }
@@ -1849,7 +1862,9 @@ impl App {
         match step {
             StepDto::Message(message) => {
                 rows.push(Row::of(Line::styled("● Assistant", AGENT), None));
-                for mut line in content_lines(&message.content, width.saturating_sub(2)) {
+                for mut line in
+                    content_lines(&self.markdown, &message.content, width.saturating_sub(2))
+                {
                     line.spans.insert(0, Span::raw("  "));
                     rows.push(Row::of(line, None));
                 }
@@ -1857,7 +1872,9 @@ impl App {
             StepDto::Question(question) => {
                 self.message_rows("Question", "?", &question.question, width, rows);
                 let body = |text: &str, hang: usize, style: Style, rows: &mut Vec<Row>| {
-                    for mut line in markdown::styled_render(text, width.saturating_sub(hang), style)
+                    for mut line in self
+                        .markdown
+                        .styled(text, width.saturating_sub(hang), style)
                     {
                         line.spans.insert(0, Span::raw(" ".repeat(hang)));
                         rows.push(Row::of(line, None));
@@ -1872,7 +1889,8 @@ impl App {
                     let (label, suffixed) = super::form::recommended(&option.label);
                     let tagged = suffixed || question.recommended.as_deref() == Some(&option.id);
                     let mut lines =
-                        markdown::styled_render(label, width.saturating_sub(hang), Style::new());
+                        self.markdown
+                            .styled(label, width.saturating_sub(hang), Style::new());
                     if tagged {
                         // The tag follows the label where its last row has
                         // room, else it takes a row of its own.

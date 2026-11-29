@@ -15,8 +15,9 @@ chrono = { workspace = true }
 # into styled lines.
 crossterm = { workspace = true }
 # `StreamExt::next`, for awaiting the key stream beside the frame stream in
-# one `select!`.
-futures-util = { workspace = true }
+# one `select!`, and `FuturesUnordered`, for the reads of the host under way
+# while the console takes keys and frames.
+futures-util = { workspace = true, features = ["alloc"] }
 pulldown-cmark = { workspace = true }
 ratatui = { workspace = true }
 # `preserve_order`: JSON text draws its keys in the order of its source, in a

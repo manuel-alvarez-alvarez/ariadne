@@ -334,29 +334,25 @@ struct Posts {
 }
 
 impl Host for Posts {
-    async fn send(&mut self, text: String) -> Result<(), String> {
+    async fn send(&self, text: String) -> Result<(), String> {
         console::take_input(&self.state, &self.id, text)
             .await
             .map_err(|error| error.body.error.message)
     }
 
-    async fn answer(
-        &mut self,
-        question_id: &str,
-        answer: AnswerQuestionRequest,
-    ) -> Result<(), String> {
+    async fn answer(&self, question_id: &str, answer: AnswerQuestionRequest) -> Result<(), String> {
         super::questions::take_answer(&self.state, &self.id, question_id, &answer)
             .await
             .map_err(|error| error.body.error.message)
     }
 
-    async fn cancel(&mut self) {
+    async fn cancel(&self) {
         // A turn that ended between the key and the cancel has nothing to
         // cancel, and says so with a conflict: not a failure of the console.
         let _ = console::cancel_turn(&self.state, &self.id).await;
     }
 
-    async fn steps(&mut self, turn_id: &str) -> Result<Vec<StepDto>, String> {
+    async fn steps(&self, turn_id: &str) -> Result<Vec<StepDto>, String> {
         let mut steps = Vec::new();
         let mut before = None;
         loop {
@@ -391,7 +387,7 @@ impl Host for Posts {
     }
 
     async fn lane_turn(
-        &mut self,
+        &self,
         turn_id: &str,
         lane: &str,
     ) -> Result<Option<ariadne_api::trajectory::TurnDto>, String> {
@@ -423,7 +419,7 @@ impl Host for Posts {
     }
 
     async fn step_page(
-        &mut self,
+        &self,
         turn_id: &str,
         before: Option<String>,
         lane: &str,
@@ -444,7 +440,7 @@ impl Host for Posts {
     }
 
     async fn subagent_steps(
-        &mut self,
+        &self,
         turn_id: &str,
         subagent_id: &str,
     ) -> Result<Vec<StepDto>, String> {
@@ -466,11 +462,11 @@ impl Host for Posts {
         Ok(steps)
     }
 
-    async fn questions(&mut self) -> Result<Vec<QuestionDto>, String> {
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
         Ok(self.state.launcher.acp.open_questions(&self.id).await)
     }
 
-    fn copy(&mut self, text: String) {
+    fn copy(&self, text: String) {
         // OSC 52 reaches the clipboard of the machine the emulator runs on.
         let sequence = format!(
             "\x1b]52;c;{}\x07",

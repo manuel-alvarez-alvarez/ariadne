@@ -33,6 +33,7 @@ const INDENT: &str = "    ";
 /// A command shows only where its row `cut` it. A `raw_error` shows in the
 /// raw view where the raw read failed.
 pub(super) fn lines(
+    memo: &markdown::Memo,
     detail: &ToolCallDetailDto,
     raw: bool,
     whole: bool,
@@ -117,15 +118,21 @@ pub(super) fn lines(
             lines
         }
         ToolDetailDto::Search(search) => found(
+            memo,
             search.query.as_deref(),
             search.text.as_deref(),
             room,
             top,
             false,
         ),
-        ToolDetailDto::Fetch(fetch) => {
-            found(fetch.url.as_deref(), fetch.text.as_deref(), room, top, true)
-        }
+        ToolDetailDto::Fetch(fetch) => found(
+            memo,
+            fetch.url.as_deref(),
+            fetch.text.as_deref(),
+            room,
+            top,
+            true,
+        ),
         ToolDetailDto::Generic(generic) => {
             let mut lines = Vec::new();
             if let Some(input) = detail.raw.as_ref().and_then(|raw| raw.input.as_ref()) {
@@ -143,7 +150,7 @@ pub(super) fn lines(
                             } => text.as_str(),
                             _ => "",
                         };
-                        output.extend(prose(text, room));
+                        output.extend(prose(memo, text, room));
                     }
                 }
             }
@@ -184,10 +191,10 @@ fn last_segment(uri: &str) -> &str {
 
 /// Text as coloured JSON where it parses whole as JSON, and as Markdown
 /// where it does not, behind the detail indent.
-fn prose(text: &str, room: usize) -> Vec<Line<'static>> {
+fn prose(memo: &markdown::Memo, text: &str, room: usize) -> Vec<Line<'static>> {
     let text = text.trim_end();
     markdown::json_text(text, room)
-        .unwrap_or_else(|| markdown::render(text, room))
+        .unwrap_or_else(|| memo.render(text, room))
         .into_iter()
         .map(indent)
         .collect()
@@ -196,6 +203,7 @@ fn prose(text: &str, room: usize) -> Vec<Line<'static>> {
 /// A search or a fetch: what it looked for, then what it found. A search
 /// finds plain text, and a fetch finds `prose`.
 fn found(
+    memo: &markdown::Memo,
     subject: Option<&str>,
     text: Option<&str>,
     room: usize,
@@ -208,7 +216,7 @@ fn found(
     }
     if let Some(text) = text {
         let body = match fetched {
-            true => prose(text, room),
+            true => prose(memo, text, room),
             false => markdown::plain(text.trim_end(), room, OUTPUT)
                 .into_iter()
                 .map(indent)
