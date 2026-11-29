@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-11-28
+updated: 2026-11-29
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -1996,7 +1996,8 @@ view.
      viewer (`features/tasks/diff-editor.tsx`), with its line numbers and the
      colours of its language. A `file` shows the text read with its language
      and its line numbers from `line`. A `search` and a `fetch` show the query
-     or the URL, and the result. A `generic` detail shows its content blocks
+     or the URL, and the result. A `generic` detail shows its content blocks,
+     drawn by rule 118
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::draws a command as its command and its output`,
      `::draws an edit as a diff with line numbers and language colours`,
      `::draws a read as the file with its language and its line numbers`,
@@ -2008,7 +2009,8 @@ view.
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::copies the content of a section`).
 103. `Raw` is a toggle with `aria-pressed`. It reads the detail again with
      `raw=true` and shows the raw input and the raw output as JSON. The
-     detail reads without `raw` until then, and no raw data shows without it.
+     detail reads without `raw` until then, and no raw output shows without
+     it; an open generic call reads `raw=true` for its input (rule 118).
      Each step the full view shows starts afresh, with `Raw` off, so the raw
      data of one step never shows under another
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::shows the raw input and the raw output only behind Raw`,
@@ -2214,6 +2216,40 @@ view.
      Pull request Refresh and repository labels wait for repositories and tunnel state, as applicable.
      Review targets wait for the other hosts' repositories.
      Review and babysit controls show Skeletons until every host answers or fails.
+
+118. The console draws each text by its kind. A text that parses whole as
+     JSON, a scalar too, draws indented and coloured, as a `json`
+     `CodeBlock`: a generic tool call's output, a fetch's result and an
+     activity payload. A text with an untrusted marker is never JSON, so
+     it keeps rule 114's highlight, and a payload with one hides the
+     markers and highlights the text between them. Code inside untrusted
+     prose keeps the highlight too. A note, an error, its diagnosis, a
+     compaction error and the permission question, in a step and in its
+     card, draw as Markdown. Generic output and fetch output that are not
+     JSON draw as Markdown. Command output and search results stay plain
+     and exact. An open generic call shows its input as coloured JSON above
+     its output, also when its content is empty, read with `raw=true`; its raw output shows only behind
+     `Raw`, which still shows the source text (rule 103). The task summary
+     draws the task reason as Markdown, as the task history does
+     (`ui/src/lib/whole-json.test.ts::draws a JSON scalar as JSON`,
+     `::keeps the source digits of a number JavaScript cannot hold`,
+     `::indents a text that parses whole as a JSON object or array`,
+     `::leaves prose, partial JSON and untrusted text alone`,
+     `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws output that parses whole as JSON indented and coloured, and the rest as Markdown`,
+     `::keeps command output and search results plain and exact`,
+     `::shows the input of an open generic call as JSON above its output, and Raw still shows the source`,
+     `::draws an error as Markdown, and keeps the untrusted highlight`,
+     `::draws a JSON scalar as JSON, and a call with an input and no content as its input`,
+     `::keeps the untrusted highlight in the input of a generic call, with the markers hidden`,
+     `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws a note as Markdown`,
+     `::draws an error and its diagnosis as Markdown`,
+     `::draws the error of a compaction as Markdown`,
+     `::draws the permission question as Markdown, in its step and in its card`,
+     `::draws the permission question as Markdown when it equals the tool title`,
+     `::keeps the highlight of untrusted text in inline and fenced code`,
+     `ui/src/features/sessions/session-activity.test.tsx::draws an event payload as indented, coloured JSON`,
+     `::keeps the untrusted highlight in an event payload, with the markers hidden`,
+     `ui/src/features/tasks/task-panel.test.tsx::draws the task reason in the summary as Markdown`).
 
 ## Acceptance criteria
 

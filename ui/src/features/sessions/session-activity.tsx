@@ -18,6 +18,7 @@ import { ChevronRightIcon, DotIcon } from "lucide-react"
 import { useRef, useState } from "react"
 
 import { type AgentEventDto, api, type Host, qk, unwrap } from "@/api"
+import { CodeBlock } from "@/components/code-block"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState, hostTitle } from "@/components/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -413,7 +414,7 @@ function ActivityRow({
           tabIndex={0}
           className="mt-1 max-h-64 overflow-auto rounded-md bg-muted p-2 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         >
-          <pre className="font-mono text-xs">{stringify(event.payload, 2)}</pre>
+          <CodeBlock code={stringify(event.payload, 2)} language="json" marked />
         </section>
       ) : null}
     </li>
@@ -510,7 +511,7 @@ function ExpandableEventPayload({ event }: { event: StoredAgentEvent }) {
           tabIndex={0}
           className="max-h-64 overflow-auto rounded-md bg-muted p-2 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         >
-          <pre className="font-mono text-xs">{stringify(event.payload, 2)}</pre>
+          <CodeBlock code={stringify(event.payload, 2)} language="json" marked />
         </section>
       ) : null}
     </div>

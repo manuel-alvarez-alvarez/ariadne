@@ -8,6 +8,7 @@ import { ShieldIcon } from "lucide-react"
 import type { KeyboardEvent } from "react"
 
 import type { StepDto } from "@/api"
+import { Markdown } from "@/components/markdown"
 
 import { PermissionPicker } from "../console/blocks"
 import type { PermissionOption } from "../console/transcript"
@@ -34,6 +35,9 @@ export function PermissionCard({
     name: option.name,
     kind: option.kind ?? undefined,
   }))
+  // The daemon sets the question to the tool title on a main-lane request: the
+  // title then draws once, as Markdown, in place of the plain header title.
+  const asksTitle = step.question === step.tool.title
   return (
     <section
       aria-label="Pending permission"
@@ -42,7 +46,7 @@ export function PermissionCard({
     >
       <div className="flex items-center gap-1.5 font-semibold">
         <ShieldIcon aria-hidden className="size-3.5 shrink-0 text-status-warn-fg" />
-        Permission · {step.tool.title}
+        {asksTitle ? "Permission" : `Permission · ${step.tool.title}`}
         {step.subagent ? (
           <span className="font-normal text-muted-foreground">
             · asked by subagent {step.subagent.title}
@@ -54,9 +58,7 @@ export function PermissionCard({
           {step.tool.subject}
         </code>
       ) : null}
-      {step.question && step.question !== step.tool.title ? (
-        <p className="mt-1.5 break-words">{step.question}</p>
-      ) : null}
+      {step.question ? <Markdown className="mt-1.5 text-xs">{step.question}</Markdown> : null}
       {step.ai ? <p className="mt-1 font-mono text-muted-foreground">{step.ai}</p> : null}
       <PermissionPicker
         options={options}
