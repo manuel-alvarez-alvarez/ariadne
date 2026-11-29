@@ -71,6 +71,27 @@ it("draws the permission question as Markdown, in its step and in its card", () 
   expect(screen.getAllByText("this")).toHaveLength(2)
 })
 
+it("draws the permission question as Markdown when it equals the tool title", () => {
+  const base = aPermissionStep(TURN, {})
+  const step = {
+    ...base,
+    tool: { ...base.tool, title: "Allow **this** call?" },
+    question: "Allow **this** call?",
+  }
+  renderScreen(
+    <PermissionCard
+      step={step}
+      selected={0}
+      answering={null}
+      onSelect={() => {}}
+      onAnswer={() => {}}
+      onKeyDown={() => false}
+    />,
+  )
+  expect(screen.getByText("this").tagName).toBe("STRONG")
+  expect(document.body.textContent).not.toContain("**")
+})
+
 it("keeps the highlight of untrusted text in inline and fenced code", async () => {
   const body = drawn(
     anErrorStep(TURN, {
