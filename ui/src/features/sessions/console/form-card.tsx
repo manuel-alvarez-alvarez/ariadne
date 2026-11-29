@@ -2,11 +2,10 @@ import { CircleHelpIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 import type { Host } from "@/api"
-import { Markdown } from "@/components/markdown"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { describeError, formatClock } from "@/lib/format"
+import { describeError } from "@/lib/format"
 import {
   answerQuestion,
   answerText,
@@ -18,6 +17,12 @@ import {
   questionSteps,
 } from "./form-questions"
 
+/**
+ * The answer bar of an open question, above the composer: the position and
+ * the short title of a question in a form of several, the choices, the
+ * own-answer field, Skip and Dismiss. The question itself is a message of
+ * the transcript (`trajectory/question-message.tsx`).
+ */
 export function FormCard({
   host,
   sessionId,
@@ -143,7 +148,7 @@ export function FormCard({
       ref={root}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: The card owns scoped question shortcuts.
       tabIndex={0}
-      aria-label="Agent question"
+      aria-label="Answer bar"
       data-form-question={question.id}
       className="relative rounded-md bg-muted/30 p-3 pl-8 font-sans text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       onKeyDown={(event) => {
@@ -185,40 +190,18 @@ export function FormCard({
         </button>
       ) : (
         <>
-          <header className="flex items-center gap-3 pb-2">
-            <strong>{field && field.title !== field.key ? field.title : "Question"}</strong>
-            {steps.length > 1 ? (
-              <span>
+          {steps.length > 1 ? (
+            <p className="flex flex-wrap items-baseline gap-x-2 pb-2">
+              <span className="text-muted-foreground">
                 {at + 1} of {steps.length}
               </span>
-            ) : null}
-            <time className="ml-auto text-muted-foreground">{formatClock(question.createdAt)}</time>
-          </header>
-          {steps.length > 1 ? (
-            <nav aria-label="Questions" className="mb-3 flex gap-2">
-              {steps.map(({ field: f, custom }, index) => (
-                <Button
-                  key={f.key}
-                  variant={
-                    content[f.key] !== undefined || (custom && content[custom.key] !== undefined)
-                      ? "default"
-                      : "outline"
-                  }
-                  aria-label={`Question ${index + 1}${content[f.key] !== undefined || (custom && content[custom.key] !== undefined) ? ", answered" : ""}`}
-                  onClick={() => move(index)}
-                >
-                  {index + 1}
-                </Button>
-              ))}
-            </nav>
+              {field && field.title !== field.key ? (
+                <strong className="min-w-0 break-words">{field.title}</strong>
+              ) : null}
+            </p>
           ) : null}
-          <Markdown>
-            {steps.length === 1
-              ? [question.message, field?.description].filter(Boolean).join("\n\n")
-              : (field?.description ?? question.message)}
-          </Markdown>
           <form
-            className="mt-3 flex flex-col gap-2"
+            className="flex flex-col gap-2"
             onSubmit={(event) => {
               event.preventDefault()
               advance()
@@ -237,7 +220,7 @@ export function FormCard({
                   aria-checked={multi ? selected : undefined}
                   key={String(choice.value)}
                   type="button"
-                  variant={selected || recommended ? "default" : "outline"}
+                  variant={selected ? "default" : "outline"}
                   disabled={readonly || pending}
                   aria-pressed={selected}
                   onClick={() => pick(index)}
@@ -247,7 +230,11 @@ export function FormCard({
                   <span className="flex flex-col gap-1">
                     <span>
                       {choiceLabel(choice.title)}{" "}
-                      {recommended ? <Badge className="text-sm">Recommended</Badge> : null}
+                      {recommended ? (
+                        <Badge variant="secondary" className="text-sm">
+                          Recommended
+                        </Badge>
+                      ) : null}
                     </span>
                     {choice.description ? (
                       <span className="font-normal opacity-80">{choice.description}</span>
@@ -278,11 +265,6 @@ export function FormCard({
             ) : null}
             {!readonly ? (
               <div className="flex gap-2 pt-2">
-                {at > 0 ? (
-                  <Button type="button" variant="outline" onClick={() => move(at - 1)}>
-                    Back
-                  </Button>
-                ) : null}
                 {multi || choices.length === 0 ? (
                   <Button type="submit" disabled={pending}>
                     {at === steps.length - 1 ? "Send" : "Next"}
@@ -318,7 +300,11 @@ export function FormCard({
           </form>
         </>
       )}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="pt-2 text-status-danger-fg">
+          {error}
+        </p>
+      ) : null}
     </section>
   )
 }

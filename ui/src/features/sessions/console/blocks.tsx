@@ -1,4 +1,11 @@
-import { BotIcon, CodeIcon, Loader2Icon, ScrollTextIcon, UserIcon } from "lucide-react"
+import {
+  BotIcon,
+  CircleHelpIcon,
+  CodeIcon,
+  Loader2Icon,
+  ScrollTextIcon,
+  UserIcon,
+} from "lucide-react"
 import type { KeyboardEvent, ReactNode } from "react"
 import { Markdown } from "@/components/markdown"
 import { NamedIcon } from "@/components/named-icon"
@@ -6,14 +13,18 @@ import { cn } from "@/lib/format"
 
 import type { PermissionOption } from "./transcript"
 
-/** Who a message is from: the daemon's seat brief, a daemon prompt, a person, or the agent. */
-type Actor = "System" | "Developer" | "User" | "Assistant"
+/**
+ * Who a message is from: the daemon's seat brief, a daemon prompt, a person,
+ * or the agent, and a question the agent asks.
+ */
+type Actor = "System" | "Developer" | "User" | "Assistant" | "Question"
 
 const ACTOR_ICONS = {
   System: ScrollTextIcon,
   Developer: CodeIcon,
   User: UserIcon,
   Assistant: BotIcon,
+  Question: CircleHelpIcon,
 } as const
 
 const ACTOR_FRAMES: Record<Actor, string> = {
@@ -21,6 +32,7 @@ const ACTOR_FRAMES: Record<Actor, string> = {
   Developer: "bg-muted/50 ring-1 ring-inset ring-border/60",
   User: "bg-primary/12 ring-1 ring-inset ring-border/50",
   Assistant: "bg-muted/30 ring-1 ring-inset ring-border/40",
+  Question: "bg-muted/30 ring-1 ring-inset ring-question-fg/40",
 }
 
 /**

@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-11-28
+updated: 2026-11-29
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -382,7 +382,7 @@ Out: the daemon endpoints themselves (012).
     line; an Enter that ends an input-method composition does neither, and a
     pasted text keeps its lines.
 22c. Text typed in the composer always posts to the input route (rule 22).
-    The composer answers no question.
+    The composer answers no question: the answer bar above it does (rule 94).
 22d. A message the daemon refuses leaves the queue and stays in the
     console with the error, a Retry and an Edit. Retry sends the same
     text again and leaves the draft as it is. Edit takes the text back into the composer in front
@@ -406,15 +406,17 @@ Out: the daemon endpoints themselves (012).
     ellipsis, whole on hover, and the list never scrolls sideways. The menu has
     no global fold action.
 22f. A question the agent asks with its own tool, an ACP form elicitation
-    (021), is a form card (`console/form-card.tsx`). The console reads
-    `GET /v1/sessions/{id}/questions` and draws each open question of a turn's
+    (021), is answered from an answer bar (`console/form-card.tsx`). The console reads
+    `GET /v1/sessions/{id}/questions` and draws the bar of each open question of a turn's
     `attention` directly above the composer, as rule 94 says.
+    The question itself is a message of the transcript (rule 94a), and the bar draws no question text.
+    The bar holds only the choices, the own-answer field, Skip and Dismiss.
+    A multi-select step and a typed step also have Next, or Send on the last step.
     Each question occupies one step, in the console body font and size.
-    The header shows its title or "Question", clock time, and position for multiple questions.
-    Question tabs mark answered questions and allow navigation.
-    Markdown draws the message and the field description for one question, and the field description for several.
+    For a form of several questions, the bar also shows the position and the short title of the question.
     Large numbered choice rows show titles and descriptions.
     A case-insensitive "(Recommended)" title suffix becomes a Recommended badge.
+    A recommended choice and a selected choice look different: only a selected choice has the filled style.
     A single pick advances, or sends immediately on the last step.
     Multi-select check rows use Next, or Send on the last step.
     An Other companion is a string field without choices, directly after its choice field,
@@ -427,13 +429,13 @@ Out: the daemon endpoints themselves (012).
     Skip omits the question and its companion. Dismiss posts `{"action":"decline"}`.
     Accept posts `{"action":"accept","content":{...}}` to
     `POST /v1/sessions/{id}/questions/{question_id}/answer`.
-    The card takes focus when opened. Scoped keys 1–9 select rows, arrows move focus,
-    Enter confirms, and Back returns. Composer keys remain with the composer.
-    A failed post displays its error and allows another attempt.
-    A closed card folds to one line per question: "<field title, else message> → <answer>".
+    The bar takes focus when opened. Scoped keys 1–9 select rows, arrows move focus,
+    Enter confirms, and Back returns to the previous question. Composer keys remain with the composer.
+    A failed post displays its error in the danger colour and allows another attempt.
+    A closed bar folds to one line per question: "<field title, else message> → <answer>".
     Custom text merges into that question, without raw companion keys.
-    Dismissed, withdrawn, cancelled, and session-closed cards show one status line.
-    Clicking the summary opens the full card read-only, with picks marked.
+    Dismissed, withdrawn, cancelled, and session-closed bars show one status line.
+    Clicking the summary opens the full bar read-only, with picks marked.
     An attention-strip form with one single-select question, including its companion,
     answers in place with one click and displays the Recommended badge.
     Other forms open the console. A failed read of the list shows its
@@ -443,6 +445,9 @@ Out: the daemon endpoints themselves (012).
     status row says `waiting for you`, and the session activity feed labels
     its `question` event `Waiting for you`
     (`ui/src/features/sessions/console/form-card.test.tsx::draws one question at a time with large choice rows`,
+    `::draws an open question once in the transcript, and answers it from a bar above the composer`,
+    `::shows the position and the short title of a question in a form of several`,
+    `::marks the recommended choice apart from a selected one`,
     `::sends the answers as accept with the content of the form`,
     `::sends decline when the user dismisses the question`,
     `::shows a failed answer on the card and lets the user try again`,
@@ -531,7 +536,8 @@ Out: the daemon endpoints themselves (012).
     (`ui/src/features/goals/attention-header.test.tsx::returns focus to the trigger when the drawer closes`).
 28. Above the console, a session blocked on a permission or an input prompt
     shows a banner that says where to answer: the picker in the console for
-    a permission, the console's input for a question. A session that has
+    a permission, the answer bar above the console's composer for a question
+    (rule 94). A session that has
     ended while blocked is told to resume first. No other attention reason
     shows the banner.
 29. The typed keyboard chords (`n`, `g` then a letter, `?`, `[`) are ignored
@@ -1660,7 +1666,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 
 The session console draws a session from the daemon's trajectory (040) as
 turns. It lives in `ui/src/features/sessions/trajectory/`, and shares the
-composer, the form card, the status row and the find control with
+composer, the answer bar, the status row and the find control with
 `ui/src/features/sessions/console/`. The daemon folds
 the events, and the console folds none: `store.ts` applies the snapshot and
 the ops of each update by id.
@@ -1696,8 +1702,8 @@ the ops of each update by id.
     Opening these tool runs uses the pages already read.
     (`ui/src/features/sessions/trajectory/history.test.tsx::loads leading main history once per page with whole ordered content and Find`,
     `ui/src/features/sessions/trajectory/history.test.tsx::loads leading subagent history once per page with whole ordered content`).
-    A loading line shows during that read. Each question keeps its icon, options and recorded answer.
-    The dock still answers open questions through rule 94's form.
+    A loading line shows during that read. Each question is the message of rule 94a.
+    The dock still answers open questions through rule 94's answer bar.
     Find includes shown messages, questions, options, answers and seat briefs.
     A subagent's full view reads its lane and uses the same turn renderer.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::reads missing older messages when the turn enters view and shows a loading line`,
@@ -1713,15 +1719,31 @@ the ops of each update by id.
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a pending permission as a card above the composer, answered by its keys`,
     `::draws a pending permission only as its card, in the last rows and in the open fold`).
 94. An open question and each error in the `attention` of a turn always
-    show, whatever the fold. An open question is the form card of rule 22f,
-    with its form from `GET /v1/sessions/{id}/questions`, and it posts its
-    answer to the question's own route. A failed read of the questions shows
+    show, whatever the fold. An open question draws one time in the
+    transcript, as the message of rule 94a. While it is open, its answer bar
+    (rule 22f) shows in the dock above the composer, with its form from
+    `GET /v1/sessions/{id}/questions`, and it posts its answer to the
+    question's own route. A failed read of the questions shows
     its error with a Retry that reads them again. Where `attention_more` is
     above zero, one row gives the count, open fold or closed. It is a
     disclosure with `aria-expanded`, and it opens the steps of the turn
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, and counts the rest in one row`,
     `::says a failed read of the questions, and reads them again on Retry`,
     `::keeps the attention count as a disclosure once the fold is open`).
+94a. Each question of a turn draws in the transcript in turn order, as a
+    message with the frame, the header and the body style of the other
+    messages (`trajectory/question-message.tsx`). Its header has the label
+    `Question`. The message shows the question text as Markdown, and each
+    choice with its description. The recommended choice has a `Recommended`
+    mark, with its reason where the agent gave one. The answer draws as a
+    User message after its question. A declined question shows one status
+    line, `Dismissed`, and a cancelled one shows `Cancelled`. A turn without
+    segments draws each question of its steps and its `attention` the same
+    way, in the order asked, before its answer, and never as a step row
+    (`ui/src/features/sessions/trajectory/question-message.test.tsx::draws a question in turn order as a message with the header Question, its choices and the Recommended mark`,
+    `::draws the answer as a User message after its question`,
+    `::shows one status line in a declined or a cancelled question`,
+    `::draws a question of a turn without segments the same way, before the answer`).
 95. The composer is the one of rules 22, 22b, 22e and 23c. A sent
     prompt shows `queued` until a newer console turn holds its text: the
     prompt's `text` as it was submitted (040), which leaves out the seat
@@ -1930,9 +1952,10 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     console shows no strip, and the dock shows nothing where it has no plan
     and no permission either. The strip is the first block of the dock: a plan
     line, a pending permission and each open question follow it, so the
-    pending block stays the nearest to the composer. A turn draws no open
-    question in the transcript. The dock is at most 45% of the window high and
-    scrolls, so a long question keeps its answers and the composer in reach. A subagent that no longer
+    pending block stays the nearest to the composer. An open question draws
+    one time in the transcript (rule 94a). The dock is at most 45% of the window high and
+    scrolls. It shrinks before the composer and the status row do, so the
+    answer bar never hides them, and a tall bar scrolls inside the dock. A subagent that no longer
     qualifies stays reachable from its step row in the transcript (rule 106)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::links each running subagent and each subagent of the newest turn above the composer, and opens one in the full view`,
     `::shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row`,
@@ -2801,7 +2824,7 @@ view.
 - The blocked banner says where to answer, says to resume an agent that is
   gone, and shows for no other reason
   (`ui/src/features/sessions/session-blocked-banner.test.tsx::says what a permission prompt is waiting for, and where to answer it`,
-  `::asks for an answer when the agent asked a question`,
+  `::points a question at the answer bar above the composer`,
   `::says the agent is gone rather than pointing at the console`,
   `::stays out of the way of every other reason`).
 - The typed chords stand aside for a session console's input box, a
@@ -3255,17 +3278,17 @@ view.
 
 
 Stepper acceptance for rule 22f:
-- Body typography, Markdown, header, recommendation, progress, companion grouping and pick advancement:
+- Body typography, no question text, short title, recommendation, progress, companion grouping and pick advancement:
   `ui/src/features/sessions/console/form-stepper.test.tsx::groups Claude companions and advances a single pick before sending multiple picks`.
 - Custom answers and Skip omit unselected content:
   `ui/src/features/sessions/console/form-stepper.test.tsx::sends only custom text and skips without content`.
-- Single-question message and immediate submission:
-  `ui/src/features/sessions/console/form-stepper.test.tsx::uses the message for one question and sends its choice immediately`.
+- No message in the bar for one question, and immediate submission:
+  `ui/src/features/sessions/console/form-stepper.test.tsx::leaves the message to the transcript for one question and sends its choice immediately`.
 - Keyboard focus, arrows, numbered Other row and Back:
   `ui/src/features/sessions/console/form-stepper.test.tsx::moves between rows and returns to the previous question`.
 - Composer keys stay outside the card shortcuts:
   `ui/src/features/sessions/console/form-card.test.tsx::keeps composer number and Enter keys outside the question shortcuts`.
-- Dismissed cards open read-only:
+- Dismissed bars open read-only:
   `ui/src/features/sessions/console/form-stepper.test.tsx::keeps a dismissed card to one status and opens its full form read-only`.
 - Number validation and submission:
   `ui/src/features/sessions/console/form-stepper.test.tsx::validates a number step and keeps shortcuts inside the card`.
@@ -3288,6 +3311,14 @@ account of the sessions screen in particular rests on reading
 `sessions-page.tsx` rather than on a test asserting it, apart from the host
 behaviour of rule 61.
 
+The tests run in jsdom and measure no layout. No test proves that the dock
+shrinks before the composer and the status row (rule 99i). A one-time
+headless browser probe of the built app measured it on 2026-11-29: in a
+window 560 pixels high, the dock was 88 pixels high and scrolled, and the
+composer and the status row stayed inside the console. With the dock held
+at its full height, both fell below the console's edge. The test of rule
+99i reads the classes of the dock.
+
 The tests run in jsdom and measure no layout. No test proves that the board's
 columns fit at 33.9rem, the floor of rule 39. The test of rule 39 reads the
 classes that set the floor and the hide widths, not the drawn widths.
@@ -3303,7 +3334,8 @@ Interaction reference: [Introducing Devin](https://docs.devin.ai/get-started/dev
 for conversation beside selected activity details. Ariadne retains its own components and themes.
 
 The user’s later Develop instruction places permission requests in the details pane or drawer, like tools.
-This overrides the original requirement to keep permission responses inline. Questions remain in the conversation.
+This overrides the original requirement to keep permission responses inline.
+A question is a message of the transcript, and the answer bar above the composer answers it (rule 94a, rule 22f).
 
 ### Loaded transcript find
 

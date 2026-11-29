@@ -8,7 +8,8 @@
  * nobody has to find, above the console it is talking about.
  *
  * The console holds the answer itself: a permission question comes with the
- * options the agent offered, drawn as a picker in the console (see
+ * options the agent offered, drawn as a picker in the console, and a question
+ * is answered from the bar above the composer (see
  * `trajectory/trajectory-console.tsx`), so this line only points at it.
  */
 
@@ -39,7 +40,7 @@ export function SessionBlockedBanner({ session }: { session: SessionDto }) {
           permission ? (
             <>Pick one of the options in the console below.</>
           ) : (
-            <>Type the answer into the console below.</>
+            <>Answer in the bar above the composer of the console below.</>
           )
         ) : (
           <>The agent is gone, so there is nothing left to answer: resume the session first.</>

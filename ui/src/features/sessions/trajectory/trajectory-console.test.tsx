@@ -277,10 +277,12 @@ it("always shows an open question and each error, and counts the rest in one row
   within(transcript()).getByText("The agent crashed")
   const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
     "region",
-    { name: "Agent question" },
+    { name: "Answer bar" },
   )
-  expect(within(transcript()).queryByRole("region", { name: "Agent question" })).toBeNull()
-  within(card).getByText("Which database?")
+  expect(within(transcript()).queryByRole("region", { name: "Answer bar" })).toBeNull()
+  within(within(transcript()).getByRole("region", { name: "Question message" })).getByText(
+    "Which database?",
+  )
   await user.click(within(card).getByRole("button", { name: /sqlite/ }))
   await waitFor(() => expect(posts(`/questions/${question.request_id}/answer`)).toHaveLength(1))
 
@@ -610,7 +612,7 @@ it("says a failed read of the questions, and reads them again on Retry", async (
 
   const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
     "region",
-    { name: "Agent question" },
+    { name: "Answer bar" },
   )
   within(card).getByRole("button", { name: /sqlite/ })
   expect(within(transcript()).queryByText(/Could not read the open questions/)).toBeNull()
@@ -659,7 +661,7 @@ it("draws every part with the app's tokens, shared cards included, in both theme
     "running",
   )
   await within(screen.getByRole("region", { name: "Console dock" })).findByRole("region", {
-    name: "Agent question",
+    name: "Answer bar",
   })
   // The parts are drawn by hand: what the claim covers is their colours. The
   // rows of an open fold are this folder's own, which the source scan reads.

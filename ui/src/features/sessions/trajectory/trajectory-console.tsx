@@ -82,6 +82,7 @@ import { TrajectoryFind } from "./find-slot"
 import { StepWorkspace } from "./full-view"
 import { PermissionCard } from "./permission-card"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
+import { AnswerBar } from "./question-message"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
 import {
   addStepPage,
@@ -103,7 +104,7 @@ import {
   TrajectoryStream,
   trajectoryStreamUrl,
 } from "./trajectory-stream"
-import { type PageLoad, QuestionCard, TurnView } from "./turn-view"
+import { type PageLoad, TurnView } from "./turn-view"
 
 /** Numbers the sends of every console, so a refused send never shares an id with a new one. */
 let sendCount = 0
@@ -851,7 +852,7 @@ function TrajectoryPane({
               />
             ) : null}
             {dockQuestions.map((step) => (
-              <QuestionCard
+              <AnswerBar
                 key={step.id}
                 host={host}
                 sessionId={sessionId}

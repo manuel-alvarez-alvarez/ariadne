@@ -61,17 +61,17 @@ function open(
 }
 it("groups Claude companions and advances a single pick before sending multiple picks", async () => {
   const posts = open()
-  const card = screen.getByRole("region", { name: "Agent question" })
+  const card = screen.getByRole("region", { name: "Answer bar" })
   expect(document.activeElement).toBe(card)
   expect(card.querySelector("strong")?.textContent).toBe("Database")
   expect(card.querySelector(".text-xs, .font-mono")).toBeNull()
-  expect(card.querySelector("p strong")?.textContent).toBe("storage")
+  // The question text is the transcript's: the bar holds the choices.
+  expect(screen.queryByText("storage")).toBeNull()
   screen.getByText("1 of 2")
   screen.getByText("Recommended")
   fireEvent.keyDown(card, { key: "1" })
   screen.getByText("2 of 2")
   expect(posts).toEqual([])
-  screen.getByRole("button", { name: "Question 1, answered" })
   fireEvent.click(screen.getByRole("checkbox", { name: /CI/ }))
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Docs" } })
   fireEvent.click(screen.getByRole("button", { name: "Send" }))
@@ -120,7 +120,7 @@ it("validates a number step and keeps shortcuts inside the card", async () => {
   await waitFor(() => expect(posts).toEqual([{ action: "accept", content: { count: 3 } }]))
 })
 
-it("uses the message for one question and sends its choice immediately", async () => {
+it("leaves the message to the transcript for one question and sends its choice immediately", async () => {
   const posts = open({
     type: "object",
     properties: {
@@ -128,8 +128,8 @@ it("uses the message for one question and sends its choice immediately", async (
       question_0_custom: schema.properties.question_0_custom,
     },
   } as typeof schema)
-  screen.getByText("Please answer the following questions.")
-  screen.getByText("storage")
+  expect(screen.queryByText("Please answer the following questions.")).toBeNull()
+  expect(screen.queryByText("storage")).toBeNull()
   expect(screen.queryByText("1 of 1")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: /SQLite/ }))
   await waitFor(() =>
@@ -138,7 +138,7 @@ it("uses the message for one question and sends its choice immediately", async (
 })
 it("moves between rows and returns to the previous question", () => {
   open()
-  const card = screen.getByRole("region", { name: "Agent question" })
+  const card = screen.getByRole("region", { name: "Answer bar" })
   fireEvent.keyDown(card, { key: "ArrowDown" })
   expect(document.activeElement?.textContent).toContain("Postgres")
   fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowDown" })
