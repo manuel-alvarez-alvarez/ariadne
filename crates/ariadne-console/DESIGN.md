@@ -349,7 +349,7 @@ counts from output that does not say them (section 7).
 | --- | --- |
 | Collapsed | `▸ plan 2/4 · Add regression tests` above the input |
 | Expanded | the checklist, `☑` done, `◐` in progress, `☐` to do |
-| In the sidebar | `PLAN · 2/4` and the entries, or the entries round the current one and `↑ N · ↓ N · ctrl-t lists all` |
+| In the sidebar | `PLAN · 2/4` and the entries; where they do not fit, the current entry always, the entries round it where there is room, and `↑ N · ↓ N · ctrl-t lists all` |
 | Keys | Ctrl-T, a click on the line, the wheel over it |
 
 Plan approval: ACP has no step that asks a person to approve a plan, so the
@@ -362,6 +362,7 @@ console has none. A plan that waits for a person comes as a question.
 | In main | `◐ ↳ Test engineer   8 steps · 18s`, Enter opens its tab |
 | In the strip | `main [✓ Explore] ✗ Review`; the open tab in brackets and reversed |
 | In the sidebar | `◐ Test engineer   8 steps`, a click opens its tab |
+| Sidebar too short | `… 2 more · ctrl-n opens each` as the last row, or `3 subagents · ctrl-n opens each` where it is the only row |
 | Failed | `✗` and, in the sidebar, the name in red |
 | Waiting for you | its permission in the bar, `asked by subagent <name>` |
 | Keys | Ctrl-N, Ctrl-P, Esc back to main |
@@ -818,10 +819,13 @@ day, and the speed of a real model's stream, are not measured.
 | A run that held only a permission was labelled `Thinking` | a run with no call and no thought counts its steps: `1 step` (rule 42) |
 | The question bar put `recommended` on a row of its own after a short label | the tag follows the label where it fits, as in the transcript (rule 48) |
 
-The review of the first version found three more, which are fixed too: a
-lasting tag that went past the width of a long option, a long prompt that
-Left did not fold after a click showed it, and a short sidebar that cut off
-the subagents and hid the current plan entry and the plan line.
+The reviews found five more, which are fixed too: a lasting tag that went
+past the width of a long option, a long prompt that Left did not fold after
+a click showed it, a short sidebar that cut off the subagents and hid the
+current plan entry and the plan line, a sidebar with room for one subagent
+row that showed one name and no count, and a plan with room for one entry
+that showed the done entry before the current one. A test now draws the
+sidebar at every height from 8 to 40 rows.
 
 ### Before and after
 

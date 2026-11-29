@@ -227,8 +227,12 @@ fn plan_rows(plan: &PlanDto, width: usize, room: usize, rows: &mut Vec<Row>) -> 
                 .position(|entry| entry.status != "completed")
         })
         .unwrap_or_default();
-    // The current entry shows, with one done entry above it where it can.
-    let first = current.saturating_sub(1).min(entries.saturating_sub(shown));
+    // The current entry shows, with one done entry above it where two or
+    // more entries fit.
+    let above = usize::from(shown > 1);
+    let first = current
+        .saturating_sub(above)
+        .min(entries.saturating_sub(shown));
     for entry in plan.entries.iter().skip(first).take(shown) {
         let (mark, style, text) = match entry.status.as_str() {
             "completed" => (theme::PLAN_DONE, DIM, DIM),
@@ -291,10 +295,12 @@ fn agent_rows(
     );
     // Where every subagent does not fit, the last row counts the rest, and
     // the strip and Ctrl-N still reach each one (rule 53).
+    // Where they do not all fit, the last row is the count, also where it is
+    // the only row: a lone name would hide that others run.
     let fits = room - head >= subagents.len();
     let shown = match fits {
         true => subagents.len(),
-        false => (room - head).saturating_sub(1).max(1),
+        false => (room - head).saturating_sub(1),
     };
     for subagent in subagents.iter().take(shown) {
         let (mark, style) = subagent_mark(subagent);
@@ -325,13 +331,11 @@ fn agent_rows(
             tab: Some(subagent.subagent_id.clone()),
         });
     }
-    if !fits && room - head > shown {
-        rows.push(Row::of(Line::styled(
-            wrap::clip(
-                &format!("… {} more · ctrl-n reaches each", subagents.len() - shown),
-                width,
-            ),
-            DIM,
-        )));
+    if !fits {
+        let said = match shown {
+            0 => format!("{} subagents · ctrl-n opens each", subagents.len()),
+            shown => format!("… {} more · ctrl-n opens each", subagents.len() - shown),
+        };
+        rows.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
     }
 }

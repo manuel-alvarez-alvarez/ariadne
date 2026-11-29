@@ -7622,8 +7622,9 @@ fn left_folds_a_long_prompt_that_a_click_on_its_more_lines_row_showed_whole() {
     assert_eq!(count(&screen, "▎ … 31 more lines"), 1, "{screen:#?}");
 }
 
-#[test]
-fn a_short_sidebar_keeps_every_subagent_and_the_current_plan_entry_and_the_plan_line_stays() {
+/// [`a_planned_session_with_subagents`] with a plan of twelve entries, the
+/// ninth in progress.
+fn a_long_plan_with_subagents() -> App {
     let mut app = a_planned_session_with_subagents();
     let mut snapshot = snapshot(3, vec![running("t1", "Work", vec![])]);
     let view = app.view.as_ref().unwrap();
@@ -7648,6 +7649,23 @@ fn a_short_sidebar_keeps_every_subagent_and_the_current_plan_entry_and_the_plan_
         .unwrap(),
     ];
     app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    app
+}
+
+/// The text of each row of the sidebar of `screen`.
+fn sidebar_of(screen: &[String]) -> Vec<String> {
+    screen
+        .iter()
+        .filter_map(|row| {
+            row.split_once(crate::theme::SIDE_RULE)
+                .map(|(_, side)| side.trim().to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn a_short_sidebar_keeps_every_subagent_and_the_current_plan_entry_and_the_plan_line_stays() {
+    let mut app = a_long_plan_with_subagents();
     let wide = super::sidebar::FROM;
     let screen = draw_whole(&app, wide, 24);
     let sidebar: Vec<String> = screen
@@ -7830,4 +7848,45 @@ async fn an_open_run_with_a_failure_shows_each_of_its_steps_once() {
     let screen = draw(&app, WIDTH, 40);
     assert_eq!(count(&screen, "Edit src/a.rs"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
+}
+
+#[test]
+fn at_every_height_the_sidebar_counts_the_subagents_it_leaves_out_and_shows_the_current_plan_entry()
+{
+    let app = a_long_plan_with_subagents();
+    // The heights where the agents get one row and the plan one entry.
+    let (mut count_only, mut one_entry) = (false, false);
+    for height in 8..=40 {
+        let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, height));
+        let section = |heading: &str| -> Vec<String> {
+            sidebar
+                .iter()
+                .skip_while(|row| !row.starts_with(heading))
+                .skip(1)
+                .take_while(|row| !row.is_empty())
+                .cloned()
+                .collect()
+        };
+        let agents = section("AGENTS");
+        let shown = agents
+            .iter()
+            .filter(|row| row.starts_with('◐') || row.starts_with('✗'))
+            .count();
+        if !agents.is_empty() && shown < 2 {
+            assert!(
+                agents.iter().any(|row| row.contains("ctrl-n opens each")),
+                "{height}: {sidebar:#?}"
+            );
+        }
+        count_only |= agents == ["2 subagents · ctrl-n opens each"];
+        let plan = section("PLAN");
+        if plan.iter().any(|row| row.contains("Entry")) {
+            assert!(
+                plan.iter().any(|row| row == "◐ Entry 9"),
+                "{height}: {sidebar:#?}"
+            );
+        }
+        one_entry |= plan == ["◐ Entry 9"];
+    }
+    assert!(count_only && one_entry, "{count_only} {one_entry}");
 }

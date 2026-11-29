@@ -295,10 +295,10 @@ say:
 
 The cost and the tokens are what the agent reported. Click a subagent to
 open its tab. The subagents come before the plan, so they stay in sight on
-a short terminal; where they do not all fit, a last row counts the rest, and
-Ctrl-N reaches each one. Where the plan does not fit, the sidebar shows the
-entries round the current one and a row such as `↑ 7 · ↓ 3 · ctrl-t lists
-all`. While the sidebar shows the whole plan, the plan line above the input
+a short terminal; where they do not all fit, a last row counts the rest, such
+as `… 2 more · ctrl-n opens each`, and Ctrl-N opens each one. Where the plan
+does not fit, the sidebar always shows the current entry, the entries round
+it where there is room, and a row such as `↑ 7 · ↓ 3 · ctrl-t lists all`. While the sidebar shows the whole plan, the plan line above the input
 does not show; while it shows a part, the plan line stays, and Ctrl-T opens
 the whole checklist. While the sidebar shows, the model, context and cost of
 the bottom row do not show: the sidebar holds them. Press Ctrl-B to hide the
