@@ -15,6 +15,7 @@ import { daemonFetch } from "@/test/harness"
 import { aMessageStep, anId, aToolStep, aTurn, text } from "@/test/trajectory"
 
 import { MessageBox, PermissionPicker } from "../console/blocks"
+import { Composer } from "../console/composer"
 import { NoticeLine } from "./notices"
 import { PlanLine } from "./plan"
 import { StepRow } from "./step-row"
@@ -216,4 +217,44 @@ it("fires a click on a run handle once to open it", () => {
   renderTurn(turn, { onToggle })
   fireEvent.click(screen.getByRole("button", { name: /Tools/ }))
   expect(onToggle).toHaveBeenCalledWith(tool.id)
+})
+
+it("draws the description and the hint of a command at the full muted colour", () => {
+  render(
+    <Composer
+      fieldRef={{ current: null }}
+      menu={null}
+      draft="/"
+      live
+      running={false}
+      child={undefined}
+      suggestions={[
+        { name: "first", description: "Does the first", hint: "<path>" },
+        { name: "second", description: "Does the second", hint: "<name>" },
+      ]}
+      picked={0}
+      onChange={() => {}}
+      onSelect={() => {}}
+      onKeyDown={() => {}}
+      onPick={() => {}}
+      onSend={() => {}}
+      onStop={() => {}}
+    />,
+  )
+  const [picked, other] = screen.getAllByRole("option")
+  for (const text of ["Does the second", "<name>"])
+    expect(classes(screen.getByText(text))).toContain("text-muted-foreground")
+  for (const option of [picked, other])
+    expect(option?.innerHTML).not.toMatch(/opacity-\d|text-muted-foreground\/\d/)
+})
+
+it("spaces the step rows of a run by the one gap of a turn", () => {
+  const turn = aTurn()
+  const tool = aToolStep(turn.id)
+  turn.steps = [tool]
+  turn.segments = [aRun(tool.id, { running: 1, completed: 0 })]
+  const { container } = renderTurn(turn)
+  expect(classes(container.querySelector('ul[aria-label="Running steps of the run"]'))).toContain(
+    "space-y-2",
+  )
 })

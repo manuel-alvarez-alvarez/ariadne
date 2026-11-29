@@ -86,7 +86,7 @@ export function StepDetail({
         <div
           data-step-detail={step.id}
           className={cn(
-            "my-1 ml-4 rounded-md px-1 py-1",
+            "mt-2 ml-4 rounded-md px-1 py-1",
             // A subagent's steps scroll with the transcript, not in a box of their own.
             step.type !== "subagent" && "max-h-80 overflow-y-auto",
           )}

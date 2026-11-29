@@ -493,7 +493,7 @@ function StepRows({
     </li>
   )
   return (
-    <ul aria-label={label} className="space-y-0.5">
+    <ul aria-label={label} className="space-y-2">
       {groupSteps(steps).map((entry) =>
         entry.type === "step" ? (
           row(entry.step)
@@ -515,7 +515,7 @@ function StepGroup({ steps, children }: { steps: readonly ToolStep[]; children: 
     <div>
       <GroupRow steps={steps} open={open} onToggle={toggle} />
       {open ? (
-        <ul aria-label="Steps of the group" className="my-1 ml-4 space-y-0.5">
+        <ul aria-label="Steps of the group" className="mt-2 ml-4 space-y-2">
           {children}
         </ul>
       ) : null}

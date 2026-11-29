@@ -2301,11 +2301,14 @@ view.
 112a. The transcript is easy to read and to click at the same font, text size
     and line height. Only gaps and padding change.
     - One gap of 8 CSS pixels separates each two blocks of a turn: messages,
-      questions, run handles, notices and the blocks of a run. An open
-      detail has 4 pixels before it and 4 after it. All blocks of a turn
+      questions, run handles, notices, the step rows of a run and the rows
+      of a group. An open detail has the same 8 pixels before it, from its
+      row, and after it, from the next row. All blocks of a turn
       start at one left edge, and a notice has no indent. The first turn has
       no divider
-      (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, with no divider on the first turn`).
+      (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, with no divider on the first turn`,
+      `::spaces the step rows of a run by the one gap of a turn`,
+      `::draws the description and the hint of a command at the full muted colour`).
     - A row that opens a block is a button of at least 28 CSS pixels, from
       its padding, across the full width: a step row, a group row, a plan
       row and a run handle. Each has a hover state and a focus ring
@@ -2315,12 +2318,13 @@ view.
     - Faint text draws at the full muted colour: code line numbers, option
       numbers, command hints and descriptions, and captions. No opacity or
       alpha lowers them
-      (`ui/src/features/sessions/trajectory/layout.test.tsx::draws option numbers and code line numbers at the full muted colour`).
+      (`ui/src/features/sessions/trajectory/layout.test.tsx::draws option numbers and code line numbers at the full muted colour`,
+      `::draws the description and the hint of a command at the full muted colour`).
     - Probe (2026-11-29, headless Chromium on the built app, a session
       panel over a stand-in daemon, viewports of 1400, 900 and 640 CSS
       pixels): each head row measured 28 pixels high and the full width of
-      the transcript, each with one chevron; each two blocks were 8 pixels
-      apart; an open detail was 4 pixels from its row; all blocks of the
+      the transcript, each with one chevron; each two blocks, and each two step rows of an open run, were 8 pixels
+      apart; an open detail was 8 pixels from its row and 8 pixels from the next row; all blocks of the
       turn had one left edge; the first turn had a 0 pixel divider and began
       8 pixels under the header; a click in an open body left it open; a run
       of thoughts read Thinking.
