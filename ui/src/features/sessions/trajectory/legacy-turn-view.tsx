@@ -326,12 +326,12 @@ function markOf(
   return step.type === "tool_call" ? permissionOf(step, answered) : undefined
 }
 
-/** The questions of the turn's own lane, each once, in the order they were asked. */
+/** The questions of the turn's own lane, each once, in the step order the daemon gave, then any only the attention holds. */
 function questionsOf(turn: TurnDto, steps: readonly StepDto[]): QuestionStep[] {
   const byId = new Map<string, QuestionStep>()
   for (const step of [...steps, ...turn.attention])
     if (step.type === "question" && step.lane === turn.lane) byId.set(step.id, step)
-  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+  return [...byId.values()]
 }
 
 function isPending(step: StepDto): boolean {

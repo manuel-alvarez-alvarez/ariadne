@@ -154,6 +154,22 @@ it("draws a question of a turn without segments the same way, before the answer"
   expect(screen.getAllByText("Second question")).toHaveLength(1)
 })
 
+it("keeps the step order of questions in a turn without segments, whatever their ids", () => {
+  const turn = aTurn()
+  turn.segments = []
+  turn.steps = [
+    aQuestionStep(turn.id, { id: "z", question: "First question", state: "declined" }),
+    aQuestionStep(turn.id, { id: "a", question: "Second question", state: "declined" }),
+  ]
+  renderTurn(turn)
+
+  const messages = screen.getAllByRole("region", { name: "Question message" })
+  expect(messages.map((one) => one.textContent)).toEqual([
+    expect.stringContaining("First question"),
+    expect.stringContaining("Second question"),
+  ])
+})
+
 it("marks a choice whose label ends with (Recommended) where the step names no recommendation", () => {
   const turn = aTurn()
   const question = aQuestionStep(turn.id, {
