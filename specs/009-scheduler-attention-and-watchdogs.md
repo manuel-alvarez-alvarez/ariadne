@@ -286,7 +286,11 @@ the ACP runtime that takes a prompt (021).
     task has left is not watched (rule 16).
 49. Each start and each lift of the hold wakes a full pass of the scheduler.
     So the held work starts with no user action and no wait for the periodic
-    tick, and the reason of each held task is set at once.
+    tick, and the reason of each held task is set at once. The daemon takes
+    its first sample before the scheduler starts, so no pass reads a machine
+    that has not been measured. While the host is held, the quiet watchdog
+    relaunches no agent (rule 9): the relaunch starts a process, and it waits
+    for the lift.
 
 ## Acceptance criteria
 
@@ -294,6 +298,8 @@ the ACP runtime that takes a prompt (021).
   Rules 46 to 49, a next column, with the quiet agent of the column before
   past its relaunch time and more passes than the launch budget:
   `host_load::a_hold_between_columns_waits_without_the_watchdog_and_lifts`.
+  Rule 49, the first sample and the relaunch:
+  `host_load::a_hold_defers_the_relaunch_of_a_quiet_agent`.
   Rules 46, 47 and 49, a review or babysit operation:
   `pull_request_babysit::a_held_host_starts_no_keeper_until_the_hold_lifts` and
   `pull_request_babysit::a_held_host_starts_no_reviewer_until_the_hold_lifts`.

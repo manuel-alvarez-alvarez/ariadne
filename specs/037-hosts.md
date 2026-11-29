@@ -817,6 +817,9 @@ picker, the Hosts screen and one stream per host — is spec
      true while `pressure.level` is `hold`. `held_reason` names each metric at
      `hold` with its value, for example `memory 92 %` or
      `memory 92 %, load 1.62 per core`, and is null while the host is not held.
+     The row that says `ready` carries the answer that made it so, after the
+     first probe, a recovery and a reconnect. A worker's wait reason on a
+     far task is kept for the task, also where its status does not change.
 117. A host that is held starts no new task and no next column (spec 009,
      rules 46 to 49). This includes the session of a review or babysit
      operation (029, 032). Each worker applies its own hold to the work it starts.
@@ -837,7 +840,8 @@ picker, the Hosts screen and one stream per host — is spec
   and `::the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb`.
   The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
-- Rule 116: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`, which also
+- Rule 116: `host_load::the_first_ready_row_carries_the_hold_of_the_answer` and
+  `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`, which also
   proves null stats for a host that sends none and for a host that is down.
 - Rule 117: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`,
   `host_load::a_hold_between_columns_waits_without_the_watchdog_and_lifts`,

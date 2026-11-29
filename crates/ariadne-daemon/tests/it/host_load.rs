@@ -403,6 +403,75 @@ async fn a_hold_between_columns_waits_without_the_watchdog_and_lifts() {
     assert_eq!(reason(&h, &task).await, None);
 }
 
+/// A briefed agent that stays quiet past the relaunch threshold while the host
+/// is held is not killed and started again: a relaunch starts a process.
+#[tokio::test]
+async fn a_hold_defers_the_relaunch_of_a_quiet_agent() {
+    let h = harness()
+        .scheduler()
+        .timeouts(timeouts())
+        .host_load(CALM)
+        .await;
+    let task = stepped(&h).await;
+    let develop = briefed_at(&h, &task, "develop").await;
+    eventually(TIMEOUT, "the develop agent to end its turn", || async {
+        h.store.get_session(&develop.id).await.unwrap().status()
+            == ariadne_core::SessionStatus::Idle
+    })
+    .await;
+    push_limits(&h, limits(Some(0.0))).await;
+    held(&h, true).await;
+    h.backdate(
+        &["last_activity_at", "launched_at"],
+        &develop,
+        QUIET_RELAUNCH_SECS + 5,
+    )
+    .await;
+    let launched = h.store.get_session(&develop.id).await.unwrap().launched_at;
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(SchedEvent::FullReconcile)
+        .unwrap();
+    h.flush_scheduler().await;
+    let after = h.store.get_session(&develop.id).await.unwrap();
+    assert_eq!(after.launched_at, launched);
+    assert!(h.launcher.acp.is_running(&develop.id));
+}
+
+/// The row that says `ready` already carries the hold of the answer that made
+/// it so: a host over its limits is never ready and clear.
+#[tokio::test]
+async fn the_first_ready_row_carries_the_hold_of_the_answer() {
+    let far = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .timeouts(timeouts())
+        .host_load(FULL)
+        .await;
+    let endpoint = format!("http://{}", serve_on_tcp(&far, &Health::default()).await);
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("host-fixture.toml"),
+        format!("[hosts.far]\nendpoint = \"{endpoint}\"\n"),
+    )
+    .unwrap();
+    let source = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(timeouts())
+        .await;
+    source.state.hosts.start();
+    let ready = eventually_some(TIMEOUT, "the far host ready", || async {
+        let host = listed(&source).await;
+        (host.status == HostStatus::Ready).then_some(host)
+    })
+    .await;
+    assert!(ready.held, "{ready:?}");
+    assert!(ready.stats.is_some());
+}
+
 /// A host reports its stats and pressure in its health, and the source
 /// daemon pushes its limits to it with the other settings. The host holds
 /// on them, and `GET /v1/hosts` shows its stats and its hold. A host that is

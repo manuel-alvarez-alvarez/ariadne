@@ -304,35 +304,53 @@ impl Hosts {
     /// [`Hosts::shutdown`], and publish `local` where its stats, pressure
     /// or hold changed. The scheduler reads the hold (009). The sample
     /// blocks, so it runs off the async runtime.
-    pub fn start_load(&self) {
+    pub async fn start_load(&self) {
+        let mut sampler = crate::host_load::Sampler::new(&self.0.cfg.root);
+        // The first sample is in before this returns: the scheduler starts
+        // after it and never reads a machine that has not been measured.
+        let Some(back) = self.sample_load(sampler).await else {
+            return;
+        };
+        sampler = back;
         let hosts = self.clone();
         let task = tokio::spawn(async move {
-            let cfg = &hosts.0.cfg;
-            let mut sampler = crate::host_load::Sampler::new(&cfg.root);
             loop {
-                let sampled = tokio::task::spawn_blocking(move || {
-                    let stats = sampler.sample();
-                    (sampler, stats)
-                })
-                .await;
-                let Ok((back, stats)) = sampled else {
-                    warn!("the machine sample failed");
+                sleep(hosts.0.timeouts.host_check).await;
+                let Some(back) = hosts.sample_load(sampler).await else {
                     return;
                 };
                 sampler = back;
-                let limits = cfg.live_settings().host_limits;
-                if cfg.load.record(
-                    stats,
-                    &limits,
-                    hosts.0.timeouts.host_hold_settle,
-                    Instant::now(),
-                ) {
-                    hosts.0.events.host_updated(hosts.local());
-                }
-                sleep(hosts.0.timeouts.host_check).await;
             }
         });
         self.0.tasks.lock().unwrap().push(task);
+    }
+
+    /// One machine sample, recorded and published where it changed
+    /// anything. Gives the sampler back; `None` where the sample failed.
+    async fn sample_load(
+        &self,
+        mut sampler: crate::host_load::Sampler,
+    ) -> Option<crate::host_load::Sampler> {
+        let cfg = &self.0.cfg;
+        let sampled = tokio::task::spawn_blocking(move || {
+            let stats = sampler.sample();
+            (sampler, stats)
+        })
+        .await;
+        let Ok((back, stats)) = sampled else {
+            warn!("the machine sample failed");
+            return None;
+        };
+        let limits = cfg.live_settings().host_limits;
+        if cfg.load.record(
+            stats,
+            &limits,
+            self.0.timeouts.host_hold_settle,
+            Instant::now(),
+        ) {
+            self.0.events.host_updated(self.local());
+        }
+        Some(back)
     }
 
     /// `local` first, then the configured hosts in database insertion order.
@@ -606,17 +624,38 @@ impl Inner {
         endpoint: Option<String>,
         error: Option<String>,
     ) {
+        self.set_with(index, status, endpoint, error, None);
+    }
+
+    /// [`Self::set`] with the health answer that makes the host `ready`: its
+    /// stats, pressure and hold are published with the status, so a host
+    /// over its limits is never `ready` and clear.
+    fn set_with(
+        &self,
+        index: usize,
+        status: HostStatus,
+        endpoint: Option<String>,
+        error: Option<String>,
+        health: Option<HealthResponse>,
+    ) {
         let changed = {
             let mut hosts = self.hosts.lock().unwrap();
             let host = &mut hosts[index];
-            let changed = host.status != status || host.endpoint != endpoint || host.error != error;
+            let before = (host.stats.clone(), host.pressure);
+            let mut changed =
+                host.status != status || host.endpoint != endpoint || host.error != error;
             host.status = status;
             host.endpoint = endpoint;
             host.error = error;
             // A host that is not `ready` reports nothing about its machine.
-            if status != HostStatus::Ready {
-                with_load(host, None, None);
+            match health {
+                Some(health) if status == HostStatus::Ready => {
+                    with_load(host, health.stats, health.pressure);
+                }
+                _ if status != HostStatus::Ready => with_load(host, None, None),
+                _ => {}
             }
+            changed |= (host.stats.clone(), host.pressure) != before;
             self.ready[index].send_if_modified(|ready| {
                 let now = ready_endpoint(host);
                 let moved = *ready != now;
@@ -673,39 +712,52 @@ impl Inner {
             answered = self.answer_within(&client) => answered,
             Some(reply) = requests.recv() => {
                 asked = Some(reply);
-                check(&client, probe).await.map(|_| ())
+                check(&client, probe).await
             }
         };
-        let mut answered = match first {
-            Ok(()) => true,
+        let mut ready = match first {
+            Ok(health) => Some(health),
             Err(why) => {
                 self.direct_down(index, name, format!("{endpoint} does not answer: {why}"));
                 acted(&mut asked);
-                false
+                None
             }
         };
         loop {
-            if !answered {
-                tokio::select! {
-                    () = self.until_answered(&client, self.timeouts.host_check) => {}
+            let health = match ready.take() {
+                Some(health) => health,
+                None => tokio::select! {
+                    health = self.until_answered(&client, self.timeouts.host_check) => health,
                     Some(reply) = requests.recv() => {
-                        if let Err(why) = check(&client, probe).await {
-                            self.direct_down(index, name, format!("{endpoint} does not answer: {why}"));
-                            let _ = reply.send(());
-                            continue;
+                        match check(&client, probe).await {
+                            Ok(health) => {
+                                asked = Some(reply);
+                                health
+                            }
+                            Err(why) => {
+                                self.direct_down(index, name, format!("{endpoint} does not answer: {why}"));
+                                let _ = reply.send(());
+                                continue;
+                            }
                         }
-                        asked = Some(reply);
                     }
-                }
-            }
+                },
+            };
             info!(host = %name, "host ready");
-            self.set(index, HostStatus::Ready, Some(endpoint.clone()), None);
+            self.set_with(
+                index,
+                HostStatus::Ready,
+                Some(endpoint.clone()),
+                None,
+                Some(health),
+            );
             acted(&mut asked);
             let error = loop {
                 tokio::select! {
                     error = self.until_silent(index, &client, endpoint) => break error,
                     Some(reply) = requests.recv() => match check(&client, probe).await {
-                        Ok(_) => {
+                        Ok(health) => {
+                            self.set_load(index, health);
                             let _ = reply.send(());
                         }
                         Err(why) => {
@@ -717,7 +769,6 @@ impl Inner {
             };
             self.direct_down(index, name, error);
             acted(&mut asked);
-            answered = false;
         }
     }
 
@@ -847,10 +898,16 @@ impl Inner {
                 }
                 return Ended::Down(error);
             }
-            Ok(Ok(())) => {
+            Ok(Ok(health)) => {
                 backoff.reset();
                 info!(endpoint = %local, "ssh forward ready");
-                self.set(index, HostStatus::Ready, Some(local.clone()), None);
+                self.set_with(
+                    index,
+                    HostStatus::Ready,
+                    Some(local.clone()),
+                    None,
+                    Some(health),
+                );
                 loop {
                     tokio::select! {
                         status = child.wait() => break status,
@@ -860,7 +917,8 @@ impl Inner {
                         }
                         Some(reply) = requests.recv() => {
                             match check(&client, self.timeouts.ssh_probe).await {
-                                Ok(_) => {
+                                Ok(health) => {
+                                    self.set_load(index, health);
                                     let _ = reply.send(());
                                 }
                                 Err(why) => {
@@ -987,27 +1045,30 @@ impl Inner {
     /// Check a `connecting` host every `ssh_probe_interval` until its first
     /// good answer. Answers why it failed once `host_unanswered` ran out
     /// with no good answer.
-    async fn answer_within(&self, client: &Client) -> Result<(), String> {
+    async fn answer_within(&self, client: &Client) -> Result<HealthResponse, String> {
         let deadline = Instant::now() + self.timeouts.host_unanswered;
         let mut why = String::from("no answer yet");
         let checks = async {
             loop {
                 match check(client, self.timeouts.ssh_probe).await {
-                    Ok(_) => return,
+                    Ok(health) => return health,
                     Err(error) => why = error,
                 }
                 sleep(self.timeouts.ssh_probe_interval).await;
             }
         };
         tokio::select! {
-            () = checks => Ok(()),
+            health = checks => Ok(health),
             () = sleep_until(deadline) => Err(why),
         }
     }
 
     /// Check a host every `interval` until its first good answer.
-    async fn until_answered(&self, client: &Client, interval: Duration) {
-        while check(client, self.timeouts.ssh_probe).await.is_err() {
+    async fn until_answered(&self, client: &Client, interval: Duration) -> HealthResponse {
+        loop {
+            if let Ok(health) = check(client, self.timeouts.ssh_probe).await {
+                return health;
+            }
             sleep(interval).await;
         }
     }

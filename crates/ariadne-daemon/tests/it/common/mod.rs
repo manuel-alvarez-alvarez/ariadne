@@ -639,7 +639,7 @@ impl HarnessBuilder {
         )
         .await;
         if self.host_load.is_some() {
-            hosts.start_load();
+            hosts.start_load().await;
         }
         let state = AppState {
             tunnel,
