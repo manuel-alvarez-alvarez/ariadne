@@ -17,8 +17,8 @@ use ariadne_api::trajectory::{
 
 use crate::markdown;
 use crate::theme::{
-    self, ADDED, AGENT, ASK, DAEMON, DIM, FAIL, FRAME, PICKED, PROMPT, QUESTION, REMOVED, SPINNER,
-    TOOL, USER,
+    self, ADDED, AGENT, ASK, Actor, DAEMON, DIM, FAIL, FRAME, PICKED, PROMPT, QUESTION, REMOVED,
+    SPINNER, TOOL, USER,
 };
 use crate::trajectory::{kind, text};
 use crate::wrap;
@@ -34,11 +34,15 @@ pub(super) const UNFOLDED: &str = "▾ ";
 /// The marks of a turn or a step that was cancelled, and of a question.
 const CANCELLED: &str = "⊘";
 pub(super) const WAITS: &str = "?";
-const NOTE: &str = "·";
+const NOTE: &str = "∙";
 /// How far a step row is indented under its turn, and its body under it.
 /// Each level of a subagent adds [`DEPTH_INDENT`].
 const STEP_INDENT: &str = "    ";
 const BODY_INDENT: &str = "      ";
+/// The indent that every message body shares, under the glyph of its head.
+const MESSAGE_INDENT: &str = "  ";
+/// The columns of margin on each side of the transcript.
+const MARGIN: u16 = 1;
 const DEPTH_INDENT: &str = "  ";
 /// The columns the kind of a step row is padded to.
 const KIND_WIDTH: usize = 10;
@@ -170,6 +174,15 @@ impl App {
     }
 
     fn draw_transcript(&self, frame: &mut Draw, area: Rect) {
+        let area = match area.width > 2 * MARGIN {
+            true => Rect::new(
+                area.x + MARGIN,
+                area.y,
+                area.width - 2 * MARGIN,
+                area.height,
+            ),
+            false => area,
+        };
         let rows = self.rows(usize::from(area.width));
         let height = usize::from(area.height);
         let total = rows.len();
@@ -289,7 +302,7 @@ impl App {
             self.turn_rows(turn, width, &mut rows);
         }
         for prompt in &self.pending {
-            self.message_rows("User", "❯", prompt, width, &mut rows);
+            self.message_rows(&theme::USER_ACTOR, prompt, width, &mut rows);
             rows.push(Row::of(
                 Line::styled(format!("  {}", theme::QUEUED), DIM),
                 None,
@@ -303,6 +316,7 @@ impl App {
     /// tab.
     fn notice_rows(&self, width: usize, rows: &mut Vec<Row>) {
         for notice in &self.notices {
+            gap(rows);
             for mut line in markdown::plain(notice, width.saturating_sub(2), FAIL) {
                 line.spans
                     .insert(0, Span::styled(theme::ERROR_MARKER, FAIL));
@@ -339,7 +353,7 @@ impl App {
                 }
             }
             if let Some(task) = &subagent.task {
-                self.message_rows("Developer", "»", task, width, rows);
+                self.message_rows(&theme::DEVELOPER_ACTOR, task, width, rows);
             }
             self.segment_rows(&turn, width, rows);
             return;
@@ -389,7 +403,7 @@ impl App {
                 .collect();
             turn.segments = segments(&turn.steps, turn.state == TurnState::Running);
             if let Some(task) = &subagent.task {
-                self.message_rows("Developer", "»", task, width, rows);
+                self.message_rows(&theme::DEVELOPER_ACTOR, task, width, rows);
             }
             self.segment_rows(&turn, width, rows);
             if !self
@@ -803,8 +817,17 @@ impl App {
         ));
         if self.open.contains(&step_item) {
             *answer_in_step |= is_answer;
-            for line in self.open_step(step, &step_item, depth, width) {
+            let detail = self.open_step(step, &step_item, depth, width);
+            let blank = || Row::of(Line::default(), Some(&step_item));
+            if !detail.is_empty() {
+                rows.push(blank());
+            }
+            let shown = !detail.is_empty();
+            for line in detail {
                 rows.push(Row::of(line, Some(&step_item)));
+            }
+            if shown {
+                rows.push(blank());
             }
         }
     }
@@ -1506,7 +1529,7 @@ fn step_body(memo: &markdown::Memo, step: &StepDto, width: usize) -> Vec<Line<'s
         StepDto::Thought(thought) => memo
             .render(text(&thought.content).trim_end(), room)
             .into_iter()
-            .map(|line| indent(line.patch_style(DIM)))
+            .map(|line| indent(dimmed(line)))
             .collect(),
         _ => {
             let printed = crate::trajectory::Printer::new(chrono::Utc).step(step);
@@ -1601,6 +1624,41 @@ fn permission_lines(
     lines.into_iter().skip(start).take(most).collect()
 }
 
+/// A line in the dim style, except the text on the untrusted highlight,
+/// which dim text does not read on.
+fn dimmed(mut line: Line<'static>) -> Line<'static> {
+    for span in &mut line.spans {
+        if span.style.bg != theme::UNTRUSTED.bg {
+            span.style = span.style.patch(DIM);
+        }
+    }
+    match line.style.bg == theme::UNTRUSTED.bg {
+        true => line,
+        false => line.patch_style(DIM),
+    }
+}
+
+/// What the console says between two blocks: one blank row, never two, and
+/// none at the top.
+fn gap(rows: &mut Vec<Row>) {
+    if rows.last().is_some_and(|row| row.line.width() > 0) {
+        rows.push(Row::of(Line::default(), None));
+    }
+}
+
+/// The time of day of an RFC 3339 instant in `zone`, as the desktop console
+/// shows it; the text itself where it does not parse.
+pub(super) fn clock<Tz>(at: &str, zone: &Tz) -> String
+where
+    Tz: chrono::TimeZone,
+    Tz::Offset: std::fmt::Display,
+{
+    chrono::DateTime::parse_from_rfc3339(at).map_or_else(
+        |_| at.to_string(),
+        |at| at.with_timezone(zone).format("%H:%M").to_string(),
+    )
+}
+
 /// How long something took from `started` to `ended`, or until now while it
 /// runs.
 pub(super) fn took(started: &str, ended: Option<&str>) -> Option<String> {
@@ -1619,27 +1677,29 @@ pub(super) fn took(started: &str, ended: Option<&str>) -> Option<String> {
 
 impl App {
     pub(super) fn transcript_items(&self) -> Vec<Item> {
-        self.rows(80)
+        // The width of the last draw, so that the rows are the ones it drew.
+        let width = match self.layout.borrow().area.width {
+            0 => 80 - 2 * usize::from(MARGIN),
+            width => usize::from(width),
+        };
+        self.rows(width)
             .into_iter()
             .filter(|row| row.head)
             .filter_map(|row| row.item)
             .collect()
     }
 
-    fn message_rows(
-        &self,
-        actor: &str,
-        glyph: &str,
-        said: &str,
-        width: usize,
-        rows: &mut Vec<Row>,
-    ) {
+    fn message_rows(&self, actor: &Actor, said: &str, width: usize, rows: &mut Vec<Row>) {
+        gap(rows);
         rows.push(Row::of(
-            Line::styled(format!("{glyph} {actor}"), AGENT),
+            Line::styled(format!("{} {}", actor.glyph, actor.label), actor.style),
             None,
         ));
-        for mut line in self.markdown.render(said, width.saturating_sub(2)) {
-            line.spans.insert(0, Span::raw("  "));
+        for mut line in self
+            .markdown
+            .render(said, width.saturating_sub(MESSAGE_INDENT.len()))
+        {
+            line.spans.insert(0, Span::raw(MESSAGE_INDENT));
             rows.push(Row::of(line, None));
         }
     }
@@ -1649,31 +1709,34 @@ impl App {
             .ended_at
             .as_deref()
             .and_then(|end| took(&turn.started_at, Some(end)));
+        gap(rows);
         let divider = format!(
             "─ {}{}",
-            turn.started_at,
+            clock(&turn.started_at, &chrono::Local),
             duration
                 .map(|duration| format!(" · {duration}"))
                 .unwrap_or_default()
         );
         rows.push(
-            Row::of(Line::styled(wrap::clip(&divider, width), DIM), None)
-                .starts(Block::Turn(turn.id.clone())),
+            Row::of(
+                Line::styled(wrap::clip(&divider, width), Style::new()),
+                None,
+            )
+            .starts(Block::Turn(turn.id.clone())),
         );
         if let Some(prompt) = &turn.prompt {
             if let Some(brief) = &prompt.brief {
-                self.message_rows("System", "◆", brief, width, rows);
+                self.message_rows(&theme::SYSTEM_ACTOR, brief, width, rows);
             }
-            let (actor, glyph) = if super::from_console(turn) {
-                ("User", "❯")
+            let actor = if super::from_console(turn) {
+                &theme::USER_ACTOR
             } else {
-                ("Developer", "»")
+                &theme::DEVELOPER_ACTOR
             };
             let said = prompt.text.clone().unwrap_or_else(|| text(&prompt.content));
-            self.message_rows(actor, glyph, &said, width, rows);
+            self.message_rows(actor, &said, width, rows);
         }
         self.segment_entries(turn, width, rows, false);
-        rows.push(Row::of(Line::default(), None));
     }
 
     fn segment_entries(&self, turn: &TurnDto, width: usize, rows: &mut Vec<Row>, loaded: bool) {
@@ -1746,10 +1809,12 @@ impl App {
                 .iter()
                 .any(|row| row.head && row.item.as_ref() == Some(&item))
             {
+                gap(rows);
                 self.push_step_rows(&turn.id, step, 0, width, false, &mut false, rows);
             }
         }
         if turn.notices_more > 0 {
+            gap(rows);
             rows.push(Row::of(
                 Line::styled(
                     format!(
@@ -1773,7 +1838,13 @@ impl App {
     ) {
         let item = Self::run_item(turn, run);
         let open = self.open.contains(&item);
-        let mut label = format!("  {}tools", if open { UNFOLDED } else { FOLDED });
+        gap(rows);
+        let tools = run.completed + run.failed + run.cancelled + run.interrupted + run.running;
+        let mut label = format!(
+            "  {}{}",
+            if open { UNFOLDED } else { FOLDED },
+            if tools == 0 { "Thinking" } else { "Tools" }
+        );
         for (count, name) in [
             (run.completed, "done"),
             (run.failed, "failed"),
@@ -1788,7 +1859,7 @@ impl App {
             label.push_str(&format!(" · {duration}"));
         }
         rows.push(Row::head(
-            Line::styled(wrap::clip(&label, width), DIM),
+            Line::styled(wrap::clip(&label, width), Style::new()),
             &item,
         ));
         let read = self.runs.get(&item);
@@ -1851,6 +1922,7 @@ impl App {
     }
 
     fn whole_step_rows(&self, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+        gap(rows);
         let first = rows.len();
         self.whole_step_lines(step, width, rows);
         if let Some(row) = rows.get_mut(first) {
@@ -1861,16 +1933,23 @@ impl App {
     fn whole_step_lines(&self, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
         match step {
             StepDto::Message(message) => {
-                rows.push(Row::of(Line::styled("● Assistant", AGENT), None));
-                for mut line in
-                    content_lines(&self.markdown, &message.content, width.saturating_sub(2))
-                {
-                    line.spans.insert(0, Span::raw("  "));
+                let actor = &theme::ASSISTANT_ACTOR;
+                gap(rows);
+                rows.push(Row::of(
+                    Line::styled(format!("{} {}", actor.glyph, actor.label), actor.style),
+                    None,
+                ));
+                for mut line in content_lines(
+                    &self.markdown,
+                    &message.content,
+                    width.saturating_sub(MESSAGE_INDENT.len()),
+                ) {
+                    line.spans.insert(0, Span::raw(MESSAGE_INDENT));
                     rows.push(Row::of(line, None));
                 }
             }
             StepDto::Question(question) => {
-                self.message_rows("Question", "?", &question.question, width, rows);
+                self.message_rows(&theme::QUESTION_ACTOR, &question.question, width, rows);
                 let body = |text: &str, hang: usize, style: Style, rows: &mut Vec<Row>| {
                     for mut line in self
                         .markdown
@@ -1922,7 +2001,7 @@ impl App {
                 match question.state {
                     QuestionState::Answered => {
                         if let Some(answer) = &question.answer {
-                            self.message_rows("User", "❯", answer, width, rows);
+                            self.message_rows(&theme::USER_ACTOR, answer, width, rows);
                         }
                     }
                     QuestionState::Declined => body("declined", 2, DIM, rows),
