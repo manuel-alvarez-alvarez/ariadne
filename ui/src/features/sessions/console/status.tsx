@@ -193,7 +193,15 @@ export function StatusRow({
           <Icon className={cn("size-3 shrink-0", look.spin && "animate-spin")} aria-hidden />
           {state === "running" && turn?.tool !== undefined ? (
             <Tooltip>
-              <TooltipTrigger render={<span data-tool className="max-w-[50%] min-w-0 truncate" />}>
+              <TooltipTrigger
+                render={
+                  <span
+                    data-tool
+                    className="min-w-0 truncate"
+                    style={width > 0 ? { maxWidth: width / 2 } : undefined}
+                  />
+                }
+              >
                 running {firstLine}
               </TooltipTrigger>
               <TooltipContent className="break-words">{turn.tool}</TooltipContent>

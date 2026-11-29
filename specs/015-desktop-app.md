@@ -3367,7 +3367,7 @@ Acceptance: `ui/src/features/sessions/console/transcript-find.test.tsx` proves r
 
 99e1. The control that folds the session facts of the session panel is in the line of the panel heading. It has no row of its own.
 The pane remembers the fold in the settings store (`sessionFactsOpen`), across sessions and across a restart of the app. The facts are open until the user folds them.
-The open facts hold each fact that left the console status row: the seat, the step, the host, the agent, the effort, the mode and the tokens. They come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. The mode is the name of the current mode. The host shows as its pill (rule 82), and only where rule 74 says the panel names its host.
+The open facts hold each fact that left the console status row: the seat, the step, the host, the agent, the effort, the mode and the tokens. They come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. The mode is the name of the current mode. A session state read for another session is not used. The host is the panel's own host, shown as its pill (rule 82), and only where rule 74 says the panel names its host.
 The model, the context and the cost show in the status row of the console alone, and the panel shows them nowhere.
 With the facts folded, the panel shows no fact of its own beyond its heading, except the host that rule 74 asks for. No fact shows two times in the panel and its console.
 The subtitle of the console is the title the agent gives, and never the heading of the panel (rule 99e).
@@ -3375,6 +3375,6 @@ The subtitle of the console is the title the agent gives, and never the heading 
 Acceptance:
 `ui/src/features/sessions/session-detail-view.test.tsx::folds the session facts from a control in the line of the panel heading` proves the place of the control.
 `::keeps the fold across a restart of the app` proves the remembered fold, and `::opens the facts when the user has not folded them` proves the default.
-`::holds the seat, the step, the agent, the effort, the mode and the tokens in the open facts, and no host with only local listed` proves the facts that left the row, `::names the host in the open facts when a named host is listed` proves the host, and `::follows the tokens of the trajectory in the open facts` proves the live tokens.
+`::holds the seat, the step, the agent, the effort, the mode and the tokens in the open facts, and no host with only local listed` proves the facts that left the row, `::names the host of the panel in the open facts, whatever the snapshot says` proves the host, `::shows no live fact of the session the panel left` proves the session scope, and `::follows the tokens of the trajectory in the open facts` proves the live tokens.
 `::shows no fact two times: the model, the context and the cost stay in the console row` proves that no fact shows two times, open or folded.
 `ui/src/features/sessions/trajectory/console-state.test.tsx::shows no subtitle when the agent gives no title, so the console never repeats the panel title` proves the subtitle.

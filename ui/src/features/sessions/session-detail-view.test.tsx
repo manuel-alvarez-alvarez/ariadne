@@ -2,7 +2,7 @@
 
 /** The fold of the session facts: in the panel heading's line, and remembered. */
 
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
 import { useSettingsStore } from "@/stores/settings"
 import { latestSource, stubEventSource } from "@/test/event-source"
@@ -22,11 +22,11 @@ beforeEach(() => {
   daemonFetch.mockImplementation(async () => jsonResponse([]))
 })
 
-function renderPanel() {
+function renderPanel(host = "local", shown = session) {
   return renderScreen(
     <>
-      <SessionPanelHeader host="local" session={session} />
-      <SessionDetailView host="local" session={session} />
+      <SessionPanelHeader host={host} session={shown} />
+      <SessionDetailView host={host} session={shown} />
     </>,
   )
 }
@@ -104,13 +104,36 @@ it("holds the seat, the step, the agent, the effort, the mode and the tokens in 
   expect(value("Mode")).toBe("Code")
 })
 
-it("names the host in the open facts when a named host is listed", async () => {
+it("names the host of the panel in the open facts, whatever the snapshot says", async () => {
   stubHosts({})
-  renderPanel()
-  readFacts()
+  renderPanel("box")
+  await waitFor(() => expect(latestSource()).toBeTruthy())
+  const { snapshot } = readFacts()
+  act(() =>
+    latestSource().emit(
+      "update",
+      anUpdate(2, [{ op: "session_patch", session: { ...snapshot.session, host: "local" } }]),
+    ),
+  )
 
   const label = await screen.findByText("Host")
-  expect(label.nextElementSibling?.textContent).toBe("build-1")
+  expect(label.nextElementSibling?.textContent).toBe("box")
+})
+
+it("shows no live fact of the session the panel left", () => {
+  const view = renderPanel()
+  readFacts()
+  expect(screen.getByText("Mode")).toBeTruthy()
+
+  const other = aSession({ id: "01JSESS0000000000000000002", status: "idle" })
+  view.rerender(
+    <>
+      <SessionPanelHeader host="local" session={other} />
+      <SessionDetailView host="local" session={other} />
+    </>,
+  )
+
+  expect(screen.queryByText("Mode")).toBeNull()
 })
 
 it("follows the tokens of the trajectory in the open facts", () => {

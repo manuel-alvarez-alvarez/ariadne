@@ -4,13 +4,17 @@
 
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import { StatusRow } from "./status"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 it("holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact", () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400)
   render(
     <StatusRow
       state="running"
@@ -20,7 +24,8 @@ it("holds the turn activity to half of the row, cut with an ellipsis, and never 
   )
 
   const turn = screen.getByText("running Bash")
-  expect(turn.className).toContain("max-w-[50%]")
+  // Half of the whole row, not of the state group, which only sizes to its contents.
+  expect(turn.style.maxWidth).toBe("200px")
   expect(turn.className).toContain("truncate")
   // A fact has no truncate and no shrink: it shows whole or drops out of the first line.
   const fact = screen.getByLabelText("Context used: 25%")

@@ -48,7 +48,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 import { useQuery } from "@tanstack/react-query"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useCallback, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
 import type { Host, SessionDto, TrajectorySnapshotDto } from "@/api"
@@ -245,7 +245,23 @@ export function SessionDetailView({
   const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
   // The session state of the trajectory, once the console has read it: it says the host, the
   // agent and the mode, which the session row does not.
-  const [live, setLive] = useState<TrajectorySnapshotDto["session"]>()
+  // Kept with the host and session it was read for: the panel can switch to another session
+  // before that one's first snapshot, and the old facts are not the new session's.
+  const [reading, setReading] = useState<{
+    key: string
+    session: TrajectorySnapshotDto["session"]
+  }>()
+  const liveKey = `${host}/${session.id}`
+  const live = reading?.key === liveKey ? reading.session : undefined
+  // A stable callback: the console tells again each time the callback changes, and the state it
+  // still holds right after a switch would then be taken for the new session's.
+  const currentKey = useRef(liveKey)
+  currentKey.current = liveKey
+  const setLive = useCallback(
+    (next: TrajectorySnapshotDto["session"]) =>
+      setReading({ key: currentKey.current, session: next }),
+    [],
+  )
   const seat = live?.seat ?? session.seat
   const step = live?.step ?? session.step
   const agent = live?.agent ?? session.model.split(":")[0]
@@ -319,7 +335,7 @@ export function SessionDetailView({
             {step ? <Fact label="Step">{step}</Fact> : null}
             {showHost ? (
               <Fact label="Host">
-                <HostLabel host={live?.host ?? host} />
+                <HostLabel host={host} />
               </Fact>
             ) : null}
             <Fact label="Agent">{agent}</Fact>
