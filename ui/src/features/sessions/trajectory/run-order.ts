@@ -12,7 +12,8 @@ type Run = Extract<TurnDto["segments"][number], { type: "run" }>
 export function mergeInOrder(...lists: readonly (readonly StepDto[])[]): StepDto[] {
   const result: StepDto[] = []
   for (const list of lists) {
-    let anchor = -1
+    // No step shared with the result yet: what waits goes after it, never before.
+    let anchor: number | undefined
     let waiting: StepDto[] = []
     for (const step of list) {
       const at = result.findIndex((one) => one.id === step.id)
@@ -27,7 +28,8 @@ export function mergeInOrder(...lists: readonly (readonly StepDto[])[]): StepDto
         anchor = result.findIndex((one) => one.id === step.id)
       } else anchor = at
     }
-    if (waiting.length > 0) result.splice(anchor + 1, 0, ...waiting)
+    if (waiting.length > 0)
+      result.splice(anchor === undefined ? result.length : anchor + 1, 0, ...waiting)
   }
   return result
 }
