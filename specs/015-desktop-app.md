@@ -1682,9 +1682,16 @@ the ops of each update by id.
 91. A run handle is a button with a chevron, the label Tools, and `aria-expanded`.
     It shows elapsed time and its done, failed, cancelled, interrupted and running counts above zero.
     Opening a run reads its steps through the steps route with the run's `before` cursor.
-    Paging stops at the first step of that run. Read and search groups stay inside the run.
+    Paging stops at the page that holds the first step of that run. Read and search groups stay inside the run.
+    A run holds the steps from its first step up to the step its cursor names, or to the last step of the turn.
+    The steps show in the order of the steps route and of the trajectory. The console compares no step ids as text:
+    a message step id, `<id>:output:<n>`, does not sort by time against the other step ids.
+    An open run shows all its steps when an assistant message follows it, when a question follows it, and when it is the last run of the turn.
     Each step disclosure and group disclosure has a chevron.
-    (`ui/src/features/sessions/trajectory/segments.test.tsx::pages one open run by its cursor and keeps messages between run handles`).
+    (`ui/src/features/sessions/trajectory/segments.test.tsx::pages one open run by its cursor and keeps messages between run handles`,
+    `::opens a run to its steps in the daemon's order when an assistant message follows it`,
+    `::opens a run to its steps in the daemon's order when a question follows it`,
+    `::opens a run to its steps in the daemon's order when it is the last run of the turn`).
 92. Running steps show below their run handle outside the fold. They enter the fold when they end.
     The latest streamed step wins over a previously read step.
     Errors, warning notes and compactions remain visible when the run closes.
@@ -1692,7 +1699,7 @@ the ops of each update by id.
     `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`).
 92a. A missing message or question loads when its turn enters view.
     A leading run with messages or questions reads from its cursor through all older pages.
-    Once read, its messages and questions show whole between the tool runs.
+    Once read, its messages and questions show whole between the tool runs, in the daemon's order.
     Opening these tool runs uses the pages already read.
     (`ui/src/features/sessions/trajectory/history.test.tsx::loads leading main history once per page with whole ordered content and Find`,
     `ui/src/features/sessions/trajectory/history.test.tsx::loads leading subagent history once per page with whole ordered content`).
