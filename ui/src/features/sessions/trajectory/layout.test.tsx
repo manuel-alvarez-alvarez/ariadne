@@ -258,3 +258,16 @@ it("spaces the step rows of a run by the one gap of a turn", () => {
     "space-y-2",
   )
 })
+
+it("puts the one gap between an open run handle and its steps, and none when it holds nothing", async () => {
+  const turn = aTurn()
+  const tool = aToolStep(turn.id)
+  turn.steps = [tool]
+  turn.segments = [aRun(tool.id)]
+  daemonFetch.mockResolvedValue(Response.json({ steps: [tool], earlier_steps: 0 }))
+  renderTurn(turn, { folds: { [tool.id]: true } })
+  const rows = await screen.findByRole("list", { name: "Steps of the run" })
+  const content = rows.closest("[data-slot=collapsible-content]")
+  expect(classes(content)).toContain("pt-2")
+  expect(classes(content)).toContain("empty:pt-0")
+})

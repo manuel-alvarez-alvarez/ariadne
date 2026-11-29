@@ -420,7 +420,7 @@ function RunView({
             ))}
           <span>{elapsed(run.started_at, run.ended_at ?? now) ?? "0s"}</span>
         </CollapsibleTrigger>
-        <CollapsibleContent>
+        <CollapsibleContent className="space-y-2 pt-2 empty:pt-0">
           {loaded || complete ? (
             <StepRows
               label="Steps of the run"
