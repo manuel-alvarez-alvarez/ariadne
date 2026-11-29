@@ -10,10 +10,10 @@ use axum::body::Body;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
+use crate::common::forge::{StubForgeCli, answer, request_harness, stub_forge_cli};
 use crate::common::{
-    Harness, QUIET, RUNS_OUT, TIMEOUT, as_session, eventually, harness, post_json, put_json, sh,
-    with_forge,
+    Harness, RUNS_OUT, TIMEOUT, as_session, assert_quiet, eventually, harness, post_json, put_json,
+    sh, with_forge,
 };
 use ariadne_core::{Seat, SessionStatus};
 use ariadne_daemon::forge::poll::Mode;
@@ -355,12 +355,14 @@ async fn keep_until_merge(author: &str) {
     // queued has reached the agent, since that drains on a task of its own
     // behind the scheduler.
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        h.prompts_to(&session).len(),
-        told,
-        "the same comment is no news the second time"
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            h.prompts_to(&session).len(),
+            told,
+            "the same comment is no news the second time"
+        );
+    })
+    .await;
 
     // Another person's push reaches the keeper once.
     let other_head = sh(&path, "git rev-parse main");
@@ -382,8 +384,10 @@ async fn keep_until_merge(author: &str) {
     .await;
     let told = h.prompts_to(&session).len();
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(h.prompts_to(&session).len(), told);
+    assert_quiet(async || {
+        assert_eq!(h.prompts_to(&session).len(), told);
+    })
+    .await;
 
     // The worktree's own head updates the mark without a prompt.
     stub.reprogram(script(&Shown {
@@ -405,8 +409,10 @@ async fn keep_until_merge(author: &str) {
             == Some(head.as_str())
     })
     .await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(h.prompts_to(&session).len(), told);
+    assert_quiet(async || {
+        assert_eq!(h.prompts_to(&session).len(), told);
+    })
+    .await;
 
     // A reply from the keeper follows the keeping agent's own rule (026
     // rule 16): it answers an inline review comment, the thread of a
@@ -638,7 +644,7 @@ async fn stopping_babysitting_keeps_a_dependabot_reviewer() {
 #[tokio::test]
 async fn stopping_before_a_push_preserves_the_keepers_unpublished_commit() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -700,7 +706,7 @@ async fn stopping_before_a_push_preserves_the_keepers_unpublished_commit() {
 #[tokio::test]
 async fn a_branch_with_no_worktree_left_keeps_its_unpublished_commit_too() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -758,7 +764,7 @@ async fn a_branch_with_no_worktree_left_keeps_its_unpublished_commit_too() {
 async fn a_second_ask_that_moves_the_pin_restarts_the_live_keeper() {
     const PIN2: &str = "stub:babysit-model-2";
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     h.store
         .set_model_ranks(&[(PIN2, Some(ariadne_core::models::ModelRank::Frontier))])
         .await
@@ -830,7 +836,7 @@ async fn a_second_ask_that_moves_the_pin_restarts_the_live_keeper() {
 #[tokio::test]
 async fn a_second_ask_that_moves_only_the_skills_restarts_the_live_keeper() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -896,7 +902,7 @@ async fn a_second_ask_that_moves_only_the_skills_restarts_the_live_keeper() {
 #[tokio::test]
 async fn a_keeper_on_a_fork_is_told_to_push_to_the_forks_own_repository() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown {
         head_repo: "https://github.com/alice/widgets",
@@ -933,7 +939,7 @@ async fn a_keeper_on_a_fork_is_told_to_push_to_the_forks_own_repository() {
 #[tokio::test]
 async fn a_keeper_on_the_same_repository_pushes_through_the_configured_remote() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -961,7 +967,7 @@ async fn a_keeper_on_the_same_repository_pushes_through_the_configured_remote() 
 #[tokio::test]
 async fn a_merge_that_auto_deletes_the_head_branch_still_cleans_up_published_work() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1037,7 +1043,7 @@ async fn a_merge_that_auto_deletes_the_head_branch_still_cleans_up_published_wor
 #[tokio::test]
 async fn a_branch_whose_source_vanished_before_any_merge_is_preserved() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1110,7 +1116,7 @@ async fn a_branch_whose_source_vanished_before_any_merge_is_preserved() {
 #[tokio::test]
 async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_scheme() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown {
         head_repo: "https://github.com/alice/widgets",
@@ -1147,7 +1153,7 @@ async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_scheme() {
 #[tokio::test]
 async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_push_url() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown {
         head_repo: "https://github.com/alice/widgets",
@@ -1187,7 +1193,7 @@ async fn a_keeper_on_a_fork_pushes_through_the_configured_remotes_own_push_url()
 #[tokio::test]
 async fn a_keeper_fetches_a_forks_head_through_the_configured_remotes_own_push_url() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, _head) = checkout(&h);
     let repo = repository(&h, &path).await;
     sh(
@@ -1449,7 +1455,7 @@ async fn babysit_task(h: &Harness, repo: &str) -> ariadne_store::Task {
 #[tokio::test]
 async fn a_babysit_is_one_goal_less_task_and_a_repeat_keeps_it() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1512,7 +1518,7 @@ async fn a_babysit_is_one_goal_less_task_and_a_repeat_keeps_it() {
 #[tokio::test]
 async fn stopping_a_babysit_cancels_its_task_and_the_next_ask_starts_a_new_one() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1573,7 +1579,7 @@ async fn stopping_a_babysit_cancels_its_task_and_the_next_ask_starts_a_new_one()
 #[tokio::test]
 async fn a_merged_request_finishes_its_babysit_task() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1610,7 +1616,7 @@ async fn a_merged_request_finishes_its_babysit_task() {
 #[tokio::test]
 async fn a_closed_request_fails_its_babysit_task() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1689,7 +1695,7 @@ async fn a_babysit_refuses_a_model_outside_the_workflow_band() {
 #[tokio::test]
 async fn cancelling_the_babysit_task_stops_the_babysit_and_it_stays_stopped() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1737,7 +1743,7 @@ async fn cancelling_the_babysit_task_stops_the_babysit_and_it_stays_stopped() {
 #[tokio::test]
 async fn a_keeper_from_before_operation_tasks_runs_on_until_an_ask_puts_it_under_one() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1798,7 +1804,7 @@ async fn a_keeper_from_before_operation_tasks_runs_on_until_an_ask_puts_it_under
 #[tokio::test]
 async fn two_babysit_asks_at_once_make_one_task() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1862,7 +1868,7 @@ async fn a_babysit_and_a_review_of_one_request_are_two_tasks() {
 #[tokio::test]
 async fn a_draft_kept_by_hand_is_marked_ready() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     let mut shown = Shown::open(&head);
     shown.checks = "SUCCESS";
@@ -1953,8 +1959,10 @@ async fn keeper_push_and_external_push_reach_the_reviewer_independently() {
         ..Shown::open(&own)
     }));
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(h.prompts_to(&keeper).len(), count);
+    assert_quiet(async || {
+        assert_eq!(h.prompts_to(&keeper).len(), count);
+    })
+    .await;
     std::fs::write(&release, "").unwrap();
     eventually(
         TIMEOUT,

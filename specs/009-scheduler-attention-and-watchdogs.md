@@ -321,9 +321,9 @@ the ACP runtime that takes a prompt (021).
   so a concurrent relaunch cannot replace the agent under observation.
 - A goal left open with every task done is told again after each interval,
   three times at most, and then listed
-  (`scheduler_attention.rs::a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed`).
+  (`scheduler_attention.rs::flaky::a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed`).
   A running orchestrator gets no repeat
-  (`scheduler_attention.rs::a_repeat_does_not_interrupt_a_running_orchestrator`),
+  (`scheduler_attention.rs::flaky::a_repeat_does_not_interrupt_a_running_orchestrator`),
   and the item appears while it runs
   (`scheduler_attention.rs::the_goal_done_item_appears_while_the_orchestrator_runs`).
 - An idle orchestrator that outlives a daemon restart in its relay stays

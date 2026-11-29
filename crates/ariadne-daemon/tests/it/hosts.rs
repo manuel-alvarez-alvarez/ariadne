@@ -4,7 +4,11 @@ use crate::common;
 
 use ariadne_api::hosts::{HostDto, HostKind, HostStatus, HostSyncDto, SyncState};
 use ariadne_daemon::config::Config;
-use common::harness;
+
+/// Build the host route harness with local ACP discovery disabled.
+fn harness() -> common::HarnessBuilder {
+    common::harness().cannot_spawn()
+}
 
 /// A home whose `config.toml` says `toml`.
 fn home_with(toml: &str) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -2503,7 +2507,7 @@ async fn inspection_names_who_installs_each_agent_github_and_each_sign_in() {
     let remote = tempfile::tempdir().unwrap();
     let bin = worker_with_git_and_node(remote.path());
     let ssh = common::ssh::stub_ssh(json!({"setup":{"home":remote.path(),"path":bin},"exit":0}));
-    let h = harness().ssh(&ssh).await;
+    let h = common::harness().ssh(&ssh).await;
     let inspect = || async {
         h.json::<Value>(
             common::post_json(
@@ -4185,6 +4189,8 @@ impl RuntimeWorker {
     /// Serve the Node.js release `v99.1.0` as the LTS one, with `shasum` as the checksum of
     /// its archive for this worker. Return the URL of the archive.
     fn serve_node(&self, shasum: Option<&str>) -> String {
+        use sha2::{Digest, Sha256};
+
         let os = if cfg!(target_os = "macos") {
             "darwin"
         } else {
@@ -4209,9 +4215,8 @@ impl RuntimeWorker {
             ),
         ] {
             let path = root.join("bin").join(tool);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            let stub = common::shared_script(&format!("#!/bin/sh\n{body}\n"));
+            std::os::unix::fs::symlink(stub, path).unwrap();
         }
         let archive = dir.path().join(&file);
         assert!(
@@ -4226,7 +4231,7 @@ impl RuntimeWorker {
                 .success()
         );
         let bytes = std::fs::read(&archive).unwrap();
-        let sum = shasum.map_or_else(|| sha256_of(&archive), String::from);
+        let sum = shasum.map_or_else(|| hex::encode(Sha256::digest(&bytes)), String::from);
         let base = "https://nodejs.org/dist";
         self.serve(
             &format!("{base}/index.json"),
@@ -4245,11 +4250,12 @@ impl RuntimeWorker {
         url
     }
 
-    /// Serve the uv installer. It copies a uv that works into `$UV_UNMANAGED_INSTALL`.
+    /// Serve the uv installer. It links a working uv into the install directory.
     fn serve_uv(&self) {
+        let uv = common::shared_script("#!/bin/sh\nexit 0\n");
         self.serve(
             "https://astral.sh/uv/install.sh",
-            b"printf '#!/bin/sh\\nexit 0\\n' > \"$UV_UNMANAGED_INSTALL/uv\"\nchmod +x \"$UV_UNMANAGED_INSTALL/uv\"\n",
+            format!("ln -sf '{}' \"$UV_UNMANAGED_INSTALL/uv\"\n", uv.display()).as_bytes(),
         );
     }
 
@@ -4274,25 +4280,6 @@ impl RuntimeWorker {
             "home":self.remote.path(), "path":format!("{}:/usr/bin:/bin", self.bin.display())
         },"exit":0}))
     }
-}
-
-fn sha256_of(path: &std::path::Path) -> String {
-    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
-        ("shasum", &["-a", "256"])
-    } else {
-        ("sha256sum", &[])
-    };
-    let out = std::process::Command::new(program)
-        .args(args)
-        .arg(path)
-        .output()
-        .unwrap();
-    String::from_utf8(out.stdout)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .to_owned()
 }
 
 #[tokio::test]
@@ -4445,9 +4432,11 @@ async fn setup_uses_a_user_owned_homebrew_before_it_downloads_a_runtime() {
     let w = RuntimeWorker::new();
     w.serve_node(None);
     let remote = w.remote.path();
-    let brew = common::shared_script(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/brew.log\"\ncase $1 in --prefix) printf '%s\\n' \"$HOME\";; list) exit 1;; install) for t in node npm; do printf '#!/bin/sh\\nexit 0\\n' > \"$HOME/bin/$t\"; chmod +x \"$HOME/bin/$t\"; done;; esac\nexit 0\n",
-    );
+    let runtime = common::shared_script("#!/bin/sh\nexit 0\n");
+    let brew = common::shared_script(&format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/brew.log\"\ncase $1 in --prefix) printf '%s\\n' \"$HOME\";; list) exit 1;; install) for t in node npm; do ln -s '{}' \"$HOME/bin/$t\"; done;; esac\nexit 0\n",
+        runtime.display()
+    ));
     std::os::unix::fs::symlink(brew, w.bin.join("brew")).unwrap();
     let ssh = w.ssh();
     let h = harness().ssh(&ssh).await;
@@ -4510,12 +4499,8 @@ async fn an_update_upgrades_a_runtime_that_setup_installed_and_leaves_one_the_us
         }
         let program = home.join(".local/bin").join(runtime);
         let _ = std::fs::remove_file(&program);
-        std::fs::write(&program, "#!/bin/sh\n# hand-made\nexit 0\n").unwrap();
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        let hand_made = common::shared_script("#!/bin/sh\n# hand-made\nexit 0\n");
+        std::os::unix::fs::symlink(hand_made, &program).unwrap();
         f.start(serde_json::json!({"tools":{"agents":[agent]}}))
             .await;
         let result = f.terminal().await;

@@ -690,7 +690,7 @@ Out:
     `tests/it/trajectory.rs::older_turns_and_the_steps_of_a_turn_come_in_pages`.
 28. Two subscribers that open at once receive the same `rev` sequence; two
     cold subscribers share one slot; a subscriber that lags receives `resync`
-    (rule 46): `tests/it/trajectory.rs::two_subscribers_receive_the_same_rev_sequence`,
+    (rule 46): `tests/it/trajectory.rs::flaky::two_subscribers_receive_the_same_rev_sequence`,
     `http/trajectory.rs::two_cold_subscribers_share_one_slot` and
     `http/trajectory.rs::a_subscriber_that_lags_receives_resync`.
 29. A remote session serves the routes through the forwarder (rule 48):

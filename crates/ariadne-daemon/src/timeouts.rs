@@ -71,6 +71,12 @@ pub struct Timeouts {
     pub far_call: Duration,
     /// Check whether worker maintenance has drained its admitted tasks.
     pub worker_maintenance: Duration,
+    /// How long a burst of filesystem events on a repository's refs is held
+    /// before a followed task branch is resolved. One commit writes the ref,
+    /// its lock file and the reflog, and `git gc` rewrites `packed-refs`
+    /// beside them; resolving on each would ask git the same question
+    /// several times over.
+    pub branch_debounce: Duration,
     /// How long one detail fetch of a pull request may take: its comments,
     /// checks and base, read off the forge after a repository fetch (026).
     pub forge_details: Duration,
@@ -227,6 +233,7 @@ impl Default for Timeouts {
             far_retry: Duration::from_secs(1),
             far_call: Duration::from_secs(30),
             worker_maintenance: Duration::from_millis(100),
+            branch_debounce: Duration::from_millis(50),
             forge_details: Duration::from_secs(30),
             forge_rate_limit_pause: Duration::from_secs(900),
             forge_poll_backoff_cap: Duration::from_secs(3600),

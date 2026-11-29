@@ -1705,15 +1705,21 @@ async fn every_launch_of_a_session_is_dated() {
         .launched_at
         .expect("the launch is dated");
 
-    // Launched again — a resume.
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    store.mark_session_launched(&session.id).await.unwrap();
-    let second = store
-        .get_session(&session.id)
-        .await
-        .unwrap()
-        .launched_at
-        .expect("the relaunch is dated too");
+    // Launched again — a resume. The date has a resolution, so a launch inside
+    // the same tick of it is launched once more rather than waited out.
+    let mut second = first.clone();
+    for _ in 0..1000 {
+        store.mark_session_launched(&session.id).await.unwrap();
+        second = store
+            .get_session(&session.id)
+            .await
+            .unwrap()
+            .launched_at
+            .expect("the relaunch is dated too");
+        if second > first {
+            break;
+        }
+    }
     assert!(second > first, "every launch moves the date");
 }
 
@@ -4210,11 +4216,19 @@ async fn concurrent_workflow_creation_and_skill_deletion_never_both_succeed() {
                 .into(),
     });
     let delete = store.delete_skill("custom-check");
-    let release = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        held.rollback().await.unwrap();
+    let calls = async { tokio::join!(create, delete) };
+    tokio::pin!(calls);
+    // A QUIET listen: the calls wait on the lock, and nothing says when both
+    // have reached their check, so the listen is bounded. It ends at once if
+    // they finish, which a held lock should not allow.
+    let early = tokio::time::timeout(std::time::Duration::from_millis(100), &mut calls)
+        .await
+        .ok();
+    held.rollback().await.unwrap();
+    let (created, deleted) = match early {
+        Some(done) => done,
+        None => calls.await,
     };
-    let (created, deleted, ()) = tokio::join!(create, delete, release);
     lock.close().await;
 
     assert!(
@@ -4283,11 +4297,18 @@ async fn concurrent_goal_creation_never_outruns_a_workflow_edit_or_skill_deletio
         repository_ids: vec![repo.id.clone()],
         pin: default_pin(),
     });
-    let release = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        held.rollback().await.unwrap();
+    let calls = async { tokio::join!(edit, delete, create) };
+    tokio::pin!(calls);
+    // A QUIET listen, as above: the calls wait on the lock, and nothing says
+    // when all have reached their check, so the listen is bounded.
+    let early = tokio::time::timeout(std::time::Duration::from_millis(100), &mut calls)
+        .await
+        .ok();
+    held.rollback().await.unwrap();
+    let (_edited, deleted, created) = match early {
+        Some(done) => done,
+        None => calls.await,
     };
-    let (_edited, deleted, created, ()) = tokio::join!(edit, delete, create, release);
     lock.close().await;
 
     if deleted.is_ok() {

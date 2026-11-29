@@ -2475,6 +2475,18 @@ pub(crate) async fn eventually(
     }
 }
 
+/// Check that an assertion holds throughout the absence listen.
+pub(crate) async fn assert_quiet(mut check: impl AsyncFnMut()) {
+    let _ = tokio::time::timeout(QUIET, async {
+        loop {
+            check().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    check().await;
+}
+
 /// [`eventually`], for a check that also hands back the value it found:
 /// the one read that satisfies the wait is the one a caller gets, so
 /// nothing later can see a different, newer state than the check itself

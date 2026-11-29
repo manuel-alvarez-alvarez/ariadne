@@ -1,7 +1,9 @@
 //! A poll worker backs off, pauses, and folds wakes at the forge boundary
 //! (026 rule 6).
 use crate::common::forge::stub_forge_cli;
-use crate::common::{QUIET, RUNS_OUT, TIMEOUT, eventually, harness, next_event, with_forge};
+use crate::common::{
+    QUIET, RUNS_OUT, TIMEOUT, assert_quiet, eventually, harness, next_event, store_copy, with_forge,
+};
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::ForgeKind;
 use ariadne_core::flaky_test;
@@ -63,25 +65,12 @@ async fn next_fetch_error_clear(events: &mut Receiver<BusEvent>, repository_id: 
     .await;
 }
 
-/// Listen for the short interval during which a completed fetch would be
-/// wrong. This is a `QUIET` listen, rather than a clock the test sleeps
-/// through: a changed count fails immediately.
-async fn quiet_fetches(
-    stub: &crate::common::forge::StubForgeCli,
-    expected: usize,
-    within: Duration,
-) {
-    assert!(
-        tokio::time::timeout(within, async {
-            loop {
-                assert_eq!(stub.fetches(), expected, "a fetch finished too early");
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .is_err(),
-        "a fetch finished during the quiet listen"
-    );
+/// Check for an extra completed fetch throughout the quiet listen.
+async fn quiet_fetches(stub: &crate::common::forge::StubForgeCli, expected: usize) {
+    assert_quiet(async || {
+        assert_eq!(stub.fetches(), expected, "a fetch finished too early");
+    })
+    .await;
 }
 
 async fn wait_for_fetches(stub: &crate::common::forge::StubForgeCli, expected: usize) {
@@ -94,13 +83,10 @@ async fn wait_for_fetches(stub: &crate::common::forge::StubForgeCli, expected: u
 /// Start one poll over a stored, live hook. It chooses `WakeOnly` before its
 /// worker exists, which proves the rate-limit path there without racing a
 /// runtime mode change against the first fetch.
-async fn wake_only_poll(
-    h: &crate::common::Harness,
-    timeouts: Timeouts,
-) -> (Store, EventBus, ForgePoll, String) {
-    let store = Store::open(&h.dir.path().join("wake-only.db"))
-        .await
-        .unwrap();
+async fn wake_only_poll(h: &crate::common::Harness) -> (Store, EventBus, ForgePoll, String) {
+    let path = h.dir.path().join("wake-only.db");
+    store_copy(&path).await;
+    let store = Store::open(&path).await.unwrap();
     let repository = store
         .create_repository_with_forge(
             NewRepository {
@@ -143,7 +129,7 @@ async fn wake_only_poll(
         Arc::new(cfg),
         &bus,
         ariadne_daemon::forge::live::LivePulls::default(),
-        timeouts,
+        h.timeouts,
     );
     (store, bus, poll, repository.id)
 }
@@ -162,8 +148,8 @@ async fn a_rate_limited_timer_fetch_pauses_and_fetches_once_after_wakes_inside_i
     let h = harness()
         .forge_cli(&stub)
         .timeouts(Timeouts {
-            forge_poll: RUNS_OUT * 3,
-            forge_rate_limit_pause: RUNS_OUT * 3,
+            forge_poll: RUNS_OUT / 2,
+            forge_rate_limit_pause: RUNS_OUT / 2,
             forge_wake_debounce: Duration::from_millis(1),
             ..Default::default()
         })
@@ -187,11 +173,11 @@ async fn a_rate_limited_timer_fetch_pauses_and_fetches_once_after_wakes_inside_i
     ]));
     h.state.forge_poll.wake(&repo.id);
     h.state.forge_poll.wake(&repo.id);
-    quiet_fetches(&stub, 0, QUIET).await;
+    quiet_fetches(&stub, 0).await;
 
     wait_for_fetches(&stub, 1).await;
     next_fetch_error_clear(&mut events, &repo.id).await;
-    quiet_fetches(&stub, 1, QUIET).await;
+    quiet_fetches(&stub, 1).await;
 }
 
 /// A stored live hook starts in WakeOnly mode. Its rate-limit pause holds
@@ -205,17 +191,16 @@ async fn a_rate_limited_wake_only_fetch_pauses_and_fetches_once_after_wakes_insi
          "stderr": "gh: API rate limit exceeded for user ID 1. (HTTP 403)"},
         {"args": ["api", "repos/acme/widgets/hooks/17"], "exit": 0, "stdout": "{}"},
     ]));
-    let h = harness().forge_cli(&stub).await;
-    let (_store, bus, poll, id) = wake_only_poll(
-        &h,
-        Timeouts {
-            forge_poll: RUNS_OUT * 3,
-            forge_rate_limit_pause: RUNS_OUT * 3,
+    let h = harness()
+        .forge_cli(&stub)
+        .timeouts(Timeouts {
+            forge_poll: RUNS_OUT / 2,
+            forge_rate_limit_pause: RUNS_OUT / 2,
             forge_wake_debounce: Duration::from_millis(1),
             ..Default::default()
-        },
-    )
-    .await;
+        })
+        .await;
+    let (_store, bus, poll, id) = wake_only_poll(&h).await;
     let mut events = bus.subscribe();
 
     next_fetch_error(&mut events, &id, FORGE_RATE_LIMITED).await;
@@ -232,11 +217,11 @@ async fn a_rate_limited_wake_only_fetch_pauses_and_fetches_once_after_wakes_insi
     ]));
     poll.wake(&id);
     poll.wake(&id);
-    quiet_fetches(&stub, 0, QUIET).await;
+    quiet_fetches(&stub, 0).await;
 
     wait_for_fetches(&stub, 1).await;
     next_fetch_error_clear(&mut events, &id).await;
-    quiet_fetches(&stub, 1, QUIET).await;
+    quiet_fetches(&stub, 1).await;
 }
 
 /// A successful GitHub rate-limit read records the reset of the only
@@ -267,14 +252,14 @@ async fn a_rate_limited_fetch_reads_the_only_spent_limit_reset() {
 
     next_fetch_error(&mut events, &repo.id, &expected).await;
     assert!(called(&stub, &["api", "rate_limit"]));
-    quiet_fetches(&stub, 0, QUIET).await;
+    quiet_fetches(&stub, 0).await;
 }
 
 /// A rate-limit reset which has passed still pauses for one ordinary poll
 /// interval, so an ahead local clock cannot make the worker loop at once.
 #[tokio::test]
 async fn a_past_rate_limit_reset_waits_for_the_poll_interval() {
-    let poll = RUNS_OUT * 3;
+    let poll = RUNS_OUT / 2;
     let stub = stub_forge_cli(json!([
         {"args": ["api", "rate_limit"], "exit": 0,
          "stdout": json!({"resources": {
@@ -300,7 +285,7 @@ async fn a_past_rate_limit_reset_waits_for_the_poll_interval() {
         {"args": ["api", "repos/acme/widgets/issues?state=open&per_page=100"],
          "exit": 0, "stdout": "[]"},
     ]));
-    quiet_fetches(&stub, 0, QUIET).await;
+    quiet_fetches(&stub, 0).await;
     wait_for_fetches(&stub, 1).await;
     next_fetch_error_clear(&mut events, &repo.id).await;
 }
@@ -462,9 +447,9 @@ async fn three_wakes_inside_the_debounce_window_cause_one_fetch() {
     for _ in 0..3 {
         h.state.forge_poll.wake(&repo.id);
     }
-    quiet_fetches(&stub, 1, QUIET).await;
+    quiet_fetches(&stub, 1).await;
     wait_for_fetches(&stub, 2).await;
-    quiet_fetches(&stub, 2, QUIET).await;
+    quiet_fetches(&stub, 2).await;
 }
 
 /// Continued webhook-like wakes do not move the debounce deadline: one
@@ -477,11 +462,10 @@ async fn continued_wakes_do_not_extend_the_debounce_window() {
         {"args": ["api", "repos/acme/widgets/issues?state=open&per_page=100"],
          "exit": 0, "stdout": "[]"},
     ]));
-    let window = RUNS_OUT * 4;
     let h = harness()
         .forge_cli(&stub)
         .timeouts(Timeouts {
-            forge_wake_debounce: window,
+            forge_wake_debounce: RUNS_OUT,
             ..Default::default()
         })
         .await;
@@ -489,6 +473,7 @@ async fn continued_wakes_do_not_extend_the_debounce_window() {
     h.state.forge_poll.set_mode(&repo.id, Mode::WakeOnly);
     wait_for_fetches(&stub, 1).await;
 
+    let window = h.timeouts.forge_wake_debounce;
     h.state.forge_poll.wake(&repo.id);
     let poll = h.state.forge_poll.clone();
     let id = repo.id.clone();
