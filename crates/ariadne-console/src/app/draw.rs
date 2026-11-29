@@ -662,15 +662,21 @@ impl App {
                             .contains(command.command.as_str()),
                         _ => false,
                     };
-                    let mut lines: Vec<Line<'static>> =
-                        detail::lines(read, raw, whole, room.saturating_sub(gap), cut)
-                            .into_iter()
-                            .map(|line| {
-                                let mut spans = vec![Span::raw(" ".repeat(gap))];
-                                spans.extend(line.spans);
-                                indent(Line::from(spans).style(line.style))
-                            })
-                            .collect();
+                    let mut lines: Vec<Line<'static>> = detail::lines(
+                        read,
+                        raw,
+                        whole,
+                        room.saturating_sub(gap),
+                        cut,
+                        self.raw_errors.get(&call.id).map(String::as_str),
+                    )
+                    .into_iter()
+                    .map(|line| {
+                        let mut spans = vec![Span::raw(" ".repeat(gap))];
+                        spans.extend(line.spans);
+                        indent(Line::from(spans).style(line.style))
+                    })
+                    .collect();
                     lines.extend(permission_body(item.turn()));
                     lines
                 }
@@ -1431,7 +1437,7 @@ fn step_body(step: &StepDto, width: usize) -> Vec<Line<'static>> {
                     .skip(1)
                     .map(|line| line.strip_prefix(STEP_INDENT).unwrap_or(line).to_string()),
             );
-            markdown::plain(&said.join("\n"), room, DIM)
+            markdown::styled_render(&said.join("\n"), room, DIM)
                 .into_iter()
                 .map(indent)
                 .collect()
@@ -1460,7 +1466,7 @@ fn permission_lines(
     if let Some(by) = &permission.subagent {
         asked.push_str(&format!(" · asked by subagent {}", by.title));
     }
-    for mut line in markdown::plain(&asked, width.saturating_sub(2), QUESTION) {
+    for mut line in markdown::styled_render(&asked, width.saturating_sub(2), QUESTION) {
         line.spans
             .insert(0, Span::styled(theme::OPTION_PICKED, ASK));
         lines.push(line);

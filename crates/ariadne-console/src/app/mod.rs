@@ -42,8 +42,8 @@ use tokio::time::interval;
 use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
-    QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, TrajectorySnapshotDto,
-    TrajectoryUpdateDto, TurnDto, TurnState,
+    QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
+    TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnState,
 };
 
 use crate::fields::{self, FormField};
@@ -402,6 +402,8 @@ pub struct App {
     detail_loads: VecDeque<DetailLoad>,
     /// The details asked for once, at the `detail_rev` of their step.
     asked_details: HashSet<(String, u64, bool)>,
+    /// Why the raw read of a call failed, by step id.
+    raw_errors: HashMap<String, String>,
     /// The tool call steps that show their raw input and output.
     raw: HashSet<String>,
     /// The open steps that show their detail whole, with no fold.
@@ -489,6 +491,7 @@ impl App {
             details: HashMap::new(),
             detail_loads: VecDeque::new(),
             asked_details: HashSet::new(),
+            raw_errors: HashMap::new(),
             raw: HashSet::new(),
             whole: HashSet::new(),
             plan_open: false,
@@ -659,7 +662,13 @@ impl App {
             .collect();
         for (turn, step) in open_steps {
             if let Some(StepDto::ToolCall(call)) = self.step(&turn, &step).cloned() {
-                let raw = self.raw.contains(&call.id);
+                // A generic call shows its input above its output, so it reads
+                // the raw input too once its kind is known.
+                let generic = matches!(
+                    self.details.get(&call.id),
+                    Some(Detail::Read(detail)) if matches!(detail.detail, ToolDetailDto::Generic(_))
+                );
+                let raw = self.raw.contains(&call.id) || generic;
                 let held = match self.details.get(&call.id) {
                     Some(Detail::Read(detail)) => {
                         detail.detail_rev >= call.detail_rev && (!raw || detail.raw.is_some())
@@ -729,10 +738,29 @@ impl App {
         self.detail_loads.pop_front()
     }
 
-    /// The detail the host read for a step, or why it could not.
-    fn detail_read(&mut self, step_id: String, detail: Result<ToolCallDetailDto, String>) {
+    /// The detail the host read for a step, or why it could not. `raw` says
+    /// the read asked for the raw input and output.
+    fn detail_read(
+        &mut self,
+        step_id: String,
+        raw: bool,
+        detail: Result<ToolCallDetailDto, String>,
+    ) {
         let detail = match detail {
-            Ok(detail) => Detail::Read(Box::new(detail)),
+            Ok(detail) => {
+                self.raw_errors.remove(&step_id);
+                Detail::Read(Box::new(detail))
+            }
+            // A later read that fails, such as the raw input of a call,
+            // leaves the detail already held on screen. A failed raw read
+            // says why in the raw view.
+            Err(reason) if matches!(self.details.get(&step_id), Some(Detail::Read(_))) => {
+                if raw {
+                    self.raw_errors.insert(step_id, reason);
+                }
+                self.settle();
+                return;
+            }
             Err(reason) => Detail::Failed(reason),
         };
         self.details.insert(step_id, detail);
@@ -1691,7 +1719,7 @@ where
         }
         while let Some((step, raw)) = app.next_detail() {
             let detail = host.detail(&step, raw).await;
-            app.detail_read(step, detail);
+            app.detail_read(step, raw, detail);
         }
         if app.wants_questions() {
             match host.questions().await {
