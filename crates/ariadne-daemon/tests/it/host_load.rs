@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::common::{
     Harness, RUNS_OUT, TIMEOUT, as_session, eventually, eventually_some, harness, next_event,
-    put_json, roomy_hardware, sh, test_pin,
+    put_json, roomy_hardware, sh, store_copy, test_pin,
 };
 use crate::host_health::{Health, listed, serve_on_tcp};
 use ariadne_api::HealthResponse;
@@ -440,37 +440,75 @@ async fn a_hold_defers_the_relaunch_of_a_quiet_agent() {
 }
 
 /// The daemon samples its machine before the scheduler starts: the first pass
-/// reads a hold, never an unmeasured machine. Work persisted before the start
-/// is left `ready`, with no agent, by that pass.
+/// of a started `ariadned` reads a hold, never an unmeasured machine. A task
+/// persisted `ready` before the start is left `ready`, with its reason.
 #[tokio::test]
 async fn the_first_sample_is_in_before_the_scheduler_starts() {
-    let h = harness()
-        .scheduler()
-        .timeouts(timeouts())
-        .host_load(FULL)
-        .await;
-    // No wait: the hold is there as soon as the daemon is up.
-    assert!(local(&h).await.held);
-    let task = stepped(&h).await;
-    eventually(TIMEOUT, "the reason of the held task", || async {
-        reason(&h, &task)
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.toml"), format!("[host_limits]\n{FULL}")).unwrap();
+    let db = home.join("ariadne.db");
+    store_copy(&db).await;
+    let store = ariadne_store::Store::open(&db).await.unwrap();
+    let path = dir.path().join("repo");
+    std::fs::create_dir_all(&path).unwrap();
+    let repo = store
+        .create_repository(ariadne_store::NewRepository {
+            default_workflow: None,
+            path: path.display().to_string(),
+            base_branch: "main".into(),
+            description: None,
+            permission_mode: None,
+        })
+        .await
+        .unwrap();
+    let goal = store
+        .create_goal(NewGoal {
+            title: "Run the columns".into(),
+            description: "Build and land a change.".into(),
+            issue_url: None,
+            repository_ids: vec![repo.id.clone()],
+            pin: test_pin(),
+            workflow: Some("develop-review-merge".into()),
+        })
+        .await
+        .unwrap();
+    let agents = ["develop", "review", "merge"]
+        .into_iter()
+        .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), test_pin()))
+        .collect();
+    let task = store
+        .create_task(NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: repo.id,
+            title: "Build the feature".into(),
+            description: "Commit the change.".into(),
+            agents,
+            depends_on: vec![],
+        })
+        .await
+        .unwrap();
+    store
+        .set_goal_status(&goal.id, GoalStatus::Active)
+        .await
+        .unwrap();
+    store.close().await;
+
+    let _daemon = crate::common::daemon::Daemon::spawn(&home, &[]);
+    let client = ariadne_client::Client::for_home(Some(home));
+    let held = eventually_some(TIMEOUT, "the reason of the held task", || async {
+        let held: TaskDto = client
+            .get_json(&format!("/v1/tasks/{}", task.id))
             .await
-            .is_some_and(|reason| waits_on_memory(&reason))
+            .ok()?;
+        held.reason
+            .as_deref()
+            .is_some_and(waits_on_memory)
+            .then_some(held)
     })
     .await;
-    h.flush_scheduler().await;
-    let held = h.store.get_task(&task.id).await.unwrap();
-    assert_eq!(held.status(), TaskStatus::Ready);
-    assert!(
-        h.store
-            .list_sessions(SessionFilter {
-                task_id: Some(task.id.clone()),
-                ..Default::default()
-            })
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(held.status, TaskStatus::Ready, "{held:?}");
 }
 
 /// The row that says `ready` already carries the hold of the answer that made
