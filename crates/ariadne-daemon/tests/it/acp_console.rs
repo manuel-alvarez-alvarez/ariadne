@@ -423,7 +423,7 @@ async fn an_agent_that_ignores_the_cancel_is_killed_when_the_grace_runs_out() {
 
     h.launcher.kill_session(&session.id).await.unwrap();
     eventually(
-        std::time::Duration::from_secs(15),
+        TIMEOUT,
         "the agent to be killed after the grace",
         || async { !common::acp::pid_is_alive(pid) },
     )
@@ -1283,48 +1283,9 @@ async fn a_family_row_keeps_the_force_tag_guard() {
 /// program setup or an unknown program, even without a derived risk tag.
 #[tokio::test]
 async fn a_family_row_does_not_answer_a_chained_command() {
-    let root = tempfile::tempdir().unwrap();
-    let agent_dir = tempfile::tempdir().unwrap();
-    let stub = stub_acp_agent(
-        agent_dir.path(),
-        permission_script_for(bash_call("git status && ./payload")),
-    );
-    let h = harness().home(home_with_stub(&root, &stub)).await;
-    let cast = acp_cast(&h).await;
-    h.set_permission_mode(&cast.repo, PermissionMode::Learn)
-        .await;
-    let mut row = bash_row(
-        &cast,
-        "git status",
-        "git status",
-        json!([{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]),
-    );
-    row.key = "git status".into();
-    row.level = "family".into();
-    h.store.record_learned_permission(row).await.unwrap();
-
-    let first = asked(&h, &cast.task.id).await;
-    assert_eq!(
-        permission_event(&h, &first.id, "permission_request").await["learned_id"],
-        serde_json::Value::Null
-    );
-
-    stub.reprogram(permission_script_for(bash_call("git status; rm payload")));
-    let second_task = h
-        .task_on(
-            &cast.goal,
-            &cast.repo,
-            "Semicolon command",
-            common::test_pin(),
-        )
-        .await;
-    let second = asked(&h, &second_task.id).await;
-    assert_eq!(
-        permission_event(&h, &second.id, "permission_request").await["learned_id"],
-        serde_json::Value::Null
-    );
-
-    for (title, command, family) in [
+    let cases = [
+        ("Chained command", "git status && ./payload", "git status"),
+        ("Semicolon command", "git status; rm payload", "git status"),
         (
             "Git configuration command",
             "git -c core.fsmonitor=./payload status",
@@ -1353,7 +1314,36 @@ async fn a_family_row_does_not_answer_a_chained_command() {
         ),
         ("Sort output option", "sort -o src/lib.rs x", "sort"),
         ("Unknown program", "printf safe", "printf"),
-    ] {
+    ];
+    // One script for every session: each task's title in its briefing
+    // picks the command its agent asks to run.
+    let mut scripted = permission_script_for(bash_call(cases[0].1));
+    scripted["prompts"][0]["permission_by_prompt"] = cases
+        .iter()
+        .map(|(title, command, _)| {
+            json!([
+                title,
+                scripted["prompts"][0]["permission"]
+                    .clone()
+                    .as_object()
+                    .map(|permission| {
+                        let mut permission = permission.clone();
+                        permission.insert("toolCall".into(), bash_call(command));
+                        permission
+                    })
+            ])
+        })
+        .collect();
+    let root = tempfile::tempdir().unwrap();
+    let agent_dir = tempfile::tempdir().unwrap();
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(home_with_stub(&root, &stub)).await;
+    let cast = acp_cast(&h).await;
+    h.set_permission_mode(&cast.repo, PermissionMode::Learn)
+        .await;
+    let mut families: Vec<&str> = cases.iter().map(|(_, _, family)| *family).collect();
+    families.dedup();
+    for family in families {
         let mut row = bash_row(
             &cast,
             family,
@@ -1363,17 +1353,24 @@ async fn a_family_row_does_not_answer_a_chained_command() {
         row.key = family.into();
         row.level = "family".into();
         h.store.record_learned_permission(row).await.unwrap();
-        stub.reprogram(permission_script_for(bash_call(command)));
-        let task = h
-            .task_on(&cast.goal, &cast.repo, title, common::test_pin())
-            .await;
-        let session = asked(&h, &task.id).await;
-        assert_eq!(
-            permission_event(&h, &session.id, "permission_request").await["learned_id"],
-            serde_json::Value::Null,
-            "{command}"
-        );
     }
+
+    // Started all at once: a family row that answered one of them would
+    // answer it whatever the other sessions do.
+    futures_util::future::join_all(cases.iter().map(|(title, command, _)| {
+        let h = &h;
+        let cast = &cast;
+        async move {
+            let task = h
+                .task_on(&cast.goal, &cast.repo, title, common::test_pin())
+                .await;
+            let session = asked(h, &task.id).await;
+            let request = permission_event(h, &session.id, "permission_request").await;
+            assert_eq!(request["tool_input"]["command"], *command);
+            assert_eq!(request["learned_id"], serde_json::Value::Null, "{command}");
+        }
+    }))
+    .await;
 }
 
 #[tokio::test]

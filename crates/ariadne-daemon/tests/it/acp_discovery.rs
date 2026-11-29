@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use common::acp::{install_package, option, script, stub_acp_agent};
-use common::{Harness, HarnessBuilder, TIMEOUT, eventually, harness, post, post_json};
+use common::{Harness, HarnessBuilder, RUNS_OUT, TIMEOUT, eventually, harness, post, post_json};
 
 fn home_with_agent(id: &str, bin: &str) -> std::path::PathBuf {
     let home = empty_home(std::path::Path::new(bin).parent().unwrap());
@@ -383,7 +383,7 @@ async fn a_stalled_index_body_times_out_and_keeps_the_last_good_copy() {
         .index_fetch(Arc::new(server.clone()))
         .agents_on_path(agent.path_with(&["downloaded-agent"]))
         .timeouts(Timeouts {
-            registry_download: common::RUNS_OUT,
+            registry_download: RUNS_OUT,
             ..Timeouts::default()
         })
         .await;
@@ -859,7 +859,7 @@ async fn an_unproven_shim_is_dropped_unless_the_probe_names_it_exactly() {
         .agents_on_path(path)
         .discover_agents()
         .timeouts(Timeouts {
-            probe: Duration::from_secs(1),
+            probe: RUNS_OUT,
             ..Timeouts::default()
         })
         .await;
@@ -1013,7 +1013,7 @@ async fn a_package_named_agent_whose_probe_times_out_is_still_registered() {
         .acp_index(index.to_string())
         .discover_agents()
         .timeouts(Timeouts {
-            probe: Duration::from_secs(1),
+            probe: RUNS_OUT,
             ..Timeouts::default()
         })
         .await;
@@ -1346,8 +1346,8 @@ async fn discovery_sends_no_prompt() {
 
 /// A probe that runs out its time is rejected with every capability it had
 /// already shown, not reported as an agent that showed nothing. The probe's
-/// time is shortened from a daemon's 5 s to what an agent under load still
-/// comes up in; a probe that does not even get that far is simply retried.
+/// time is shortened from a daemon's 5 s so that it runs out; a probe that
+/// does not even get past `initialize` in it is simply retried.
 #[tokio::test]
 async fn a_timed_out_probe_keeps_what_it_measured() {
     let dir = tempfile::tempdir().unwrap();
@@ -1358,7 +1358,7 @@ async fn a_timed_out_probe_keeps_what_it_measured() {
         .home(home_with_agent("silent", &agent.bin))
         .discover_agents()
         .timeouts(Timeouts {
-            probe: Duration::from_secs(1),
+            probe: RUNS_OUT,
             ..Timeouts::default()
         })
         .await;
@@ -1405,7 +1405,7 @@ async fn a_timed_out_probe_keeps_the_models_the_store_kept() {
             .home(home)
             .index_fetch(Arc::new(server.clone()))
             .timeouts(Timeouts {
-                probe: common::RUNS_OUT,
+                probe: RUNS_OUT,
                 ..Timeouts::default()
             }),
         "busy",
