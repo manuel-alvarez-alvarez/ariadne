@@ -1,5 +1,5 @@
 //! The live state of the session around the input: the plan line above it,
-//! which opens to the checklist, and the two status rows under the input.
+//! which opens to the checklist, and the status row under the input.
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -7,7 +7,6 @@ use ratatui::text::{Line, Span};
 use ariadne_api::trajectory::{
     PermissionState, PlanDto, QuestionState, SessionStateDto, StepDto, ToolCallStatus, TurnState,
 };
-use ariadne_api::usage::TokenUsageDto;
 use ariadne_core::{Seat, SessionStatus};
 
 use crate::theme::{self, AGENT, ASK, DIM, FAIL, PLAN, TOOL, WARNING};
@@ -104,13 +103,15 @@ pub(super) fn plan_lines(
     (lines, scroll, shown)
 }
 
-/// What row 1 says of the session: its mark, its state word and, while a
+/// What the status row says of the session: its mark, its state word and, while a
 /// turn runs, the clock of that turn.
 struct State {
     mark: &'static str,
     style: Style,
     word: String,
     word_style: Style,
+    /// The title of the tool a running turn waits on, cut to its room first.
+    tool: Option<String>,
     clock: Option<String>,
 }
 
@@ -153,6 +154,7 @@ fn state_of(view: &View) -> State {
             style: WARNING,
             word: "waiting for you".to_string(),
             word_style: WARNING,
+            tool: None,
             clock,
         };
     }
@@ -170,15 +172,19 @@ fn state_of(view: &View) -> State {
                 _ => None,
             })
         });
-        let word = match tool {
-            Some(tool) => format!("running {}", tool.lines().next().unwrap_or_default()),
-            None => "thinking".to_string(),
+        let (word, tool) = match tool {
+            Some(tool) => (
+                "running",
+                Some(tool.lines().next().unwrap_or_default().to_string()).filter(|t| !t.is_empty()),
+            ),
+            None => ("thinking", None),
         };
         return State {
             mark: theme::CALL_RUNNING,
             style: TOOL,
-            word,
+            word: word.to_string(),
             word_style: Style::new(),
+            tool,
             clock,
         };
     }
@@ -194,6 +200,7 @@ fn state_of(view: &View) -> State {
         style,
         word: word.to_string(),
         word_style,
+        tool: None,
         clock: None,
     }
 }
@@ -219,6 +226,8 @@ pub fn session_name(title: Option<&str>, seat: Option<Seat>, step: Option<&str>)
 #[derive(Clone)]
 struct Fact {
     rank: u8,
+    /// What stands before the fact, where another fact stands before it.
+    gap: &'static str,
     text: String,
     style: Style,
     /// Whether the fact may be cut to its room, with an ellipsis, before it
@@ -230,10 +239,16 @@ impl Fact {
     fn new(rank: u8, text: impl Into<String>, style: Style) -> Self {
         Self {
             rank,
+            gap: theme::SEPARATOR,
             text: text.into(),
             style,
             cuts: false,
         }
+    }
+
+    fn after(mut self, gap: &'static str) -> Self {
+        self.gap = gap;
+        self
     }
 
     fn cut(mut self) -> Self {
@@ -242,25 +257,30 @@ impl Fact {
     }
 }
 
-/// Lay `facts` on one row of `width`, with `gap` between them and, where
-/// `hint` is set, `? keys` against the right edge. Where the row does not
-/// fit, the fact of the lowest rank is cut to its room with an ellipsis, and
-/// dropped where it has no room for a letter and the ellipsis. A fact is
-/// never cut to a part of its words but by that one cut, and the hint drops
-/// after every fact.
-fn compose(mut facts: Vec<Fact>, gap: &str, hint: bool, width: usize) -> Line<'static> {
+/// Lay `facts` on one row of `width`, each after its own gap and, where
+/// `hint` holds a rank, `? keys` against the right edge. Where the row does
+/// not fit, the fact of the lowest rank is cut to its room with an ellipsis,
+/// and dropped where it has no room for a letter and the ellipsis. A fact is
+/// never cut to a part of its words but by that one cut. The hint drops
+/// once the lowest fact left has the rank of the hint or more, and after the
+/// last fact where it has none.
+fn compose(mut facts: Vec<Fact>, hint: Option<u8>, width: usize) -> Line<'static> {
     let keys = wrap::width(theme::KEYS_HINT);
     let sizes = |facts: &[Fact]| -> usize {
         facts
             .iter()
-            .map(|fact| wrap::width(&fact.text))
-            .sum::<usize>()
-            + wrap::width(gap) * facts.len().saturating_sub(1)
+            .enumerate()
+            .map(|(at, fact)| {
+                wrap::width(&fact.text) + if at > 0 { wrap::width(fact.gap) } else { 0 }
+            })
+            .sum()
     };
     let mut hint = hint;
     // A margin on the left, and two columns between the sides.
-    let used = |facts: &[Fact], hint: bool| 1 + sizes(facts) + if hint { keys + 3 } else { 0 };
-    while used(&facts, hint) > width && (hint || !facts.is_empty()) {
+    let used = |facts: &[Fact], hint: Option<u8>| {
+        1 + sizes(facts) + if hint.is_some() { keys + 3 } else { 0 }
+    };
+    while used(&facts, hint) > width && (hint.is_some() || !facts.is_empty()) {
         // The fact that cuts takes the room the rest leaves, with an
         // ellipsis, and drops where that room holds no letter.
         let at = facts
@@ -269,15 +289,17 @@ fn compose(mut facts: Vec<Fact>, gap: &str, hint: bool, width: usize) -> Line<'s
             .min_by_key(|(_, fact)| fact.rank)
             .map(|(at, _)| at);
         let Some(at) = at else {
-            hint = false;
+            hint = None;
             continue;
         };
+        if hint.is_some_and(|rank| facts[at].rank >= rank) {
+            hint = None;
+            continue;
+        }
         if facts[at].cuts {
             let mut rest = facts.clone();
             let held = rest.remove(at);
-            let room = width.saturating_sub(
-                used(&rest, hint) + wrap::width(gap) * usize::from(!rest.is_empty()),
-            );
+            let room = width.saturating_sub(used(&rest, hint) + wrap::width(held.gap));
             if room >= 2 {
                 facts[at].text = wrap::clip(&held.text, room);
                 break;
@@ -288,11 +310,11 @@ fn compose(mut facts: Vec<Fact>, gap: &str, hint: bool, width: usize) -> Line<'s
     let mut spans = vec![Span::raw(" ")];
     for (at, fact) in facts.into_iter().enumerate() {
         if at > 0 {
-            spans.push(Span::styled(gap.to_string(), DIM));
+            spans.push(Span::styled(fact.gap, DIM));
         }
         spans.push(Span::styled(fact.text, fact.style));
     }
-    if hint {
+    if hint.is_some() {
         let left: usize = spans.iter().map(|span| wrap::width(&span.content)).sum();
         let pad = width.saturating_sub(left + keys + 1);
         spans.push(Span::raw(" ".repeat(pad)));
@@ -305,71 +327,11 @@ fn compose(mut facts: Vec<Fact>, gap: &str, hint: bool, width: usize) -> Line<'s
     }
 }
 
-/// Row 1 under the input: the mark of the session's state, the state word
-/// and the clock of the running turn, with `? keys` on the right. `said`
-/// replaces the left side while it applies.
-pub(super) fn state_row(view: Option<&View>, said: Option<&str>, width: usize) -> Line<'static> {
-    let facts = if let Some(said) = said {
-        vec![Fact::new(3, said, ASK).cut()]
-    } else if let Some(view) = view {
-        let state = state_of(view);
-        let mut facts = vec![
-            Fact::new(2, state.mark, state.style),
-            Fact::new(1, state.word, state.word_style).cut(),
-        ];
-        facts.extend(state.clock.map(|clock| Fact::new(0, clock, DIM)));
-        facts
-    } else {
-        Vec::new()
-    };
-    compose(facts, " ", true, width)
-}
-
-/// The tokens as the counts of the input and of the output: `12.4k in 3.1k out`.
-fn counts(tokens: &TokenUsageDto) -> String {
-    let count = |count: u64| match count {
-        0..1_000 => count.to_string(),
-        1_000..1_000_000 => format!("{:.1}k", count as f64 / 1_000.0),
-        _ => format!("{:.1}M", count as f64 / 1_000_000.0),
-    };
-    format!(
-        "{} in {} out",
-        count(tokens.input_tokens),
-        count(tokens.output_tokens)
-    )
-}
-
-/// Row 2 under the input: the facts of the session, in their place: the
-/// seat, the step, the host, the agent, the model, the effort, the mode,
-/// the context, the tokens, the cost and the title. Where the row does not
-/// fit, it drops whole facts in the order of their rank, lowest first: the
-/// title, the host, the agent, the effort, the mode, the cost, the tokens,
-/// the step, then the context, the model and the seat. The title is cut to
-/// its room, with an ellipsis, before it drops. `title` is the title the host
-/// read, else the one the agent gave the session.
-pub(super) fn facts_row(
-    session: Option<&SessionStateDto>,
-    stored_model: Option<&str>,
-    title: Option<&str>,
-    width: usize,
-) -> Line<'static> {
-    let Some(session) = session else {
-        return Line::default();
-    };
-    let mut facts = Vec::new();
-    if let Some(seat) = session.seat {
-        facts.push(Fact::new(10, seat.as_str(), Style::new()));
-    }
-    if let Some(step) = session.step.as_deref().filter(|step| !step.is_empty()) {
-        facts.push(Fact::new(7, step, DIM));
-    }
-    if !session.host.is_empty() {
-        facts.push(Fact::new(1, session.host.as_str(), DIM));
-    }
-    if !session.agent.is_empty() {
-        facts.push(Fact::new(2, session.agent.as_str(), DIM));
-    }
-    if let Some(model) = session
+/// The model of the session: the name of the model config option of the
+/// agent, else the model of the session state, else the stored model of the
+/// session row.
+fn model_of(session: &SessionStateDto, stored: Option<&str>) -> Option<String> {
+    session
         .config_options
         .iter()
         .find(|option| option.category.as_deref() == Some("model"))
@@ -384,27 +346,45 @@ pub(super) fn facts_row(
             )
         })
         .or_else(|| session.model.clone())
-        .or_else(|| stored_model.map(str::to_string))
-    {
-        facts.push(Fact::new(9, model, DIM));
+        .or_else(|| stored.map(str::to_string))
+}
+
+/// The row under the input, the one status row: the mark of the session's
+/// state, the state word with the title of the running tool, the clock of
+/// the running turn, the model, the context and the cost, with `? keys` on
+/// the right. `said` replaces the left side while it applies.
+///
+/// A narrow row cuts the tool title first. Then it drops whole facts, lowest
+/// rank first: the cost, the model, the context, then `? keys`, then the
+/// clock, the word and the mark. The context shows in the warning colour from
+/// 80% and in the danger colour from 95%. `stored_model` is the model of the
+/// session row.
+pub(super) fn state_row(
+    view: Option<&View>,
+    stored_model: Option<&str>,
+    said: Option<&str>,
+    width: usize,
+) -> Line<'static> {
+    if let Some(said) = said {
+        return compose(vec![Fact::new(3, said, ASK).cut()], Some(u8::MAX), width);
     }
-    if let Some(effort) = session
-        .effort
-        .as_deref()
-        .filter(|effort| !effort.is_empty())
-    {
-        facts.push(Fact::new(3, effort, DIM));
-    }
-    if let Some(mode) = session.mode.as_ref().and_then(|mode| {
-        let id = mode.current_id.as_deref()?;
-        Some(
-            mode.available
-                .iter()
-                .find(|available| available.id == id)
-                .map_or(id.to_string(), |available| available.name.clone()),
-        )
-    }) {
-        facts.push(Fact::new(4, mode, DIM));
+    let Some(view) = view else {
+        return compose(Vec::new(), Some(u8::MAX), width);
+    };
+    let state = state_of(view);
+    let mut facts = vec![
+        Fact::new(7, state.mark, state.style),
+        Fact::new(6, state.word, state.word_style).after(" "),
+    ];
+    facts.extend(
+        state
+            .tool
+            .map(|tool| Fact::new(0, tool, Style::new()).after(" ").cut()),
+    );
+    facts.extend(state.clock.map(|clock| Fact::new(5, clock, DIM)));
+    let session = view.session();
+    if let Some(model) = model_of(session, stored_model) {
+        facts.push(Fact::new(2, model, DIM));
     }
     if let Some(context) = session.context.filter(|context| context.size > 0) {
         let percent = context.used.saturating_mul(100) / context.size;
@@ -413,21 +393,14 @@ pub(super) fn facts_row(
             80.. => WARNING,
             _ => DIM,
         };
-        facts.push(Fact::new(8, format!("context {percent}%"), style));
+        facts.push(Fact::new(3, format!("context {percent}%"), style));
     }
-    facts.push(Fact::new(6, counts(&session.usage), DIM));
     if let Some(cost) = &session.cost {
         let said = match cost.currency.as_str() {
             "USD" => format!("${:.2}", cost.amount),
             currency => format!("{:.2} {currency}", cost.amount),
         };
-        facts.push(Fact::new(5, said, DIM));
+        facts.push(Fact::new(1, said, DIM));
     }
-    let title = title
-        .or(session.title.as_deref())
-        .filter(|title| !title.is_empty());
-    if let Some(title) = title {
-        facts.push(Fact::new(0, title, Style::new()).cut());
-    }
-    compose(facts, theme::SEPARATOR, false, width)
+    compose(facts, Some(4), width)
 }

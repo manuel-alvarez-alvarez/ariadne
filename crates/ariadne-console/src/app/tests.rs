@@ -165,6 +165,8 @@ struct Stub {
     detail_reads: Arc<Mutex<Vec<(String, bool)>>>,
     questions: Vec<QuestionDto>,
     refuses: bool,
+    /// Whether a read that asks for raw fails.
+    raw_fails: bool,
 }
 
 impl Host for Stub {
@@ -209,6 +211,9 @@ impl Host for Stub {
             .lock()
             .unwrap()
             .push((step_id.to_string(), raw));
+        if raw && self.raw_fails {
+            return Err("raw temporarily unavailable".into());
+        }
         let mut detail = self
             .details
             .iter()
@@ -258,14 +263,15 @@ impl Host for Stub {
         } else {
             self.subagent_steps(turn_id, lane).await?
         };
-        let mut steps: Vec<_> = steps
-            .into_iter()
-            .filter(|step| {
-                before
-                    .as_deref()
-                    .is_none_or(|before| crate::trajectory::step_id(step) < before)
-            })
-            .collect();
+        // The daemon pages by place in the lane: the steps before the one
+        // `before` names, and none where it names no step.
+        let end = before.as_deref().map_or(steps.len(), |before| {
+            steps
+                .iter()
+                .position(|step| crate::trajectory::step_id(step) == before)
+                .unwrap_or_default()
+        });
+        let mut steps: Vec<_> = steps.into_iter().take(end).collect();
         let size = self.page_size.unwrap_or(limit as usize);
         let earlier_steps = steps.len().saturating_sub(size);
         steps.drain(..earlier_steps);
@@ -632,7 +638,7 @@ fn enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn() {
         "an open call reads its detail: {screen:#?}"
     );
     // A host that reads no detail leaves the call with what its step says.
-    app.detail_read("c1".into(), Err("no detail here".into()));
+    app.detail_read("c1".into(), false, Err("no detail here".into()));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen.iter().any(|row| row == "      Bash · Bash subject"),
@@ -2417,31 +2423,12 @@ fn bottom_row(screen: &[String]) -> String {
     screen[rule + 1].clone()
 }
 
-/// The second row under the input: the facts of the session.
-fn facts_row(screen: &[String]) -> String {
-    let rule = screen
-        .iter()
-        .rposition(|row| row.starts_with("───"))
-        .unwrap();
-    screen[rule + 2].clone()
-}
-
 /// A row of `width` columns: `left` at the start and `? keys` at the end.
 fn keyed(left: &str, width: usize) -> String {
     let pad = width - left.chars().count() - "? keys".len() - 1;
     format!("{left}{}? keys", " ".repeat(pad))
 }
 
-#[test]
-fn a_title_longer_than_its_room_is_cut_with_an_ellipsis_and_the_other_facts_stay_whole() {
-    let mut app = with_state();
-    app.named("Add the frobnicator and more");
-    let row = facts_row(&draw(&app, 120, HEIGHT));
-    assert_eq!(
-        row,
-        " agent · develop · local · claude-acp · Opus 5.5 · high · Code · context 45% · 12.4k in 3.1k out · $0.42 · Add the frob…"
-    );
-}
 #[test]
 fn a_session_is_named_by_its_title_and_its_seat_with_the_step() {
     use ariadne_core::Seat;
@@ -2900,21 +2887,20 @@ fn every_entry_of_a_checklist_taller_than_its_room_is_reached_with_the_wheel() {
 }
 
 #[test]
-fn row_2_names_the_stored_model_where_the_agent_sends_no_model_option() {
+fn the_status_row_names_the_stored_model_where_the_agent_sends_no_model_option() {
     let mut app = app_with(vec![done("t1", "Work", "Done.")]);
     app.stored_model("claude-acp:opus-5");
-    assert!(
-        facts_row(&draw(&app, 80, HEIGHT)).contains(" opus-5 "),
-        "{:#?}",
-        draw(&app, 80, HEIGHT)
-    );
+    let row = bottom_row(&draw(&app, 80, HEIGHT));
+    assert!(row.contains(" · opus-5 "), "{row}");
 
     // The agent's model option wins over the stored model.
     let mut app = with_state();
     app.stored_model("claude-acp:opus-5");
-    let row = facts_row(&draw(&app, 120, HEIGHT));
-    assert!(row.contains(" · Opus 5.5 · high · Code · "), "{row}");
+    let row = bottom_row(&draw(&app, 120, HEIGHT));
+    assert!(row.contains(" · Opus 5.5 · "), "{row}");
+    assert!(!row.contains("opus-5"), "{row}");
 }
+
 #[test]
 fn a_changed_image_name_or_link_title_draws_again_while_the_text_stays() {
     let answer = |uri: &str, title: &str| {
@@ -3027,6 +3013,44 @@ fn a_permission_draws_its_call_undimmed_and_names_the_subagent_that_asks() {
 }
 
 #[test]
+fn the_permission_question_draws_as_markdown() {
+    let mut asking = permission();
+    asking["question"] = json!("Allow **Bash** now?");
+    let app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"attention": [asking.clone()], "steps": [asking]}),
+    )]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row == "❯ Allow Bash now?"),
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn the_text_of_a_question_form_draws_as_markdown() {
+    let mut question = form();
+    question.message = "Codex needs your **input**.".into();
+    let mut app = App::new("s1");
+    let mut stub = Stub {
+        questions: vec![question],
+        ..Stub::default()
+    };
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![asking()],
+        vec![key(KeyCode::Down)],
+    )
+    .await;
+    assert!(
+        screen.iter().any(|row| row == "Codex needs your input."),
+        "{screen:#?}"
+    );
+}
+
+#[test]
 fn a_notice_is_an_item_the_cursor_reaches_and_it_opens_in_place_to_its_whole_text() {
     let mut closed = done("t1", "Work", "Done.");
     closed["notices"] = json!([step(
@@ -3053,8 +3077,11 @@ fn a_notice_is_an_item_the_cursor_reaches_and_it_opens_in_place_to_its_whole_tex
         screen[2], "    ! note       disk almost full",
         "{screen:#?}"
     );
+    // A note draws as Markdown, so its soft break flows on.
     assert!(
-        screen.iter().any(|row| row == "      free 2 GB now"),
+        screen
+            .iter()
+            .any(|row| row == "      disk almost full free 2 GB now"),
         "{screen:#?}"
     );
 
@@ -3063,6 +3090,41 @@ fn a_notice_is_an_item_the_cursor_reaches_and_it_opens_in_place_to_its_whole_tex
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(count(&screen, "! note"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "free 2 GB now"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_note_draws_as_markdown() {
+    let mut closed = done("t1", "Work", "Done.");
+    closed["notices"] = json!([step(
+        "note",
+        "n1",
+        "t1",
+        json!({"severity": "warning", "text": "disk **almost** full"})
+    )]);
+    let mut app = app_with(vec![closed]);
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Down));
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen
+            .iter()
+            .any(|row| row.contains("disk almost full") && !row.contains("**")),
+        "{screen:#?}"
+    );
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    let at = screen
+        .iter()
+        .position(|row| row.starts_with("      disk"))
+        .unwrap();
+    let x = screen[at].find("almost").unwrap();
+    assert!(
+        drawn[(x as u16, at as u16)]
+            .style()
+            .add_modifier
+            .contains(ratatui::style::Modifier::BOLD),
+        "{screen:#?}"
+    );
 }
 
 #[test]
@@ -3393,9 +3455,9 @@ fn streamed_untrusted_answers_keep_the_highlight_until_the_close_arrives() {
 }
 
 #[tokio::test]
-async fn text_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text() {
+async fn search_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text() {
     let text = "line1\n<<<untrusted>>>  **detail data**\n# heading\n- item\n_a_ | b<<<end untrusted>>>\nline2";
-    for kind in ["generic", "fetch", "search"] {
+    for kind in ["search"] {
         let detail = match kind {
             "generic" => json!({"type": "generic", "content": [{"type": "text", "text": text}]}),
             "fetch" => json!({"type": "fetch", "url": "https://example.com", "text": text}),
@@ -3443,6 +3505,239 @@ async fn text_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_t
             Some(ratatui::style::Color::DarkGray)
         );
     }
+}
+
+#[tokio::test]
+async fn generic_and_fetch_text_that_is_not_json_draws_as_markdown_with_untrusted_highlight() {
+    let text =
+        "line1\n<<<untrusted>>>**detail data**\n\n# heading<<<end untrusted>>>\n\n- item\n\nline2";
+    for kind in ["generic", "fetch"] {
+        let detail = match kind {
+            "generic" => json!({"type": "generic", "content": [{"type": "text", "text": text}]}),
+            _ => json!({"type": "fetch", "url": "https://example.com", "text": text}),
+        };
+        let mut stub = Stub {
+            details: vec![detail_of("c1", kind, detail)],
+            ..Stub::default()
+        };
+        let (app, screen) = opened(
+            &mut stub,
+            vec![call("c1", "t1", "Tool", "completed")],
+            vec![key(KeyCode::Enter)],
+        )
+        .await;
+        let joined = screen.join("\n");
+        assert!(joined.contains("• item"), "{kind}: {screen:?}");
+        assert!(!joined.contains("**"), "{kind}: {screen:?}");
+        assert!(!joined.contains("<<<"), "{kind}");
+        let drawn = buffer(&app, WIDTH, HEIGHT);
+        assert_eq!(
+            style_of(&drawn, "detail data").bg,
+            Some(ratatui::style::Color::DarkGray),
+            "{kind}"
+        );
+        assert_ne!(
+            style_of(&drawn, "line2").bg,
+            Some(ratatui::style::Color::DarkGray),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_coloured() {
+    for kind in ["generic", "fetch"] {
+        let text = r#"{"name":"ada","count":3}"#;
+        let detail = match kind {
+            "generic" => json!({"type": "generic", "content": [{"type": "text", "text": text}]}),
+            _ => json!({"type": "fetch", "url": "https://example.com", "text": text}),
+        };
+        let mut stub = Stub {
+            details: vec![detail_of("c1", kind, detail)],
+            ..Stub::default()
+        };
+        let (app, screen) = opened(
+            &mut stub,
+            vec![call("c1", "t1", "Tool", "completed")],
+            vec![key(KeyCode::Enter)],
+        )
+        .await;
+        assert!(
+            screen.iter().any(|row| row == "        \"count\": 3,"),
+            "{kind}: {screen:?}"
+        );
+        let drawn = buffer(&app, WIDTH, HEIGHT);
+        assert_eq!(
+            style_of(&drawn, "\"ada\"").fg,
+            Some(ratatui::style::Color::Green),
+            "{kind}"
+        );
+        assert_eq!(
+            style_of(&drawn, "3,").fg,
+            Some(ratatui::style::Color::Cyan),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_open_generic_call_shows_its_input_as_coloured_json_above_its_output() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "other",
+            json!({"type": "generic", "content": [{"type": "text", "text": "all good"}]}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let input = screen
+        .iter()
+        .position(|row| row.contains("\"command\": \"cargo test\""))
+        .unwrap_or_else(|| panic!("{screen:?}"));
+    let output = screen
+        .iter()
+        .position(|row| row.contains("all good"))
+        .unwrap();
+    assert!(input < output, "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "\"cargo test\"").fg,
+        Some(ratatui::style::Color::Green)
+    );
+}
+
+#[tokio::test]
+async fn the_input_of_a_generic_call_keeps_the_highlight_of_untrusted_text() {
+    let mut detail = detail_of(
+        "c1",
+        "other",
+        json!({"type": "generic", "content": [{"type": "text", "text": "done"}]}),
+    );
+    detail.1.raw.as_mut().unwrap().input =
+        Some(json!({"note": "<<<untrusted>>>evil text<<<end untrusted>>>"}));
+    let mut stub = Stub {
+        details: vec![detail],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("<<<"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "evil text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+}
+
+#[tokio::test]
+async fn json_text_with_an_escaped_marker_keeps_the_highlight_and_an_ordinary_angle_run_keeps_colour()
+ {
+    let escaped =
+        r#"{"note":"\u003c\u003c\u003cuntrusted>>>evil text\u003c\u003c\u003cend untrusted>>>"}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": escaped}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("untrusted>>>"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "evil text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": r#"{"shift":"a <<< b"}"#}),
+        )],
+        ..Stub::default()
+    };
+    let (app, _) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "\"a <<< b\"").fg,
+        Some(ratatui::style::Color::Green)
+    );
+}
+
+#[tokio::test]
+async fn command_output_that_is_json_stays_plain_and_exact() {
+    let output = r#"{"a":1}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cat a.json", "output": output,
+                   "exit_code": 0, "truncated": false}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(
+        screen.iter().any(|row| row == "      {\"a\":1}"),
+        "{screen:?}"
+    );
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_ne!(style_of(&drawn, "1}").fg, Some(ratatui::style::Color::Cyan));
+}
+
+#[tokio::test]
+async fn the_raw_view_draws_its_json_coloured() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "ok",
+                   "exit_code": 0, "truncated": false}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter), key(KeyCode::Char('r'))],
+    )
+    .await;
+    assert!(
+        screen.iter().any(|row| row.contains("\"exit\": 0")),
+        "{screen:?}"
+    );
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "\"cargo test\"").fg,
+        Some(ratatui::style::Color::Green)
+    );
 }
 
 /// A turn the daemon opened with `prompt`, which ran two steps.
@@ -3743,71 +4038,93 @@ fn daemon_prompt_preview_skips_delimiter_lines_and_keeps_trust() {
     );
 }
 
+/// What the status row shows after the state, while the session has a model,
+/// a context and a cost.
+const SESSION_FACTS: &str = " · Opus 5.5 · context 45% · $0.42";
+
 #[test]
-fn row_1_says_the_state_of_the_session_in_one_word() {
-    let word = |status: &str| bottom_row(&draw(&in_state(status, None, vec![]), 60, HEIGHT));
-    assert_eq!(word("starting"), keyed(" ◐ starting", 60));
-    assert_eq!(word("idle"), keyed(" ● idle", 60));
-    assert_eq!(word("failed"), keyed(" ✗ failed", 60));
-    assert_eq!(word("exited"), keyed(" ■ ended", 60));
+fn the_status_row_says_the_state_of_the_session_in_one_word() {
+    let word = |status: &str| bottom_row(&draw(&in_state(status, None, vec![]), 80, HEIGHT));
+    assert_eq!(
+        word("starting"),
+        keyed(&format!(" ◐ starting{SESSION_FACTS}"), 80)
+    );
+    assert_eq!(word("idle"), keyed(&format!(" ● idle{SESSION_FACTS}"), 80));
+    assert_eq!(
+        word("failed"),
+        keyed(&format!(" ✗ failed{SESSION_FACTS}"), 80)
+    );
+    assert_eq!(
+        word("exited"),
+        keyed(&format!(" ■ ended{SESSION_FACTS}"), 80)
+    );
 }
 
 #[test]
-fn row_1_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() {
+fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() {
     let row = |steps: Vec<Value>| {
         let turns = vec![running("t1", "Work", steps)];
-        bottom_row(&draw(&in_state("running", Some("t1"), turns), 60, HEIGHT))
+        bottom_row(&draw(&in_state("running", Some("t1"), turns), 80, HEIGHT))
+    };
+    let after = |row: &str, lead: &str| {
+        row.strip_prefix(lead)
+            .unwrap_or_else(|| panic!("{row}"))
+            .starts_with(|c: char| c.is_ascii_digit())
     };
     let thinking = row(vec![]);
-    let clock = thinking
-        .strip_prefix(" ◐ thinking ")
-        .unwrap_or_else(|| panic!("{thinking}"));
-    assert!(
-        clock.trim_start().starts_with(|c: char| c.is_ascii_digit()),
-        "{thinking}"
-    );
+    assert!(after(&thinking, " ◐ thinking · "), "{thinking}");
     // The last step that runs gives its title, not its subject, and a
     // finished one does not.
     let tool = row(vec![call("c1", "t1", "Bash", "running")]);
-    assert!(tool.starts_with(" ◐ running Bash "), "{tool}");
+    assert!(after(&tool, " ◐ running Bash · "), "{tool}");
     assert!(!tool.contains("subject"), "{tool}");
     let finished = row(vec![call("c1", "t1", "Bash", "completed")]);
-    assert!(finished.starts_with(" ◐ thinking "), "{finished}");
+    assert!(after(&finished, " ◐ thinking · "), "{finished}");
     // No turn runs where the trajectory names none, whatever its turn says.
     let named_none = bottom_row(&draw(
         &in_state("idle", None, vec![running("t1", "Work", vec![])]),
-        60,
+        80,
         HEIGHT,
     ));
-    assert_eq!(named_none, keyed(" ● idle", 60));
+    assert_eq!(named_none, keyed(&format!(" ● idle{SESSION_FACTS}"), 80));
 }
 
 #[test]
-fn a_narrow_row_1_drops_the_clock_before_it_cuts_the_state_word() {
+fn a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_the_context_and_the_keys()
+ {
+    let title = "Bash with a title that is quite long indeed";
     let turns = vec![running(
         "t1",
         "Work",
-        vec![call("c1", "t1", "Bash", "running")],
+        vec![call("c1", "t1", title, "running")],
     )];
     let app = in_state("running", Some("t1"), turns);
     let at = |width: u16| bottom_row(&draw(&app, width, HEIGHT));
-    let whole = at(60);
-    assert!(whole.starts_with(" ◐ running Bash "), "{whole}");
-    for width in [30, 24, 20] {
-        let row = at(width);
-        assert!(
-            row.starts_with(" ◐ running") || row.starts_with(" ◐ run"),
-            "{width}: {row}"
-        );
-        assert!(
-            !row.chars().any(|c| c.is_ascii_digit()),
-            "{width}: the clock drops first: {row}"
-        );
-    }
+    // The widest width at which each fact is no longer whole.
+    let lost = |whole: &dyn Fn(&str) -> bool| {
+        (12..=160u16)
+            .rev()
+            .find(|width| !whole(&at(*width)))
+            .unwrap()
+    };
+    let title_cut = lost(&|row| row.contains(title));
+    let cost = lost(&|row| row.contains("$0.42"));
+    let model = lost(&|row| row.contains("Opus 5.5"));
+    let context = lost(&|row| row.contains("context 45%"));
+    let keys = lost(&|row| row.contains("? keys"));
+    assert!(
+        title_cut > cost && cost > model && model > context && context > keys,
+        "{title_cut} {cost} {model} {context} {keys}"
+    );
+    // The cut title shows an ellipsis while the facts after it are whole.
+    let cut = at(title_cut);
+    assert!(cut.contains("…") && cut.contains("$0.42"), "{cut}");
+    // The state word is never cut.
+    assert!(at(keys).starts_with(" ◐ running"), "{}", at(keys));
 }
 
 #[test]
-fn row_1_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() {
+fn the_status_row_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() {
     let mut app = App::new("s1");
     app.frame(asking());
     let buffer = buffer(&app, 60, HEIGHT);
@@ -3827,7 +4144,7 @@ fn row_1_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() 
 }
 
 #[test]
-fn row_1_shows_waiting_for_you_while_a_permission_is_pending() {
+fn the_status_row_shows_waiting_for_you_while_a_permission_is_pending() {
     let mut app = App::new("s1");
     app.frame(snap(
         1,
@@ -3841,7 +4158,7 @@ fn row_1_shows_waiting_for_you_while_a_permission_is_pending() {
 }
 
 #[test]
-fn row_2_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from_95() {
+fn the_status_row_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from_95() {
     let colour = |used: u64| {
         let mut app = with_state();
         let mut snapshot = snapshot(2, vec![done("t1", "Work", "Done.")]);
@@ -3868,13 +4185,22 @@ fn row_2_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from
 }
 
 #[test]
-fn row_2_shows_the_tokens_as_input_and_output_counts() {
-    let row = facts_row(&draw(&with_state(), 120, HEIGHT));
-    assert!(row.contains(" · 12.4k in 3.1k out · "), "{row}");
+fn the_transcript_takes_the_row_that_a_second_status_row_used() {
+    let screen = draw(&app_with(many()), 80, HEIGHT);
+    let rules: Vec<usize> = (0..screen.len())
+        .filter(|at| screen[*at].starts_with("───"))
+        .collect();
+    // The input box has its two rules and one line, and one status row ends
+    // the screen: the transcript has the 20 rows above them.
+    let transcript = usize::from(HEIGHT) - 3 - 1;
+    assert_eq!(rules, [transcript, transcript + 2], "{screen:#?}");
+    // The last answer ends the transcript, above the blank row of its turn.
+    assert_eq!(screen[transcript - 2], "  answer 20", "{screen:#?}");
+    assert_eq!(screen.last().unwrap(), &bottom_row(&screen));
 }
 
 #[test]
-fn a_short_screen_keeps_row_1_before_row_2() {
+fn a_short_screen_keeps_the_status_row() {
     let app = with_state();
     let screen = draw(&app, 60, 4);
     assert!(screen.last().unwrap().contains("thinking"), "{screen:#?}");
@@ -3961,74 +4287,57 @@ fn a_click_on_a_link_of_the_strip_changes_the_tab() {
     assert_eq!(app.tab, None, "the main link goes back");
 }
 
-const ALL_FACTS: &str = " agent · develop · local · claude-acp · Opus 5.5 · high · Code · context 45% · 12.4k in 3.1k out · $0.42";
-
 #[test]
-fn row_1_shows_the_state_mark_and_word_and_the_keys_hint_and_row_2_the_facts() {
+fn the_status_row_is_the_only_row_under_the_input_and_shows_no_other_fact() {
     let screen = draw(&with_state(), 120, HEIGHT);
-    assert_eq!(bottom_row(&screen), keyed(" ◐ thinking", 120));
-    assert_eq!(facts_row(&screen), ALL_FACTS);
-    // The two rows end the screen and replace the status row and the footer.
-    assert_eq!(screen.last().unwrap(), &facts_row(&screen), "{screen:#?}");
+    assert_eq!(
+        bottom_row(&screen),
+        keyed(&format!(" ◐ thinking{SESSION_FACTS}"), 120)
+    );
+    // The row ends the screen, under the lower rule of the input box.
+    assert_eq!(screen.last().unwrap(), &bottom_row(&screen), "{screen:#?}");
+    let rule = screen.len() - 2;
+    assert!(screen[rule].starts_with("───"), "{screen:#?}");
+    for fact in [
+        "agent",
+        "develop",
+        "local",
+        "claude-acp",
+        "high",
+        "Code",
+        "in 3.1k out",
+    ] {
+        assert!(!bottom_row(&screen).contains(fact), "{fact}");
+    }
     for word in ["↑", "tab", "enter", "pgup"] {
         assert!(!bottom_row(&screen).contains(word), "{word}");
     }
 }
 
 #[test]
-fn a_narrow_row_2_drops_whole_facts_in_rank_order_and_row_1_drops_the_keys_hint_last() {
+fn a_narrow_status_row_drops_whole_facts_in_rank_order_and_the_keys_hint_after_the_context() {
     let app = with_state();
-    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    let mut rest = ALL_FACTS.to_string();
-    assert_eq!(at(rest.chars().count()), rest);
-    // The least important fact goes first: the host, the agent, the effort,
-    // the mode, the cost, the tokens, the step, then the context, the model
-    // and the seat. One column short of a fact drops it whole.
-    for drop in [
-        " · local",
-        " · claude-acp",
-        " · high",
-        " · Code",
-        " · $0.42",
-        " · 12.4k in 3.1k out",
-        " · develop",
-    ] {
-        let width = rest.chars().count();
-        rest = rest.replacen(drop, "", 1);
-        assert_eq!(at(width - 1), rest, "short of the fact before{drop}");
-        assert_eq!(at(rest.chars().count()), rest, "without{drop}");
+    let at = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    // The keys hint takes 9 columns beside the left side.
+    let mut left = format!(" ◐ thinking{SESSION_FACTS}");
+    assert_eq!(
+        at(left.chars().count() + 9),
+        keyed(&left, left.chars().count() + 9)
+    );
+    for drop in [" · $0.42", " · Opus 5.5", " · context 45%"] {
+        let width = left.chars().count() + 9;
+        left = left.replacen(drop, "", 1);
+        assert_eq!(
+            at(width - 1),
+            keyed(&left, width - 1),
+            "short of the fact before{drop}"
+        );
     }
-    assert_eq!(rest, " agent · Opus 5.5 · context 45%");
-    assert_eq!(at(rest.chars().count() - 1), " agent · Opus 5.5");
-    assert_eq!(at(16), " agent");
-    // Row 1: the keys hint goes after every fact of its left side.
-    let one = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    assert_eq!(one(20), keyed(" ◐ thinking", 20));
-    assert_eq!(one(10), keyed("", 10));
-    assert_eq!(one(9), "");
-}
-
-#[test]
-fn row_2_ends_with_the_session_title_the_host_read() {
-    let mut app = with_state();
-    app.named("Add the frobnicator");
-    let row = facts_row(&draw(&app, 140, HEIGHT));
-    assert_eq!(row, format!("{ALL_FACTS} · Add the frobnicator"));
-}
-
-#[test]
-fn a_narrow_row_2_drops_the_title_before_any_other_fact() {
-    let mut app = with_state();
-    app.named("Work");
-    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    let whole = ALL_FACTS.chars().count();
-    assert_eq!(at(whole + 7), format!("{ALL_FACTS} · Work"));
-    // Short of that the title is cut, and short of an ellipsis and a letter
-    // it is gone, while every other fact is whole.
-    assert_eq!(at(whole + 6), format!("{ALL_FACTS} · Wo…"));
-    assert_eq!(at(whole + 5), format!("{ALL_FACTS} · W…"));
-    assert_eq!(at(whole + 4), ALL_FACTS);
-    assert_eq!(at(whole), ALL_FACTS);
+    assert_eq!(left, " ◐ thinking");
+    // Short of the keys hint it goes, and the state stays.
+    assert_eq!(at(19), " ◐ thinking");
+    assert_eq!(at(11), " ◐ thinking");
+    assert_eq!(at(10), " ◐");
 }
 
 #[test]
@@ -4237,7 +4546,7 @@ async fn an_open_run_pages_from_its_cursor_and_stops_at_its_first_step() {
         call("c1", "t1", "First command", "completed"),
         call("c2", "t1", "Second command", "completed"),
         call("c3", "t1", "Third command", "completed"),
-        call("z9", "t1", "After this run", "completed"),
+        message_step("m9", "After this run"),
     ]
     .into_iter()
     .map(|step| serde_json::from_value(step).unwrap())
@@ -4266,6 +4575,251 @@ async fn an_open_run_pages_from_its_cursor_and_stops_at_its_first_step() {
     }
     assert!(!screen.join("\n").contains("Outside this run"));
     assert!(!screen.join("\n").contains("After this run"));
+}
+
+fn message_step(id: &str, text: &str) -> Value {
+    step(
+        "message",
+        id,
+        "t1",
+        json!({"content":[{"type":"text","text":text}],"streaming":false}),
+    )
+}
+
+fn run_between(id: &str, before: Option<&str>) -> Value {
+    let mut run = one_run();
+    run["id"] = json!(id);
+    run["before"] = json!(before);
+    run
+}
+
+/// The ids of a daemon turn: a message step id `<id>:output:<n>` sorts before
+/// the ids of the run it follows, and a later step can sort earlier.
+const MESSAGE_ID: &str = "01a:output:79";
+
+#[tokio::test]
+async fn an_open_run_shows_its_steps_whatever_step_follows_it_and_in_the_order_given() {
+    let segments = json!([
+        run_between("r5", Some(MESSAGE_ID)),
+        {"type":"message","id":MESSAGE_ID},
+        run_between("r7", Some("q1")),
+        {"type":"question","id":"q1"},
+        run_between("r8", None)
+    ]);
+    let value = turn("t1", "completed", json!({"segments": segments}));
+    let question = step(
+        "question",
+        "q1",
+        "t1",
+        json!({"question":"Which","hint":"","state":"answered","answer":"This"}),
+    );
+    let steps = [
+        call("r5", "t1", "Before the message", "completed"),
+        call("r2", "t1", "Later but sorts earlier", "completed"),
+        message_step(MESSAGE_ID, "Said"),
+        call("r7", "t1", "Before the question", "completed"),
+        question,
+        call("r8", "t1", "Last of the turn", "completed"),
+    ]
+    .into_iter()
+    .map(|step| serde_json::from_value(step).unwrap())
+    .collect();
+    let mut stub = Stub::default();
+    stub.steps.lock().unwrap().push(("t1".into(), steps));
+    let mut app = App::new("s1");
+    for first in ["r5", "r7", "r8"] {
+        app.open.insert(Item::Run {
+            turn: "t1".into(),
+            lane: "main".into(),
+            first: first.into(),
+        });
+    }
+    let screen = run(&mut app, &mut stub, vec![snap(1, vec![value])], vec![])
+        .await
+        .join("\n");
+    for command in [
+        "Before the message",
+        "Later but sorts earlier",
+        "Before the question",
+        "Last of the turn",
+    ] {
+        assert!(screen.contains(command), "{command}: {screen}");
+    }
+    let at = |text: &str| screen.find(text).unwrap();
+    assert!(
+        at("Before the message") < at("Later but sorts earlier"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_run_before_a_message_opens_by_a_click_and_by_enter_from_the_live_steps() {
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[run_between("r5", Some(MESSAGE_ID)), {"type":"message","id":MESSAGE_ID}],
+            "steps":[
+                call("r5", "t1", "First command", "completed"),
+                call("r2", "t1", "Second command", "completed"),
+                message_step(MESSAGE_ID, "Said")
+            ]
+        }),
+    );
+    let mut app = app_with(vec![value]);
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, 90, 30).join("\n");
+    assert!(screen.contains("First command"), "{screen}");
+    assert!(
+        screen.find("First command") < screen.find("Second command"),
+        "{screen}"
+    );
+    assert!(screen.contains("Second command"), "{screen}");
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, 90, 30);
+    assert!(!screen.join("\n").contains("First command"));
+    let row = screen.iter().position(|row| row.contains("tools")).unwrap() as u16;
+    app.event(click(row));
+    assert!(draw(&app, 90, 30).join("\n").contains("Second command"));
+}
+
+#[test]
+fn a_late_update_of_an_older_tool_stays_out_of_the_newest_run() {
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[
+                run_between("r1", Some(MESSAGE_ID)),
+                {"type":"message","id":MESSAGE_ID},
+                run_between("r5", None)
+            ],
+            "steps":[
+                message_step(MESSAGE_ID, "Said"),
+                call("r5", "t1", "Newest command", "completed"),
+                call("r1", "t1", "Older command", "completed")
+            ]
+        }),
+    );
+    let mut app = app_with(vec![value]);
+    let turn = app.turns()[0].clone();
+    let older = match &turn.segments[0] {
+        ariadne_api::trajectory::TurnSegmentDto::Run(run) => run.clone(),
+        _ => unreachable!(),
+    };
+    let newest = match &turn.segments[2] {
+        ariadne_api::trajectory::TurnSegmentDto::Run(run) => run.clone(),
+        _ => unreachable!(),
+    };
+    let read =
+        vec![serde_json::from_value(call("r1", "t1", "Older command", "completed")).unwrap()];
+    app.runs.insert(
+        App::run_item(&turn, &older),
+        runs::Read { result: Ok(read) },
+    );
+    let titles: Vec<String> = app
+        .run_steps(&turn, &newest)
+        .iter()
+        .map(|step| format!("{step:?}"))
+        .collect();
+    assert_eq!(titles.len(), 1, "{titles:?}");
+    assert!(titles[0].contains("Newest command"), "{titles:?}");
+}
+
+#[test]
+fn an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_order_read() {
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments":[{
+            "type":"run","id":"r5","before":null,"steps":5,"messages":1,"questions":1,
+            "completed":3,"failed":0,"cancelled":0,"interrupted":0,"running":0,
+            "started_at":"2026-11-27T10:00:00Z","ended_at":"2026-11-27T10:00:02Z"}]}),
+    );
+    let mut app = app_with(vec![value]);
+    draw(&app, 90, 35);
+    app.tick();
+    let (item, _) = app
+        .run_loads
+        .pop_front()
+        .expect("the older run is asked for");
+    let steps = [
+        call("r5", "t1", "Older first", "completed"),
+        message_step(MESSAGE_ID, "Older said"),
+        call("r2", "t1", "Older second", "completed"),
+        step(
+            "question",
+            "q1",
+            "t1",
+            json!({"question":"Older asks","hint":"","state":"answered","answer":"Yes"}),
+        ),
+        call("r3", "t1", "Older third", "completed"),
+    ]
+    .into_iter()
+    .map(|step| serde_json::from_value(step).unwrap())
+    .collect();
+    app.runs.insert(item, runs::Read { result: Ok(steps) });
+    for first in ["r5", "r2"] {
+        app.open.insert(Item::Run {
+            turn: "t1".into(),
+            lane: "main".into(),
+            first: first.into(),
+        });
+    }
+    app.event(ctrl('o'));
+    let screen = draw(&app, 90, 35).join("\n");
+    for expected in [
+        "Older first",
+        "Older said",
+        "Older second",
+        "Older asks",
+        "Older third",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+    let at = |text: &str| screen.find(text).unwrap();
+    assert!(at("Older first") < at("Older said"), "{screen}");
+    assert!(at("Older said") < at("Older second"), "{screen}");
+    assert!(at("Older second") < at("Older asks"), "{screen}");
+    assert!(at("Older asks") < at("Older third"), "{screen}");
+}
+
+#[tokio::test]
+async fn a_subagent_run_before_a_message_opens_to_its_steps() {
+    let value = turn("t1", "completed", json!({"segments":[one_run()]}));
+    let lane = |mut value: Value| {
+        value["lane"] = json!("sub1");
+        serde_json::from_value(value).unwrap()
+    };
+    let mut stub = tabbed_stub();
+    stub.lanes = vec![(
+        ("t1".into(), "sub1".into()),
+        vec![
+            lane(call("r5", "t1", "Lane first", "completed")),
+            lane(call("r2", "t1", "Lane second", "completed")),
+            lane(message_step(MESSAGE_ID, "Lane said")),
+        ],
+    )];
+    let header = serde_json::from_value(turn(
+        "t1",
+        "completed",
+        json!({"lane":"main","segments":[run_between("r5", Some(MESSAGE_ID)), {"type":"message","id":MESSAGE_ID}]}),
+    ))
+    .unwrap();
+    stub.lane_headers
+        .push((("t1".into(), "sub1".into()), header));
+    let mut app = App::new("s1");
+    run(
+        &mut app,
+        &mut stub,
+        vec![with_subagents(1, vec![value], &explore_and_review())],
+        vec![ctrl('n'), ctrl('o')],
+    )
+    .await;
+    let screen = draw(&app, 100, 35).join("\n");
+    assert!(screen.contains("Lane first"), "{screen}");
+    assert!(screen.contains("Lane second"), "{screen}");
 }
 
 #[test]
@@ -4634,4 +5188,74 @@ async fn a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
 #[tokio::test]
 async fn a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
     a_cached_call_finishes_inside_its_closed_run("sub1", false).await;
+}
+
+#[tokio::test]
+async fn a_failed_raw_read_keeps_the_generic_output_already_read() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "generic",
+            json!({"type": "generic", "content": [{"type": "text", "text": "full output"}]}),
+        )],
+        raw_fails: true,
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("full output"), "{screen:?}");
+}
+
+#[tokio::test]
+async fn json_with_an_untrusted_marker_keeps_its_syntax_colours() {
+    let text = r#"{"count":42,"note":"<<<untrusted>>>external text<<<end untrusted>>>"}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": text}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("<<<"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(style_of(&drawn, "42").fg, Some(ratatui::style::Color::Cyan));
+    assert_eq!(
+        style_of(&drawn, "external text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_raw_read_says_why_in_the_raw_view() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "ok",
+                   "exit_code": 0, "truncated": false}),
+        )],
+        raw_fails: true,
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter), key(KeyCode::Char('r'))],
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("raw temporarily unavailable"), "{screen:?}");
+    assert!(!joined.contains("reading the raw"), "{screen:?}");
 }

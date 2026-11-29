@@ -498,6 +498,10 @@ shares in `src/features/sessions/console/`:
   and opens the steps of the turn. The console reads no page of steps to find
   a notice. `permission-card.tsx` draws a pending permission above the
   composer.
+- `run-order.ts` holds the order of a turn's steps: `mergeInOrder` joins lists
+  that each keep the daemon's order, and `runSteps` cuts a run from them by its
+  first step and its `before` cursor. Compare no step ids as text there or in
+  `turn-view.tsx`: a message step id, `<id>:output:<n>`, does not sort by time.
 - `step-detail.tsx` draws a step: its row (`step-row.tsx`), and the detail
   that the row opens in place, by the step's kind, from the detail route
   (spec 015, rules 100 to 109). It reads a call's detail again at each new

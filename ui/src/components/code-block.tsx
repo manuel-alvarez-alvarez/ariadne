@@ -17,10 +17,11 @@
 
 import { CopyIcon } from "lucide-react"
 import { useTheme } from "next-themes"
-import { type CSSProperties, useEffect, useMemo, useState } from "react"
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { UntrustedMark } from "@/components/untrusted-mark"
 import { copyText } from "@/lib/clipboard"
 import { cn } from "@/lib/format"
 import {
@@ -109,16 +110,75 @@ function tokenLines(tokens: Token[]): Token[][] {
   return lines
 }
 
+const UNTRUSTED_MARKERS = /<<<(end )?untrusted>>>/g
+
+/** The text without its untrusted markers, and the spans they enclose; an open marker runs to the end. */
+function untrustedSpans(code: string): { text: string; spans: [number, number][] } {
+  const spans: [number, number][] = []
+  let text = ""
+  let last = 0
+  let from: number | undefined
+  for (const found of code.matchAll(UNTRUSTED_MARKERS)) {
+    text += code.slice(last, found.index)
+    last = found.index + found[0].length
+    if (found[1] === undefined) from ??= text.length
+    else if (from !== undefined) {
+      spans.push([from, text.length])
+      from = undefined
+    }
+  }
+  text += code.slice(last)
+  if (from !== undefined) spans.push([from, text.length])
+  return { text, spans }
+}
+
+/** The tokens cut at the span edges, each span's runs under one untrusted mark. */
+function markSpans(tokens: Token[], spans: [number, number][]) {
+  const out: ReactNode[] = []
+  let at = 0
+  let key = 0
+  let group: ReactNode[] | undefined
+  const flush = () => {
+    if (group) out.push(<UntrustedMark key={`m${key++}`}>{group}</UntrustedMark>)
+    group = undefined
+  }
+  for (const token of tokens) {
+    let rest = token.text
+    while (rest !== "") {
+      const span = spans.find(([from, to]) => at < to && at >= from)
+      const edge = span ? span[1] : spans.find(([from]) => from > at)?.[0]
+      const take = edge === undefined ? rest.length : Math.min(rest.length, edge - at)
+      const piece = { ...token, text: rest.slice(0, take) }
+      if (span) {
+        group = group ?? []
+        group.push(run(piece, key++))
+      } else {
+        flush()
+        out.push(run(piece, key++))
+      }
+      at += take
+      rest = rest.slice(take)
+      if (span && at >= span[1]) flush()
+    }
+  }
+  flush()
+  return out
+}
+
 function HighlightedCode({
   code,
   language,
   firstLine,
+  marked,
 }: {
   code: string
   language: string | undefined
   firstLine?: number
+  marked?: boolean
 }) {
-  const tokens = useTokens(code, language)
+  const untrusted = useMemo(() => (marked ? untrustedSpans(code) : undefined), [code, marked])
+  const tokens = useTokens(untrusted?.text ?? code, language)
+  if (untrusted && untrusted.spans.length > 0) return markSpans(tokens, untrusted.spans)
   if (firstLine === undefined) return tokens.map(run)
   const lines = tokenLines(tokens)
   const digits = String(firstLine + lines.length - 1).length
@@ -151,6 +211,7 @@ export function CodeBlock({
   diff = false,
   caption,
   firstLine,
+  marked = false,
   className,
 }: {
   code: string
@@ -166,6 +227,8 @@ export function CodeBlock({
   caption?: string
   /** Number the lines from this one, in a gutter outside the text. */
   firstLine?: number
+  /** Hide untrusted markers and highlight the text between them (rule 114); Copy keeps the markers. */
+  marked?: boolean
   className?: string
 }) {
   const known = diff ? "diff" : knownLanguage(language)
@@ -226,7 +289,7 @@ export function CodeBlock({
               </div>
             ))
           ) : (
-            <HighlightedCode code={code} language={known} firstLine={firstLine} />
+            <HighlightedCode code={code} language={known} firstLine={firstLine} marked={marked} />
           )}
         </code>
       </pre>

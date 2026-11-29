@@ -22,6 +22,7 @@ import {
 } from "./notices"
 import { type Plan, PlanLine, planFoldId } from "./plan"
 import { QuestionMessage } from "./question-message"
+import { mergeInOrder, placeShown, runSteps } from "./run-order"
 import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { StateIcon } from "./step-icons"
@@ -92,11 +93,13 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const steps = [...(page?.steps ?? []), ...(turn.shown ?? []), ...turn.steps, ...turn.attention]
-  const byId = new Map(
-    steps.filter((step) => step.lane === turn.lane).map((step) => [step.id, step]),
-  )
-  const { segments, loaded, history } = expandHistory(turn.segments, byId)
+  const steps = placeShown(
+    mergeInOrder(page?.steps ?? [], turn.steps, turn.attention),
+    turn.shown ?? [],
+    turn.segments,
+  ).filter((step) => step.lane === turn.lane)
+  const byId = new Map(steps.map((step) => [step.id, step]))
+  const { segments, loaded, history } = expandHistory(turn.segments, steps)
   const missing =
     Boolean(history) ||
     turn.segments.some((segment) => segment.type !== "run" && !byId.has(segment.id))
@@ -206,14 +209,12 @@ function TranscriptStep({
 
 type Run = Extract<TurnDto["segments"][number], { type: "run" }>
 /** Expand a fully read leading history into its messages, questions and intervening runs. */
-function expandHistory(segments: TurnDto["segments"], byId: ReadonlyMap<string, StepDto>) {
+function expandHistory(segments: TurnDto["segments"], ordered: readonly StepDto[]) {
   const loaded = new Set<string>()
   let history: Run | undefined
   const expanded = segments.flatMap((segment): TurnDto["segments"] => {
     if (segment.type !== "run" || segment.messages + segment.questions === 0) return [segment]
-    const steps = [...byId.values()]
-      .filter((step) => step.id >= segment.id && (!segment.before || step.id < segment.before))
-      .sort((a, b) => a.id.localeCompare(b.id))
+    const steps = runSteps(ordered, segment)
     if (steps.length < segment.steps) {
       history = segment
       return [segment]
@@ -289,7 +290,7 @@ function RunView({
       setLoad({ state: "loading" })
       try {
         let before = run.before ?? undefined
-        const held: StepDto[] = []
+        let held: StepDto[] = []
         while (true) {
           const page = await unwrap(
             api(host).GET("/v1/sessions/{id}/trajectory/turns/{turn_id}/steps", {
@@ -300,19 +301,18 @@ function RunView({
             }),
           )
           if (!active) return
-          held.push(
-            ...page.steps.filter(
-              (step) =>
-                step.lane === turn.lane &&
-                step.id >= run.id &&
-                (!run.before || step.id < run.before),
-            ),
-          )
+          held = [...page.steps.filter((step) => step.lane === turn.lane), ...held]
           const first = page.steps[0]?.id
-          if (!page.earlier_steps || !first || first <= run.id || first === before) break
+          if (
+            !page.earlier_steps ||
+            !first ||
+            held.some((step) => step.id === run.id) ||
+            first === before
+          )
+            break
           before = first
         }
-        setRead(held.sort((a, b) => a.id.localeCompare(b.id)))
+        setRead(runSteps(held, run))
         setLoaded(true)
         setLoad({ state: "idle" })
       } catch (error) {
@@ -329,25 +329,21 @@ function RunView({
       active = false
     }
   }, [open, host, sessionId, turn.id, turn.lane, run.id, run.before, attempt, complete])
-  const merged = new Map(
-    [...read, ...steps]
-      .filter((step) => step.lane === turn.lane)
-      .filter(
-        (step) =>
-          step.lane === turn.lane && step.id >= run.id && (!run.before || step.id < run.before),
-      )
-      .map((step) => [step.id, step]),
+  const merged = mergeInOrder(
+    read,
+    runSteps(
+      steps.filter((step) => step.lane === turn.lane),
+      run,
+    ),
   )
-  const rows = [...merged.values()]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .filter(
-      (step) =>
-        step.type !== "message" &&
-        step.type !== "question" &&
-        !isNotice(step) &&
-        step.type !== "error" &&
-        !isPending(step),
-    )
+  const rows = merged.filter(
+    (step) =>
+      step.type !== "message" &&
+      step.type !== "question" &&
+      !isNotice(step) &&
+      step.type !== "error" &&
+      !isPending(step),
+  )
   const live = rows.filter(
     (step) =>
       (step.type === "tool_call" && step.status === "running") ||
@@ -395,7 +391,7 @@ function RunView({
           <LoadLine load={load} />
         </CollapsibleContent>
       </Collapsible>
-      {[...merged.values()]
+      {merged
         .filter(
           (step) =>
             (isNotice(step) || step.type === "error") &&

@@ -177,6 +177,16 @@ it("keeps a running step outside a closed run and moves it into the fold when it
   await screen.findByRole("button", { name: /completed execute Run the tests/ })
 })
 
+it("keeps a running step visible when its run starts outside the snapshot", () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const first = aToolStep(turn.id, { title: "Outside the window" })
+  const tail = aToolStep(turn.id, { status: "running", ended_at: null })
+  turn.steps = [tail]
+  turn.segments = [{ ...run(first.id), steps: 2, running: 1, completed: 1, failed: 0 }]
+  renderTurn(turn)
+  screen.getByRole("button", { name: /running execute Run the tests/ })
+})
+
 it("reads missing older messages when the turn enters view and shows a loading line", async () => {
   const turn = aTurn()
   const older = aMessageStep(turn.id, { id: anId(), content: text("Older whole message") })
@@ -265,4 +275,71 @@ it("keeps errors, warnings and compactions visible when a run closes", async () 
   screen.getByText("Run error")
   screen.getByText("Run warning")
   screen.getByText("Compacted the context")
+})
+
+// A message step id is `<id>:output:<n>`: it sorts by text against no other step id.
+const LATE_RUN = "01m8j2773fb0ft5khqytg9sa79"
+const EARLY_MESSAGE = "01m8j275d71p1zbxwyatjdch3h:output:79"
+
+async function openRunBefore(follower: "message" | "question" | "none") {
+  const turn = aTurn()
+  const first = aToolStep(turn.id, { id: LATE_RUN, kind: "execute", title: "Run first" })
+  const second = aToolStep(turn.id, { id: "01m8j2770aaaaaaaaaaaaaaaaa", title: "Run second" })
+  const third = aToolStep(turn.id, { id: "01m8j2775zzzzzzzzzzzzzzzzz", title: "Run third" })
+  const message = aMessageStep(turn.id, { id: EARLY_MESSAGE, content: text("After the run") })
+  const question = aQuestionStep(turn.id, { id: EARLY_MESSAGE, question: "After the run?" })
+  const steps = [first, second, third]
+  const after = follower === "message" ? message : question
+  turn.segments = [
+    { ...run(first.id, follower === "none" ? null : after.id), steps: 3 },
+    ...(follower === "none" ? [] : [{ type: follower, id: after.id } as const]),
+  ]
+  turn.shown = follower === "none" ? [] : [after]
+  const requests: (string | null)[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    requests.push(url.searchParams.get("before"))
+    return Response.json({ steps, earlier_steps: 0 })
+  })
+  renderTurn(turn, { folds: { [first.id]: true } })
+  return requests
+}
+
+const FOLLOWERS = {
+  message: "an assistant message follows it",
+  question: "a question follows it",
+  none: "it is the last run of the turn",
+} as const
+
+for (const follower of ["message", "question", "none"] as const) {
+  it(`opens a run to its steps in the daemon's order when ${FOLLOWERS[follower]}`, async () => {
+    const requests = await openRunBefore(follower)
+    await screen.findByRole("button", { name: /Run first/ })
+    const rows = screen.getAllByRole("button", { name: /Run (first|second|third)/ })
+    expect(rows.map((row) => /Run (first|second|third)/.exec(row.textContent ?? "")?.[0])).toEqual([
+      "Run first",
+      "Run second",
+      "Run third",
+    ])
+    expect(requests).toHaveLength(1)
+  })
+}
+
+it("keeps a run to its own steps when the follower is shown and later runs are streamed", async () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const a1 = aToolStep(turn.id, { id: "01m8j2773fb0ft5khqytg9sa79", title: "Run a1" })
+  const a2 = aToolStep(turn.id, { id: "01m8j2770aaaaaaaaaaaaaaaaa", title: "Run a2" })
+  const follower = aMessageStep(turn.id, { id: EARLY_MESSAGE, content: text("Between runs") })
+  const b1 = aToolStep(turn.id, { id: "01m8j2775bbbbbbbbbbbbbbbbb", title: "Run b1" })
+  const b2 = aToolStep(turn.id, { id: "01m8j2771ccccccccccccccccc", title: "Run b2" })
+  turn.shown = [follower]
+  turn.steps = [a1, a2, b1, b2]
+  turn.segments = [run(a1.id, follower.id), { type: "message", id: follower.id }, run(b1.id)]
+  daemonFetch.mockResolvedValue(Response.json({ steps: [a1, a2], earlier_steps: 0 }))
+  const { container } = renderTurn(turn, { folds: { [a1.id]: true } })
+  await screen.findByRole("button", { name: /Run a1/ })
+  const own = container.querySelector(`[data-run-id="${a1.id}"]`) as HTMLElement
+  expect(own.textContent).toContain("Run a2")
+  expect(own.textContent).not.toContain("Run b1")
+  expect(own.textContent).not.toContain("Run b2")
 })
