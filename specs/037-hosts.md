@@ -1063,6 +1063,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 47, an update still upgrades what setup installed: `hosts.rs::explicit_updates_upgrade_already_installed_uv_tools`.
 - Rule 47, an update reuses runtimes without Homebrew: `hosts.rs::an_update_reuses_hand_installed_node_and_npm_without_homebrew`, `hosts.rs::an_update_reuses_a_hand_installed_uv_without_homebrew` `hosts.rs::an_update_installs_no_second_runtime_beside_a_hand_installed_one` and `hosts.rs::an_update_names_the_runtime_that_homebrew_did_not_provide`.
 - Rule 47, Node.js installs from the nodejs.org LTS archive into `~/.local` without Homebrew (criteria 2, 6): `hosts.rs::setup_installs_the_node_js_lts_archive_into_the_home_when_no_homebrew_exists`.
+  The fixture serves a tar archive with links to shared programs. The worker
+  still downloads, checks and extracts the archive.
 - Rule 47, a bad checksum leaves no file under `~/.local` (criterion 3): `hosts.rs::a_node_js_archive_that_fails_its_checksum_installs_nothing`.
 - Rule 47, a failed download installs nothing and names the download (criterion 3): `hosts.rs::a_failed_node_js_download_installs_nothing_and_names_the_download` and `hosts.rs::a_failed_uv_download_names_astral_sh`.
 - Rule 47, uv installs with the astral.sh installer into `~/.local/bin` (criterion 4): `hosts.rs::setup_installs_uv_with_the_standalone_installer_when_no_homebrew_exists`.
