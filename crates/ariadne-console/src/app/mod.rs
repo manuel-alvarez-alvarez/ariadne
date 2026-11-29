@@ -402,6 +402,8 @@ pub struct App {
     detail_loads: VecDeque<DetailLoad>,
     /// The details asked for once, at the `detail_rev` of their step.
     asked_details: HashSet<(String, u64, bool)>,
+    /// Why the raw read of a call failed, by step id.
+    raw_errors: HashMap<String, String>,
     /// The tool call steps that show their raw input and output.
     raw: HashSet<String>,
     /// The open steps that show their detail whole, with no fold.
@@ -491,6 +493,7 @@ impl App {
             details: HashMap::new(),
             detail_loads: VecDeque::new(),
             asked_details: HashSet::new(),
+            raw_errors: HashMap::new(),
             raw: HashSet::new(),
             whole: HashSet::new(),
             plan_open: false,
@@ -744,13 +747,26 @@ impl App {
         self.detail_loads.pop_front()
     }
 
-    /// The detail the host read for a step, or why it could not.
-    fn detail_read(&mut self, step_id: String, detail: Result<ToolCallDetailDto, String>) {
+    /// The detail the host read for a step, or why it could not. `raw` says
+    /// the read asked for the raw input and output.
+    fn detail_read(
+        &mut self,
+        step_id: String,
+        raw: bool,
+        detail: Result<ToolCallDetailDto, String>,
+    ) {
         let detail = match detail {
-            Ok(detail) => Detail::Read(Box::new(detail)),
-            // A later read that fails, such as the raw input of a generic
-            // call, leaves the detail already held on screen.
-            Err(_) if matches!(self.details.get(&step_id), Some(Detail::Read(_))) => {
+            Ok(detail) => {
+                self.raw_errors.remove(&step_id);
+                Detail::Read(Box::new(detail))
+            }
+            // A later read that fails, such as the raw input of a call,
+            // leaves the detail already held on screen. A failed raw read
+            // says why in the raw view.
+            Err(reason) if matches!(self.details.get(&step_id), Some(Detail::Read(_))) => {
+                if raw {
+                    self.raw_errors.insert(step_id, reason);
+                }
                 self.settle();
                 return;
             }
@@ -1712,7 +1728,7 @@ where
         }
         while let Some((step, raw)) = app.next_detail() {
             let detail = host.detail(&step, raw).await;
-            app.detail_read(step, detail);
+            app.detail_read(step, raw, detail);
         }
         if app.wants_questions() {
             match host.questions().await {

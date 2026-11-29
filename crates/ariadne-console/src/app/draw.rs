@@ -662,15 +662,21 @@ impl App {
                             .contains(command.command.as_str()),
                         _ => false,
                     };
-                    let mut lines: Vec<Line<'static>> =
-                        detail::lines(read, raw, whole, room.saturating_sub(gap), cut)
-                            .into_iter()
-                            .map(|line| {
-                                let mut spans = vec![Span::raw(" ".repeat(gap))];
-                                spans.extend(line.spans);
-                                indent(Line::from(spans).style(line.style))
-                            })
-                            .collect();
+                    let mut lines: Vec<Line<'static>> = detail::lines(
+                        read,
+                        raw,
+                        whole,
+                        room.saturating_sub(gap),
+                        cut,
+                        self.raw_errors.get(&call.id).map(String::as_str),
+                    )
+                    .into_iter()
+                    .map(|line| {
+                        let mut spans = vec![Span::raw(" ".repeat(gap))];
+                        spans.extend(line.spans);
+                        indent(Line::from(spans).style(line.style))
+                    })
+                    .collect();
                     lines.extend(permission_body(item.turn()));
                     lines
                 }

@@ -30,13 +30,15 @@ const INDENT: &str = "    ";
 
 /// The lines of a call's detail at `width`, each behind a four-column
 /// indent. `raw` draws the raw input and output, and `whole` every line.
-/// A command shows only where its row `cut` it.
+/// A command shows only where its row `cut` it. A `raw_error` shows in the
+/// raw view where the raw read failed.
 pub(super) fn lines(
     detail: &ToolCallDetailDto,
     raw: bool,
     whole: bool,
     width: usize,
     cut: bool,
+    raw_error: Option<&str>,
 ) -> Vec<Line<'static>> {
     let top = if whole { usize::MAX } else { TOP_FOLD };
     let room = width.saturating_sub(INDENT.len()).max(1);
@@ -47,7 +49,10 @@ pub(super) fn lines(
                 lines.extend(json("raw output", raw.output.as_ref(), room, top));
                 lines
             }
-            None => vec![said("reading the raw input and output…", DIM)],
+            None => match raw_error {
+                Some(reason) => vec![said(reason, FAIL)],
+                None => vec![said("reading the raw input and output…", DIM)],
+            },
         };
     }
     match &detail.detail {

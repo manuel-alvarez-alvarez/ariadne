@@ -638,7 +638,7 @@ fn enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn() {
         "an open call reads its detail: {screen:#?}"
     );
     // A host that reads no detail leaves the call with what its step says.
-    app.detail_read("c1".into(), Err("no detail here".into()));
+    app.detail_read("c1".into(), false, Err("no detail here".into()));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen.iter().any(|row| row == "      Bash · Bash subject"),
@@ -5241,4 +5241,27 @@ async fn json_with_an_untrusted_marker_keeps_its_syntax_colours() {
         style_of(&drawn, "external text").bg,
         Some(ratatui::style::Color::DarkGray)
     );
+}
+
+#[tokio::test]
+async fn a_failed_raw_read_says_why_in_the_raw_view() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "ok",
+                   "exit_code": 0, "truncated": false}),
+        )],
+        raw_fails: true,
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter), key(KeyCode::Char('r'))],
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("raw temporarily unavailable"), "{screen:?}");
+    assert!(!joined.contains("reading the raw"), "{screen:?}");
 }
