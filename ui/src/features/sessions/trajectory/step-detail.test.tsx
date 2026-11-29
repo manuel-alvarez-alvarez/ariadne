@@ -987,3 +987,23 @@ it("keeps the untrusted highlight in the input of a generic call, with the marke
   expect(input.querySelector("mark")?.textContent).toBe("unsafe")
   expect(input.querySelector("code")?.textContent).not.toContain("<<<")
 })
+
+it("closes nothing on a click in an open body, and closes on a click of the head row", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    return [tool]
+  })
+  details[tool.id] = { detail: { type: "command", command: "npm test", truncated: false } }
+
+  await user.click(row(tool))
+  const body = detailOf(tool)
+  expect(body).not.toBeNull()
+  await user.click(await within(body as HTMLElement).findByText("npm test"))
+  await user.click(body as HTMLElement)
+  expect(row(tool).getAttribute("aria-expanded")).toBe("true")
+  expect(detailOf(tool)).not.toBeNull()
+  await user.click(row(tool))
+  expect(detailOf(tool)).toBeNull()
+})

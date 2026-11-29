@@ -63,8 +63,14 @@ function SuggestionList({
           )}
         >
           <span className="shrink-0">/{command.name}</span>
-          <span className="min-w-0 truncate opacity-70">{command.description}</span>
-          {command.hint ? <span className="shrink-0 opacity-70">{command.hint}</span> : null}
+          <span className={cn("min-w-0 truncate", index !== picked && "text-muted-foreground")}>
+            {command.description}
+          </span>
+          {command.hint ? (
+            <span className={cn("shrink-0", index !== picked && "text-muted-foreground")}>
+              {command.hint}
+            </span>
+          ) : null}
         </div>
       ))}
     </div>
