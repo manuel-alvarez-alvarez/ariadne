@@ -115,6 +115,35 @@ impl App {
                 }
                 TurnSegmentDto::Run(_) => None,
             });
+        let known: Vec<_> = lane
+            .iter()
+            .copied()
+            .chain(turn.shown.iter())
+            .chain(steps.iter().copied())
+            .collect();
+        let place = |id: &str| {
+            known
+                .iter()
+                .find(|step| crate::trajectory::step_id(step) == id)
+                .and_then(|step| step.place())
+        };
+        let start = place(&run.id)
+            .or_else(|| previous.and_then(place).map(|p| p + 1))
+            .or_else(|| previous.is_none().then_some(0));
+        let end = run.before.as_deref().and_then(place);
+        if let Some(start) = start
+            && (run.before.is_none() || end.is_some())
+            && known.iter().all(|step| step.place().is_some())
+        {
+            let mut ordered = std::collections::BTreeMap::new();
+            for step in steps.iter().copied().chain(lane.iter().copied()) {
+                let p = step.place().expect("known places");
+                if p >= start && end.is_none_or(|end| p < end) {
+                    ordered.insert(p, step);
+                }
+            }
+            return ordered.into_values().collect();
+        }
         // A running turn appends a step that its snapshot lacks, so a late
         // update of an older tool lands at the tail. A step that another run
         // of this lane has read in its own range belongs to that run.

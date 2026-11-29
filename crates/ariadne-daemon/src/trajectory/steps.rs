@@ -72,6 +72,7 @@ pub(super) fn text_step(
             turn_id,
             lane: lane.to_string(),
             created_at: event.created_at.clone(),
+            place: None,
             content,
             streaming,
         })
@@ -81,6 +82,7 @@ pub(super) fn text_step(
             turn_id,
             lane: lane.to_string(),
             created_at: event.created_at.clone(),
+            place: None,
             content,
             streaming,
             message_id: string_at(&event.payload, "/message_id"),
@@ -196,6 +198,7 @@ pub(super) fn new_call(
         turn_id: turn_id.to_string(),
         lane: lane.to_string(),
         created_at: event.created_at.clone(),
+        place: None,
         tool_call_id: tool_call_id.to_string(),
         title: UNNAMED_TOOL.into(),
         kind: None,

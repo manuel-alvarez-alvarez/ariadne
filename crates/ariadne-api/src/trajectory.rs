@@ -329,6 +329,43 @@ pub enum StepDto {
     Compaction(CompactionStepDto),
 }
 
+impl StepDto {
+    /// The place of the step in its turn: the fold numbers the steps of a
+    /// turn from 0 as they open, in every lane, so the place sorts in turn
+    /// order. None from a host that does not send it.
+    pub fn place(&self) -> Option<u64> {
+        match self {
+            Self::Message(step) => step.place,
+            Self::Thought(step) => step.place,
+            Self::ToolCall(step) => step.place,
+            Self::Permission(step) => step.place,
+            Self::Question(step) => step.place,
+            Self::Note(step) => step.place,
+            Self::Error(step) => step.place,
+            Self::Subagent(step) => step.place,
+            Self::Compaction(step) => step.place,
+        }
+    }
+
+    pub fn set_place(&mut self, place: Option<u64>) {
+        *self.place_slot() = place;
+    }
+
+    fn place_slot(&mut self) -> &mut Option<u64> {
+        match self {
+            Self::Message(step) => &mut step.place,
+            Self::Thought(step) => &mut step.place,
+            Self::ToolCall(step) => &mut step.place,
+            Self::Permission(step) => &mut step.place,
+            Self::Question(step) => &mut step.place,
+            Self::Note(step) => &mut step.place,
+            Self::Error(step) => &mut step.place,
+            Self::Subagent(step) => &mut step.place,
+            Self::Compaction(step) => &mut step.place,
+        }
+    }
+}
+
 /// Text the agent wrote.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct MessageStepDto {
@@ -336,6 +373,9 @@ pub struct MessageStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub content: Vec<ContentBlockDto>,
     /// Still taking text: `text_append` ops extend it.
     pub streaming: bool,
@@ -350,6 +390,9 @@ pub struct ThoughtStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub content: Vec<ContentBlockDto>,
     pub streaming: bool,
 }
@@ -360,6 +403,9 @@ pub struct ToolCallStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub tool_call_id: String,
     pub title: String,
     /// The ACP kind: `read`, `edit`, `delete`, `move`, `search`, `execute`,
@@ -412,6 +458,9 @@ pub struct PermissionStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub tool_call_id: String,
     pub tool: PermissionToolDto,
     pub question: String,
@@ -471,6 +520,9 @@ pub struct QuestionStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub request_id: String,
     pub hint: String,
     pub question: String,
@@ -509,6 +561,9 @@ pub struct NoteStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     /// The kind of the event the note is about.
     pub origin: String,
     pub severity: NoteSeverity,
@@ -528,6 +583,9 @@ pub struct ErrorStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub text: String,
     /// The advisory diagnosis of the error (024), once one arrived.
     pub diagnosis: Option<String>,
@@ -540,6 +598,9 @@ pub struct SubagentStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub subagent_id: String,
     pub title: String,
     pub task: Option<String>,
@@ -558,6 +619,9 @@ pub struct CompactionStepDto {
     pub turn_id: String,
     pub lane: String,
     pub created_at: String,
+    /// The place of the step in its turn (040, rule 59).
+    #[serde(default)]
+    pub place: Option<u64>,
     pub compaction_id: String,
     pub status: CompactionStatus,
     pub summary: Vec<ContentBlockDto>,
@@ -826,10 +890,29 @@ mod tests {
             turn_id: "t".into(),
             lane: MAIN_LANE.into(),
             created_at: "2026-11-26T00:00:00Z".into(),
+            place: None,
             origin: "session_start".into(),
             severity: NoteSeverity::Info,
             text: "session started".into(),
         });
         assert_eq!(serde_json::to_value(&step).unwrap()["type"], "note");
+    }
+
+    /// A step from a host that sends no place reads with none, and a client
+    /// sees it as null.
+    #[test]
+    fn a_step_without_a_place_reads_with_none() {
+        let mut step: StepDto = serde_json::from_value(serde_json::json!({
+            "type": "error", "id": "e", "turn_id": "t", "lane": MAIN_LANE,
+            "created_at": "2026-11-26T00:00:00Z", "text": "boom", "diagnosis": null
+        }))
+        .unwrap();
+        assert_eq!(step.place(), None);
+        assert_eq!(
+            serde_json::to_value(&step).unwrap()["place"],
+            serde_json::Value::Null
+        );
+        step.set_place(Some(3));
+        assert_eq!(serde_json::to_value(&step).unwrap()["place"], 3);
     }
 }

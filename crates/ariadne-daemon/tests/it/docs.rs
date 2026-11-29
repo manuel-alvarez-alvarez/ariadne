@@ -118,6 +118,22 @@ async fn the_committed_api_pair_holds_every_trajectory_type() {
             );
         }
     }
+    for name in [
+        "MessageStepDto",
+        "ThoughtStepDto",
+        "ToolCallStepDto",
+        "PermissionStepDto",
+        "QuestionStepDto",
+        "NoteStepDto",
+        "ErrorStepDto",
+        "SubagentStepDto",
+        "CompactionStepDto",
+    ] {
+        assert_eq!(
+            doc["components"]["schemas"][name]["properties"]["place"]["format"], "int64",
+            "{name} gives the place"
+        );
+    }
     let kinds = |name: &str, tag: &str| -> Vec<String> {
         doc["components"]["schemas"][name]["oneOf"]
             .as_array()

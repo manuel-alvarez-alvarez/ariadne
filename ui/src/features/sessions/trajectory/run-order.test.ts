@@ -1,6 +1,7 @@
-import { expect, it } from "vitest"
+import { expect, it, test } from "vitest"
+import type { StepDto, TurnDto } from "@/api"
 import { aMessageStep, aToolStep } from "@/test/trajectory"
-import { mergeInOrder, runSteps } from "./run-order"
+import { mergeInOrder, placeShown, runSteps } from "./run-order"
 
 const ids = (steps: readonly { id: string }[]) => steps.map((step) => step.id)
 
@@ -31,4 +32,20 @@ it("cuts a run whose first step is outside a tail list from the head of the list
   expect(ids(runSteps(tail, { id: "01", before: "03" }))).toEqual(["02"])
   expect(runSteps(tail, { id: "01", before: "02" })).toEqual([])
   expect(runSteps(tail, { id: "01", before: "99" })).toEqual([])
+})
+
+test("an unread old run keeps a late tool by its place", () => {
+  const step = (id: string, place: number) => ({ id, place, type: "tool_call" }) as StepDto
+  const segments = [
+    { type: "run", id: "first", before: "middle" },
+    { type: "message", id: "middle" },
+    { type: "run", id: "new", before: null },
+  ] as TurnDto["segments"]
+  const ordered = placeShown([step("fresh", 5), step("late", 1)], [step("middle", 3)], segments)
+  expect(runSteps(ordered, { id: "first", before: "middle" }, segments).map((s) => s.id)).toEqual([
+    "late",
+  ])
+  expect(runSteps(ordered, { id: "new", before: null }, segments).map((s) => s.id)).toEqual([
+    "fresh",
+  ])
 })

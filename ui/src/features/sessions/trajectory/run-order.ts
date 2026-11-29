@@ -31,7 +31,7 @@ export function mergeInOrder(...lists: readonly (readonly StepDto[])[]): StepDto
     if (waiting.length > 0)
       result.splice(anchor === undefined ? result.length : anchor + 1, 0, ...waiting)
   }
-  return result
+  return sortPlaces(result)
 }
 
 /**
@@ -41,12 +41,36 @@ export function mergeInOrder(...lists: readonly (readonly StepDto[])[]): StepDto
  * the head of the list, and only where its end is the list's end or a step the
  * list holds. Else the list holds no step of the run.
  */
-export function runSteps(ordered: readonly StepDto[], run: Pick<Run, "id" | "before">): StepDto[] {
+export function runSteps(
+  ordered: readonly StepDto[],
+  run: Pick<Run, "id" | "before">,
+  segments: TurnDto["segments"] = [],
+): StepDto[] {
+  const place = (id: string) => ordered.find((step) => step.id === id)?.place
+  const at = segments.findIndex((segment) => segment.id === run.id)
+  const previous = at > 0 ? segments[at - 1] : undefined
+  const previousPlace = previous && previous.type !== "run" ? place(previous.id) : undefined
+  const start =
+    place(run.id) ??
+    (previous && previous.type !== "run"
+      ? previousPlace == null
+        ? undefined
+        : previousPlace + 1
+      : at === 0
+        ? 0
+        : undefined)
+  const end = run.before ? place(run.before) : undefined
+  if (start != null && (!run.before || end != null) && ordered.every((step) => step.place != null))
+    return sortPlaces(
+      ordered.filter(
+        (step) => step.place != null && step.place >= start && (end == null || step.place < end),
+      ),
+    )
   const from = ordered.findIndex((step) => step.id === run.id)
   const to = run.before ? ordered.findIndex((step) => step.id === run.before) : -1
   if (from === -1 && run.before && to === -1) return []
-  const start = Math.max(from, 0)
-  return ordered.slice(start, to >= start && (from === -1 || to > from) ? to : undefined)
+  const offset = Math.max(from, 0)
+  return ordered.slice(offset, to >= offset && (from === -1 || to > from) ? to : undefined)
 }
 
 /**
@@ -69,5 +93,12 @@ export function placeShown(
     const to = next ? held(next.id) : -1
     result.splice(to === -1 ? result.length : to, 0, step)
   })
-  return result
+  return sortPlaces(result)
+}
+
+/** Old hosts retain the order of their lists. */
+function sortPlaces(steps: StepDto[]): StepDto[] {
+  return steps.every((step) => step.place != null)
+    ? steps.sort((a, b) => (a.place ?? 0) - (b.place ?? 0))
+    : steps
 }
