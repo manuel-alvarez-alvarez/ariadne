@@ -1341,7 +1341,7 @@ fn question_reads_retry_after_failure_and_reconnect() {
 }
 
 #[tokio::test]
-async fn an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it() {
+async fn an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it() {
     let mut app = App::new("s1");
     let mut stub = Stub {
         questions: vec![form()],
@@ -1356,17 +1356,17 @@ async fn an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it(
     )
     .await;
     let rule = format!(
-        "{} ◇ question {}",
+        "  {} ◇ question {}",
         crate::theme::RULE,
-        crate::theme::RULE.repeat(WIDTH as usize - 13)
+        crate::theme::RULE.repeat(WIDTH as usize - 17)
     );
     assert_eq!(
         rows_from(&screen, "─ ◇ question", 4),
         [
             rule.as_str(),
-            "    1. Main",
-            "  ❯ 2. Next",
-            &crate::theme::RULE.repeat(WIDTH as usize)
+            "      1. Main",
+            "    ❯ 2. Next",
+            &format!("  {}", crate::theme::RULE.repeat(WIDTH as usize - 4))
         ],
         "{screen:#?}"
     );
@@ -1447,20 +1447,20 @@ async fn escape_declines_the_open_question() {
 }
 
 #[test]
-fn a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_the_bar() {
+fn a_form_of_several_questions_shows_the_position_and_title_in_the_live_picker() {
     let app = asked(three_fields());
     let screen = draw(&app, WIDTH, HEIGHT);
-    let label = "─ ◇ Which base branch? · 1 of 3 ○ ○ ○ ";
+    let label = "  ─ ◇ Which base branch? · 1 of 3 ○ ○ ○ ";
     let rule = format!(
         "{label}{}",
-        crate::theme::RULE.repeat(WIDTH as usize - label.chars().count())
+        crate::theme::RULE.repeat(WIDTH as usize - 2 - label.chars().count())
     );
     assert_eq!(
         rows_from(&screen, "─ ◇ Which base branch?", 3),
         [
             rule.as_str(),
-            "  ❯ 1. Main",
-            "    2. Next — the release line"
+            "    ❯ 1. Main",
+            "      2. Next — the release line"
         ],
         "{screen:#?}"
     );
@@ -1468,7 +1468,7 @@ fn a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_t
 }
 
 #[test]
-fn a_field_that_takes_text_shows_where_to_type_under_the_rule_of_the_bar() {
+fn a_text_field_shows_where_to_type_in_the_live_picker() {
     let app = asked(json!({"type": "object", "properties": {
         "note": {"type": "string", "title": "Anything else?"}
     }}));
@@ -1476,8 +1476,8 @@ fn a_field_that_takes_text_shows_where_to_type_under_the_rule_of_the_bar() {
     assert_eq!(
         rows_from(&screen, "─ ◇ question", 3)[1..],
         [
-            "  Type your answer in the box.",
-            &crate::theme::RULE.repeat(WIDTH as usize)
+            "    Type your answer in the box.",
+            &format!("  {}", crate::theme::RULE.repeat(WIDTH as usize - 4))
         ],
         "{screen:#?}"
     );
@@ -1490,14 +1490,14 @@ fn a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line() {
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(
         rows_from(&screen, "─ ◇ question", 2)[1],
-        "  reading the question…",
+        "    reading the question…",
         "{screen:#?}"
     );
     assert_eq!(count(&screen, "Codex needs your input."), 1, "{screen:#?}");
 }
 
 #[test]
-fn a_short_screen_keeps_the_rule_of_the_bar_and_the_selected_choice() {
+fn a_short_screen_keeps_the_selected_choice_in_the_transcript() {
     let choices: Vec<Value> = (1..=8)
         .map(|at| {
             json!({"const": format!("c{at}"), "title": format!("Choice {at}"),
@@ -1511,15 +1511,13 @@ fn a_short_screen_keeps_the_rule_of_the_bar_and_the_selected_choice() {
         press(&mut app, KeyCode::Down);
     }
     let screen = draw(&app, WIDTH, 14);
-    let rule = screen
-        .iter()
-        .position(|row| row.starts_with("─ ◇ question"))
-        .unwrap_or_else(|| panic!("no rule in {screen:#?}"));
-    let picked = screen
-        .iter()
-        .position(|row| row == "  ❯ 8. Choice 8")
-        .unwrap_or_else(|| panic!("no picked choice in {screen:#?}"));
-    assert!(rule < picked, "{screen:#?}");
+    assert_eq!(count(&screen, "❯ 8. Choice 8"), 1, "{screen:#?}");
+    // Earlier choices remain in the transcript and can be scrolled into view.
+    for _ in 0..10 {
+        app.event(wheel(MouseEventKind::ScrollUp));
+    }
+    let screen = draw(&app, WIDTH, 14);
+    assert_eq!(count(&screen, "1. Choice 1"), 1, "{screen:#?}");
 }
 
 /// The three field shapes each adapter sends: a single-select `string` with
@@ -2401,7 +2399,7 @@ fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_th
 }
 
 #[tokio::test]
-async fn the_strip_and_the_plan_line_come_before_an_open_question_and_the_input() {
+async fn the_strip_and_plan_stay_below_the_question_message_and_above_the_input() {
     let mut app = App::new("s1");
     let mut stub = Stub {
         questions: vec![form()],
@@ -2444,8 +2442,8 @@ async fn the_strip_and_the_plan_line_come_before_an_open_question_and_the_input(
     let input = at("❯ Enter answers the question");
     assert_eq!(plan, strip + 1, "the plan line follows the strip");
     assert!(
-        plan < question && question < input,
-        "the question follows the plan line and comes before the input: {screen:#?}"
+        question < strip && plan < input,
+        "the question stays in the transcript above the strip: {screen:#?}"
     );
     assert!(!screen[0].contains("Explore"), "{screen:#?}");
 }
@@ -5292,57 +5290,34 @@ fn a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix() {
         "options": [{"id": "main", "label": "Main (Recommended)", "description": null}]
     }));
     let screen = draw(&app_with(vec![value]), 90, 30);
-    assert_eq!(
-        rows_from(&screen, "◇ Question", 6),
-        [
-            "◇ Question",
-            "  Pick a base",
-            "  Which base branch?",
-            "  1. Main recommended",
-            "",
-            "  Thanks.",
-        ],
-        "{screen:#?}"
-    );
+    assert_eq!(count(&screen, "❯ 1. Main recommended"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "(Recommended)"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "1. Main"), 1, "{screen:#?}");
 }
 
 #[test]
 fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
-    // At 60 columns the transcript has 58 and a choice label 53 after "  1. ".
-    let label = "Rebase the branch onto main and run every check again now";
-    assert_eq!(label.len(), 57);
-    let value = a_question_then_a_message(json!({
-        "recommended": "main",
-        "options": [{"id": "main", "label": label, "description": null}]
-    }));
-    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
-    assert_eq!(
-        rows_from(&screen, "  1. Rebase", 4),
-        [
-            "  1. Rebase the branch onto main and run every check again",
-            "     now recommended",
-            "",
-            "  Thanks.",
-        ],
-        "{screen:#?}"
-    );
-
-    let label = "Rebase the branch onto main and run every check again";
-    let value = a_question_then_a_message(json!({
-        "recommended": "main",
-        "options": [{"id": "main", "label": label, "description": null}]
-    }));
-    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
-    assert_eq!(
-        rows_from(&screen, "  1. Rebase", 4),
-        [
-            "  1. Rebase the branch onto main and run every check again",
-            "     recommended",
-            "",
-            "  Thanks.",
-        ],
-        "{screen:#?}"
-    );
+    for label in [
+        "Rebase the branch onto main and run every check again now",
+        "Rebase the branch onto main and run every check again",
+    ] {
+        let value = a_question_then_a_message(json!({
+            "recommended": "main",
+            "options": [{"id": "main", "label": label, "description": null}]
+        }));
+        let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+        assert_eq!(count(&screen, "recommended"), 1, "{screen:#?}");
+        assert_eq!(count(&screen, "❯ 1. Rebase"), 1, "{screen:#?}");
+        assert!(
+            screen
+                .iter()
+                .all(|row| row.chars().count() <= WIDTH as usize)
+        );
+        assert!(
+            screen.iter().any(|row| row.contains("again")),
+            "{screen:#?}"
+        );
+    }
 }
 
 #[test]
@@ -7770,7 +7745,7 @@ fn a_run_of_steps_with_no_call_and_no_thought_counts_its_steps() {
 }
 
 #[test]
-fn the_recommended_tag_of_the_bar_follows_its_label_where_it_fits() {
+fn the_recommended_tag_of_the_picker_follows_its_label_where_it_fits() {
     let app = asked(
         json!({"type": "object", "properties": {"pick": {"type": "string",
         "title": "Pick", "oneOf": [
@@ -7782,9 +7757,9 @@ fn the_recommended_tag_of_the_bar_follows_its_label_where_it_fits() {
     assert_eq!(
         rows_from(&screen, "─ ◇ question", 4)[1..],
         [
-            "  ❯ 1. A migration command recommended",
-            "    2. Rebase the branch onto main and run every check",
-            "    recommended",
+            "    ❯ 1. A migration command recommended",
+            "      2. Rebase the branch onto main and run every check",
+            "      recommended",
         ],
         "{screen:#?}"
     );
@@ -8138,4 +8113,189 @@ fn a_narrow_bar_keeps_the_whole_lasting_tag_of_the_picked_option_inside_the_widt
         matches!(action, Action::Send(ref id) if id == "always"),
         "{action:?}"
     );
+}
+
+#[test]
+fn the_live_question_draws_one_picker_inside_its_message() {
+    let app = asked(three_fields());
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let head = screen
+        .iter()
+        .position(|r| r.contains("◇ Question"))
+        .unwrap();
+    let picker = screen.iter().position(|r| r.contains("❯ 1. Main")).unwrap();
+    assert!(head < picker, "{screen:#?}");
+    assert_eq!(count(&screen, "1. Main"), 1, "{screen:#?}");
+    assert!(screen[picker].starts_with("    ❯"), "{screen:#?}");
+}
+
+/// Two independently answerable transcript questions.
+fn two_open_questions(with_permission: bool) -> App {
+    let schema = json!({"type":"object", "properties": {
+        "base": {"type":"string", "enum":["Main", "Next"]}
+    }});
+    let first = step(
+        "question",
+        "q1",
+        "t1",
+        json!({
+            "request_id":"q1", "question":"First question", "state":"open", "form":schema
+        }),
+    );
+    let second = step(
+        "question",
+        "q2",
+        "t1",
+        json!({
+            "request_id":"q2", "question":"Second question", "state":"open", "form":schema
+        }),
+    );
+    let mut attention = vec![first.clone(), second.clone()];
+    if with_permission {
+        attention.push(permission());
+    }
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[{"type":"question", "id":"q1"}, {"type":"question", "id":"q2"}],
+            "shown":[first,second], "attention":attention
+        }),
+    )]);
+    let mut first = form();
+    first.message = "First question".into();
+    first.schema = schema;
+    let mut second = first.clone();
+    second.id = "q2".into();
+    second.message = "Second question".into();
+    app.questions_read(vec![first, second]);
+    app
+}
+
+#[test]
+fn a_click_selects_any_open_question_and_keeps_it_live_in_the_input_zone() {
+    let mut app = two_open_questions(false);
+    let screen = draw(&app, 90, 40);
+    let first = row_of(&screen, "First question");
+    let second = row_of(&screen, "Second question");
+    assert!(
+        screen[first as usize + 2].contains("❯ 1. Main"),
+        "{screen:#?}"
+    );
+    assert_eq!(
+        screen[second as usize + 1].trim_start(),
+        "1. Main",
+        "{screen:#?}"
+    );
+    app.event(click(second));
+    app.event(key(KeyCode::Esc));
+    let action = press(&mut app, KeyCode::Char('2'));
+    assert!(matches!(action, Action::Answer { question_id, .. } if question_id == "q2"));
+}
+
+#[test]
+fn the_transcript_cursor_makes_an_open_question_live() {
+    let mut app = two_open_questions(false);
+    draw(&app, 90, 40);
+    let screen = draw(&app, 90, 40);
+    app.event(click(row_of(&screen, "First question")));
+    app.event(key(KeyCode::End));
+    app.event(key(KeyCode::Esc));
+    let action = press(&mut app, KeyCode::Char('1'));
+    assert!(matches!(action, Action::Answer { question_id, .. } if question_id == "q2"));
+}
+
+#[test]
+fn a_pending_permission_allows_the_live_question_to_take_an_answer() {
+    let mut app = two_open_questions(true);
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "◇ permission"), 1);
+    assert_eq!(count(&screen, "❯ 1. Main"), 1);
+    app.event(click(row_of(&screen, "Second question")));
+    app.event(key(KeyCode::Esc));
+    let action = press(&mut app, KeyCode::Char('1'));
+    assert!(matches!(action, Action::Answer { question_id, .. } if question_id == "q2"));
+}
+
+#[test]
+fn an_offscreen_question_takes_one_key_to_scroll_back_before_it_answers() {
+    let mut app = asked(three_fields());
+    draw(&app, WIDTH, HEIGHT);
+    // Scroll the question above the view, while a later message fills it.
+    let text = (0..50).map(|_| "Later text\n\n").collect::<String>();
+    let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
+    value["shown"][1]["content"] = json!([{"type":"text", "text":text}]);
+    app.frame(snap(2, vec![value]));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "◇ question waiting"), 1, "{screen:#?}");
+    assert_eq!(press(&mut app, KeyCode::Char('2')), Action::None);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "◇ question waiting"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "❯ 1. Main"), 1, "{screen:#?}");
+    press(&mut app, KeyCode::Char('2'));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "2 of 3 ✓"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_click_on_the_waiting_row_scrolls_the_live_question_into_view() {
+    let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
+    value["shown"][1]["content"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
+    let mut app = app_with(vec![value]);
+    app.questions_read(vec![form()]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    app.event(click(row_of(&screen, "◇ question waiting")));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "◇ question waiting"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "❯ 1. Main"), 1, "{screen:#?}");
+}
+
+#[test]
+fn closing_the_live_question_returns_to_the_oldest_open_question() {
+    let mut app = two_open_questions(false);
+    let screen = draw(&app, 90, 40);
+    app.event(click(row_of(&screen, "Second question")));
+    let mut value = serde_json::to_value(app.turns()[0].clone()).unwrap();
+    for list in ["shown", "attention"] {
+        value[list][1]["state"] = json!("answered");
+        value[list][1]["answer"] = json!("Next");
+    }
+    app.frame(snap(2, vec![value]));
+    app.event(key(KeyCode::Esc));
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "❯ 1. Main"), 1, "{screen:#?}");
+    let action = press(&mut app, KeyCode::Char('1'));
+    assert!(matches!(action, Action::Answer { question_id, .. } if question_id == "q1"));
+}
+
+#[test]
+fn the_live_picker_shows_the_agents_recommendation_reason() {
+    let mut value = a_question_then_a_message(json!({"request_id":"q1",
+        "recommended":"main", "recommendation_reason":"Keep the stable branch."
+    }));
+    value["status"] = json!("running");
+    let app = app_with(vec![value]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "❯ 1. Main recommended"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "Keep the stable branch."), 1, "{screen:#?}");
+}
+
+#[test]
+fn switching_live_questions_keeps_each_forms_answers() {
+    let mut app = two_open_questions(false);
+    let mut first = form();
+    first.schema = three_fields();
+    let mut second = first.clone();
+    second.id = "q2".into();
+    app.questions_read(vec![first, second]);
+    draw(&app, 90, 40);
+    press(&mut app, KeyCode::Char('2'));
+    let screen = draw(&app, 90, 40);
+    app.event(click(row_of(&screen, "Second question")));
+    app.event(key(KeyCode::Esc));
+    press(&mut app, KeyCode::Char('1'));
+    let screen = draw(&app, 90, 40);
+    app.event(click(row_of(&screen, "First question")));
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "Which checks? · 2 of 3 ✓"), 1, "{screen:#?}");
 }

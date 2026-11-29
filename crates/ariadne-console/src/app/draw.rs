@@ -112,6 +112,22 @@ impl Row {
 }
 
 impl App {
+    fn live_question_visible(&self) -> bool {
+        let Some((question, _)) = self.question() else {
+            return true;
+        };
+        let layout = self.layout.borrow();
+        layout
+            .items
+            .iter()
+            .enumerate()
+            .skip(layout.top)
+            .take(
+                usize::from(layout.area.height).saturating_sub(usize::from(layout.sign.is_some())),
+            )
+            .any(|(_, item)| matches!(item, Some(Item::Step { step, .. }) if step == &question.id))
+    }
+
     /// Draw the whole screen.
     pub fn render(&self, frame: &mut Draw) {
         self.markdown.sweep();
@@ -207,6 +223,19 @@ impl App {
             }
         };
         self.draw_transcript(frame, transcript_area);
+        self.layout.borrow_mut().question_waiting = None;
+        if self.question().is_some() && !self.live_question_visible() && transcript_area.height > 0
+        {
+            let mut smaller = transcript_area;
+            smaller.height -= 1;
+            self.draw_transcript(frame, smaller);
+            let y = transcript_area.y + transcript_area.height - 1;
+            self.layout.borrow_mut().question_waiting = Some(y);
+            frame.render_widget(
+                Paragraph::new(Line::styled("◇ question waiting", WARNING)),
+                Rect::new(transcript_area.x, y, transcript_area.width, 1),
+            );
+        }
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
         frame.render_widget(Paragraph::new(Text::from(attention)), attention_area);
@@ -265,6 +294,15 @@ impl App {
             && let Some(head) = blocks.start(&Block::Item(item))
         {
             top = head.saturating_sub(row);
+        }
+        if self.reveal_question.replace(false)
+            && let Some((question, _)) = self.question()
+            && let Some(at) = rows.iter().position(|row| {
+                matches!(&row.item,
+                Some(Item::Step { step, .. }) if step == &question.id)
+            })
+        {
+            top = at.saturating_sub(1);
         }
         let mut revealed = None;
         if self.reveal.replace(false)
@@ -1084,7 +1122,7 @@ impl App {
         (Line::from(spans), shown)
     }
 
-    /// The pending permission or the open question, above the input.
+    /// The pending permission above the input.
     fn attention_lines(&self, width: usize, most: usize) -> Vec<Line<'static>> {
         let mut lines = match self.permission() {
             Some(permission) => {
@@ -1093,7 +1131,7 @@ impl App {
                 self.answerable.set(whole);
                 lines
             }
-            None => self.form_lines(width, most).unwrap_or_default(),
+            None => Vec::new(),
         };
         // The top rule of the input box closes the bar, so the bar draws no
         // rule of its own under it.
@@ -2336,6 +2374,18 @@ impl App {
                 } else {
                     self.message_rows(&theme::QUESTION_ACTOR, &question.question, width, rows);
                 }
+                if question.state == QuestionState::Open
+                    && self
+                        .question()
+                        .is_some_and(|(live, _)| live.id == question.id)
+                    && let Some(lines) = self.form_lines(width.saturating_sub(2), usize::MAX)
+                {
+                    for mut line in lines {
+                        line.spans.insert(0, Span::raw("  "));
+                        rows.push(Row::of(line, None));
+                    }
+                    return;
+                }
                 let body = |text: &str, hang: usize, style: Style, rows: &mut Vec<Row>| {
                     for mut line in self
                         .markdown
@@ -2345,7 +2395,11 @@ impl App {
                         rows.push(Row::of(line, None));
                     }
                 };
-                if let Some(schema) = &question.form {
+                if let Some(schema) = question.form.as_ref().or_else(|| {
+                    self.forms
+                        .get(&question.request_id)
+                        .map(|form| &form.schema)
+                }) {
                     let fields = crate::fields::form_fields(schema, &question.question);
                     for field in &fields {
                         // An untitled field carries the question as its title. With

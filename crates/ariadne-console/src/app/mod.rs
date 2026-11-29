@@ -344,6 +344,7 @@ struct Layout {
     blocks: Blocks,
     /// The row of the sign of new lines below the view, while it shows.
     sign: Option<u16>,
+    question_waiting: Option<u16>,
     /// The rows of the plan above the input.
     plan: Rect,
     /// The row of the strip of subagent links, and the columns of each link
@@ -474,8 +475,10 @@ pub struct App {
     /// Whether the last draw showed the whole call of the pending
     /// permission and its picked option, so that Enter may answer it.
     answerable: Cell<bool>,
-    /// How far the person is through the open question.
-    form: FormState,
+    /// The answers and picks of each open question.
+    form: HashMap<String, FormState>,
+    live_question: Option<String>,
+    reveal_question: Cell<bool>,
     /// The forms of the open questions, by question id.
     forms: HashMap<String, QuestionDto>,
     /// The questions the host was asked about once already.
@@ -550,7 +553,9 @@ impl App {
             dismissed: false,
             picked: (String::new(), None),
             answerable: Cell::new(false),
-            form: FormState::default(),
+            form: HashMap::new(),
+            live_question: None,
+            reveal_question: Cell::new(false),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
             question_failures: 0,
@@ -1129,7 +1134,7 @@ impl App {
         let mut questions: Vec<&QuestionStepDto> = self
             .turns()
             .iter()
-            .flat_map(|turn| turn.attention.iter())
+            .flat_map(|turn| self.held_steps(&turn.id))
             .filter_map(|step| match step {
                 StepDto::Question(question) if question.state == QuestionState::Open => {
                     Some(question)
@@ -1142,13 +1147,14 @@ impl App {
         questions
     }
 
-    /// The question the form answers: the oldest open one, while no
-    /// permission waits. With its form, where the host has read it.
+    /// The live question, or the oldest open question.
     fn question(&self) -> Option<(&QuestionStepDto, Option<Form>)> {
-        if self.permission().is_some() {
-            return None;
-        }
-        let question = self.open_questions().into_iter().next()?;
+        let questions = self.open_questions();
+        let question = questions
+            .iter()
+            .copied()
+            .find(|q| self.live_question.as_deref() == Some(&q.request_id))
+            .or_else(|| questions.first().copied())?;
         let form = self.forms.get(&question.request_id).map(|form| {
             (
                 form.message.clone(),
@@ -1156,6 +1162,29 @@ impl App {
             )
         });
         Some((question, form))
+    }
+
+    /// Keep a question live when the cursor leaves it.
+    fn activate_question(&mut self) {
+        if let Some(Item::Step { step, .. }) = &self.cursor
+            && let Some(question) = self.open_questions().into_iter().find(|q| &q.id == step)
+        {
+            self.live_question = Some(question.request_id.clone());
+        }
+    }
+
+    /// Return to the tab and turn that contain the live question.
+    fn reveal_live_question(&mut self) {
+        let Some((question, _)) = self.question() else {
+            return;
+        };
+        let turn = question.turn_id.clone();
+        let lane = question.lane.clone();
+        let tab = (lane != MAIN_LANE && self.has_tab(&lane)).then_some(lane);
+        self.show(tab);
+        self.open.insert(Item::Turn(turn));
+        self.reveal.set(false);
+        self.reveal_question.set(true);
     }
 
     /// Handle one terminal event other than a resize. The caller does what
@@ -1280,7 +1309,11 @@ impl App {
         }
         match self.zone {
             Zone::Input => self.input_key(key),
-            Zone::Transcript => self.transcript_key(key),
+            Zone::Transcript => {
+                let action = self.transcript_key(key);
+                self.activate_question();
+                action
+            }
         }
     }
 
@@ -1289,6 +1322,11 @@ impl App {
         let modified_enter = key
             .modifiers
             .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT);
+
+        if let Some(action) = self.form_key(key) {
+            self.edited();
+            return action;
+        }
 
         if let Some(permission) = self.permission() {
             let count = permission.options.len();
@@ -1323,10 +1361,6 @@ impl App {
             }
         }
 
-        if let Some(action) = self.form_key(key) {
-            self.edited();
-            return action;
-        }
         if let Some(action) = self.suggest_key(key) {
             return action;
         }
@@ -1377,6 +1411,7 @@ impl App {
         {
             self.cursor = self.end(true);
         }
+        self.activate_question();
         self.reveal.set(true);
     }
 
@@ -1500,6 +1535,7 @@ impl App {
             (Some(at), false) => Some(at.saturating_sub(1)),
         };
         self.cursor = next.and_then(|at| items.get(at).cloned());
+        self.activate_question();
         self.reveal.set(true);
     }
 
@@ -1631,6 +1667,10 @@ impl App {
                     }
                     return Action::None;
                 }
+                if self.layout.borrow().question_waiting == Some(mouse.row) {
+                    self.reveal_live_question();
+                    return Action::None;
+                }
                 // A click on the sign of new lines returns to the end.
                 if self.layout.borrow().sign == Some(mouse.row) {
                     self.follow();
@@ -1659,6 +1699,7 @@ impl App {
                     Some(Some((item, head, more))) => {
                         self.zone = Zone::Transcript;
                         self.cursor = Some(item.clone());
+                        self.activate_question();
                         if more {
                             self.whole.insert(item);
                         } else if head {

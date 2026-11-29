@@ -321,15 +321,18 @@ counts from output that does not say them (section 7).
 
 | State | Appearance |
 | --- | --- |
-| Pending, in the transcript | `◇ Question` in yellow, the text, numbered choices, dim descriptions, the accent `recommended` tag |
-| Pending, in the bar | `─ ◇ question ─` or `─ ◇ <title> · 1 of 3 ○ ○ ○ ─`, the choices, `❯` on the pick |
+| Open, not live | `◇ Question` in yellow, the text, plain numbered choices and dim descriptions |
+| Live, in its transcript message | `◇ Question`, text, then `─ ◇ question ─` or the title, position and answer marks; `❯` marks the pick |
+| Off screen | `◇ question waiting` above the input; the first answer key or a click scrolls back |
+| Selection | The oldest open question starts live; the cursor or a click selects another; input focus keeps it live |
+| Permission pending | The live question still takes answer keys |
 | Reading | `reading the question…` under the rule |
 | Text field | `Type your answer in the box.` |
 | Invalid | `<title> needs an answer.` |
 | Answered | `▸ ✓ Answered · <answer>` |
 | Declined or cancelled | `▸ ⊘ Declined`, `▸ ⊘ Cancelled` |
 | Expanded | the whole question, its choices and the answer |
-| Narrow | the rule and the pick stay in sight on a short screen |
+| Narrow | the transcript scrolls through the whole picker |
 | Keys | Up, Down, 1 to 9, Space, Tab, Enter, Esc declines |
 
 ### Permission request (rule 48)
@@ -568,14 +571,11 @@ The tail keeps the summary and the failures that a test runner prints last.
  ▎ Plan the migrations
  ◇ Question
    How should database migrations run?
-   Migrations
-   1. Automatically on startup
-   2. An explicit migration command recommended
-   3. An external migration service
-─ ◇ question ───────────────────────────────────────────────────────────────────────────────────────
-    1. Automatically on startup
-  ❯ 2. An explicit migration command recommended
-    3. An external migration service
+   ─ ◇ question ─────────────────────────────────────────────────────────────────────────────────────
+       1. Automatically on startup
+     ❯ 2. An explicit migration command recommended
+       3. An external migration service
+   ──────────────────────────────────────────────────────────────────────────────────────────────────
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯ Enter answers the question
 ────────────────────────────────────────────────────────────────────────────────────────────────────
