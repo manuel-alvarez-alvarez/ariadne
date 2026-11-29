@@ -253,7 +253,7 @@ A disabled integration has no worker, regardless of its retained hook status.
   and a retry that works goes `live` and `WakeOnly` with no restart:
   `webhooks.rs::a_rights_refusal_polls_and_a_timer_retry_goes_live_without_a_restart`.
 - A rights refusal retries no hook with the URL withdrawn, the switch off, or the integration disabled:
-  `webhooks.rs::a_rights_refusal_retries_no_hook_with_the_url_withdrawn_the_switch_off_or_disabled`.
+  `webhooks.rs::flaky::a_rights_refusal_retries_no_hook_with_the_url_withdrawn_the_switch_off_or_disabled`.
 - The row stores a rights refusal, and a new forge identity clears it:
   `store.rs::a_rights_refusal_is_stored_and_a_new_forge_identity_clears_it`.
 - The table shows amber `polling` on a rights refusal, with both causes, the refresh command and the switch:
