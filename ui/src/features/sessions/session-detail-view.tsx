@@ -251,6 +251,7 @@ export function SessionDetailView({
   const agent = live?.agent ?? session.model.split(":")[0]
   const effort = live?.effort ?? session.effort
   const mode = live ? modeName(live) : null
+  const showHost = usePanelShowsHost()
 
   // Replaces rather than pushes: which half of a session is on screen is not a
   // step of its own, and Back should leave the session, not walk its tabs.
@@ -316,9 +317,11 @@ export function SessionDetailView({
             ) : null}
             {seat ? <Fact label="Seat">{SEAT_LABELS[seat]}</Fact> : null}
             {step ? <Fact label="Step">{step}</Fact> : null}
-            <Fact label="Host">
-              <HostLabel host={live?.host ?? host} />
-            </Fact>
+            {showHost ? (
+              <Fact label="Host">
+                <HostLabel host={live?.host ?? host} />
+              </Fact>
+            ) : null}
             <Fact label="Agent">{agent}</Fact>
             {effort ? <Fact label="Effort">{effort}</Fact> : null}
             {mode ? <Fact label="Mode">{mode}</Fact> : null}
@@ -346,7 +349,7 @@ export function SessionDetailView({
                 until it reports anything, which is a number and not a blank: an
                 agent that has spent nothing is what a session just spawned is. */}
             <Fact label="Tokens">
-              <TokenFigure usage={session.usage} />
+              <TokenFigure usage={live?.usage ?? session.usage} />
             </Fact>
             {session.attention_reason ? (
               <Fact label="Needs attention since">

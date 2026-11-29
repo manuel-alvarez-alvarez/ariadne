@@ -8,7 +8,8 @@ import { useSettingsStore } from "@/stores/settings"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { aSession } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
-import { aSnapshot, aTurn } from "@/test/trajectory"
+import { stubHosts } from "@/test/hosts"
+import { anUpdate, aSnapshot, aTurn } from "@/test/trajectory"
 
 import { SessionDetailView, SessionPanelHeader } from "./session-detail-view"
 
@@ -84,23 +85,56 @@ function readFacts() {
     source.succeed()
     source.emit("snapshot", snapshot)
   })
+  return { source, snapshot }
 }
 
-it("holds the seat, the step, the host, the agent, the effort, the mode and the tokens in the open facts", () => {
+it("holds the seat, the step, the agent, the effort, the mode and the tokens in the open facts, and no host with only local listed", () => {
   renderPanel()
   readFacts()
 
   const labels = within(document.body)
     .getAllByText(/^(Seat|Step|Host|Agent|Effort|Mode|Tokens|Model|Context)$/)
     .map((one) => one.textContent)
-  expect(labels).toEqual(["Seat", "Step", "Host", "Agent", "Effort", "Mode", "Tokens"])
+  expect(labels).toEqual(["Seat", "Step", "Agent", "Effort", "Mode", "Tokens"])
   const value = (label: string) => screen.getByText(label).nextElementSibling?.textContent
   expect(value("Seat")).toBe("Reviewer")
   expect(value("Step")).toBe("review")
-  expect(value("Host")).toBe("build-1")
   expect(value("Agent")).toBe("codex-acp")
   expect(value("Effort")).toBe("high")
   expect(value("Mode")).toBe("Code")
+})
+
+it("names the host in the open facts when a named host is listed", async () => {
+  stubHosts({})
+  renderPanel()
+  readFacts()
+
+  const label = await screen.findByText("Host")
+  expect(label.nextElementSibling?.textContent).toBe("build-1")
+})
+
+it("follows the tokens of the trajectory in the open facts", () => {
+  renderPanel()
+  const { source, snapshot } = readFacts()
+  const tokens = () => screen.getByText("Tokens").nextElementSibling?.textContent ?? ""
+  const before = tokens()
+
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        {
+          op: "session_patch",
+          session: {
+            ...snapshot.session,
+            usage: { input_tokens: 123_000, output_tokens: 45_000, cached_input_tokens: 0 },
+          },
+        },
+      ]),
+    ),
+  )
+  expect(tokens()).not.toBe(before)
+  expect(tokens()).toContain("123k")
 })
 
 it("shows no fact two times: the model, the context and the cost stay in the console row", () => {
@@ -110,7 +144,6 @@ it("shows no fact two times: the model, the context and the cost stay in the con
   // The row of the console holds them, once.
   expect(screen.getAllByLabelText("Model: opus")).toHaveLength(1)
   expect(screen.getAllByLabelText("Context used: 25%")).toHaveLength(1)
-  expect(screen.getAllByText("build-1")).toHaveLength(1)
 
   fireEvent.click(screen.getByRole("button", { name: "Collapse session facts" }))
   // Folded, the panel shows no model or tokens of its own.
