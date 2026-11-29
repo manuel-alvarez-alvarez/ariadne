@@ -79,8 +79,12 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 36. `POST /v1/sessions/{id}/console/cancel` takes an optional body, `{"subagent_id"}`. Named, it cancels that subagent's turn (021 rule 16) instead of the session's own, which is left as it is; the body omitted, or `subagent_id` omitted, cancels the session's own turn as before. It refuses with `409` a subagent that is unknown, has already ended, or was never said to be cancellable.
 37. Ended with the inline attach pane. Rule 48 shows an open question above the input.
 38. An agent form uses one question per step above the input.
-    The header shows its title, or "question", its position when multiple questions exist, and answer marks.
-    The question text precedes numbered choices. Descriptions use the dim style.
+    The question itself is a message of the transcript (rule 41). The area above the input holds only the answer bar.
+    The bar has a top rule with the label "question", as the permission picker has.
+    In a form of several questions, the label is the title, the position and the answer marks.
+    Under the rule is the text of the question, where its field description differs from the message, then the numbered choices of the question and the own-answer entry. Descriptions use the dim style.
+    A field that takes text shows "Type your answer in the box." in place of choices.
+    While the form is read, the bar shows "reading the question…" under the rule.
     A case-insensitive "(Recommended)" suffix becomes an accent "recommended" tag.
     - An Other companion is a plain string field after its choice field, with key `<choice key>_custom`.
       Claude sends `question_N` and `question_N_custom`. Codex and OpenCode send no companion.
@@ -125,11 +129,23 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Each agent message is an Assistant message, including while text arrives.
     Each message keeps its untrusted highlight (rule 62).
     Messages and questions stay in turn order, with each run between them as one collapsible.
-    Each question shows whole with its own glyph, its options and its answer when answered.
-    The form above the input still answers an open question (rule 48).
+    Each question is a message with the glyph `?`, the label `Question` and the body indent of the other messages.
+    Its body is the question text as Markdown, then the field title of the step where it differs.
+    Each choice is on its own line, numbered, with its description under it in the dim style.
+    The recommended choice has an accent `recommended` tag, and the agent's reason under it where the agent gave one.
+    The tag follows the last row of the label where it fits, else it takes a row of its own.
+    The step's recommended option and a "(Recommended)" suffix (rule 38) both mark a choice so.
+    An answered question is followed by its answer as a User message.
+    A declined or a cancelled question shows one status line, `declined` or `cancelled`, in its body.
+    The answer bar above the input answers an open question (rule 48).
     Tests: `ariadne-console::app::tests::segments_show_whole_messages_and_a_separate_run_handle`,
     `::each_actor_keeps_its_whole_markdown_and_untrusted_highlight`,
     `::an_answered_segment_question_keeps_its_options_and_answer`,
+    `::a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message`,
+    `::a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix`,
+    `::a_recommended_label_that_fills_its_row_keeps_the_whole_tag`,
+    `::a_declined_or_cancelled_question_shows_one_status_line_and_no_answer`,
+    `::the_text_of_a_question_form_draws_as_markdown`,
     `::a_shown_message_takes_text_even_outside_the_live_step_window`,
     `::a_completed_turn_keeps_a_message_received_before_its_header`,
     `::a_run_handle_counts_each_status_and_a_turn_divider_has_its_times`,
@@ -195,7 +211,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 47. A resize draws the whole screen again from the view, at the new size. No line is lost. The top item of the view stays at the top.
     The screen on an ANSI terminal is the screen that the test backend draws.
 48. A pending permission and an open question show above the input.
-    The active question and selected answer stay visible after resize when there is room for them.
+    The top rule of the answer bar and the selected choice stay visible after a resize and on a short screen.
     The permission takes the keys of rule 12: Up, Down and a number pick, and Enter sends the option.
     Failed question reads retry at most three times per snapshot; a reconnect permits another attempt.
     The question is the form of rule 38. The console reads its form from `GET /v1/sessions/{id}/questions`.
@@ -209,6 +225,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 50. On leaving, the console keeps the existing printed format, distinct from the interactive transcript of rules 41 and 42.
     It prints the turns that this attach showed, folded, as `ariadne session logs` prints them.
     It prints the newest 20 at most, then a hint to `ariadne session logs <id> --steps`.
+    The question message and the answer bar of rules 38 and 41 do not change this printed format.
     A session that ended before the attach leaves after its snapshot.
 51. An open tool call step reads its detail from the detail route (040) and shows it by its kind.
     A command shows its command only when the text of its row does not hold the whole command, then its working directory, its output and its exit code.
@@ -216,7 +233,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     An edit shows each file as a coloured diff.
     A read shows the path and the line, then the file text coloured by the grammar of its language.
     A search and a fetch show what they looked for and what they found. Any other call shows its content, under its raw input as coloured JSON.
-    A text draws by its kind. Text that parses whole as JSON, in a call's content, a fetch or the raw view, draws indented and coloured as a `json` block is.
+    A text draws by its kind. Text that parses whole as JSON, in a call's content, a fetch or the raw view, draws indented and coloured as a `json` block is, with the keys of each object in the order of the source text.
     Any other text of a generic call or a fetch, a note, an error, other open steps, the question of a permission and the text of a question form draw as Markdown.
     A command's output and a search's results stay plain and exact.
     An output keeps its last 12 lines. A diff, a file and raw JSON keep their first 24 lines.
@@ -224,7 +241,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A change of `detail_rev` reads the detail again.
     A host that cannot read the detail shows the text of the step and the reason.
     Any other open step shows its whole text under its row.
-52. In the transcript zone, `r` shows the raw input and the raw output of the tool call at the cursor, as indented, coloured JSON. The permission answer and its deciders show under it as in the detail.
+52. In the transcript zone, `r` shows the raw input and the raw output of the tool call at the cursor, as indented, coloured JSON, with the keys in the order of the source text. The permission answer and its deciders show under it as in the detail.
     The console reads them with `raw=true`. A second `r` shows the detail again.
 53. A strip of links opens the subagents of the session. It replaces the tab bar. It is the first row of the area above the input, so the plan line (rule 54), a pending permission and an open question (rule 48) follow it, then the input, and the top row of the screen belongs to the transcript. It links each subagent that runs now and each subagent of the newest turn, in start order.
     The console shows no strip while no subagent qualifies and `main` is open, and the transcript uses the row.
@@ -357,11 +374,11 @@ Number selection and question navigation use
 31. Rule 45: `ariadne-console::app::tests::the_cursor_walks_turns_and_steps_with_the_arrows_and_j_and_k`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `::home_and_end_go_to_the_first_and_the_newest_turn`, `::y_copies_the_item_at_the_cursor_to_the_clipboard`, `ariadne-cli::commands::console::app::tests::y_puts_the_text_on_the_clipboard_through_osc_52`, `::the_line_at_the_cursor_is_reversed_across_the_width_in_one_style`. The cursor on a changed stream and Left: `ariadne-console::app::tests::the_cursor_stays_on_its_item_as_the_stream_changes_and_goes_to_the_nearest_drawn_item`, `::left_on_a_step_with_no_run_above_it_keeps_the_cursor_on_a_drawn_item`.
 32. Rule 46: `ariadne-console::app::tests::the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::after_a_block_closes_the_next_wheel_notch_or_page_key_moves_the_view_at_once`, `::a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows`, `::a_read_of_older_steps_keeps_the_top_item_of_the_view_in_place`, `::a_step_that_moves_into_a_closed_run_above_the_view_keeps_the_view_in_place`, `::a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_them`, `::the_cursor_stays_above_the_new_lines_sign_as_down_moves_it`. The daemon terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
 33. Rule 47: `ariadne-console::app::tests::a_resize_draws_the_whole_screen_again_and_loses_no_line`, `::the_screen_on_an_ansi_terminal_reads_back_as_the_test_backend_draws_it`, `::a_resize_keeps_the_top_item_of_the_view_at_the_top`.
-34. Rule 48: `ariadne-console::app::tests::a_pending_permission_shows_above_the_input_and_enter_sends_the_picked_option`, `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`, `::escape_declines_the_open_question`, `::question_reads_retry_after_failure_and_reconnect`, `::the_selected_permission_option_stays_visible_after_resize_and_answers`, `::the_active_question_and_choice_stay_visible_after_resize_and_answer`.
+34. Rule 48: `ariadne-console::app::tests::a_pending_permission_shows_above_the_input_and_enter_sends_the_picked_option`, `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`, `::escape_declines_the_open_question`, `::question_reads_retry_after_failure_and_reconnect`, `::the_selected_permission_option_stays_visible_after_resize_and_answers`, `::the_active_question_and_choice_stay_visible_after_resize_and_answer`, `::a_short_screen_keeps_the_rule_of_the_bar_and_the_selected_choice`, `::a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_the_bar`, `::a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line`, `::a_field_that_takes_text_shows_where_to_type_under_the_rule_of_the_bar`.
 35. Rule 49: `ariadne-cli::commands::console::app::tests::prompt_history_reaches_past_the_trajectory_page`, `ariadne-console::app::history::tests::the_history_reaches_back_through_the_older_pages_oldest_first`, `::a_page_that_cannot_be_read_ends_the_reach_with_what_it_has`, `ariadne-console::app::tests::a_slash_opens_the_session_commands_and_tab_completes_the_pick`, `::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::a_refused_prompt_is_said_under_the_transcript_and_is_no_longer_queued`, `::one_ctrl_c_keeps_the_console_and_the_second_leaves_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`.
 36. Rule 50: `ariadne-console::app::tests::the_farewell_prints_at_most_twenty_folded_turns_and_a_hint_to_the_log`, `::a_session_that_has_ended_leaves_after_its_snapshot`, `ariadne-cli::commands::console::app::tests::the_console_closing_says_whether_the_session_still_runs`.
 37. Rule 51: `ariadne-console::app::tests::generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_coloured`, `::an_open_generic_call_shows_its_input_as_coloured_json_above_its_output`, `::command_output_that_is_json_stays_plain_and_exact`, `::a_note_draws_as_markdown`, `::the_permission_question_draws_as_markdown`, `::the_text_of_a_question_form_draws_as_markdown`, `ariadne-console::app::tests::an_open_command_shows_the_command_and_its_output_folded_then_whole`, `::an_open_edit_shows_its_change_as_a_coloured_diff`, `::an_open_read_shows_the_file_in_its_language`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `ariadne-cli::commands::console::app::tests::the_host_reads_a_detail_and_the_steps_of_a_subagent_from_their_routes`, `ariadne-client::tests::a_step_detail_sends_its_route_and_reads_the_typed_detail`, `::an_open_command_shows_the_command_only_when_its_row_cut_it`, `::an_open_command_shows_the_command_when_its_multiline_title_lost_lines_to_its_row`, `::an_unrelated_second_title_line_does_not_make_the_detail_repeat_a_whole_command`, `::a_call_whose_detail_failed_still_shows_its_permission_answer_and_deciders`, `::the_open_detail_of_a_call_shows_its_permission_answer_and_each_decider`, `::the_raw_view_of_a_call_still_shows_its_permission_answer_and_deciders`, `::the_raw_view_draws_its_json_coloured`.
-38. Rule 52: `ariadne-console::app::tests::r_shows_the_raw_input_and_output_of_the_call_at_the_cursor`, `::the_raw_view_of_a_call_still_shows_its_permission_answer_and_deciders`, `::the_raw_view_draws_its_json_coloured`.
+38. Rule 52: `ariadne-console::app::tests::r_shows_the_raw_input_and_output_of_the_call_at_the_cursor`, `::the_raw_view_of_a_call_still_shows_its_permission_answer_and_deciders`, `::the_raw_view_draws_its_json_coloured`, `::the_input_of_a_generic_call_and_the_raw_view_keep_the_key_order_of_the_source`.
 39. Rule 53, the strip: `ariadne-console::app::tests::the_row_above_the_input_is_a_strip_of_the_subagents_in_start_order_and_main_joins_it_in_a_tab`, `::the_strip_links_each_running_subagent_and_each_subagent_of_the_newest_turn`, `::no_strip_shows_in_main_while_no_subagent_runs_or_belongs_to_the_newest_turn`, `::an_open_older_subagent_shows_in_the_strip_after_a_main_link`, `::a_click_on_a_link_of_the_strip_changes_the_tab`, `::the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_the_permission`, `::the_strip_and_the_plan_line_come_before_an_open_question_and_the_input`, `::a_short_screen_keeps_the_strip_with_the_input_and_the_status_row`, `::a_session_with_no_subagent_shows_no_tab_bar_and_the_transcript_uses_the_row`, `::a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen`, `::from_five_columns_the_active_tab_its_mark_and_the_edge_marks_fit_whole`.
     The summary row and the tab: `::a_subagent_in_main_is_one_summary_row_that_does_not_open_in_place`, `::enter_on_a_summary_row_opens_the_tab_of_its_subagent_with_the_rows_of_main`, `::a_click_on_a_summary_row_opens_the_tab_of_its_subagent`, `::a_shown_subagent_tab_is_read_again_when_its_turn_completes`, `ariadne-cli::commands::console::app::tests::the_host_reads_a_detail_and_the_steps_of_a_subagent_from_their_routes`.
     The keys, the places and the input: `ariadne-console::app::tests::ctrl_n_and_ctrl_p_move_between_tabs_and_escape_returns_to_main`, `::each_tab_keeps_its_own_scroll_position_and_cursor_row`, `::the_input_sends_to_the_session_from_a_subagent_tab`.
@@ -393,6 +410,8 @@ Number selection and question navigation use
 49. Rule 63: a key and a click take effect while a read is under way (`ariadne-console::app::tests::a_key_and_a_click_take_effect_while_a_read_is_under_way`) and while the stream sends with no pause (`::keys_take_effect_while_the_stream_sends_updates_with_no_pause`). A draw renders only the Markdown of a changed block (`::a_draw_renders_the_markdown_of_a_changed_block_only`), also for a permission and a question form and a new pick (`::a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick`, `::a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick`). The loop draws one time for each event (`::the_loop_draws_the_screen_one_time_for_each_event`). A read that ends after a reconnect leaves the new view as it is (`::a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is`). A detail read that ends after the raw read keeps the raw view (`::a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view`). A detail read of an older revision that ends last changes nothing (`::a_detail_read_of_an_older_revision_that_ends_last_changes_nothing`). A failed read shows its error (`::question_reads_retry_after_failure_and_reconnect`, `::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`). The daemon terminal route behaves the same (`crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`).
 
 ## Known gap
+
+A closed form of several questions shows only what its trajectory step holds: the message and the first choice field, with the answer. The later questions of the form do not show in the transcript of the terminal console. The console reads no event of the session to find them.
 
 A late tool of an older run that the reader has not opened shows in the newest run until the reader opens that older run. The live steps do not tell a late tool from a new one, and the API gives no place for each step.
 

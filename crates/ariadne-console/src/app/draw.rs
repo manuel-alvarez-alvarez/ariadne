@@ -1871,20 +1871,63 @@ impl App {
             }
             StepDto::Question(question) => {
                 self.message_rows("Question", "?", &question.question, width, rows);
-                if !question.hint.is_empty() {
-                    self.message_rows("Hint", "·", &question.hint, width, rows);
-                }
-                for (index, option) in question.options.iter().enumerate() {
-                    let description = option.description.as_deref().unwrap_or_default();
-                    for line in self.markdown.render(
-                        &format!("{}. {} {description}", index + 1, option.label),
-                        width.saturating_sub(2),
-                    ) {
+                let body = |text: &str, hang: usize, style: Style, rows: &mut Vec<Row>| {
+                    for mut line in self
+                        .markdown
+                        .styled(text, width.saturating_sub(hang), style)
+                    {
+                        line.spans.insert(0, Span::raw(" ".repeat(hang)));
                         rows.push(Row::of(line, None));
                     }
+                };
+                if !question.hint.is_empty() && question.hint != question.question {
+                    body(&question.hint, 2, QUESTION, rows);
                 }
-                if let Some(answer) = &question.answer {
-                    self.message_rows("Answer", "✓", answer, width, rows);
+                for (index, option) in question.options.iter().enumerate() {
+                    let number = format!("{}. ", index + 1);
+                    let hang = 2 + number.len();
+                    let (label, suffixed) = super::form::recommended(&option.label);
+                    let tagged = suffixed || question.recommended.as_deref() == Some(&option.id);
+                    let mut lines =
+                        self.markdown
+                            .styled(label, width.saturating_sub(hang), Style::new());
+                    if tagged {
+                        // The tag follows the label where its last row has
+                        // room, else it takes a row of its own.
+                        const TAG: &str = "recommended";
+                        match lines.last_mut() {
+                            Some(last) if hang + last.width() + 1 + TAG.len() <= width => {
+                                last.spans.push(Span::styled(format!(" {TAG}"), ASK));
+                            }
+                            _ => lines.push(Line::styled(TAG, ASK)),
+                        }
+                    }
+                    for (row, mut line) in lines.into_iter().enumerate() {
+                        let lead = match row {
+                            0 => format!("  {number}"),
+                            _ => " ".repeat(hang),
+                        };
+                        line.spans.insert(0, Span::raw(lead));
+                        rows.push(Row::of(line, None));
+                    }
+                    if let Some(description) = &option.description {
+                        body(description, hang, DIM, rows);
+                    }
+                    if let Some(reason) = question.recommendation_reason.as_deref()
+                        && tagged
+                    {
+                        body(reason, hang, DIM, rows);
+                    }
+                }
+                match question.state {
+                    QuestionState::Answered => {
+                        if let Some(answer) = &question.answer {
+                            self.message_rows("User", "❯", answer, width, rows);
+                        }
+                    }
+                    QuestionState::Declined => body("declined", 2, DIM, rows),
+                    QuestionState::Cancelled => body("cancelled", 2, DIM, rows),
+                    QuestionState::Open => {}
                 }
             }
             _ => {}

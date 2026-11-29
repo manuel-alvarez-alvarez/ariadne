@@ -1503,7 +1503,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       goes down removes no label from the rows that stay.
     - A saved pick that `GET /v1/hosts` no longer lists counts as All.
     - The goal, task and session panels name their host when a named host is
-      listed, under any pick.
+      listed, under any pick. The session panel names it in its open facts
+      (rule 99e1), and in its heading while the facts are folded.
     - With only `local` listed, no row and no panel shows a host.
     The goal panel's copy menu copies `ariadne attach <id> --host NAME` for a
     goal of a named host.
@@ -1824,9 +1825,9 @@ the ops of each update by id.
 99. The status row (`trajectory/status-slot.tsx`), the dock above the
     composer (`trajectory/dock-slot.tsx`) and the find control
     (`trajectory/find-slot.tsx`) are named mount points, each in its own
-    file. The status rows show the session's state, the running turn and the
-    session's facts (rule 99b)
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the session's status, the running turn and the token totals in the status row`).
+    file. The status row shows the session's state, the running turn, the model, the
+    context and the cost (rule 99b)
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the session's status and the running turn in the status row, and no token totals`).
 
 #### The live state of the session
 
@@ -1844,65 +1845,59 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     as the same line, closed. A removed plan and a plan with no entries show
     nowhere
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the composer while a plan has an open entry, and a finished plan in its turn`).
-99b. Two status rows show under the composer, one line each. Row 1 shows the
-    state icon, the state word and, while a turn runs, its clock. The state
-    word is one of `starting`, `idle`, `thinking`, `running <title of the
-    tool>`, `waiting for you`, `failed` and `ended`. It comes from the
-    `session.status` of the trajectory, and from the status of the session row
-    only until the first snapshot. `thinking` and `running` show only while
-    `session.running_turn_id` names a turn, and the composer shows Stop only
-    then (rule 22). `waiting for you` shows in the warning colour while a
-    permission or a question is open, whether a turn runs or not. The title of the tool is cut with an
-    ellipsis and takes no more than half of the row
+99b. One status row shows under the composer, on one line. It shows, in this
+    order: the state icon, the state word with the title of the tool, the clock
+    of the running turn, the model, the context and the cost. The row shows no
+    other fact. The state word is one of `starting`, `idle`, `thinking`,
+    `running <title of the tool>`, `waiting for you`, `failed` and `ended`. It
+    comes from the `session.status` of the trajectory, and from the status of
+    the session row only until the first snapshot. `thinking` and `running`
+    show only while `session.running_turn_id` names a turn, and the composer
+    shows Stop only then (rule 22). `waiting for you` shows in the warning
+    colour while a permission or a question is open, whether a turn runs or
+    not. The title of the tool is cut with an ellipsis and takes no more than
+    half of the row
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
     `::shows waiting for you in the warning colour while a permission or a question is open`,
     `::shows waiting for you for an open question while no turn runs`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the state word and the busy state from the trajectory once its snapshot came`,
-    `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`).
-    Row 2 shows these facts, in this order: the seat, the step, the host, the
-    agent, the model, the effort, the mode, the context, the tokens and the
-    cost. The seat, the step, the host, the agent, the model and the effort
-    come from the session state of the trajectory, and a `session_patch`
-    moves them: no URL parameter says them. A fact the state does not have is
-    left out. The host shows as its pill (rule 82). The mode shows one time,
-    from `session.mode`, else from the config option of category `mode`, and
-    the model shows by the name of its config option where there is one. The
-    context is a share of the window. It shows in the warning colour from 80%
-    and in the danger colour from 95%, compared before the share is rounded. Each fact has an accessible name that
-    says what it is, such as `Model: Opus 5.5` or `Context used: 25%`
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the seat, the step, the host, the agent, the model, the effort, the mode, the context, the tokens and the cost in order, named`,
-    `::takes the seat, the step, the host, the agent, the model and the effort from the session state, and follows a session_patch`,
+    `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`,
+    `::shows the session's status and the running turn in the status row, and no token totals`).
+    The model, the context and the cost come from the session state of the
+    trajectory, and a `session_patch` moves them: no URL parameter says them. A
+    fact the state does not have is left out. The model shows by the name of
+    its config option where there is one. The context is a share of the
+    window. It shows in the warning colour from 80% and in the danger colour
+    from 95%, compared before the share is rounded. Each fact has an accessible
+    name that says what it is, such as `Model: Opus 5.5` or `Context used: 25%`
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the state, the tool, the clock, the model, the context and the cost in one row, named`,
+    `::follows a session_patch in the model of the row`,
     `::shows the context in the warning colour from 80% and in the danger colour from 95%`,
-    `::shows the mode one time when the mode state and a mode option both name it`,
     `::counts no running subagent in the status row, and draws no bar of views for one`).
-    Row 2 drops whole facts when it is too narrow, and never cuts a fact to a
-    part of its words or draws text over other text. The row measures each
-    fact at its whole width and its own width, and drops facts until the rest
-    fit. The rank, the first to drop first: the cost, the tokens, the mode,
-    the effort, the agent, the host, the step, the seat, the model and the
-    context. The seat, the model and the context drop last, and each drops
-    whole when it alone does not fit, so a long model name is never cut. The
-    row leaves out a host that the trajectory does not give. The row also
-    wraps inside a clip of exactly one line, with its padding outside the
-    clip, as a backstop
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::drops whole facts of a narrow second row in rank order, and the seat, the model and the context last`,
-    `::keeps the seat, the model and the context when a long step fills the row`,
+    The seat, the step, the host, the agent, the effort, the mode and the
+    tokens are not in the row: the open session facts of the panel hold them
+    (rule 99e1). This row and the terminal row (008, rule 57) show the same
+    content in the same order.
+    A narrow row cuts the title of the tool first, and keeps a least of 64 px
+    of it. Then it drops whole facts and never cuts one to a part of its words
+    or draws text over other text. The row measures each fact at its whole
+    width, and drops facts until the rest fit. The rank, the first to drop
+    first: the cost, the model, then the context
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::drops whole facts of a narrow row in rank order: the cost, the model, then the context`,
     `::drops a model that is wider than the row whole, never cut`,
-    `::opens a console whose daemon sends no host, and shows no host fact`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`).
     jsdom lays out nothing, so those tests give the widths. The widths have
     a browser proof: headless Chrome 1400 px wide, on the built stylesheet,
-    with the real row over ten facts, a pill for the host and a model name of
-    15 characters. At a panel of 34rem the row showed the seat, the step, the
-    host, the agent, the model, the effort and the context. At 24rem it showed
-    the seat, the step, the model and the context, at 40rem it added the host,
-    the agent, the effort and the mode, and at 50rem it showed all ten. With
-    a step of 37 characters and a host of 33, the row showed the seat, the
-    model and the context at 34rem, and the step also at 40rem. No fact was
-    cut or clipped at any width. A change of the panel width with no new
-    render, from 50rem to 24rem and back, dropped and restored the facts the
-    same way. The row does not count the
+    with the real row, a running tool of 13 characters (and one of 120), a
+    model name of 20 characters, the context and the cost, at a row from 40rem
+    to 4rem wide. The row was 16 px high at every width. At 40rem and 30rem it
+    showed the model, the context and the cost. At 26rem the cost dropped, at
+    22rem the model dropped too, and at 14rem the context dropped, each whole.
+    The tool was cut with an ellipsis from 40rem down, and was 72 px or more
+    wide until its facts had dropped. No fact was cut or clipped at any width,
+    and the row overflowed its own width only at 4rem, below the icon, the
+    clock and the least of the tool. The row does not count the
     running subagents: the strip of rule 99i links them
 99c. A warning note and a compaction always show as lines of their turn,
     whatever the fold, and an error shows as rule 94 says. The console takes
@@ -1929,8 +1924,11 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::marks an answered permission on the row of its call, with who decided`,
     `::marks only what a person or the AI allowed, or anything rejected, and says who in the detail`).
 99e. The title that the agent gives the session shows as the subtitle of the
-    console, under its stream line, and a `session_patch` changes it
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the title that the agent gives as the subtitle of the console`).
+    console, under its stream line, and a `session_patch` changes it. A session
+    with no title has no subtitle: the console never repeats the heading of the
+    session panel
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the title that the agent gives as the subtitle of the console`,
+    `::shows no subtitle when the agent gives no title, so the console never repeats the panel title`).
 99f. Find (`trajectory/find-slot.tsx`, over `console/transcript-find.tsx`) searches the loaded turns and the
     loaded steps: the prompt as shown (a daemon prompt without its seat brief) and the answer of each turn shown, and each
     step the console holds for it, including live steps, full pages, attention
@@ -3421,11 +3419,16 @@ Acceptance: `ui/src/features/sessions/console/transcript-find.test.tsx` proves r
 
 ### Session panel facts and console name
 
-The control that folds the session facts of the session panel is in the line of the panel heading. It has no row of its own.
+99e1. The control that folds the session facts of the session panel is in the line of the panel heading. It has no row of its own.
 The pane remembers the fold in the settings store (`sessionFactsOpen`), across sessions and across a restart of the app. The facts are open until the user folds them.
-The console header names the session when the agent gives no title. It shows the heading that the session panel shows.
+The open facts hold each fact that left the console status row: the seat, the step, the host, the agent, the effort, the mode and the tokens. They come from the session state of the trajectory, else from the session row, and the tokens follow a `session_patch`. The mode is the name of the current mode. A session state read for another session is not used. The host is the panel's own host, shown as its pill (rule 82), and only where rule 74 says the panel names its host.
+The model, the context and the cost show in the status row of the console alone, and the panel shows them nowhere.
+With the facts folded, the panel shows no fact of its own beyond its heading, except the host that rule 74 asks for. No fact shows two times in the panel and its console.
+The subtitle of the console is the title the agent gives, and never the heading of the panel (rule 99e).
 
 Acceptance:
 `ui/src/features/sessions/session-detail-view.test.tsx::folds the session facts from a control in the line of the panel heading` proves the place of the control.
 `::keeps the fold across a restart of the app` proves the remembered fold, and `::opens the facts when the user has not folded them` proves the default.
-`ui/src/features/sessions/trajectory/console-state.test.tsx::names the session in the header when the agent gives no title` proves the header name.
+`::holds the seat, the step, the agent, the effort, the mode and the tokens in the open facts, and no host with only local listed` proves the facts that left the row, `::names the host of the panel in the open facts, whatever the snapshot says` proves the host, `::shows no live fact of the session the panel left` proves the session scope, and `::follows the tokens of the trajectory in the open facts` proves the live tokens.
+`::shows no fact two times: the model, the context and the cost stay in the console row` proves that no fact shows two times, open or folded.
+`ui/src/features/sessions/trajectory/console-state.test.tsx::shows no subtitle when the agent gives no title, so the console never repeats the panel title` proves the subtitle.

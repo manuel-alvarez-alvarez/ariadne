@@ -22,13 +22,17 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::fields::{self, FieldKind, FormChoice, FormField};
 use crate::markdown::Memo;
-use crate::theme::{self, ASK, DIM, FAIL, FRAME, PICKED, QUESTION};
+use crate::theme::{self, ASK, DIM, FAIL, FRAME, PICKED};
 
 use super::{Action, App};
 use crate::wrap;
 
 /// The label in the rule over an open question.
 const QUESTION_LABEL: &str = "question";
+/// The last choice of a choice field with an Other companion.
+const OWN_ANSWER: &str = "Type your own answer…";
+/// What the bar holds for a field that takes text.
+const TYPED_ANSWER: &str = "Type your answer in the box.";
 /// A multi-select choice that is in the answer, and one that is not.
 const CHECKED: &str = "[x] ";
 const UNCHECKED: &str = "[ ] ";
@@ -123,9 +127,11 @@ pub(super) fn choice_count(field: &FormField) -> usize {
     }
 }
 
-/// The open question being answered, between two rules: the agent's
-/// message, the fields already answered with their answers, the field being
-/// answered with its choices, and the fields still to come.
+/// The open question being answered, between two rules. The top rule is
+/// labelled `question`, or, in a form of several questions, with the title,
+/// the position and the answer marks of the question being answered. Under
+/// it are the text of that question where it differs from the message, its
+/// choices and the own-answer entry: the transcript shows the agent's message (008, rule 41).
 fn draw(
     memo: &Memo,
     message: &str,
@@ -141,32 +147,33 @@ fn draw(
     let all_fields = fields;
     let fields = crate::fields::questions(fields);
     let Some(field) = fields.get(state.field) else {
-        return vec![rule(width)];
+        return vec![rule(QUESTION_LABEL, width)];
     };
-    let title = if field.title.is_empty() || field.title == message {
-        QUESTION_LABEL
-    } else {
-        &field.title
-    };
-    let mut header = title.to_string();
+    let mut label = QUESTION_LABEL.to_string();
     if fields.len() > 1 {
-        header.push_str(&format!(" · {} of {}", state.field + 1, fields.len()));
+        label = if field.title.is_empty() || field.title == message {
+            QUESTION_LABEL.to_string()
+        } else {
+            field.title.clone()
+        };
+        label.push_str(&format!(" · {} of {}", state.field + 1, fields.len()));
         for question in &fields {
             let answered = state.content.contains_key(&question.key)
                 || crate::fields::companion(all_fields, question)
                     .is_some_and(|c| state.content.contains_key(&c.key));
-            header.push_str(if answered { " ✓" } else { " ○" });
+            label.push_str(if answered { " ✓" } else { " ○" });
         }
     }
-    let mut lines = hung(memo, &header, theme::OPTION_PICKED, ASK, QUESTION, width);
-    lines.extend(hung(
-        memo,
-        field.description.as_deref().unwrap_or(message),
-        "",
-        QUESTION,
-        QUESTION,
-        width,
-    ));
+    let mut lines = vec![rule(&label, width)];
+    // The step holds no later question of a form, so the bar says the text of
+    // the one being answered when it is not the message.
+    if let Some(text) = field
+        .description
+        .as_deref()
+        .filter(|text| !text.is_empty() && *text != message)
+    {
+        lines.extend(hung(memo, text, "", DIM, DIM, width));
+    }
     let mut selected = None;
     if let FieldKind::Single(choices) | FieldKind::Multi(choices) = &field.kind {
         for (index, choice) in choices.iter().enumerate() {
@@ -190,7 +197,7 @@ fn draw(
                 memo,
                 choices.len(),
                 &FormChoice {
-                    title: "Type your own answer…".into(),
+                    title: OWN_ANSWER.into(),
                     description: None,
                     value: Value::Null,
                 },
@@ -199,6 +206,8 @@ fn draw(
                 width,
             ));
         }
+    } else {
+        lines.extend(hung(memo, TYPED_ANSWER, "  ", DIM, DIM, width));
     }
     if let Some(problem) = &state.problem {
         lines.extend(
@@ -209,7 +218,7 @@ fn draw(
     }
     lines.push(Line::from(Span::styled(theme::RULE.repeat(width), FRAME)));
     if lines.len() > most {
-        // Keep the field title and leave enough room for the highlighted choice.
+        // Keep the top rule and leave enough room for the highlighted choice.
         let tail = lines.len() - most + 1;
         let start = selected.map_or(tail, |row| tail.min(row));
         lines.drain(1..start);
@@ -218,19 +227,33 @@ fn draw(
     lines
 }
 
-/// The rule over the question, with its label where the pane has room.
-fn rule(width: usize) -> Line<'static> {
+/// The top rule of the bar, with its label where the pane has room.
+fn rule(label: &str, width: usize) -> Line<'static> {
     let lead = format!("{} ", theme::RULE);
-    let labelled = lead.width() + QUESTION_LABEL.width();
-    Line::from(match width.checked_sub(labelled) {
-        None => vec![Span::styled(theme::RULE.repeat(width), FRAME)],
-        Some(0) => vec![Span::styled(lead, FRAME), Span::styled(QUESTION_LABEL, ASK)],
-        Some(rest) => vec![
-            Span::styled(lead, FRAME),
-            Span::styled(QUESTION_LABEL, ASK),
-            Span::styled(format!(" {}", theme::RULE.repeat(rest - 1)), FRAME),
-        ],
-    })
+    let room = width.saturating_sub(lead.width());
+    if room == 0 {
+        return Line::from(Span::styled(theme::RULE.repeat(width), FRAME));
+    }
+    let label = wrap::clip(label, room);
+    let rest = room.saturating_sub(label.width());
+    let mut spans = vec![Span::styled(lead, FRAME), Span::styled(label, ASK)];
+    if rest > 0 {
+        spans.push(Span::styled(
+            format!(" {}", theme::RULE.repeat(rest - 1)),
+            FRAME,
+        ));
+    }
+    Line::from(spans)
+}
+
+/// A choice title without its case-insensitive `(Recommended)` suffix, and
+/// whether it had one.
+pub(super) fn recommended(title: &str) -> (&str, bool) {
+    let suffix = "(recommended)";
+    match title.to_lowercase().ends_with(suffix) {
+        true => (title[..title.len() - suffix.len()].trim_end(), true),
+        false => (title, false),
+    }
 }
 
 /// One choice, numbered from one, with its box where the field takes several,
@@ -254,13 +277,7 @@ fn choice_lines(
         Some(false) => lead.push_str(UNCHECKED),
         None => {}
     }
-    let suffix = "(recommended)";
-    let recommended = choice.title.to_lowercase().ends_with(suffix);
-    let title = if recommended {
-        choice.title[..choice.title.len() - suffix.len()].trim_end()
-    } else {
-        &choice.title
-    };
+    let (title, recommended) = recommended(&choice.title);
     let style = if highlighted { PICKED } else { Style::new() };
     let mut lines = hung(memo, title, &lead, style, style, width);
     if recommended {
@@ -330,14 +347,7 @@ impl App {
                 most,
             ),
             None => {
-                let mut lines = hung(
-                    memo,
-                    &question.question,
-                    theme::OPTION_PICKED,
-                    ASK,
-                    QUESTION,
-                    width,
-                );
+                let mut lines = vec![rule(QUESTION_LABEL, width.max(8))];
                 lines.extend(hung(memo, "reading the question…", "  ", DIM, DIM, width));
                 lines.truncate(most);
                 lines

@@ -629,7 +629,7 @@ async fn ctrl_c_twice_or_ctrl_d_closes_the_socket_and_the_session_stays_alive() 
 }
 
 /// A resize sent after the first draw draws the whole screen again at the new
-/// size: the two status rows move to the new last rows, and no row of the old screen
+/// size: the status row moves to the new last row, and no row of the old screen
 /// is left under or beside it.
 #[tokio::test]
 async fn a_resize_redraws_at_the_new_size() {

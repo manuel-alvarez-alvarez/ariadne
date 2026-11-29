@@ -20,7 +20,9 @@ crossterm = { workspace = true }
 futures-util = { workspace = true, features = ["alloc"] }
 pulldown-cmark = { workspace = true }
 ratatui = { workspace = true }
-serde_json = { workspace = true }
+# `preserve_order`: JSON text draws its keys in the order of its source, in a
+# build of this crate alone as in a workspace build.
+serde_json = { workspace = true, features = ["preserve_order"] }
 # The hunks of a tool call's file change, where the agent sent the old and the
 # new text of the file rather than a patch.
 similar = { workspace = true }
