@@ -4377,6 +4377,49 @@ fn a_run_before_a_message_opens_by_a_click_and_by_enter_from_the_live_steps() {
 }
 
 #[test]
+fn a_late_update_of_an_older_tool_stays_out_of_the_newest_run() {
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[
+                run_between("r1", Some(MESSAGE_ID)),
+                {"type":"message","id":MESSAGE_ID},
+                run_between("r5", None)
+            ],
+            "steps":[
+                message_step(MESSAGE_ID, "Said"),
+                call("r5", "t1", "Newest command", "completed"),
+                call("r1", "t1", "Older command", "completed")
+            ]
+        }),
+    );
+    let mut app = app_with(vec![value]);
+    let turn = app.turns()[0].clone();
+    let older = match &turn.segments[0] {
+        ariadne_api::trajectory::TurnSegmentDto::Run(run) => run.clone(),
+        _ => unreachable!(),
+    };
+    let newest = match &turn.segments[2] {
+        ariadne_api::trajectory::TurnSegmentDto::Run(run) => run.clone(),
+        _ => unreachable!(),
+    };
+    let read =
+        vec![serde_json::from_value(call("r1", "t1", "Older command", "completed")).unwrap()];
+    app.runs.insert(
+        App::run_item(&turn, &older),
+        runs::Read { result: Ok(read) },
+    );
+    let titles: Vec<String> = app
+        .run_steps(&turn, &newest)
+        .iter()
+        .map(|step| format!("{step:?}"))
+        .collect();
+    assert_eq!(titles.len(), 1, "{titles:?}");
+    assert!(titles[0].contains("Newest command"), "{titles:?}");
+}
+
+#[test]
 fn an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_order_read() {
     let value = turn(
         "t1",

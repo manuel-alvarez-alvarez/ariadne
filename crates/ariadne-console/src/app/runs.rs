@@ -115,9 +115,35 @@ impl App {
                 }
                 TurnSegmentDto::Run(_) => None,
             });
+        // A running turn appends a step that its snapshot lacks, so a late
+        // update of an older tool lands at the tail. A step that another run
+        // of this lane has read in its own range belongs to that run.
+        let elsewhere = |id: &str| {
+            turn.segments.iter().any(|segment| {
+                let TurnSegmentDto::Run(other) = segment else {
+                    return false;
+                };
+                other.id != run.id
+                    && self
+                        .runs
+                        .get(&Self::run_item(turn, other))
+                        .and_then(|read| read.result.as_ref().ok())
+                        .is_some_and(|read| {
+                            within(read.iter().collect(), other)
+                                .iter()
+                                .any(|step| crate::trajectory::step_id(step) == id)
+                        })
+            })
+        };
         let mut anchor = None;
         for live in within_live(lane, run, previous) {
             let id = crate::trajectory::step_id(live);
+            let held = steps
+                .iter()
+                .any(|held| crate::trajectory::step_id(held) == id);
+            if !held && elsewhere(id) {
+                continue;
+            }
             match steps
                 .iter()
                 .position(|held| crate::trajectory::step_id(held) == id)
