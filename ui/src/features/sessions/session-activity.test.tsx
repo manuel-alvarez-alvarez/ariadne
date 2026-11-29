@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, it } from "vitest"
 
@@ -286,4 +286,14 @@ it("colors running, completed, and failed subagents from their states", async ()
   expect(dotColor("Subagent started · running child")).toContain("var(--color-status-pending)")
   expect(dotColor("Subagent started · completed child")).toContain("var(--color-status-active)")
   expect(dotColor("Subagent started · failed child")).toContain("var(--color-status-danger)")
+})
+
+it("draws an event payload as indented, coloured JSON", async () => {
+  const user = userEvent.setup()
+  renderActivity()
+  await screen.findByText(EVENT.summary)
+  await user.click(row(EVENT.summary))
+  const payload = screen.getByRole("region", { name: "post_tool_use payload" })
+  expect(payload.querySelector("code")?.textContent).toContain('{\n  "cwd"')
+  await waitFor(() => expect(payload.querySelector("code span[class]")).not.toBeNull())
 })

@@ -13,7 +13,15 @@ import { beforeEach, expect, it, vi } from "vitest"
 import type { ContentBlockDto, StepDto, TurnDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { daemonFetch, renderScreen } from "@/test/harness"
-import { anUpdate, aSnapshot, aSubagentStep, aToolStep, aTurn } from "@/test/trajectory"
+import {
+  anErrorStep,
+  anUpdate,
+  aSnapshot,
+  aSubagentStep,
+  aToolStep,
+  aTurn,
+  text,
+} from "@/test/trajectory"
 
 import { TrajectoryConsole } from "./trajectory-console"
 
@@ -844,4 +852,97 @@ it("opens a subagent's steps in the scroll of the transcript, with no box of its
   const detail = detailOf(subagent) as HTMLElement
   expect(detail.className).not.toContain("max-h-")
   expect(detail.className).not.toContain("overflow")
+})
+
+it("draws output that parses whole as JSON indented and coloured, and the rest as Markdown", async () => {
+  const user = userEvent.setup()
+  let json = {} as ToolStep
+  let prose = {} as ToolStep
+  let fetched = {} as ToolStep
+  renderTurn((turnId) => {
+    json = aToolStep(turnId, { kind: "other", title: "Json call" })
+    prose = aToolStep(turnId, { kind: "other", title: "Prose call" })
+    fetched = aToolStep(turnId, { kind: "fetch", title: "Fetch call" })
+    return [json, prose, fetched]
+  })
+  details[json.id] = { detail: { type: "generic", content: text('{"a":1,"b":[true]}') } }
+  details[prose.id] = { detail: { type: "generic", content: text("Some **bold** result") } }
+  details[fetched.id] = { detail: { type: "fetch", url: "https://x.test", text: '{"ok":true}' } }
+
+  await user.click(row(json))
+  const jsonOut = await waitFor(() => section(detailOf(json) as HTMLElement, "output"))
+  expect(jsonOut.querySelector("code")?.textContent).toBe(
+    '{\n  "a": 1,\n  "b": [\n    true\n  ]\n}',
+  )
+  await waitFor(() => expect(jsonOut.querySelector("code span[class]")).not.toBeNull())
+
+  await user.click(row(prose))
+  const proseOut = await waitFor(() => section(detailOf(prose) as HTMLElement, "output"))
+  expect(proseOut.querySelector("strong")?.textContent).toBe("bold")
+
+  await user.click(row(fetched))
+  const result = await waitFor(() => section(detailOf(fetched) as HTMLElement, "result"))
+  expect(result.querySelector("code")?.textContent).toBe('{\n  "ok": true\n}')
+})
+
+it("keeps command output and search results plain and exact", async () => {
+  const user = userEvent.setup()
+  let command = {} as ToolStep
+  let search = {} as ToolStep
+  renderTurn((turnId) => {
+    command = aToolStep(turnId)
+    search = aToolStep(turnId, { kind: "search", title: "Search call" })
+    return [command, search]
+  })
+  details[command.id] = {
+    detail: { type: "command", command: "ls", output: '{"a":1} **x**', truncated: false },
+  }
+  details[search.id] = { detail: { type: "search", query: "q", text: '{"a":1} **x**' } }
+
+  await user.click(row(command))
+  const output = await waitFor(() => section(detailOf(command) as HTMLElement, "output"))
+  expect(output.querySelector("code")?.textContent).toBe('{"a":1} **x**')
+  expect(output.querySelector("strong")).toBeNull()
+  await user.click(row(search))
+  const result = await waitFor(() => section(detailOf(search) as HTMLElement, "result"))
+  expect(result.querySelector("code")?.textContent).toBe('{"a":1} **x**')
+})
+
+it("shows the input of an open generic call as JSON above its output, and Raw still shows the source", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "other", title: "Json call" })
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: { type: "generic", content: text("done") },
+    raw: { input: { query: "cats" }, output: ["done"] },
+  }
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const input = await waitFor(() => section(detail, "input"))
+  expect(input.querySelector("code")?.textContent).toBe('{\n  "query": "cats"\n}')
+  const names = [...detail.querySelectorAll("[data-section]")].map((one) =>
+    one.getAttribute("data-section"),
+  )
+  expect(names).toEqual(["input", "output"])
+  expect(within(detail).queryByText(/"done"/)).toBeNull()
+
+  await user.click(within(detail).getByRole("button", { name: "Raw" }))
+  await within(section(detail, "raw output")).findByText(/"done"/)
+})
+
+it("draws an error as Markdown, and keeps the untrusted highlight", async () => {
+  const user = userEvent.setup()
+  let failure = {} as StepDto
+  renderTurn((turnId) => {
+    failure = anErrorStep(turnId, { text: "Take **care** <<<untrusted>>>bad<<<end untrusted>>>" })
+    return [failure]
+  })
+  await user.click(row(failure))
+  const body = await waitFor(() => section(detailOf(failure) as HTMLElement, "error"))
+  expect(body.querySelector("strong")?.textContent).toBe("care")
+  expect(body.querySelector("mark")?.textContent).toBe("bad")
 })
