@@ -84,37 +84,106 @@ impl App {
         }
     }
 
+    /// The steps of a run, in the order the daemon gave them. A run holds
+    /// the steps from its first to the one before its `before` step. Step ids
+    /// do not sort by time, so only the place of a step in the lane decides.
     pub(super) fn run_steps<'a>(
         &'a self,
         turn: &'a TurnDto,
         run: &RunSegmentDto,
     ) -> Vec<&'a StepDto> {
-        let mut steps: Vec<&StepDto> = self
+        let read: Vec<&StepDto> = self
             .runs
             .get(&Self::run_item(turn, run))
             .and_then(|read| read.result.as_ref().ok())
             .map(|steps| steps.iter().collect())
             .unwrap_or_default();
-        for live in turn.steps.iter().filter(|step| {
-            let id = crate::trajectory::step_id(step);
-            lane_of(step) == turn.lane
-                && id >= run.id.as_str()
-                && run.before.as_deref().is_none_or(|before| id < before)
-        }) {
-            if let Some(held) = steps
-                .iter_mut()
-                .find(|held| crate::trajectory::step_id(held) == crate::trajectory::step_id(live))
+        let mut steps = within(read, run);
+        let lane: Vec<&StepDto> = turn
+            .steps
+            .iter()
+            .filter(|step| lane_of(step) == turn.lane)
+            .collect();
+        let previous = turn
+            .segments
+            .iter()
+            .position(|segment| matches!(segment, TurnSegmentDto::Run(held) if held.id == run.id))
+            .and_then(|at| at.checked_sub(1))
+            .and_then(|at| match &turn.segments[at] {
+                TurnSegmentDto::Message { id } | TurnSegmentDto::Question { id } => {
+                    Some(id.as_str())
+                }
+                TurnSegmentDto::Run(_) => None,
+            });
+        let mut anchor = None;
+        for live in within_live(lane, run, previous) {
+            let id = crate::trajectory::step_id(live);
+            match steps
+                .iter()
+                .position(|held| crate::trajectory::step_id(held) == id)
             {
-                *held = live;
-            } else {
-                steps.push(live);
+                Some(at) => {
+                    steps[at] = live;
+                    anchor = Some(at);
+                }
+                None => match anchor {
+                    Some(at) => {
+                        steps.insert(at + 1, live);
+                        anchor = Some(at + 1);
+                    }
+                    None => {
+                        steps.push(live);
+                        anchor = Some(steps.len() - 1);
+                    }
+                },
             }
         }
-        steps.retain(|step| {
-            let id = crate::trajectory::step_id(step);
-            id >= run.id.as_str() && run.before.as_deref().is_none_or(|before| id < before)
-        });
-        steps.sort_by(|a, b| crate::trajectory::step_id(a).cmp(crate::trajectory::step_id(b)));
         steps
     }
+}
+
+/// The steps of `run` in a read of the lane: from the step that opens it to
+/// the one before its `before` step.
+fn within<'a>(steps: Vec<&'a StepDto>, run: &RunSegmentDto) -> Vec<&'a StepDto> {
+    let place = |id: &str| {
+        steps
+            .iter()
+            .position(|step| crate::trajectory::step_id(step) == id)
+    };
+    let start = place(&run.id).unwrap_or(0);
+    let end = match run.before.as_deref().and_then(place) {
+        Some(end) if end >= start => end,
+        _ => steps.len(),
+    };
+    steps[start..end].to_vec()
+}
+
+/// The live steps of `run`. They are the tail of the turn, so a run that
+/// opens before them takes the steps after the segment that precedes it.
+fn within_live<'a>(
+    steps: Vec<&'a StepDto>,
+    run: &RunSegmentDto,
+    previous: Option<&str>,
+) -> Vec<&'a StepDto> {
+    let place = |id: &str| {
+        steps
+            .iter()
+            .position(|step| crate::trajectory::step_id(step) == id)
+    };
+    let start = match (place(&run.id), previous.and_then(place)) {
+        (Some(start), _) => start,
+        (None, Some(before)) => before + 1,
+        (None, None) => 0,
+    };
+    let end = match run.before.as_deref() {
+        None => steps.len(),
+        Some(before) => match place(before) {
+            Some(end) => end,
+            // The step that ends the run is outside the live tail, and so is
+            // the run, unless it opens inside the tail.
+            None if place(&run.id).is_some() => steps.len(),
+            None => return Vec::new(),
+        },
+    };
+    steps[start.min(end)..end].to_vec()
 }
