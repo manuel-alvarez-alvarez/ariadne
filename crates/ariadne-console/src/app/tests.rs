@@ -1035,6 +1035,22 @@ fn a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_t
 }
 
 #[test]
+fn a_field_that_takes_text_shows_where_to_type_under_the_rule_of_the_bar() {
+    let app = asked(json!({"type": "object", "properties": {
+        "note": {"type": "string", "title": "Anything else?"}
+    }}));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        rows_from(&screen, "─ question", 3)[1..],
+        [
+            "  Type your answer in the box.",
+            &crate::theme::RULE.repeat(WIDTH as usize)
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[test]
 fn a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line() {
     let mut app = App::new("s1");
     app.frame(asking());
@@ -4781,6 +4797,43 @@ fn a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix() {
             "  Pick a base",
             "  Which base branch?",
             "  1. Main recommended",
+            "● Assistant",
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
+    // At 60 columns a choice label has 55 columns after "  1. ".
+    let label = "Rebase the branch onto main and run every check again now";
+    assert_eq!(label.len(), 57);
+    let value = a_question_then_a_message(json!({
+        "recommended": "main",
+        "options": [{"id": "main", "label": label, "description": null}]
+    }));
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+    assert_eq!(
+        rows_from(&screen, "  1. Rebase", 3),
+        [
+            "  1. Rebase the branch onto main and run every check again",
+            "     now recommended",
+            "● Assistant",
+        ],
+        "{screen:#?}"
+    );
+
+    let label = "Rebase the branch onto main and run every check again";
+    let value = a_question_then_a_message(json!({
+        "recommended": "main",
+        "options": [{"id": "main", "label": label, "description": null}]
+    }));
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+    assert_eq!(
+        rows_from(&screen, "  1. Rebase", 3),
+        [
+            "  1. Rebase the branch onto main and run every check again",
+            "     recommended",
             "● Assistant",
         ],
         "{screen:#?}"

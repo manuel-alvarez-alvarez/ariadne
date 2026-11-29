@@ -1788,16 +1788,24 @@ impl App {
                     let (label, suffixed) = super::form::recommended(&option.label);
                     let tagged = suffixed || question.recommended.as_deref() == Some(&option.id);
                     let mut lines =
-                        markdown::styled_render(label, width.saturating_sub(hang), Style::new())
-                            .into_iter();
-                    let mut first = lines.next().unwrap_or_default();
-                    first.spans.insert(0, Span::raw(format!("  {number}")));
+                        markdown::styled_render(label, width.saturating_sub(hang), Style::new());
                     if tagged {
-                        first.spans.push(Span::styled(" recommended", ASK));
+                        // The tag follows the label where its last row has
+                        // room, else it takes a row of its own.
+                        const TAG: &str = "recommended";
+                        match lines.last_mut() {
+                            Some(last) if hang + last.width() + 1 + TAG.len() <= width => {
+                                last.spans.push(Span::styled(format!(" {TAG}"), ASK));
+                            }
+                            _ => lines.push(Line::styled(TAG, ASK)),
+                        }
                     }
-                    rows.push(Row::of(first, None));
-                    for mut line in lines {
-                        line.spans.insert(0, Span::raw(" ".repeat(hang)));
+                    for (row, mut line) in lines.into_iter().enumerate() {
+                        let lead = match row {
+                            0 => format!("  {number}"),
+                            _ => " ".repeat(hang),
+                        };
+                        line.spans.insert(0, Span::raw(lead));
                         rows.push(Row::of(line, None));
                     }
                     if let Some(description) = &option.description {
