@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-11-28
+updated: 2026-11-29
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -139,7 +139,11 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Enter and a click toggle a run. Right opens it. Left closes it.
     Ctrl-O toggles the newest run in the active lane.
     An open run reads its steps through the steps route (040), starting at its `before` cursor.
-    The read stops at the run's first step. It shows step rows and read and search groups as in rule 59.
+    The read stops at the page that holds the run's first step. It shows step rows and read and search groups as in rule 59.
+    A run holds the steps from its first step to the step before its `before` step, in the order the steps route and the trajectory give them.
+    No code decides that membership or that order by a text comparison of step ids: a message step id `<id>:output:<n>` does not sort by time against the other ids.
+    A run opens to all its steps, whatever follows it: an assistant message, a question or the end of the turn, in main and in a subagent tab.
+    A late update of a tool that the live snapshot lacks stays out of the newest run when the console has read the older run that holds it.
     Running steps stay directly under the handle, outside the fold, until they end.
     Item updates also change cached steps in closed runs, in main and subagent lanes.
     A completed turn keeps no stale running call outside its fold.
@@ -150,6 +154,11 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Tests: `ariadne-console::app::tests::a_segment_run_folds_finished_steps_and_keeps_running_steps_visible`,
     `::enter_arrows_and_a_click_control_a_run`,
     `::an_open_run_pages_from_its_cursor_and_stops_at_its_first_step`,
+    `::an_open_run_shows_its_steps_whatever_step_follows_it_and_in_the_order_given`,
+    `::a_run_before_a_message_opens_by_a_click_and_by_enter_from_the_live_steps`,
+    `::a_late_update_of_an_older_tool_stays_out_of_the_newest_run`,
+    `::an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_order_read`,
+    `::a_subagent_run_before_a_message_opens_to_its_steps`,
     `::older_segment_messages_stay_whole_between_their_runs`,
     `::older_messages_load_only_when_their_run_comes_into_view`,
     `::a_subagent_lane_uses_whole_messages_questions_and_run_folds`,
@@ -342,6 +351,10 @@ Number selection and question navigation use
     `::text_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text`.
     Original copying uses `::copying_untrusted_prose_keeps_its_original_delimiters`.
     Existing raw-view and overlay tests continue to pass.
+
+## Known gap
+
+A late tool of an older run that the reader has not opened shows in the newest run until the reader opens that older run. The live steps do not tell a late tool from a new one, and the API gives no place for each step.
 
 ## Sources
 
