@@ -531,6 +531,59 @@ it("opens a subagent row in the transcript and keeps its content during a live r
   expect(within(lane).getByText("Child prompt")).toBeTruthy()
 })
 
+it("keeps a separate scroll place for main and each subagent lane", async () => {
+  const user = userEvent.setup()
+  const turn = aTurn()
+  const first = aSubagentStep(turn.id)
+  const second = aSubagentStep(turn.id, {
+    id: anId(),
+    subagent_id: anId(),
+    title: "Check the build",
+  })
+  reply(
+    "/trajectory",
+    Response.json(aSnapshot([aTurn({ lane: first.subagent_id })])),
+    Response.json(aSnapshot([aTurn({ lane: second.subagent_id })])),
+  )
+  const { source } = renderConsole(aSnapshot([turn], { subagents: [first, second] }))
+  const main = transcript()
+  // Hidden browser boxes have no scroll range. Model that range without claiming layout proof.
+  sizeLog(main, { height: () => (main.closest("[hidden]") ? 0 : 1000), top: 0 })
+  main.scrollTop = 200
+  fireEvent.scroll(main)
+  const strip = screen.getByRole("navigation", { name: "Subagents" })
+  const openFirst = () =>
+    user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
+  const openSecond = () =>
+    user.click(within(strip).getByRole("button", { name: "Open subagent Check the build" }))
+  const back = () => user.click(within(strip).getByRole("button", { name: "main" }))
+  await openFirst()
+  const firstLog = screen.getByRole("log", { name: "Subagent transcript" })
+  await within(firstLog).findByText("Fixed it")
+  sizeLog(firstLog, { height: () => (firstLog.hidden ? 0 : 1000), top: 0 })
+  firstLog.scrollTop = 180
+  fireEvent.scroll(firstLog)
+  act(() => source.emit("update", anUpdate(2, [{ op: "item_upsert", step: aToolStep(turn.id) }])))
+  await back()
+  expect(transcript().scrollTop).toBe(200)
+  await openSecond()
+  const secondLog = screen.getByRole("log", { name: "Subagent transcript" })
+  await within(secondLog).findByText("Fixed it")
+  sizeLog(secondLog, { height: () => (secondLog.hidden ? 0 : 1000), top: 0 })
+  secondLog.scrollTop = 320
+  fireEvent.scroll(secondLog)
+  await back()
+  expect(transcript().scrollTop).toBe(200)
+  await openFirst()
+  expect(screen.getByRole("log", { name: "Subagent transcript" }).scrollTop).toBe(180)
+  await back()
+  expect(transcript().scrollTop).toBe(200)
+  await openSecond()
+  expect(screen.getByRole("log", { name: "Subagent transcript" }).scrollTop).toBe(320)
+  await back()
+  expect(transcript().scrollTop).toBe(200)
+})
+
 it("shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row", async () => {
   const older = aTurn()
   const newest = aTurn()

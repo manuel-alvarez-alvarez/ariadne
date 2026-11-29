@@ -2184,7 +2184,9 @@ view.
 106. A subagent step row opens its lane in the transcript region (rule 99i).
      Lane navigation closes any open step full view
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes a step full view when a subagent row replaces main`).
-     Main and each lane keep their own scroll place.
+     Main and each lane keep their own scroll place
+     (`ui/src/features/sessions/trajectory/console-state.test.tsx::keeps a separate scroll place for main and each subagent lane`).
+     This test models scroll ranges and offsets; the Chromium probe below proves browser layout.
      The composer, dock and status row stay in place, and input still targets the session.
      A new step keeps the lane content visible while the next read loads.
      Escape in a lane restores main and does not cancel the turn.
