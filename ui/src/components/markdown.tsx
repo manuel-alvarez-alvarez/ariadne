@@ -14,7 +14,7 @@ import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
 import { CodeBlock } from "@/components/code-block"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { UntrustedMark } from "@/components/untrusted-mark"
 import { cn } from "@/lib/format"
 
 const PROSE = [
@@ -121,6 +121,23 @@ function remarkUntrusted() {
           },
         ]
       }
+      // Code inside untrusted prose keeps the highlight; its own text stays literal.
+      if (untrusted && (kid.type === "code" || kid.type === "inlineCode")) {
+        return [
+          {
+            type: "untrusted",
+            data: {
+              hName: "mark",
+              hProperties: {
+                title: "Untrusted content",
+                tabIndex: 0,
+                className: kid.type === "code" ? ["untrusted", "untrusted-block"] : ["untrusted"],
+              },
+            },
+            children: [kid],
+          },
+        ]
+      }
       if (kid.type !== "code" && kid.type !== "inlineCode") walk(kid)
       return [kid]
     })
@@ -139,33 +156,15 @@ function fence(children: ReactNode): { code: string; language: string | undefine
   return { code, language: /language-([\w+#-]+)/.exec(child.props.className ?? "")?.[1] }
 }
 
-function UntrustedMark({ children }: { children: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <mark
-            className="rounded bg-status-warn-soft text-inherit"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: The tooltip must be available on keyboard focus.
-            tabIndex={0}
-            title="Untrusted content"
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>Untrusted content</TooltipContent>
-    </Tooltip>
-  )
-}
-
 export function Markdown({ children, className }: { children: string; className?: string }) {
   return (
     <div className={cn(PROSE, className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkKbd, remarkUntrusted]}
         components={{
-          mark: ({ children: content }) => <UntrustedMark>{content}</UntrustedMark>,
+          mark: ({ children: content, className }) => (
+            <UntrustedMark block={className?.includes("untrusted-block")}>{content}</UntrustedMark>
+          ),
           // A fenced block is code: highlighted where the language is known,
           // with its Copy control, and never a scroll area of its own.
           pre: ({ children: content }) => {

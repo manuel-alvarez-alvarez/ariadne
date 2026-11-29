@@ -946,3 +946,26 @@ it("draws an error as Markdown, and keeps the untrusted highlight", async () => 
   expect(body.querySelector("strong")?.textContent).toBe("care")
   expect(body.querySelector("mark")?.textContent).toBe("bad")
 })
+
+it("draws a JSON scalar as JSON, and a call with an input and no content as its input", async () => {
+  const user = userEvent.setup()
+  let scalar = {} as ToolStep
+  let empty = {} as ToolStep
+  renderTurn((turnId) => {
+    scalar = aToolStep(turnId, { kind: "other", title: "Scalar call" })
+    empty = aToolStep(turnId, { kind: "other", title: "Empty call" })
+    return [scalar, empty]
+  })
+  details[scalar.id] = { detail: { type: "generic", content: text("42") } }
+  details[empty.id] = {
+    detail: { type: "generic", content: [] },
+    raw: { input: { query: "cats" }, output: null },
+  }
+
+  await user.click(row(scalar))
+  const out = await waitFor(() => section(detailOf(scalar) as HTMLElement, "output"))
+  expect(out.querySelector("[data-code-language]")?.textContent).toBe("JSON")
+  await user.click(row(empty))
+  const input = await waitFor(() => section(detailOf(empty) as HTMLElement, "input"))
+  expect(input.querySelector("code")?.textContent).toBe('{\n  "query": "cats"\n}')
+})

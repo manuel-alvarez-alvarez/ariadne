@@ -288,7 +288,7 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
       )
     case "generic": {
       const text = contentText(detail.content)
-      if (!text && detail.content.length === 0) return <Empty />
+      if (!text && detail.content.length === 0 && input == null) return <Empty />
       return (
         <>
           {input != null ? <Section name="input" code={json(input)} language="json" /> : null}

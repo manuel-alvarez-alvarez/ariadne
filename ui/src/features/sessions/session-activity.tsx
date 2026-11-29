@@ -414,7 +414,7 @@ function ActivityRow({
           tabIndex={0}
           className="mt-1 max-h-64 overflow-auto rounded-md bg-muted p-2 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         >
-          <CodeBlock code={stringify(event.payload, 2)} language="json" />
+          <CodeBlock code={stringify(event.payload, 2)} language="json" marked />
         </section>
       ) : null}
     </li>
@@ -511,7 +511,7 @@ function ExpandableEventPayload({ event }: { event: StoredAgentEvent }) {
           tabIndex={0}
           className="max-h-64 overflow-auto rounded-md bg-muted p-2 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
         >
-          <CodeBlock code={stringify(event.payload, 2)} language="json" />
+          <CodeBlock code={stringify(event.payload, 2)} language="json" marked />
         </section>
       ) : null}
     </div>
