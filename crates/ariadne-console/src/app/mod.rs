@@ -415,10 +415,8 @@ pub struct App {
     /// most one notch of the wheel moves it, so no entry is skipped.
     plan_shown: Cell<usize>,
     /// The model the session was launched with, as the host read it: what
-    /// row 2 names where the agent reports no model option.
+    /// the status row names where the agent reports no model option.
     model: Option<String>,
-    /// The title that row 2 shows for the session.
-    name: Option<String>,
     /// The first line of the transcript on the screen. `None` follows the
     /// end of the transcript.
     scroll: Cell<Option<usize>>,
@@ -497,7 +495,6 @@ impl App {
             plan_scroll: Cell::new(0),
             plan_shown: Cell::new(WHEEL),
             model: None,
-            name: None,
             scroll: Cell::new(None),
             reveal: Cell::new(false),
             layout: RefCell::new(Layout::default()),
@@ -525,16 +522,10 @@ impl App {
     }
 
     /// The model the session was launched with, `<agent>:<model>`, which
-    /// row 2 names where the agent reports no model option.
+    /// the status row names where the agent reports no model option.
     pub fn stored_model(&mut self, model: &str) {
         let model = model.split_once(':').map_or(model, |(_, model)| model);
         self.model = (!model.is_empty()).then(|| model.to_string());
-    }
-
-    /// The title that row 2 under the input shows for the session. The
-    /// window title is [`session_name`].
-    pub fn named(&mut self, name: &str) {
-        self.name = (!name.is_empty()).then(|| name.to_string());
     }
 
     /// The zone that has the keys.
