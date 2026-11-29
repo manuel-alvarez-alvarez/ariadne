@@ -3654,6 +3654,53 @@ async fn the_input_of_a_generic_call_keeps_the_highlight_of_untrusted_text() {
 }
 
 #[tokio::test]
+async fn json_text_with_an_escaped_marker_keeps_the_highlight_and_an_ordinary_angle_run_keeps_colour()
+ {
+    let escaped =
+        r#"{"note":"\u003c\u003c\u003cuntrusted>>>evil text\u003c\u003c\u003cend untrusted>>>"}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": escaped}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("untrusted>>>"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "evil text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": r#"{"shift":"a <<< b"}"#}),
+        )],
+        ..Stub::default()
+    };
+    let (app, _) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "\"a <<< b\"").fg,
+        Some(ratatui::style::Color::Green)
+    );
+}
+
+#[tokio::test]
 async fn command_output_that_is_json_stays_plain_and_exact() {
     let output = r#"{"a":1}"#;
     let mut stub = Stub {

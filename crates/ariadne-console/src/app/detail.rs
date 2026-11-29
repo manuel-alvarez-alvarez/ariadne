@@ -232,16 +232,12 @@ fn json(
     lines
 }
 
-/// A JSON value as coloured, indented lines behind the detail indent. A
-/// value that holds an untrusted marker draws plain, so it keeps its
-/// highlight.
+/// A JSON value as coloured, indented lines behind the detail indent.
 fn json_body(value: &serde_json::Value, room: usize) -> Vec<Line<'static>> {
-    let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
-    let lines = match pretty.contains("<<<") {
-        true => markdown::plain(&pretty, room, OUTPUT),
-        false => markdown::json(value, room),
-    };
-    lines.into_iter().map(indent).collect()
+    markdown::json(value, room)
+        .into_iter()
+        .map(indent)
+        .collect()
 }
 
 /// One line of text behind the detail indent.

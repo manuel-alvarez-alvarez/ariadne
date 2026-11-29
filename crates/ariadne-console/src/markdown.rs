@@ -901,19 +901,20 @@ pub(crate) fn code(text: &str, language: Option<&str>, width: usize) -> Vec<Line
     lines
 }
 
-/// `value` as indented JSON, coloured as a fenced `json` block is.
+/// `value` as indented JSON, coloured as a fenced `json` block is. A value
+/// that holds an untrusted marker once decoded draws as plain prose
+/// instead, which keeps the highlight.
 pub(crate) fn json(value: &serde_json::Value, width: usize) -> Vec<Line<'static>> {
     let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
+    if pretty.contains("<<<untrusted>>>") || pretty.contains("<<<end untrusted>>>") {
+        return plain(&pretty, width, crate::theme::OUTPUT);
+    }
     code(&pretty, Some("json"), width)
 }
 
 /// `text` as coloured, indented JSON where the whole of it parses as JSON.
-/// None where it does not, and where it holds an untrusted marker, which
-/// the prose renderers keep as a highlight.
+/// None where it does not.
 pub(crate) fn json_text(text: &str, width: usize) -> Option<Vec<Line<'static>>> {
-    if text.contains("<<<untrusted>>>") || text.contains("<<<end untrusted>>>") {
-        return None;
-    }
     let value = serde_json::from_str(text.trim()).ok()?;
     Some(json(&value, width))
 }

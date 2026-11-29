@@ -344,6 +344,7 @@ Number selection and question navigation use
     Plain details preserve line breaks, indentation and literal syntax, with highlighting:
     `::search_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text`.
     The input of a generic call keeps it: `::the_input_of_a_generic_call_keeps_the_highlight_of_untrusted_text`.
+    JSON text keeps it, also where the marker is escaped, and keeps its colour around a plain `<<<`: `::json_text_with_an_escaped_marker_keeps_the_highlight_and_an_ordinary_angle_run_keeps_colour`.
     Markdown text details keep the highlight: `::generic_and_fetch_text_that_is_not_json_draws_as_markdown_with_untrusted_highlight`.
     Original copying uses `::copying_untrusted_prose_keeps_its_original_delimiters`.
     Existing raw-view and overlay tests continue to pass.
