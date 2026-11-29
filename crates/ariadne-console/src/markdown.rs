@@ -28,6 +28,18 @@ pub fn render(text: &str, width: usize) -> Vec<Line<'static>> {
     Writer::new(width.max(1)).run_prose(&prepared, &regions)
 }
 
+/// Render `text` as markdown with `style` under each span, so a lead
+/// span put before a line is not drawn in it.
+pub(crate) fn styled_render(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    let mut lines = render(text, width);
+    for line in &mut lines {
+        for span in &mut line.spans {
+            span.style = style.patch(span.style);
+        }
+    }
+    lines
+}
+
 /// Wrap prose without interpreting its Markdown. Delimiters affect only style.
 pub(crate) fn plain(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     let (text, regions) = trust_regions(text);
@@ -887,6 +899,23 @@ pub(crate) fn code(text: &str, language: Option<&str>, width: usize) -> Vec<Line
         }
     }
     lines
+}
+
+/// `value` as indented JSON, coloured as a fenced `json` block is.
+pub(crate) fn json(value: &serde_json::Value, width: usize) -> Vec<Line<'static>> {
+    let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
+    code(&pretty, Some("json"), width)
+}
+
+/// `text` as coloured, indented JSON where the whole of it parses as JSON.
+/// None where it does not, and where it holds an untrusted marker, which
+/// the prose renderers keep as a highlight.
+pub(crate) fn json_text(text: &str, width: usize) -> Option<Vec<Line<'static>>> {
+    if text.contains("<<<untrusted>>>") || text.contains("<<<end untrusted>>>") {
+        return None;
+    }
+    let value = serde_json::from_str(text.trim()).ok()?;
+    Some(json(&value, width))
 }
 
 struct Grammars {

@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-11-28
+updated: 2026-11-29
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -200,13 +200,16 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The detail of a call that had a permission ends with the answer of the permission and who decided, also in the raw view and where the detail failed to read: the answer and its decider, the reason of the AI and the learned rule, each where it exists.
     An edit shows each file as a coloured diff.
     A read shows the path and the line, then the file text coloured by the grammar of its language.
-    A search and a fetch show what they looked for and what they found. Any other call shows its content.
+    A search and a fetch show what they looked for and what they found. Any other call shows its content, under its raw input as coloured JSON.
+    A text draws by its kind. Text that parses whole as JSON, in a call's content, a fetch or the raw view, draws indented and coloured as a `json` block is.
+    Any other text of a generic call or a fetch, a note, an error, other open steps, the question of a permission and the text of a question form draw as Markdown.
+    A command's output and a search's results stay plain and exact.
     An output keeps its last 12 lines. A diff, a file and raw JSON keep their first 24 lines.
-    Each fold shows a count of the lines it left out. A second Enter on the open step shows it whole.
+    Each fold shows a count of the lines it left out, JSON and Markdown included. A second Enter on the open step shows it whole.
     A change of `detail_rev` reads the detail again.
     A host that cannot read the detail shows the text of the step and the reason.
     Any other open step shows its whole text under its row.
-52. In the transcript zone, `r` shows the raw input and the raw output of the tool call at the cursor, as JSON. The permission answer and its deciders show under it as in the detail.
+52. In the transcript zone, `r` shows the raw input and the raw output of the tool call at the cursor, as indented, coloured JSON. The permission answer and its deciders show under it as in the detail.
     The console reads them with `raw=true`. A second `r` shows the detail again.
 53. A strip of links on the top row opens the subagents of the session. It replaces the tab bar. It links each subagent that runs now and each subagent of the newest turn, in start order.
     The console shows no strip while no subagent qualifies and `main` is open, and the transcript uses the row.
@@ -274,7 +277,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 
 62. Displayed prose hides `<<<untrusted>>>` and `<<<end untrusted>>>` and gives enclosed text a dark gray background.
     Existing Markdown formatting stays visible where the TUI renders Markdown.
-    Plain tool details keep their line breaks, indentation and literal syntax.
+    Plain tool details (a command's output and a search's results) keep their line breaks, indentation and literal syntax.
     Inline and fenced code keep literal markers.
     An opening marker applies through the current text end until its closing marker arrives.
     Wrapping, shortened prompts and streamed redraws keep the highlight.
@@ -316,7 +319,7 @@ Number selection and question navigation use
 34. Rule 48: `ariadne-console::app::tests::a_pending_permission_shows_above_the_input_and_enter_sends_the_picked_option`, `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`, `::escape_declines_the_open_question`, `::question_reads_retry_after_failure_and_reconnect`, `::the_selected_permission_option_stays_visible_after_resize_and_answers`, `::the_active_question_and_choice_stay_visible_after_resize_and_answer`.
 35. Rule 49: `ariadne-cli::commands::console::app::tests::prompt_history_reaches_past_the_trajectory_page`, `ariadne-console::app::history::tests::the_history_reaches_back_through_the_older_pages_oldest_first`, `::a_page_that_cannot_be_read_ends_the_reach_with_what_it_has`, `ariadne-console::app::tests::a_slash_opens_the_session_commands_and_tab_completes_the_pick`, `::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::a_refused_prompt_is_said_under_the_transcript_and_is_no_longer_queued`, `::one_ctrl_c_keeps_the_console_and_the_second_leaves_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`.
 36. Rule 50: `ariadne-console::app::tests::the_farewell_prints_at_most_twenty_folded_turns_and_a_hint_to_the_log`, `::a_session_that_has_ended_leaves_after_its_snapshot`, `ariadne-cli::commands::console::app::tests::the_console_closing_says_whether_the_session_still_runs`.
-37. Rule 51: `ariadne-console::app::tests::an_open_command_shows_the_command_and_its_output_folded_then_whole`, `::an_open_edit_shows_its_change_as_a_coloured_diff`, `::an_open_read_shows_the_file_in_its_language`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `ariadne-cli::commands::console::app::tests::the_host_reads_a_detail_and_the_steps_of_a_subagent_from_their_routes`, `ariadne-client::tests::a_step_detail_sends_its_route_and_reads_the_typed_detail`, `::an_open_command_shows_the_command_only_when_its_row_cut_it`, `::an_open_command_shows_the_command_when_its_multiline_title_lost_lines_to_its_row`, `::an_unrelated_second_title_line_does_not_make_the_detail_repeat_a_whole_command`, `::a_call_whose_detail_failed_still_shows_its_permission_answer_and_deciders`, `::the_open_detail_of_a_call_shows_its_permission_answer_and_each_decider`, `::the_raw_view_of_a_call_still_shows_its_permission_answer_and_deciders`.
+37. Rule 51: `ariadne-console::app::tests::generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_coloured`, `::an_open_generic_call_shows_its_input_as_coloured_json_above_its_output`, `::command_output_that_is_json_stays_plain_and_exact`, `::a_note_draws_as_markdown`, `::the_permission_question_draws_as_markdown`, `::the_text_of_a_question_form_draws_as_markdown`, `ariadne-console::app::tests::an_open_command_shows_the_command_and_its_output_folded_then_whole`, `::an_open_edit_shows_its_change_as_a_coloured_diff`, `::an_open_read_shows_the_file_in_its_language`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `ariadne-cli::commands::console::app::tests::the_host_reads_a_detail_and_the_steps_of_a_subagent_from_their_routes`, `ariadne-client::tests::a_step_detail_sends_its_route_and_reads_the_typed_detail`, `::an_open_command_shows_the_command_only_when_its_row_cut_it`, `::an_open_command_shows_the_command_when_its_multiline_title_lost_lines_to_its_row`, `::an_unrelated_second_title_line_does_not_make_the_detail_repeat_a_whole_command`, `::a_call_whose_detail_failed_still_shows_its_permission_answer_and_deciders`, `::the_open_detail_of_a_call_shows_its_permission_answer_and_each_decider`, `::the_raw_view_of_a_call_still_shows_its_permission_answer_and_deciders`, `::the_raw_view_draws_its_json_coloured`.
 38. Rule 52: `ariadne-console::app::tests::r_shows_the_raw_input_and_output_of_the_call_at_the_cursor`, `::the_raw_view_of_a_call_still_shows_its_permission_answer_and_deciders`.
 39. Rule 53, the strip: `ariadne-console::app::tests::the_top_row_is_a_strip_of_the_subagents_in_start_order_and_main_joins_it_in_a_tab`, `::the_strip_links_each_running_subagent_and_each_subagent_of_the_newest_turn`, `::no_strip_shows_in_main_while_no_subagent_runs_or_belongs_to_the_newest_turn`, `::an_open_older_subagent_shows_in_the_strip_after_a_main_link`, `::a_click_on_a_link_of_the_strip_changes_the_tab`, `::a_session_with_no_subagent_shows_no_tab_bar_and_the_transcript_uses_the_row`, `::a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen`, `::from_five_columns_the_active_tab_its_mark_and_the_edge_marks_fit_whole`.
     The summary row and the tab: `::a_subagent_in_main_is_one_summary_row_that_does_not_open_in_place`, `::enter_on_a_summary_row_opens_the_tab_of_its_subagent_with_the_rows_of_main`, `::a_click_on_a_summary_row_opens_the_tab_of_its_subagent`, `::a_shown_subagent_tab_is_read_again_when_its_turn_completes`, `ariadne-cli::commands::console::app::tests::the_host_reads_a_detail_and_the_steps_of_a_subagent_from_their_routes`.
@@ -338,8 +341,9 @@ Number selection and question navigation use
     TUI presentation and the legend use
     `ariadne-console::app::tests::untrusted_prompts_and_answers_show_highlights_and_a_help_legend`.
     Streaming uses `::streamed_untrusted_answers_keep_the_highlight_until_the_close_arrives`.
-    Text details preserve plain line breaks, indentation and literal syntax, with highlighting:
-    `::text_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text`.
+    Plain details preserve line breaks, indentation and literal syntax, with highlighting:
+    `::search_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text`.
+    Markdown text details keep the highlight: `::generic_and_fetch_text_that_is_not_json_draws_as_markdown_with_untrusted_highlight`.
     Original copying uses `::copying_untrusted_prose_keeps_its_original_delimiters`.
     Existing raw-view and overlay tests continue to pass.
 

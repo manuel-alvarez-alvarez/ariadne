@@ -42,8 +42,8 @@ use tokio::time::interval;
 use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
-    QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, TrajectorySnapshotDto,
-    TrajectoryUpdateDto, TurnDto, TurnState,
+    QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
+    TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnState,
 };
 
 use crate::fields::{self, FormField};
@@ -663,7 +663,13 @@ impl App {
             .collect();
         for (turn, step) in open_steps {
             if let Some(StepDto::ToolCall(call)) = self.step(&turn, &step).cloned() {
-                let raw = self.raw.contains(&call.id);
+                // A generic call shows its input above its output, so it reads
+                // the raw input too once its kind is known.
+                let generic = matches!(
+                    self.details.get(&call.id),
+                    Some(Detail::Read(detail)) if matches!(detail.detail, ToolDetailDto::Generic(_))
+                );
+                let raw = self.raw.contains(&call.id) || generic;
                 let held = match self.details.get(&call.id) {
                     Some(Detail::Read(detail)) => {
                         detail.detail_rev >= call.detail_rev && (!raw || detail.raw.is_some())

@@ -1,7 +1,10 @@
 //! The detail of an open tool call step, drawn in place under its row, by
 //! the kind of the call: a command with its output, an edit as a coloured
 //! diff, a read as the file in its language, a search and a fetch with what
-//! they found. `r` draws the raw input and the raw output instead.
+//! they found. Text that parses whole as JSON draws indented and coloured, and
+//! other generic and fetch text as Markdown. A command's output and a
+//! search's results stay plain. `r` draws the raw input and the raw output
+//! instead.
 //!
 //! An output keeps its last lines,
 //! and a diff, a file and raw JSON keep their first ones, each with a count
@@ -108,17 +111,29 @@ pub(super) fn lines(
             }
             lines
         }
-        ToolDetailDto::Search(search) => {
-            found(search.query.as_deref(), search.text.as_deref(), room, top)
-        }
+        ToolDetailDto::Search(search) => found(
+            search.query.as_deref(),
+            search.text.as_deref(),
+            room,
+            top,
+            false,
+        ),
         ToolDetailDto::Fetch(fetch) => {
-            found(fetch.url.as_deref(), fetch.text.as_deref(), room, top)
+            found(fetch.url.as_deref(), fetch.text.as_deref(), room, top, true)
         }
         ToolDetailDto::Generic(generic) => {
             let mut lines = Vec::new();
+            if let Some(input) = detail.raw.as_ref().and_then(|raw| raw.input.as_ref()) {
+                let input = markdown::json(input, room)
+                    .into_iter()
+                    .map(indent)
+                    .collect();
+                lines.extend(folded_top(input, top));
+            }
+            let mut output = Vec::new();
             for block in &generic.content {
                 match media(block) {
-                    Some(line) => lines.push(said(&wrap::clip(&line, room), DIM)),
+                    Some(line) => output.push(said(&wrap::clip(&line, room), DIM)),
                     None => {
                         let text = match block {
                             ContentBlockDto::Text { text } => text.as_str(),
@@ -127,15 +142,12 @@ pub(super) fn lines(
                             } => text.as_str(),
                             _ => "",
                         };
-                        lines.extend(
-                            markdown::plain(text.trim_end(), room, OUTPUT)
-                                .into_iter()
-                                .map(indent),
-                        );
+                        output.extend(prose(text, room));
                     }
                 }
             }
-            folded_top(lines, top)
+            lines.extend(folded_top(output, top));
+            lines
         }
     }
 }
@@ -169,17 +181,38 @@ fn last_segment(uri: &str) -> &str {
     trimmed.rsplit('/').next().unwrap_or(trimmed)
 }
 
-/// A search or a fetch: what it looked for, then what it found.
-fn found(subject: Option<&str>, text: Option<&str>, room: usize, top: usize) -> Vec<Line<'static>> {
+/// Text as coloured JSON where it parses whole as JSON, and as Markdown
+/// where it does not, behind the detail indent.
+fn prose(text: &str, room: usize) -> Vec<Line<'static>> {
+    let text = text.trim_end();
+    markdown::json_text(text, room)
+        .unwrap_or_else(|| markdown::render(text, room))
+        .into_iter()
+        .map(indent)
+        .collect()
+}
+
+/// A search or a fetch: what it looked for, then what it found. A search
+/// finds plain text, and a fetch finds `prose`.
+fn found(
+    subject: Option<&str>,
+    text: Option<&str>,
+    room: usize,
+    top: usize,
+    fetched: bool,
+) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if let Some(subject) = subject {
         lines.push(said(&wrap::clip(subject, room), TOOL));
     }
     if let Some(text) = text {
-        let body = markdown::plain(text.trim_end(), room, OUTPUT)
-            .into_iter()
-            .map(indent)
-            .collect();
+        let body = match fetched {
+            true => prose(text, room),
+            false => markdown::plain(text.trim_end(), room, OUTPUT)
+                .into_iter()
+                .map(indent)
+                .collect(),
+        };
         lines.extend(folded_top(body, top));
     }
     lines
@@ -196,11 +229,17 @@ fn json(
     match value {
         Some(value) => {
             let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
-            let body = pretty
-                .lines()
-                .flat_map(|line| wrap(line, room))
-                .map(|part| said(&part, OUTPUT))
-                .collect();
+            let body = match pretty.contains("<<<") {
+                // An untrusted marker keeps its highlight, so it draws plain.
+                true => markdown::plain(&pretty, room, OUTPUT)
+                    .into_iter()
+                    .map(indent)
+                    .collect(),
+                false => markdown::json(value, room)
+                    .into_iter()
+                    .map(indent)
+                    .collect(),
+            };
             lines.extend(folded_top(body, top));
         }
         None => lines.push(said("none", DIM)),
