@@ -589,6 +589,8 @@ Out:
     All lanes share the counter. Each opener takes the next value.
     Updates retain that value. Snapshots, updates and steps pages agree.
     Cold reads and warm hubs agree, including steps outside the loaded window.
+    A streamed message takes its value at its stored whole, where a read of
+    the store counts it, and has none before.
     Hosts that omit the field remain readable.
     Both consoles use the value to order steps and select their run.
 
@@ -968,7 +970,8 @@ their calls.
 
 103. Rule 59: `fold.rs::each_step_takes_the_next_place_of_its_turn_as_it_opens`
     proves all step kinds and updates. `read.rs::a_step_has_one_place_in_a_snapshot_an_update_a_page_and_a_cold_read`
-    proves each read path. `ariadne-api::trajectory::tests::a_step_without_a_place_reads_with_none`
+    proves each read path. `fold.rs::a_streamed_message_takes_its_place_at_its_whole`
+    proves a streamed message against a replay. `ariadne-api::trajectory::tests::a_step_without_a_place_reads_with_none`
     proves older hosts. The committed API pair test proves the schema.
 
 ## Known gap

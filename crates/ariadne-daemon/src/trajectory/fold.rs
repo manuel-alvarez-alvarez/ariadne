@@ -191,7 +191,8 @@ pub(crate) struct Opener {
     pub(crate) step: String,
     pub(crate) row: Option<String>,
     /// The place of the step in its turn (rule 59).
-    pub(crate) place: u64,
+    /// None while a streamed message waits for its stored whole.
+    pub(crate) place: Option<u64>,
 }
 
 /// What a step that opens is in a lane's segments.
@@ -1141,7 +1142,7 @@ impl Fold {
                 .openers
                 .iter()
                 .find(|opener| opener.step == event.id)?
-                .place;
+                .place?;
             Some((turn, place))
         }) else {
             return Vec::new();
@@ -1770,11 +1771,20 @@ impl Fold {
         opens: Opens,
         step: Option<StepDto>,
         ops: &mut Ops,
-    ) -> u64 {
+    ) -> Option<u64> {
         self.end_streaming(index, lane, ops);
         let turn = &mut self.turns[index];
-        let place = turn.next_place;
-        turn.next_place += 1;
+        // A streamed message waits for its stored whole: a read of the
+        // store counts it there, and the chunk is not stored.
+        let streamed = step.as_ref().is_some_and(|step| {
+            matches!(step, StepDto::Message(m) if m.streaming)
+                || matches!(step, StepDto::Thought(t) if t.streaming)
+        });
+        let place = (!streamed).then(|| {
+            let place = turn.next_place;
+            turn.next_place += 1;
+            place
+        });
         let kept = turn.lanes.entry(lane.to_string()).or_default();
         kept.openers.push(Opener {
             step: id.to_string(),
@@ -1784,7 +1794,7 @@ impl Fold {
         kept.place(id, opens, input.id, input.created_at, row.is_some());
         ops.touch(&turn.id);
         if let Some(mut step) = step {
-            step.set_place(Some(place));
+            step.set_place(place);
             ops.push(TrajectoryOpDto::ItemUpsert { step: step.clone() });
             turn.steps.push(step);
         }
@@ -1957,10 +1967,30 @@ impl Fold {
             lane.answer = Some(id.clone());
         }
         let turn = &mut self.turns[index];
+        // A streamed step takes its place at its whole, where a read of the
+        // store counts it (rule 59).
+        let placed = turn
+            .lanes
+            .get_mut(&input.lane)
+            .and_then(|lane| {
+                lane.openers
+                    .iter_mut()
+                    .rev()
+                    .find(|opener| opener.step == id && opener.place.is_none())
+            })
+            .map(|opener| {
+                let place = turn.next_place;
+                turn.next_place += 1;
+                opener.place = Some(place);
+                place
+            });
         ops.touch(&turn.id);
         let Some(step) = turn.steps.iter_mut().find(|step| step_id(step) == closed) else {
             return;
         };
+        if placed.is_some() {
+            step.set_place(placed);
+        }
         match step {
             StepDto::Message(message) => {
                 if renamed {
@@ -2584,7 +2614,7 @@ impl Fold {
             input.full.map(|_| StepDto::Subagent(step)),
             ops,
         );
-        self.subagents[at].step.place = Some(place);
+        self.subagents[at].step.place = place;
         self.turns[index]
             .lanes
             .entry(MAIN_LANE.into())
@@ -4708,6 +4738,47 @@ mod tests {
             header.shown.is_empty(),
             "an upsert carries no shown content"
         );
+    }
+
+    /// A streamed message takes its place at its stored whole, where a read
+    /// of the store counts it: a step stored between its chunk and its whole
+    /// keeps the same place live and in a replay of the stored events alone
+    /// (rule 59).
+    #[test]
+    fn a_streamed_message_takes_its_place_at_its_whole() {
+        fn places(s: &Session) -> (Option<u64>, Option<u64>) {
+            let turn = s.fold.snapshot(0, 20, None).turns[0].id.clone();
+            let held = s.fold.held_steps(&turn, MAIN_LANE);
+            let of = |want: fn(&StepDto) -> bool| {
+                held.iter().find(|step| want(step)).and_then(|s| s.place())
+            };
+            (
+                of(|step| matches!(step, StepDto::Message(_))),
+                of(|step| matches!(step, StepDto::ToolCall(_))),
+            )
+        }
+        let tool = json!({"tool_name": "Read", "acp": {"toolCallId": "c-1", "kind": "read",
+                                                       "status": "pending"}});
+        let mut live = Session::new();
+        live.prompt("Go");
+        live.event(
+            "agent_message_chunk",
+            json!({"text": "Half", "item_id": "m"}),
+        );
+        live.event("pre_tool_use", tool.clone());
+        live.event(
+            "agent_message",
+            json!({"text": "Half done", "item_id": "m"}),
+        );
+        let mut replay = Session::new();
+        replay.prompt("Go");
+        replay.event("pre_tool_use", tool);
+        replay.event(
+            "agent_message",
+            json!({"text": "Half done", "item_id": "m"}),
+        );
+        assert_eq!(places(&live), (Some(1), Some(0)));
+        assert_eq!(places(&live), places(&replay));
     }
 
     /// Each kind of step takes the next place of its turn as it opens, in
