@@ -23,5 +23,12 @@ it("cuts a run from its first step to its cursor by position", () => {
   const steps = ["m", "b", "a", "z:output:1", "c"].map((id) => aToolStep("t", { id }))
   expect(ids(runSteps(steps, { id: "b", before: "z:output:1" }))).toEqual(["b", "a"])
   expect(ids(runSteps(steps, { id: "z:output:1", before: null }))).toEqual(["z:output:1", "c"])
-  expect(runSteps(steps, { id: "missing", before: null })).toEqual([])
+})
+
+it("cuts a run whose first step is outside a tail list from the head of the list", () => {
+  const tail = ["02", "03"].map((id) => aToolStep("t", { id, status: "running" }))
+  expect(ids(runSteps(tail, { id: "01", before: null }))).toEqual(["02", "03"])
+  expect(ids(runSteps(tail, { id: "01", before: "03" }))).toEqual(["02"])
+  expect(runSteps(tail, { id: "01", before: "02" })).toEqual([])
+  expect(runSteps(tail, { id: "01", before: "99" })).toEqual([])
 })

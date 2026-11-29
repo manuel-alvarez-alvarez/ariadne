@@ -36,13 +36,17 @@ export function mergeInOrder(...lists: readonly (readonly StepDto[])[]): StepDto
 
 /**
  * The steps of a run in a list of the daemon's order: from its first step up
- * to the step its `before` cursor names, or to the end of the list.
+ * to the step its `before` cursor names, or to the end of the list. A list that
+ * is only the tail of a turn may lack the first step: the run then starts at
+ * the head of the list, and only where its end is the list's end or a step the
+ * list holds. Else the list holds no step of the run.
  */
 export function runSteps(ordered: readonly StepDto[], run: Pick<Run, "id" | "before">): StepDto[] {
   const from = ordered.findIndex((step) => step.id === run.id)
-  if (from === -1) return []
   const to = run.before ? ordered.findIndex((step) => step.id === run.before) : -1
-  return ordered.slice(from, to > from ? to : undefined)
+  if (from === -1 && run.before && to === -1) return []
+  const start = Math.max(from, 0)
+  return ordered.slice(start, to >= start && (from === -1 || to > from) ? to : undefined)
 }
 
 /**

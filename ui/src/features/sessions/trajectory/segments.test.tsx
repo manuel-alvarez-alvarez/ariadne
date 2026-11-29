@@ -177,6 +177,16 @@ it("keeps a running step outside a closed run and moves it into the fold when it
   await screen.findByRole("button", { name: /completed execute Run the tests/ })
 })
 
+it("keeps a running step visible when its run starts outside the snapshot", () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const first = aToolStep(turn.id, { title: "Outside the window" })
+  const tail = aToolStep(turn.id, { status: "running", ended_at: null })
+  turn.steps = [tail]
+  turn.segments = [{ ...run(first.id), steps: 2, running: 1, completed: 1, failed: 0 }]
+  renderTurn(turn)
+  screen.getByRole("button", { name: /running execute Run the tests/ })
+})
+
 it("reads missing older messages when the turn enters view and shows a loading line", async () => {
   const turn = aTurn()
   const older = aMessageStep(turn.id, { id: anId(), content: text("Older whole message") })
