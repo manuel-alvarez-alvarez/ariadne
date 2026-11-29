@@ -191,7 +191,7 @@ function HighlightedCode({
       key={index}
       data-line={firstLine + index}
       style={{ "--gutter": gutter } as CSSProperties}
-      className="flex min-h-lh before:w-(--gutter) before:shrink-0 before:pr-3 before:text-right before:text-muted-foreground/70 before:content-[attr(data-line)] before:select-none"
+      className="flex min-h-lh before:w-(--gutter) before:shrink-0 before:pr-3 before:text-right before:text-muted-foreground before:content-[attr(data-line)] before:select-none"
     >
       <span className="min-w-0 flex-1">{line.map(run)}</span>
     </div>

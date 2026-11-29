@@ -88,7 +88,7 @@ export function StepDetail({
         <div
           data-step-detail={step.id}
           // The detail scrolls with the transcript, never in a box of its own.
-          className="mt-0.5 mb-1 ml-4 rounded-md px-1 py-1"
+          className="mt-2 ml-4 rounded-md px-1 py-1"
         >
           {answer ? (
             <p data-permission-answer className="mb-1 font-mono text-xs text-muted-foreground">
