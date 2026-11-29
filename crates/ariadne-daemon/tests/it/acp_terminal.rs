@@ -734,7 +734,7 @@ async fn a_body_click_keeps_the_daemon_terminal_step_open() {
     client.key(TerminalKey::End).await;
     client
         .read_until("the open step", |screen| {
-            screen.contains("this console reads no step detail")
+            screen.contains("\"path\": \"README.md\"")
         })
         .await;
     let step_row = client
@@ -745,15 +745,173 @@ async fn a_body_click_keeps_the_daemon_terminal_step_open() {
     let body_row = client
         .screen()
         .lines()
-        .position(|line| line.contains("this console reads no step detail"))
+        .position(|line| line.contains("\"path\": \"README.md\""))
         .unwrap() as u16;
     client.mouse(TerminalMouse::Click, 4, body_row).await;
     client.mouse(TerminalMouse::Click, 4, step_row).await;
     client
         .read_until("the step closed after the body click", |screen| {
-            !screen.contains("this console reads no step detail")
+            !screen.contains("\"path\": \"README.md\"")
         })
         .await;
+}
+
+/// A daemon whose stub call ends with a raw output, served on a loopback port.
+async fn daemon_with_raw_output() -> (
+    tempfile::TempDir,
+    StubAcpAgent,
+    Harness,
+    ariadne_store::AgentSession,
+    SocketAddr,
+) {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["prompts"][0]["updates"][1]["rawOutput"] = json!({"bytes": 4096});
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_idle(&h, &cast).await;
+    let address = serve(&h).await;
+    (agent_dir, stub, h, session, address)
+}
+
+/// Open the run of the turn and click its `Read` step, which leaves the
+/// cursor on it. Answers the row of the step.
+async fn open_the_read_step(client: &mut Client) -> u16 {
+    client
+        .read_until("the turns", |screen| {
+            screen.contains("done") && screen.contains(READY)
+        })
+        .await;
+    let row = client
+        .screen()
+        .lines()
+        .position(|line| line.contains("▸ 1 tool"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, row).await;
+    let is_step = |line: &str| line.trim_start().starts_with('✓') && line.contains("Read");
+    client
+        .read_until("the run steps", |screen| screen.lines().any(is_step))
+        .await;
+    let step_row = client.screen().lines().position(is_step).unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, step_row).await;
+    step_row
+}
+
+/// An open tool call reads its detail from the detail route, so the
+/// terminal shows the input of the call where it showed only the step text.
+#[tokio::test]
+async fn an_open_tool_call_shows_its_detail_in_the_terminal() {
+    let (_dir, _stub, _h, session, address) = idle_daemon().await;
+    let mut client = Client::open(address, &session.id, 100, 30).await;
+    open_the_read_step(&mut client).await;
+    client.key(TerminalKey::End).await;
+    client
+        .read_until("the detail of the call", |screen| {
+            screen.contains("\"path\": \"README.md\"")
+        })
+        .await;
+    assert!(
+        !client
+            .screen()
+            .contains("this console reads no step detail"),
+        "{}",
+        client.screen()
+    );
+}
+
+/// An MCP call opens to the generic detail: its input and its output.
+#[tokio::test]
+async fn an_open_mcp_call_shows_its_detail_in_the_terminal() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    let updates = &mut scripted["prompts"][0]["updates"];
+    updates[0]["title"] = json!("mcp__ariadne__get_task");
+    updates[0]["rawInput"] = json!({"task_id": "t-17"});
+    updates[1]["title"] = json!("mcp__ariadne__get_task");
+    updates[1]["content"] = json!([{"type": "content",
+        "content": {"type": "text", "text": "task t-17 is in review"}}]);
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_idle(&h, &cast).await;
+    let address = serve(&h).await;
+    let mut client = Client::open(address, &session.id, 100, 30).await;
+    client
+        .read_until("the turns", |screen| {
+            screen.contains("done") && screen.contains(READY)
+        })
+        .await;
+    let row = client
+        .screen()
+        .lines()
+        .position(|line| line.contains("▸ 1 tool"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, row).await;
+    let is_step = |line: &str| line.trim_start().starts_with('✓') && line.contains("get_task");
+    client
+        .read_until("the run steps", |screen| screen.lines().any(is_step))
+        .await;
+    let step_row = client.screen().lines().position(is_step).unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, step_row).await;
+    client.key(TerminalKey::End).await;
+    client
+        .read_until("the detail of the call", |screen| {
+            screen.contains("\"task_id\": \"t-17\"") && screen.contains("task t-17 is in review")
+        })
+        .await;
+}
+
+/// `r` on the step shows the raw input and the raw output of the call as
+/// the detail route holds them.
+#[tokio::test]
+async fn the_r_key_shows_the_raw_input_and_output_of_the_call_at_the_cursor() {
+    let (_dir, _stub, _h, session, address) = daemon_with_raw_output().await;
+    let mut client = Client::open(address, &session.id, 100, 30).await;
+    open_the_read_step(&mut client).await;
+    client.key(TerminalKey::Char('r')).await;
+    client.key(TerminalKey::End).await;
+    client
+        .read_until("the raw input and output", |screen| {
+            screen.contains("raw input")
+                && screen.contains("raw output")
+                && screen.contains("\"bytes\": 4096")
+        })
+        .await;
+    assert!(client.screen().contains("\"path\": \"README.md\""));
+}
+
+/// A detail that the route cannot read leaves the step text and says why,
+/// and the console goes on.
+#[tokio::test]
+async fn a_detail_read_that_fails_shows_the_step_text_and_the_reason() {
+    let (_dir, _stub, h, session, address) = idle_daemon().await;
+    let mut client = Client::open(address, &session.id, 100, 30).await;
+    client
+        .read_until("the turns", |screen| {
+            screen.contains("done") && screen.contains(READY)
+        })
+        .await;
+    let row = client
+        .screen()
+        .lines()
+        .position(|line| line.contains("▸ 1 tool"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, row).await;
+    let is_step = |line: &str| line.trim_start().starts_with('✓') && line.contains("Read");
+    client
+        .read_until("the run steps", |screen| screen.lines().any(is_step))
+        .await;
+    let step_row = client.screen().lines().position(is_step).unwrap() as u16;
+    h.forget_tool_calls(&session.id).await;
+    client.mouse(TerminalMouse::Click, 4, step_row).await;
+    client.key(TerminalKey::End).await;
+    client
+        .read_until("the reason", |screen| {
+            screen.contains("the detail of the step could not be read: item")
+        })
+        .await;
+    assert!(client.screen().lines().any(is_step), "{}", client.screen());
 }
 
 /// A step of the wheel scrolls the transcript three lines, and a step down
