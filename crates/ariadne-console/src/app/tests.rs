@@ -4093,8 +4093,11 @@ async fn generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_col
             vec![key(KeyCode::Enter)],
         )
         .await;
+        let row_of = |wanted: &str| screen.iter().position(|row| row == wanted);
+        let name = row_of("        \"name\": \"ada\",");
+        let count = row_of("        \"count\": 3");
         assert!(
-            screen.iter().any(|row| row == "        \"count\": 3,"),
+            name.is_some() && count.is_some() && name < count,
             "{kind}: {screen:?}"
         );
         let drawn = buffer(&app, WIDTH, HEIGHT);
@@ -4104,7 +4107,7 @@ async fn generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_col
             "{kind}"
         );
         assert_eq!(
-            style_of(&drawn, "3,").fg,
+            style_of(&drawn, "3").fg,
             Some(ratatui::style::Color::Cyan),
             "{kind}"
         );
@@ -4269,6 +4272,38 @@ async fn the_raw_view_draws_its_json_coloured() {
         style_of(&drawn, "\"cargo test\"").fg,
         Some(ratatui::style::Color::Green)
     );
+}
+
+#[tokio::test]
+async fn the_input_of_a_generic_call_and_the_raw_view_keep_the_key_order_of_the_source() {
+    for keys in [vec![], vec![key(KeyCode::Char('r'))]] {
+        let mut detail = detail_of(
+            "c1",
+            "other",
+            json!({"type": "generic", "content": [{"type": "text", "text": "done"}]}),
+        );
+        let raw = detail.1.raw.as_mut().unwrap();
+        raw.input = Some(serde_json::from_str(r#"{"zeta": 1, "alpha": 2}"#).unwrap());
+        let mut stub = Stub {
+            details: vec![detail],
+            ..Stub::default()
+        };
+        let mut events = vec![key(KeyCode::Enter)];
+        events.extend(keys);
+        let (_, screen) = opened(
+            &mut stub,
+            vec![call("c1", "t1", "Tool", "completed")],
+            events,
+        )
+        .await;
+        let row_of = |wanted: &str| screen.iter().position(|row| row.contains(wanted));
+        let zeta = row_of("\"zeta\": 1,");
+        let alpha = row_of("\"alpha\": 2");
+        assert!(
+            zeta.is_some() && alpha.is_some() && zeta < alpha,
+            "{screen:#?}"
+        );
+    }
 }
 
 /// A turn the daemon opened with `prompt`, which ran two steps.
