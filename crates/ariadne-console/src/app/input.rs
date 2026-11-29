@@ -100,7 +100,14 @@ impl Input {
 
     /// Draw the box, the text in it, and `hint` dim after the text, which is
     /// not input. The cursor is drawn only where the box is `focused`.
-    pub(super) fn draw(&self, frame: &mut Draw, area: Rect, hint: Option<&str>, focused: bool) {
+    pub(super) fn draw(
+        &self,
+        frame: &mut Draw,
+        area: Rect,
+        hint: Option<&str>,
+        focused: bool,
+        answering: bool,
+    ) {
         let width = usize::from(area.width);
         self.width.set(width);
         let rule = Line::styled(INPUT_RULE.repeat(width), DIM);
@@ -130,7 +137,14 @@ impl Input {
                     Span::raw(INPUT_CONTINUATION)
                 };
                 let content = if empty {
-                    Span::styled(INPUT_PLACEHOLDER, DIM)
+                    Span::styled(
+                        if answering {
+                            "Enter answers the question"
+                        } else {
+                            INPUT_PLACEHOLDER
+                        },
+                        DIM,
+                    )
                 } else {
                     Span::raw(
                         self.lines[row.line][row.start..row.end]

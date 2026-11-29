@@ -1371,6 +1371,10 @@ async fn an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it(
         ],
         "{screen:#?}"
     );
+    assert!(
+        screen.join("\n").contains("Enter answers the question"),
+        "{screen:#?}"
+    );
     assert_eq!(count(&screen, "Codex needs your input."), 1, "{screen:#?}");
     assert_eq!(count(&screen, "Which base branch?"), 0, "{screen:#?}");
 
@@ -2438,7 +2442,7 @@ async fn the_strip_and_the_plan_line_come_before_an_open_question_and_the_input(
     let strip = at(" ✓ Explore");
     let plan = at("▸ plan 0/1");
     let question = at("─ question");
-    let input = at("❯ Tell the agent");
+    let input = at("❯ Enter answers the question");
     assert_eq!(plan, strip + 1, "the plan line follows the strip");
     assert!(
         plan < question && question < input,
@@ -7026,4 +7030,56 @@ fn a_selected_run_marks_its_open_steps_too() {
             Some(ratatui::style::Color::Rgb(40, 44, 52))
         );
     }
+}
+
+#[test]
+fn ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box() {
+    let mut app = app_with(vec![]);
+    typed(&mut app, "keep this");
+    assert_eq!(app.event(ctrl('d')), Action::None);
+    assert!(draw(&app, WIDTH, HEIGHT).join("\n").contains("keep this"));
+    assert_eq!(app.input.joined(), "keep this");
+    app.event(ctrl('u'));
+    assert_eq!(app.event(ctrl('d')), Action::Quit);
+}
+
+#[test]
+fn escape_dismisses_error_notices_and_keeps_typed_text() {
+    let mut app = app_with(vec![]);
+    app.failed("request failed");
+    typed(&mut app, "keep this");
+    assert!(
+        draw(&app, WIDTH, HEIGHT)
+            .join("\n")
+            .contains("request failed")
+    );
+    app.event(key(KeyCode::Esc));
+    let screen = draw(&app, WIDTH, HEIGHT).join("\n");
+    assert!(!screen.contains("request failed"));
+    assert!(screen.contains("keep this"));
+}
+
+#[test]
+fn the_key_list_names_scroll_keys_selection_and_current_transcript_items() {
+    let mut app = app_with(many());
+    typed(&mut app, "?");
+    let screen = draw(&app, 160, 50);
+    for text in ["↑↓", "j k", "pgup pgdn", "home end"] {
+        assert!(screen[0].contains(text), "{screen:#?}");
+    }
+    let text = screen.join("\n");
+    for expected in [
+        "messages",
+        "questions",
+        "runs",
+        "steps",
+        "shift",
+        "option",
+        "empty box",
+        "notices",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    assert!(!text.contains("its turn"));
+    assert!(!text.contains("close a turn"));
 }

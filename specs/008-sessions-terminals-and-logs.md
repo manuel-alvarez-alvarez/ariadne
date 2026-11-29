@@ -210,7 +210,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A typed character goes into the input box.
 44. In the input zone, Enter sends the box. Up and Down move through the rows of the box, then through the prompt history.
     PgUp and PgDn scroll the transcript. Ctrl-O opens or closes the newest run (rule 42).
-    Escape cancels the running turn.
+    Escape cancels the running turn after error notices are dismissed.
     Tab completes the pick while the suggestion list is open, and moves between the questions of a form.
 45. In the transcript zone, Up, Down, `j` and `k` move the cursor between messages, questions, runs and open steps.
     The cursor marks the whole block, head and body, with a background across the full width.
@@ -250,6 +250,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The top rule of the answer bar and the selected choice stay visible after a resize and on a short screen.
     The permission takes the keys of rule 12: Up, Down and a number pick, and Enter sends the option.
     Failed question reads retry at most three times per snapshot; a reconnect permits another attempt.
+    With a loaded question, the input placeholder says `Enter answers the question`.
     The question is the form of rule 38. The console reads its form from `GET /v1/sessions/{id}/questions`.
 49. The input zone holds the input box, the prompt history, the slash commands, the queued prompts and Ctrl-C.
     On a truncated trajectory, the host reads the prompt history through the pages of older turns of the trajectory (040), at most four pages of 50 turns.
@@ -257,7 +258,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The slash commands are the commands of the session in the trajectory.
     A sent prompt shows `queued` until a new console turn holds its text.
     A refused prompt leaves the queue, and the console shows the refusal under the transcript.
-    One Ctrl-C arms the leave and row 1 says so (rule 60). A second Ctrl-C leaves. Ctrl-D leaves at once.
+    One Ctrl-C arms the leave and row 1 says so (rule 60). A second Ctrl-C leaves. Ctrl-D leaves only with an empty input box. Escape dismisses error notices before its other actions.
 50. On leaving, the console keeps the existing printed format, distinct from the interactive transcript of rules 41 and 42.
     It prints the turns that this attach showed, folded, as `ariadne session logs` prints them.
     It prints the newest 20 at most, then a hint to `ariadne session logs <id> --steps`.
@@ -339,10 +340,11 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `reconnecting` and `ctrl-c again to leave` replace the left side of the row while they apply, and `? keys` drops after them.
 61. `?` opens an overlay that lists every key of the console, in a group for each zone: the input, its box editing, a permission, a question, the transcript, the tabs, and the keys of every zone.
     It opens in the transcript zone and in an empty input box. `?` in a box that holds text types the character.
-    The first row names the close and the scroll keys. Up, Down, PgUp, PgDn, Home and End scroll the list where it is taller than the screen, so every key shows on a 60 by 24 terminal.
+    The first row names the close and all keyboard scroll keys. Up, Down, `j`, `k`, PgUp, PgDn, Home and End scroll the list where it is taller than the screen, so every key shows on a 60 by 24 terminal.
     The groups stand in columns where the width holds two or more: a column takes 3 columns of indent, 14 of key, the longest description and a gap of 2, and the overlay has as many columns as fit across the width, and one where fewer than two fit.
     Each group stays whole in one column with its keys under its heading, and the groups keep their order down each column, then across. The columns are as short as that order allows, so every key shows with no scroll on a 160 by 50 terminal.
     While the overlay is open the screen shows no text cursor. The cursor returns to the input box when it closes.
+    The list describes messages, questions, runs and steps. It names Shift with drag for terminal selection, and Option for some terminals.
     `?` or Esc closes it. The transcript position and the input text stay as they were.
 
 62. Displayed prose hides `<<<untrusted>>>` and `<<<end untrusted>>>` and gives enclosed text a dark gray background.
@@ -460,6 +462,8 @@ Number selection and question navigation use
 A closed form of several questions shows only what its trajectory step holds: the message and the first choice field, with the answer. The later questions of the form do not show in the transcript of the terminal console. The console reads no event of the session to find them.
 
 
+
+Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`.
 
 ## Sources
 
