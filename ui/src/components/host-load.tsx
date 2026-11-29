@@ -12,51 +12,66 @@ import { cn, formatAbsolute } from "@/lib/format"
 import {
   diskUsedPercent,
   exactBytes,
-  exactNumber,
   formatPercent,
   type HostLoad,
   heldNote,
   LEVEL_FILL,
   LEVEL_LABEL,
+  type LoadMetric,
   loadSummary,
+  meterFill,
+  oneDecimal,
   worstLevel,
 } from "@/lib/host-load"
 
-/** One slim meter: a track, filled to `percent` in the colour of `level`. */
+/**
+ * One labelled meter: the metric's short name, then a track filled to
+ * `percent` in the metric's own colour, or amber or red once `level` warns or
+ * holds.
+ */
 function Meter({
+  metric,
   label,
+  short,
   percent,
   level,
 }: {
+  metric: LoadMetric
   label: string
+  short: string
   percent: number
   level: PressureLevel
 }) {
   const filled = Math.min(100, Math.max(0, percent))
   return (
-    <span
-      role="img"
-      aria-label={`${label} ${formatPercent(percent)}, ${LEVEL_LABEL[level]}`}
-      data-meter={label}
-      data-level={level}
-      className="block h-1.5 w-14 overflow-hidden rounded-full bg-muted"
-    >
+    <span className="col-span-2 grid grid-cols-subgrid items-center">
+      <span aria-hidden="true" className="text-[0.625rem] leading-none text-muted-foreground">
+        {short}
+      </span>
       <span
-        className={cn("block h-full rounded-full", LEVEL_FILL[level])}
-        style={{ width: `${filled}%` }}
-      />
+        role="img"
+        aria-label={`${label} ${formatPercent(percent)}, ${LEVEL_LABEL[level]}`}
+        data-meter={label}
+        data-level={level}
+        className="block h-1.5 w-14 overflow-hidden rounded-full bg-muted"
+      >
+        <span
+          className={cn("block h-full rounded-full", meterFill(metric, level))}
+          style={{ width: `${filled}%` }}
+        />
+      </span>
     </span>
   )
 }
 
-/** The values of one sample as the daemon measured them, one row each. */
+/** The values of one sample, one row each, every number to at most one decimal. */
 function LoadDetails({ stats }: { stats: HostStatsDto }) {
   const rows: [string, string][] = [
-    ["CPU", `${exactNumber(stats.cpu_percent)}%`],
-    ["Load per core", `${exactNumber(stats.load_per_core)} (${stats.cores} cores)`],
+    ["CPU", `${oneDecimal(stats.cpu_percent)}%`],
+    ["Load per core", `${oneDecimal(stats.load_per_core)} (${stats.cores} cores)`],
     [
       "Memory used",
-      `${exactNumber(stats.memory_used_percent)}% · ${exactBytes(stats.memory_total_bytes - stats.memory_available_bytes)}`,
+      `${oneDecimal(stats.memory_used_percent)}% · ${exactBytes(stats.memory_total_bytes - stats.memory_available_bytes)}`,
     ],
     ["Memory total", exactBytes(stats.memory_total_bytes)],
     ["Swap used", exactBytes(stats.swap_used_bytes)],
@@ -78,8 +93,8 @@ function LoadDetails({ stats }: { stats: HostStatsDto }) {
 
 /**
  * The Load cell of the Hosts table: CPU, Memory and Disk used as three
- * meters, each in the colour of its own level, and the exact values on hover
- * or focus. A host with no stats shows "No data".
+ * labelled meters, each in its own colour until its level warns or holds, and
+ * the values on hover or focus. A host with no stats shows "No data".
  */
 export function HostLoadCell({ load }: { load: HostLoad }) {
   const { stats, pressure } = load
@@ -90,15 +105,29 @@ export function HostLoadCell({ load }: { load: HostLoad }) {
         delay={150}
         closeDelay={100}
         render={<button type="button" aria-label={loadSummary(stats) ?? undefined} />}
-        className="flex w-fit flex-col gap-1 rounded-sm py-0.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+        className="grid w-fit grid-cols-[auto_auto] gap-x-1.5 gap-y-1 rounded-sm py-0.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
       >
-        <Meter label="CPU" percent={stats.cpu_percent} level={pressure?.cpu ?? "ok"} />
         <Meter
+          metric="cpu"
+          label="CPU"
+          short="CPU"
+          percent={stats.cpu_percent}
+          level={pressure?.cpu ?? "ok"}
+        />
+        <Meter
+          metric="memory"
           label="Memory"
+          short="Mem"
           percent={stats.memory_used_percent}
           level={pressure?.memory ?? "ok"}
         />
-        <Meter label="Disk used" percent={diskUsedPercent(stats)} level={pressure?.disk ?? "ok"} />
+        <Meter
+          metric="disk"
+          label="Disk used"
+          short="Disk"
+          percent={diskUsedPercent(stats)}
+          level={pressure?.disk ?? "ok"}
+        />
       </HoverCardTrigger>
       <HoverCardContent align="start" className="w-80">
         <LoadDetails stats={stats} />

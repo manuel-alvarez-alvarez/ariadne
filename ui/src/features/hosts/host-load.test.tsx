@@ -54,13 +54,17 @@ function meters(row: HTMLElement): [string | null, string | null][] {
   ])
 }
 
-it("shows CPU, Memory and Disk used as three meters in the Load column", async () => {
+it("shows CPU, Memory and Disk used as three labelled meters in the Load column", async () => {
   stub([LOCAL, loaded()])
   renderScreen(<HostsPage />)
 
   expect(await screen.findByRole("columnheader", { name: "Load" })).toBeTruthy()
   const row = await rowOf("box")
   expect(meters(row).map(([metric]) => metric)).toEqual(["CPU", "Memory", "Disk used"])
+  const labels = [...row.querySelectorAll("[data-meter]")].map(
+    (meter) => meter.previousElementSibling?.textContent,
+  )
+  expect(labels).toEqual(["CPU", "Mem", "Disk"])
   const fills = [...row.querySelectorAll("[data-meter] > span")].map(
     (fill) => (fill as HTMLElement).style.width,
   )
@@ -68,7 +72,7 @@ it("shows CPU, Memory and Disk used as three meters in the Load column", async (
   expect(fills).toEqual(["40%", "72%", "76%"])
 })
 
-it("colours each meter by its own level: green ok, amber warn, red hold", async () => {
+it("colours each meter by its metric while ok, and amber at warn and red at hold", async () => {
   stub([
     LOCAL,
     loaded({ pressure: { ...OK, level: "hold", cpu: "ok", memory: "warn", disk: "hold" } }),
@@ -82,12 +86,23 @@ it("colours each meter by its own level: green ok, amber warn, red hold", async 
     ["Disk used", "hold"],
   ])
   const fillClasses = [...row.querySelectorAll("[data-meter] > span")].map((fill) => fill.className)
-  expect(fillClasses[0]).toContain("bg-status-done")
+  expect(fillClasses[0]).toContain("bg-status-active")
   expect(fillClasses[1]).toContain("bg-status-warn")
   expect(fillClasses[2]).toContain("bg-status-danger")
 })
 
-it("shows the exact values of a sample with fractional percentages and non-round byte counts in a hover card", async () => {
+it("gives CPU, Memory and Disk used three different colours while each is ok", async () => {
+  stub([LOCAL, loaded()])
+  renderScreen(<HostsPage />)
+
+  const row = await rowOf("box")
+  const fillClasses = [...row.querySelectorAll("[data-meter] > span")].map((fill) => fill.className)
+  expect(fillClasses[0]).toContain("bg-status-active")
+  expect(fillClasses[1]).toContain("bg-status-review")
+  expect(fillClasses[2]).toContain("bg-status-ready")
+})
+
+it("shows the values of a sample with at most one decimal and the full byte counts in a hover card", async () => {
   const user = userEvent.setup()
   const sample = {
     ...STATS,
@@ -111,9 +126,9 @@ it("shows the exact values of a sample with fractional percentages and non-round
   const card = await screen.findByText("Load per core")
   const details = card.closest("dl") as HTMLElement
   const value = (name: string) => within(details).getByText(name).nextElementSibling?.textContent
-  expect(value("CPU")).toBe("37.46123456789012%")
-  expect(value("Load per core")).toBe("0.3333333333333333 (8 cores)")
-  expect(value("Memory used")).toBe("72.34567890123456% · 11.6 GB (12,430,962,287 B)")
+  expect(value("CPU")).toBe("37.5%")
+  expect(value("Load per core")).toBe("0.3 (8 cores)")
+  expect(value("Memory used")).toBe("72.3% · 11.6 GB (12,430,962,287 B)")
   expect(value("Memory total")).toBe("16 GB (17,179,869,184 B)")
   expect(value("Swap used")).toBe("2 GB (2,147,483,649 B)")
   expect(value("Disk free")).toBe("120 GB (128,849,018,881 B)")

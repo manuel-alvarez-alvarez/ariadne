@@ -243,14 +243,14 @@ fn the_settings_file_holds_the_limits_and_their_defaults() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join("config.toml"),
-        "[host_limits]\nmemory_percent = { warn = 70, hold = 95 }\nswap_used_gb = {}\n",
+        "[host_limits]\nmemory_percent = { warn = 70, hold = 97 }\nswap_used_gb = {}\n",
     )
     .unwrap();
     let config = ariadne_daemon::config::Config::load(Some(home.path().into())).unwrap();
     let limits = config.host_limits;
     assert_eq!(
         (limits.memory_percent.warn, limits.memory_percent.hold),
-        (Some(70.0), Some(95.0))
+        (Some(70.0), Some(97.0))
     );
     assert_eq!(
         (limits.swap_used_gb.warn, limits.swap_used_gb.hold),
@@ -258,7 +258,7 @@ fn the_settings_file_holds_the_limits_and_their_defaults() {
     );
     assert_eq!(
         (limits.load_per_core.warn, limits.load_per_core.hold),
-        (Some(1.0), Some(1.5))
+        (Some(2.0), Some(3.0))
     );
     assert_eq!(
         (limits.disk_free_gb.warn, limits.disk_free_gb.hold),

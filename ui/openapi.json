@@ -9401,7 +9401,7 @@
           },
           "load_per_core": {
             "$ref": "#/components/schemas/HostLimitDto",
-            "description": "The 1-minute load per logical core, at or over. Warn 1.0, hold 1.5.",
+            "description": "The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.",
             "default": {
               "warn": 1,
               "hold": 1.5
@@ -9409,7 +9409,7 @@
           },
           "memory_percent": {
             "$ref": "#/components/schemas/HostLimitDto",
-            "description": "Memory used in %, at or over. Warn 80, hold 90.",
+            "description": "Memory used in %, at or over. Warn 85, hold 95.",
             "default": {
               "warn": 80,
               "hold": 90
@@ -10905,7 +10905,7 @@
           },
           "host_limits": {
             "$ref": "#/components/schemas/HostLimitsDto",
-            "description": "The host limits. Left out where they are the defaults, and the\ndefaults where left out."
+            "description": "The host limits. Always sent; the defaults where left out."
           },
           "log_filter": {
             "type": "string"

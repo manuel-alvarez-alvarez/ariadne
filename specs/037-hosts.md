@@ -795,16 +795,18 @@ picker, the Hosts screen and one stream per host — is spec
 
      | Metric | Reaches a level when | Warn | Hold |
      | --- | --- | --- | --- |
-     | `memory_percent` | at or over | 80 | 90 |
-     | `load_per_core` | at or over | 1.0 | 1.5 |
+     | `memory_percent` | at or over | 85 | 95 |
+     | `load_per_core` | at or over | 2.0 | 3.0 |
      | `disk_free_gb` | under | 20 | 5 |
      | `swap_used_gb` | over | 1 | none |
      | `cpu_percent` | at or over | none | none |
 
      The daemon pushes the limits to each host in `PortableConfigDto.host_limits`
-     with the other settings (rule 64). A push of the default limits leaves the
-     field out, so a worker of an older version takes it. A push without the
-     field gives the defaults.
+     with the other settings (rule 64). Every push sends the field, the
+     default limits too. A worker of an older version refuses the field. Where
+     the limits are the defaults, the daemon pushes the settings to it again
+     without the field. Other limits fail the push, so the host shows
+     `failed`. A push without the field gives the defaults.
 115. `HostPressureDto` gives `cpu`, `load`, `memory`, `swap` and `disk`, each
      `ok`, `warn` or `hold`, and `level`, the worst of them. A metric at `hold`
      stays at `hold` until it has been below its hold level for
@@ -836,9 +838,11 @@ picker, the Hosts screen and one stream per host — is spec
   in `crates/ariadne-daemon/src/host_load.rs`.
 - Rule 114: `host_load::the_settings_file_holds_the_limits_and_their_defaults`,
   `host_load::tests::swap_warns_only_over_1_gb`, and
-  `host_load::tests::the_default_warn_levels_are_memory_80_load_1_disk_20_gb_and_swap_1_gb`
-  and `::the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb`.
-  The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`.
+  `host_load::tests::the_default_warn_levels_are_memory_85_load_2_disk_20_gb_and_swap_1_gb`
+  and `::the_default_hold_levels_are_memory_95_load_3_and_disk_5_gb`.
+  The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`,
+  `hosts::sync::tests::a_push_sends_the_default_host_limits` and
+  `hosts::sync::tests::only_the_default_limits_are_sent_again_without_the_field`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
 - Rule 116: `far_tasks::a_far_task_mirrors_the_wait_reason_its_host_reports`,
   `host_load::the_first_ready_row_carries_the_hold_of_the_answer` and

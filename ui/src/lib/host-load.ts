@@ -17,6 +17,21 @@ export const LEVEL_FILL: Record<PressureLevel, string> = {
   hold: "bg-status-danger",
 }
 
+/** The metrics of the Load column's meters, each with its own colour while `ok`. */
+export type LoadMetric = "cpu" | "memory" | "disk"
+
+/** The colour of a metric's meter at `ok`: blue CPU, violet Memory, teal Disk. */
+const METRIC_FILL: Record<LoadMetric, string> = {
+  cpu: "bg-status-active",
+  memory: "bg-status-review",
+  disk: "bg-status-ready",
+}
+
+/** The fill of a metric's meter: its own colour at `ok`, amber at `warn`, red at `hold`. */
+export function meterFill(metric: LoadMetric, level: PressureLevel): string {
+  return level === "ok" ? METRIC_FILL[metric] : LEVEL_FILL[level]
+}
+
 /** What a level is called to a reader of a dot. */
 export const LEVEL_LABEL: Record<PressureLevel, string> = {
   ok: "ok",
@@ -46,9 +61,9 @@ function formatBytes(bytes: number): string {
   return `${text} ${UNITS[unit]}`
 }
 
-/** A sampled number as it was received, with every digit it carries. */
-export function exactNumber(value: number): string {
-  return String(value)
+/** A sampled number with at most one decimal and no ".0": 37.46 → "37.5", 8 → "8". */
+export function oneDecimal(value: number): string {
+  return value.toLocaleString("en-US", { maximumFractionDigits: 1, useGrouping: false })
 }
 
 /** A byte count in its unit and in full: "11.5 GB (12,368,000,000 B)". */

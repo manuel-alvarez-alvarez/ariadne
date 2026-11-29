@@ -2506,12 +2506,14 @@ view.
     sends (`HostDto.stats`, `pressure`, `held` and `held_reason`, 037), with
     no read of its own: `host_updated` repaints it through `dispatch.ts`.
     - The Hosts table has a Load column after Status. A host with stats shows
-      three slim meters, CPU, Memory and Disk used, each in the colour of its
-      own `pressure` level: green for `ok`, amber for `warn`, red for
-      `hold`. A hover card on the cell, opened by hover or focus, gives the
-      exact values as sampled, with every digit received and no rounding: CPU %, load per core with the
-      core count, memory used (percent and bytes) and total, swap used, disk
-      free and total, each byte count in full, and the sample time. A host with
+      three slim meters, labelled "CPU", "Mem" and "Disk" (CPU, Memory and
+      Disk used). While its `pressure` level is `ok` each meter has its own
+      colour: blue CPU, violet Memory, teal Disk. At `warn` it turns amber,
+      and at `hold` red. A hover card on the cell, opened by hover or focus,
+      gives the values as sampled, each number to at most one decimal: CPU %,
+      load per core with the core count, memory used (percent and bytes) and
+      total, swap used, disk free and total, each byte count also in full,
+      and the sample time. A host with
       `null` stats shows no meters and a muted "No data".
     - The Status cell of a held host also shows a red "Held" badge with the
       reason, for example "Held: memory 92 %".
@@ -2528,9 +2530,10 @@ view.
       while the task has not ended, for example "Waiting: host over capacity
       (memory 92 %)": a task that waits on a held host says why. The reason
       of a failed or cancelled task stays in its badge hint.
-    (`ui/src/features/hosts/host-load.test.tsx::shows CPU, Memory and Disk used as three meters in the Load column`,
-    `::colours each meter by its own level: green ok, amber warn, red hold`,
-    `::shows the exact values of a sample with fractional percentages and non-round byte counts in a hover card`,
+    (`ui/src/features/hosts/host-load.test.tsx::shows CPU, Memory and Disk used as three labelled meters in the Load column`,
+    `::colours each meter by its metric while ok, and amber at warn and red at hold`,
+    `::gives CPU, Memory and Disk used three different colours while each is ok`,
+    `::shows the values of a sample with at most one decimal and the full byte counts in a hover card`,
     `::shows no meters and a muted No data for a host with null stats`,
     `::shows a red Held badge with the reason of a held host, and none otherwise`,
     `::repaints the meters and the Held badge from host_updated, with no new read`,
