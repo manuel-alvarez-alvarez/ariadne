@@ -8,7 +8,12 @@
 # A test marked SLOW waits on sleep or a scheduler tick. The marker
 # does not fail the test; it signals a test that needs rework to
 # poll the thing it needs instead.
-slow-timeout = { period = "10s" }
+#
+# A test that runs past 60 seconds (6 periods of 10s) is killed and fails
+# the suite under its own name, so a hang stops the job early. 60s is well
+# above the 30s `eventually` TIMEOUT in crates/ariadne-daemon/tests/it/common,
+# so a poll that merely runs out its patience never reaches the kill.
+slow-timeout = { period = "10s", terminate-after = 6 }
 
 [[profile.default.overrides]]
 # flaky_test! puts only confirmed intermittent tests in this module.
@@ -19,6 +24,9 @@ retries = 2
 # A run that stops at the first failure hides every other failure behind it,
 # so the report step sees one flaky test where twenty may have failed.
 fail-fast = false
+# Same 60-second kill as the default profile, named here so CI does not
+# depend on inheritance for it.
+slow-timeout = { period = "10s", terminate-after = 6 }
 
 [[profile.ci.overrides]]
 filter = 'test(/(^|::)flaky::/)'
