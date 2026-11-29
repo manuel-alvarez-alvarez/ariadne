@@ -3870,6 +3870,21 @@ fn the_status_row_shows_the_context_in_the_warning_colour_from_80_percent_and_da
 }
 
 #[test]
+fn the_transcript_takes_the_row_that_a_second_status_row_used() {
+    let screen = draw(&app_with(many()), 80, HEIGHT);
+    let rules: Vec<usize> = (0..screen.len())
+        .filter(|at| screen[*at].starts_with("───"))
+        .collect();
+    // The input box has its two rules and one line, and one status row ends
+    // the screen: the transcript has the 20 rows above them.
+    let transcript = usize::from(HEIGHT) - 3 - 1;
+    assert_eq!(rules, [transcript, transcript + 2], "{screen:#?}");
+    // The last answer ends the transcript, above the blank row of its turn.
+    assert_eq!(screen[transcript - 2], "  answer 20", "{screen:#?}");
+    assert_eq!(screen.last().unwrap(), &bottom_row(&screen));
+}
+
+#[test]
 fn a_short_screen_keeps_the_status_row() {
     let app = with_state();
     let screen = draw(&app, 60, 4);

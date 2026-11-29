@@ -350,8 +350,8 @@ async fn the_terminal_shows_one_status_row_and_names_the_window_with_the_session
     let screen = client.screen();
     let row = screen.lines().last().unwrap();
     assert!(
-        row.starts_with(" ● idle") && row.ends_with("? keys"),
-        "the one row has the state, then the keys hint:\n{row}"
+        row.starts_with(" ● idle · test-model") && row.ends_with("? keys"),
+        "the one row has the state, the stored model, then the keys hint:\n{row}"
     );
     assert!(
         !row.contains("agent · develop") && !row.contains(&task.title),
