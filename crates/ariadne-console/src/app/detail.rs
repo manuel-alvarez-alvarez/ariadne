@@ -56,6 +56,47 @@ pub(super) fn lines(
             },
         };
     }
+    let typed = typed(memo, detail, whole, width, cut);
+    if !typed.is_empty() {
+        return typed;
+    }
+    // A detail that draws nothing shows the raw payload in its place.
+    match &detail.raw {
+        Some(raw) if raw.input.is_some() || raw.output.is_some() => {
+            let mut lines = Vec::new();
+            if raw.input.is_some() {
+                lines.extend(json("raw input", raw.input.as_ref(), room, top));
+            }
+            if raw.output.is_some() {
+                lines.extend(json("raw output", raw.output.as_ref(), room, top));
+            }
+            lines
+        }
+        Some(_) => vec![said("this call has no detail", DIM)],
+        None => match raw_error {
+            Some(reason) => vec![said(reason, FAIL)],
+            None => vec![said("reading the raw input and output…", DIM)],
+        },
+    }
+}
+
+/// Whether the typed detail of a call may draw no lines, so that its raw
+/// payload is drawn in its place. A command counts as drawn without its own
+/// text, which a row that holds it leaves out.
+pub(super) fn is_empty(memo: &markdown::Memo, detail: &ToolCallDetailDto) -> bool {
+    typed(memo, detail, false, 80, false).is_empty()
+}
+
+/// The lines of the typed or generic detail of a call.
+fn typed(
+    memo: &markdown::Memo,
+    detail: &ToolCallDetailDto,
+    whole: bool,
+    width: usize,
+    cut: bool,
+) -> Vec<Line<'static>> {
+    let top = if whole { usize::MAX } else { TOP_FOLD };
+    let room = width.saturating_sub(INDENT.len()).max(1);
     match &detail.detail {
         ToolDetailDto::Command(command) => {
             let mut lines: Vec<Line<'static>> = match cut {
@@ -153,6 +194,12 @@ pub(super) fn lines(
                         output.extend(prose(memo, text, room));
                     }
                 }
+            }
+            // An MCP call keeps its output only in the raw output.
+            if output.is_empty()
+                && let Some(raw) = detail.raw.as_ref().and_then(|raw| raw.output.as_ref())
+            {
+                lines.extend(json("raw output", Some(raw), room, top));
             }
             lines.extend(folded_top(output, top));
             lines
