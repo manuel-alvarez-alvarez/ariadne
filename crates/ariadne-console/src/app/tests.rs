@@ -4511,6 +4511,30 @@ async fn a_read_search_or_fetch_with_no_fields_shows_its_raw_payload_not_a_blank
 }
 
 #[tokio::test]
+async fn an_open_command_with_nothing_but_its_command_shows_its_raw_payload() {
+    let mut one = detail_of(
+        "c1",
+        "execute",
+        json!({"type": "command", "command": "cargo test", "truncated": false}),
+    );
+    one.1.raw.as_mut().unwrap().output = Some(json!({"status": "quiet"}));
+    let mut stub = Stub {
+        details: vec![one],
+        ..Stub::default()
+    };
+    // The row holds the whole command, so the detail leaves it out.
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "cargo test", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("\"status\": \"quiet\""), "{screen:?}");
+    assert!(!joined.contains("reading the raw"), "{screen:?}");
+}
+
+#[tokio::test]
 async fn a_typed_detail_with_content_keeps_the_raw_output_out() {
     let screen = opened_with_raw(
         "read",

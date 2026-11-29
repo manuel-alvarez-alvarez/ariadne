@@ -80,10 +80,11 @@ pub(super) fn lines(
     }
 }
 
-/// Whether the typed detail of a call draws no lines, so that its raw payload
-/// is drawn in its place.
+/// Whether the typed detail of a call may draw no lines, so that its raw
+/// payload is drawn in its place. A command counts as drawn without its own
+/// text, which a row that holds it leaves out.
 pub(super) fn is_empty(memo: &markdown::Memo, detail: &ToolCallDetailDto) -> bool {
-    typed(memo, detail, false, 80, true).is_empty()
+    typed(memo, detail, false, 80, false).is_empty()
 }
 
 /// The lines of the typed or generic detail of a call.
