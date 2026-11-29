@@ -6,8 +6,11 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-/// Background for prose supplied as untrusted data.
-pub const UNTRUSTED: Style = Style::new().bg(Color::DarkGray);
+/// Background for prose supplied as untrusted data. Dim text does not read on
+/// it, so it takes the dim away from the text it covers.
+pub const UNTRUSTED: Style = Style::new()
+    .bg(Color::DarkGray)
+    .remove_modifier(Modifier::DIM);
 pub const USER: Style = Style::new().fg(Color::Cyan);
 /// The text of a typed prompt: the terminal's own foreground, bold, so it
 /// reads on a dark and a light theme alike. The bar and the marker carry the
@@ -65,16 +68,49 @@ pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦"
 
 /// What stands between two items of the bottom row.
 pub const SEPARATOR: &str = " · ";
-pub const GAP: &str = "   ";
 /// The hint on the right of the bottom row: `?` opens the list of keys.
 pub const KEYS_HINT: &str = "? keys";
 /// The mark of a session waiting for a prompt, and of one that has ended.
-pub const SESSION_IDLE: &str = "●";
+pub const SESSION_IDLE: &str = "◉";
 pub const SESSION_ENDED: &str = "■";
 
 /// Where a block starts: what was typed, and what went wrong. A typed prompt
 /// has the input box's glyph.
 pub const USER_MARKER: &str = "❯ ";
+/// One speaker of the transcript: the glyph and the label that head its
+/// message, and the style of that head. Each has its own glyph and colour.
+pub struct Actor {
+    pub label: &'static str,
+    pub glyph: &'static str,
+    pub style: Style,
+}
+
+pub const SYSTEM_ACTOR: Actor = Actor {
+    label: "System",
+    glyph: "◆",
+    style: Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+};
+pub const USER_ACTOR: Actor = Actor {
+    label: "User",
+    glyph: "❯",
+    style: USER,
+};
+pub const DEVELOPER_ACTOR: Actor = Actor {
+    label: "Developer",
+    glyph: "»",
+    style: Style::new().fg(Color::Blue),
+};
+pub const ASSISTANT_ACTOR: Actor = Actor {
+    label: "Assistant",
+    glyph: "●",
+    style: AGENT,
+};
+pub const QUESTION_ACTOR: Actor = Actor {
+    label: "Question",
+    glyph: "?",
+    style: ASK,
+};
+
 /// The tag of a typed prompt the daemon has not taken yet.
 pub const QUEUED: &str = "queued";
 pub const ERROR_MARKER: &str = "✗ ";
@@ -91,6 +127,13 @@ pub const CALL_DONE: &str = "✓";
 pub const CALL_FAILED: &str = "✗";
 pub const CALL_RUNNING: &str = "◐";
 pub const CALL_PENDING: &str = "○";
+/// A cancelled turn, step, or permission.
+pub const CANCELLED: &str = "⊘";
+/// The marks of a closed and an open item.
+pub const FOLDED: &str = "▸ ";
+pub const UNFOLDED: &str = "▾ ";
+/// A boundary between turns in the transcript.
+pub const TURN_DIVIDER: &str = "─";
 
 /// One glyph per ACP kind of call, so the eye tells a command from a read from
 /// an edit before reading a word, and the glyph of a kind that is none of
@@ -108,7 +151,7 @@ pub const KINDS: &[(&str, &str)] = &[
 ];
 
 /// The glyph of a tool call whose kind is none of those of [`KINDS`].
-const KIND_FALLBACK: &str = "◆";
+const KIND_FALLBACK: &str = "⋄";
 
 /// The glyph of a subagent, on its summary row.
 pub const SUBAGENT: &str = "↳";
@@ -158,6 +201,17 @@ mod tests {
             (CALL_DONE, "done"),
             (CALL_RUNNING, "in progress"),
             (CALL_PENDING, "pending"),
+            (CANCELLED, "cancelled"),
+            (FOLDED, "closed"),
+            (UNFOLDED, "open"),
+            (TURN_DIVIDER, "a boundary"),
+            (INPUT_RULE, "a boundary"),
+            (RULE, "a boundary"),
+            (SUBAGENT, "a subagent"),
+            (USER_ACTOR.glyph, "the user's"),
+            (SEPARATOR, "a separator"),
+            ("…", "omitted or forthcoming text"),
+            ("↓", "more below"),
             (PLAN_TODO, "to do"),
             (PLAN_DOING, "in progress"),
             (PLAN_DONE, "done"),
@@ -168,10 +222,41 @@ mod tests {
         ];
         marks.extend(LIST_BULLETS.iter().map(|bullet| (*bullet, "a list item")));
         marks.extend(KINDS.iter().map(|(kind, glyph)| (*glyph, *kind)));
+        marks.extend(SPINNER.iter().map(|glyph| (*glyph, "in progress")));
         marks.push((KIND_FALLBACK, "a call of another kind"));
         marks.push((GROUP, "a group of calls"));
         marks.push((SESSION_IDLE, "a session that waits"));
+        marks.push((SYSTEM_ACTOR.glyph, "the system's"));
+        marks.push((DEVELOPER_ACTOR.glyph, "the developer's"));
+        marks.push((ASSISTANT_ACTOR.glyph, "the assistant's"));
+        marks.push((QUESTION_ACTOR.glyph, "waits for an answer"));
         marks.push((SESSION_ENDED, "a session that ended"));
+        marks.push(("?", "waits for an answer"));
+        marks.push(("∙", "a note"));
+        marks.push(("·", "a separator"));
+        let actors = [
+            SYSTEM_ACTOR,
+            USER_ACTOR,
+            DEVELOPER_ACTOR,
+            ASSISTANT_ACTOR,
+            QUESTION_ACTOR,
+        ];
+        for (at, actor) in actors.iter().enumerate() {
+            for other in &actors[at + 1..] {
+                assert!(
+                    actor.glyph != other.glyph,
+                    "{} and {}",
+                    actor.label,
+                    other.label
+                );
+                assert!(
+                    actor.style.fg != other.style.fg,
+                    "{} and {} share a colour",
+                    actor.label,
+                    other.label
+                );
+            }
+        }
         // A move names the old place and the new, as a renamed file does.
         let rename = "→";
 

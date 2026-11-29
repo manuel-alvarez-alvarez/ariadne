@@ -81,7 +81,7 @@ export function PlanLine({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex w-full min-w-0 min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <Chevron aria-hidden className="size-3.5 shrink-0" />
         <ListChecksIcon aria-hidden className="size-3.5 shrink-0" />

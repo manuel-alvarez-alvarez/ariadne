@@ -1,6 +1,6 @@
 /**
  * One step of a turn: its row, and its detail, which a click, Enter or Space
- * on the row opens under it to a set height. The same action closes it.
+ * on the row opens under it. The same action closes it.
  *
  * The detail draws by the kind of the step. A tool call reads its typed
  * detail from `GET /v1/sessions/{id}/trajectory/items/{item_id}` (040), again
@@ -18,10 +18,12 @@
  * each a row that opens in place. Its row has a cancel control where the
  * agent permits it.
  *
- * The content comes first and the controls second. Each code section has one
- * frame and its own Copy. `Open` shows the step whole in the full view, and
- * `Raw` reads the call again with `raw=true` and shows the raw input and the
- * raw output: no raw data shows without it.
+ * The controls come first and the content second, so they are in reach with
+ * no scroll through a long text. Each code section has one frame and its own
+ * Copy. A long text shows a part of its lines and a control that shows the
+ * rest in place (`fold`); the full view shows it whole. `Open` shows the step
+ * whole in the full view, and `Raw` reads the call again with `raw=true` and
+ * shows the raw input and the raw output: no raw data shows without it.
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
@@ -35,7 +37,7 @@ import { IconButton } from "@/components/icon-button"
 import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
 import { copyText } from "@/lib/clipboard"
-import { cn, describeError } from "@/lib/format"
+import { describeError } from "@/lib/format"
 import { languageLabel } from "@/lib/highlight"
 import { wholeJson } from "@/lib/whole-json"
 
@@ -85,11 +87,8 @@ export function StepDetail({
       {open ? (
         <div
           data-step-detail={step.id}
-          className={cn(
-            "mt-0.5 mb-1 ml-4 rounded-md px-1 py-1",
-            // A subagent's steps scroll with the transcript, not in a box of their own.
-            step.type !== "subagent" && "max-h-80 overflow-y-auto",
-          )}
+          // The detail scrolls with the transcript, never in a box of its own.
+          className="mt-2 ml-4 rounded-md px-1 py-1"
         >
           {answer ? (
             <p data-permission-answer className="mb-1 font-mono text-xs text-muted-foreground">
@@ -123,13 +122,13 @@ export function StepBody({
     return <SubagentBody host={host} sessionId={sessionId} step={step} now={now} full={full} />
   return (
     <div className="space-y-1.5">
-      <PlainBody host={host} step={step} />
       <Controls step={step} full={full} />
+      <PlainBody host={host} step={step} fold={!full} />
     </div>
   )
 }
 
-/** `Open` and, for a tool call, `Raw`: under the content. */
+/** `Open` and, for a tool call, `Raw`: above the content. */
 function Controls({
   step,
   full,
@@ -214,8 +213,9 @@ function ToolBody({
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">
+      <Controls step={step} full={full} raw={raw} onRaw={() => setRaw((was) => !was)} />
       {detail.data ? (
-        <DetailView host={host} detail={detail.data.detail} input={input} />
+        <DetailView host={host} detail={detail.data.detail} input={input} fold={!full} />
       ) : detail.isError ? (
         <ReadError what="the detail" error={detail.error} />
       ) : (
@@ -224,8 +224,18 @@ function ToolBody({
       {raw ? (
         rawRead.data ? (
           <>
-            <Section name="raw input" code={json(rawRead.data.raw?.input)} language="json" />
-            <Section name="raw output" code={json(rawRead.data.raw?.output)} language="json" />
+            <Section
+              name="raw input"
+              code={json(rawRead.data.raw?.input)}
+              language="json"
+              fold={!full}
+            />
+            <Section
+              name="raw output"
+              code={json(rawRead.data.raw?.output)}
+              language="json"
+              fold={!full}
+            />
           </>
         ) : rawRead.isError ? (
           <ReadError what="the raw data" error={rawRead.error} />
@@ -233,7 +243,6 @@ function ToolBody({
           <Loading what="the raw data" />
         )
       ) : null}
-      <Controls step={step} full={full} raw={raw} onRaw={() => setRaw((was) => !was)} />
     </div>
   )
 }
@@ -242,12 +251,22 @@ function json(value: unknown): string {
   return value === undefined ? "null" : JSON.stringify(value, null, 2)
 }
 
-function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; input?: unknown }) {
+function DetailView({
+  host,
+  detail,
+  input,
+  fold,
+}: {
+  host: Host
+  detail: ToolDetail
+  input?: unknown
+  fold: boolean
+}) {
   switch (detail.type) {
     case "command":
       return (
         <>
-          <Section name="command" code={detail.command} language="shell" />
+          <Section name="command" code={detail.command} language="shell" fold={fold} />
           {detail.cwd || (detail.exit_code !== null && detail.exit_code !== undefined) ? (
             <p className="px-2 font-mono text-xs text-muted-foreground">
               {detail.cwd ? <span>in {detail.cwd}</span> : null}
@@ -256,7 +275,12 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
             </p>
           ) : null}
           {detail.output ? (
-            <Section name={detail.truncated ? "output (its end)" : "output"} code={detail.output} />
+            <Section
+              name={detail.truncated ? "output (its end)" : "output"}
+              code={detail.output}
+              fold={fold}
+              keep="end"
+            />
           ) : null}
         </>
       )
@@ -264,7 +288,7 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
       return (
         <>
           {detail.files.map((file) => (
-            <DiffFileView key={file.path} file={file} />
+            <DiffFileView key={file.path} file={file} fold={fold} />
           ))}
         </>
       )
@@ -275,6 +299,7 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
           code={detail.text}
           language={detail.language ?? undefined}
           firstLine={detail.line ?? 1}
+          fold={fold}
         />
       ) : (
         <Empty />
@@ -282,15 +307,15 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
     case "search":
       return (
         <>
-          {detail.query ? <Section name="query" code={detail.query} /> : null}
-          {detail.text ? <Section name="result" code={detail.text} /> : null}
+          {detail.query ? <Section name="query" code={detail.query} fold={fold} /> : null}
+          {detail.text ? <Section name="result" code={detail.text} fold={fold} /> : null}
         </>
       )
     case "fetch":
       return (
         <>
-          {detail.url ? <Section name="url" code={detail.url} /> : null}
-          {detail.text ? <TextSection name="result" text={detail.text} /> : null}
+          {detail.url ? <Section name="url" code={detail.url} fold={fold} /> : null}
+          {detail.text ? <TextSection name="result" text={detail.text} fold={fold} /> : null}
         </>
       )
     case "generic": {
@@ -299,9 +324,9 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
       return (
         <>
           {input != null ? (
-            <Section name="input" code={json(input)} language="json" marked />
+            <Section name="input" code={json(input)} language="json" marked fold={fold} />
           ) : null}
-          {text ? <TextSection name="output" text={text} /> : null}
+          {text ? <TextSection name="output" text={text} fold={fold} /> : null}
           <MediaBlocks host={host} blocks={detail.content} />
         </>
       )
@@ -310,18 +335,21 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
 }
 
 /** Text by its kind: indented JSON where it parses whole as JSON, else Markdown. */
-function TextSection({ name, text }: { name: string; text: string }) {
+function TextSection({ name, text, fold }: { name: string; text: string; fold: boolean }) {
   const indented = wholeJson(text)
-  if (indented !== undefined) return <Section name={name} code={indented} language="json" />
-  return <MarkdownSection name={name} text={text} />
+  if (indented !== undefined)
+    return <Section name={name} code={indented} language="json" fold={fold} />
+  return <MarkdownSection name={name} text={text} fold={fold} />
 }
 
 /** A section of Markdown, in the frame of a code section. */
-function MarkdownSection({ name, text }: { name: string; text: string }) {
+function MarkdownSection({ name, text, fold }: { name: string; text: string; fold: boolean }) {
+  const folded = useFold(text, "start", fold)
   return (
     <div data-section={name} className="rounded-md border border-border/60 px-2 pt-0.5 pb-1.5">
       <div className="text-[11px] text-muted-foreground">{name}</div>
-      <Markdown>{text}</Markdown>
+      <Markdown fullText={folded.hidden > 0 ? text : undefined}>{folded.text}</Markdown>
+      <FoldControl folded={folded} />
     </div>
   )
 }
@@ -333,6 +361,8 @@ function Section({
   language,
   firstLine,
   marked,
+  fold,
+  keep = "start",
 }: {
   name: string
   code: string
@@ -340,25 +370,75 @@ function Section({
   firstLine?: number
   /** Hide untrusted markers and highlight what they enclose (rule 114). */
   marked?: boolean
+  /** Show a part of a long text and a control for the rest; the full view shows it whole. */
+  fold: boolean
+  /** Which end of a long text the fold keeps: an output keeps its end. */
+  keep?: "start" | "end"
 }) {
+  const folded = useFold(code, keep, fold)
   return (
     <div data-section={name} className="rounded-md border border-border/60 px-2 pt-0.5 pb-1.5">
+      {keep === "end" ? <FoldControl folded={folded} /> : null}
       <CodeBlock
         caption={name}
-        code={code}
+        code={folded.text}
+        copy={code}
         language={language}
         firstLine={firstLine}
         marked={marked}
       />
+      {keep === "start" ? <FoldControl folded={folded} /> : null}
     </div>
   )
 }
 
+/** The lines a folded text keeps: an output keeps its last 12, the rest their first 24 (008, rule 51). */
+const KEEP_END_LINES = 12
+const KEEP_START_LINES = 24
+
+interface Folded {
+  /** The text to draw: the whole text, or the lines the fold keeps. */
+  text: string
+  /** How many lines the fold leaves out; zero once shown whole. */
+  hidden: number
+  keep: "start" | "end"
+  showWhole: () => void
+}
+
+/** A long text folded by lines, shown whole in place by `showWhole`. */
+function useFold(text: string, keep: "start" | "end", fold: boolean): Folded {
+  const [whole, setWhole] = useState(false)
+  const showWhole = () => setWhole(true)
+  const limit = keep === "end" ? KEEP_END_LINES : KEEP_START_LINES
+  const lines = text.split("\n")
+  if (lines.at(-1) === "") lines.pop()
+  if (!fold || whole || lines.length <= limit) return { text, hidden: 0, keep, showWhole }
+  const kept = keep === "end" ? lines.slice(-limit) : lines.slice(0, limit)
+  return { text: kept.join("\n"), hidden: lines.length - limit, keep, showWhole }
+}
+
+/** The control that shows the lines a fold left out, with their count. */
+function FoldControl({ folded }: { folded: Folded }) {
+  if (folded.hidden === 0) return null
+  const lines = folded.hidden === 1 ? "1 line" : `${folded.hidden} lines`
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="font-mono text-muted-foreground"
+      onClick={folded.showWhole}
+    >
+      Show {lines} {folded.keep === "end" ? "before" : "more"}
+    </Button>
+  )
+}
+
 /** The change of one file in the task diff viewer, under one frame with its path and its Copy. */
-function DiffFileView({ file }: { file: DiffFileDetail }) {
+function DiffFileView({ file, fold }: { file: DiffFileDetail; fold: boolean }) {
+  const folded = useFold(file.unified, "start", fold)
   const parsed = useMemo(
-    () => parseUnifiedDiff(`diff --git a/${file.path} b/${file.path}\n${file.unified}`).files[0],
-    [file.path, file.unified],
+    () => parseUnifiedDiff(`diff --git a/${file.path} b/${file.path}\n${folded.text}`).files[0],
+    [file.path, folded.text],
   )
   if (!parsed || parsed.hunks.length === 0)
     return (
@@ -366,7 +446,8 @@ function DiffFileView({ file }: { file: DiffFileDetail }) {
         data-section={file.path}
         className="rounded-md border border-border/60 px-2 pt-0.5 pb-1.5"
       >
-        <CodeBlock caption={file.path} code={file.unified} diff />
+        <CodeBlock caption={file.path} code={folded.text} copy={file.unified} diff />
+        <FoldControl folded={folded} />
       </div>
     )
   const copy = `Copy the diff of ${file.path}`
@@ -395,6 +476,7 @@ function DiffFileView({ file }: { file: DiffFileDetail }) {
         </Button>
       </div>
       <DiffEditor file={parsed} wrap />
+      <FoldControl folded={folded} />
     </div>
   )
 }
@@ -596,16 +678,18 @@ function CancelSubagent({
 function PlainBody({
   host,
   step,
+  fold,
 }: {
   host: Host
   step: Exclude<StepDto, ToolStep | SubagentStep>
+  fold: boolean
 }) {
   switch (step.type) {
     case "message":
     case "thought":
       return (
         <div className="text-sm">
-          <Markdown>{contentText(step.content)}</Markdown>
+          <FoldedMarkdown text={contentText(step.content)} fold={fold} />
           <MediaBlocks host={host} blocks={step.content} />
         </div>
       )
@@ -613,9 +697,9 @@ function PlainBody({
       return (
         <>
           <div className="px-2 text-sm">
-            <Markdown>{step.question}</Markdown>
+            <FoldedMarkdown text={step.question} fold={fold} />
           </div>
-          {step.tool.subject ? <Section name="call" code={step.tool.subject} /> : null}
+          {step.tool.subject ? <Section name="call" code={step.tool.subject} fold={fold} /> : null}
           {step.answer ? (
             <p className="px-2 font-mono text-xs text-muted-foreground">
               answered {step.answer.label}
@@ -626,7 +710,7 @@ function PlainBody({
     case "question":
       return (
         <div className="px-2 text-sm">
-          <Markdown>{step.question}</Markdown>
+          <FoldedMarkdown text={step.question} fold={fold} />
           {step.options.length > 0 ? (
             <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
               {step.options.map((option) => (
@@ -637,17 +721,30 @@ function PlainBody({
         </div>
       )
     case "note":
-      return <MarkdownSection name={step.severity} text={step.text} />
+      return <MarkdownSection name={step.severity} text={step.text} fold={fold} />
     case "error":
       return (
         <>
-          <MarkdownSection name="error" text={step.text} />
-          {step.diagnosis ? <MarkdownSection name="diagnosis" text={step.diagnosis} /> : null}
+          <MarkdownSection name="error" text={step.text} fold={fold} />
+          {step.diagnosis ? (
+            <MarkdownSection name="diagnosis" text={step.diagnosis} fold={fold} />
+          ) : null}
         </>
       )
     case "compaction":
-      return step.error ? <MarkdownSection name="error" text={step.error} /> : <Empty />
+      return step.error ? <MarkdownSection name="error" text={step.error} fold={fold} /> : <Empty />
   }
+}
+
+/** Markdown with no frame of its own, folded by lines. */
+function FoldedMarkdown({ text, fold }: { text: string; fold: boolean }) {
+  const folded = useFold(text, "start", fold)
+  return (
+    <>
+      <Markdown fullText={folded.hidden > 0 ? text : undefined}>{folded.text}</Markdown>
+      <FoldControl folded={folded} />
+    </>
+  )
 }
 
 function Loading({ what }: { what: string }) {

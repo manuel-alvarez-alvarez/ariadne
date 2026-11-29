@@ -316,11 +316,11 @@ async fn the_terminal_draws_the_full_screen_console_at_the_client_size() {
     let rows: Vec<&str> = screen.lines().collect();
     assert_eq!(rows.len(), 40, "the console fills the terminal:\n{screen}");
     assert!(
-        rows[39].starts_with(" ● idle") && rows[39].ends_with(READY),
+        rows[39].starts_with(" ◉ idle") && rows[39].ends_with(READY),
         "the one status row is the last row:\n{screen}"
     );
     assert!(
-        rows.iter().any(|row| row.contains("▸ tools · 1 done"))
+        rows.iter().any(|row| row.contains("▸ Tools · 1 done"))
             && rows.iter().any(|row| row.contains("» Developer"))
             && rows.iter().any(|row| row.contains("● Assistant"))
             && rows.iter().any(|row| row.trim() == "done"),
@@ -350,7 +350,7 @@ async fn the_terminal_shows_one_status_row_and_names_the_window_with_the_session
     let screen = client.screen();
     let row = screen.lines().last().unwrap();
     assert!(
-        row.starts_with(" ● idle · test-model") && row.ends_with("? keys"),
+        row.starts_with(" ◉ idle · test-model") && row.ends_with("? keys"),
         "the one row has the state, the stored model, then the keys hint:\n{row}"
     );
     assert!(
@@ -681,7 +681,7 @@ async fn a_click_message_opens_and_closes_the_run_under_it() {
     let row = client
         .screen()
         .lines()
-        .position(|row| row.contains("▸ tools"))
+        .position(|row| row.contains("▸ Tools"))
         .unwrap() as u16;
     client.mouse(TerminalMouse::Click, 4, row).await;
     let on_its_row = |screen: &str, handle: &str| {
@@ -692,13 +692,13 @@ async fn a_click_message_opens_and_closes_the_run_under_it() {
     };
     client
         .read_until("the steps of the clicked run", |screen| {
-            on_its_row(screen, "▾ tools") && has_step(screen)
+            on_its_row(screen, "▾ Tools") && has_step(screen)
         })
         .await;
     client.mouse(TerminalMouse::Click, 4, row).await;
     client
         .read_until("the clicked run closed again", |screen| {
-            !has_step(screen) && on_its_row(screen, "▸ tools") && screen.contains("done")
+            !has_step(screen) && on_its_row(screen, "▸ Tools") && screen.contains("done")
         })
         .await;
 }
@@ -717,7 +717,7 @@ async fn a_wheel_message_scrolls_the_transcript() {
             has_answer(screen) && screen.contains(READY)
         })
         .await;
-    let first = "▸ tools";
+    let first = "▸ Tools";
     assert!(!client.screen().contains(first), "{}", client.screen());
 
     client.mouse(TerminalMouse::WheelUp, 4, 1).await;

@@ -38,7 +38,7 @@ export function NoticeLine({ step }: { step: NoteStep | CompactionStep }) {
       <div
         data-notice="warning"
         data-step-id={step.id}
-        className="ml-4 flex min-w-0 items-baseline gap-2 rounded-md bg-status-warn-soft/40 px-2 py-0.5 font-mono text-xs text-status-warn-fg"
+        className="flex min-w-0 items-baseline gap-2 rounded-md bg-status-warn-soft/40 px-2 py-0.5 font-mono text-xs text-status-warn-fg"
       >
         <CircleAlertIcon aria-hidden className="size-3 shrink-0 self-center" />
         <span className="shrink-0">warning</span>
@@ -52,7 +52,7 @@ export function NoticeLine({ step }: { step: NoteStep | CompactionStep }) {
       data-notice="compaction"
       data-step-id={step.id}
       className={cn(
-        "ml-4 flex min-w-0 items-baseline gap-2 rounded-md px-2 py-0.5 font-mono text-xs",
+        "flex min-w-0 items-baseline gap-2 rounded-md px-2 py-0.5 font-mono text-xs",
         failed ? "text-status-danger-fg" : "text-muted-foreground",
       )}
     >

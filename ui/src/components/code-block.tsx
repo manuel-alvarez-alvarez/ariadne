@@ -191,7 +191,7 @@ function HighlightedCode({
       key={index}
       data-line={firstLine + index}
       style={{ "--gutter": gutter } as CSSProperties}
-      className="flex min-h-lh before:w-(--gutter) before:shrink-0 before:pr-3 before:text-right before:text-muted-foreground/70 before:content-[attr(data-line)] before:select-none"
+      className="flex min-h-lh before:w-(--gutter) before:shrink-0 before:pr-3 before:text-right before:text-muted-foreground before:content-[attr(data-line)] before:select-none"
     >
       <span className="min-w-0 flex-1">{line.map(run)}</span>
     </div>
@@ -212,6 +212,7 @@ export function CodeBlock({
   caption,
   firstLine,
   marked = false,
+  copy = code,
   className,
 }: {
   code: string
@@ -229,6 +230,8 @@ export function CodeBlock({
   firstLine?: number
   /** Hide untrusted markers and highlight the text between them (rule 114); Copy keeps the markers. */
   marked?: boolean
+  /** The text Copy puts on the clipboard, where the block shows only a part of it. */
+  copy?: string
   className?: string
 }) {
   const known = diff ? "diff" : knownLanguage(language)
@@ -263,7 +266,7 @@ export function CodeBlock({
           aria-label={copyLabel}
           title={copyLabel}
           onClick={() =>
-            void copyText(code).then((copied) =>
+            void copyText(copy).then((copied) =>
               copied ? toast.success("Code copied") : toast.error("Could not copy the code"),
             )
           }

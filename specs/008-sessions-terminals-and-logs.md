@@ -6,6 +6,7 @@ areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
   - crates/ariadne-console/src/markdown.rs
+  - crates/ariadne-console/src/theme.rs
   - crates/ariadne-store/tests/session_place.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/acp_runtime.rs
@@ -121,9 +122,14 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 40. The console reads the trajectory stream (040) and draws the client view of the trajectory.
     A drop, a `resync`, or an update that skips a revision shows `reconnecting` and dials the stream again.
     The next snapshot replaces the view. Thus a reconnect shows no item two times.
-41. The interactive transcript starts each turn with a divider that shows its start time.
-    An ended turn's divider also shows its duration.
+41. The interactive transcript starts each turn with a divider that shows its start as the local time of day, `HH:MM`, as the desktop console does.
+    An ended turn's divider also shows its duration. The divider draws at full contrast.
+    One blank line separates each two blocks: dividers, messages, questions, run handles and notices.
+    The transcript has a margin of one column on each side.
+    All message bodies share one indent of two columns under the glyph of their head.
     Each message shows whole as rendered Markdown, with its actor glyph and actor label.
+    Each actor has its own glyph and colour: System `◆`, User `❯`, Developer `»`, Assistant `●` and Question `?`.
+    Each glyph of the console has one meaning (`theme.rs`).
     A typed prompt is a User message. A daemon prompt is a Developer message.
     A prompt's seat brief shows whole as a System message above the prompt.
     Each agent message is an Assistant message, including while text arrives.
@@ -139,6 +145,12 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A declined or a cancelled question shows one status line, `declined` or `cancelled`, in its body.
     The answer bar above the input answers an open question (rule 48).
     Tests: `ariadne-console::app::tests::segments_show_whole_messages_and_a_separate_run_handle`,
+    `::one_blank_line_separates_each_two_blocks_of_the_transcript`,
+    `::the_transcript_has_a_margin_of_one_column_on_each_side`,
+    `::all_message_bodies_share_one_indent`,
+    `::each_actor_has_its_own_glyph_and_its_own_colour`,
+    `::a_turn_divider_shows_the_local_clock_time`,
+    `ariadne-console::theme::tests::one_glyph_has_one_meaning_over_the_whole_transcript`,
     `::each_actor_keeps_its_whole_markdown_and_untrusted_highlight`,
     `::an_answered_segment_question_keeps_its_options_and_answer`,
     `::a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message`,
@@ -151,6 +163,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::a_run_handle_counts_each_status_and_a_turn_divider_has_its_times`,
     `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`.
 42. Each run's handle shows its fold mark, its label, its done, failed, cancelled and running counts, and its elapsed time.
+    The label is `Tools`, or `Thinking` for a run that has no tool call. The handle draws at full contrast.
+    An open detail has one blank line before it and one after it.
     Interrupted calls count as cancelled. Zero counts do not show.
     Enter and a click toggle a run. Right opens it. Left closes it.
     Ctrl-O toggles the newest run in the active lane.
@@ -168,6 +182,9 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A loading line shows during that read. A failed read shows its error.
     A subagent tab shows its lane with the same design.
     Tests: `ariadne-console::app::tests::a_segment_run_folds_finished_steps_and_keeps_running_steps_visible`,
+    `::a_run_with_only_thoughts_is_labelled_thinking`,
+    `::run_handles_and_turn_dividers_draw_at_full_contrast`,
+    `::an_open_detail_has_one_blank_line_before_and_after_it`,
     `::enter_arrows_and_a_click_control_a_run`,
     `::an_open_run_pages_from_its_cursor_and_stops_at_its_first_step`,
     `::an_open_run_shows_its_steps_whatever_step_follows_it_and_in_the_order_given`,
@@ -209,6 +226,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A block that the reader opens or closes keeps its head row on the same screen row, also while the view follows.
     When new lines come at the end below a view that does not follow, the last row of the transcript shows a sign. End, or a click on the sign, returns to the newest line. End does this in the transcript zone, and in the input zone while the box is empty.
 47. A resize draws the whole screen again from the view, at the new size. No line is lost. The top item of the view stays at the top.
+    The margin of rule 41 holds at each size, and the screen still fits 60 columns by 24 rows.
     The screen on an ANSI terminal is the screen that the test backend draws.
 48. A pending permission and an open question show above the input.
     The top rule of the answer bar and the selected choice stay visible after a resize and on a short screen.
@@ -288,7 +306,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The name is the last part of the URI, else the MIME type, else the title of a link, else its name.
     A change of a shown field draws the line again, also when the text of the turn stays the same.
 59. A tool step row has its state mark, then the icon of its kind from `theme::KINDS`, then its subject.
-    A kind with no entry there has one fallback icon.
+    A kind with no entry there has one fallback icon, `⋄`.
     Consecutive tool steps of kind `read` or `search` in one run fold into one group row, which shows the subject of each step, cut to the width.
     A group of one kind has the icon of that kind, and a group of both kinds has the group glyph `☰`.
     Each run groups its finished read and search steps inside its fold (rule 42). Running steps stay outside it.
@@ -309,6 +327,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `?` or Esc closes it. The transcript position and the input text stay as they were.
 
 62. Displayed prose hides `<<<untrusted>>>` and `<<<end untrusted>>>` and gives enclosed text a dark gray background.
+    Enclosed text is never dim, so it reads on a dark terminal.
     Existing Markdown formatting stays visible where the TUI renders Markdown.
     Plain tool details (a command's output and a search's results) keep their line breaks, indentation and literal syntax.
     Inline and fenced code keep literal markers.
@@ -367,13 +386,13 @@ Number selection and question navigation use
 
 25. Rule 39: `ariadne-cli::commands::console::app::tests::the_console_takes_the_alternate_screen_and_the_mouse_and_gives_both_back`, `::the_terminal_is_given_back_when_ctrl_c_leaves_the_console_and_on_an_error`, `::the_terminal_is_given_back_when_setup_or_drive_panics`, `::terminal_restore_continues_after_a_failed_write`, `ariadne-cli::cli::tests::attach_opens_the_full_screen_console_with_no_flag`, `ariadne-cli::commands::console::terminal::tests::only_a_terminal_on_both_ends_gets_the_full_screen_console`.
 26. Rule 40: `ariadne-cli::commands::console::app::tests::an_update_that_skips_a_revision_dials_the_stream_again`, `ariadne-console::app::tests::a_reconnect_shows_no_item_two_times`.
-27. Rule 41: the tests named in rule 41 prove whole Markdown messages, actor marks, questions, streaming and times.
-28. Rule 42: the tests named in rule 42 prove run controls, reads, pagination, live steps and subagent lanes.
+27. Rule 41: the tests named in rule 41 prove whole Markdown messages, the blank lines, the margin, the shared indent, actor marks, questions, streaming and local times.
+28. Rule 42: the tests named in rule 42 prove run controls, the labels, the open detail space, reads, pagination, live steps and subagent lanes.
 29. Rule 43: `ariadne-console::app::tests::tab_gives_the_keys_to_the_transcript_and_tab_escape_or_a_typed_character_gives_them_back`.
 30. Rule 44: `ariadne-console::app::tests::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::ctrl_o_opens_and_closes_the_newest_turn`, `::escape_cancels_the_running_turn`, `::a_slash_opens_the_session_commands_and_tab_completes_the_pick`.
 31. Rule 45: `ariadne-console::app::tests::the_cursor_walks_turns_and_steps_with_the_arrows_and_j_and_k`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `::home_and_end_go_to_the_first_and_the_newest_turn`, `::y_copies_the_item_at_the_cursor_to_the_clipboard`, `ariadne-cli::commands::console::app::tests::y_puts_the_text_on_the_clipboard_through_osc_52`, `::the_line_at_the_cursor_is_reversed_across_the_width_in_one_style`. The cursor on a changed stream and Left: `ariadne-console::app::tests::the_cursor_stays_on_its_item_as_the_stream_changes_and_goes_to_the_nearest_drawn_item`, `::left_on_a_step_with_no_run_above_it_keeps_the_cursor_on_a_drawn_item`.
 32. Rule 46: `ariadne-console::app::tests::the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::after_a_block_closes_the_next_wheel_notch_or_page_key_moves_the_view_at_once`, `::a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows`, `::a_read_of_older_steps_keeps_the_top_item_of_the_view_in_place`, `::a_step_that_moves_into_a_closed_run_above_the_view_keeps_the_view_in_place`, `::a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_them`, `::the_cursor_stays_above_the_new_lines_sign_as_down_moves_it`. The daemon terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
-33. Rule 47: `ariadne-console::app::tests::a_resize_draws_the_whole_screen_again_and_loses_no_line`, `::the_screen_on_an_ansi_terminal_reads_back_as_the_test_backend_draws_it`, `::a_resize_keeps_the_top_item_of_the_view_at_the_top`.
+33. Rule 47: `ariadne-console::app::tests::a_resize_draws_the_whole_screen_again_and_loses_no_line`, `::the_screen_on_an_ansi_terminal_reads_back_as_the_test_backend_draws_it`, `::a_resize_keeps_the_top_item_of_the_view_at_the_top`, `::the_transcript_has_a_margin_of_one_column_on_each_side`.
 34. Rule 48: `ariadne-console::app::tests::a_pending_permission_shows_above_the_input_and_enter_sends_the_picked_option`, `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`, `::escape_declines_the_open_question`, `::question_reads_retry_after_failure_and_reconnect`, `::the_selected_permission_option_stays_visible_after_resize_and_answers`, `::the_active_question_and_choice_stay_visible_after_resize_and_answer`, `::a_short_screen_keeps_the_rule_of_the_bar_and_the_selected_choice`, `::a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_the_bar`, `::a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line`, `::a_field_that_takes_text_shows_where_to_type_under_the_rule_of_the_bar`.
 35. Rule 49: `ariadne-cli::commands::console::app::tests::prompt_history_reaches_past_the_trajectory_page`, `ariadne-console::app::history::tests::the_history_reaches_back_through_the_older_pages_oldest_first`, `::a_page_that_cannot_be_read_ends_the_reach_with_what_it_has`, `ariadne-console::app::tests::a_slash_opens_the_session_commands_and_tab_completes_the_pick`, `::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::a_refused_prompt_is_said_under_the_transcript_and_is_no_longer_queued`, `::one_ctrl_c_keeps_the_console_and_the_second_leaves_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`.
 36. Rule 50: `ariadne-console::app::tests::the_farewell_prints_at_most_twenty_folded_turns_and_a_hint_to_the_log`, `::a_session_that_has_ended_leaves_after_its_snapshot`, `ariadne-cli::commands::console::app::tests::the_console_closing_says_whether_the_session_still_runs`.
@@ -399,6 +418,7 @@ Number selection and question navigation use
     TUI presentation and the legend use
     `ariadne-console::app::tests::untrusted_prompts_and_answers_show_highlights_and_a_help_legend`.
     Streaming uses `::streamed_untrusted_answers_keep_the_highlight_until_the_close_arrives`.
+    No dim text on the highlight uses `::untrusted_text_draws_no_dim_and_reads_on_a_dark_terminal`.
     Plain details preserve line breaks, indentation and literal syntax, with highlighting:
     `::search_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text`.
     The input of a generic call keeps it: `::the_input_of_a_generic_call_keeps_the_highlight_of_untrusted_text`.
