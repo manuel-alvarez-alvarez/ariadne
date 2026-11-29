@@ -868,7 +868,7 @@ impl Pusher<'_> {
         let status: ConfigSyncDto = if self.last_config.as_ref() == Some(&desired) {
             self.client.get_json("/v1/config/sync").await
         } else {
-            self.client.put_json("/v1/config/sync", &desired).await
+            self.put_config(&desired).await
         }
         .map_err(|e| format!("daemon configuration: {e}"))?;
         self.pending_restart = status.state == SyncState::PendingRestart;
@@ -881,6 +881,21 @@ impl Pusher<'_> {
         }
         self.last_config = Some(desired);
         Ok(())
+    }
+
+    /// `PUT /v1/config/sync` with the host limits. A worker of an older
+    /// version refuses the field, so it gets the settings without them.
+    async fn put_config(&self, desired: &PortableConfigDto) -> Result<ConfigSyncDto, ClientError> {
+        match self.client.put_json("/v1/config/sync", desired).await {
+            Err(error) if refuses_host_limits(&error) => {
+                let mut older = serde_json::to_value(desired)?;
+                if let Some(fields) = older.as_object_mut() {
+                    fields.remove("host_limits");
+                }
+                self.client.put_json("/v1/config/sync", &older).await
+            }
+            other => other,
+        }
     }
 
     async fn ai(&mut self, choice: &AiChoice) -> Result<(), String> {
@@ -902,6 +917,12 @@ impl Pusher<'_> {
         self.last_ai = Some(choice.clone());
         Ok(())
     }
+}
+
+/// Whether a host refused a body because it does not know `host_limits`.
+fn refuses_host_limits(error: &ClientError) -> bool {
+    matches!(error, ClientError::Api { code, message, .. }
+        if code == "invalid_request" && message.contains("unknown field `host_limits`"))
 }
 
 fn not_found(error: &ClientError) -> bool {
@@ -1043,5 +1064,52 @@ mod tests {
             paired(&pair(local, remote)),
             [("main", Some("far")), ("next", None)]
         );
+    }
+
+    /// A push sends the default limits too, so a worker whose own defaults
+    /// differ takes this daemon's.
+    #[test]
+    fn a_push_sends_the_default_host_limits() {
+        let config: PortableConfigDto = serde_json::from_value(serde_json::json!({
+            "delete_merged_branches": false,
+            "delete_merged_worktrees": false,
+            "auto_switch": false,
+            "exhausted_patterns": [],
+            "log_filter": "info",
+            "telemetry_samples_days": 1,
+            "telemetry_logs_days": 1,
+            "telemetry_rollups_days": 1,
+            "acp_registry_url": "",
+            "acp_agents": [],
+            "agent_flags": {},
+        }))
+        .unwrap();
+        assert_eq!(config.host_limits, Default::default());
+        let sent = serde_json::to_value(&config).unwrap();
+        assert_eq!(sent["host_limits"]["load_per_core"]["hold"], 3.0);
+    }
+
+    /// Only the refusal of an older worker that does not know `host_limits`
+    /// sends the settings again without them.
+    #[test]
+    fn only_an_unknown_host_limits_field_is_sent_again() {
+        let refusal = |code: &str, message: &str| ClientError::Api {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: code.into(),
+            message: message.into(),
+            details: None,
+        };
+        assert!(refuses_host_limits(&refusal(
+            "invalid_request",
+            "unknown field `host_limits`, expected one of `auto_switch`, `log_filter` at line 1 column 20",
+        )));
+        assert!(!refuses_host_limits(&refusal(
+            "invalid_request",
+            "unknown field `log_level`, expected one of `host_limits`",
+        )));
+        assert!(!refuses_host_limits(&refusal(
+            "bad_request",
+            "host_limits.load_per_core.hold must be a number of zero or more",
+        )));
     }
 }

@@ -197,14 +197,6 @@ impl Default for HostLimitsDto {
     }
 }
 
-impl HostLimitsDto {
-    /// Whether these are the default limits. A push leaves them out then,
-    /// so a worker of an older version still takes the settings.
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
 /// Whether a host holds what this daemon last pushed to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -410,9 +402,8 @@ pub struct PortableConfigDto {
     pub acp_agents: Vec<PortableAgentDto>,
     /// Only explicitly configured flags participate in synchronization.
     pub agent_flags: std::collections::BTreeMap<String, Vec<String>>,
-    /// The host limits. Left out where they are the defaults, and the
-    /// defaults where left out.
-    #[serde(default, skip_serializing_if = "HostLimitsDto::is_default")]
+    /// The host limits. Always sent; the defaults where left out.
+    #[serde(default)]
     pub host_limits: HostLimitsDto,
 }
 

@@ -5027,8 +5027,7 @@ export interface components {
             delete_merged_worktrees: boolean;
             exhausted_patterns: string[];
             /**
-             * @description The host limits. Left out where they are the defaults, and the
-             *     defaults where left out.
+             * @description The host limits. Always sent; the defaults where left out.
              */
             host_limits?: components["schemas"]["HostLimitsDto"];
             log_filter: string;

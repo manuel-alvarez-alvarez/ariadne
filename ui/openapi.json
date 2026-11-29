@@ -10905,7 +10905,7 @@
           },
           "host_limits": {
             "$ref": "#/components/schemas/HostLimitsDto",
-            "description": "The host limits. Left out where they are the defaults, and the\ndefaults where left out."
+            "description": "The host limits. Always sent; the defaults where left out."
           },
           "log_filter": {
             "type": "string"
