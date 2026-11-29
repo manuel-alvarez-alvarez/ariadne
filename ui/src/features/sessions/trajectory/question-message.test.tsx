@@ -232,3 +232,33 @@ it("shows the title of the only field when it adds text to the form message", ()
   const message = screen.getByRole("region", { name: "Question message" })
   within(message).getByText("Enable telemetry?")
 })
+
+it("draws every field of a closed form from the trajectory alone", () => {
+  const turn = aTurn()
+  const question = aQuestionStep(turn.id, {
+    state: "answered",
+    answer: "color: blue\ncount: 3",
+    form: {
+      type: "object",
+      properties: {
+        color: {
+          type: "string",
+          title: "Color",
+          description: "Pick a color",
+          enum: ["red", "blue"],
+        },
+        count: { type: "integer", title: "Count", description: "How many" },
+      },
+    },
+    answers: { color: "blue", count: 3 },
+  })
+  turn.shown = [question]
+  turn.segments = [{ type: "question", id: question.id }]
+  renderTurn(turn)
+  for (const text of ["Color", "Pick a color", "red", "blue", "Count", "How many"]) {
+    expect(screen.getByText(text)).toBeTruthy()
+  }
+  expect(screen.getAllByRole("region", { name: "User message" })[1]?.textContent).toContain(
+    "count: 3",
+  )
+})

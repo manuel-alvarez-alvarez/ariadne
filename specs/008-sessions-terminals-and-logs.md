@@ -80,6 +80,11 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 36. `POST /v1/sessions/{id}/console/cancel` takes an optional body, `{"subagent_id"}`. Named, it cancels that subagent's turn (021 rule 16) instead of the session's own, which is left as it is; the body omitted, or `subagent_id` omitted, cancels the session's own turn as before. It refuses with `409` a subagent that is unknown, has already ended, or was never said to be cancellable.
 37. Ended with the inline attach pane. Rule 48 shows an open question above the input.
 38. An agent form uses one question per step above the input.
+    A question step carries the complete requested schema in optional `form`.
+    It carries accepted field values in optional `answers`.
+    Both consoles draw every field, description, choice and answer from the trajectory.
+    Older hosts without these fields retain the legacy question display.
+    This also applies to subagent transcripts and persisted reads.
     The question itself is a message of the transcript (rule 41). The area above the input holds only the answer bar.
     The bar has a top rule with the label "question", as the permission picker has.
     In a form of several questions, the label is the title, the position and the answer marks.
@@ -363,6 +368,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 
 ## Acceptance criteria
 
+- Complete forms: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`; `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole`; `ariadne_console::app::tests::a_closed_form_draws_every_field_from_the_trajectory`; `ui/src/features/sessions/trajectory/question-message.test.tsx` ("draws every field of a closed form from the trajectory alone").
+
 1. Launch ids are unique (`crates/ariadne-daemon/tests/it/resume.rs::every_launch_of_a_session_reports_under_a_new_id`), and stale reports cannot change later work (`events.rs::an_event_from_a_launch_the_session_has_moved_past_changes_nothing`).
 2. Kill and resume keep the session row and conversation (`crates/ariadne-daemon/tests/it/acp_runtime.rs::killing_an_acp_session_kills_its_agent_process`, `::resuming_an_acp_author_replaces_the_agent_and_keeps_the_session`).
 3. Resume reuses its row and falls back from a missing worktree (`crates/ariadne-daemon/tests/it/resume.rs::reviving_a_session_revives_it_in_place`, `::a_session_with_a_deleted_worktree_revives_in_the_repository_checkout`).
@@ -433,12 +440,6 @@ Number selection and question navigation use
     `ariadne-console::app::tests::an_unread_old_run_keeps_a_late_tool_by_its_place`
     also proves that a new tool enters the newest run.
     Existing run tests prove compatibility with hosts that omit `place`.
-
-## Known gap
-
-A closed form of several questions shows only what its trajectory step holds: the message and the first choice field, with the answer. The later questions of the form do not show in the transcript of the terminal console. The console reads no event of the session to find them.
-
-
 
 ## Sources
 

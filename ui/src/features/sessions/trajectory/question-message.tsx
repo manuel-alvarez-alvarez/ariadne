@@ -2,7 +2,7 @@
  * A question the agent asks, as a message of the transcript: the frame and
  * the header of the other messages under the label `Question`, the question
  * as Markdown, and each choice with its description. A form the console has
- * read adds each of its questions. The recommended choice has a
+ * read adds each of its questions. The trajectory form supplies closed forms. The recommended choice has a
  * `Recommended` mark and the agent's reason. The answer is a User
  * message after it, and a declined or cancelled question has one status
  * line. The answer bar above the composer answers an open one.
@@ -58,8 +58,10 @@ function choiceOf(id: string, title: string, description?: string | null): Choic
  * choice field alone. Without it the step's own options are the choices.
  */
 function partsOf(step: QuestionStep, form: QuestionDto | undefined): Part[] {
-  if (form) {
-    const steps = questionSteps(formFields(form.schema))
+  if (step.form || form) {
+    const steps = step.form
+      ? formFields(step.form).map((field) => ({ field }))
+      : questionSteps(formFields(form?.schema))
     return steps.map(({ field }) => ({
       key: field.key,
       title:

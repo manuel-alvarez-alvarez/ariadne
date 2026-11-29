@@ -409,6 +409,11 @@ Out: the daemon endpoints themselves (012).
     (021), is answered from an answer bar (`console/form-card.tsx`). The console reads
     `GET /v1/sessions/{id}/questions` and draws the bar of each open question of a turn's
     `attention` directly above the composer, as rule 94 says.
+    A question step carries the complete requested schema in optional `form`.
+    It carries accepted field values in optional `answers`.
+    Both consoles draw every field, description, choice and answer from the trajectory.
+    Older hosts without these fields retain the legacy question display.
+    This also applies to subagent transcripts and persisted reads.
     The question itself is a message of the transcript (rule 94a), and the bar draws no question text.
     The bar holds only the choices, the own-answer field, Skip and Dismiss.
     A multi-select step and a typed step also have Next, or Send on the last step.
@@ -2472,6 +2477,8 @@ view.
 
 ## Acceptance criteria
 
+- Complete forms: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`; `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole`; `ariadne_console::app::tests::a_closed_form_draws_every_field_from_the_trajectory`; `ui/src/features/sessions/trajectory/question-message.test.tsx` ("draws every field of a closed form from the trajectory alone").
+
 - Source loading follows rule 115
   (`ui/src/features/tasks/source-loading.test.tsx::shows a skeleton while the task goal loads`,
   `::shows a skeleton while the worker identity loads: %s`,
@@ -3558,18 +3565,6 @@ The desktop follows spec 040 rule 59 for step placement.
 older run retains a late tool while the newest run receives a new tool.
 
 ## Known gap
-
-A closed form of several questions loses its later questions after the
-console opens again (rule 94a). The UI reads a session through the
-trajectory routes alone, and the trajectory step of an ACP form holds the
-form's message and its first choice field alone. The open-questions list
-holds open questions only. So such a message shows the message, the first
-choice field and the answer, and no field descriptions or later questions.
-A subagent's transcript (`trajectory/lane-transcript.tsx`) has no listed
-forms, so a form question there, open or closed, shows the same: the
-message, the first choice field and any answer.
-The task "Trajectory: a question step holds its whole form, and both
-consoles draw it" adds the form to the step and removes both gaps.
 
 The goal panel, the session panel, the session detail view, the sessions
 screen, the task card, the goal actions and the attention list

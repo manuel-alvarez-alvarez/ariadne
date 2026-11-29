@@ -6915,3 +6915,26 @@ async fn untrusted_text_draws_no_dim_and_reads_on_a_dark_terminal() {
     // A foreground that is the background colour would not read.
     assert!(!matches!(risky.fg, Some(Color::DarkGray | Color::Black)));
 }
+
+#[test]
+fn a_closed_form_draws_every_field_from_the_trajectory() {
+    let value = a_question_then_a_message(json!({
+        "state":"answered", "answer":"color: blue\ncount: 3",
+        "form":{"type":"object","properties":{
+            "color":{"type":"string","title":"Color","description":"Pick a color","enum":["red","blue"]},
+            "count":{"type":"integer","title":"Count","description":"How many"}}},
+        "answers":{"color":"blue","count":3}
+    }));
+    let screen = draw(&app_with(vec![value]), 90, 40).join("\n");
+    for text in [
+        "Color",
+        "Pick a color",
+        "red",
+        "blue",
+        "Count",
+        "How many",
+        "count: 3",
+    ] {
+        assert!(screen.contains(text), "{text}: {screen}");
+    }
+}

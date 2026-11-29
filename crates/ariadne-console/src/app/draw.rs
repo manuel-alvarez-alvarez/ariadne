@@ -1958,43 +1958,65 @@ impl App {
                         rows.push(Row::of(line, None));
                     }
                 };
-                if !question.hint.is_empty() && question.hint != question.question {
-                    body(&question.hint, 2, QUESTION, rows);
-                }
-                for (index, option) in question.options.iter().enumerate() {
-                    let number = format!("{}. ", index + 1);
-                    let hang = 2 + number.len();
-                    let (label, suffixed) = super::form::recommended(&option.label);
-                    let tagged = suffixed || question.recommended.as_deref() == Some(&option.id);
-                    let mut lines =
-                        self.markdown
-                            .styled(label, width.saturating_sub(hang), Style::new());
-                    if tagged {
-                        // The tag follows the label where its last row has
-                        // room, else it takes a row of its own.
-                        const TAG: &str = "recommended";
-                        match lines.last_mut() {
-                            Some(last) if hang + last.width() + 1 + TAG.len() <= width => {
-                                last.spans.push(Span::styled(format!(" {TAG}"), ASK));
+                if let Some(schema) = &question.form {
+                    for field in crate::fields::form_fields(schema, &question.question) {
+                        body(&field.title, 2, QUESTION, rows);
+                        if let Some(description) = &field.description {
+                            body(description, 2, DIM, rows);
+                        }
+                        if let crate::fields::FieldKind::Single(choices)
+                        | crate::fields::FieldKind::Multi(choices) = field.kind
+                        {
+                            for (index, choice) in choices.iter().enumerate() {
+                                let (label, tagged) = super::form::recommended(&choice.title);
+                                let tag = if tagged { " recommended" } else { "" };
+                                body(&format!("{}. {label}{tag}", index + 1), 2, QUESTION, rows);
+                                if let Some(description) = &choice.description {
+                                    body(description, 4, DIM, rows);
+                                }
                             }
-                            _ => lines.push(Line::styled(TAG, ASK)),
                         }
                     }
-                    for (row, mut line) in lines.into_iter().enumerate() {
-                        let lead = match row {
-                            0 => format!("  {number}"),
-                            _ => " ".repeat(hang),
-                        };
-                        line.spans.insert(0, Span::raw(lead));
-                        rows.push(Row::of(line, None));
+                } else {
+                    if !question.hint.is_empty() && question.hint != question.question {
+                        body(&question.hint, 2, QUESTION, rows);
                     }
-                    if let Some(description) = &option.description {
-                        body(description, hang, DIM, rows);
-                    }
-                    if let Some(reason) = question.recommendation_reason.as_deref()
-                        && tagged
-                    {
-                        body(reason, hang, DIM, rows);
+                    for (index, option) in question.options.iter().enumerate() {
+                        let number = format!("{}. ", index + 1);
+                        let hang = 2 + number.len();
+                        let (label, suffixed) = super::form::recommended(&option.label);
+                        let tagged =
+                            suffixed || question.recommended.as_deref() == Some(&option.id);
+                        let mut lines =
+                            self.markdown
+                                .styled(label, width.saturating_sub(hang), Style::new());
+                        if tagged {
+                            // The tag follows the label where its last row has
+                            // room, else it takes a row of its own.
+                            const TAG: &str = "recommended";
+                            match lines.last_mut() {
+                                Some(last) if hang + last.width() + 1 + TAG.len() <= width => {
+                                    last.spans.push(Span::styled(format!(" {TAG}"), ASK));
+                                }
+                                _ => lines.push(Line::styled(TAG, ASK)),
+                            }
+                        }
+                        for (row, mut line) in lines.into_iter().enumerate() {
+                            let lead = match row {
+                                0 => format!("  {number}"),
+                                _ => " ".repeat(hang),
+                            };
+                            line.spans.insert(0, Span::raw(lead));
+                            rows.push(Row::of(line, None));
+                        }
+                        if let Some(description) = &option.description {
+                            body(description, hang, DIM, rows);
+                        }
+                        if let Some(reason) = question.recommendation_reason.as_deref()
+                            && tagged
+                        {
+                            body(reason, hang, DIM, rows);
+                        }
                     }
                 }
                 match question.state {

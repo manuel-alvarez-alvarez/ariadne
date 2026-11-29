@@ -513,7 +513,7 @@ pub struct SubagentRefDto {
     pub title: String,
 }
 
-/// A question the agent asked through `wait_for_user` (031).
+/// A question the agent asked through an ACP form elicitation (021).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct QuestionStepDto {
     pub id: String,
@@ -527,6 +527,12 @@ pub struct QuestionStepDto {
     pub hint: String,
     pub question: String,
     pub options: Vec<QuestionOptionDto>,
+    /// The complete requested form schema, when the host supplies it.
+    #[serde(default)]
+    pub form: Option<serde_json::Value>,
+    /// The accepted values, keyed by field name.
+    #[serde(default)]
+    pub answers: Option<serde_json::Value>,
     pub recommended: Option<String>,
     pub recommendation_reason: Option<String>,
     pub state: QuestionState,

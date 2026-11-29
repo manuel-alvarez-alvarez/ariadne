@@ -125,6 +125,9 @@ Out:
 13. A closed turn carries its prompt, its activity, its attention, its
    notices, its answer, its `segments` and its `shown` (rule 56), and no
    steps. `earlier_steps` counts its steps.
+    The optional `form` of a question step holds its complete requested schema.
+    The optional `answers` holds accepted values keyed by field name.
+    Snapshots, updates, step pages and cold reads retain both fields.
 14. A running turn carries its last 50 steps, and `earlier_steps` counts the
     rest. Fifty steps are about one screen of a client.
 15. `answer` is the content of the newest message of the session's own agent
@@ -552,7 +555,7 @@ Out:
     compactions between two messages or questions. `shown` holds the steps
     of the newest 20 messages and questions that `segments` names, oldest
     first, as far as the fold holds them: a question with its content open
-    or answered, and with its answer once it has one. `answer` and
+    or answered, including its complete form (rule 13) and accepted field values. `answer` and
     `answer_step_id` keep their values, the last message of `segments`
     (rule 15).
     - Past 20 messages and questions, the older part of the turn is one
@@ -595,6 +598,8 @@ Out:
     Both consoles use the value to order steps and select their run.
 
 ## Acceptance criteria
+
+- Complete forms: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`; `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole`; `ariadne_console::app::tests::a_closed_form_draws_every_field_from_the_trajectory`; `ui/src/features/sessions/trajectory/question-message.test.tsx` ("draws every field of a closed form from the trajectory alone").
 
 1. The facts of an event, its lane, and the daemon's own allow
    (rules 2, 3): `event_facts.rs::the_facts_hold_what_a_read_counts_by`,
