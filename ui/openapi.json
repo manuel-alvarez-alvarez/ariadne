@@ -11270,6 +11270,13 @@
           },
           "url": {
             "type": "string"
+          },
+          "ariadne_review_result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit review result for the current commit; absent until submitted."
           }
         }
       },
@@ -13147,6 +13154,20 @@
           "event": {
             "type": "string",
             "description": "`request_changes` or `comment`. Every other event is refused."
+          },
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit completion: no_changes_required, findings, or incomplete."
+          },
+          "reviewed_sha": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit the explicit result describes."
           }
         },
         "additionalProperties": false

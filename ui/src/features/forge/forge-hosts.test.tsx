@@ -68,11 +68,12 @@ it("merges the pull requests of every host under All, and opens a panel on its r
   const boxRow = await screen.findByRole("row", { name: "Open #43 Box fix" })
   await screen.findByRole("row", { name: "Open #42 Local fix" })
   // Most recently updated first, whichever host it is on.
-  expect(screen.getAllByRole("row").map((row) => row.getAttribute("aria-label"))).toEqual([
-    null,
-    "Open #43 Box fix",
-    "Open #42 Local fix",
-  ])
+  expect(
+    screen
+      .getAllByRole("row")
+      .map((row) => row.getAttribute("aria-label"))
+      .filter(Boolean),
+  ).toEqual(["Open #43 Box fix", "Open #42 Local fix"])
 
   await userEvent.click(boxRow)
   expect(location.url).toContain("host=box")
@@ -472,7 +473,11 @@ it("shows one row for a request two hosts list, with the newest forge facts", as
   renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
 
   const row = await screen.findByRole("row", { name: "Open #42 New title" })
-  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(2))
+  await waitFor(() =>
+    expect(screen.getAllByRole("row").filter((row) => row.getAttribute("aria-label"))).toHaveLength(
+      1,
+    ),
+  )
   expect(screen.queryByRole("row", { name: "Open #42 Old title" })).toBeNull()
   expect(within(row).getByText("Failing")).toBeTruthy()
   // Nobody works on it, so the row names no host.
@@ -603,11 +608,12 @@ it("sends the filters to every host and lists a request on a later page of one h
     expect(seen.some((request) => request.url.searchParams.get("cursor") === "page-2")).toBe(true),
   )
   await waitFor(() =>
-    expect(screen.getAllByRole("row").map((row) => row.getAttribute("aria-label"))).toEqual([
-      null,
-      "Open #42 New title",
-      "Open #7 Seven",
-    ]),
+    expect(
+      screen
+        .getAllByRole("row")
+        .map((row) => row.getAttribute("aria-label"))
+        .filter(Boolean),
+    ).toEqual(["Open #42 New title", "Open #7 Seven"]),
   )
   vi.unstubAllGlobals()
 })

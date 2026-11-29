@@ -267,6 +267,10 @@ pub(super) struct ReviewFinding {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct SubmitReviewReq {
+    /// The exact commit reviewed by this round.
+    pub reviewed_sha: String,
+    /// no_changes_required only after completion without active findings; otherwise findings or incomplete.
+    pub result: String,
     /// `comment` for every round of the `pr-reviewer` skill.
     pub event: ReviewEvent,
     /// Start with `Reviewed <sha>.` on its own line.
@@ -837,7 +841,7 @@ impl AriadneMcp {
     // ---- pull request reviewer ----
 
     #[tool(
-        description = "Post one round in the user's name with its body and new inline findings. Write the reviewed sha, the defects and whether the code must change in `body`. Call once every round. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
+        description = "Post one round with its body and new inline findings. Supply result and reviewed_sha explicitly. Call once every round. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
     )]
     async fn submit_review(
         &self,
@@ -858,6 +862,8 @@ impl AriadneMcp {
             .post(
                 &self.pull_request_path("/reviews").await?,
                 &SubmitReviewRequest {
+                    result: Some(req.result),
+                    reviewed_sha: Some(req.reviewed_sha),
                     event: req.event.as_str().to_string(),
                     body: req.body,
                     comments,
@@ -1247,6 +1253,8 @@ mod tests {
         .await
         .expect("read the diff");
         mcp.submit_review(Parameters(SubmitReviewReq {
+            result: "findings".into(),
+            reviewed_sha: "abc".into(),
             event: ReviewEvent::RequestChanges,
             body: "One P0.".into(),
             comments: vec![ReviewFinding {
@@ -1298,7 +1306,7 @@ mod tests {
         let review: serde_json::Value = serde_json::from_str(&seen[1].body).expect("json");
         assert_eq!(
             review,
-            serde_json::json!({"event": "request_changes", "body": "One P0.", "comments": [
+            serde_json::json!({"result": "findings", "reviewed_sha": "abc", "event": "request_changes", "body": "One P0.", "comments": [
                 {"path": "src/lib.rs", "line": 3, "title": "An empty list panics",
                  "body": "An empty list panics.", "priority": "P0"}
             ]})
@@ -1358,6 +1366,8 @@ mod tests {
             Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
         )
         .submit_review(Parameters(SubmitReviewReq {
+            result: "findings".into(),
+            reviewed_sha: "abc".into(),
             event: ReviewEvent::Comment,
             body: "One P1.".into(),
             comments: vec![],

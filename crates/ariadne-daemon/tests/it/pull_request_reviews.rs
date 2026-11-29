@@ -2653,3 +2653,77 @@ async fn a_review_round_needs_an_ask_and_runs_on_the_current_head() {
     let doc: Value = h.get("/api-docs/openapi.json").await;
     assert!(doc["paths"]["/v1/repositories/{id}/pull-requests/{number}/review-round"]["post"]["responses"]["202"].is_object());
 }
+
+#[tokio::test]
+async fn an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
+    let session = idle_session(&h, &id).await;
+    let reviews = format!("/v1/pull-requests/{id}/reviews");
+    h.error(as_session(&reviews, &session.id, json!({"event":"comment", "result":"no_changes_required", "reviewed_sha":"another-commit"})), StatusCode::CONFLICT).await;
+    let _: Value = h
+        .json(
+            as_session(
+                &reviews,
+                &session.id,
+                json!({"event":"comment", "result":"no_changes_required", "reviewed_sha":head}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert_eq!(detail["ariadne_review_result"], "no_changes_required");
+    let _ = h
+        .json::<Value>(
+            as_session(
+                &reviews,
+                &session.id,
+                json!({"event":"comment", "result":"incomplete", "reviewed_sha":head}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert_eq!(detail["ariadne_review_result"], "incomplete");
+    let (status, _) = h
+        .send(post_json(
+            &format!("/v1/repositories/{repo}/pull-requests/1/review-round"),
+            json!({}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert!(detail["ariadne_review_result"].is_null());
+    let document: Value = h.get("/api-docs/openapi.json").await;
+    let snapshot: Value =
+        serde_json::from_str(include_str!("../../../../ui/openapi.json")).unwrap();
+    for name in ["PullRequestDto", "SubmitReviewRequest"] {
+        assert_eq!(
+            document["components"]["schemas"][name],
+            snapshot["components"]["schemas"][name]
+        );
+    }
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    fetch_again(&h, &stub, &repo).await;
+    let (status, _) = h
+        .send(as_session(
+            &reviews,
+            &session.id,
+            json!({"event":"comment", "result":"no_changes_required", "reviewed_sha":head}),
+        ))
+        .await;
+    assert!(matches!(status, StatusCode::CREATED | StatusCode::CONFLICT));
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert_eq!(detail["head_sha"], second);
+    assert!(
+        detail["ariadne_review_result"].is_null(),
+        "an older commit cannot restore a clean result"
+    );
+}

@@ -78,8 +78,7 @@ it("renders rows, updates from an event, and opens the floating panel", async ()
     }),
   )
   expect(await screen.findByText("Passing")).toBeTruthy()
-  // The row holds no button: a click on it opens the panel.
-  expect(screen.queryByRole("button", { name: /#42/ })).toBeNull()
+  expect(screen.getByRole("button", { name: "Actions for #42" })).toBeTruthy()
   await userEvent.click(screen.getByRole("row", { name: "Open #42 Fix widgets" }))
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A42")
   expect(await screen.findByText("Unanswered comments")).toBeTruthy()
@@ -227,9 +226,12 @@ it("loads the next page near the end, and an event reads the list again from its
   // The first page alone, until the table scrolls near its end.
   expect(screen.queryByRole("link", { name: /^Pull request #7\b/ })).toBeNull()
   expect(listsOf(requests).map((p) => p.get("cursor"))).toEqual([null])
+  expect(screen.getByText("(1 loaded)")).toBeTruthy()
 
   observer.reach()
   expect(await screen.findByRole("link", { name: /^Pull request #7\b/ })).toBeTruthy()
+  expect(screen.getByText("(2)")).toBeTruthy()
+  expect(screen.queryByText(/loaded\)/)).toBeNull()
   // The last page has no cursor, so nothing is left to watch for.
   const observers = observer.count()
   observer.reach()
@@ -307,4 +309,135 @@ it("shows skeletons for refresh and repository labels until remote data answers"
   expect(await screen.findByLabelText("Loading repository")).toBeTruthy()
   expect(screen.getByLabelText("Loading refresh").getAttribute("data-slot")).toBe("skeleton")
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull()
+})
+
+it("keeps PR links independent from row navigation and visible to the desktop opener", async () => {
+  daemonFetch.mockImplementation(async (input) => {
+    const path = new URL((input as Request).url).pathname
+    if (path === "/v1/pull-requests") return page([pull])
+    return jsonResponse([])
+  })
+  const { location } = renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  const link = await screen.findByRole("link", { name: /^Pull request #42\b/ })
+  const received = vi.fn()
+  document.addEventListener("click", received)
+  try {
+    expect(fireEvent.click(link)).toBe(true)
+    expect(received).toHaveBeenCalledTimes(1)
+    expect(location.url).toBe("/forge/pull-requests")
+  } finally {
+    document.removeEventListener("click", received)
+  }
+})
+
+it("groups repository requests alphabetically and orders numbers descending", async () => {
+  daemonFetch.mockImplementation(async (input) => {
+    const path = new URL((input as Request).url).pathname
+    if (path === "/v1/repositories")
+      return jsonResponse([
+        aRepository({
+          id: "z",
+          forge: aForge({ host: "github.com", owner: "org", name: "zebra", enabled: true }),
+        }),
+        aRepository({
+          id: "a",
+          forge: aForge({ host: "github.com", owner: "org", name: "apple", enabled: true }),
+        }),
+      ])
+    if (path === "/v1/pull-requests")
+      return page([
+        { ...pull, repository_id: "z", number: 90 },
+        { ...pull, repository_id: "a", number: 2 },
+        { ...pull, repository_id: "a", number: 12 },
+      ])
+    return jsonResponse([])
+  })
+  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  await screen.findByText("github.com/org/apple")
+  expect(
+    screen
+      .getAllByRole("row")
+      .filter((row) => row.getAttribute("aria-label")?.startsWith("Open #"))
+      .map((row) => row.getAttribute("aria-label")),
+  ).toEqual(["Open #12 Fix widgets", "Open #2 Fix widgets", "Open #90 Fix widgets"])
+})
+
+it("shows explicit missing checks and forge review state in one status column", async () => {
+  daemonFetch.mockImplementation(async (input) => {
+    if (new URL((input as Request).url).pathname === "/v1/pull-requests")
+      return page([{ ...pull, checks: "none", review_decision: "none" }])
+    return jsonResponse([])
+  })
+  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  expect(await screen.findByText("No checks")).toBeTruthy()
+  expect(screen.getByText("No forge review decision")).toBeTruthy()
+  expect(screen.getByRole("columnheader", { name: "Status" })).toBeTruthy()
+})
+
+it("offers row actions without opening the request panel", async () => {
+  daemonFetch.mockImplementation(async (input) => {
+    const path = new URL((input as Request).url).pathname
+    if (path === "/v1/pull-requests") return page([pull])
+    return jsonResponse([])
+  })
+  const { location } = renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for #42" }))
+  expect(await screen.findByRole("menuitem", { name: /Start review/ })).toBeTruthy()
+  expect(screen.getByRole("menuitem", { name: /Start babysit/ })).toBeTruthy()
+  expect(location.url).toBe("/forge/pull-requests")
+  await userEvent.click(screen.getByRole("menuitem", { name: /Start review/ }))
+  expect(await screen.findByRole("dialog", { name: "Start an Ariadne review" })).toBeTruthy()
+  expect(location.url).toBe("/forge/pull-requests")
+})
+
+it("shows explicit Ariadne results separately from forge approval", async () => {
+  daemonFetch.mockImplementation(async (input) => {
+    if (new URL((input as Request).url).pathname === "/v1/pull-requests")
+      return page([
+        {
+          ...pull,
+          number: 1,
+          review_decision: "approved",
+          ariadne_review_result: "no_changes_required",
+        },
+        { ...pull, number: 2, ariadne_review_result: "findings" },
+        { ...pull, number: 3, ariadne_review_result: "incomplete" },
+      ])
+    return jsonResponse([])
+  })
+  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  expect(await screen.findByText("Ariadne: no changes required")).toBeTruthy()
+  expect(screen.getByText("Ariadne: findings")).toBeTruthy()
+  expect(screen.getByText("Ariadne: incomplete review")).toBeTruthy()
+  expect(screen.getByText("Approved")).toBeTruthy()
+})
+
+it("shows action progress, blocks another submission, and reports errors on the row", async () => {
+  let reject!: (reason: Error) => void
+  let stops = 0
+  const pending = new Promise<Response>((_, fail) => {
+    reject = fail
+  })
+  daemonFetch.mockImplementation(async (input) => {
+    const request = input as Request
+    const path = new URL(request.url).pathname
+    if (request.method === "PUT" && path.endsWith("/ariadne-review")) {
+      stops += 1
+      return pending
+    }
+    if (path === "/v1/pull-requests") return page([{ ...pull, review_asked: true }])
+    return jsonResponse([])
+  })
+  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  await userEvent.click(await screen.findByRole("button", { name: "Actions for #42" }))
+  await userEvent.click(await screen.findByRole("menuitem", { name: /Stop review/ }))
+  const trigger = screen.getByRole("button", { name: "Actions for #42" })
+  expect(trigger.getAttribute("aria-busy")).toBe("true")
+  expect(trigger.hasAttribute("disabled")).toBe(true)
+  expect(stops).toBe(1)
+  await act(async () => {
+    reject(new Error("Connection refused"))
+  })
+  expect(await screen.findByText("Could not change Ariadne's review")).toBeTruthy()
+  expect(trigger.hasAttribute("disabled")).toBe(false)
 })

@@ -7359,3 +7359,45 @@ async fn loose_session(store: &Store) -> AgentSession {
         .await
         .unwrap()
 }
+
+#[tokio::test]
+async fn a_review_result_is_explicit_and_bound_to_its_commit() {
+    let (store, _dir, row) = store_with_my_pull_request().await;
+    assert_eq!(
+        store
+            .pull_request_review_result(&row.id, "abc")
+            .await
+            .unwrap(),
+        None
+    );
+    store
+        .set_pull_request_review_result(&row.id, "abc", "no_changes_required")
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .pull_request_review_result(&row.id, "abc")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("no_changes_required")
+    );
+    assert_eq!(
+        store
+            .pull_request_review_result(&row.id, "def")
+            .await
+            .unwrap(),
+        None
+    );
+    store
+        .clear_pull_request_review_result(&row.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .pull_request_review_result(&row.id, "abc")
+            .await
+            .unwrap(),
+        None
+    );
+}

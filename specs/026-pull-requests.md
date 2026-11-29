@@ -1,7 +1,7 @@
 ---
 id: pull-requests
 status: current
-updated: 2026-11-25
+updated: 2026-11-29
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -311,9 +311,16 @@ The sidebar's Forge entry opens the Forge screen, titled "Forge", whose two tabs
 Pull requests lists the open requests, from the repository's last fetch. A three-way choice narrows them: All (every open request), Mine (`role=author`), and Review requests (`role=reviewer&requested=true`).
 A text box narrows the rows to the words of their number, title, description, author or head branch, and a repository picker to one enabled repository. Every filter is kept in the URL.
 The screen sends the text to the daemon as `q`, which filters every request before it cuts the pages (rule 4a), so the screen shows every match across pages.
+The table groups requests by forge hostname and owner/repository, alphabetically, with PR numbers descending. It recalculates this order after each page or refresh. A group count says `loaded` until all selected hosts finish all pages under the active filters. PR links reach the desktop opener without opening the panel. Cross-host identity includes the forge hostname, so matching repository names on different forges stay separate.
+
 The screen shows the first page, and loads the next page when the user scrolls near the end of the table.
-A row shows the linked number and title with a Draft, Ariadne reviewing or Ariadne babysitting pill, and under it the repository, "by you" or the author, and the head and base branches; then pills for the checks and the review decision, the unanswered comments, a link to the session, and the update age.
-A row holds no button: a click on it, or Enter on it, opens the request's panel.
+The Request column shows the linked number, title, and Draft, Ariadne reviewing or Ariadne babysitting pills.
+Its second line shows the repository, author, and head and base branches.
+Status combines CI and the forge review decision, with explicit labels for missing or unknown states.
+Ariadne review shows the separate Ariadne reviewer result.
+Unanswered shows the unanswered comment count. Session links to the sessions. Updated shows the update age.
+Actions offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
+A click on a row, or Enter on it, opens the request's panel.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
 A row opens the floating pane through `?pr=<repository>:<number>` and `paths.pullRequest`. Attention links may supply an Ariadne PR id instead; the panel reads that id through the Ariadne PR endpoint (`pull-request-panel.test.tsx::opens the request named by an attention link`).
 The panel reads the request off the forge by its repository and number. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
@@ -511,7 +518,7 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   (`::loads the next page near the end, and an event reads the list again from its first page`),
   offers Refresh only while a repository in view polls or its webhook is down
   (`::offers a refresh only while a repository in view polls or its webhook is down`),
-  and holds no button: a click on the row opens the panel.
+  and offers an Actions menu; a click on the row opens the panel.
 - The sidebar lists Forge beside the other screens:
   `app-shell.test.tsx::ends the navigation with dashboards, and lists Forge beside the other screens`.
   Its tabs are routes of their own: `forge-page.test.tsx::shows the tab its URL names, and a tab click moves to the other`.
@@ -632,6 +639,8 @@ raises no row and starts no session (029).
   `forge/news.rs::tests::conflicts_are_told_once_until_confirmed_recovery`.
 - Confirmed GitHub conflicts differ from other restrictions:
   `forge/github/pulls.rs::tests::confirmed_conflicts_are_distinct_from_merge_restrictions`.
+
+- Repository groups, descending numbers, explicit status, row actions, and independent PR links: `pull-requests-page.test.tsx::groups repository requests alphabetically and orders numbers descending`, `::shows explicit missing checks and forge review state in one status column`, `::offers row actions without opening the request panel`, `::keeps PR links independent from row navigation and visible to the desktop opener`, `::shows action progress, blocks another submission, and reports errors on the row`, `hosts.test.tsx::keeps forge hostnames distinct while joining copies on Ariadne hosts`.
 
 ## Sources
 

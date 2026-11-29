@@ -5198,6 +5198,8 @@ export interface components {
             /** @description When the forge last saw the request move. */
             updated_at: string;
             url: string;
+            /** @description Explicit review result for the current commit; absent until submitted. */
+            ariadne_review_result?: string | null;
         };
         /** @description An open request a search found that is not the user's own. */
         PullRequestMatchDto: {
@@ -5843,6 +5845,10 @@ export interface components {
             comments?: components["schemas"]["ReviewCommentRequest"][];
             /** @description `request_changes` or `comment`. Every other event is refused. */
             event: string;
+            /** @description Explicit completion: no_changes_required, findings, or incomplete. */
+            result?: string | null;
+            /** @description The commit the explicit result describes. */
+            reviewed_sha?: string | null;
         };
         /**
          * @description Switch a session to another model or agent: the old session ends, and a

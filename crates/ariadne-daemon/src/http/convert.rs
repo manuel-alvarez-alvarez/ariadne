@@ -600,7 +600,11 @@ pub(crate) async fn pull_request_dto_of(
             });
         }
     }
+    let result = store
+        .pull_request_review_result(&row.id, &row.head_sha)
+        .await?;
     let mut dto = pull_request_dto(row, session_id);
+    dto.ariadne_review_result = result;
     dto.operations = operations;
     Ok(dto)
 }
@@ -639,6 +643,7 @@ pub(crate) fn pull_request_dto(
         base_branch: pull.base_branch,
         checks: pull.checks,
         review_decision: pull.review_decision,
+        ariadne_review_result: None,
         mergeable: pull.mergeable,
         unanswered_comments: pull.unanswered_comments,
         origin_task_id: pull.origin_task_id,
@@ -673,6 +678,7 @@ pub(crate) fn forge_pull_dto(
         base_branch: pull.base_branch,
         checks: pull.checks,
         review_decision: pull.review_decision,
+        ariadne_review_result: None,
         mergeable: pull.mergeable,
         opened_at: pull.opened_at,
         updated_at: pull.updated_at,

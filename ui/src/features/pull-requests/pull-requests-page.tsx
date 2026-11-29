@@ -7,11 +7,11 @@
  * A row is the request and what it waits on: its checks, its review decision
  * and the threads nobody answered, then the session that works on it. The
  * repository, the author and the branches are the request's second line, so
- * the table reads at a glance without a column for each. The row holds no
- * button: a click opens the request's panel, which is where everything that
- * can be done to it is — an Ariadne review of a request of the user's among
- * it, and babysitting one by hand (032). The daemon sends the list a page of
- * 25 at a time, the text filter applied to every request first, and the next
+ * the table reads at a glance without a column for each. The row holds an
+ * Actions menu with the panel controls. A click on the row opens the panel.
+ * Both offer an Ariadne review and babysitting by hand (032).
+ * The daemon sends the list a page of 25 at a time, with the text filter
+ * applied to every request first. The next
  * page loads as the table scrolls near its end. Every `pull_requests_changed`
  * reads it again from its first page; nothing adds or removes a request.
  *
@@ -23,7 +23,7 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { RefreshCwIcon } from "lucide-react"
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
@@ -58,8 +58,10 @@ import { useHostFilter, useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
 import { paths, sessionPanelFrom } from "@/routes/paths"
 
+import { PullRequestHeader } from "./pull-request-panel"
 import { pullRequestKey, usePullRequestLists } from "./queries"
-import { ARIADNE_BABYSITTING, ARIADNE_REVIEWING, CHECKS, REVIEW } from "./status"
+import { useRequestCopies } from "./review-hosts"
+import { ARIADNE_BABYSITTING, ARIADNE_RESULT, ARIADNE_REVIEWING, CHECKS, REVIEW } from "./status"
 
 /**
  * Whose requests the list holds: every open one of the repositories, the
@@ -94,11 +96,12 @@ function panelRow(listing: Listing): HostRow<PullRequestDto> {
 
 const COLUMNS = [
   { header: "Request", className: "min-w-72" },
-  { header: "Checks" },
-  { header: "Review" },
+  { header: "Status" },
+  { header: "Ariadne review" },
   { header: "Unanswered", className: "text-right" },
   { header: "Session" },
   { header: "Updated" },
+  { header: "Actions" },
 ]
 
 export function PullRequestsPage() {
@@ -128,6 +131,20 @@ export function PullRequestsPage() {
         forgeItemKey(repositories.known, row.host, row.repository_id, row.number),
       )
     : undefined
+  const repositoryLabel = (row: HostRow<PullRequestDto>) => {
+    const repository = repositories.known.find(
+      (r) => r.host === row.host && r.id === row.repository_id,
+    )
+    const forge = repository?.forge
+    return forge ? `${forge.host}/${forge.owner}/${forge.name}` : `${row.host}/${row.repository_id}`
+  }
+  listed?.sort((a, b) => {
+    const first = a[0] as HostRow<PullRequestDto>
+    const second = b[0] as HostRow<PullRequestDto>
+    return (
+      repositoryLabel(first).localeCompare(repositoryLabel(second)) || second.number - first.number
+    )
+  })
   const needsRefresh = useNeedsRefresh(
     repositories.rows.filter(
       (each) =>
@@ -220,30 +237,52 @@ export function PullRequestsPage() {
         renderRow={(listing) => {
           const row = listing[0] as HostRow<PullRequestDto>
           const opens = panelRow(listing)
+          const label = repositoryLabel(row)
+          const index = listed?.indexOf(listing) ?? 0
+          const previous = listed?.[index - 1]?.[0]
+          const groupStart = !previous || repositoryLabel(previous) !== label
+          const count =
+            listed?.filter((each) => each[0] && repositoryLabel(each[0]) === label).length ?? 0
           return (
-            <PullRequestRow
-              row={row}
-              repositoryPending={hostsPending || !repositories.isSettled}
-              repository={forgeName(
-                repositories.rows.find((r) => r.host === row.host && r.id === row.repository_id),
-              )}
-              reviews={listing.filter((each) => each.review_asked).map((each) => each.host)}
-              keepers={listing.filter((each) => each.babysit_asked).map((each) => each.host)}
-              showHost={showHost}
-              sessions={listing.flatMap((each) =>
-                each.session_id
-                  ? [
-                      {
-                        host: each.host,
-                        to: sessionPanelFrom(pathname, search, each.session_id, each.host),
-                      },
-                    ]
-                  : [],
-              )}
-              onInspect={() =>
-                navigate(paths.pullRequest(pullRequestKey(opens), search, opens.host))
-              }
-            />
+            <>
+              {groupStart ? (
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableCell colSpan={COLUMNS.length}>
+                    <span className="font-medium">{label}</span>{" "}
+                    <span className="text-muted-foreground">
+                      ({count}
+                      {!rows.isComplete ? " loaded" : ""})
+                    </span>
+                  </TableCell>
+                </TableRow>
+              ) : null}
+              <PullRequestRow
+                row={row}
+                results={listing.filter(
+                  (each) => each.head_sha === row.head_sha && each.ariadne_review_result,
+                )}
+                repositoryPending={hostsPending || !repositories.isSettled}
+                repository={forgeName(
+                  repositories.rows.find((r) => r.host === row.host && r.id === row.repository_id),
+                )}
+                reviews={listing.filter((each) => each.review_asked).map((each) => each.host)}
+                keepers={listing.filter((each) => each.babysit_asked).map((each) => each.host)}
+                showHost={showHost}
+                sessions={listing.flatMap((each) =>
+                  each.session_id
+                    ? [
+                        {
+                          host: each.host,
+                          to: sessionPanelFrom(pathname, search, each.session_id, each.host),
+                        },
+                      ]
+                    : [],
+                )}
+                onInspect={() =>
+                  navigate(paths.pullRequest(pullRequestKey(opens), search, opens.host))
+                }
+              />
+            </>
           )
         }}
       />
@@ -295,6 +334,7 @@ function NearEnd({
 
 function PullRequestRow({
   row,
+  results,
   repository,
   repositoryPending,
   reviews,
@@ -305,6 +345,7 @@ function PullRequestRow({
 }: {
   /** The newest of the request's rows: its forge facts. */
   row: HostRow<PullRequestDto>
+  results: HostRow<PullRequestDto>[]
   repositoryPending: boolean
   repository: string
   /** The hosts where Ariadne reviews the request, and where a keeper keeps it. */
@@ -319,7 +360,9 @@ function PullRequestRow({
   const review = REVIEW[row.review_decision]
   return (
     <TableRow
-      onClick={onInspect}
+      onClick={(event) => {
+        if (!(event.target as Element).closest("a")) onInspect()
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.target === event.currentTarget) onInspect()
       }}
@@ -330,13 +373,7 @@ function PullRequestRow({
       <TableCell className="max-w-md whitespace-normal">
         <div className="flex flex-col gap-0.5">
           <span className="flex flex-wrap items-center gap-2">
-            <PrLink
-              url={row.url}
-              number={row.number}
-              context={row.title}
-              onClick={(event) => event.stopPropagation()}
-              className="font-medium"
-            />
+            <PrLink url={row.url} number={row.number} context={row.title} className="font-medium" />
             <span className="font-medium">{row.title}</span>
             {row.draft ? <StatusBadge size="sm" box="outlined" label="Draft" /> : null}
             {(showHost ? reviews : reviews.slice(0, 1)).map((host) => (
@@ -373,18 +410,36 @@ function PullRequestRow({
         </div>
       </TableCell>
       <TableCell>
-        {checks ? (
-          <StatusBadge size="sm" label={checks.label} tone={checks.tone} dot={checks.dot} />
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        )}
+        <div className="flex flex-wrap gap-1">
+          <StatusBadge
+            size="sm"
+            label={checks?.label ?? (row.checks === "none" ? "No checks" : "Unknown checks")}
+            tone={checks?.tone}
+            dot={checks?.dot}
+          />
+          <StatusBadge
+            size="sm"
+            label={
+              review?.label ??
+              (row.review_decision === "none"
+                ? "No forge review decision"
+                : "Unknown forge review decision")
+            }
+            tone={review?.tone}
+          />
+        </div>
       </TableCell>
       <TableCell>
-        {review ? (
-          <StatusBadge size="sm" label={review.label} tone={review.tone} />
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        )}
+        {results.length
+          ? results.map((each) => (
+              <span key={each.host} className="flex items-center gap-1">
+                {ARIADNE_RESULT[each.ariadne_review_result ?? ""] ?? "Ariadne: unknown result"}
+                {showHost ? <HostLabel host={each.host} /> : null}
+              </span>
+            ))
+          : reviews.length
+            ? "Ariadne: incomplete review"
+            : "Ariadne: not reviewed"}
       </TableCell>
       <TableCell
         className={
@@ -422,6 +477,42 @@ function PullRequestRow({
       <TableCell className="text-muted-foreground">
         <When at={row.updated_at} format="age" label="updated" />
       </TableCell>
+      <TableCell
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <RowActions row={row} />
+      </TableCell>
     </TableRow>
+  )
+}
+
+function RowActions({ row }: { row: HostRow<PullRequestDto> }) {
+  const [opened, setOpened] = useState(false)
+  return opened ? (
+    <LoadedRowActions row={row} />
+  ) : (
+    <Button
+      variant="outline"
+      size="sm"
+      aria-label={`Actions for #${row.number}`}
+      onClick={() => setOpened(true)}
+    >
+      Actions
+    </Button>
+  )
+}
+
+function LoadedRowActions({ row }: { row: HostRow<PullRequestDto> }) {
+  const { copies, settled } = useRequestCopies(row, row.host)
+  return (
+    <PullRequestHeader
+      pull={row}
+      host={row.host}
+      copies={copies}
+      settled={settled}
+      menu
+      onSessionStarted={() => {}}
+    />
   )
 }

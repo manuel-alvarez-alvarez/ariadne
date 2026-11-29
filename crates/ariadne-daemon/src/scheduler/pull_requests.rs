@@ -839,6 +839,9 @@ impl super::Scheduler {
             self.store
                 .set_pull_request_told_head(&pull.id, &pull.head_sha)
                 .await?;
+            self.store
+                .clear_pull_request_review_result(&pull.id)
+                .await?;
             self.launcher
                 .live
                 .start_review_rounds(&pull.id, pull.review_requested);
@@ -864,6 +867,9 @@ impl super::Scheduler {
             && let Some(reason) = reason
         {
             let repo = self.store.get_repository(&pull.repository_id).await?;
+            self.store
+                .clear_pull_request_review_result(&pull.id)
+                .await?;
             self.launcher.review_worktree(pull, &repo).await?;
             round.lines = news::review_round(pull, reason).lines;
             if self.tell_request_news(&session, pull, round)?

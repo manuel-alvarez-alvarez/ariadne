@@ -383,15 +383,16 @@ fn the_pr_reviewer_skill_ranks_its_findings_and_never_approves() {
         unwrapped(skill_supplement(PR_REVIEWER_SKILL, ariadne_core::Seat::Reviewer).unwrap());
     for rule in [
         "Read the request with `get_pull_request`.",
-        "Its `checks` field gives the forge results.",
-        "Its `failed_checks` field lists each failed check.",
+        "Read `checks` and `failed_checks`.",
         "An update that opens with `- Review again:` gives the reason, the head and the last reviewed sha.",
-        "Read the diff with `get_diff`. Pass `since` for the last reviewed revision.",
+        "Read `get_diff`. Pass `since` for the last reviewed revision.",
         "List the threads with `list_comments`. Read one with `get_comment`.",
         "Answer a thread with `reply_comment`. Resolve it with `resolve_thread`.",
         "Escalate with `escalate_comment` on the first comment of the thread.",
         "Submit the round once with `submit_review`, with the event `comment`.",
-        "Give each title in its `title` field. The daemon posts `**[Pn] Title**` from it.",
+        "Put each finding title in `title`.",
+        "Supply the exact `reviewed_sha` and `result`",
+        "`no_changes_required` after completion without active findings, else `findings` or `incomplete`.",
         "Its `review_decision` is `approved` for an approved request.",
         "Submit a quiet round with an empty `body` and no `comments`.",
     ] {

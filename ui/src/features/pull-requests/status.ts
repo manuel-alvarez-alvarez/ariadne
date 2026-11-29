@@ -1,6 +1,6 @@
 /**
  * How a request's checks and review decision read as pills, in the table
- * and in its panel alike. `none` is no pill at all: there is nothing to say.
+ * and in its panel alike. The table labels missing and unknown states explicitly.
  */
 
 export const CHECKS: Record<string, { label: string; tone: string; dot: string } | undefined> = {
@@ -40,4 +40,10 @@ export const ARIADNE_REVIEWING = {
 export const ARIADNE_BABYSITTING = {
   label: "Ariadne babysitting",
   tone: "bg-status-review-soft text-status-review-fg",
+}
+
+export const ARIADNE_RESULT: Record<string, string | undefined> = {
+  no_changes_required: "Ariadne: no changes required",
+  findings: "Ariadne: findings",
+  incomplete: "Ariadne: incomplete review",
 }

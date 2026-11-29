@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, expect, it, vi } from "vitest"
 import { qk, rememberHosts } from "@/api"
 import { HostPicker } from "@/components/host-picker"
+import { forgeItemKey } from "@/features/forge/forge-hosts"
 import { useSettingsStore } from "@/stores/settings"
 import { aForge, aModel, aRepository, aSession, aSessionPage } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
@@ -78,7 +79,16 @@ it("shows one row for the same request on two hosts, with the session link of ea
       next_cursor: null,
     },
   }
-  stubHosts({ local: answers, box: answers })
+  stubHosts({
+    local: answers,
+    box: {
+      ...answers,
+      "/v1/pull-requests": {
+        pull_requests: [{ ...pull, session_id: "session-42", ariadne_review_result: "findings" }],
+        next_cursor: null,
+      },
+    },
+  })
   renderScreen(
     <>
       <HostPicker />
@@ -90,6 +100,7 @@ it("shows one row for the same request on two hosts, with the session link of ea
   const box = await within(row).findByRole("link", { name: "Open the session of #42 on box" })
   expect(box.getAttribute("href")).toContain("session=session-42")
   expect(box.getAttribute("href")).toContain("host=box")
+  expect(await within(row).findByText("Ariadne: findings")).toBeTruthy()
   const local = within(row).getByRole("link", { name: "Open the session of #42 on local" })
   expect(local.getAttribute("href")).not.toContain("host=")
   expect(screen.getAllByRole("row", { name: "Open #42 Fix widgets" })).toHaveLength(1)
@@ -538,4 +549,14 @@ it("offers no review targets until the other hosts answer", async () => {
   stubHosts({ local: { "/v1/repositories": [] }, box: { "/v1/repositories": () => undefined } })
   renderScreen(<Targets />)
   await waitFor(() => expect(screen.getByLabelText("Review targets").textContent).toBe("0"))
+})
+
+it("keeps forge hostnames distinct while joining copies on Ariadne hosts", () => {
+  const rows = [
+    { ...aRepository({ id: "one", forge: aForge({ host: "github.com" }) }), host: "local" },
+    { ...aRepository({ id: "two", forge: aForge({ host: "github.com" }) }), host: "box" },
+    { ...aRepository({ id: "three", forge: aForge({ host: "forge.example" }) }), host: "box" },
+  ]
+  expect(forgeItemKey(rows, "local", "one", 42)).toBe(forgeItemKey(rows, "box", "two", 42))
+  expect(forgeItemKey(rows, "local", "one", 42)).not.toBe(forgeItemKey(rows, "box", "three", 42))
 })
