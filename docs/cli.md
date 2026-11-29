@@ -479,7 +479,9 @@ this call ends with ` · remembered`. A new request starts on the choice that
 allows once, so Enter by reflex never gives a lasting allow. Where every
 choice lasts, no choice is picked, and Enter does nothing until you pick one.
 Pick one with the arrow keys or its number key, and press Enter. On a short
-terminal, the exact call and the picked choice always stay in sight. See [Permission
+terminal, the exact call and the picked choice always stay in sight. Where
+they do not fit, the console says `the call does not fit · a taller terminal
+answers it`, and Enter does nothing until the terminal is taller. See [Permission
 modes](permissions.md).
 When an agent asks you a question, it uses the question tool of its own
 client: the question, the options you can pick, the option it recommends

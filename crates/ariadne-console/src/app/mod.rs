@@ -471,6 +471,9 @@ pub struct App {
     /// The option of the pending permission that Enter sends, if one is
     /// picked, and the permission it is for.
     picked: (String, Option<usize>),
+    /// Whether the last draw showed the whole call of the pending
+    /// permission and its picked option, so that Enter may answer it.
+    answerable: Cell<bool>,
     /// How far the person is through the open question.
     form: FormState,
     /// The forms of the open questions, by question id.
@@ -546,6 +549,7 @@ impl App {
             scrolled: Cell::new(0),
             dismissed: false,
             picked: (String::new(), None),
+            answerable: Cell::new(false),
             form: FormState::default(),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
@@ -745,6 +749,8 @@ impl App {
             && permission.id != self.picked.0
         {
             self.picked = (permission.id.clone(), safe_pick(permission));
+            // A new request is answered only once a draw has shown it.
+            self.answerable.set(false);
         }
     }
 
@@ -1305,6 +1311,9 @@ impl App {
                     return Action::None;
                 }
                 KeyCode::Enter => {
+                    if !self.answerable.get() {
+                        return Action::None;
+                    }
                     return match picked.and_then(|at| permission.options.get(at)) {
                         Some(option) => Action::Send(option.id.clone()),
                         None => Action::None,

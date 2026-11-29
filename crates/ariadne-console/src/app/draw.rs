@@ -56,6 +56,9 @@ const PROMPT_KEEP: usize = 8;
 const PERMISSION_LABEL: &str = "permission";
 /// The tag of a permission option whose answer holds after this call.
 const LASTING: &str = "remembered";
+/// What the permission bar says where the call and the picked option do not
+/// fit: Enter answers nothing that the bar does not show.
+const UNFIT: &str = "the call does not fit · a taller terminal answers it";
 /// The call a permission allows: bold, as a file header is.
 const FILE_STYLE: Style = theme::FILE;
 
@@ -1085,7 +1088,10 @@ impl App {
     fn attention_lines(&self, width: usize, most: usize) -> Vec<Line<'static>> {
         let mut lines = match self.permission() {
             Some(permission) => {
-                permission_lines(&self.markdown, permission, self.picked.1, width, most)
+                let (lines, whole) =
+                    permission_lines(&self.markdown, permission, self.picked.1, width, most);
+                self.answerable.set(whole);
+                lines
             }
             None => self.form_lines(width, most).unwrap_or_default(),
         };
@@ -1694,14 +1700,15 @@ fn step_body(memo: &markdown::Memo, step: &StepDto, width: usize) -> Vec<Line<'s
 
 /// A pending permission between two rules: the question, the call it
 /// asks about, why the AI permission model had a part, and the options,
-/// numbered, the pick marked.
+/// numbered, the pick marked. Whether the lines hold the whole call and the
+/// picked option.
 fn permission_lines(
     memo: &markdown::Memo,
     permission: &PermissionStepDto,
     picked: Option<usize>,
     width: usize,
     most: usize,
-) -> Vec<Line<'static>> {
+) -> (Vec<Line<'static>>, bool) {
     let width = width.max(8);
     let rule = bar_rule(PERMISSION_LABEL, width);
     let mut asked = permission.question.clone();
@@ -1738,6 +1745,7 @@ fn permission_lines(
     }
     let mut options = Vec::new();
     let mut selected = None;
+    let mut picked_rows = 0;
     for (at, option) in permission.options.iter().enumerate() {
         let chosen = Some(at) == picked;
         if chosen {
@@ -1772,6 +1780,9 @@ fn permission_lines(
                 }
             }
         }
+        if chosen {
+            picked_rows = option_lines.len();
+        }
         for (row, mut line) in option_lines.into_iter().enumerate() {
             let lead = if row == 0 { mark } else { "  " };
             line.spans.insert(0, Span::styled(lead, style));
@@ -1782,6 +1793,21 @@ fn permission_lines(
     // The top rule of the input box closes the bar. Where rows are short,
     // the rule, the call and the picked option take them first: Enter
     // never answers a call that the bar does not show.
+    if 1 + call_lines.len() + picked_rows > most {
+        let lines = std::iter::once(rule)
+            .chain(call_lines.into_iter().take(most.saturating_sub(2)))
+            .chain(
+                markdown::plain(UNFIT, width.saturating_sub(2), WARNING)
+                    .into_iter()
+                    .map(|mut line| {
+                        line.spans.insert(0, Span::raw("  "));
+                        line
+                    }),
+            )
+            .take(most)
+            .collect();
+        return (lines, false);
+    }
     let room = most.saturating_sub(1 + call_lines.len());
     let shown = options.len().min(room);
     let start = selected.map_or(0, |row| row.min(options.len() - shown));
@@ -1789,13 +1815,14 @@ fn permission_lines(
     let question_rows = question.len().min(left);
     left -= question_rows;
     let reason_rows = reason.len().min(left);
-    std::iter::once(rule)
+    let lines = std::iter::once(rule)
         .chain(question.into_iter().take(question_rows))
         .chain(call_lines)
         .chain(reason.into_iter().take(reason_rows))
         .chain(options.into_iter().skip(start).take(shown))
         .take(most)
-        .collect()
+        .collect();
+    (lines, true)
 }
 
 /// The top rule of the bar above the input: the mark of what waits for a

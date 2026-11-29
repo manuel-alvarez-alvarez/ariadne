@@ -8047,3 +8047,54 @@ fn a_short_sidebar_shows_the_agents_before_the_plan() {
         "{sidebar:#?}"
     );
 }
+
+#[test]
+fn enter_answers_no_permission_whose_call_and_pick_the_bar_cannot_show() {
+    let args: Vec<String> = (0..30).map(|n| format!("arg{n:05}")).collect();
+    let command = format!("printf '%s' {}", args.join(" "));
+    let mut asking = permission();
+    asking["tool"]["subject"] = json!(command);
+    asking["options"] = json!([
+        {"id": "yes", "name": "Allow once", "kind": "allow_once"},
+        {"id": "no", "name": "Reject", "kind": "reject_once"}
+    ]);
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"attention": [asking.clone()], "steps": [asking]}),
+    )]);
+    let screen = draw(&app, WIDTH, 10);
+    assert_eq!(
+        count(&screen, "a taller terminal answers it"),
+        1,
+        "{screen:#?}"
+    );
+    assert!(matches!(press(&mut app, KeyCode::Enter), Action::None));
+    // A screen that shows the whole call and the pick lets Enter answer.
+    let screen = draw(&app, WIDTH, 40);
+    assert_eq!(count(&screen, "arg00029"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "  ❯ 1. Allow once"), 1, "{screen:#?}");
+    let action = press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(action, Action::Send(ref id) if id == "yes"),
+        "{action:?}"
+    );
+}
+
+#[test]
+fn the_sidebar_shows_the_reported_tokens_of_a_session_with_no_context_size() {
+    let mut app = App::new("s1");
+    let mut snapshot = snapshot(1, vec![done("t1", "Work", "Done.")]);
+    snapshot.session.usage = serde_json::from_value(
+        json!({"input_tokens": 840, "cached_input_tokens": 0, "output_tokens": 23}),
+    )
+    .unwrap();
+    snapshot.session.context = None;
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, HEIGHT));
+    let at = sidebar
+        .iter()
+        .position(|side| side == "CONTEXT")
+        .unwrap_or_else(|| panic!("{sidebar:#?}"));
+    assert_eq!(sidebar[at + 1], "840 in · 23 out", "{sidebar:#?}");
+}
