@@ -105,7 +105,7 @@ import {
   type TrajectoryState,
 } from "./store"
 import { StreamGrowthContext } from "./stream-growth"
-import { SubagentStrip, stripSubagents } from "./subagent-strip"
+import { stripSubagents } from "./subagent-strip"
 import {
   type ConsoleStreamStatus,
   TrajectoryStream,
@@ -420,7 +420,7 @@ function TrajectoryPane({
   const settle = useCallback(
     (fromStream: boolean) => {
       const reader = place.current
-      if (!reader) return
+      if (!reader || log.current?.closest("[hidden]")) return
       reader.attach(log.current)
       const grew = reader.settle(fromStream)
       setAway(!reader.following)
@@ -883,13 +883,13 @@ function TrajectoryPane({
       </div>
       <HistoryLine history={history} onRetry={() => void loadOlder()} />
       <StepWorkspace
+        key={key}
         host={host}
         sessionId={sessionId}
         trajectory={state}
         className="relative flex min-h-0 flex-1 flex-col"
         footer={
-          <TrajectoryDock>
-            {strip.length > 0 ? <SubagentStrip subagents={strip} /> : null}
+          <TrajectoryDock subagents={strip}>
             {docked ? (
               <PlanLine
                 plan={docked}

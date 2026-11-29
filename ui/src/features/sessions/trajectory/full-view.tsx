@@ -10,7 +10,15 @@
  */
 
 import { XIcon } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import type { Host, StepDto } from "@/api"
 import { Button } from "@/components/ui/button"
@@ -49,6 +57,23 @@ export function StepWorkspace({
   const trigger = useRef<HTMLElement | null>(null)
   // The drawer can restore focus after the selection has cleared.
   const shownId = useRef<string | undefined>(undefined)
+  const laneTrigger = useRef<HTMLElement | null>(null)
+  const [lane, setLane] = useState<Extract<StepDto, { type: "subagent" }>>()
+  const [lanes, setLanes] = useState<Extract<StepDto, { type: "subagent" }>[]>([])
+  const showLane = useCallback((next: Extract<StepDto, { type: "subagent" }>) => {
+    laneTrigger.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setLanes((current) =>
+      current.some((one) => one.subagent_id === next.subagent_id) ? current : [...current, next],
+    )
+    setLane(next)
+  }, [])
+  const closeLane = useCallback(() => setLane(undefined), [])
+  useLayoutEffect(() => {
+    if (lane)
+      root.current?.querySelector<HTMLElement>('[role="log"][tabindex="-1"]:not([hidden])')?.focus()
+    else laneTrigger.current?.focus()
+  }, [lane])
   const [selected, setSelected] = useState<StepDto>()
   const turn = selected && trajectory.turns.find((turn) => turn.id === selected.turn_id)
   const step =
@@ -98,6 +123,9 @@ export function StepWorkspace({
   const view = useMemo<FullView>(
     () => ({
       shown: shownStep,
+      lane,
+      showLane,
+      closeLane,
       close: dismiss,
       show: (next, from) => {
         // An Open inside the view keeps the control that opened the view at first.
@@ -106,7 +134,7 @@ export function StepWorkspace({
         setSelected(next)
       },
     }),
-    [shownStep, dismiss],
+    [shownStep, dismiss, lane, showLane, closeLane],
   )
 
   // The aside is inside the console, whose own Escape cancels the turn: the
@@ -132,6 +160,20 @@ export function StepWorkspace({
   useEffect(() => {
     if (id !== undefined) close.current?.focus()
   }, [id, wide])
+
+  useEffect(() => {
+    const element = root.current?.parentElement
+    if (!lane || !element) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.metaKey) return
+      if ((event.target as Element).closest('[aria-label="Full view"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      closeLane()
+    }
+    element.addEventListener("keydown", onKey, true)
+    return () => element.removeEventListener("keydown", onKey, true)
+  }, [lane, closeLane])
 
   const title = step ? viewTitle(step) : "Step"
   const header = (
@@ -185,7 +227,30 @@ export function StepWorkspace({
           tabIndex={-1}
           className="flex min-h-0 flex-1 outline-none"
         >
-          <div className={cn("min-w-0", className)}>{children}</div>
+          <div hidden={lane !== undefined} className={cn("min-w-0", className, lane && "hidden")}>
+            {children}
+          </div>
+          {lanes.map((one) => (
+            <div
+              key={one.subagent_id}
+              hidden={lane?.subagent_id !== one.subagent_id}
+              tabIndex={-1}
+              role="log"
+              aria-label="Subagent transcript"
+              className={cn(
+                "min-h-0 min-w-0 flex-1 overflow-y-auto p-3",
+                lane?.subagent_id !== one.subagent_id && "hidden",
+              )}
+            >
+              <LaneTranscript
+                host={host}
+                sessionId={sessionId}
+                lane={one.subagent_id}
+                live={trajectory.children}
+                now={new Date().toISOString()}
+              />
+            </div>
+          ))}
           {wide && step ? (
             <aside
               ref={aside}

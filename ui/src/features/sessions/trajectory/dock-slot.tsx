@@ -8,13 +8,25 @@
 
 import { Children, type ReactNode } from "react"
 
-export function TrajectoryDock({ children }: { children?: ReactNode }) {
-  if (Children.toArray(children).length === 0) return null
+import { useFullView } from "./full-view-context"
+import type { TrajectoryState } from "./store"
+import { SubagentStrip } from "./subagent-strip"
+
+export function TrajectoryDock({
+  children,
+  subagents = [],
+}: {
+  children?: ReactNode
+  subagents?: TrajectoryState["subagents"]
+}) {
+  const view = useFullView()
+  if (Children.toArray(children).length === 0 && subagents.length === 0 && !view?.lane) return null
   return (
     <section
       aria-label="Console dock"
       className="max-h-[45vh] min-h-0 space-y-2 overflow-y-auto px-3 pt-2"
     >
+      <SubagentStrip subagents={subagents} />
       {children}
     </section>
   )

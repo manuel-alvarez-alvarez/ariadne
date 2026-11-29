@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useCallback, useState } from "react"
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -27,6 +27,7 @@ export function LaneTranscript({
       lane,
       Object.values(live).filter((step) => step.lane === lane),
     ),
+    placeholderData: keepPreviousData,
     queryFn: () =>
       unwrap(
         api(host).GET("/v1/sessions/{id}/trajectory", {
@@ -71,8 +72,12 @@ export function LaneTranscript({
     [host, sessionId, lane, pages],
   )
   if (snapshot.isPending) return <Skeleton className="h-12 w-full" />
-  if (snapshot.isError)
-    return <p role="alert">Could not read the lane: {describeError(snapshot.error)}</p>
+  if (snapshot.isError && !snapshot.data)
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        Could not read the lane: {describeError(snapshot.error)}
+      </p>
+    )
   return (
     <section className="space-y-3" aria-label="Subagent transcript">
       {snapshot.data.turns.map((turn) => (

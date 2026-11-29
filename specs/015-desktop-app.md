@@ -2049,10 +2049,10 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     (`trajectory/subagent-strip.tsx`). It links each subagent that runs now
     and each subagent of the newest turn, in the order the daemon gave, each
     with its state icon (rule 112) and its title. A link opens the subagent in
-    the full view (rule 107). While the full view shows a subagent, a `main`
-    link comes first in the strip and closes the view, and the link of the
-    shown subagent has `aria-current`. Where the full view is a drawer, the
-    drawer holds a `main` button too, as the dock is behind the modal. With no subagent that qualifies, the
+    transcript region, in place of main, without a side view or drawer.
+    While a subagent shows, a `main` link comes first and restores main.
+    The shown subagent has `aria-current` and stays in the strip, even after it stops qualifying.
+    With no shown subagent and no subagent that qualifies, the
     console shows no strip, and the dock shows nothing where it has no plan
     and no permission either. The strip is the first block of the dock: a plan
     line, a pending permission and each open question follow it, so the
@@ -2061,7 +2061,7 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     scrolls. It shrinks before the composer and the status row do, so the
     answer bar never hides them, and a tall bar scrolls inside the dock. A subagent that no longer
     qualifies stays reachable from its step row in the transcript (rule 106)
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::links each running subagent and each subagent of the newest turn above the composer, and opens one in the full view`,
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::links each running subagent and each subagent of the newest turn above the composer, and opens one in the transcript`,
     `::shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, and counts the rest in one row`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::limits the dock to a share of the window and scrolls it, so a long question keeps its answers in reach`).
@@ -2181,8 +2181,15 @@ view.
      `::shows the new progress of a subagent's running call while its step count holds`,
      `::keeps showing child tool progress after its inline subagent collapses`,
      `ui/src/features/sessions/trajectory/store.test.ts::keeps the live version of each step of a subagent's lane, and a snapshot drops them`).
-106. A subagent step row shows its title, its task, its state, its time and
-     the count of its steps. It opens to the subagent's own steps, read from
+106. A subagent step row opens its lane in the transcript region (rule 99i).
+     Main and each lane keep their own scroll place.
+     The composer, dock and status row stay in place, and input still targets the session.
+     A new step keeps the lane content visible while the next read loads.
+     Escape in a lane restores main and does not cancel the turn.
+     (`ui/src/features/sessions/trajectory/console-state.test.tsx::opens a subagent row in the transcript and keeps its content during a live read`,
+     `::links each running subagent and each subagent of the newest turn above the composer, and opens one in the transcript`).
+     A subagent step row shows its title, its task, its state, its time and
+     the count of its steps. Its separate `Details` control opens its own steps, read from
      `GET /v1/sessions/{id}/trajectory/turns/{turn_id}/steps?subagent=<id>`,
      and each of those opens in place too. The newest page is read again at
      each new step of the subagent, and a row once read stays. Where earlier
@@ -2196,8 +2203,15 @@ view.
      `::draws a subagent step with its title, task, state, time and step count, opens it to its steps, and cancels it`,
      `::offers no cancel on a subagent the agent does not let cancel`,
      `::reads the earlier steps of a subagent with Show N earlier`).
+     A one-time Chromium probe of the built app on 2026-11-29 checked
+     700 and 1400 pixel windows, including an expanded console.
+     The dock, composer and status row kept identical bounds across lane switches.
+     Main kept a scroll offset of 200 pixels, and the lane kept 180 pixels.
+     The lane also kept 180 pixels after a streamed step.
+     Escape restored main without opening another view.
+     These measurements supplement the rule 106 tests; jsdom measures no layout.
 107. `Open` shows the whole content of a step, with no set height, in the
-     full view. On a console panel of 880 CSS pixels or wider the full view
+     full view. Subagent strip links and row navigation use rule 106 instead. On a console panel of 880 CSS pixels or wider the full view
      sits beside the conversation, and on a narrower panel it is a modal
      drawer. The width is the panel's, not the browser's. The full view of a
      subagent shows its whole work: its steps
@@ -2241,7 +2255,7 @@ view.
      `white-space` of `pre-wrap`; its text was 525 and 649 pixels wide in a
      block of 543 and 667, so no line left the block, and the block ended at
      1384 and 684 pixels, inside the viewport.
-108. The full view takes the keyboard on its Close button, for each step it
+108. Lane navigation handles Escape as rule 106 specifies. The full view takes the keyboard on its Close button, for each step it
      shows: an `Open` inside the view shows another step there, and the
      keyboard stays in the view. Escape in the full view closes it and does
      not cancel the running turn. The keyboard goes back to the control
