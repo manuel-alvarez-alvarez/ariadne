@@ -132,6 +132,8 @@ pub const CANCELLED: &str = "⊘";
 /// The marks of a closed and an open item.
 pub const FOLDED: &str = "▸ ";
 pub const UNFOLDED: &str = "▾ ";
+/// A boundary between turns in the transcript.
+pub const TURN_DIVIDER: &str = "─";
 
 /// One glyph per ACP kind of call, so the eye tells a command from a read from
 /// an edit before reading a word, and the glyph of a kind that is none of
@@ -202,6 +204,14 @@ mod tests {
             (CANCELLED, "cancelled"),
             (FOLDED, "closed"),
             (UNFOLDED, "open"),
+            (TURN_DIVIDER, "a boundary"),
+            (INPUT_RULE, "a boundary"),
+            (RULE, "a boundary"),
+            (SUBAGENT, "a subagent"),
+            (USER_ACTOR.glyph, "the user's"),
+            (SEPARATOR, "a separator"),
+            ("…", "omitted or forthcoming text"),
+            ("↓", "more below"),
             (PLAN_TODO, "to do"),
             (PLAN_DOING, "in progress"),
             (PLAN_DONE, "done"),
@@ -212,6 +222,7 @@ mod tests {
         ];
         marks.extend(LIST_BULLETS.iter().map(|bullet| (*bullet, "a list item")));
         marks.extend(KINDS.iter().map(|(kind, glyph)| (*glyph, *kind)));
+        marks.extend(SPINNER.iter().map(|glyph| (*glyph, "in progress")));
         marks.push((KIND_FALLBACK, "a call of another kind"));
         marks.push((GROUP, "a group of calls"));
         marks.push((SESSION_IDLE, "a session that waits"));

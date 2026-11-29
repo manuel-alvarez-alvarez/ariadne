@@ -1709,7 +1709,8 @@ impl App {
             .and_then(|end| took(&turn.started_at, Some(end)));
         gap(rows);
         let divider = format!(
-            "─ {}{}",
+            "{} {}{}",
+            theme::TURN_DIVIDER,
             clock(&turn.started_at, &chrono::Local),
             duration
                 .map(|duration| format!(" · {duration}"))
