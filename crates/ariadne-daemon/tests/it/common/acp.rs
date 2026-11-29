@@ -7,7 +7,8 @@
 //! refuses), the
 //! reply to each prompt — updates of any kind (message and thought chunks, a
 //! plan, tool calls and as many updates of each as the test lists), a
-//! permission request, a question (`elicitation`, an `elicitation/create`
+//! permission request (`permission_by_prompt` picks it by a marker in the
+//! prompt, so that one script serves sessions that run at once), a question (`elicitation`, an `elicitation/create`
 //! the agent cancels at once with `withdraw_elicitation`), the stop reason, an exit mid-turn, a stdin closed
 //! before the turn's answer (`close_stdin`), after which the agent reads
 //! nothing more and stays up until it is killed, or a pause
@@ -660,6 +661,12 @@ def respond(request):
         # What the turn says before its permission request: a subagent
         # announced before the child asks.
         send_updates(sid, turn.get("updates_first", []))
+        # One script for many sessions at once: the first entry whose
+        # marker is in the prompt gives the turn its permission request.
+        for marker, permission in turn.get("permission_by_prompt", []):
+            if marker in json.dumps(request["params"].get("prompt")):
+                turn = dict(turn, permission=permission)
+                break
         if "permission" in turn:
             permissions += 1
             request_permission = dict(turn["permission"])

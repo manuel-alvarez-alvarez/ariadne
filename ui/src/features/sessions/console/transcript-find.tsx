@@ -1,6 +1,7 @@
 import { SearchIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 
 /** Search only the textual blocks represented by the current loaded view. */
 export function TranscriptFind({
@@ -8,11 +9,13 @@ export function TranscriptFind({
   older,
   loading,
   loadOlder,
+  onReveal,
 }: {
   entries: { id: string; text: string }[]
   older: boolean
   loading: boolean
   loadOlder: () => void
+  onReveal?: (id: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -74,6 +77,11 @@ export function TranscriptFind({
   useEffect(() => {
     if (active && !matches.some((match) => match.key === selected)) setSelected(active.key)
   }, [active, matches, selected])
+  const activeId = active?.id
+  const activeKey = active?.key
+  useEffect(() => {
+    if (open && activeId && activeKey) onReveal?.(activeId)
+  }, [open, activeId, activeKey, onReveal])
   return (
     // The icon takes its place in the console's header row, and the pane
     // opens under that row: the header is the positioned ancestor.
@@ -90,7 +98,7 @@ export function TranscriptFind({
       {open ? (
         <search
           aria-label="Find loaded transcript"
-          className="absolute inset-x-0 top-full z-20 max-h-96 space-y-2 overflow-auto border bg-background p-3 shadow-lg"
+          className="absolute inset-x-0 top-full z-20 flex max-h-96 flex-wrap items-center gap-2 overflow-auto border bg-background p-3 shadow-lg"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault()
@@ -103,11 +111,10 @@ export function TranscriptFind({
             }
           }}
         >
-          <input
+          <Input
             ref={input}
             aria-label="Find in transcript"
             value={query}
-            className="rounded border px-2 py-1"
             onChange={(event) => {
               setQuery(event.target.value)
               setSelected("")

@@ -91,7 +91,9 @@ export function PlanLine({
         {current ? (
           <>
             <span aria-hidden>·</span>
-            <span className="min-w-0 truncate text-foreground">{current.content}</span>
+            <span title={current.content} className="min-w-0 truncate text-foreground">
+              {current.content}
+            </span>
           </>
         ) : (
           <>

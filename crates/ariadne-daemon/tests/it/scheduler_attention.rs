@@ -49,25 +49,15 @@ use ariadne_store::{AgentSession, Goal, NewTaskAgent, SessionFilter, Task};
 
 #[cfg(unix)]
 use common::sh;
-use common::{Harness, QUIET, RUNS_OUT, eventually, harness, test_pin};
+use common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, harness, test_pin};
 
 /// The budget the goal's orchestrator spends: how many attempts starting one is
 /// worth, as the scheduler has it.
 const SPAWN_RETRY_BUDGET: usize = ariadne_daemon::scheduler::SPAWN_RETRY_BUDGET as usize;
-/// How long a test waits for a reconciliation to reach the store. Generous
-/// because some of what is waited on is not the daemon thinking: a stub agent
-/// is a process to start and talk to, and every test here runs beside the
-/// others.
-const TIMEOUT: Duration = Duration::from_secs(30);
 /// A full reconciliation tick no test ever reaches: what a test about one
 /// wake gives the scheduler, so that the tick cannot do the work the wake is
 /// being watched for. Nothing waits for it, so its length costs nothing.
 const NO_TICK: Duration = Duration::from_secs(3_600);
-/// A window over one session's wakes long enough that a wake the test sends
-/// after a burst lands inside it whatever the machine is doing. The test
-/// waits for the reconcile the window ends with, rather than for the window,
-/// so its length only costs the two seconds nothing else was waiting on.
-const LONG_WINDOW: Duration = Duration::from_secs(2);
 /// And a window shorter than the slowest thing a reconcile does, for the
 /// test about a pass that outlives its own window: launching an agent starts
 /// a process, which no machine does in ten milliseconds.
@@ -181,13 +171,13 @@ impl World {
     /// An active goal whose scheduler reconciles everything once, at the
     /// start, and then only what it is woken about: a test about what one
     /// wake does reads the wake's own pass, never the tick's. Its window over
-    /// a session's wakes is a long one, so a wake the test sends after a
-    /// burst is folded into that window however loaded the machine is.
+    /// a session's wakes runs out, so a wake the test sends after a burst is
+    /// folded into that window and answered when the window ends.
     async fn woken_only() -> World {
         let h = harness()
             .timeouts(Timeouts {
                 full_reconcile: NO_TICK,
-                session_wake: LONG_WINDOW,
+                session_wake: RUNS_OUT,
                 ..Timeouts::default()
             })
             .await;
@@ -4054,7 +4044,7 @@ async fn a_keeper_recovery_keeps_a_reviewers_give_up_mark() {
 async fn a_reviewer_session_refuses_to_restart_on_a_head_branch_that_turned_invalid() {
     let h = harness()
         .timeouts(Timeouts {
-            full_reconcile: Duration::from_secs(3600),
+            full_reconcile: NO_TICK,
             ..Timeouts::default()
         })
         .await;
@@ -4277,14 +4267,20 @@ async fn a_pass_started_before_confirmation_does_not_retell_an_already_confirmed
         .await
         .unwrap();
 
-    for i in 0..50 {
-        let extra = w.extra_task(&format!("padding {i}")).await;
-        w.advance(&extra, TaskStatus::InProgress).await;
-        w.store
-            .transition_task(&extra.id, TaskStatus::Failed, Actor::Agent, None, None)
-            .await
-            .unwrap();
-    }
+    // Written all at once: the scheduler has not started, so the order of
+    // the writes is nothing it can see.
+    futures_util::future::join_all((0..50).map(|i| {
+        let w = &w;
+        async move {
+            let extra = w.extra_task(&format!("padding {i}")).await;
+            w.advance(&extra, TaskStatus::InProgress).await;
+            w.store
+                .transition_task(&extra.id, TaskStatus::Failed, Actor::Agent, None, None)
+                .await
+                .unwrap();
+        }
+    }))
+    .await;
 
     // The orchestrator's next turn is held open until the gate file exists,
     // so its confirmation (`acp::prompt_once`) lands at a moment this test

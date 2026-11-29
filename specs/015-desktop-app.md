@@ -2007,6 +2007,17 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     loaded steps: the prompt as shown (a daemon prompt without its seat brief) and the answer of each turn shown, and each
     step the console holds for it, including live steps, full pages, attention
     and the notices of the turn. Each step appears once by ID.
+    Find opens the matching block, marks its row and scrolls to it through the retained reading place.
+    Next and Previous select occurrences. The app input provides a visible focus ring.
+    Cut step titles, plan entries and subagent links show their whole visible text on hover.
+    Their accessible text remains whole. A step row retains its clock tooltip.
+    Tests: `console/transcript-find.test.tsx::reveals the transcript block for Next and Previous`,
+    `::uses the app input and its visible focus ring`,
+    `trajectory/console-state.test.tsx::opens the closed block and scrolls to the marked Find match`,
+    `trajectory/layout.test.tsx::shows the whole step title on hover and keeps its clock time`,
+    `::shows the whole current plan entry on hover`,
+    `::shows the whole subagent link on hover and in its accessible name`
+    (paths under `ui/src/features/sessions/`).
     Find reports when older turns are unloaded and loads them on request
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::finds the text of the loaded turns and the loaded steps`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::finds the shown prompt of a daemon turn, not its seat brief`,
@@ -3643,7 +3654,8 @@ Text fields, editors, the composer, and nested dialogs retain keyboard ownership
 Search uses the current view's loaded block text, including folded activity and tool details.
 Each occurrence has a count and an active mark in a separate result pane. A final answer indexed as a message is counted once.
 Previous and Next controls select occurrences. Enter and Shift+Enter in the search field also select occurrences.
-The pane leaves transcript folds, reading position, pending requests, and drafts intact.
+The pane opens the matching block and scrolls to its marked row through the retained reading place.
+Pending requests and drafts stay intact.
 Escape closes find and restores focus. Stream updates retain the selected block and occurrence offset while available.
 The coverage message identifies unloaded history. Load earlier history uses the existing page action.
 

@@ -372,7 +372,7 @@ async fn an_unanswered_forward_names_the_far_daemon_and_ssh_last_line() {
         &stub,
         Some("/nowhere/far.sock"),
         Timeouts {
-            host_unanswered: std::time::Duration::from_millis(500),
+            host_unanswered: RUNS_OUT,
             ..Timeouts::default()
         },
     )
@@ -380,17 +380,28 @@ async fn an_unanswered_forward_names_the_far_daemon_and_ssh_last_line() {
     let mut rx = Forward::new(h.bus.subscribe());
     h.state.hosts.start();
     assert_eq!(rx.next().await.status, HostStatus::Connecting);
-    let down = rx.next().await;
-    assert_eq!(down.status, HostStatus::Down);
-    let error = down.error.unwrap();
-    assert!(
-        error.starts_with("the far daemon does not answer through the forward: "),
-        "{error}"
-    );
-    assert!(
-        error.ends_with(": channel 2: open failed: connect failed: No such file or directory"),
-        "{error}"
-    );
+    // Under load the stub can still be starting when the bound runs out.
+    // Then no probe reached its far end, ssh wrote nothing, and the forward
+    // is down without a line and starts again after `RUNS_OUT`.
+    let line = ": channel 2: open failed: connect failed: No such file or directory";
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            let host = rx.next().await;
+            if host.status != HostStatus::Down {
+                continue;
+            }
+            let error = host.error.unwrap();
+            assert!(
+                error.starts_with("the far daemon does not answer through the forward: "),
+                "{error}"
+            );
+            if error.ends_with(line) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("a down forward that names the last line of ssh");
     h.state.hosts.shutdown().await;
 }
 

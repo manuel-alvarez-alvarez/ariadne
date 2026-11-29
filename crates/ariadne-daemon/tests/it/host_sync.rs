@@ -1190,7 +1190,8 @@ async fn a_failed_skill_waits_for_backoff_despite_bundle_scans() {
         .ai_permissions_hardware(roomy_hardware())
         .timeouts(Timeouts {
             host_check: RUNS_OUT / 100,
-            host_sync_retry: RUNS_OUT,
+            // Each wait of the backoff still outlasts a `QUIET` listen.
+            host_sync_retry: RUNS_OUT / 2,
             ..Timeouts::default()
         })
         .await;

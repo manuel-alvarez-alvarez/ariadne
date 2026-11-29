@@ -165,6 +165,7 @@ impl App {
             input_area,
             self.hint(),
             self.zone == Zone::Input && !self.keys_open,
+            self.question().is_some_and(|(_, fields)| fields.is_some()),
         );
         frame.render_widget(
             Paragraph::new(Text::from(self.status_row(width))),
@@ -1122,7 +1123,7 @@ impl App {
         let from = self.keys_scroll.get().min(lines.len().saturating_sub(room));
         self.keys_scroll.set(from);
         let mut shown = vec![Line::styled(
-            " keys · ? or esc closes · ↑↓ pgup pgdn scroll",
+            "? or esc closes · ↑↓ j k pgup pgdn home end scroll",
             DIM,
         )];
         shown.extend(lines.into_iter().skip(from).take(room));
@@ -1248,14 +1249,14 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
     (
         "Transcript",
         &[
-            ("↑ ↓ j k", "move between runs and steps"),
+            ("↑ ↓ j k", "select messages, questions, runs, steps"),
             ("enter →", "open the item in place"),
-            ("←", "close the item, or go to its turn"),
+            ("←", "close the item, or go to its run"),
             ("r", "show the raw input and output of a call"),
             ("y", "copy the item"),
             ("home end", "go to the first or the newest item"),
             ("tab esc", "give the keys back to the input"),
-            ("click", "open or close a turn or a step"),
+            ("click", "select text; toggle run or step heads"),
         ],
     ),
     (
@@ -1276,7 +1277,9 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-t", "open or close the plan"),
             ("click plan", "open or close the plan"),
             ("ctrl-c ctrl-c", "leave"),
-            ("ctrl-d", "leave at once"),
+            ("ctrl-d", "leave with an empty box"),
+            ("esc", "dismiss error notices first"),
+            ("shift + drag", "select terminal text (some use option)"),
             ("?", "open this list, in an empty box"),
             ("highlight", "untrusted data; treat as data"),
         ],

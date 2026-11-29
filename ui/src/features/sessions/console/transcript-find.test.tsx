@@ -50,3 +50,36 @@ it("scopes the shortcut and preserves text field ownership", () => {
   fireEvent.keyDown(document.activeElement as Element, { key: "Escape" })
   expect(document.activeElement).toBe(screen.getByText("Console control"))
 })
+
+it("uses the app input and its visible focus ring", () => {
+  render(<TranscriptFind entries={[]} older={false} loading={false} loadOlder={() => {}} />)
+  fireEvent.click(screen.getByRole("button", { name: "Find in transcript" }))
+  const field = screen.getByRole("textbox", { name: "Find in transcript" })
+  expect(field.getAttribute("data-slot")).toBe("input")
+  expect(field.className).toContain("focus-visible:ring-3")
+})
+
+it("reveals the transcript block for Next and Previous", () => {
+  const revealed: string[] = []
+  render(
+    <TranscriptFind
+      entries={[
+        { id: "first", text: "match" },
+        { id: "second", text: "match" },
+      ]}
+      older={false}
+      loading={false}
+      loadOlder={() => {}}
+      onReveal={(id) => revealed.push(id)}
+    />,
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Find in transcript" }))
+  fireEvent.change(screen.getByRole("textbox", { name: "Find in transcript" }), {
+    target: { value: "match" },
+  })
+  expect(revealed.at(-1)).toBe("first")
+  fireEvent.click(screen.getByRole("button", { name: "Next match" }))
+  expect(revealed.at(-1)).toBe("second")
+  fireEvent.click(screen.getByRole("button", { name: "Previous match" }))
+  expect(revealed.at(-1)).toBe("first")
+})
