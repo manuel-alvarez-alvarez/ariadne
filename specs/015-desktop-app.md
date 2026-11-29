@@ -2219,7 +2219,11 @@ view.
      `ui/src/features/sessions/trajectory/step-detail.test.tsx::wraps a long line of a Markdown fallback block`).
      A probe of the built app on 2026-11-29 found the detail of a step 388
      pixels high with no sideways overflow, beside an output line of 300
-     characters and no break. It also opened an activity payload holding a
+     characters and no break. It opened a fetch result in Markdown with an
+     indented block of a 600-character token and a 60-phrase line, at 1400
+     and 700 pixels wide: the block's text had `white-space` of `pre-wrap`
+     and was 457 and 581 pixels wide with no sideways overflow, inside a
+     frame of 477 and 601 pixels. It also opened an activity payload holding a
      600-character token with no break and a 120-word line, at 1400 and 700
      pixels wide: the block had `overflow-x` of `auto` and its text
      `white-space` of `pre-wrap`; its text was 525 and 649 pixels wide in a
