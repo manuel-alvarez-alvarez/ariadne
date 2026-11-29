@@ -477,6 +477,7 @@ pub struct App {
     answerable: Cell<bool>,
     /// The answers and picks of each open question.
     form: HashMap<String, FormState>,
+    /// The question selected by the user, retained when the input takes focus.
     live_question: Option<String>,
     reveal_question: Cell<bool>,
     /// The forms of the open questions, by question id.
@@ -1162,6 +1163,14 @@ impl App {
             )
         });
         Some((question, form))
+    }
+
+    /// A pending permission keeps its keys until the user selects an open question.
+    fn question_has_keys(&self) -> bool {
+        self.question().is_some_and(|(question, _)| {
+            self.permission().is_none()
+                || self.live_question.as_deref() == Some(question.request_id.as_str())
+        })
     }
 
     /// Keep a question live when the cursor leaves it.

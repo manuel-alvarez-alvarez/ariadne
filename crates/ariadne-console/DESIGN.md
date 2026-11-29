@@ -326,7 +326,7 @@ counts from output that does not say them (section 7).
 | Live, in its transcript message | `◇ Question`, text, then `─ ◇ question ─` or the title, position and answer marks; `❯` marks the pick |
 | Off screen | `◇ question waiting` above the input; the first answer key or a click scrolls back |
 | Selection | The oldest open question starts live; the cursor or a click selects another; input focus keeps it live |
-| Permission pending | The live question still takes answer keys |
+| Permission pending | The permission keeps its keys until the cursor or a click selects an open question |
 | Reading | `reading the question…` under the rule |
 | Text field | `Type your answer in the box.` |
 | Invalid | `<title> needs an answer.` |

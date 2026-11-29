@@ -116,7 +116,13 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
       A companion answer satisfies its required choice question. Tab and Left/Right move between questions only while the input box is empty; with text in it they belong to the box.
       Esc declines.
     - Other field types retain one step per field and their existing validation.
-      Empty forms accept Enter. Answer keys act on the live question before a pending permission.
+      Empty forms accept Enter.
+      A pending permission keeps its keys until the user selects an open question with the cursor or a click.
+      Only that selected question takes answer keys before the permission, including the waiting-row scroll key.
+      When the selected question closes, the permission takes its keys again.
+      Tests: `ariadne-console::app::tests::a_pending_permission_keeps_its_keys_until_a_question_is_selected`,
+      `::closing_a_selected_question_returns_answer_keys_to_the_pending_permission`,
+      `::a_pending_permission_allows_the_live_question_to_take_an_answer`.
     - Closed forms show compact summaries in the console and transcript output.
       Each question shows "<field title, else the message> → <answer>", with custom text merged.
       Declined, withdrawn and cancelled forms show one line.
@@ -277,11 +283,13 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 48. A pending permission keeps its answer bar above the input.
     An open question takes answers in its transcript message (rule 38).
     While the live question is off screen, a row above the input shows `◇ question waiting`.
-    The first answer key then scrolls the live question into view without changing its answer.
+    For a question that owns the keys (rule 38), the first answer key scrolls it into view.
+    This key does not change the answer.
     The next key acts on the question. Typed text still comes from the input box.
     A click on the waiting row also scrolls the live question into view.
     Tests: `ariadne-console::app::tests::an_offscreen_question_takes_one_key_to_scroll_back_before_it_answers`,
-    `::a_click_on_the_waiting_row_scrolls_the_live_question_into_view`.
+    `::a_click_on_the_waiting_row_scrolls_the_live_question_into_view`,
+    `::a_selected_offscreen_question_keeps_its_scroll_key_while_a_permission_waits`.
     The permission bar keeps its top rule and selected choice visible after a resize and on a short screen.
     The top rule of a permission has the mark `◇` and the label `permission` in the warning colour. Under it are the question, then the exact call it allows, bold and whole: the icon of its kind and its subject, never cut. Then the reason of the AI, where it gave one, and the numbered options.
     An option whose answer lasts after this call, `allow_always` or `reject_always`, has a ` · remembered` tag in the warning colour. The tag follows the last row of the label where it fits, else it takes a row of its own under the label text, or from the edge of the option where that is too narrow, and it wraps; it never goes past the width. The picked option's rows, its tag included, count toward the fit that lets Enter answer.
@@ -291,7 +299,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Where the rule, the whole call and the picked option do not fit, the bar shows the rule, the start of the call and `the call does not fit · a taller terminal answers it` in the warning colour. Enter then sends nothing.
     The permission takes the keys of rule 12: Up, Down and a number pick, and Enter sends the option.
     Failed question reads retry at most three times per snapshot; a reconnect permits another attempt.
-    With a loaded question, the input placeholder says `Enter answers the question`.
+    With a loaded question that owns the keys, the input placeholder says `Enter answers the question`.
     The question is the form of rule 38. The console reads its form from `GET /v1/sessions/{id}/questions`.
 49. The input zone holds the input box, the prompt history, the slash commands, the queued prompts and Ctrl-C.
     On a truncated trajectory, the host reads the prompt history through the pages of older turns of the trajectory (040), at most four pages of 50 turns.

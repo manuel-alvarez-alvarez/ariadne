@@ -423,7 +423,9 @@ impl App {
     /// One key on the open question, or `None` where the key is the input
     /// box's: text typed on a choice field is a prompt.
     pub(super) fn form_key(&mut self, key: KeyEvent) -> Option<Action> {
-        self.question()?;
+        if !self.question_has_keys() {
+            return None;
+        }
         let answer_key = match key.code {
             KeyCode::Up
             | KeyCode::Down

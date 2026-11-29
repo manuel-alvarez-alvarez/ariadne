@@ -120,12 +120,11 @@ impl App {
         layout
             .items
             .iter()
-            .enumerate()
             .skip(layout.top)
             .take(
                 usize::from(layout.area.height).saturating_sub(usize::from(layout.sign.is_some())),
             )
-            .any(|(_, item)| matches!(item, Some(Item::Step { step, .. }) if step == &question.id))
+            .any(|item| matches!(item, Some(Item::Step { step, .. }) if step == &question.id))
     }
 
     /// Draw the whole screen.
@@ -245,7 +244,7 @@ impl App {
             input_area,
             self.hint(),
             self.zone == Zone::Input && !self.keys_open,
-            self.question().is_some_and(|(_, fields)| fields.is_some()),
+            self.question_has_keys() && self.question().is_some_and(|(_, fields)| fields.is_some()),
         );
         frame.render_widget(
             Paragraph::new(Text::from(self.status_row(width))),

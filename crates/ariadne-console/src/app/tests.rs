@@ -8299,3 +8299,95 @@ fn switching_live_questions_keeps_each_forms_answers() {
     let screen = draw(&app, 90, 40);
     assert_eq!(count(&screen, "Which checks? · 2 of 3 ✓"), 1, "{screen:#?}");
 }
+
+#[test]
+fn a_pending_permission_keeps_its_keys_until_a_question_is_selected() {
+    for offscreen in [false, true] {
+        for (keys, expected) in [
+            (vec![], "yes"),
+            (vec![KeyCode::Down], "no"),
+            (vec![KeyCode::Down, KeyCode::Up], "yes"),
+            (vec![KeyCode::Char('2')], "no"),
+        ] {
+            let mut app = two_open_questions(true);
+            if offscreen {
+                let mut value = serde_json::to_value(app.turns()[0].clone()).unwrap();
+                value["segments"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"type":"message", "id":"m1"}));
+                value["shown"].as_array_mut().unwrap().push(step(
+                    "message",
+                    "m1",
+                    "t1",
+                    json!({"content":[{"type":"text", "text":"Later text\n\n".repeat(50)}]}),
+                ));
+                app.frame(snap(2, vec![value]));
+            }
+            let screen = draw(&app, 90, 40);
+            assert_eq!(
+                count(&screen, "◇ question waiting"),
+                usize::from(offscreen),
+                "{screen:#?}"
+            );
+            assert_eq!(
+                count(&screen, "Enter answers the question"),
+                0,
+                "{screen:#?}"
+            );
+            for code in keys {
+                assert_eq!(press(&mut app, code), Action::None);
+                draw(&app, 90, 40);
+            }
+            assert_eq!(
+                press(&mut app, KeyCode::Enter),
+                Action::Send(expected.into()),
+                "offscreen={offscreen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn closing_a_selected_question_returns_answer_keys_to_the_pending_permission() {
+    let mut app = two_open_questions(true);
+    let screen = draw(&app, 90, 40);
+    app.event(click(row_of(&screen, "Second question")));
+    let mut value = serde_json::to_value(app.turns()[0].clone()).unwrap();
+    for list in ["shown", "attention"] {
+        value[list][1]["state"] = json!("answered");
+        value[list][1]["answer"] = json!("Next");
+    }
+    app.frame(snap(2, vec![value]));
+    app.event(key(KeyCode::Esc));
+    draw(&app, 90, 40);
+    assert_eq!(press(&mut app, KeyCode::Enter), Action::Send("yes".into()));
+}
+
+#[test]
+fn a_selected_offscreen_question_keeps_its_scroll_key_while_a_permission_waits() {
+    let mut app = two_open_questions(true);
+    let screen = draw(&app, 90, 40);
+    app.event(click(row_of(&screen, "First question")));
+    app.event(key(KeyCode::Esc));
+    let mut value = serde_json::to_value(app.turns()[0].clone()).unwrap();
+    value["segments"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"message", "id":"m1"}));
+    value["shown"].as_array_mut().unwrap().push(step(
+        "message",
+        "m1",
+        "t1",
+        json!({"content":[{"type":"text", "text":"Later text\n\n".repeat(50)}]}),
+    ));
+    app.frame(snap(2, vec![value]));
+    app.event(key(KeyCode::End));
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "◇ question waiting"), 1, "{screen:#?}");
+    assert_eq!(press(&mut app, KeyCode::Enter), Action::None);
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "◇ question waiting"), 0, "{screen:#?}");
+    assert!(matches!(press(&mut app, KeyCode::Enter),
+        Action::Answer { question_id, .. } if question_id == "q1"));
+}
