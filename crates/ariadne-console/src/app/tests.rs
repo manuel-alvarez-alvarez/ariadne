@@ -2423,31 +2423,12 @@ fn bottom_row(screen: &[String]) -> String {
     screen[rule + 1].clone()
 }
 
-/// The second row under the input: the facts of the session.
-fn facts_row(screen: &[String]) -> String {
-    let rule = screen
-        .iter()
-        .rposition(|row| row.starts_with("───"))
-        .unwrap();
-    screen[rule + 2].clone()
-}
-
 /// A row of `width` columns: `left` at the start and `? keys` at the end.
 fn keyed(left: &str, width: usize) -> String {
     let pad = width - left.chars().count() - "? keys".len() - 1;
     format!("{left}{}? keys", " ".repeat(pad))
 }
 
-#[test]
-fn a_title_longer_than_its_room_is_cut_with_an_ellipsis_and_the_other_facts_stay_whole() {
-    let mut app = with_state();
-    app.named("Add the frobnicator and more");
-    let row = facts_row(&draw(&app, 120, HEIGHT));
-    assert_eq!(
-        row,
-        " agent · develop · local · claude-acp · Opus 5.5 · high · Code · context 45% · 12.4k in 3.1k out · $0.42 · Add the frob…"
-    );
-}
 #[test]
 fn a_session_is_named_by_its_title_and_its_seat_with_the_step() {
     use ariadne_core::Seat;
@@ -2906,21 +2887,20 @@ fn every_entry_of_a_checklist_taller_than_its_room_is_reached_with_the_wheel() {
 }
 
 #[test]
-fn row_2_names_the_stored_model_where_the_agent_sends_no_model_option() {
+fn the_status_row_names_the_stored_model_where_the_agent_sends_no_model_option() {
     let mut app = app_with(vec![done("t1", "Work", "Done.")]);
     app.stored_model("claude-acp:opus-5");
-    assert!(
-        facts_row(&draw(&app, 80, HEIGHT)).contains(" opus-5 "),
-        "{:#?}",
-        draw(&app, 80, HEIGHT)
-    );
+    let row = bottom_row(&draw(&app, 80, HEIGHT));
+    assert!(row.contains(" · opus-5 "), "{row}");
 
     // The agent's model option wins over the stored model.
     let mut app = with_state();
     app.stored_model("claude-acp:opus-5");
-    let row = facts_row(&draw(&app, 120, HEIGHT));
-    assert!(row.contains(" · Opus 5.5 · high · Code · "), "{row}");
+    let row = bottom_row(&draw(&app, 120, HEIGHT));
+    assert!(row.contains(" · Opus 5.5 · "), "{row}");
+    assert!(!row.contains("opus-5"), "{row}");
 }
+
 #[test]
 fn a_changed_image_name_or_link_title_draws_again_while_the_text_stays() {
     let answer = |uri: &str, title: &str| {
@@ -4058,71 +4038,93 @@ fn daemon_prompt_preview_skips_delimiter_lines_and_keeps_trust() {
     );
 }
 
+/// What the status row shows after the state, while the session has a model,
+/// a context and a cost.
+const SESSION_FACTS: &str = " · Opus 5.5 · context 45% · $0.42";
+
 #[test]
-fn row_1_says_the_state_of_the_session_in_one_word() {
-    let word = |status: &str| bottom_row(&draw(&in_state(status, None, vec![]), 60, HEIGHT));
-    assert_eq!(word("starting"), keyed(" ◐ starting", 60));
-    assert_eq!(word("idle"), keyed(" ● idle", 60));
-    assert_eq!(word("failed"), keyed(" ✗ failed", 60));
-    assert_eq!(word("exited"), keyed(" ■ ended", 60));
+fn the_status_row_says_the_state_of_the_session_in_one_word() {
+    let word = |status: &str| bottom_row(&draw(&in_state(status, None, vec![]), 80, HEIGHT));
+    assert_eq!(
+        word("starting"),
+        keyed(&format!(" ◐ starting{SESSION_FACTS}"), 80)
+    );
+    assert_eq!(word("idle"), keyed(&format!(" ● idle{SESSION_FACTS}"), 80));
+    assert_eq!(
+        word("failed"),
+        keyed(&format!(" ✗ failed{SESSION_FACTS}"), 80)
+    );
+    assert_eq!(
+        word("exited"),
+        keyed(&format!(" ■ ended{SESSION_FACTS}"), 80)
+    );
 }
 
 #[test]
-fn row_1_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() {
+fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() {
     let row = |steps: Vec<Value>| {
         let turns = vec![running("t1", "Work", steps)];
-        bottom_row(&draw(&in_state("running", Some("t1"), turns), 60, HEIGHT))
+        bottom_row(&draw(&in_state("running", Some("t1"), turns), 80, HEIGHT))
+    };
+    let after = |row: &str, lead: &str| {
+        row.strip_prefix(lead)
+            .unwrap_or_else(|| panic!("{row}"))
+            .starts_with(|c: char| c.is_ascii_digit())
     };
     let thinking = row(vec![]);
-    let clock = thinking
-        .strip_prefix(" ◐ thinking ")
-        .unwrap_or_else(|| panic!("{thinking}"));
-    assert!(
-        clock.trim_start().starts_with(|c: char| c.is_ascii_digit()),
-        "{thinking}"
-    );
+    assert!(after(&thinking, " ◐ thinking · "), "{thinking}");
     // The last step that runs gives its title, not its subject, and a
     // finished one does not.
     let tool = row(vec![call("c1", "t1", "Bash", "running")]);
-    assert!(tool.starts_with(" ◐ running Bash "), "{tool}");
+    assert!(after(&tool, " ◐ running Bash · "), "{tool}");
     assert!(!tool.contains("subject"), "{tool}");
     let finished = row(vec![call("c1", "t1", "Bash", "completed")]);
-    assert!(finished.starts_with(" ◐ thinking "), "{finished}");
+    assert!(after(&finished, " ◐ thinking · "), "{finished}");
     // No turn runs where the trajectory names none, whatever its turn says.
     let named_none = bottom_row(&draw(
         &in_state("idle", None, vec![running("t1", "Work", vec![])]),
-        60,
+        80,
         HEIGHT,
     ));
-    assert_eq!(named_none, keyed(" ● idle", 60));
+    assert_eq!(named_none, keyed(&format!(" ● idle{SESSION_FACTS}"), 80));
 }
 
 #[test]
-fn a_narrow_row_1_drops_the_clock_before_it_cuts_the_state_word() {
+fn a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_the_context_and_the_keys()
+ {
+    let title = "Bash with a title that is quite long indeed";
     let turns = vec![running(
         "t1",
         "Work",
-        vec![call("c1", "t1", "Bash", "running")],
+        vec![call("c1", "t1", title, "running")],
     )];
     let app = in_state("running", Some("t1"), turns);
     let at = |width: u16| bottom_row(&draw(&app, width, HEIGHT));
-    let whole = at(60);
-    assert!(whole.starts_with(" ◐ running Bash "), "{whole}");
-    for width in [30, 24, 20] {
-        let row = at(width);
-        assert!(
-            row.starts_with(" ◐ running") || row.starts_with(" ◐ run"),
-            "{width}: {row}"
-        );
-        assert!(
-            !row.chars().any(|c| c.is_ascii_digit()),
-            "{width}: the clock drops first: {row}"
-        );
-    }
+    // The widest width at which each fact is no longer whole.
+    let lost = |whole: &dyn Fn(&str) -> bool| {
+        (12..=160u16)
+            .rev()
+            .find(|width| !whole(&at(*width)))
+            .unwrap()
+    };
+    let title_cut = lost(&|row| row.contains(title));
+    let cost = lost(&|row| row.contains("$0.42"));
+    let model = lost(&|row| row.contains("Opus 5.5"));
+    let context = lost(&|row| row.contains("context 45%"));
+    let keys = lost(&|row| row.contains("? keys"));
+    assert!(
+        title_cut > cost && cost > model && model > context && context > keys,
+        "{title_cut} {cost} {model} {context} {keys}"
+    );
+    // The cut title shows an ellipsis while the facts after it are whole.
+    let cut = at(title_cut);
+    assert!(cut.contains("…") && cut.contains("$0.42"), "{cut}");
+    // The state word is never cut.
+    assert!(at(keys).starts_with(" ◐ running"), "{}", at(keys));
 }
 
 #[test]
-fn row_1_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() {
+fn the_status_row_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() {
     let mut app = App::new("s1");
     app.frame(asking());
     let buffer = buffer(&app, 60, HEIGHT);
@@ -4142,7 +4144,7 @@ fn row_1_shows_waiting_for_you_in_the_warning_colour_while_a_question_is_open() 
 }
 
 #[test]
-fn row_1_shows_waiting_for_you_while_a_permission_is_pending() {
+fn the_status_row_shows_waiting_for_you_while_a_permission_is_pending() {
     let mut app = App::new("s1");
     app.frame(snap(
         1,
@@ -4156,7 +4158,7 @@ fn row_1_shows_waiting_for_you_while_a_permission_is_pending() {
 }
 
 #[test]
-fn row_2_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from_95() {
+fn the_status_row_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from_95() {
     let colour = |used: u64| {
         let mut app = with_state();
         let mut snapshot = snapshot(2, vec![done("t1", "Work", "Done.")]);
@@ -4183,13 +4185,22 @@ fn row_2_shows_the_context_in_the_warning_colour_from_80_percent_and_danger_from
 }
 
 #[test]
-fn row_2_shows_the_tokens_as_input_and_output_counts() {
-    let row = facts_row(&draw(&with_state(), 120, HEIGHT));
-    assert!(row.contains(" · 12.4k in 3.1k out · "), "{row}");
+fn the_transcript_takes_the_row_that_a_second_status_row_used() {
+    let screen = draw(&app_with(many()), 80, HEIGHT);
+    let rules: Vec<usize> = (0..screen.len())
+        .filter(|at| screen[*at].starts_with("───"))
+        .collect();
+    // The input box has its two rules and one line, and one status row ends
+    // the screen: the transcript has the 20 rows above them.
+    let transcript = usize::from(HEIGHT) - 3 - 1;
+    assert_eq!(rules, [transcript, transcript + 2], "{screen:#?}");
+    // The last answer ends the transcript, above the blank row of its turn.
+    assert_eq!(screen[transcript - 2], "  answer 20", "{screen:#?}");
+    assert_eq!(screen.last().unwrap(), &bottom_row(&screen));
 }
 
 #[test]
-fn a_short_screen_keeps_row_1_before_row_2() {
+fn a_short_screen_keeps_the_status_row() {
     let app = with_state();
     let screen = draw(&app, 60, 4);
     assert!(screen.last().unwrap().contains("thinking"), "{screen:#?}");
@@ -4276,74 +4287,57 @@ fn a_click_on_a_link_of_the_strip_changes_the_tab() {
     assert_eq!(app.tab, None, "the main link goes back");
 }
 
-const ALL_FACTS: &str = " agent · develop · local · claude-acp · Opus 5.5 · high · Code · context 45% · 12.4k in 3.1k out · $0.42";
-
 #[test]
-fn row_1_shows_the_state_mark_and_word_and_the_keys_hint_and_row_2_the_facts() {
+fn the_status_row_is_the_only_row_under_the_input_and_shows_no_other_fact() {
     let screen = draw(&with_state(), 120, HEIGHT);
-    assert_eq!(bottom_row(&screen), keyed(" ◐ thinking", 120));
-    assert_eq!(facts_row(&screen), ALL_FACTS);
-    // The two rows end the screen and replace the status row and the footer.
-    assert_eq!(screen.last().unwrap(), &facts_row(&screen), "{screen:#?}");
+    assert_eq!(
+        bottom_row(&screen),
+        keyed(&format!(" ◐ thinking{SESSION_FACTS}"), 120)
+    );
+    // The row ends the screen, under the lower rule of the input box.
+    assert_eq!(screen.last().unwrap(), &bottom_row(&screen), "{screen:#?}");
+    let rule = screen.len() - 2;
+    assert!(screen[rule].starts_with("───"), "{screen:#?}");
+    for fact in [
+        "agent",
+        "develop",
+        "local",
+        "claude-acp",
+        "high",
+        "Code",
+        "in 3.1k out",
+    ] {
+        assert!(!bottom_row(&screen).contains(fact), "{fact}");
+    }
     for word in ["↑", "tab", "enter", "pgup"] {
         assert!(!bottom_row(&screen).contains(word), "{word}");
     }
 }
 
 #[test]
-fn a_narrow_row_2_drops_whole_facts_in_rank_order_and_row_1_drops_the_keys_hint_last() {
+fn a_narrow_status_row_drops_whole_facts_in_rank_order_and_the_keys_hint_after_the_context() {
     let app = with_state();
-    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    let mut rest = ALL_FACTS.to_string();
-    assert_eq!(at(rest.chars().count()), rest);
-    // The least important fact goes first: the host, the agent, the effort,
-    // the mode, the cost, the tokens, the step, then the context, the model
-    // and the seat. One column short of a fact drops it whole.
-    for drop in [
-        " · local",
-        " · claude-acp",
-        " · high",
-        " · Code",
-        " · $0.42",
-        " · 12.4k in 3.1k out",
-        " · develop",
-    ] {
-        let width = rest.chars().count();
-        rest = rest.replacen(drop, "", 1);
-        assert_eq!(at(width - 1), rest, "short of the fact before{drop}");
-        assert_eq!(at(rest.chars().count()), rest, "without{drop}");
+    let at = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    // The keys hint takes 9 columns beside the left side.
+    let mut left = format!(" ◐ thinking{SESSION_FACTS}");
+    assert_eq!(
+        at(left.chars().count() + 9),
+        keyed(&left, left.chars().count() + 9)
+    );
+    for drop in [" · $0.42", " · Opus 5.5", " · context 45%"] {
+        let width = left.chars().count() + 9;
+        left = left.replacen(drop, "", 1);
+        assert_eq!(
+            at(width - 1),
+            keyed(&left, width - 1),
+            "short of the fact before{drop}"
+        );
     }
-    assert_eq!(rest, " agent · Opus 5.5 · context 45%");
-    assert_eq!(at(rest.chars().count() - 1), " agent · Opus 5.5");
-    assert_eq!(at(16), " agent");
-    // Row 1: the keys hint goes after every fact of its left side.
-    let one = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    assert_eq!(one(20), keyed(" ◐ thinking", 20));
-    assert_eq!(one(10), keyed("", 10));
-    assert_eq!(one(9), "");
-}
-
-#[test]
-fn row_2_ends_with_the_session_title_the_host_read() {
-    let mut app = with_state();
-    app.named("Add the frobnicator");
-    let row = facts_row(&draw(&app, 140, HEIGHT));
-    assert_eq!(row, format!("{ALL_FACTS} · Add the frobnicator"));
-}
-
-#[test]
-fn a_narrow_row_2_drops_the_title_before_any_other_fact() {
-    let mut app = with_state();
-    app.named("Work");
-    let at = |width: usize| facts_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
-    let whole = ALL_FACTS.chars().count();
-    assert_eq!(at(whole + 7), format!("{ALL_FACTS} · Work"));
-    // Short of that the title is cut, and short of an ellipsis and a letter
-    // it is gone, while every other fact is whole.
-    assert_eq!(at(whole + 6), format!("{ALL_FACTS} · Wo…"));
-    assert_eq!(at(whole + 5), format!("{ALL_FACTS} · W…"));
-    assert_eq!(at(whole + 4), ALL_FACTS);
-    assert_eq!(at(whole), ALL_FACTS);
+    assert_eq!(left, " ◐ thinking");
+    // Short of the keys hint it goes, and the state stays.
+    assert_eq!(at(19), " ◐ thinking");
+    assert_eq!(at(11), " ◐ thinking");
+    assert_eq!(at(10), " ◐");
 }
 
 #[test]
