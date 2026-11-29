@@ -9,7 +9,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 
-import type { TurnDto } from "@/api"
+import type { QuestionDto, TurnDto } from "@/api"
 import { aMessageStep, aQuestionStep, aTurn, text } from "@/test/trajectory"
 
 import { TurnView } from "./turn-view"
@@ -171,4 +171,48 @@ it("marks a choice whose label ends with (Recommended) where the step names no r
     "listitem",
   )
   expect(choices.map((one) => one.textContent)).toEqual(["PostgresRecommended", "SQLite"])
+})
+
+const GENERIC_FORM = {
+  id: "01QUESTION0000000000000001",
+  session_id: "session",
+  created_at: "2026-11-14T10:00:40Z",
+  message: "Please answer the following questions.",
+  schema: {
+    type: "object",
+    properties: {
+      q: {
+        type: "string",
+        title: "Enable telemetry?",
+        oneOf: [
+          { const: "Yes", title: "Yes" },
+          { const: "No", title: "No" },
+        ],
+      },
+    },
+  },
+}
+
+it("shows the title of the only field when it adds text to the form message", () => {
+  const turn = aTurn()
+  const question = aQuestionStep(turn.id, { question: GENERIC_FORM.message, options: [] })
+  turn.shown = [question]
+  turn.segments = [{ type: "question", id: question.id }]
+  render(
+    <TurnView
+      host="local"
+      sessionId="session"
+      turn={turn}
+      load={{ state: "idle" }}
+      open={false}
+      now={turn.started_at}
+      plans={[]}
+      folds={{}}
+      forms={{ [question.request_id]: GENERIC_FORM as unknown as QuestionDto }}
+      onToggle={vi.fn()}
+      onEarlier={vi.fn()}
+    />,
+  )
+  const message = screen.getByRole("region", { name: "Question message" })
+  within(message).getByText("Enable telemetry?")
 })

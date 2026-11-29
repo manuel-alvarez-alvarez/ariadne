@@ -812,6 +812,7 @@ function TrajectoryPane({
         <TrajectoryFind
           turns={shown}
           pages={state.pages}
+          forms={forms}
           older={state.hasOlder}
           loading={history.state === "loading"}
           loadOlder={() => void loadOlder()}

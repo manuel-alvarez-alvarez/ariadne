@@ -7,27 +7,31 @@
  * turns are not loaded yet, and loads them on request.
  */
 
-import type { StepDto, TurnDto } from "@/api"
+import type { QuestionDto, StepDto, TurnDto } from "@/api"
 
+import { formFields, questionSteps } from "../console/form-questions"
 import { TranscriptFind } from "../console/transcript-find"
 import { contentText, foldSteps, promptText, type StepPage } from "./store"
 
 export function TrajectoryFind({
   turns,
   pages,
+  forms = {},
   older,
   loading,
   loadOlder,
 }: {
   turns: readonly TurnDto[]
   pages: Readonly<Record<string, StepPage>>
+  /** The forms the console has read, by question id: the transcript draws their choices. */
+  forms?: Readonly<Record<string, QuestionDto>>
   older: boolean
   loading: boolean
   loadOlder: () => void
 }) {
   return (
     <TranscriptFind
-      entries={findEntries(turns, pages)}
+      entries={findEntries(turns, pages, forms)}
       older={older}
       loading={loading}
       loadOlder={loadOlder}
@@ -39,6 +43,7 @@ export function TrajectoryFind({
 function findEntries(
   turns: readonly TurnDto[],
   pages: Readonly<Record<string, StepPage>>,
+  forms: Readonly<Record<string, QuestionDto>>,
 ): { id: string; text: string }[] {
   return turns.flatMap((turn) => {
     const entries: { id: string; text: string }[] = []
@@ -53,7 +58,7 @@ function findEntries(
     ]) {
       if (seen.has(step.id)) continue
       seen.add(step.id)
-      entries.push({ id: step.id, text: stepText(step) })
+      entries.push({ id: step.id, text: stepText(step, forms) })
     }
     const answer = contentText(turn.answer)
     if (answer && (!turn.answer_step_id || !seen.has(turn.answer_step_id)))
@@ -63,7 +68,7 @@ function findEntries(
 }
 
 /** What a reader sees of a step, as one text. */
-function stepText(step: StepDto): string {
+function stepText(step: StepDto, forms: Readonly<Record<string, QuestionDto>>): string {
   switch (step.type) {
     case "message":
     case "thought":
@@ -75,7 +80,13 @@ function stepText(step: StepDto): string {
         .filter(Boolean)
         .join("\n")
     case "question":
-      return [step.hint, step.question, ...step.options.map((option) => option.label), step.answer]
+      return [
+        step.hint,
+        step.question,
+        ...step.options.map((option) => option.label),
+        ...formText(forms[step.request_id]),
+        step.answer,
+      ]
         .filter(Boolean)
         .join("\n")
     case "note":
@@ -87,4 +98,16 @@ function stepText(step: StepDto): string {
     case "compaction":
       return [contentText(step.summary), step.error].filter(Boolean).join("\n")
   }
+}
+
+/** The titles, descriptions and choices of every question of a form the transcript draws. */
+function formText(form: QuestionDto | undefined): string[] {
+  if (!form) return []
+  return questionSteps(formFields(form.schema)).flatMap(({ field }) => [
+    field.title,
+    field.description ?? "",
+    ...(field.kind.type === "single" || field.kind.type === "multi"
+      ? field.kind.choices.flatMap((choice) => [choice.title, choice.description ?? ""])
+      : []),
+  ])
 }

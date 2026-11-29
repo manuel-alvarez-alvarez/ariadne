@@ -160,3 +160,22 @@ it("keeps a dismissed card to one status and opens its full form read-only", () 
   expect((screen.getByRole("textbox") as HTMLInputElement).disabled).toBe(true)
   expect(screen.queryByRole("button", { name: "Skip" })).toBeNull()
 })
+it("shows the title of a single field and goes back to the previous question with the mouse", () => {
+  open({
+    type: "object",
+    properties: {
+      a: {
+        type: "string",
+        title: "Enable telemetry?",
+        oneOf: [{ const: "Yes", title: "Yes" }],
+      },
+      b: { type: "string", title: "Second", oneOf: [{ const: "No", title: "No" }] },
+    },
+  } as unknown as typeof schema)
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: /Yes/ }))
+  screen.getByText("2 of 2")
+  fireEvent.click(screen.getByRole("button", { name: "Back" }))
+  screen.getByText("1 of 2")
+  screen.getByText("Enable telemetry?")
+})

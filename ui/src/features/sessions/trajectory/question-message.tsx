@@ -62,7 +62,10 @@ function partsOf(step: QuestionStep, form: QuestionDto | undefined): Part[] {
     const steps = questionSteps(formFields(form.schema))
     return steps.map(({ field }) => ({
       key: field.key,
-      title: steps.length > 1 && field.title !== field.key ? field.title : undefined,
+      title:
+        field.title !== field.key && (steps.length > 1 || !step.question.includes(field.title))
+          ? field.title
+          : undefined,
       description: field.description,
       choices:
         field.kind.type === "single" || field.kind.type === "multi"

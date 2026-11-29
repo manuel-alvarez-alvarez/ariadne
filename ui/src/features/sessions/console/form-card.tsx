@@ -190,11 +190,14 @@ export function FormCard({
         </button>
       ) : (
         <>
-          {steps.length > 1 ? (
+          {steps.length > 1 ||
+          (field && field.title !== field.key && !question.message.includes(field.title)) ? (
             <p className="flex flex-wrap items-baseline gap-x-2 pb-2">
-              <span className="text-muted-foreground">
-                {at + 1} of {steps.length}
-              </span>
+              {steps.length > 1 ? (
+                <span className="text-muted-foreground">
+                  {at + 1} of {steps.length}
+                </span>
+              ) : null}
               {field && field.title !== field.key ? (
                 <strong className="min-w-0 break-words">{field.title}</strong>
               ) : null}
@@ -265,6 +268,16 @@ export function FormCard({
             ) : null}
             {!readonly ? (
               <div className="flex gap-2 pt-2">
+                {at > 0 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => move(at - 1)}
+                  >
+                    Back
+                  </Button>
+                ) : null}
                 {multi || choices.length === 0 ? (
                   <Button type="submit" disabled={pending}>
                     {at === steps.length - 1 ? "Send" : "Next"}
