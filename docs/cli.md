@@ -138,7 +138,8 @@ in [`crates/ariadne-console/DESIGN.md`](../crates/ariadne-console/DESIGN.md).
 ### Turns
 
 A turn starts with a divider that shows its start time, and its duration
-once it ends. Under the divider:
+once it ends. A turn that failed, was cancelled or was interrupted says so
+after the duration, such as `─ 10:42 · 6s · ⊘ cancelled`. Under the divider:
 
 - The seat brief, where the daemon sent one, is one folded row:
   `▸ System instructions · 24 lines`. Press Enter on it, or click it, to read
@@ -154,7 +155,8 @@ once it ends. Under the divider:
   cancelled or still run. On the right are the lines its edits changed and
   its time. Where the console does not hold the steps of an older run, the
   handle counts its calls: `4 tools`. A call that runs or failed always
-  shows under the handle, also while the run is closed.
+  shows under the handle, also while the run is closed: the console reads
+  the steps of a run with a failure once the run comes into view.
 - An open question shows as `◇ Question`, in yellow. Once it is over it is
   one folded row, such as `▸ ✓ Answered · Main`; open it to read the whole
   question and your answer.
@@ -283,18 +285,24 @@ say:
 ┊ 42% · 84k of 200k
 ┊ 412k in · 18k out · 380k cached
 ┊
+┊ AGENTS · 1 running
+┊ ◐ Test engineer           8 steps
+┊
 ┊ PLAN · 2/4
 ┊ ☑ Inspect frame merging
 ┊ ◐ Add regression tests
-┊
-┊ AGENTS · 1 running
-┊ ◐ Test engineer           8 steps
 ```
 
 The cost and the tokens are what the agent reported. Click a subagent to
-open its tab. While the sidebar shows, the plan line above the input and the
-model, context and cost of the bottom row do not show: the sidebar holds
-them. Press Ctrl-B to hide the sidebar, and again to show it.
+open its tab. The subagents come before the plan, so they stay in sight on
+a short terminal; where they do not all fit, a last row counts the rest, and
+Ctrl-N reaches each one. Where the plan does not fit, the sidebar shows the
+entries round the current one and a row such as `↑ 7 · ↓ 3 · ctrl-t lists
+all`. While the sidebar shows the whole plan, the plan line above the input
+does not show; while it shows a part, the plan line stays, and Ctrl-T opens
+the whole checklist. While the sidebar shows, the model, context and cost of
+the bottom row do not show: the sidebar holds them. Press Ctrl-B to hide the
+sidebar, and again to show it.
 
 ### The bottom row
 

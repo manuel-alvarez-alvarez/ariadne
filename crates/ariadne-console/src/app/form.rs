@@ -281,7 +281,15 @@ fn choice_lines(
     let style = if highlighted { PICKED } else { Style::new() };
     let mut lines = hung(memo, title, &lead, style, style, width);
     if recommended {
-        lines.extend(hung(memo, "recommended", "    ", ACCENT, ACCENT, width));
+        // The tag follows the last row of the label where it fits, as in
+        // the transcript (008, rule 41), else it takes a row of its own.
+        const TAG: &str = "recommended";
+        match lines.last_mut() {
+            Some(last) if last.width() + 1 + TAG.len() <= width => {
+                last.spans.push(Span::styled(format!(" {TAG}"), ACCENT));
+            }
+            _ => lines.extend(hung(memo, TAG, "    ", ACCENT, ACCENT, width)),
+        }
     }
     if let Some(description) = &choice.description {
         lines.extend(hung(memo, description, "    ", DIM, DIM, width));

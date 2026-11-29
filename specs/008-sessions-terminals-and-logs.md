@@ -128,14 +128,14 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A drop, a `resync`, or an update that skips a revision shows `reconnecting` and dials the stream again.
     The next snapshot replaces the view. Thus a reconnect shows no item two times.
 41. The interactive transcript starts each turn with a divider that shows its start as the local time of day, `HH:MM`, as the desktop console does.
-    An ended turn's divider also shows its duration. The divider draws at full contrast.
+    An ended turn's divider also shows its duration. A turn that failed, was cancelled or was interrupted shows how it ended after the duration: `✗ failed`, `⊘ cancelled` or `⊘ interrupted`. The divider draws at full contrast.
     One blank line separates each two blocks: dividers, messages, questions, run handles and notices.
     The transcript has a margin of one column on each side.
     All message bodies share one indent of two columns.
     Each message shows whole as rendered Markdown, and its first column says who speaks (`theme.rs`):
     - A typed prompt is a User message: the bar `▎` down its left edge in the accent colour, and no label.
     - A daemon prompt is a Developer message: the same bar in the information colour, under a head row `▎ Developer`.
-    - A prompt longer than 12 rows shows its first 8 rows and a row `… N more lines`. Enter or a click on that row shows it whole, and Left folds it again.
+    - A prompt longer than 12 rows shows its first 8 rows and a row `… N more lines`. Enter or a click on that row shows it whole, and Left folds it again, whichever of the two showed it.
     - A prompt's seat brief is one folded row above the prompt, `▸ System instructions · N lines`, with the line count of its text. Enter or a click opens it to its whole text as Markdown.
     - Each agent message is an Assistant message, including while text arrives. It has no head row: its text reads as a document under the run that came before it.
     Each glyph of the console has one meaning (`theme.rs`).
@@ -156,6 +156,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::all_message_bodies_share_one_indent`,
     `::each_actor_has_its_own_mark_and_its_colour_says_its_role`,
     `::a_long_prompt_shows_its_first_rows_until_it_is_opened`,
+    `::left_folds_a_long_prompt_that_a_click_on_its_more_lines_row_showed_whole`,
+    `::the_divider_of_a_turn_that_did_not_end_well_says_how_it_ended`,
     `::a_brief_is_one_folded_row_that_enter_opens_and_left_closes`,
     `::a_turn_divider_shows_the_local_clock_time`,
     `ariadne-console::theme::tests::one_glyph_has_one_meaning_over_the_whole_transcript`,
@@ -172,7 +174,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`.
 42. Each run's handle shows its fold mark, what the run did, its failed, cancelled and running counts, and, in one column at the right edge, the added and removed lines of its edits and its elapsed time.
     What the run did comes from the kinds of its calls, where the console holds every step of the run: `Explored 3 files · 1 search` for reads and searches alone, else the verbs in order, such as `Read 2 files · edited 1 file · ran 2 commands`. A read counts its distinct paths.
-    Where the console does not hold every step, the handle counts the calls: `4 tools`. A run that has no tool call is `Thinking`. The handle draws at full contrast.
+    Where the console does not hold every step, the handle counts the calls: `4 tools`. A run that has no tool call is `Thinking`, unless the console holds its steps and none is a thought: then it counts its steps, `1 step`. The handle draws at full contrast.
     The failed count is in the danger colour and the running count in the colour of work in progress. A narrow handle cuts its text before it drops the tail.
     An open detail has one blank line before it and one after it.
     Interrupted calls count as cancelled. Zero counts do not show.
@@ -184,7 +186,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     No code decides that membership or that order by a text comparison of step ids: a message step id `<id>:output:<n>` does not sort by time against the other ids.
     A run opens to all its steps, whatever follows it: an assistant message, a question or the end of the turn, in main and in a subagent tab.
     A late update of a tool that the live snapshot lacks stays out of the newest run when the console has read the older run that holds it.
-    Running steps stay directly under the handle, outside the fold, until they end. Failed calls stay there too, so a closed run never hides a failure.
+    Running steps stay directly under the handle, outside the fold, until they end. Failed calls stay there too, so a closed run never hides a failure. A run with a failed call is read once it comes into view, as a run with a message is, so a finished turn shows the call that failed with its run closed.
     Item updates also change cached steps in closed runs, in main and subagent lanes.
     A completed turn keeps no stale running call outside its fold.
     Errors, warning notes and compactions show whatever the fold, as in rule 55.
@@ -193,6 +195,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A subagent tab shows its lane with the same design.
     Tests: `ariadne-console::app::tests::a_segment_run_folds_finished_steps_and_keeps_running_steps_visible`,
     `::a_failed_call_stays_under_its_closed_run_and_the_handle_says_what_the_run_did`,
+    `::a_finished_run_with_a_failure_reads_its_steps_and_shows_the_failed_call_closed`,
+    `::a_run_of_steps_with_no_call_and_no_thought_counts_its_steps`,
     `::a_run_with_only_thoughts_is_labelled_thinking`,
     `::run_handles_and_turn_dividers_draw_at_full_contrast`,
     `::an_open_detail_has_one_blank_line_before_and_after_it`,
@@ -260,7 +264,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 48. A pending permission and an open question show above the input.
     The top rule of the answer bar and the selected choice stay visible after a resize and on a short screen.
     The top rule of a permission has the mark `◇` and the label `permission` in the warning colour. Under it are the question, then the exact call it allows, bold and whole: the icon of its kind and its subject, never cut. Then the reason of the AI, where it gave one, and the numbered options.
-    An option whose answer lasts after this call, `allow_always` or `reject_always`, has a ` · remembered` tag in the warning colour.
+    An option whose answer lasts after this call, `allow_always` or `reject_always`, has a ` · remembered` tag in the warning colour. The tag follows the last row of the label where it fits, else it takes a row of its own under the label text; it never goes past the width.
+    In the question bar, the `recommended` tag of a choice follows its label the same way, as in the transcript (rule 41).
     A new permission starts on its first `allow_once` option, else on its first option that is not `allow_always`. Enter on a new request never gives a lasting allow by itself.
     The permission takes the keys of rule 12: Up, Down and a number pick, and Enter sends the option.
     Failed question reads retry at most three times per snapshot; a reconnect permits another attempt.
@@ -404,10 +409,13 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     It holds only sections that have something to say, each under a dim heading in capitals:
     - `SESSION`: the model and the mode, and the cost the agent reported, as `$1.42 reported`.
     - `CONTEXT`: a bar of 20 cells, the share and the tokens of the context window, `42% · 84k of 200k`, in the colours of rule 57, then the input, output and cached tokens of the session as the agent reported them.
-    - `PLAN · done/all`: each entry of the plan of rule 54, with its mark. While the sidebar shows, the plan line above the input does not.
     - `AGENTS`: the running and failed counts, then each subagent of the session with its state mark, its name and its step count. A click on a subagent opens its tab (rule 53). The open tab is reversed.
+    - `PLAN · done/all`: the entries of the plan of rule 54, with their marks.
+    The sections come in that order, so the subagents, which may need a person, come before the plan. Where the subagents do not fit, the last of their rows says how many more there are; the strip and Ctrl-N still reach each one. The plan takes the rows that are left. Where its entries do not fit, it shows the entries round the current one, with one done entry above it where it can, and a last row counts the entries above and below: `↑ 7 · ↓ 3 · ctrl-t lists all`.
+    The plan line above the input does not show while the sidebar holds every entry of the plan. While the sidebar holds a part of them, the plan line shows, and Ctrl-T opens the whole checklist above the input (rule 54).
     Ctrl-B hides the sidebar and shows it again. Below 140 columns the sidebar does not show, and the transcript keeps every column.
     Tests: `ariadne-console::app::tests::a_wide_terminal_shows_the_sidebar_and_the_row_and_plan_line_do_not_repeat_it`,
+    `::a_short_sidebar_keeps_every_subagent_and_the_current_plan_entry_and_the_plan_line_stays`,
     `::the_status_row_counts_the_subagents_that_run_and_drops_them_after_the_hint`.
 65. The prose of a message wraps at 100 columns at most, also on a wider transcript.
     Test: `ariadne-console::app::tests::prose_wraps_at_a_hundred_columns_on_a_wide_terminal`.
@@ -416,6 +424,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Tests: `ariadne-console::theme::tests::one_glyph_has_one_meaning_over_the_whole_transcript`,
     `ariadne-console::app::tests::the_box_with_the_keys_has_the_accent_on_its_top_rule_and_its_prompt`,
     `::a_new_permission_starts_on_the_option_that_allows_once_and_tags_lasting_answers`,
+    `::a_lasting_option_whose_label_fills_its_row_keeps_its_whole_tag_inside_the_width`,
+    `::the_recommended_tag_of_the_bar_follows_its_label_where_it_fits`,
     `::an_empty_transcript_says_what_the_box_does_and_where_the_keys_are`.
 
 ## Acceptance criteria
@@ -501,9 +511,9 @@ Number selection and question navigation use
     Existing raw-view and overlay tests continue to pass.
 
 49. Rule 63: a key and a click take effect while a read is under way (`ariadne-console::app::tests::a_key_and_a_click_take_effect_while_a_read_is_under_way`) and while the stream sends with no pause (`::keys_take_effect_while_the_stream_sends_updates_with_no_pause`). A draw renders only the Markdown of a changed block (`::a_draw_renders_the_markdown_of_a_changed_block_only`), also for a permission and a question form and a new pick (`::a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick`, `::a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick`). The loop draws one time for each event (`::the_loop_draws_the_screen_one_time_for_each_event`). A read that ends after a reconnect leaves the new view as it is (`::a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is`). A detail read that ends after the raw read keeps the raw view (`::a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view`). A detail read of an older revision that ends last changes nothing (`::a_detail_read_of_an_older_revision_that_ends_last_changes_nothing`). A failed read shows its error (`::question_reads_retry_after_failure_and_reconnect`, `::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`), also a raw read that fails before the typed detail ends (`::a_raw_read_that_fails_before_the_detail_read_ends_still_shows_its_error`). The daemon terminal route behaves the same (`crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`).
-50. Rule 64: `ariadne-console::app::tests::a_wide_terminal_shows_the_sidebar_and_the_row_and_plan_line_do_not_repeat_it`, `::the_status_row_counts_the_subagents_that_run_and_drops_them_after_the_hint`, `::a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_the_context_and_the_keys` (below the width of the sidebar), `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_shows_one_status_row_and_names_the_window_with_the_session_name`.
+50. Rule 64: `ariadne-console::app::tests::a_wide_terminal_shows_the_sidebar_and_the_row_and_plan_line_do_not_repeat_it`, `::a_short_sidebar_keeps_every_subagent_and_the_current_plan_entry_and_the_plan_line_stays`, `::the_status_row_counts_the_subagents_that_run_and_drops_them_after_the_hint`, `::a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_the_context_and_the_keys` (below the width of the sidebar), `crates/ariadne-daemon/tests/it/acp_terminal.rs::the_terminal_shows_one_status_row_and_names_the_window_with_the_session_name`.
 51. Rule 65: `ariadne-console::app::tests::prose_wraps_at_a_hundred_columns_on_a_wide_terminal`.
-52. Rule 66: `ariadne-console::theme::tests::one_glyph_has_one_meaning_over_the_whole_transcript`, `ariadne-console::app::tests::each_actor_has_its_own_mark_and_its_colour_says_its_role`, `::the_box_with_the_keys_has_the_accent_on_its_top_rule_and_its_prompt`, `::a_new_permission_starts_on_the_option_that_allows_once_and_tags_lasting_answers`, `::an_empty_transcript_says_what_the_box_does_and_where_the_keys_are`, `::a_long_prompt_shows_its_first_rows_until_it_is_opened`, `::a_brief_is_one_folded_row_that_enter_opens_and_left_closes`, `::a_failed_call_stays_under_its_closed_run_and_the_handle_says_what_the_run_did`.
+52. Rule 66: `ariadne-console::theme::tests::one_glyph_has_one_meaning_over_the_whole_transcript`, `ariadne-console::app::tests::each_actor_has_its_own_mark_and_its_colour_says_its_role`, `::the_box_with_the_keys_has_the_accent_on_its_top_rule_and_its_prompt`, `::a_new_permission_starts_on_the_option_that_allows_once_and_tags_lasting_answers`, `::a_lasting_option_whose_label_fills_its_row_keeps_its_whole_tag_inside_the_width`, `::the_recommended_tag_of_the_bar_follows_its_label_where_it_fits`, `::an_empty_transcript_says_what_the_box_does_and_where_the_keys_are`, `::a_long_prompt_shows_its_first_rows_until_it_is_opened`, `::left_folds_a_long_prompt_that_a_click_on_its_more_lines_row_showed_whole`, `::the_divider_of_a_turn_that_did_not_end_well_says_how_it_ended`, `::a_finished_run_with_a_failure_reads_its_steps_and_shows_the_failed_call_closed`, `::a_run_of_steps_with_no_call_and_no_thought_counts_its_steps`, `::a_brief_is_one_folded_row_that_enter_opens_and_left_closes`, `::a_failed_call_stays_under_its_closed_run_and_the_handle_says_what_the_run_did`.
 
 50. Spec 040 rule 59 places late tools in their original run before any read.
     `ariadne-console::app::tests::an_unread_old_run_keeps_a_late_tool_by_its_place`

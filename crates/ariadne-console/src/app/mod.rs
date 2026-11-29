@@ -1420,7 +1420,9 @@ impl App {
                 }
             }
             KeyCode::Left => match self.cursor.clone() {
-                Some(cursor) if self.open.contains(&cursor) => {
+                // A click on the more-lines row shows an item whole without
+                // opening it, so Left folds either.
+                Some(cursor) if self.open.contains(&cursor) || self.whole.contains(&cursor) => {
                     self.pin(&cursor);
                     self.open.remove(&cursor);
                     self.whole.remove(&cursor);

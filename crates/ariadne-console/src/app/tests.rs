@@ -4627,7 +4627,7 @@ fn a_turn_line_of_any_state_shows_the_duration_first_and_only_it_when_it_has_no_
         );
         let screen = draw(&app_with(vec![empty(state)]), WIDTH, HEIGHT);
         assert!(
-            screen[0].starts_with("─ ") && screen[0].ends_with(" · 5s"),
+            screen[0].starts_with("─ ") && screen[0].ends_with(&format!(" · 5s · {mark} {state}")),
             "{state}: {screen:?}"
         );
         assert!(screen.iter().any(|row| row == "▎ Go"));
@@ -7570,4 +7570,264 @@ fn prose_wraps_at_a_hundred_columns_on_a_wide_terminal() {
         .unwrap();
     // Two columns of indent and a hundred of prose, with the last word whole.
     assert!((96..=102).contains(&widest), "{widest}: {screen:#?}");
+}
+
+#[test]
+fn a_lasting_option_whose_label_fills_its_row_keeps_its_whole_tag_inside_the_width() {
+    // At 60 columns an option has 56 after "    1. ": this label fills it.
+    let label = "Always allow every npm install in this repository";
+    let mut asking = permission();
+    asking["options"] = json!([
+        {"id": "always", "name": label, "kind": "allow_always"},
+        {"id": "once", "name": "Allow", "kind": "allow_once"}
+    ]);
+    let app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"attention": [asking.clone()], "steps": [asking]}),
+    )]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen
+            .iter()
+            .all(|row| row.chars().count() <= usize::from(WIDTH))
+    );
+    let at = screen
+        .iter()
+        .position(|row| row.contains("1. Always allow"))
+        .unwrap();
+    assert_eq!(
+        screen[at..at + 2],
+        [
+            "    1. Always allow every npm install in this repository",
+            "       · remembered",
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn left_folds_a_long_prompt_that_a_click_on_its_more_lines_row_showed_whole() {
+    let long: String = (1..=20).map(|n| format!("Line {n}\n\n")).collect();
+    let mut value = done("t1", &long, "Done.");
+    value["segments"] = json!([{"type":"message","id":"m1"}]);
+    value["shown"] = json!([message_step("m1", "Done.")]);
+    let mut app = app_with(vec![value]);
+    let screen = draw(&app, WIDTH, 60);
+    app.event(click(row_of(&screen, "more lines")));
+    assert_eq!(count(&draw(&app, WIDTH, 60), "▎ Line 20"), 1);
+    app.event(key(KeyCode::Left));
+    let screen = draw(&app, WIDTH, 60);
+    assert_eq!(count(&screen, "▎ Line 20"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "▎ … 31 more lines"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_short_sidebar_keeps_every_subagent_and_the_current_plan_entry_and_the_plan_line_stays() {
+    let mut app = a_planned_session_with_subagents();
+    let mut snapshot = snapshot(3, vec![running("t1", "Work", vec![])]);
+    let view = app.view.as_ref().unwrap();
+    snapshot.session = view.session().clone();
+    snapshot.subagents = view.subagents().to_vec();
+    let entries: Vec<Value> = (1..=12)
+        .map(|n| {
+            let status = match n {
+                ..9 => "completed",
+                9 => "in_progress",
+                _ => "pending",
+            };
+            json!({"content": format!("Entry {n}"), "status": status, "priority": null})
+        })
+        .collect();
+    snapshot.plans = vec![
+        serde_json::from_value(json!({
+            "plan_id": "p1", "variant": "entries", "markdown": null, "path": null,
+            "turn_id": "t1", "removed": false, "updated_at": "2026-11-27T10:00:00Z",
+            "entries": entries
+        }))
+        .unwrap(),
+    ];
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    let wide = super::sidebar::FROM;
+    let screen = draw_whole(&app, wide, 24);
+    let sidebar: Vec<String> = screen
+        .iter()
+        .filter_map(|row| {
+            row.split_once(crate::theme::SIDE_RULE)
+                .map(|(_, side)| side.trim().to_string())
+        })
+        .collect();
+    // Both subagents show, ahead of the plan.
+    assert!(
+        sidebar.iter().any(|row| row.starts_with("◐ Explore")),
+        "{sidebar:#?}"
+    );
+    assert!(
+        sidebar.iter().any(|row| row.starts_with("✗ Review")),
+        "{sidebar:#?}"
+    );
+    // The plan shows the entry in progress and counts what it left out.
+    assert!(sidebar.iter().any(|row| row == "◐ Entry 9"), "{sidebar:#?}");
+    let counted = sidebar
+        .iter()
+        .find(|row| row.contains("ctrl-t lists all"))
+        .unwrap_or_else(|| panic!("{sidebar:#?}"));
+    assert!(counted.starts_with("↑ 7 · ↓ "), "{counted}");
+    // The plan line stays, and Ctrl-T opens the whole checklist.
+    assert_eq!(count(&screen, "plan 8/12 · Entry 9"), 1, "{screen:#?}");
+    app.event(ctrl('t'));
+    let open = draw_whole(&app, wide, 24);
+    assert_eq!(count(&open, "▾ plan 8/12"), 1, "{open:#?}");
+}
+
+#[tokio::test]
+async fn a_finished_run_with_a_failure_reads_its_steps_and_shows_the_failed_call_closed() {
+    let mut segment = one_run();
+    segment["steps"] = json!(2);
+    segment["completed"] = json!(1);
+    segment["failed"] = json!(1);
+    let value = turn("t1", "completed", json!({"segments": [segment]}));
+    let mut failed = call("c2", "t1", "cargo test", "failed");
+    failed["subject"] = json!("cargo test");
+    let steps = [call("c1", "t1", "Build", "completed"), failed]
+        .into_iter()
+        .map(|step| serde_json::from_value(step).unwrap())
+        .collect();
+    let mut stub = Stub {
+        steps: Arc::new(Mutex::new(vec![("t1".into(), steps)])),
+        ..Stub::default()
+    };
+    let mut app = App::new("s1");
+    let screen = run(&mut app, &mut stub, vec![snap(1, vec![value])], vec![]).await;
+    assert_eq!(
+        count(&screen, "▸ Ran 2 commands · 1 failed"),
+        1,
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "Build"), 0, "{screen:#?}");
+}
+
+#[test]
+fn the_divider_of_a_turn_that_did_not_end_well_says_how_it_ended() {
+    for (state, said) in [
+        ("cancelled", "⊘ cancelled"),
+        ("interrupted", "⊘ interrupted"),
+        ("failed", "✗ failed"),
+    ] {
+        let mut value = done("t1", "Work", "Part of it.");
+        value["state"] = json!(state);
+        value["segments"] = json!([{"type":"message","id":"m1"}]);
+        value["shown"] = json!([message_step("m1", "Part of it.")]);
+        let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+        assert_eq!(
+            screen[0],
+            format!("─ {} · 2s · {said}", local_clock()),
+            "{state}: {screen:#?}"
+        );
+    }
+    let mut value = done("t1", "Work", "All of it.");
+    value["segments"] = json!([{"type":"message","id":"m1"}]);
+    value["shown"] = json!([message_step("m1", "All of it.")]);
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+    assert_eq!(screen[0], format!("─ {} · 2s", local_clock()));
+}
+
+#[test]
+fn a_run_of_steps_with_no_call_and_no_thought_counts_its_steps() {
+    let mut segment = one_run();
+    segment["completed"] = json!(0);
+    let permission = permission();
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments": [segment], "steps": [permission.clone()], "attention": [permission]}),
+    );
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row.starts_with("  ▸ 1 step ")),
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "Thinking"), 0, "{screen:#?}");
+}
+
+#[test]
+fn the_recommended_tag_of_the_bar_follows_its_label_where_it_fits() {
+    let app = asked(
+        json!({"type": "object", "properties": {"pick": {"type": "string",
+        "title": "Pick", "oneOf": [
+            {"const": "a", "title": "A migration command (Recommended)"},
+            {"const": "b", "title": "Rebase the branch onto main and run every check (Recommended)"}
+        ]}}}),
+    );
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        rows_from(&screen, "─ ◇ question", 4)[1..],
+        [
+            "  ❯ 1. A migration command recommended",
+            "    2. Rebase the branch onto main and run every check",
+            "    recommended",
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn an_open_run_with_a_failure_shows_each_of_its_steps_once() {
+    let mut segment = one_run();
+    segment["steps"] = json!(2);
+    segment["completed"] = json!(1);
+    segment["failed"] = json!(1);
+    segment["before"] = json!("m1");
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments": [segment, {"type":"message","id":"m1"}],
+               "shown": [message_step("m1", "One test fails.")]}),
+    );
+    let mut edit = call("c1", "t1", "Edit src/a.rs", "completed");
+    edit["kind"] = json!("edit");
+    let mut failed = call("c2", "t1", "cargo test", "failed");
+    failed["subject"] = json!("cargo test");
+    let steps = [edit, failed, message_step("m1", "One test fails.")]
+        .into_iter()
+        .map(|step| serde_json::from_value(step).unwrap())
+        .collect();
+    let mut stub = Stub {
+        steps: Arc::new(Mutex::new(vec![("t1".into(), steps)])),
+        ..Stub::default()
+    };
+    let mut app = App::new("s1");
+    run(
+        &mut app,
+        &mut stub,
+        vec![snap(1, vec![value.clone()])],
+        vec![],
+    )
+    .await;
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![snap(2, vec![value])],
+        vec![
+            key(KeyCode::Tab),
+            key(KeyCode::Up),
+            key(KeyCode::Up),
+            key(KeyCode::Enter),
+        ],
+    )
+    .await;
+    assert_eq!(count(&screen, "▾ "), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "Edit src/a.rs"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
+    // A step that opens, and a new turn that comes, leave each row once.
+    app.event(key(KeyCode::Down));
+    app.event(key(KeyCode::Enter));
+    app.frame(Frame::Update(update(
+        3,
+        json!([{"op": "turn_upsert", "turn": running("t2", "Next", vec![])}]),
+    )));
+    let screen = draw(&app, WIDTH, 40);
+    assert_eq!(count(&screen, "Edit src/a.rs"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
 }

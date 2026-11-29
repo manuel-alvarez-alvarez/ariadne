@@ -36,27 +36,57 @@ impl Row {
     }
 }
 
+/// The rows of the sidebar, and whether they hold every entry of the plan.
+pub(super) struct Sidebar {
+    pub(super) rows: Vec<Row>,
+    pub(super) plan_whole: bool,
+}
+
 impl App {
     /// Whether the sidebar shows at `width`.
     pub(super) fn sidebar_shows(&self, width: u16) -> bool {
         self.sidebar && width >= FROM && self.view.is_some()
     }
 
-    /// Every row of the sidebar, `width` columns of text wide, at most
-    /// `height` rows.
-    pub(super) fn sidebar_rows(&self, width: usize, height: usize) -> Vec<Row> {
+    /// The sidebar, `width` columns of text wide and at most `height` rows.
+    /// The session and the context come first, then the subagents, which
+    /// may need a person, then as much of the plan as the rest holds, round
+    /// its current entry. A section that does not fit whole says how much
+    /// it left out.
+    pub(super) fn sidebar_rows(&self, width: usize, height: usize) -> Sidebar {
         let Some(view) = self.view.as_ref() else {
-            return Vec::new();
+            return Sidebar {
+                rows: Vec::new(),
+                plan_whole: true,
+            };
         };
         let mut rows = Vec::new();
         session_rows(view.session(), self.model.as_deref(), width, &mut rows);
         context_rows(view.session(), width, &mut rows);
-        if let Some(plan) = self.plan() {
-            plan_rows(plan, width, &mut rows);
-        }
-        agent_rows(&self.subagents(), self.tab.as_deref(), width, &mut rows);
+        let plan = self.plan();
+        // Each subagent row is kept before the plan; the plan keeps its
+        // heading and one entry where it can.
+        let for_plan = match plan {
+            Some(_) => 3,
+            None => 0,
+        };
+        let agents_room = height.saturating_sub(rows.len() + for_plan);
+        agent_rows(
+            &self.subagents(),
+            self.tab.as_deref(),
+            width,
+            agents_room,
+            &mut rows,
+        );
+        let plan_whole = match plan {
+            Some(plan) => {
+                let room = height.saturating_sub(rows.len());
+                plan_rows(plan, width, room, &mut rows)
+            }
+            None => true,
+        };
         rows.truncate(height);
-        rows
+        Sidebar { rows, plan_whole }
     }
 }
 
@@ -165,15 +195,41 @@ fn context_rows(session: &SessionStateDto, width: usize, rows: &mut Vec<Row>) {
     }
 }
 
-/// The checklist of the plan, each entry on its own row, cut to the width.
-fn plan_rows(plan: &PlanDto, width: usize, rows: &mut Vec<Row>) {
+/// The checklist of the plan in at most `room` rows, each entry on its own
+/// row, cut to the width. Where every entry does not fit, the rows show the
+/// entries round the current one and a last row counts the entries above
+/// and below them. Whether every entry shows.
+fn plan_rows(plan: &PlanDto, width: usize, room: usize, rows: &mut Vec<Row>) -> bool {
     let done = plan
         .entries
         .iter()
         .filter(|entry| entry.status == "completed")
         .count();
+    // The heading, with the blank row before it.
+    let head = 1 + usize::from(!rows.is_empty());
+    if room < head + 1 {
+        return false;
+    }
     heading("PLAN", Some(format!("{done}/{}", plan.entries.len())), rows);
-    for entry in &plan.entries {
+    let entries = plan.entries.len();
+    let fits = room - head >= entries;
+    let shown = match fits {
+        true => entries,
+        false => (room - head).saturating_sub(1).max(1),
+    };
+    let current = plan
+        .entries
+        .iter()
+        .position(|entry| entry.status == "in_progress")
+        .or_else(|| {
+            plan.entries
+                .iter()
+                .position(|entry| entry.status != "completed")
+        })
+        .unwrap_or_default();
+    // The current entry shows, with one done entry above it where it can.
+    let first = current.saturating_sub(1).min(entries.saturating_sub(shown));
+    for entry in plan.entries.iter().skip(first).take(shown) {
         let (mark, style, text) = match entry.status.as_str() {
             "completed" => (theme::PLAN_DONE, DIM, DIM),
             "in_progress" => (theme::PLAN_DOING, ACTIVE, Style::new()),
@@ -189,6 +245,14 @@ fn plan_rows(plan: &PlanDto, width: usize, rows: &mut Vec<Row>) {
             ),
         ])));
     }
+    if !fits && room - head > shown {
+        let below = entries - first - shown;
+        rows.push(Row::of(Line::styled(
+            wrap::clip(&format!("↑ {first} · ↓ {below} · ctrl-t lists all"), width),
+            DIM,
+        )));
+    }
+    fits
 }
 
 /// Each subagent of the session: its state mark and its name, with its step
@@ -197,9 +261,12 @@ fn agent_rows(
     subagents: &[&SubagentStepDto],
     open: Option<&str>,
     width: usize,
+    room: usize,
     rows: &mut Vec<Row>,
 ) {
-    if subagents.is_empty() {
+    // The heading, with the blank row before it, and one subagent.
+    let head = 1 + usize::from(!rows.is_empty());
+    if subagents.is_empty() || room < head + 1 {
         return;
     }
     let running = subagents
@@ -222,7 +289,14 @@ fn agent_rows(
         (!count.is_empty()).then(|| count.join(theme::SEPARATOR)),
         rows,
     );
-    for subagent in subagents {
+    // Where every subagent does not fit, the last row counts the rest, and
+    // the strip and Ctrl-N still reach each one (rule 53).
+    let fits = room - head >= subagents.len();
+    let shown = match fits {
+        true => subagents.len(),
+        false => (room - head).saturating_sub(1).max(1),
+    };
+    for subagent in subagents.iter().take(shown) {
         let (mark, style) = subagent_mark(subagent);
         let steps = match subagent.activity.steps {
             1 => "1 step".to_string(),
@@ -250,5 +324,14 @@ fn agent_rows(
             line,
             tab: Some(subagent.subagent_id.clone()),
         });
+    }
+    if !fits && room - head > shown {
+        rows.push(Row::of(Line::styled(
+            wrap::clip(
+                &format!("… {} more · ctrl-n reaches each", subagents.len() - shown),
+                width,
+            ),
+            DIM,
+        )));
     }
 }

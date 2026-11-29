@@ -144,10 +144,21 @@ impl App {
             }
             None => Vec::new(),
         };
-        // The sidebar holds the checklist of the plan, so the plan line
-        // does not show beside it.
+        // Where the sidebar holds the whole checklist of the plan, the plan
+        // line does not show beside it. Where it holds a part, the plan line
+        // stays, and Ctrl-T opens the whole checklist above the input.
         let side = self.sidebar_shows(whole.width);
-        let plan = match side {
+        let plan = match side && {
+            let room = area
+                .height
+                .saturating_sub(below + attention_rows)
+                .saturating_sub(1);
+            let height = area
+                .height
+                .saturating_sub(below + attention_rows + self.suggestion_rows(room));
+            self.sidebar_rows(side_text(whole.width), usize::from(height))
+                .plan_whole
+        } {
             true => Vec::new(),
             false => plan,
         };
@@ -1116,8 +1127,12 @@ impl App {
     /// The sidebar in `area`: a dim rule down its left edge, a gap, and its
     /// rows.
     fn draw_sidebar(&self, frame: &mut Draw, area: Rect) {
-        let text = usize::from(area.width.saturating_sub(2));
-        let rows = self.sidebar_rows(text, usize::from(area.height));
+        let rows = self
+            .sidebar_rows(
+                usize::from(area.width.saturating_sub(2)),
+                usize::from(area.height),
+            )
+            .rows;
         let lines: Vec<Line<'static>> =
             (0..area.height)
                 .map(|at| {
@@ -1733,12 +1748,24 @@ fn permission_lines(
             option.kind.as_deref(),
             Some("allow_always" | "reject_always")
         );
-        let mut option_lines = markdown::plain(&said, width.saturating_sub(4), style);
-        if lasting && let Some(last) = option_lines.last_mut() {
-            last.spans.push(Span::styled(
-                format!("{}{LASTING}", theme::SEPARATOR),
-                WARNING,
-            ));
+        let room = width.saturating_sub(4);
+        let mut option_lines = markdown::plain(&said, room, style);
+        if lasting {
+            // The tag follows the label where its last row has room, else
+            // it takes a row of its own under the label text.
+            let tag = format!("{}{LASTING}", theme::SEPARATOR);
+            match option_lines.last_mut() {
+                Some(last) if last.width() + wrap::width(&tag) <= room => {
+                    last.spans.push(Span::styled(tag, WARNING));
+                }
+                _ => {
+                    let hang = " ".repeat(wrap::width(&format!("{}. ", at + 1)));
+                    option_lines.push(Line::from(vec![
+                        Span::raw(hang),
+                        Span::styled(tag.trim_start().to_string(), WARNING),
+                    ]));
+                }
+            }
         }
         for (row, mut line) in option_lines.into_iter().enumerate() {
             let lead = if row == 0 { mark } else { "  " };
@@ -1764,6 +1791,12 @@ pub(super) fn bar_rule(label: &str, width: usize) -> Line<'static> {
         Span::styled(label, WARNING),
         Span::styled(format!(" {}", theme::RULE.repeat(rest)), FRAME),
     ])
+}
+
+/// The columns of text of the sidebar of a screen `width` wide: its width
+/// less its rule and the gap after it.
+fn side_text(width: u16) -> usize {
+    usize::from(super::sidebar::WIDTH.min(width).saturating_sub(2))
 }
 
 /// `area` split into the transcript on the left and the sidebar on the
@@ -1953,12 +1986,23 @@ impl App {
                 .map(|duration| format!(" · {duration}"))
                 .unwrap_or_default()
         );
+        // A turn that did not end well says how it ended, by its mark and a
+        // word, after its time.
+        let ended = match turn.state {
+            TurnState::Failed => Some((theme::CALL_FAILED, "failed", FAIL)),
+            TurnState::Cancelled => Some((CANCELLED, "cancelled", DIM)),
+            TurnState::Interrupted => Some((CANCELLED, "interrupted", DIM)),
+            TurnState::Running | TurnState::Completed => None,
+        };
+        let mut line = Line::styled(divider, Style::new());
+        if let Some((mark, word, style)) = ended {
+            line.spans.push(Span::raw(theme::SEPARATOR));
+            line.spans
+                .push(Span::styled(format!("{mark} {word}"), style));
+        }
         rows.push(
-            Row::of(
-                Line::styled(wrap::clip(&divider, width), Style::new()),
-                None,
-            )
-            .starts(Block::Turn(turn.id.clone())),
+            Row::of(Line::from(clip_line(line.spans, width)), None)
+                .starts(Block::Turn(turn.id.clone())),
         );
         if let Some(prompt) = &turn.prompt {
             if let Some(brief) = &prompt.brief {
@@ -2095,7 +2139,10 @@ impl App {
             && self
                 .lanes
                 .contains_key(&(turn.id.clone(), turn.lane.clone()));
-        if !loaded && !lane_read && (open || run.messages > 0 || run.questions > 0) {
+        if !loaded
+            && !lane_read
+            && (open || run.messages > 0 || run.questions > 0 || run.failed > 0)
+        {
             match read {
                 Some(read) => {
                     if let Err(reason) = &read.result {
@@ -2419,8 +2466,13 @@ fn run_handle(
 ) -> Line<'static> {
     let tools = run.completed + run.failed + run.cancelled + run.interrupted + run.running;
     let summary = steps.and_then(run_summary);
+    // A run with no call is thinking, unless the console holds its steps
+    // and none of them is a thought: then it counts them.
+    let thought =
+        steps.is_none_or(|steps| steps.iter().any(|step| matches!(step, StepDto::Thought(_))));
     let said = match (summary, tools) {
-        (_, 0) => "Thinking".to_string(),
+        (_, 0) if thought => "Thinking".to_string(),
+        (_, 0) => counted(run.steps as usize, "step", "steps"),
         (Some(summary), _) => summary,
         (None, tools) => counted(tools as usize, "tool", "tools"),
     };
