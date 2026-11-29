@@ -12,6 +12,8 @@
 import { Children, isValidElement, type ReactNode } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
+import remarkParse from "remark-parse"
+import { unified } from "unified"
 
 import { CodeBlock } from "@/components/code-block"
 import { UntrustedMark } from "@/components/untrusted-mark"
@@ -159,14 +161,23 @@ function fence(children: ReactNode): { code: string; language: string | undefine
 export function Markdown({
   children,
   className,
-  copies,
+  fullText,
 }: {
   children: string
   className?: string
-  /** The full clipboard text of each fenced block in order, where `children` shows only a part. */
-  copies?: string[]
+  /** The source before folding, used to copy complete code blocks. */
+  fullText?: string
 }) {
-  let fenced = 0
+  const copies = new Map<number, string>()
+  if (fullText !== undefined) {
+    const tree = unified().use(remarkParse).use(remarkGfm).parse(fullText)
+    const visit = (node: typeof tree | (typeof tree.children)[number]) => {
+      if (node.type === "code" && node.position?.start.offset !== undefined)
+        copies.set(node.position.start.offset, node.value)
+      if ("children" in node) node.children.forEach(visit)
+    }
+    visit(tree)
+  }
   return (
     <div className={cn(PROSE, className)}>
       <ReactMarkdown
@@ -177,12 +188,12 @@ export function Markdown({
           ),
           // A fenced block is code: highlighted where the language is known,
           // with its Copy control, and never a scroll area of its own.
-          pre: ({ children: content }) => {
+          pre: ({ children: content, node }) => {
             const block = fence(content)
             return block ? (
               <CodeBlock
                 code={block.code}
-                copy={copies?.[fenced++] ?? block.code}
+                copy={copies.get(node?.position?.start.offset ?? -1) ?? block.code}
                 language={block.language}
               />
             ) : (
