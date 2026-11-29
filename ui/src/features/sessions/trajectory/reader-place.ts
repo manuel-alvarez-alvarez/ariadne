@@ -45,7 +45,11 @@ type Anchor = {
   key?: string
   named?: Element
   keyOffset: number
-  /** The share of a restored row above the box, kept while the box still takes its width. */
+  /**
+   * The share of a restored row above the box. It is put back at each change
+   * while the new box lays the rows out, and goes at the first output of the
+   * stream: from then on the row keeps its offset while its content grows.
+   */
   share?: number
 }
 
@@ -129,10 +133,10 @@ export class ReaderPlace {
   }
 
   /**
-   * Put the place back after a change. Returns how much the rows under the
-   * view grew, in pixels.
+   * Put the place back after a change, `fromStream` where the stream brought
+   * it. Returns how much the rows under the view grew, in pixels.
    */
-  settle(): number {
+  settle(fromStream = false): number {
     const box = this.box
     if (!box) return 0
     // A reader's scroll the box has not told of yet comes first. A box that
@@ -155,6 +159,7 @@ export class ReaderPlace {
         }
       }
       if (anchor?.node.isConnected) {
+        if (fromStream) anchor.share = undefined
         if (anchor.share !== undefined) {
           anchor.offset = -anchor.share * anchor.node.getBoundingClientRect().height
           anchor.keyOffset = anchor.offset
@@ -220,6 +225,8 @@ export class ReaderPlace {
       if (box.scrollTop + box.clientHeight <= box.scrollHeight - this.extra) this.setExtra(0)
       this.mark()
     }
+    // What is under the view now is what the reader scrolled to, not output.
+    this.under = this.measureUnder()
   }
 
   /** Take a kept row once it shows. */

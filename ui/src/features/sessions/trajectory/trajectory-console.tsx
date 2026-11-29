@@ -102,6 +102,7 @@ import {
   shownTurns,
   type TrajectoryState,
 } from "./store"
+import { StreamGrowthContext } from "./stream-growth"
 import { SubagentStrip, stripSubagents } from "./subagent-strip"
 import {
   type ConsoleStreamStatus,
@@ -249,6 +250,10 @@ function TrajectoryPane({
   }
   /** True from a stream update until the transcript is drawn with it. */
   const streamed = useRef(false)
+  /** A block that grows from the stream after its update, such as a step detail read again. */
+  const noteStreamed = useCallback(() => {
+    streamed.current = true
+  }, [])
   const collapseButton = useRef<HTMLButtonElement>(null)
   /** Bumped by each snapshot, so a page asked for before it is dropped. */
   const generation = useRef(0)
@@ -404,7 +409,7 @@ function TrajectoryPane({
       const reader = place.current
       if (!reader) return
       reader.attach(log.current)
-      const grew = reader.settle()
+      const grew = reader.settle(fromStream)
       setAway(!reader.following)
       if (reader.following) setUnread(false)
       else if (fromStream && grew > 0.5 && !restore.current) setUnread(true)
@@ -426,7 +431,12 @@ function TrajectoryPane({
   const resizes = useRef<ResizeObserver | null>(null)
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => settle(false))
+    const observer = new ResizeObserver(() => {
+      // A block that grew from the stream told so before the box laid it out.
+      const fromStream = streamed.current
+      streamed.current = false
+      settle(fromStream)
+    })
     resizes.current = observer
     return () => {
       observer.disconnect()
@@ -927,49 +937,51 @@ function TrajectoryPane({
           }}
         >
           <ViewKeyContext.Provider value={key}>
-            {shown.map((turn) => (
-              <TurnView
-                key={turn.id}
-                host={host}
-                sessionId={sessionId}
-                turn={turn}
-                page={state.pages[turn.id]}
-                load={loads[turn.id] ?? IDLE}
-                open={open[turn.id] === true}
-                now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
-                plans={finished.get(turn.id) ?? NO_PLANS}
-                folds={open}
-                onToggle={toggleFold}
-                onEarlier={earlierSteps}
-              />
-            ))}
-            {state.queued.map((prompt) => (
-              <div key={prompt.id} data-block="prompt">
-                <PromptBox text={prompt.text} queued />
-              </div>
-            ))}
-            {questionsError ? (
-              <div
-                role="alert"
-                className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
-              >
-                Could not read the open questions: {questionsError}
-                <IconButton
-                  size="icon-xs"
-                  icon={<RotateCcwIcon />}
-                  label="Retry"
-                  onClick={readQuestions}
+            <StreamGrowthContext.Provider value={noteStreamed}>
+              {shown.map((turn) => (
+                <TurnView
+                  key={turn.id}
+                  host={host}
+                  sessionId={sessionId}
+                  turn={turn}
+                  page={state.pages[turn.id]}
+                  load={loads[turn.id] ?? IDLE}
+                  open={open[turn.id] === true}
+                  now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
+                  plans={finished.get(turn.id) ?? NO_PLANS}
+                  folds={open}
+                  onToggle={toggleFold}
+                  onEarlier={earlierSteps}
                 />
-              </div>
-            ) : null}
-            {failed.map((one) => (
-              <FailedMessage
-                key={one.id}
-                one={one}
-                onRetry={() => retry(one)}
-                onEdit={() => editFailed(one)}
-              />
-            ))}
+              ))}
+              {state.queued.map((prompt) => (
+                <div key={prompt.id} data-block="prompt">
+                  <PromptBox text={prompt.text} queued />
+                </div>
+              ))}
+              {questionsError ? (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
+                >
+                  Could not read the open questions: {questionsError}
+                  <IconButton
+                    size="icon-xs"
+                    icon={<RotateCcwIcon />}
+                    label="Retry"
+                    onClick={readQuestions}
+                  />
+                </div>
+              ) : null}
+              {failed.map((one) => (
+                <FailedMessage
+                  key={one.id}
+                  one={one}
+                  onRetry={() => retry(one)}
+                  onEdit={() => editFailed(one)}
+                />
+              ))}
+            </StreamGrowthContext.Provider>
           </ViewKeyContext.Provider>
         </div>
         {away ? (

@@ -1814,10 +1814,14 @@ the ops of each update by id.
     (`ui/src/features/sessions/trajectory/reader-place.test.tsx::keeps the head row of a run in place when the reader opens it at the end`,
     `::keeps the head row of a run in place when the reader closes it at the end`).
 96d. `Jump to latest` carries the mark `New output` only when a stream update
-    made the content under the view grow. A change above the view, a change
-    that adds nothing under it and a page of older turns add no mark. `Jump to
-    latest` follows the newest output again, and clears the mark
+    made the content under the view grow. Growth that the stream brings late
+    counts too: an open step detail that is read again at a new `detail_rev`
+    tells the transcript when the new read answers (`trajectory/stream-growth.ts`).
+    A change above the view, a change that adds nothing under it, a page of
+    older turns and the reader's own scroll add no mark. `Jump to latest`
+    follows the newest output again, and clears the mark
     (`ui/src/features/sessions/trajectory/reader-place.test.tsx::marks New output only when new content arrives under the view`,
+    `::marks New output when an open step detail below the view grows from a new detail_rev`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::follows the newest output, and offers Jump to latest once the reader scrolls away`).
 96e. A step detail that the reader opened stays open when its step ends. Its
     open state is the console's, not the row's (`trajectory/row-folds.ts`), so
@@ -1836,6 +1840,8 @@ the ops of each update by id.
     of the box. The close added 130 px of padding, and the padding went at the
     next scroll up. A change of a step that added no row showed no mark. A
     step detail opened at 302 px stayed open and at 302 px when its step ended.
+    That detail, 402 px under the view, read a new `detail_rev` 800 ms late:
+    the mark was absent before the read answered and showed after it.
     The earlier messages of a turn above the view loaded 2.5 seconds late, and
     the first row in view moved by 0.5 px, a rounding of the layout. No step
     of the proof drew a page error.
@@ -1985,14 +1991,20 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     loaded by Show earlier in the open fold. The pane then puts back the row
     that held the reader's place (rule 96b) at its offset. A row whose top was
     above the box gets back the same share of it above the box, so the modal,
-    which is wider, shows the same part of the row. Where the row is not drawn
-    yet, the scroll offset holds until the row shows. A browser proof on the
+    which is wider, shows the same part of the row. The share holds while the
+    new box lays the rows out, and goes at the first output of the stream or
+    the first scroll of the reader. From then on the row keeps its offset
+    while output grows it. Where the row is not drawn yet, the scroll offset
+    holds until the row shows. A browser proof on the
     built app, as rule 96f gives it, opened a run, a group and a step detail,
     and left a message 330 px above the top of a box 541 px wide, 65.8% of the
     message. The modal, 1366 px wide, showed the same message at the top with
     65.9% of it above, with the run, the group and the detail open. Collapse
-    put the message back at 330 px above, with the three open
-    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::brings back the row at the top, by its share above the box, in a box of another width`)
+    put the message back at 330 px above, with the three open. Output then
+    grew that message from 65.8% to 36.7% above the box, and it stayed at
+    330 px above
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::brings back the row at the top, by its share above the box, in a box of another width`,
+    `::keeps a restored row at its offset while output grows its content`)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::loads back to the oldest turn it had loaded before it puts the reader's place back`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::puts the place back once the open folds read their rows, not before`).
 
@@ -2876,7 +2888,9 @@ view.
   `::marks New output only when new content arrives under the view`,
   `::brings back each open run, group and step detail through expand and collapse`,
   `::keeps a step detail the reader opened open and in view when its step ends`,
-  `::brings back the row at the top, by its share above the box, in a box of another width`).
+  `::brings back the row at the top, by its share above the box, in a box of another width`,
+  `::keeps a restored row at its offset while output grows its content`,
+  `::marks New output when an open step detail below the view grows from a new detail_rev`).
 - A prompt and a developer prompt render as
   Markdown, with a single newline kept and a fence a `CodeBlock` (rule 21)
   (`ui/src/features/sessions/console/blocks.test.tsx::renders a prompt as Markdown: headings, task lists, a fenced block, and a single newline still breaks`,

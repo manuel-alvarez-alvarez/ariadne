@@ -529,6 +529,8 @@ shares in `src/features/sessions/console/`:
   scroll anchoring, so do not rely on `overflow-anchor`.
 - `row-folds.ts` keeps the open groups and step details in the view state,
   so a row that moves between lists, or a pane mounted again, keeps them.
+  `stream-growth.ts` lets a block that the stream grows late, such as a step
+  detail read again at a new `detail_rev`, count as new output.
 
 The parts in `console/` are:
 

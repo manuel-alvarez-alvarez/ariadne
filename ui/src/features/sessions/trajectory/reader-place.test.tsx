@@ -416,3 +416,121 @@ it("brings back the row at the top, by its share above the box, in a box of anot
 
   expect(modal.offset(row())).toBe(-165)
 })
+
+/** A `ResizeObserver` stand-in whose callbacks the test runs, as a browser does after a layout. */
+function captureResizes() {
+  const callbacks: ResizeObserverCallback[] = []
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  return () =>
+    act(() => {
+      for (const callback of callbacks) callback([], {} as ResizeObserver)
+    })
+}
+
+it("keeps a restored row at its offset while output grows its content", async () => {
+  const resized = captureResizes()
+  const turn = aTurn()
+  const message = aMessageStep(turn.id, { content: text("A long answer") })
+  turn.segments = [{ type: "message", id: message.id }]
+  turn.shown = [message]
+  renderConsole(aSnapshot([turn]))
+  const isMessage = (element: Element) => element.getAttribute("data-step-id") === message.id
+  const panel = layOut(
+    () => 2000,
+    (element) => (isMessage(element) ? [600, 500] : undefined),
+  )
+  panel.scroll(930)
+  fireEvent.click(screen.getByRole("button", { name: "Expand the console" }))
+  await screen.findByRole("dialog", { name: "Session console" })
+  // The layout settles after the pane is drawn: the message reflows once more.
+  let height = 250
+  const modal = layOut(
+    () => 1250 + height,
+    (element) => (isMessage(element) ? [600, height] : undefined),
+    transcript(),
+  )
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", aSnapshot([turn]))
+  })
+  const row = () => transcript().querySelector(`[data-step-id="${message.id}"]`) as Element
+  expect(modal.offset(row())).toBe(-165)
+  height = 200
+  resized()
+  expect(modal.offset(row())).toBe(-132)
+
+  // Output grows the message under the top edge.
+  height = 400
+  act(() =>
+    latestSource().emit(
+      "update",
+      anUpdate(2, [{ op: "text_append", turn_id: turn.id, item_id: message.id, text: " more" }]),
+    ),
+  )
+  resized()
+
+  expect(modal.offset(row())).toBe(-132)
+})
+
+it("marks New output when an open step detail below the view grows from a new detail_rev", async () => {
+  const resized = captureResizes()
+  const turn = aTurn({ state: "running", ended_at: null })
+  const tool = aToolStep(turn.id, { status: "running", ended_at: null })
+  turn.steps = [tool]
+  turn.segments = [run(tool, { steps: 1, completed: 0, running: 1, ended_at: null })]
+  const reads = [
+    { output: "line 1", rev: 1 },
+    { output: "line 1\nline 2\nline 3", rev: 2 },
+  ]
+  let release: () => void = () => {}
+  const late = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  replies[`/trajectory/items/${tool.id}`] = () => {
+    const read = reads.shift() ?? { output: "", rev: 0 }
+    const answer = () =>
+      Response.json({
+        id: tool.id,
+        tool_call_id: tool.tool_call_id,
+        title: tool.title,
+        status: "running",
+        detail_rev: read.rev,
+        detail: { type: "command", command: "npm test", truncated: false, output: read.output },
+      })
+    return read.rev === 2 ? late.then(answer) : answer()
+  }
+  const { source } = renderConsole(aSnapshot([turn]), "running")
+  fireEvent.click(within(transcript()).getByRole("button", { name: /running execute/ }))
+  await within(transcript()).findByText(/line 1/)
+  const lines = () => (transcript().textContent?.includes("line 3") ? 200 : 0)
+  const box = layOut(
+    () => 1000 + lines(),
+    () => undefined,
+  )
+  box.scroll(300)
+  const jump = () => screen.getByRole("button", { name: /Jump to latest/ })
+
+  act(() =>
+    source.emit("update", anUpdate(2, [{ op: "item_upsert", step: { ...tool, detail_rev: 2 } }])),
+  )
+  expect(jump().textContent).toBe("")
+
+  await act(async () => release())
+  await within(transcript()).findByText(/line 3/)
+  resized()
+
+  expect(jump().textContent).toBe("New output")
+})

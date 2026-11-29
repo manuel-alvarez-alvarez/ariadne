@@ -47,6 +47,7 @@ import { detailFoldId, useRowFold } from "./row-folds"
 import { mergeInOrder } from "./run-order"
 import { StepRow } from "./step-row"
 import { childSteps, contentText } from "./store"
+import { useStreamGrowth } from "./stream-growth"
 
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
@@ -197,6 +198,8 @@ function ToolBody({
     placeholderData: keepPreviousData,
     enabled: raw,
   })
+  // The read at a new `detail_rev` is output of the stream.
+  useStreamGrowth(detail.data)
   return (
     <div className="space-y-1.5">
       {detail.data ? (
