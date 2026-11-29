@@ -4093,8 +4093,11 @@ async fn generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_col
             vec![key(KeyCode::Enter)],
         )
         .await;
+        let row_of = |wanted: &str| screen.iter().position(|row| row == wanted);
+        let name = row_of("        \"name\": \"ada\",");
+        let count = row_of("        \"count\": 3");
         assert!(
-            screen.iter().any(|row| row == "        \"count\": 3,"),
+            name.is_some() && count.is_some() && name < count,
             "{kind}: {screen:?}"
         );
         let drawn = buffer(&app, WIDTH, HEIGHT);
@@ -4104,7 +4107,7 @@ async fn generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_col
             "{kind}"
         );
         assert_eq!(
-            style_of(&drawn, "3,").fg,
+            style_of(&drawn, "3").fg,
             Some(ratatui::style::Color::Cyan),
             "{kind}"
         );

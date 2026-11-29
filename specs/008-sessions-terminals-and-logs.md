@@ -216,7 +216,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     An edit shows each file as a coloured diff.
     A read shows the path and the line, then the file text coloured by the grammar of its language.
     A search and a fetch show what they looked for and what they found. Any other call shows its content, under its raw input as coloured JSON.
-    A text draws by its kind. Text that parses whole as JSON, in a call's content, a fetch or the raw view, draws indented and coloured as a `json` block is.
+    A text draws by its kind. Text that parses whole as JSON, in a call's content, a fetch or the raw view, draws indented and coloured as a `json` block is, with the keys of each object in the order of the source text.
     Any other text of a generic call or a fetch, a note, an error, other open steps, the question of a permission and the text of a question form draw as Markdown.
     A command's output and a search's results stay plain and exact.
     An output keeps its last 12 lines. A diff, a file and raw JSON keep their first 24 lines.
@@ -224,7 +224,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A change of `detail_rev` reads the detail again.
     A host that cannot read the detail shows the text of the step and the reason.
     Any other open step shows its whole text under its row.
-52. In the transcript zone, `r` shows the raw input and the raw output of the tool call at the cursor, as indented, coloured JSON. The permission answer and its deciders show under it as in the detail.
+52. In the transcript zone, `r` shows the raw input and the raw output of the tool call at the cursor, as indented, coloured JSON, with the keys in the order of the source text. The permission answer and its deciders show under it as in the detail.
     The console reads them with `raw=true`. A second `r` shows the detail again.
 53. A strip of links opens the subagents of the session. It replaces the tab bar. It is the first row of the area above the input, so the plan line (rule 54), a pending permission and an open question (rule 48) follow it, then the input, and the top row of the screen belongs to the transcript. It links each subagent that runs now and each subagent of the newest turn, in start order.
     The console shows no strip while no subagent qualifies and `main` is open, and the transcript uses the row.
