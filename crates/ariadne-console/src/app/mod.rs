@@ -42,8 +42,8 @@ use tokio::time::interval;
 use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
-    QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, TrajectorySnapshotDto,
-    TrajectoryUpdateDto, TurnDto, TurnState,
+    QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
+    TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnState,
 };
 
 use crate::fields::{self, FormField};
@@ -135,15 +135,20 @@ pub trait Host {
         };
         async move {
             let steps = read.await?;
+            // The daemon pages by place in the lane: the steps before the
+            // one `before` names, and none where it names no step.
             let mut steps: Vec<_> = steps
                 .into_iter()
                 .filter(|step| lane_of(step) == lane)
-                .filter(|step| {
-                    before
-                        .as_deref()
-                        .is_none_or(|before| step_id(step) < before)
-                })
                 .collect();
+            if let Some(before) = before.as_deref() {
+                steps.truncate(
+                    steps
+                        .iter()
+                        .position(|step| step_id(step) == before)
+                        .unwrap_or_default(),
+                );
+            }
             let earlier_steps = steps.len().saturating_sub(limit as usize);
             steps.drain(..earlier_steps);
             Ok(ariadne_api::trajectory::TrajectoryStepsDto {
@@ -397,6 +402,8 @@ pub struct App {
     detail_loads: VecDeque<DetailLoad>,
     /// The details asked for once, at the `detail_rev` of their step.
     asked_details: HashSet<(String, u64, bool)>,
+    /// Why the raw read of a call failed, by step id.
+    raw_errors: HashMap<String, String>,
     /// The tool call steps that show their raw input and output.
     raw: HashSet<String>,
     /// The open steps that show their detail whole, with no fold.
@@ -410,10 +417,8 @@ pub struct App {
     /// most one notch of the wheel moves it, so no entry is skipped.
     plan_shown: Cell<usize>,
     /// The model the session was launched with, as the host read it: what
-    /// row 2 names where the agent reports no model option.
+    /// the status row names where the agent reports no model option.
     model: Option<String>,
-    /// The title that row 2 shows for the session.
-    name: Option<String>,
     /// The first line of the transcript on the screen. `None` follows the
     /// end of the transcript.
     scroll: Cell<Option<usize>>,
@@ -486,13 +491,13 @@ impl App {
             details: HashMap::new(),
             detail_loads: VecDeque::new(),
             asked_details: HashSet::new(),
+            raw_errors: HashMap::new(),
             raw: HashSet::new(),
             whole: HashSet::new(),
             plan_open: false,
             plan_scroll: Cell::new(0),
             plan_shown: Cell::new(WHEEL),
             model: None,
-            name: None,
             scroll: Cell::new(None),
             reveal: Cell::new(false),
             layout: RefCell::new(Layout::default()),
@@ -520,16 +525,10 @@ impl App {
     }
 
     /// The model the session was launched with, `<agent>:<model>`, which
-    /// row 2 names where the agent reports no model option.
+    /// the status row names where the agent reports no model option.
     pub fn stored_model(&mut self, model: &str) {
         let model = model.split_once(':').map_or(model, |(_, model)| model);
         self.model = (!model.is_empty()).then(|| model.to_string());
-    }
-
-    /// The title that row 2 under the input shows for the session. The
-    /// window title is [`session_name`].
-    pub fn named(&mut self, name: &str) {
-        self.name = (!name.is_empty()).then(|| name.to_string());
     }
 
     /// The zone that has the keys.
@@ -663,7 +662,13 @@ impl App {
             .collect();
         for (turn, step) in open_steps {
             if let Some(StepDto::ToolCall(call)) = self.step(&turn, &step).cloned() {
-                let raw = self.raw.contains(&call.id);
+                // A generic call shows its input above its output, so it reads
+                // the raw input too once its kind is known.
+                let generic = matches!(
+                    self.details.get(&call.id),
+                    Some(Detail::Read(detail)) if matches!(detail.detail, ToolDetailDto::Generic(_))
+                );
+                let raw = self.raw.contains(&call.id) || generic;
                 let held = match self.details.get(&call.id) {
                     Some(Detail::Read(detail)) => {
                         detail.detail_rev >= call.detail_rev && (!raw || detail.raw.is_some())
@@ -733,10 +738,29 @@ impl App {
         self.detail_loads.pop_front()
     }
 
-    /// The detail the host read for a step, or why it could not.
-    fn detail_read(&mut self, step_id: String, detail: Result<ToolCallDetailDto, String>) {
+    /// The detail the host read for a step, or why it could not. `raw` says
+    /// the read asked for the raw input and output.
+    fn detail_read(
+        &mut self,
+        step_id: String,
+        raw: bool,
+        detail: Result<ToolCallDetailDto, String>,
+    ) {
         let detail = match detail {
-            Ok(detail) => Detail::Read(Box::new(detail)),
+            Ok(detail) => {
+                self.raw_errors.remove(&step_id);
+                Detail::Read(Box::new(detail))
+            }
+            // A later read that fails, such as the raw input of a call,
+            // leaves the detail already held on screen. A failed raw read
+            // says why in the raw view.
+            Err(reason) if matches!(self.details.get(&step_id), Some(Detail::Read(_))) => {
+                if raw {
+                    self.raw_errors.insert(step_id, reason);
+                }
+                self.settle();
+                return;
+            }
             Err(reason) => Detail::Failed(reason),
         };
         self.details.insert(step_id, detail);
@@ -1651,16 +1675,14 @@ where
                 match host.step_page(turn, before.clone(), lane, 200).await {
                     Ok(page) => {
                         let first = page.steps.first().map(|step| step_id(step).to_string());
-                        let reached = first
-                            .as_deref()
-                            .is_none_or(|first| first <= run.id.as_str());
-                        steps.splice(
-                            0..0,
-                            page.steps
-                                .into_iter()
-                                .filter(|step| step_id(step) >= run.id.as_str()),
-                        );
-                        if reached || page.earlier_steps == 0 {
+                        // The page ends at the step before `before`, so the
+                        // run opens in it where its first step is there.
+                        let opens = page.steps.iter().position(|step| step_id(step) == run.id);
+                        let reached = opens.is_some() || first.is_none();
+                        let earlier = page.earlier_steps;
+                        let mut page = page.steps;
+                        steps.splice(0..0, page.split_off(opens.unwrap_or(0)));
+                        if reached || earlier == 0 {
                             break Ok(steps);
                         }
                         if first == before {
@@ -1697,7 +1719,7 @@ where
         }
         while let Some((step, raw)) = app.next_detail() {
             let detail = host.detail(&step, raw).await;
-            app.detail_read(step, detail);
+            app.detail_read(step, raw, detail);
         }
         if app.wants_questions() {
             match host.questions().await {

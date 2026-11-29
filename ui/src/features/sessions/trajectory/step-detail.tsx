@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button"
 import { copyText } from "@/lib/clipboard"
 import { cn, describeError } from "@/lib/format"
 import { languageLabel } from "@/lib/highlight"
+import { wholeJson } from "@/lib/whole-json"
 
 import { DiffEditor } from "../../tasks/diff-editor"
 import { parseUnifiedDiff } from "../../tasks/diff-parse"
@@ -192,18 +193,21 @@ function ToolBody({
     queryFn: () => readDetail(host, sessionId, step.id, false),
     placeholderData: keepPreviousData,
   })
+  // A generic call's input is only in the raw read, and it shows above the output.
+  const generic = detail.data?.detail.type === "generic"
   const rawRead = useQuery({
     queryKey: qk.sessions.trajectoryItem(host, sessionId, step.id, step.detail_rev, true),
     queryFn: () => readDetail(host, sessionId, step.id, true),
     placeholderData: keepPreviousData,
-    enabled: raw,
+    enabled: raw || generic,
   })
   // The read at a new `detail_rev` is output of the stream.
   useStreamGrowth(detail.data)
+  const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">
       {detail.data ? (
-        <DetailView host={host} detail={detail.data.detail} />
+        <DetailView host={host} detail={detail.data.detail} input={input} />
       ) : detail.isError ? (
         <ReadError what="the detail" error={detail.error} />
       ) : (
@@ -230,7 +234,7 @@ function json(value: unknown): string {
   return value === undefined ? "null" : JSON.stringify(value, null, 2)
 }
 
-function DetailView({ host, detail }: { host: Host; detail: ToolDetail }) {
+function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; input?: unknown }) {
   switch (detail.type) {
     case "command":
       return (
@@ -278,20 +282,40 @@ function DetailView({ host, detail }: { host: Host; detail: ToolDetail }) {
       return (
         <>
           {detail.url ? <Section name="url" code={detail.url} /> : null}
-          {detail.text ? <Section name="result" code={detail.text} /> : null}
+          {detail.text ? <TextSection name="result" text={detail.text} /> : null}
         </>
       )
     case "generic": {
       const text = contentText(detail.content)
-      if (!text && detail.content.length === 0) return <Empty />
+      if (!text && detail.content.length === 0 && input == null) return <Empty />
       return (
         <>
-          {text ? <Section name="output" code={text} /> : null}
+          {input != null ? (
+            <Section name="input" code={json(input)} language="json" marked />
+          ) : null}
+          {text ? <TextSection name="output" text={text} /> : null}
           <MediaBlocks host={host} blocks={detail.content} />
         </>
       )
     }
   }
+}
+
+/** Text by its kind: indented JSON where it parses whole as JSON, else Markdown. */
+function TextSection({ name, text }: { name: string; text: string }) {
+  const indented = wholeJson(text)
+  if (indented !== undefined) return <Section name={name} code={indented} language="json" />
+  return <MarkdownSection name={name} text={text} />
+}
+
+/** A section of Markdown, in the frame of a code section. */
+function MarkdownSection({ name, text }: { name: string; text: string }) {
+  return (
+    <div data-section={name} className="rounded-md border border-border/60 px-2 pt-0.5 pb-1.5">
+      <div className="text-[11px] text-muted-foreground">{name}</div>
+      <Markdown>{text}</Markdown>
+    </div>
+  )
 }
 
 /** One code section: its own frame, its name, its language and its Copy. */
@@ -300,15 +324,24 @@ function Section({
   code,
   language,
   firstLine,
+  marked,
 }: {
   name: string
   code: string
   language?: string
   firstLine?: number
+  /** Hide untrusted markers and highlight what they enclose (rule 114). */
+  marked?: boolean
 }) {
   return (
     <div data-section={name} className="rounded-md border border-border/60 px-2 pt-0.5 pb-1.5">
-      <CodeBlock caption={name} code={code} language={language} firstLine={firstLine} />
+      <CodeBlock
+        caption={name}
+        code={code}
+        language={language}
+        firstLine={firstLine}
+        marked={marked}
+      />
     </div>
   )
 }
@@ -571,7 +604,9 @@ function PlainBody({
     case "permission":
       return (
         <>
-          <p className="px-2 text-sm">{step.question}</p>
+          <div className="px-2 text-sm">
+            <Markdown>{step.question}</Markdown>
+          </div>
           {step.tool.subject ? <Section name="call" code={step.tool.subject} /> : null}
           {step.answer ? (
             <p className="px-2 font-mono text-xs text-muted-foreground">
@@ -594,16 +629,16 @@ function PlainBody({
         </div>
       )
     case "note":
-      return <Section name={step.severity} code={step.text} />
+      return <MarkdownSection name={step.severity} text={step.text} />
     case "error":
       return (
         <>
-          <Section name="error" code={step.text} />
-          {step.diagnosis ? <Section name="diagnosis" code={step.diagnosis} /> : null}
+          <MarkdownSection name="error" text={step.text} />
+          {step.diagnosis ? <MarkdownSection name="diagnosis" text={step.diagnosis} /> : null}
         </>
       )
     case "compaction":
-      return step.error ? <Section name="error" code={step.error} /> : <Empty />
+      return step.error ? <MarkdownSection name="error" text={step.error} /> : <Empty />
   }
 }
 
