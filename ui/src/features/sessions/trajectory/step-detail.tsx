@@ -291,7 +291,9 @@ function DetailView({ host, detail, input }: { host: Host; detail: ToolDetail; i
       if (!text && detail.content.length === 0 && input == null) return <Empty />
       return (
         <>
-          {input != null ? <Section name="input" code={json(input)} language="json" /> : null}
+          {input != null ? (
+            <Section name="input" code={json(input)} language="json" marked />
+          ) : null}
           {text ? <TextSection name="output" text={text} /> : null}
           <MediaBlocks host={host} blocks={detail.content} />
         </>
@@ -323,15 +325,24 @@ function Section({
   code,
   language,
   firstLine,
+  marked,
 }: {
   name: string
   code: string
   language?: string
   firstLine?: number
+  /** Hide untrusted markers and highlight what they enclose (rule 114). */
+  marked?: boolean
 }) {
   return (
     <div data-section={name} className="rounded-md border border-border/60 px-2 pt-0.5 pb-1.5">
-      <CodeBlock caption={name} code={code} language={language} firstLine={firstLine} />
+      <CodeBlock
+        caption={name}
+        code={code}
+        language={language}
+        firstLine={firstLine}
+        marked={marked}
+      />
     </div>
   )
 }

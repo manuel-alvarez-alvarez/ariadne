@@ -2232,6 +2232,7 @@ view.
      `::shows the input of an open generic call as JSON above its output, and Raw still shows the source`,
      `::draws an error as Markdown, and keeps the untrusted highlight`,
      `::draws a JSON scalar as JSON, and a call with an input and no content as its input`,
+     `::keeps the untrusted highlight in the input of a generic call, with the markers hidden`,
      `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws a note as Markdown`,
      `::draws an error and its diagnosis as Markdown`,
      `::draws the error of a compaction as Markdown`,

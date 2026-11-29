@@ -969,3 +969,21 @@ it("draws a JSON scalar as JSON, and a call with an input and no content as its 
   const input = await waitFor(() => section(detailOf(empty) as HTMLElement, "input"))
   expect(input.querySelector("code")?.textContent).toBe('{\n  "query": "cats"\n}')
 })
+
+it("keeps the untrusted highlight in the input of a generic call, with the markers hidden", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "other", title: "Json call" })
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: { type: "generic", content: text("done") },
+    raw: { input: { note: "<<<untrusted>>>unsafe<<<end untrusted>>>" }, output: null },
+  }
+
+  await user.click(row(tool))
+  const input = await waitFor(() => section(detailOf(tool) as HTMLElement, "input"))
+  expect(input.querySelector("mark")?.textContent).toBe("unsafe")
+  expect(input.querySelector("code")?.textContent).not.toContain("<<<")
+})
