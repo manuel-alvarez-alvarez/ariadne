@@ -203,6 +203,8 @@ function ToolBody({
   })
   // The read at a new `detail_rev` is output of the stream.
   useStreamGrowth(detail.data)
+  // The raw read at a new `detail_rev` grows a visible raw result on its own.
+  useStreamGrowth(raw ? rawRead.data : undefined)
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">

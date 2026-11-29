@@ -534,3 +534,97 @@ it("marks New output when an open step detail below the view grows from a new de
 
   expect(jump().textContent).toBe("New output")
 })
+
+it("keeps the head row of an opened run in place while its steps load and fill the box", async () => {
+  const resized = captureResizes()
+  const turn = aTurn()
+  const steps = [aToolStep(turn.id), aToolStep(turn.id), aToolStep(turn.id)]
+  turn.segments = [run(steps[0] as StepDto)]
+  let release: () => void = () => {}
+  const late = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  replies[`/trajectory/turns/${turn.id}/steps`] = () =>
+    late.then(() => Response.json({ steps, earlier_steps: 0 }))
+  renderConsole(aSnapshot([turn]))
+  // The transcript just fits the box until the steps arrive and overflow it.
+  const box = layOut(
+    () => (stepRows() > 0 ? 400 : 200),
+    (element) => (isRunHead(element) ? [90, 20] : undefined),
+  )
+  expect(box.offset(runHead())).toBe(90)
+
+  fireEvent.click(runHead())
+  await within(transcript()).findByText(/Loading/)
+  resized()
+  await act(async () => release())
+  await waitFor(() => expect(stepRows()).toBeGreaterThan(0))
+  resized()
+
+  expect(box.offset(runHead())).toBe(90)
+})
+
+it("marks New output when a visible raw result below the view grows from a new detail_rev", async () => {
+  const resized = captureResizes()
+  const turn = aTurn({ state: "running", ended_at: null })
+  const tool = aToolStep(turn.id, { status: "running", ended_at: null })
+  turn.steps = [tool]
+  turn.segments = [run(tool, { steps: 1, completed: 0, running: 1, ended_at: null })]
+  let release: () => void = () => {}
+  const late = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const answer = (rev: number, output: string, raw: string) =>
+    Response.json({
+      id: tool.id,
+      tool_call_id: tool.tool_call_id,
+      title: tool.title,
+      status: "running",
+      detail_rev: rev,
+      detail: { type: "command", command: "npm test", truncated: false, output },
+      raw: { input: { command: "npm test" }, output: raw },
+    })
+  let current = 1
+  const formatted: number[] = []
+  const rest = daemonFetch.getMockImplementation()
+  daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const url = new URL(request.url)
+    if (!url.pathname.endsWith(`/trajectory/items/${tool.id}`)) return rest?.(input, init) as never
+    if (url.searchParams.get("raw") !== "true") {
+      formatted.push(current)
+      return answer(current, "same", "")
+    }
+    return current === 2
+      ? late.then(() => answer(2, "same", "r1\nr2\nr3"))
+      : answer(1, "same", "r1")
+  })
+  const { source } = renderConsole(aSnapshot([turn]), "running")
+  fireEvent.click(within(transcript()).getByRole("button", { name: /running execute/ }))
+  await within(transcript()).findByText(/same/)
+  fireEvent.click(within(transcript()).getByRole("button", { name: "Raw" }))
+  await within(transcript()).findByText(/r1/)
+  const lines = () => (transcript().textContent?.includes("r3") ? 200 : 0)
+  const box = layOut(
+    () => 1000 + lines(),
+    () => undefined,
+  )
+  box.scroll(300)
+  const jump = () => screen.getByRole("button", { name: /Jump to latest/ })
+
+  current = 2
+  act(() =>
+    source.emit("update", anUpdate(2, [{ op: "item_upsert", step: { ...tool, detail_rev: 2 } }])),
+  )
+  // The formatted read settles first, with the same layout.
+  await waitFor(() => expect(formatted).toContain(2))
+  await act(async () => {})
+  resized()
+  expect(jump().textContent).toBe("")
+
+  await act(async () => release())
+  await within(transcript()).findByText(/r3/)
+  resized()
+
+  expect(jump().textContent).toBe("New output")
+})

@@ -80,6 +80,8 @@ function find(box: HTMLElement, key: string): Element | null {
 export class ReaderPlace {
   /** True while the reader follows the newest output. */
   following = true
+  /** A block's head row was held by an open or close, and no scroll has moved it since. */
+  private held = false
   private box: HTMLElement | null = null
   /** The padding added under the rows, in pixels. */
   private extra = 0
@@ -128,6 +130,7 @@ export class ReaderPlace {
     const box = this.box
     if (!box) return
     this.following = false
+    this.held = true
     this.pending = null
     this.anchor = this.anchorAt(head)
   }
@@ -169,8 +172,14 @@ export class ReaderPlace {
         this.setExtra(Math.max(0, Math.ceil(want - end)))
         this.scrollTo(want)
       }
-      // A box with nothing to scroll is at the end, and follows.
-      if (this.extra === 0 && box.clientHeight > 0 && box.scrollHeight <= box.clientHeight) {
+      // A box with nothing to scroll is at the end, and follows, unless a held
+      // head row waits for the steps its block loads.
+      if (
+        !this.held &&
+        this.extra === 0 &&
+        box.clientHeight > 0 &&
+        box.scrollHeight <= box.clientHeight
+      ) {
         this.following = true
         this.anchor = null
       }
@@ -183,6 +192,7 @@ export class ReaderPlace {
   /** Follow the newest output again. */
   follow() {
     this.following = true
+    this.held = false
     this.anchor = null
     this.pending = null
     this.pin()
@@ -206,6 +216,7 @@ export class ReaderPlace {
     const box = this.box
     if (!box) return
     this.following = false
+    this.held = false
     this.scrollTo(place.scrollTop)
     this.mark()
     this.pending = place.anchor ?? null
@@ -216,6 +227,7 @@ export class ReaderPlace {
     const box = this.box
     if (!box) return
     this.top = box.scrollTop
+    this.held = false
     this.pending = null
     const end = box.scrollHeight - box.clientHeight
     this.following = end - box.scrollTop < END_SLACK_PX
