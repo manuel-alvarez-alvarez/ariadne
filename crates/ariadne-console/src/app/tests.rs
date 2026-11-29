@@ -1125,6 +1125,47 @@ fn a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_the
     assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "answer 23"), 1);
 }
 
+/// A screen one row shorter than `HEIGHT`, so that a turn head can land on the
+/// last row of the transcript.
+const TALL: u16 = HEIGHT - 1;
+
+#[test]
+fn the_cursor_stays_above_the_new_lines_sign_as_down_moves_it() {
+    // Four rows to a turn: each notch of the wheel offsets the view by one more row.
+    for notches in 0..4 {
+        let mut app = app_with(many());
+        draw(&app, WIDTH, TALL);
+        app.event(key(KeyCode::Tab));
+        app.event(key(KeyCode::Home));
+        draw(&app, WIDTH, TALL);
+        for _ in 0..notches {
+            app.event(wheel(MouseEventKind::ScrollDown));
+            draw(&app, WIDTH, TALL);
+        }
+        app.frame(Frame::Update(update(
+            2,
+            json!([{"op": "turn_upsert", "turn": done("t21", "prompt 21", "answer 21")}]),
+        )));
+        for _ in 0..24 {
+            app.event(key(KeyCode::Down));
+            let screen = draw(&app, WIDTH, TALL);
+            let Some(Item::Turn(id)) = &app.cursor else {
+                continue;
+            };
+            let head = format!("❯ prompt {}", id[1..].parse::<usize>().unwrap());
+            // The head of a turn is the row of its run, under its prompt.
+            let head = match screen.iter().position(|row| row.contains(&head)) {
+                Some(prompt) => prompt + 1,
+                None => 0,
+            };
+            assert!(
+                head < TALL as usize - 5 && screen[head].contains('▸'),
+                "{notches} notches, {id}: {screen:#?}"
+            );
+        }
+    }
+}
+
 fn permission() -> Value {
     step(
         "permission",

@@ -203,6 +203,7 @@ impl App {
         {
             top = head.saturating_sub(row);
         }
+        let mut revealed = None;
         if self.reveal.replace(false)
             && let Some(cursor) = &self.cursor
             && let Some(at) = rows
@@ -214,6 +215,7 @@ impl App {
             } else if at >= top + height {
                 top = at + 1 - height;
             }
+            revealed = Some(at);
         }
         // A view at the end follows it.
         if top == bottom {
@@ -222,8 +224,18 @@ impl App {
         } else {
             self.hold(blocks.anchor(top, height, area.width), &blocks);
         }
-        let sign = (height > 0 && self.new_lines_below(&blocks, top, height))
+        let mut sign = (height > 0 && self.new_lines_below(&blocks, top, height))
             .then(|| area.y + area.height - 1);
+        // The sign covers the last row, so the cursor moves up from under it.
+        if sign.is_some() && revealed == Some(top + height - 1) {
+            top += 1;
+            if top == bottom {
+                self.follow();
+            } else {
+                self.hold(blocks.anchor(top, height, area.width), &blocks);
+            }
+            sign = (self.new_lines_below(&blocks, top, height)).then(|| area.y + area.height - 1);
+        }
         let mut visible = self.visible_runs.borrow_mut();
         visible.clear();
         for row in rows.iter().skip(top).take(height) {
