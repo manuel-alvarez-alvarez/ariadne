@@ -79,9 +79,7 @@ impl App {
         let input = self.input.height(area.width).min(area.height);
         let bottom = area.height.saturating_sub(input).min(1);
         let below = input + bottom;
-        let strip = self
-            .strip(width)
-            .filter(|_| area.height.saturating_sub(below) > 1);
+        let strip = self.strip(width).filter(|_| area.height > below);
         let strip_rows = u16::from(strip.is_some());
         let below = below + strip_rows;
         let most = (area.height.saturating_sub(below) / 2) as usize;

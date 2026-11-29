@@ -1814,6 +1814,28 @@ fn the_row_above_the_input_is_a_strip_of_the_subagents_in_start_order_and_main_j
 }
 
 #[test]
+fn a_short_screen_keeps_the_strip_with_the_input_and_the_status_row() {
+    let mut app = App::new("s1");
+    app.frame(with_subagents(
+        1,
+        vec![done("t1", "Fix it", "Fixed.")],
+        &explore_and_review(),
+    ));
+
+    for height in [6, 5] {
+        let screen = draw(&app, WIDTH, height);
+        assert!(
+            screen.iter().any(|row| row.starts_with(" ✓ Explore")),
+            "the strip shows at {height} rows: {screen:#?}"
+        );
+        assert!(
+            screen.iter().any(|row| row.starts_with("❯ Tell the agent")),
+            "the input shows at {height} rows: {screen:#?}"
+        );
+    }
+}
+
+#[test]
 fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_the_permission() {
     let mut app = App::new("s1");
     let asked = turn(
