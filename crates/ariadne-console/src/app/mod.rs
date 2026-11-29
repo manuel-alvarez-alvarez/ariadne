@@ -56,6 +56,7 @@ mod form;
 mod history;
 mod input;
 mod runs;
+mod scroll;
 mod status;
 mod tabs;
 
@@ -66,6 +67,7 @@ use form::FormState;
 pub use history::{PAGE as HISTORY_PAGE, reach_back};
 use history::{from_console, prompt_text, typed};
 use input::Input;
+use scroll::{Anchor, Blocks};
 pub use status::session_name;
 use tabs::Place;
 
@@ -327,6 +329,10 @@ struct Layout {
     total: usize,
     /// The item of each line of the whole transcript.
     items: Vec<Option<Item>>,
+    /// The blocks of the whole transcript, with their first lines.
+    blocks: Blocks,
+    /// The row of the sign of new lines below the view, while it shows.
+    sign: Option<u16>,
     /// The rows of the plan above the input.
     plan: Rect,
     /// The row of the strip of subagent links, and the columns of each link
@@ -419,9 +425,16 @@ pub struct App {
     model: Option<String>,
     /// The title that row 2 shows for the session.
     name: Option<String>,
-    /// The first line of the transcript on the screen. `None` follows the
+    /// The blocks that hold the view of the transcript. `None` follows the
     /// end of the transcript.
-    scroll: Cell<Option<usize>>,
+    scroll: RefCell<Option<Anchor>>,
+    /// The item whose head row the next draw keeps on this screen row.
+    pin: RefCell<Option<(Item, usize)>>,
+    /// The end of the transcript when the view left it.
+    left_at: RefCell<Option<scroll::Tail>>,
+    /// The items of the transcript as the last settle saw them, so that a
+    /// cursor on an item gone moves to the nearest one drawn.
+    seen_items: Vec<Item>,
     /// The next draw scrolls the item at the cursor into sight.
     reveal: Cell<bool>,
     layout: RefCell<Layout>,
@@ -498,7 +511,10 @@ impl App {
             plan_shown: Cell::new(WHEEL),
             model: None,
             name: None,
-            scroll: Cell::new(None),
+            scroll: RefCell::new(None),
+            pin: RefCell::new(None),
+            left_at: RefCell::new(None),
+            seen_items: Vec::new(),
             reveal: Cell::new(false),
             layout: RefCell::new(Layout::default()),
             answers: RefCell::new(HashMap::new()),
@@ -626,8 +642,8 @@ impl App {
     }
 
     /// Keep the state that hangs off the view in step with it: a cursor on
-    /// an item gone goes to its turn, and an open turn with no steps to show
-    /// asks the host for them.
+    /// an item gone goes to the nearest item drawn, and an open turn with no
+    /// steps to show asks the host for them.
     fn settle(&mut self) {
         self.settle_runs();
         // The tab of a subagent the session no longer lists goes back to
@@ -640,9 +656,9 @@ impl App {
         if let Some(cursor) = &self.cursor
             && !items.contains(cursor)
         {
-            let turn = Item::Turn(cursor.turn().to_string());
-            self.cursor = items.contains(&turn).then_some(turn);
+            self.cursor = nearest(&self.seen_items, cursor, &items);
         }
+        self.seen_items = items;
         let wanted: Vec<String> = self
             .open
             .iter()
@@ -1168,6 +1184,15 @@ impl App {
             }
             _ => {}
         }
+        // End with an empty box returns the transcript to its newest line.
+        if key.code == KeyCode::End
+            && self.zone == Zone::Input
+            && self.input.is_empty()
+            && self.question().is_none()
+        {
+            self.follow();
+            return Action::None;
+        }
         match self.zone {
             Zone::Input => self.input_key(key),
             Zone::Transcript => self.transcript_key(key),
@@ -1237,7 +1262,7 @@ impl App {
             KeyCode::Enter => match self.input.take() {
                 Some(text) => {
                     self.pending.push_back(text.clone());
-                    self.scroll.set(None);
+                    self.follow();
                     Action::Send(text)
                 }
                 None => Action::None,
@@ -1320,27 +1345,29 @@ impl App {
             }
             KeyCode::Left => match self.cursor.clone() {
                 Some(cursor) if self.open.contains(&cursor) => {
+                    self.pin(&cursor);
                     self.open.remove(&cursor);
                     self.whole.remove(&cursor);
                 }
                 Some(item @ Item::Step { .. }) => {
+                    // The cursor goes to the run or the turn of the step,
+                    // where it is drawn.
                     let items = self.items();
+                    let turn = Item::Turn(item.turn().to_string());
                     let parent = items
                         .iter()
                         .position(|held| held == &item)
                         .and_then(|at| {
-                            items[..at]
-                                .iter()
-                                .rev()
-                                .find(|held| matches!(held, Item::Run { .. }))
+                            items[..at].iter().rev().find(|held| {
+                                matches!(held, Item::Run { .. })
+                                    || (self.tab.is_none() && **held == turn)
+                            })
                         })
                         .cloned();
-                    self.cursor = parent.or_else(|| {
-                        self.tab
-                            .is_none()
-                            .then(|| Item::Turn(item.turn().to_string()))
-                    });
-                    self.reveal.set(true);
+                    if let Some(parent) = parent {
+                        self.cursor = Some(parent);
+                        self.reveal.set(true);
+                    }
                 }
                 _ => {}
             },
@@ -1350,7 +1377,7 @@ impl App {
             }
             KeyCode::End => {
                 self.cursor = self.end(true);
-                self.reveal.set(true);
+                self.follow();
             }
             KeyCode::Char('y') if plain => {
                 if let Some(text) = self.cursor.as_ref().and_then(|item| self.copied(item)) {
@@ -1386,6 +1413,7 @@ impl App {
     }
 
     fn open_item(&mut self, item: Item) {
+        self.pin(&item);
         self.open.insert(item);
         self.settle();
         self.reveal.set(true);
@@ -1394,7 +1422,9 @@ impl App {
     fn toggle(&mut self, item: Item) {
         if let Some(tab) = self.tab_of(&item) {
             self.show(Some(tab));
-        } else if self.open.remove(&item) {
+        } else if self.open.contains(&item) {
+            self.pin(&item);
+            self.open.remove(&item);
             self.whole.remove(&item);
         } else {
             self.open_item(item);
@@ -1443,24 +1473,6 @@ impl App {
         }
     }
 
-    /// Scroll a screen up or down.
-    fn page(&mut self, down: bool) {
-        let page = usize::from(self.layout.borrow().area.height.saturating_sub(1)).max(1);
-        self.scroll_by(page, down);
-    }
-
-    /// Scroll `lines` up or down. At the end, the transcript follows what
-    /// comes.
-    fn scroll_by(&mut self, lines: usize, down: bool) {
-        let layout = self.layout.borrow();
-        let top = self.scroll.get().unwrap_or(layout.bottom());
-        let top = match down {
-            true => top + lines,
-            false => top.saturating_sub(lines),
-        };
-        self.scroll.set((top < layout.bottom()).then_some(top));
-    }
-
     /// Whether `row` is on the open checklist of the plan.
     fn over_plan(&self, row: u16) -> bool {
         let plan = self.layout.borrow().plan;
@@ -1496,6 +1508,11 @@ impl App {
                 };
                 if let Some(tab) = link {
                     self.show(tab);
+                    return Action::None;
+                }
+                // A click on the sign of new lines returns to the end.
+                if self.layout.borrow().sign == Some(mouse.row) {
+                    self.follow();
                     return Action::None;
                 }
                 let plan = self.layout.borrow().plan;
@@ -1584,6 +1601,25 @@ fn unmarked(steps: Vec<&StepDto>) -> Vec<&StepDto> {
                     && calls.contains(permission.id.as_str()))
         })
         .collect()
+}
+
+/// The item nearest to `gone` in `seen` that `items` still holds: the one
+/// above it first, then the one below, at each distance. An item that
+/// `seen` lacks goes to an item of its turn.
+fn nearest(seen: &[Item], gone: &Item, items: &[Item]) -> Option<Item> {
+    let drawn = |item: &Item| items.contains(item);
+    let Some(at) = seen.iter().position(|item| item == gone) else {
+        return items
+            .iter()
+            .find(|item| item.turn() == gone.turn())
+            .cloned();
+    };
+    (1..=seen.len())
+        .flat_map(|distance| [at.checked_sub(distance), Some(at + distance)])
+        .flatten()
+        .filter_map(|at| seen.get(at))
+        .find(|item| drawn(item))
+        .cloned()
 }
 
 /// Older hosts omit segments. Keep their summaries when they carry activity.

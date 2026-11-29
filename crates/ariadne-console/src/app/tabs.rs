@@ -21,10 +21,11 @@ const LEAST_NAME: usize = 4;
 const MORE_LEFT: &str = "‹";
 const MORE_RIGHT: &str = "›";
 
-/// Where a tab was left: its first line on the screen and its cursor.
+/// Where a tab was left: the blocks that held its view, and its cursor.
 #[derive(Debug, Default)]
 pub(super) struct Place {
-    scroll: Option<usize>,
+    scroll: Option<super::Anchor>,
+    left_at: Option<super::scroll::Tail>,
     cursor: Option<Item>,
 }
 
@@ -171,12 +172,15 @@ impl App {
             return;
         }
         let left = Place {
-            scroll: self.scroll.get(),
+            scroll: self.scroll.take(),
+            left_at: self.left_at.take(),
             cursor: self.cursor.take(),
         };
         self.places.insert(self.tab.take(), left);
         let place = self.places.remove(&to).unwrap_or_default();
-        self.scroll.set(place.scroll);
+        self.scroll.replace(place.scroll);
+        self.left_at.replace(place.left_at);
+        self.pin.take();
         self.cursor = place.cursor;
         self.tab = to;
         self.settle();

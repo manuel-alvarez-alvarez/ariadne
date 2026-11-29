@@ -775,6 +775,351 @@ fn the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item() {
     assert!(!app.open.contains(&Item::Turn("t20".into())));
 }
 
+/// The rows of the transcript zone of a 60 by 24 screen with no plan: the
+/// screen less the box and the two status rows.
+const ZONE_ROWS: usize = HEIGHT as usize - 5;
+
+/// The twenty turns of [`many`], then a daemon turn whose brief is forty
+/// lines: one head row, closed, that opens to the whole brief.
+fn many_and_a_brief() -> Vec<Value> {
+    let brief: String = (1..=40).map(|n| format!("brief line {n}\n\n")).collect();
+    let mut turns = many();
+    turns.push(turn(
+        "t21",
+        "completed",
+        json!({
+            "prompt": {"id": "t21", "source": "daemon", "text": brief, "content": []},
+            "activity": {"steps": 1, "tool_calls": 0, "files_changed": 0, "failed": 0,
+                         "cancelled": 0, "thoughts": 0, "subagents": 0},
+            "answer": [{"type": "text", "text": "briefed"}]
+        }),
+    ));
+    turns
+}
+
+/// The screen row of the first row that holds `text`.
+fn row_of(screen: &[String], text: &str) -> u16 {
+    screen
+        .iter()
+        .position(|row| row.contains(text))
+        .unwrap_or_else(|| panic!("no row holds {text}: {screen:#?}")) as u16
+}
+
+#[test]
+fn after_a_block_closes_the_next_wheel_notch_or_page_key_moves_the_view_at_once() {
+    for (up, lines) in [
+        (wheel(MouseEventKind::ScrollUp), 3),
+        (key(KeyCode::PageUp), ZONE_ROWS - 1),
+    ] {
+        let mut app = app_with(many_and_a_brief());
+        let head = row_of(&draw(&app, WIDTH, HEIGHT), "» daemon");
+        app.event(click(head));
+        draw(&app, WIDTH, HEIGHT);
+        // Down into the open brief, then close it from its head row.
+        for _ in 0..3 {
+            app.event(wheel(MouseEventKind::ScrollDown));
+            draw(&app, WIDTH, HEIGHT);
+        }
+        app.event(click(head - 9));
+        let closed = draw(&app, WIDTH, HEIGHT);
+        assert!(!closed.iter().any(|row| row.contains("brief line 2")));
+
+        app.event(up);
+        let moved = draw(&app, WIDTH, HEIGHT);
+        assert_eq!(
+            moved[lines..ZONE_ROWS],
+            closed[..ZONE_ROWS - lines],
+            "{lines} lines up at once: {moved:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows() {
+    let mut app = app_with(many_and_a_brief());
+    let head = row_of(&draw(&app, WIDTH, HEIGHT), "» daemon");
+
+    app.event(click(head));
+    let open = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(row_of(&open, "» daemon"), head, "{open:#?}");
+    assert!(open.iter().any(|row| row.contains("brief line 1")));
+
+    app.event(click(head));
+    let closed = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(row_of(&closed, "» daemon"), head, "{closed:#?}");
+
+    // The click left the keys with the transcript, the cursor on the head.
+    app.event(key(KeyCode::Enter));
+    let by_key = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(app.cursor, Some(Item::Prompt("t21".into())));
+    assert_eq!(row_of(&by_key, "» daemon"), head, "{by_key:#?}");
+    app.event(key(KeyCode::Left));
+    assert_eq!(row_of(&draw(&app, WIDTH, HEIGHT), "» daemon"), head);
+}
+
+/// Twenty turns whose answers wrap to more lines at a narrower width.
+fn long_answers() -> Vec<Value> {
+    (1..=20)
+        .map(|n| {
+            done(
+                &format!("t{n:02}"),
+                &format!("prompt {n}"),
+                &format!("answer {n} {}", "word ".repeat(25)),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_resize_keeps_the_top_item_of_the_view_at_the_top() {
+    let mut app = app_with(long_answers());
+    draw(&app, WIDTH, HEIGHT);
+    app.event(key(KeyCode::Tab));
+    for _ in 0..10 {
+        app.event(key(KeyCode::Up));
+        draw(&app, WIDTH, HEIGHT);
+    }
+    assert_eq!(app.cursor, Some(Item::Turn("t10".into())));
+    let wide = draw(&app, WIDTH, HEIGHT);
+    assert!(wide[1].starts_with("  answer 10 "), "{wide:#?}");
+
+    for width in [40, 80] {
+        let resized = draw(&app, width, HEIGHT);
+        assert!(resized[1].starts_with("  answer 10 "), "{resized:#?}");
+    }
+}
+
+/// Eleven turns of one run each. The run of the first turn holds three
+/// messages, which the console reads when the run comes into view.
+fn an_older_run_and_ten_more() -> Vec<Value> {
+    let mut old_run = one_run();
+    old_run["messages"] = json!(3);
+    let old = turn("t01", "completed", json!({"segments": [old_run]}));
+    let filler = |n: usize| {
+        turn(
+            &format!("t{n:02}"),
+            "completed",
+            json!({"prompt": {"id": format!("t{n:02}"), "source": "console",
+                              "text": format!("Filler {n}\n\nmore\n\nend"), "content": []},
+                   "segments": [one_run()]}),
+        )
+    };
+    std::iter::once(old).chain((2..12).map(filler)).collect()
+}
+
+/// From the newest run up to the run of `t02`, then up three notches: the
+/// row under the head of the run of `t01` is at the top.
+fn up_to_the_older_run() -> Vec<TermEvent> {
+    let mut events = vec![key(KeyCode::Tab)];
+    events.extend((0..9).map(|_| key(KeyCode::Up)));
+    events.extend((0..3).map(|_| wheel(MouseEventKind::ScrollUp)));
+    events
+}
+
+#[tokio::test]
+async fn a_read_of_older_steps_keeps_the_top_item_of_the_view_in_place() {
+    let mut before = app_with(an_older_run_and_ten_more());
+    draw(&before, WIDTH, HEIGHT);
+    for event in up_to_the_older_run() {
+        before.event(event);
+        draw(&before, WIDTH, HEIGHT);
+    }
+    let unread = draw(&before, WIDTH, HEIGHT);
+    assert!(unread[0].contains("reading the steps…"), "{unread:#?}");
+
+    let said = |n: usize| message_step(&format!("m{n}"), &format!("Older message {n}"));
+    let read = [
+        call("c1", "t01", "Older command", "completed"),
+        said(1),
+        said(2),
+        said(3),
+    ];
+    let mut stub = Stub::default();
+    stub.steps.lock().unwrap().push((
+        "t01".into(),
+        read.into_iter()
+            .map(|step| serde_json::from_value(step).unwrap())
+            .collect(),
+    ));
+    let mut app = App::new("s1");
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![snap(1, an_older_run_and_ten_more())],
+        up_to_the_older_run(),
+    )
+    .await;
+
+    assert!(app.runs.contains_key(&Item::Run {
+        turn: "t01".into(),
+        lane: MAIN_LANE.into(),
+        first: "c1".into(),
+    }));
+    // Above the top, the read put the messages. The view is as it was, less
+    // the row that said the read was under way.
+    assert_eq!(screen[1..ZONE_ROWS], unread[1..ZONE_ROWS]);
+}
+
+/// A running turn: a run whose one step runs, then a message of eighty lines.
+fn a_live_step_over_a_long_message(status: &str) -> Value {
+    let said: String = (1..=40).map(|n| format!("said {n}\n\n")).collect();
+    let mut run = run_between("c1", Some("m1"));
+    let running = u64::from(status == "running");
+    run["running"] = json!(running);
+    run["completed"] = json!(1 - running);
+    turn(
+        "t1",
+        "running",
+        json!({
+            "segments": [run, {"type": "message", "id": "m1"}],
+            "steps": [call("c1", "t1", "Live command", status), message_step("m1", &said)]
+        }),
+    )
+}
+
+#[test]
+fn a_step_that_moves_into_a_closed_run_above_the_view_keeps_the_view_in_place() {
+    let mut app = app_with(vec![a_live_step_over_a_long_message("running")]);
+    assert!(
+        draw(&app, WIDTH, HEIGHT)
+            .iter()
+            .all(|row| !row.contains("Live command"))
+    );
+    app.event(key(KeyCode::PageUp));
+    let held = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        held.iter().all(|row| !row.contains("Live command")),
+        "{held:#?}"
+    );
+
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "turn_upsert", "turn": a_live_step_over_a_long_message("completed")}]),
+    )));
+
+    assert_eq!(draw(&app, WIDTH, HEIGHT)[..ZONE_ROWS], held[..ZONE_ROWS]);
+}
+
+/// A running turn whose run shows three live steps.
+fn three_live_steps() -> Value {
+    let mut run = one_run();
+    run["running"] = json!(3);
+    run["completed"] = json!(0);
+    turn(
+        "t1",
+        "running",
+        json!({
+            "segments": [run],
+            "steps": [
+                call("c1", "t1", "First", "running"),
+                call("c2", "t1", "Second", "running"),
+                call("c3", "t1", "Third", "running"),
+            ]
+        }),
+    )
+}
+
+fn step_item(step: &str) -> Item {
+    Item::Step {
+        turn: "t1".into(),
+        step: step.into(),
+    }
+}
+
+#[test]
+fn the_cursor_stays_on_its_item_as_the_stream_changes_and_goes_to_the_nearest_drawn_item() {
+    let mut app = app_with(vec![three_live_steps()]);
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Up));
+    assert_eq!(app.cursor, Some(step_item("c2")));
+
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "item_upsert", "step": call("c3", "t1", "Third", "completed")}]),
+    )));
+    assert_eq!(app.cursor, Some(step_item("c2")));
+
+    // The step goes into the closed run, and the cursor to the step above.
+    app.frame(Frame::Update(update(
+        3,
+        json!([{"op": "item_upsert", "step": call("c2", "t1", "Second", "completed")}]),
+    )));
+    assert_eq!(app.cursor, Some(step_item("c1")));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        !screen.iter().any(|row| row.contains("Second")),
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn left_on_a_step_with_no_run_above_it_keeps_the_cursor_on_a_drawn_item() {
+    let note = step(
+        "note",
+        "n1",
+        "t1",
+        json!({"severity": "warning", "text": "disk almost full"}),
+    );
+    let mut app = app_with(vec![turn(
+        "t1",
+        "completed",
+        json!({
+            "segments": [{"type": "message", "id": "m1"}],
+            "shown": [message_step("m1", "Said")],
+            "notices": [note]
+        }),
+    )]);
+    app.event(key(KeyCode::Tab));
+    assert_eq!(app.cursor, Some(step_item("n1")));
+
+    app.event(key(KeyCode::Left));
+
+    assert_eq!(app.cursor, Some(step_item("n1")));
+    assert!(app.items().contains(&step_item("n1")));
+}
+
+#[test]
+fn a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_them() {
+    let sign = "↓ new lines below";
+    let newest = |app: &mut App, rev: u64, n: usize| {
+        let id = format!("t{n}");
+        app.frame(Frame::Update(update(
+            rev,
+            json!([{"op": "turn_upsert",
+                    "turn": done(&id, &format!("prompt {n}"), &format!("answer {n}"))}]),
+        )));
+    };
+    let mut app = app_with(many());
+    draw(&app, WIDTH, HEIGHT);
+    app.event(wheel(MouseEventKind::ScrollUp));
+    let held = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&held, sign), 0, "{held:#?}");
+
+    newest(&mut app, 2, 21);
+    let signed = draw(&app, WIDTH, HEIGHT);
+    assert!(signed[ZONE_ROWS - 1].contains(sign), "{signed:#?}");
+    assert_eq!(signed[..ZONE_ROWS - 1], held[..ZONE_ROWS - 1]);
+    assert_eq!(count(&signed, "answer 21"), 0);
+
+    app.event(key(KeyCode::End));
+    let end = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&end, sign), 0, "{end:#?}");
+    assert_eq!(count(&end, "answer 21"), 1, "{end:#?}");
+
+    app.event(wheel(MouseEventKind::ScrollUp));
+    draw(&app, WIDTH, HEIGHT);
+    newest(&mut app, 3, 22);
+    let signed = draw(&app, WIDTH, HEIGHT);
+    app.event(click(row_of(&signed, sign)));
+    let clicked = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&clicked, sign), 0, "{clicked:#?}");
+    assert_eq!(count(&clicked, "answer 22"), 1, "{clicked:#?}");
+
+    // At the end, the view follows the new lines.
+    newest(&mut app, 4, 23);
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "answer 23"), 1);
+}
+
 fn permission() -> Value {
     step(
         "permission",
@@ -2897,7 +3242,7 @@ fn every_entry_of_a_checklist_taller_than_its_room_is_reached_with_the_wheel() {
         "{screen:#?}"
     );
     // The wheel over the plan leaves the transcript where it was.
-    assert_eq!(app.scroll.get(), None);
+    assert!(app.follows());
 }
 
 #[test]

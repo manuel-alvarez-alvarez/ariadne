@@ -266,14 +266,20 @@ the item at the cursor is reversed. `?` lists the keys of each zone.
 | ← | Closes the open item, or moves the cursor from a step to its turn |
 | `r` | Shows the raw input and raw output of the tool call at the cursor |
 | `y` | Copies the item at the cursor as `ariadne session logs` prints it, to the clipboard of the terminal (OSC 52) |
-| Home, End | Moves the cursor to the first or the newest turn |
+| Home, End | Moves the cursor to the first or the newest turn. End also returns the transcript to its newest line |
 | Enter, on a subagent row | Opens the tab of the subagent |
 
 The wheel scrolls the transcript three lines, in both zones. Over an open
 checklist of the plan, it scrolls the checklist instead. A click on a
-turn or a step opens or closes it, and moves the cursor there. A transcript
-scrolled to its end follows the new lines. A resize draws the whole screen
-again at the new size, and loses no line.
+turn or a step opens or closes it, and moves the cursor there. Its head row
+stays on the same screen row. A transcript scrolled to its end follows the
+new lines. Away from the end, the transcript moves only when you move it:
+lines that come above the screen, such as older steps as they are read, do
+not move it. When new lines come at the end, the last row of the transcript
+says `↓ new lines below`. End, or a click on that row, returns to the newest
+line. In the input zone, End does this while the box is empty. A resize draws
+the whole screen again at the new size, keeps the top item at the top, and
+loses no line.
 
 The input box has a dim rule above and below it. Its prompt is `❯ `, and
 continued rows align under the text. An empty box says `Tell the agent what

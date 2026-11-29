@@ -657,7 +657,8 @@ async fn a_resize_redraws_at_the_new_size() {
 }
 
 /// A click on a run's handle opens its steps through the steps route.
-/// A second click on the handle closes them.
+/// A second click on the handle closes them. The handle stays on the
+/// clicked row while the view follows the end.
 #[tokio::test]
 async fn a_click_message_opens_and_closes_the_run_under_it() {
     let (_dir, _stub, _h, session, address) = idle_daemon().await;
@@ -679,20 +680,21 @@ async fn a_click_message_opens_and_closes_the_run_under_it() {
         .position(|row| row.contains("▸ tools"))
         .unwrap() as u16;
     client.mouse(TerminalMouse::Click, 4, row).await;
+    let on_its_row = |screen: &str, handle: &str| {
+        screen
+            .lines()
+            .nth(usize::from(row))
+            .is_some_and(|line| line.contains(handle))
+    };
     client
         .read_until("the steps of the clicked run", |screen| {
-            screen.contains("▾ tools") && has_step(screen)
+            on_its_row(screen, "▾ tools") && has_step(screen)
         })
         .await;
-    let row = client
-        .screen()
-        .lines()
-        .position(|row| row.contains("▾ tools"))
-        .unwrap() as u16;
     client.mouse(TerminalMouse::Click, 4, row).await;
     client
         .read_until("the clicked run closed again", |screen| {
-            !has_step(screen) && screen.contains("done")
+            !has_step(screen) && on_its_row(screen, "▸ tools") && screen.contains("done")
         })
         .await;
 }
