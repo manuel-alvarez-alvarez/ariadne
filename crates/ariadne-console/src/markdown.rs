@@ -7,6 +7,8 @@
 //! the scopes of that grammar, mapped onto the pane's ANSI palette. No theme
 //! is loaded, so the terminal's own theme decides every hue.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -24,8 +26,69 @@ use crate::wrap::{cut, wrap_exact, wrap_words};
 
 /// Render `text` as markdown, wrapped to `width` columns.
 pub fn render(text: &str, width: usize) -> Vec<Line<'static>> {
+    #[cfg(test)]
+    RENDERS.with(|renders| renders.set(renders.get() + 1));
     let (prepared, regions) = trust_regions(text);
     Writer::new(width.max(1)).run_prose(&prepared, &regions)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread rendered markdown.
+    pub(crate) static RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Markdown drawn once for each text and width. [`render`] is a pure
+/// function of both, so the lines of a text drawn before at the same width
+/// are the same lines.
+#[derive(Default)]
+pub(crate) struct Memo {
+    /// The lines rendered or reused since the last [`Memo::sweep`], by width
+    /// and text.
+    now: RefCell<Lines>,
+    /// The lines of the pass before it, which a lookup moves to `now`.
+    last: RefCell<Lines>,
+}
+
+type Lines = HashMap<usize, HashMap<String, Vec<Line<'static>>>>;
+
+impl Memo {
+    /// [`render`], from the lines of an earlier call where it had them.
+    pub(crate) fn render(&self, text: &str, width: usize) -> Vec<Line<'static>> {
+        if let Some(lines) = self.now.borrow().get(&width).and_then(|at| at.get(text)) {
+            return lines.clone();
+        }
+        let lines = self
+            .last
+            .borrow_mut()
+            .get_mut(&width)
+            .and_then(|at| at.remove(text))
+            .unwrap_or_else(|| render(text, width));
+        self.now
+            .borrow_mut()
+            .entry(width)
+            .or_default()
+            .insert(text.to_string(), lines.clone());
+        lines
+    }
+
+    /// [`styled_render`], from the lines of an earlier call where it had
+    /// them.
+    pub(crate) fn styled(&self, text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+        let mut lines = self.render(text, width);
+        for line in &mut lines {
+            for span in &mut line.spans {
+                span.style = style.patch(span.style);
+            }
+        }
+        lines
+    }
+
+    /// Forget each text that no call asked for since the sweep before, so
+    /// the memo holds no more than two passes of the screen.
+    pub(crate) fn sweep(&self) {
+        *self.last.borrow_mut() = std::mem::take(&mut *self.now.borrow_mut());
+    }
 }
 
 /// Render `text` as markdown with `style` under each span, so a lead

@@ -55,6 +55,7 @@ mod draw;
 mod form;
 mod history;
 mod input;
+mod reads;
 mod runs;
 mod scroll;
 mod status;
@@ -98,32 +99,32 @@ pub enum Frame {
 }
 
 /// What the console sends to the session and reads from it, over whichever
-/// transport the host has.
+/// transport the host has. Each method takes `&self`: the reads of the host
+/// run while the console takes keys and sends (008, rule 63).
 pub trait Host {
     /// Post a typed prompt, or the id of the option a permission was
     /// answered with. The error is what the console says about a post that
     /// did not arrive, in words a person reads.
-    fn send(&mut self, text: String) -> impl Future<Output = Result<(), String>> + Send;
+    fn send(&self, text: String) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Answer the agent's question `question_id` (021).
     fn answer(
-        &mut self,
+        &self,
         question_id: &str,
         answer: AnswerQuestionRequest,
     ) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Cancel the running turn. A turn that ended between the key and the
     /// post has nothing to cancel, and that is not a failure.
-    fn cancel(&mut self) -> impl Future<Output = ()> + Send;
+    fn cancel(&self) -> impl Future<Output = ()> + Send;
 
     /// Every step of a closed turn, oldest first: the view holds the steps
     /// of the running turn alone.
-    fn steps(&mut self, turn_id: &str)
-    -> impl Future<Output = Result<Vec<StepDto>, String>> + Send;
+    fn steps(&self, turn_id: &str) -> impl Future<Output = Result<Vec<StepDto>, String>> + Send;
 
     /// One page of a lane, oldest first, before the supplied cursor.
     fn step_page(
-        &mut self,
+        &self,
         turn_id: &str,
         before: Option<String>,
         lane: &str,
@@ -162,7 +163,7 @@ pub trait Host {
 
     /// The trajectory header of a subagent lane, where the host supports it.
     fn lane_turn(
-        &mut self,
+        &self,
         turn_id: &str,
         lane: &str,
     ) -> impl Future<Output = Result<Option<TurnDto>, String>> + Send {
@@ -174,7 +175,7 @@ pub trait Host {
     /// oldest first. A host that cannot read them says so, and the
     /// subagent opens to the steps the view holds.
     fn subagent_steps(
-        &mut self,
+        &self,
         turn_id: &str,
         subagent_id: &str,
     ) -> impl Future<Output = Result<Vec<StepDto>, String>> + Send {
@@ -186,7 +187,7 @@ pub trait Host {
     /// and raw output where `raw` asks for them (040). A host that cannot
     /// read it says so, and the step opens to its preview.
     fn detail(
-        &mut self,
+        &self,
         step_id: &str,
         raw: bool,
     ) -> impl Future<Output = Result<ToolCallDetailDto, String>> + Send {
@@ -195,10 +196,10 @@ pub trait Host {
     }
 
     /// The open questions of the session, with the form each one asks.
-    fn questions(&mut self) -> impl Future<Output = Result<Vec<QuestionDto>, String>> + Send;
+    fn questions(&self) -> impl Future<Output = Result<Vec<QuestionDto>, String>> + Send;
 
     /// Put `text` on the clipboard of the terminal.
-    fn copy(&mut self, text: String);
+    fn copy(&self, text: String);
 }
 
 /// What a key or a click asked the console to do.
@@ -441,6 +442,8 @@ pub struct App {
     /// The drawn answers of turns, by turn id: the width and the text they
     /// were drawn for, and their lines.
     answers: RefCell<HashMap<String, Drawn>>,
+    /// The markdown of the blocks drawn, by text and width.
+    markdown: crate::markdown::Memo,
     input: Input,
     /// The pick of the slash-command suggestion list.
     suggested: usize,
@@ -518,6 +521,7 @@ impl App {
             reveal: Cell::new(false),
             layout: RefCell::new(Layout::default()),
             answers: RefCell::new(HashMap::new()),
+            markdown: crate::markdown::Memo::default(),
             input: Input::default(),
             suggested: 0,
             scrolled: Cell::new(0),
@@ -1656,6 +1660,8 @@ fn is_live(step: &StepDto) -> bool {
 /// One turn of the loop: whichever of the things the console waits on
 /// happened first.
 enum Step {
+    /// A read of the host ended, with its number.
+    Read(u64, reads::Read),
     Frame(Frame),
     Ended,
     Event(TermEvent),
@@ -1680,11 +1686,10 @@ where
     B: Backend,
     B::Error: Send + Sync + 'static,
     S: Stream<Item = Result<Frame>>,
-    H: Host,
+    H: Host + Sync,
     E: Stream<Item = std::io::Result<TermEvent>> + Unpin,
 {
     let mut source = std::pin::pin!(source);
-    let mut events = events;
     let mut ticker = interval(TICK);
 
     // The stream opens with its snapshot. Take it before any key, so the
@@ -1698,92 +1703,47 @@ where
         return Ok(());
     }
 
+    // The frames and the terminal events in turn, so a stream that sends
+    // with no pause leaves room for each key and click.
+    let frames = source
+        .map(|frame| frame.map(Step::Frame))
+        .chain(futures_util::stream::once(async { Ok(Step::Ended) }));
+    let events = events
+        .map(|event| match event {
+            Ok(event) => Ok(Step::Event(event)),
+            Err(_) => Ok(Step::Closed),
+        })
+        .chain(futures_util::stream::once(async { Ok(Step::Closed) }));
+    let mut steps = std::pin::pin!(futures_util::stream::select(frames, events));
+    let host: &H = host;
+    let mut reads = reads::Reads::new();
+
+    // Each pass draws the screen one time, starts the reads it asks for,
+    // and takes one event: a read that ended, a frame, a terminal event or
+    // a tick. A read that has ended goes first, and one still under way
+    // holds back nothing.
     loop {
         terminal.draw(|frame| app.render(frame))?;
         app.settle_runs();
-        while let Some((item, run)) = app.run_loads.pop_front() {
-            let Item::Run { turn, lane, .. } = &item else {
-                continue;
-            };
-            let mut before = run.before.clone();
-            let mut steps = Vec::new();
-            let result = loop {
-                match host.step_page(turn, before.clone(), lane, 200).await {
-                    Ok(page) => {
-                        let first = page.steps.first().map(|step| step_id(step).to_string());
-                        // The page ends at the step before `before`, so the
-                        // run opens in it where its first step is there.
-                        let opens = page.steps.iter().position(|step| step_id(step) == run.id);
-                        let reached = opens.is_some() || first.is_none();
-                        let earlier = page.earlier_steps;
-                        let mut page = page.steps;
-                        steps.splice(0..0, page.split_off(opens.unwrap_or(0)));
-                        if reached || earlier == 0 {
-                            break Ok(steps);
-                        }
-                        if first == before {
-                            break Err("the steps cursor did not advance".to_string());
-                        }
-                        before = first;
-                    }
-                    Err(reason) => break Err(reason),
-                }
-            };
-            app.runs.insert(item, runs::Read { result });
-        }
-        while let Some(turn) = app.next_load() {
-            match host.steps(&turn).await {
-                Ok(steps) => app.steps_read(turn, steps),
-                Err(reason) => app.failed(&reason),
-            }
-        }
-        while let Some(lane) = app.next_lane() {
-            // A host that cannot read them leaves the subagent with the
-            // live steps the view holds.
-            match host.lane_turn(&lane.0, &lane.1).await {
-                Ok(Some(mut turn)) => {
-                    turn.lane = lane.1.clone();
-                    app.lane_turns.insert(lane, turn);
-                    app.settle_runs();
-                }
-                Ok(None) => {
-                    let steps = host.subagent_steps(&lane.0, &lane.1).await;
-                    app.lane_read(lane, steps.unwrap_or_default());
-                }
-                Err(reason) => app.failed(&reason),
-            }
-        }
-        while let Some((step, raw)) = app.next_detail() {
-            let detail = host.detail(&step, raw).await;
-            app.detail_read(step, raw, detail);
-        }
-        if app.wants_questions() {
-            match host.questions().await {
-                Ok(questions) => app.questions_read(questions),
-                Err(reason) => {
-                    app.question_failures += 1;
-                    app.asked_questions.clear();
-                    app.failed(&reason);
-                }
-            }
-        }
-        terminal.draw(|frame| app.render(frame))?;
+        reads.start(app, host);
 
         let step = tokio::select! {
             biased;
-            frame = source.next() => match frame {
-                Some(frame) => Step::Frame(frame?),
-                None => Step::Ended,
-            },
-            event = events.next() => match event {
-                Some(Ok(event)) => Step::Event(event),
-                Some(Err(_)) | None => Step::Closed,
-            },
+            Some((number, read)) = reads.under_way().next() => Step::Read(number, read),
+            step = steps.next() => step.unwrap_or(Ok(Step::Ended))?,
             _ = ticker.tick() => Step::Tick,
         };
 
         match step {
+            Step::Read(number, read) => {
+                if let Some(read) = reads.ended(number, read) {
+                    app.took(read);
+                }
+            }
             Step::Frame(frame) => {
+                if matches!(frame, Frame::Snapshot(..)) {
+                    reads.reconnected();
+                }
                 if app.frame(frame) {
                     return Ok(());
                 }

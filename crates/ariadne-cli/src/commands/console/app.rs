@@ -250,7 +250,7 @@ struct Posts<'a> {
 }
 
 impl Host for Posts<'_> {
-    async fn send(&mut self, text: String) -> Result<(), String> {
+    async fn send(&self, text: String) -> Result<(), String> {
         self.client
             .send_no_content(
                 http::Method::POST,
@@ -261,11 +261,7 @@ impl Host for Posts<'_> {
             .map_err(|e| e.human())
     }
 
-    async fn answer(
-        &mut self,
-        question_id: &str,
-        answer: AnswerQuestionRequest,
-    ) -> Result<(), String> {
+    async fn answer(&self, question_id: &str, answer: AnswerQuestionRequest) -> Result<(), String> {
         self.client
             .send_no_content(
                 http::Method::POST,
@@ -276,7 +272,7 @@ impl Host for Posts<'_> {
             .map_err(|e| e.human())
     }
 
-    async fn cancel(&mut self) {
+    async fn cancel(&self) {
         // A turn that ended between the key and the post has nothing to
         // cancel, and says so with a 409: not a failure of the console.
         let _ = self
@@ -289,14 +285,14 @@ impl Host for Posts<'_> {
             .await;
     }
 
-    async fn steps(&mut self, turn_id: &str) -> Result<Vec<StepDto>, String> {
+    async fn steps(&self, turn_id: &str) -> Result<Vec<StepDto>, String> {
         transcript::all_steps(self.client, self.id, turn_id)
             .await
             .map_err(|e| format!("the steps of the turn could not be read: {e}"))
     }
 
     async fn subagent_steps(
-        &mut self,
+        &self,
         turn_id: &str,
         subagent_id: &str,
     ) -> Result<Vec<StepDto>, String> {
@@ -306,7 +302,7 @@ impl Host for Posts<'_> {
     }
 
     async fn lane_turn(
-        &mut self,
+        &self,
         turn_id: &str,
         lane: &str,
     ) -> Result<Option<ariadne_api::trajectory::TurnDto>, String> {
@@ -338,7 +334,7 @@ impl Host for Posts<'_> {
     }
 
     async fn step_page(
-        &mut self,
+        &self,
         turn_id: &str,
         before: Option<String>,
         lane: &str,
@@ -359,21 +355,21 @@ impl Host for Posts<'_> {
             .map_err(|error| format!("the steps could not be read: {}", error.human()))
     }
 
-    async fn detail(&mut self, step_id: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
+    async fn detail(&self, step_id: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
         self.client
             .trajectory_item(self.id, step_id, &TrajectoryItemQuery { raw })
             .await
             .map_err(|e| format!("the detail of the step could not be read: {}", e.human()))
     }
 
-    async fn questions(&mut self) -> Result<Vec<QuestionDto>, String> {
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
         self.client
             .get_json(&format!("/v1/sessions/{}/questions", self.id))
             .await
             .map_err(|e| e.human())
     }
 
-    fn copy(&mut self, text: String) {
+    fn copy(&self, text: String) {
         let mut out = std::io::stdout();
         let _ = out.write_all(osc52(&text).as_bytes());
         let _ = out.flush();
@@ -537,25 +533,25 @@ mod tests {
     struct Quiet;
 
     impl Host for Quiet {
-        async fn send(&mut self, _: String) -> Result<(), String> {
+        async fn send(&self, _: String) -> Result<(), String> {
             Ok(())
         }
 
-        async fn answer(&mut self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
+        async fn answer(&self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
             Ok(())
         }
 
-        async fn cancel(&mut self) {}
+        async fn cancel(&self) {}
 
-        async fn steps(&mut self, _: &str) -> Result<Vec<StepDto>, String> {
+        async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
             Ok(Vec::new())
         }
 
-        async fn questions(&mut self) -> Result<Vec<QuestionDto>, String> {
+        async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
             Ok(Vec::new())
         }
 
-        fn copy(&mut self, _: String) {}
+        fn copy(&self, _: String) {}
     }
 
     fn snapshot(rev: u64) -> serde_json::Value {
@@ -787,7 +783,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = Client::tcp(format!("http://{address}"));
-        let mut host = Posts {
+        let host = Posts {
             client: &client,
             id: "s1",
         };
@@ -832,7 +828,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = Client::tcp(format!("http://{address}"));
-        let mut host = Posts {
+        let host = Posts {
             client: &client,
             id: "s1",
         };
