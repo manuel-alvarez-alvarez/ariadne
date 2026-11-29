@@ -687,7 +687,7 @@ console or to complete the goal. The item goes when the goal leaves `active`,
 or when a task of the goal is no longer finished or cancelled. The daemon
 keeps the mark in memory, so a restart counts the intervals again.
 
-`scheduler_attention.rs::a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed`
+`scheduler_attention.rs::flaky::a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed`
 proves the item and its text. `scheduler_attention.rs::the_goal_done_item_goes_when_the_goal_is_completed`
 and `scheduler_attention.rs::the_goal_done_item_goes_when_a_task_is_open_again`
 prove both removals. `scheduler_attention.rs::the_goal_done_item_appears_while_the_orchestrator_runs`

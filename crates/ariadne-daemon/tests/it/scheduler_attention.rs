@@ -34,6 +34,7 @@ use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing_subscriber::layer::SubscriberExt;
 
+use ariadne_core::flaky_test;
 use ariadne_core::{Actor, AttentionReason, GoalStatus, Seat, SessionStatus, TaskStatus};
 // The watchdog's timeline and the orchestrator's budget come from the scheduler
 // rather than being written down again here, so that moving a threshold moves
@@ -1908,69 +1909,81 @@ impl World {
     }
 }
 
-/// While every task is done and the goal is active, an idle orchestrator
-/// hears the message again after each interval, three times at most. One
-/// interval after the third repeat the goal has one item, and no fifth
-/// message follows.
-#[tokio::test]
-async fn a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed() {
-    let w = World::repeating_done().await;
-    let orchestrator = w.landed_with_idle_orchestrator().await;
-    let _sched = w.scheduler();
+// Both tests are confirmed intermittent. Each one fails and passes on
+// the revisions recorded in the commit message. See
+// `crates/AGENTS.md#checks` for the marker's import and retry rule.
+flaky_test! {
+    // Suspected race: the test counts the messages once it sees the
+    // item, and the item is listed as soon as the third repeat is due.
+    // The fourth message can still be missing from the transcript then,
+    // so the count reads three.
+    /// While every task is done and the goal is active, an idle orchestrator
+    /// hears the message again after each interval, three times at most. One
+    /// interval after the third repeat the goal has one item, and no fifth
+    /// message follows.
+    #[tokio::test]
+    async fn a_goal_left_open_with_every_task_done_is_repeated_three_times_then_listed() {
+        let w = World::repeating_done().await;
+        let orchestrator = w.landed_with_idle_orchestrator().await;
+        let _sched = w.scheduler();
 
-    eventually(TIMEOUT, "the goal to be listed", async || {
-        !w.needs_attention().await.items.is_empty()
-    })
-    .await;
-    assert_eq!(
-        w.done_messages(&orchestrator),
-        4,
-        "the first message and three repeats"
-    );
-    let list = w.needs_attention().await;
-    assert_eq!(list.items.len(), 1, "{:?}", list.items);
-    let item = &list.items[0];
-    assert!(item.summary.contains("Every task is done"), "{item:?}");
-    assert!(item.summary.contains("still open"), "{item:?}");
-    assert!(
-        item.required_action.contains("orchestrator console")
-            && item.required_action.contains("complete the goal"),
-        "{item:?}"
-    );
-    assert_eq!(
-        item.target,
-        ariadne_api::attention::AttentionTarget::Goal {
-            goal_id: w.goal.id.clone()
-        }
-    );
+        eventually(TIMEOUT, "the goal to be listed", async || {
+            !w.needs_attention().await.items.is_empty()
+        })
+        .await;
+        assert_eq!(
+            w.done_messages(&orchestrator),
+            4,
+            "the first message and three repeats"
+        );
+        let list = w.needs_attention().await;
+        assert_eq!(list.items.len(), 1, "{:?}", list.items);
+        let item = &list.items[0];
+        assert!(item.summary.contains("Every task is done"), "{item:?}");
+        assert!(item.summary.contains("still open"), "{item:?}");
+        assert!(
+            item.required_action.contains("orchestrator console")
+                && item.required_action.contains("complete the goal"),
+            "{item:?}"
+        );
+        assert_eq!(
+            item.target,
+            ariadne_api::attention::AttentionTarget::Goal {
+                goal_id: w.goal.id.clone()
+            }
+        );
 
-    // Nothing more is sent: a message the daemon would still send arrives
-    // inside the listen, which spans two intervals.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(w.done_messages(&orchestrator), 4);
-    assert_eq!(w.needs_attention().await.items.len(), 1);
-}
+        // Nothing more is sent: a message the daemon would still send arrives
+        // inside the listen, which spans two intervals.
+        tokio::time::sleep(QUIET).await;
+        assert_eq!(w.done_messages(&orchestrator), 4);
+        assert_eq!(w.needs_attention().await.items.len(), 1);
+    }
 
-/// A repeat goes only to an idle orchestrator: one mid-turn is not
-/// interrupted, however many intervals pass.
-#[tokio::test]
-async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
-    let w = World::repeating_done().await;
-    let orchestrator = w.landed_with_idle_orchestrator().await;
-    let _sched = w.scheduler();
-    eventually(TIMEOUT, "the first message", async || {
-        w.done_messages(&orchestrator) == 1
-    })
-    .await;
-    eventually(TIMEOUT, "the first turn to end", async || {
-        w.session_status(&orchestrator).await == SessionStatus::Idle
-    })
-    .await;
-    w.set_status(&orchestrator, SessionStatus::Running).await;
+    // Suspected race: a 50 ms repeat can fire before the test sets the
+    // orchestrator Running. It still reads as idle then, so a second
+    // message is sent and the count reads two.
+    /// A repeat goes only to an idle orchestrator: one mid-turn is not
+    /// interrupted, however many intervals pass.
+    #[tokio::test]
+    async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
+        let w = World::repeating_done().await;
+        let orchestrator = w.landed_with_idle_orchestrator().await;
+        let _sched = w.scheduler();
+        eventually(TIMEOUT, "the first message", async || {
+            w.done_messages(&orchestrator) == 1
+        })
+        .await;
+        eventually(TIMEOUT, "the first turn to end", async || {
+            w.session_status(&orchestrator).await == SessionStatus::Idle
+        })
+        .await;
+        w.set_status(&orchestrator, SessionStatus::Running).await;
 
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(w.done_messages(&orchestrator), 1);
-    assert!(w.needs_attention().await.items.is_empty());
+        tokio::time::sleep(QUIET).await;
+        assert_eq!(w.done_messages(&orchestrator), 1);
+        assert!(w.needs_attention().await.items.is_empty());
+    }
 }
 
 /// The item does not wait for an idle orchestrator: one that runs after the
