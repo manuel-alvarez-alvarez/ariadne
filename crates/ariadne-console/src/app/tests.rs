@@ -926,19 +926,23 @@ async fn an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it(
         vec![key(KeyCode::Down)],
     )
     .await;
-    let header = screen
-        .iter()
-        .position(|row| row.contains("Which base branch?"))
-        .unwrap();
-    assert_eq!(
-        screen[header..header + 4],
-        [
-            "❯ Which base branch?",
-            "Codex needs your input.",
-            "    1. Main",
-            "  ❯ 2. Next"
-        ]
+    let rule = format!(
+        "{} question {}",
+        crate::theme::RULE,
+        crate::theme::RULE.repeat(WIDTH as usize - 11)
     );
+    assert_eq!(
+        rows_from(&screen, "─ question", 4),
+        [
+            rule.as_str(),
+            "    1. Main",
+            "  ❯ 2. Next",
+            &crate::theme::RULE.repeat(WIDTH as usize)
+        ],
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "Codex needs your input."), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "Which base branch?"), 0, "{screen:#?}");
 
     run(
         &mut app,
@@ -984,7 +988,7 @@ async fn the_active_question_and_choice_stay_visible_after_resize_and_answer() {
         .unwrap();
 
     let screen = rows(terminal.backend().buffer());
-    assert_eq!(count(&screen, "Which base branch?"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "─ question"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "❯ 1. Main"), 1, "{screen:#?}");
     let answers = stub.answers.lock().unwrap();
     assert_eq!(answers.len(), 1);
@@ -1007,6 +1011,66 @@ async fn escape_declines_the_open_question() {
     let answers = stub.answers.lock().unwrap();
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].1.action, QuestionAction::Decline);
+}
+
+#[test]
+fn a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_the_bar() {
+    let app = asked(three_fields());
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let label = "─ Which base branch? · 1 of 3 ○ ○ ○ ";
+    let rule = format!(
+        "{label}{}",
+        crate::theme::RULE.repeat(WIDTH as usize - label.chars().count())
+    );
+    assert_eq!(
+        rows_from(&screen, "─ Which base branch?", 3),
+        [
+            rule.as_str(),
+            "  ❯ 1. Main",
+            "    2. Next — the release line"
+        ],
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "Codex needs your input."), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line() {
+    let mut app = App::new("s1");
+    app.frame(asking());
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        rows_from(&screen, "─ question", 2)[1],
+        "  reading the question…",
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "Codex needs your input."), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_short_screen_keeps_the_rule_of_the_bar_and_the_selected_choice() {
+    let choices: Vec<Value> = (1..=8)
+        .map(|at| {
+            json!({"const": format!("c{at}"), "title": format!("Choice {at}"),
+                         "description": format!("About choice {at}")})
+        })
+        .collect();
+    let mut app = asked(json!({"type": "object", "properties": {
+        "pick": {"type": "string", "title": "Pick", "oneOf": choices}
+    }}));
+    for _ in 0..7 {
+        press(&mut app, KeyCode::Down);
+    }
+    let screen = draw(&app, WIDTH, 14);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("─ question"))
+        .unwrap_or_else(|| panic!("no rule in {screen:#?}"));
+    let picked = screen
+        .iter()
+        .position(|row| row == "  ❯ 8. Choice 8")
+        .unwrap_or_else(|| panic!("no picked choice in {screen:#?}"));
+    assert!(rule < picked, "{screen:#?}");
 }
 
 /// The three field shapes each adapter sends: a single-select `string` with
@@ -1922,7 +1986,7 @@ async fn the_strip_and_the_plan_line_come_before_an_open_question_and_the_input(
     };
     let strip = at(" ✓ Explore");
     let plan = at("▸ plan 0/1");
-    let question = at("Which base branch?");
+    let question = at("─ question");
     let input = at("❯ Tell the agent");
     assert_eq!(plan, strip + 1, "the plan line follows the strip");
     assert!(
@@ -3175,22 +3239,27 @@ fn the_permission_question_draws_as_markdown() {
 
 #[tokio::test]
 async fn the_text_of_a_question_form_draws_as_markdown() {
-    let mut question = form();
-    question.message = "Codex needs your **input**.".into();
     let mut app = App::new("s1");
     let mut stub = Stub {
-        questions: vec![question],
+        questions: vec![form()],
         ..Stub::default()
     };
+    let Frame::Snapshot(mut snapshot, rest) = asking() else {
+        panic!("asking is a snapshot");
+    };
+    let StepDto::Question(question) = &mut snapshot.turns[0].shown[0] else {
+        panic!("asking shows a question");
+    };
+    question.question = "Codex needs your **input**.".into();
     let screen = run(
         &mut app,
         &mut stub,
-        vec![asking()],
+        vec![Frame::Snapshot(snapshot, rest)],
         vec![key(KeyCode::Down)],
     )
     .await;
     assert!(
-        screen.iter().any(|row| row == "Codex needs your input."),
+        screen.iter().any(|row| row == "  Codex needs your input."),
         "{screen:#?}"
     );
 }
@@ -4628,6 +4697,115 @@ fn an_answered_segment_question_keeps_its_options_and_answer() {
         "Use main",
     ] {
         assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+}
+
+/// A turn whose question `q1` has `fields`, followed by the message `m1`.
+fn a_question_then_a_message(fields: Value) -> Value {
+    let mut extra = json!({
+        "question": "**Pick** a base", "hint": "Which base branch?", "state": "open",
+        "answer": null, "recommended": null, "recommendation_reason": null,
+        "options": [
+            {"id": "main", "label": "Main", "description": "Stable base"},
+            {"id": "next", "label": "Next", "description": "The release line"}
+        ]
+    });
+    extra
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    let question = step("question", "q1", "t1", extra);
+    let message = step(
+        "message",
+        "m1",
+        "t1",
+        json!({"content": [{"type": "text", "text": "Thanks."}]}),
+    );
+    turn(
+        "t1",
+        "completed",
+        json!({
+            "segments": [{"type": "question", "id": "q1"}, {"type": "message", "id": "m1"}],
+            "shown": [question, message]
+        }),
+    )
+}
+
+/// The rows of the transcript from the first row that holds `from`, `count` long.
+fn rows_from(screen: &[String], from: &str, count: usize) -> Vec<String> {
+    let at = screen
+        .iter()
+        .position(|row| row.contains(from))
+        .unwrap_or_else(|| panic!("no {from:?} in {screen:#?}"));
+    screen[at..at + count].to_vec()
+}
+
+#[test]
+fn a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message() {
+    let value = a_question_then_a_message(json!({
+        "state": "answered", "answer": "Which base branch?: next",
+        "recommended": "next", "recommendation_reason": "It has the *fix*."
+    }));
+    let screen = draw(&app_with(vec![value]), 90, 30);
+    assert_eq!(
+        rows_from(&screen, "? Question", 13),
+        [
+            "? Question",
+            "  Pick a base",
+            "  Which base branch?",
+            "  1. Main",
+            "     Stable base",
+            "  2. Next recommended",
+            "     The release line",
+            "     It has the fix.",
+            "❯ User",
+            "  Which base branch?: next",
+            "● Assistant",
+            "  Thanks.",
+            "",
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix() {
+    let value = a_question_then_a_message(json!({
+        "options": [{"id": "main", "label": "Main (Recommended)", "description": null}]
+    }));
+    let screen = draw(&app_with(vec![value]), 90, 30);
+    assert_eq!(
+        rows_from(&screen, "? Question", 5),
+        [
+            "? Question",
+            "  Pick a base",
+            "  Which base branch?",
+            "  1. Main recommended",
+            "● Assistant",
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn a_declined_or_cancelled_question_shows_one_status_line_and_no_answer() {
+    for state in ["declined", "cancelled"] {
+        let value = a_question_then_a_message(json!({"state": state}));
+        let screen = draw(&app_with(vec![value]), 90, 30);
+        assert_eq!(
+            rows_from(&screen, "The release line", 3),
+            [
+                "     The release line",
+                &format!("  {state}"),
+                "● Assistant"
+            ],
+            "{state}: {screen:#?}"
+        );
+        assert_eq!(
+            count(&screen, "❯ User"),
+            1,
+            "only the prompt: {state}: {screen:#?}"
+        );
     }
 }
 
