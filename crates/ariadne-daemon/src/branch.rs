@@ -46,16 +46,7 @@ use ariadne_store::Task;
 
 use crate::bus::{BusEvent, EventBus};
 use crate::gitwt::GitManager;
-
-/// How long a burst of filesystem events is held before the branch is
-/// resolved.
-///
-/// One commit writes the ref, its lock file and the reflog, and `git gc`
-/// rewrites `packed-refs` beside them. Resolving on each would ask git the
-/// same question several times over and, where the answer moved between two of
-/// them, publish the same head twice. Short enough that nobody watching a diff
-/// tab can tell the difference.
-const DEBOUNCE: Duration = Duration::from_millis(50);
+use crate::timeouts::Timeouts;
 
 /// The task branches the daemon is following, with one filesystem watch per
 /// repository.
@@ -66,6 +57,8 @@ const DEBOUNCE: Duration = Duration::from_millis(50);
 pub struct BranchWatchers {
     events: EventBus,
     git: GitManager,
+    /// How long a burst of filesystem events is held; [`Timeouts::branch_debounce`].
+    debounce: Duration,
     state: Mutex<State>,
 }
 
@@ -104,9 +97,16 @@ impl Drop for RepositoryWatch {
 
 impl BranchWatchers {
     pub fn new(events: EventBus) -> Self {
+        Self::with_timeouts(events, &Timeouts::default())
+    }
+
+    /// As [`Self::new`], holding a burst of filesystem events for
+    /// `timeouts.branch_debounce` before the branch is resolved.
+    pub fn with_timeouts(events: EventBus, timeouts: &Timeouts) -> Self {
         Self {
             events,
             git: GitManager,
+            debounce: timeouts.branch_debounce,
             state: Mutex::new(State {
                 branches: HashMap::new(),
                 repositories: HashMap::new(),
@@ -157,6 +157,7 @@ impl BranchWatchers {
                     repo.to_path_buf(),
                     changes.clone(),
                     ready_tx,
+                    self.debounce,
                 ));
                 RepositoryWatch {
                     changes,
@@ -297,6 +298,7 @@ async fn watch_repository(
     repo: PathBuf,
     changes: broadcast::Sender<()>,
     ready: watch::Sender<bool>,
+    debounce: Duration,
 ) {
     let git_dir = match git.common_dir(&repo).await {
         Ok(dir) => dir,
@@ -314,7 +316,7 @@ async fn watch_repository(
     let _ = ready.send(true);
 
     while rx.recv().await.is_some() {
-        tokio::time::sleep(DEBOUNCE).await;
+        tokio::time::sleep(debounce).await;
         while rx.try_recv().is_ok() {}
 
         // Recreate the backend after every burst. Git may have packed and
@@ -421,6 +423,19 @@ mod tests {
     /// waited on is a filesystem notification, a debounce and two `git`
     /// processes.
     const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// The timeouts a test passes: a burst of events is still held, only for
+    /// a few milliseconds instead of the production wait.
+    fn timeouts() -> Timeouts {
+        Timeouts {
+            branch_debounce: Duration::from_millis(5),
+            ..Timeouts::default()
+        }
+    }
+
+    fn quick(events: EventBus) -> BranchWatchers {
+        BranchWatchers::with_timeouts(events, &timeouts())
+    }
 
     fn sh(dir: &Path, cmd: &str) -> String {
         let out = Command::new("sh")
@@ -540,6 +555,8 @@ mod tests {
                 tokio::time::Instant::now() < deadline,
                 "the branch descriptors did not settle"
             );
+            // The 100 ms between `lsof` readings is kept as on main: no macOS
+            // run proves a shorter wait.
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
@@ -556,14 +573,19 @@ mod tests {
         );
     }
 
-    /// The head the next `task_branch_updated` carries.
-    async fn head_of(rx: &mut Receiver<BusEvent>) -> String {
+    /// The task and the head the next `task_branch_updated` carries.
+    async fn update_of(rx: &mut Receiver<BusEvent>) -> (String, String) {
         loop {
             let event = rx.recv().await.expect("bus closed").event;
             if let DomainEvent::TaskBranchUpdated(dto) = event {
-                return dto.head;
+                return (dto.task_id, dto.head);
             }
         }
+    }
+
+    /// The head the next `task_branch_updated` carries.
+    async fn head_of(rx: &mut Receiver<BusEvent>) -> String {
+        update_of(rx).await.1
     }
 
     /// The same, or a failed test.
@@ -580,10 +602,26 @@ mod tests {
     /// the one its baseline picks up rather than the one it reports.
     /// Committing again is what tells "not armed yet" from "armed and quiet".
     async fn commit_until_seen(repo: &Path, rx: &mut Receiver<BusEvent>) {
-        for n in 0..40 {
+        let mut committed = Vec::new();
+        for n in 0..100 {
             let head = commit(repo, &format!("armed{n}"));
-            if let Ok(seen) = tokio::time::timeout(Duration::from_millis(500), head_of(rx)).await {
-                assert_eq!(seen, head, "the watch reported a head nobody committed");
+            committed.push(head.clone());
+            // A head reported late for an earlier commit is skipped, not a
+            // failure: only a head nobody committed is.
+            let seen = tokio::time::timeout(Duration::from_millis(100), async {
+                loop {
+                    let seen = head_of(rx).await;
+                    assert!(
+                        committed.contains(&seen),
+                        "the watch reported a head nobody committed"
+                    );
+                    if seen == head {
+                        return;
+                    }
+                }
+            })
+            .await;
+            if seen.is_ok() {
                 return;
             }
         }
@@ -602,15 +640,16 @@ mod tests {
         let repo = repo(dir.path());
         let events = EventBus::new();
         let mut rx = events.subscribe();
-        let watchers = BranchWatchers::new(events);
+        let watchers = quick(events);
         watchers.watch(&task(&repo), &repo);
+        // Armed before the rewrites begin, so that each of them reaches a live
+        // watch; the head this commit leaves is the watch's baseline.
+        commit_until_seen(&repo, &mut rx).await;
 
         // Packed as well as loose, so that both watched things are written in
         // over the course of the test.
         let head = sh(&repo, "git rev-parse HEAD");
         sh(&repo, "git pack-refs --all");
-        // Repeated rather than once: the watch is armed asynchronously, and a
-        // single write racing ahead of it would prove nothing.
         for _ in 0..10 {
             // The ref written by the lock-and-rename git itself uses, and
             // `packed-refs` touched beside it, with nothing new to say.
@@ -622,12 +661,16 @@ mod tests {
                      touch .git/packed-refs"
                 ),
             );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            assert!(
-                rx.try_recv().is_err(),
-                "a ref rewritten with its own sha published an event"
-            );
         }
+        // A QUIET listen: absence has no event to wait for, so the window is
+        // the debounce plus the `git rev-parse` it would lead to, and it ends
+        // on an event if one comes. The commit below also fails on one, for
+        // its head is not the one the rewrites carried.
+        let quiet = tokio::time::timeout(timeouts().branch_debounce * 20, head_of(&mut rx)).await;
+        assert!(
+            quiet.is_err(),
+            "a ref rewritten with its own sha published an event"
+        );
 
         let committed = commit(&repo, "v2");
         assert_eq!(next_head(&mut rx).await, committed);
@@ -664,6 +707,7 @@ mod tests {
             repo.clone(),
             changes,
             ready_tx,
+            timeouts().branch_debounce,
         ));
         ready.wait_for(|ready| *ready).await.unwrap();
 
@@ -681,7 +725,7 @@ mod tests {
              touch -a .git/packed-refs && chmod 600 .git/packed-refs && \
              chmod 644 .git/packed-refs && touch -a .git/refs/heads",
         );
-        let quiet = tokio::time::timeout(DEBOUNCE * 10, woken.recv()).await;
+        let quiet = tokio::time::timeout(timeouts().branch_debounce * 10, woken.recv()).await;
         assert!(quiet.is_err(), "a ref read or touch woke the watch");
 
         commit(&repo, "v2");
@@ -706,7 +750,7 @@ mod tests {
         let repo = repo(dir.path());
         let events = EventBus::new();
         let mut rx = events.subscribe();
-        let watchers = BranchWatchers::new(events);
+        let watchers = quick(events);
         watchers.watch(&task(&repo), &repo);
         commit_until_seen(&repo, &mut rx).await;
 
@@ -722,19 +766,23 @@ mod tests {
         sh(&repo, "git pack-refs --all");
         assert!(!repo.join(".git/refs/heads/work").exists());
         // The packing is a wake-up on `refs/heads`, and taking the new
-        // `packed-refs` under the watch is what that wake-up is for. Settled
-        // for, rather than raced with: there is no way to ask a watch whether
-        // it is armed, and the write below is the only one the test makes.
-        tokio::time::sleep(Duration::from_secs(1)).await;
-
-        sh(
-            &repo,
-            &format!(
-                "printf '%s refs/heads/work\n' {ahead} > .git/packed-refs.new && \
-                 mv .git/packed-refs.new .git/packed-refs"
-            ),
+        // `packed-refs` under the watch is what that wake-up is for. There is
+        // no way to ask a watch whether it has done so, so the write is
+        // repeated until the watch answers, as `commit_until_seen` does.
+        let write = format!(
+            "printf '%s refs/heads/work\n' {ahead} > .git/packed-refs.new && \
+             mv .git/packed-refs.new .git/packed-refs"
         );
-        assert_eq!(next_head(&mut rx).await, ahead);
+        for _ in 0..40 {
+            sh(&repo, &write);
+            if let Ok(seen) =
+                tokio::time::timeout(Duration::from_millis(500), head_of(&mut rx)).await
+            {
+                assert_eq!(seen, ahead);
+                return;
+            }
+        }
+        panic!("a head that moved only in packed-refs was never reported");
     }
 
     /// A dropped watch is a stopped watch: the task is over, and what happens
@@ -745,7 +793,7 @@ mod tests {
         let repo = repo(dir.path());
         let events = EventBus::new();
         let mut rx = events.subscribe();
-        let watchers = BranchWatchers::new(events);
+        let watchers = quick(events);
         let task = task(&repo);
         watchers.watch(&task, &repo);
         commit_until_seen(&repo, &mut rx).await;
@@ -753,12 +801,36 @@ mod tests {
         watchers.unwatch(&task.id);
         assert!(!watchers.is_watching(&task.id));
 
-        commit(&repo, "v3");
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(
-            rx.try_recv().is_err(),
-            "a commit after the watch was dropped still published an event"
-        );
+        // A second follower of the same branch is the witness: its event
+        // proves a commit was noticed and resolved, and an event of the
+        // dropped task, before it or after it, fails the test. Committed
+        // again until the witness answers, as `commit_until_seen` does.
+        let mut witness = task.clone();
+        witness.id = "witness".into();
+        watchers.watch(&witness, &repo);
+        let mut seen = false;
+        for n in 0..100 {
+            let head = commit(&repo, &format!("witnessed{n}"));
+            if let Ok((who, got)) =
+                tokio::time::timeout(Duration::from_millis(100), update_of(&mut rx)).await
+            {
+                assert_eq!(who, "witness", "the dropped watch still published an event");
+                if got != head {
+                    continue;
+                }
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "the witness never reported a commit");
+        // A QUIET listen for the dropped task, which has nothing to wait on
+        // but absence.
+        // A late event of the witness does not end the listen: the window
+        // runs out, and only an event of the dropped task fails it.
+        let window = tokio::time::Instant::now() + Duration::from_millis(100);
+        while let Ok((who, _)) = tokio::time::timeout_at(window, update_of(&mut rx)).await {
+            assert_eq!(who, "witness", "the dropped watch still published an event");
+        }
     }
 
     /// A repository watch that could not arm is retried when the same task is
@@ -770,7 +842,7 @@ mod tests {
         std::fs::create_dir(&repo).unwrap();
         let events = EventBus::new();
         let mut rx = events.subscribe();
-        let watchers = BranchWatchers::new(events);
+        let watchers = quick(events);
         let task = task(&repo);
         watchers.watch(&task, &repo);
         loop {
@@ -804,7 +876,7 @@ mod tests {
         create_branches(&repo, "work", 100);
         let baseline = settled_descriptors(&repo).await;
         let events = EventBus::new();
-        let watchers = BranchWatchers::new(events);
+        let watchers = quick(events);
         for n in 0..12 {
             watchers.watch(&task_on(&repo, n), &repo);
         }
@@ -826,7 +898,7 @@ mod tests {
         let repo = repo(dir.path());
         let baseline = settled_descriptors(&repo).await;
         let events = EventBus::new();
-        let watchers = BranchWatchers::new(events);
+        let watchers = quick(events);
         watchers.watch(&task(&repo), &repo);
         let _ = settled_descriptors(&repo).await;
         create_branches(&repo, "packed", 100);
