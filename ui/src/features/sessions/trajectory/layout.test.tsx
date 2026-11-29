@@ -250,7 +250,7 @@ it("draws the description and the hint of a command at the full muted colour", (
 
 it("spaces the step rows of a run by the one gap of a turn", () => {
   const turn = aTurn()
-  const tool = aToolStep(turn.id)
+  const tool = aToolStep(turn.id, { status: "running", ended_at: null })
   turn.steps = [tool]
   turn.segments = [aRun(tool.id, { running: 1, completed: 0 })]
   const { container } = renderTurn(turn)
@@ -259,7 +259,7 @@ it("spaces the step rows of a run by the one gap of a turn", () => {
   )
 })
 
-it("puts the one gap between an open run handle and its steps, and none when it holds nothing", async () => {
+it("puts the one gap between an open run handle and its steps", async () => {
   const turn = aTurn()
   const tool = aToolStep(turn.id)
   turn.steps = [tool]
@@ -270,4 +270,32 @@ it("puts the one gap between an open run handle and its steps, and none when it 
   const content = rows.closest("[data-slot=collapsible-content]")
   expect(classes(content)).toContain("pt-2")
   expect(classes(content)).toContain("empty:pt-0")
+})
+
+it("draws no empty list, so an open run with nothing folded and a closed run add no gap", async () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const tool = aToolStep(turn.id, { status: "running", ended_at: null })
+  turn.steps = [tool]
+  turn.segments = [aRun(tool.id, { running: 1, completed: 0, ended_at: null })]
+  daemonFetch.mockResolvedValue(Response.json({ steps: [tool], earlier_steps: 0 }))
+  const closed = renderTurn(turn)
+  // Closed: only the running step's own list, and no list inside the handle's content.
+  expect(screen.queryByRole("list", { name: "Steps of the run" })).toBeNull()
+  expect(closed.container.querySelectorAll("ul")).toHaveLength(1)
+  closed.unmount()
+  const done = aTurn()
+  const finished = aToolStep(done.id)
+  done.steps = [finished]
+  done.segments = [aRun(finished.id)]
+  const closedDone = renderTurn(done)
+  expect(closedDone.container.querySelectorAll("ul")).toHaveLength(0)
+  closedDone.unmount()
+  // Open, every step still running: the content holds no list, so it has no padding.
+  const open = renderTurn(turn, { folds: { [tool.id]: true } })
+  await waitFor(() =>
+    expect(open.container.querySelector("[data-slot=collapsible-content]")).not.toBeNull(),
+  )
+  const content = open.container.querySelector("[data-slot=collapsible-content]")
+  expect(content?.querySelectorAll("ul")).toHaveLength(0)
+  expect(content?.children).toHaveLength(0)
 })

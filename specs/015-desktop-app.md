@@ -2308,7 +2308,8 @@ view.
       no divider
       (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, with no divider on the first turn`,
       `::spaces the step rows of a run by the one gap of a turn`,
-      `::puts the one gap between an open run handle and its steps, and none when it holds nothing`,
+      `::puts the one gap between an open run handle and its steps`,
+      `::draws no empty list, so an open run with nothing folded and a closed run add no gap`,
       `::draws the description and the hint of a command at the full muted colour`).
     - A row that opens a block is a button of at least 28 CSS pixels, from
       its padding, across the full width: a step row, a group row, a plan

@@ -481,6 +481,7 @@ function StepRows({
   now: string
   answered: ReadonlyMap<string, PermissionStep>
 }) {
+  if (steps.length === 0) return null
   const row = (step: StepDto) => (
     <li key={step.id}>
       <StepDetail
