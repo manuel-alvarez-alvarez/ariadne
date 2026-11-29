@@ -5766,7 +5766,7 @@ async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
                 "question",
                 "q1",
                 "t1",
-                json!({"question":"Lane question tail","hint":"","state":"answered","answer":"Lane answer"}),
+                json!({"question":"Lane question tail","hint":"","state":"answered","answer":"Lane answer", "form":{"properties":{"pick":{"type":"string","title":"Lane pick","enum":["Lane blue","Lane red"]}}}}),
             )),
         ],
     )];
@@ -5784,6 +5784,9 @@ async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
         "● Assistant",
         "Message tail",
         "Lane question tail",
+        "Lane pick",
+        "Lane blue",
+        "Lane red",
         "Lane answer",
         "Tools",
     ] {
@@ -6936,5 +6939,40 @@ fn a_closed_form_draws_every_field_from_the_trajectory() {
         "count: 3",
     ] {
         assert!(screen.contains(text), "{text}: {screen}");
+    }
+}
+
+#[test]
+fn a_single_form_field_does_not_repeat_the_question_message() {
+    for field in [
+        json!({"type":"string","enum":["a","b"]}),
+        json!({"type":"string","title":"Pick one","enum":["a","b"]}),
+    ] {
+        let value = a_question_then_a_message(json!({"question":"Pick one",
+            "form":{"properties":{"q":field}}}));
+        let screen = draw(&app_with(vec![value]), 90, 40).join("\n");
+        assert_eq!(screen.matches("Pick one").count(), 1, "{screen}");
+    }
+}
+
+#[test]
+fn reopened_forms_keep_multi_select_custom_fields_and_closed_states() {
+    for state in ["answered", "declined", "cancelled"] {
+        let value = a_question_then_a_message(json!({"state":state,
+            "answer":if state == "answered" { Some("pick: a, b\npick_custom: Green") } else { None },
+            "form":{"properties":{
+                "pick":{"type":"array","title":"Colors","items":{"enum":["Red","Blue"]}},
+                "pick_custom":{"type":"string","title":"Own color","description":"Add another color"}}}}));
+        // Each new App reconstructs the transcript from its snapshot alone.
+        for _ in 0..2 {
+            let screen = draw(&app_with(vec![value.clone()]), 90, 40).join("\n");
+            for text in ["Colors", "Red", "Blue", "Own color", "Add another color"] {
+                assert!(screen.contains(text), "{text}: {screen}");
+            }
+            assert!(
+                screen.contains(if state == "answered" { "Green" } else { state }),
+                "{screen}"
+            );
+        }
     }
 }

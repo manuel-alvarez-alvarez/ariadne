@@ -17,6 +17,7 @@ import {
   anErrorStep,
   anUpdate,
   aPermissionStep,
+  aQuestionStep,
   aSnapshot,
   aSubagentStep,
   aToolStep,
@@ -101,6 +102,11 @@ beforeEach(() => {
             ]
           : [],
       })
+      const questions = steps.filter((step) => step.type === "question")
+      if (questions.length) {
+        turn.shown = questions
+        turn.segments.push(...questions.map((step) => ({ type: "question" as const, id: step.id })))
+      }
       return Response.json(aSnapshot([turn]))
     }
     if (url.pathname.endsWith("/steps")) {
@@ -521,6 +527,17 @@ it("opens the whole step beside the conversation on a panel of 880 px or wider",
   })
   subagentSteps[subagent.subagent_id] = [
     aToolStep(subagent.turn_id, { lane: subagent.subagent_id, title: "Run one test" }),
+    aQuestionStep(subagent.turn_id, {
+      lane: subagent.subagent_id,
+      state: "answered",
+      answer: "Lane answer",
+      form: {
+        properties: {
+          pick: { type: "string", title: "Lane pick", enum: ["Lane blue", "Lane red"] },
+          count: { type: "number", title: "Lane count" },
+        },
+      },
+    }),
   ]
   act(() => resize(1000))
 
@@ -531,6 +548,9 @@ it("opens the whole step beside the conversation on a panel of 880 px or wider",
   expect(transcript().contains(view)).toBe(false)
   // The subagent's whole work: its steps, in the full view.
   await within(view).findByRole("button", { name: /Run one test/ })
+  for (const text of ["Lane pick", "Lane blue", "Lane red", "Lane count", "Lane answer"]) {
+    await within(view).findByText(text)
+  }
   expect(screen.queryByRole("dialog")).toBeNull()
 })
 

@@ -80,11 +80,10 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 36. `POST /v1/sessions/{id}/console/cancel` takes an optional body, `{"subagent_id"}`. Named, it cancels that subagent's turn (021 rule 16) instead of the session's own, which is left as it is; the body omitted, or `subagent_id` omitted, cancels the session's own turn as before. It refuses with `409` a subagent that is unknown, has already ended, or was never said to be cancellable.
 37. Ended with the inline attach pane. Rule 48 shows an open question above the input.
 38. An agent form uses one question per step above the input.
-    A question step carries the complete requested schema in optional `form`.
-    It carries accepted field values in optional `answers`.
-    Both consoles draw every field, description, choice and answer from the trajectory.
-    Older hosts without these fields retain the legacy question display.
-    This also applies to subagent transcripts and persisted reads.
+    The transcript draws every field of the form in spec 040, rule 13.
+    It keeps field descriptions, choices and the answer after the console opens again.
+    This includes a question in a subagent transcript.
+    A host without the form retains the legacy question display.
     The question itself is a message of the transcript (rule 41). The area above the input holds only the answer bar.
     The bar has a top rule with the label "question", as the permission picker has.
     In a form of several questions, the label is the title, the position and the answer marks.
@@ -368,7 +367,20 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 
 ## Acceptance criteria
 
-- Complete forms: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`; `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole`; `ariadne_console::app::tests::a_closed_form_draws_every_field_from_the_trajectory`; `ui/src/features/sessions/trajectory/question-message.test.tsx` ("draws every field of a closed form from the trajectory alone").
+- Complete forms and persisted reads: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`;
+  `ariadne_daemon::trajectory::fold::tests::declined_and_cancelled_forms_keep_their_schema_without_answers`;
+  `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole` closes and reopens the store before reconstruction.
+  `crates/ariadne-daemon/tests/it/trajectory.rs::a_closed_form_survives_a_daemon_trajectory_restart` checks fresh daemon HTTP state.
+- Terminal forms: `ariadne_console::app::tests::a_single_form_field_does_not_repeat_the_question_message`;
+  `::reopened_forms_keep_multi_select_custom_fields_and_closed_states`;
+  `::a_subagent_lane_uses_whole_messages_questions_and_run_folds`.
+- Desktop forms: `ui/src/features/sessions/trajectory/question-message.test.tsx`
+  ("draws every field of a closed form from the trajectory alone", "reopens a %s form with multiple choices and its custom field");
+  `ui/src/features/sessions/trajectory/step-detail.test.tsx`
+  ("opens the whole step beside the conversation on a panel of 880 px or wider") checks a subagent form.
+- Legacy hosts: `ariadne_console::app::tests::a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message`;
+  `ui/src/features/sessions/trajectory/question-message.test.tsx`
+  ("draws a question in turn order as a message with the header Question, its choices and the Recommended mark").
 
 1. Launch ids are unique (`crates/ariadne-daemon/tests/it/resume.rs::every_launch_of_a_session_reports_under_a_new_id`), and stale reports cannot change later work (`events.rs::an_event_from_a_launch_the_session_has_moved_past_changes_nothing`).
 2. Kill and resume keep the session row and conversation (`crates/ariadne-daemon/tests/it/acp_runtime.rs::killing_an_acp_session_kills_its_agent_process`, `::resuming_an_acp_author_replaces_the_agent_and_keeps_the_session`).

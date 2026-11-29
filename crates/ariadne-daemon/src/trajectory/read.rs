@@ -3284,7 +3284,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_read_keeps_a_closed_form_whole() {
-        let (store, session, _dir) = session().await;
+        let (store, session, dir) = session().await;
         let turn = prompt(&store, &session).await;
         let schema = json!({"type":"object","properties":{
             "color":{"type":"string","title":"Color","description":"Choose","enum":["red","blue"]},
@@ -3328,7 +3328,17 @@ mod tests {
             .unwrap()
             .unwrap();
         let paged = folded(&session, page.read);
-        for fold in [&warm, &cold, &paged] {
+        // Restart the persistent store and reconstruct all trajectory state.
+        store.close().await;
+        drop(store);
+        let reopened = Store::open(dir.path().join("test.db")).await.unwrap();
+        let restarted = folded(
+            &session,
+            read_turns(&reopened, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        );
+        for fold in [&warm, &cold, &paged, &restarted] {
             let steps = fold.held_steps(&turn, MAIN_LANE);
             let step = steps.iter().find(|s| step_id(s) == id).unwrap();
             let StepDto::Question(q) = step else {

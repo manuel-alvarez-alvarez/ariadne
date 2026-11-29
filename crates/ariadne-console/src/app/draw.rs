@@ -1959,13 +1959,18 @@ impl App {
                     }
                 };
                 if let Some(schema) = &question.form {
-                    for field in crate::fields::form_fields(schema, &question.question) {
-                        body(&field.title, 2, QUESTION, rows);
+                    let fields = crate::fields::form_fields(schema, &question.question);
+                    for field in &fields {
+                        if field.title != field.key
+                            && (fields.len() > 1 || !question.question.contains(&field.title))
+                        {
+                            body(&field.title, 2, QUESTION, rows);
+                        }
                         if let Some(description) = &field.description {
                             body(description, 2, DIM, rows);
                         }
                         if let crate::fields::FieldKind::Single(choices)
-                        | crate::fields::FieldKind::Multi(choices) = field.kind
+                        | crate::fields::FieldKind::Multi(choices) = &field.kind
                         {
                             for (index, choice) in choices.iter().enumerate() {
                                 let (label, tagged) = super::form::recommended(&choice.title);

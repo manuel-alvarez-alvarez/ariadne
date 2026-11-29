@@ -2364,7 +2364,10 @@ impl Fold {
                 _ => QuestionState::Answered,
             };
             question.answer = payload.and_then(answer_of);
-            question.answers = payload.and_then(|p| p.get("content")).cloned();
+            question.answers = payload
+                .filter(|_| question.state == QuestionState::Answered)
+                .and_then(|p| p.get("content"))
+                .cloned();
         }
         ops.push(TrajectoryOpDto::ItemUpsert { step: step.clone() });
     }
@@ -3471,6 +3474,46 @@ mod tests {
         let wire = serde_json::to_value(step).unwrap();
         assert_eq!(wire["form"], schema);
         assert_eq!(wire["answers"], content);
+    }
+
+    #[test]
+    fn declined_and_cancelled_forms_keep_their_schema_without_answers() {
+        for action in ["decline", "cancel"] {
+            let mut s = Session::new();
+            s.prompt("Ask");
+            let schema = json!({"properties":{"q":{"type":"array","items":{"enum":["a","b"]}},
+                "q_custom":{"type":"string"}}});
+            let (id, _) = s.event(
+                "question",
+                json!({"question":{
+                "id":"q", "message":"Choose", "schema":schema}}),
+            );
+            s.event(
+                "question.resolved",
+                json!({"question_id":"q",
+                "action":action,"content":{}}),
+            );
+            let snapshot = s.fold.snapshot(0, 20, None);
+            let steps = s.fold.held_steps(&snapshot.turns[0].id, MAIN_LANE);
+            let StepDto::Question(q) = steps
+                .iter()
+                .find(|step| step_id(step) == id)
+                .expect("question")
+            else {
+                panic!("question")
+            };
+            assert_eq!(q.lane, MAIN_LANE);
+            assert_eq!(q.form.as_ref(), Some(&schema));
+            assert_eq!(q.answers, None);
+            assert_eq!(
+                q.state,
+                if action == "decline" {
+                    QuestionState::Declined
+                } else {
+                    QuestionState::Cancelled
+                }
+            );
+        }
     }
 
     /// A running turn carries its last steps, and counts the ones before.

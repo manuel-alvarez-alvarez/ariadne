@@ -262,3 +262,34 @@ it("draws every field of a closed form from the trajectory alone", () => {
     "count: 3",
   )
 })
+
+it.each(["answered", "declined", "cancelled"] as const)(
+  "reopens a %s form with multiple choices and its custom field",
+  (state) => {
+    const turn = aTurn()
+    const question = aQuestionStep(turn.id, {
+      state,
+      answer: state === "answered" ? "pick: red, blue\npick_custom: Green" : null,
+      form: {
+        properties: {
+          pick: { type: "array", title: "Colors", items: { enum: ["Red", "Blue"] } },
+          pick_custom: { type: "string", title: "Own color", description: "Add another color" },
+        },
+      },
+    })
+    turn.shown = [question]
+    turn.segments = [{ type: "question", id: question.id }]
+    for (let attempt = 0; attempt < 2; attempt++) {
+      renderTurn(JSON.parse(JSON.stringify(turn)))
+      for (const text of ["Colors", "Red", "Blue", "Own color", "Add another color"]) {
+        expect(screen.getByText(text)).toBeTruthy()
+      }
+      if (state === "answered") expect(screen.getByText(/Green/)).toBeTruthy()
+      else
+        expect(screen.getByRole("status").textContent).toBe(
+          state === "declined" ? "Dismissed" : "Cancelled",
+        )
+      cleanup()
+    }
+  },
+)
