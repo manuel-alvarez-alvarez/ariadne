@@ -8098,3 +8098,44 @@ fn the_sidebar_shows_the_reported_tokens_of_a_session_with_no_context_size() {
         .unwrap_or_else(|| panic!("{sidebar:#?}"));
     assert_eq!(sidebar[at + 1], "840 in · 23 out", "{sidebar:#?}");
 }
+
+#[test]
+fn a_narrow_bar_keeps_the_whole_lasting_tag_of_the_picked_option_inside_the_width() {
+    let mut asking = permission();
+    asking["options"] = json!([
+        {"id": "no", "name": "Reject", "kind": "reject_once"},
+        {"id": "always", "name": "Allow", "kind": "allow_always"}
+    ]);
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"attention": [asking.clone()], "steps": [asking]}),
+    )]);
+    app.event(key(KeyCode::Down));
+    for width in [8, 12, 16, 20] {
+        let screen = draw_whole(&app, width, HEIGHT);
+        assert!(
+            screen
+                .iter()
+                .all(|row| row.trim_end().chars().count() <= usize::from(width)),
+            "{width}: {screen:#?}"
+        );
+        let bar: String = screen
+            .iter()
+            .map(|row| row.trim())
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(bar.contains("remembered"), "{width}: {screen:#?}");
+    }
+    let screen = draw_whole(&app, 16, HEIGHT);
+    let at = screen
+        .iter()
+        .position(|row| row.contains("❯ 2. Allow"))
+        .unwrap_or_else(|| panic!("{screen:#?}"));
+    assert_eq!(screen[at + 1].trim(), "· remembered", "{screen:#?}");
+    let action = press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(action, Action::Send(ref id) if id == "always"),
+        "{action:?}"
+    );
+}

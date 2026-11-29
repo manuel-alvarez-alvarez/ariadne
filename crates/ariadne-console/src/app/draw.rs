@@ -1772,11 +1772,19 @@ fn permission_lines(
                     last.spans.push(Span::styled(tag, WARNING));
                 }
                 _ => {
-                    let hang = " ".repeat(wrap::width(&format!("{}. ", at + 1)));
-                    option_lines.push(Line::from(vec![
-                        Span::raw(hang),
-                        Span::styled(tag.trim_start().to_string(), WARNING),
-                    ]));
+                    // Under the label text where it fits there, else from
+                    // the edge, and wrapped where even that is too narrow.
+                    let tag = tag.trim_start();
+                    let hang = wrap::width(&format!("{}. ", at + 1));
+                    let hang = match hang + wrap::width(tag) <= room {
+                        true => hang,
+                        false => 0,
+                    };
+                    for line in markdown::plain(tag, room - hang, WARNING) {
+                        let mut spans = vec![Span::raw(" ".repeat(hang))];
+                        spans.extend(line.spans);
+                        option_lines.push(Line::from(spans));
+                    }
                 }
             }
         }
