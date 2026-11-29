@@ -3315,8 +3315,11 @@ trajectory routes alone, and the trajectory step of an ACP form holds the
 form's message and its first choice field alone. The open-questions list
 holds open questions only. So such a message shows the message, the first
 choice field and the answer, and no field descriptions or later questions.
+A subagent's transcript (`trajectory/lane-transcript.tsx`) has no listed
+forms, so a form question there, open or closed, shows the same: the
+message, the first choice field and any answer.
 The task "Trajectory: a question step holds its whole form, and both
-consoles draw it" adds the form to the step and removes this gap.
+consoles draw it" adds the form to the step and removes both gaps.
 
 The goal panel, the session panel, the session detail view, the sessions
 screen, the task card, the goal actions and the attention list
