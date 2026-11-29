@@ -44,3 +44,26 @@ export function runSteps(ordered: readonly StepDto[], run: Pick<Run, "id" | "bef
   const to = run.before ? ordered.findIndex((step) => step.id === run.before) : -1
   return ordered.slice(from, to > from ? to : undefined)
 }
+
+/**
+ * The steps of a turn in the daemon's order: `base` holds the runs' steps, and
+ * each shown message or question that it lacks goes before the next segment
+ * that it holds, else at the end. The segments are the order of the turn.
+ */
+export function placeShown(
+  base: readonly StepDto[],
+  shown: readonly StepDto[],
+  segments: TurnDto["segments"],
+): StepDto[] {
+  const result = [...base]
+  const held = (id: string) => result.findIndex((step) => step.id === id)
+  segments.forEach((segment, at) => {
+    if (segment.type === "run" || held(segment.id) !== -1) return
+    const step = shown.find((one) => one.id === segment.id)
+    if (!step) return
+    const next = segments.slice(at + 1).find((one) => held(one.id) !== -1)
+    const to = next ? held(next.id) : -1
+    result.splice(to === -1 ? result.length : to, 0, step)
+  })
+  return result
+}

@@ -314,3 +314,22 @@ for (const follower of ["message", "question", "none"] as const) {
     expect(requests).toHaveLength(1)
   })
 }
+
+it("keeps a run to its own steps when the follower is shown and later runs are streamed", async () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const a1 = aToolStep(turn.id, { id: "01m8j2773fb0ft5khqytg9sa79", title: "Run a1" })
+  const a2 = aToolStep(turn.id, { id: "01m8j2770aaaaaaaaaaaaaaaaa", title: "Run a2" })
+  const follower = aMessageStep(turn.id, { id: EARLY_MESSAGE, content: text("Between runs") })
+  const b1 = aToolStep(turn.id, { id: "01m8j2775bbbbbbbbbbbbbbbbb", title: "Run b1" })
+  const b2 = aToolStep(turn.id, { id: "01m8j2771ccccccccccccccccc", title: "Run b2" })
+  turn.shown = [follower]
+  turn.steps = [a1, a2, b1, b2]
+  turn.segments = [run(a1.id, follower.id), { type: "message", id: follower.id }, run(b1.id)]
+  daemonFetch.mockResolvedValue(Response.json({ steps: [a1, a2], earlier_steps: 0 }))
+  const { container } = renderTurn(turn, { folds: { [a1.id]: true } })
+  await screen.findByRole("button", { name: /Run a1/ })
+  const own = container.querySelector(`[data-run-id="${a1.id}"]`) as HTMLElement
+  expect(own.textContent).toContain("Run a2")
+  expect(own.textContent).not.toContain("Run b1")
+  expect(own.textContent).not.toContain("Run b2")
+})

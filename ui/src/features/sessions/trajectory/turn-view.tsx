@@ -24,7 +24,7 @@ import {
   permissionOf,
 } from "./notices"
 import { type Plan, PlanLine, planFoldId } from "./plan"
-import { mergeInOrder, runSteps } from "./run-order"
+import { mergeInOrder, placeShown, runSteps } from "./run-order"
 import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { StateIcon } from "./step-icons"
@@ -95,11 +95,10 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const steps = mergeInOrder(
-    page?.steps ?? [],
+  const steps = placeShown(
+    mergeInOrder(page?.steps ?? [], turn.steps, turn.attention),
     turn.shown ?? [],
-    turn.steps,
-    turn.attention,
+    turn.segments,
   ).filter((step) => step.lane === turn.lane)
   const byId = new Map(steps.map((step) => [step.id, step]))
   const { segments, loaded, history } = expandHistory(turn.segments, steps)
