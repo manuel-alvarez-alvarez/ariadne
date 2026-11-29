@@ -44,6 +44,8 @@ jobs:
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # About twice the baseline: ubuntu took 6m47s, macOS 14m38s.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 14 }}
     env:
       CARGO_INCREMENTAL: '0'
       RUSTC_WRAPPER: sccache
@@ -190,6 +192,8 @@ jobs:
   ui:
     name: UI
     runs-on: ubuntu-latest
+    # About twice the baseline of 3 minutes.
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: ui
@@ -239,6 +243,8 @@ jobs:
   dashboard:
     name: Dashboard
     runs-on: ubuntu-latest
+    # About twice the baseline of 37 seconds.
+    timeout-minutes: 2
     defaults:
       run:
         working-directory: ui/dashboard
@@ -280,6 +286,8 @@ jobs:
   tauri:
     name: Tauri shell (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # About twice the baseline of under 2 minutes.
+    timeout-minutes: 4
     strategy:
       fail-fast: false
       matrix:

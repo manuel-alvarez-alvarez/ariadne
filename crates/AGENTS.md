@@ -132,6 +132,13 @@ rework the test to poll the thing itself, with `eventually(TIMEOUT, …)` or
 listen to events, so the test returns as soon as its assertion passes. See
 the rules above.
 
+nextest also kills a test that runs past 60 seconds (`terminate-after = 6` of
+the 10-second period in `../.config/nextest.toml`, both profiles). The killed
+test fails the run under its own name, in the run output and the JUnit report,
+so a hang stops the job early and says which test hung. The limit is above the
+30-second `eventually` TIMEOUT, so a poll that runs out its patience fails on
+its own assertion first and never reaches the kill.
+
 ## What a reviewer flags
 
 A reviewer fails a Rust change for any of these:
