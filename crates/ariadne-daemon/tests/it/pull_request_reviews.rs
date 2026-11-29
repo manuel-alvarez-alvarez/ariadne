@@ -8,9 +8,11 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 
-use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
+use crate::common::forge::{
+    StubForgeCli, answer, request_harness, settle_request_fetches, stub_forge_cli,
+};
 use crate::common::{
-    Harness, QUIET, TIMEOUT, as_session, eventually, harness, next_event, post_json, sh,
+    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, next_event, post_json, sh,
 };
 use ariadne_api::SESSION_HEADER;
 use ariadne_api::stream::DomainEvent;
@@ -321,7 +323,7 @@ fn review_bodies(stub: &StubForgeCli) -> Vec<(Vec<String>, Value)> {
 #[tokio::test]
 async fn an_open_request_i_review_gets_one_session_detached_at_its_head() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -383,7 +385,7 @@ async fn an_open_request_i_review_gets_one_session_detached_at_its_head() {
 #[tokio::test]
 async fn an_asked_review_starts_on_a_draft_and_outlives_its_draft_state() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     let draft = Shown {
         draft: true,
@@ -436,7 +438,7 @@ async fn an_asked_review_starts_on_a_draft_and_outlives_its_draft_state() {
 #[tokio::test]
 async fn a_review_requested_pull_request_starts_no_session_until_asked() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -484,7 +486,7 @@ async fn a_review_requested_pull_request_starts_no_session_until_asked() {
 #[tokio::test]
 async fn a_push_moves_the_worktree_and_is_told_once_with_the_last_reviewed_sha() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     stub.reprogram(script(&Shown {
         author: "me",
@@ -559,19 +561,21 @@ async fn a_push_moves_the_worktree_and_is_told_once_with_the_last_reviewed_sha()
     // since that drains on a task of its own behind the scheduler. Prove
     // that the completed fetch sends no duplicate news for this head.
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        h.prompts_to(&session).len(),
-        briefed + 1,
-        "the same head is no news"
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            h.prompts_to(&session).len(),
+            briefed + 1,
+            "the same head is no news"
+        );
+    })
+    .await;
 }
 
 /// Only replies to review findings start rounds, and delivery consumes the reply.
 #[tokio::test]
 async fn a_reply_in_a_review_thread_starts_one_round() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -633,8 +637,10 @@ async fn a_reply_in_a_review_thread_starts_one_round() {
     };
     stub.reprogram(comments(false));
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(h.prompts_to(&session).len(), count);
+    assert_quiet(async || {
+        assert_eq!(h.prompts_to(&session).len(), count);
+    })
+    .await;
     stub.reprogram(comments(true));
     fetch_again(&h, &stub, &repo).await;
     eventually(TIMEOUT, "the thread reply round", async || {
@@ -645,8 +651,10 @@ async fn a_reply_in_a_review_thread_starts_one_round() {
     assert!(prompt.contains("- Review again: thread reply."), "{prompt}");
     idle_session(&h, &id).await;
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(h.prompts_to(&session).len(), count + 1);
+    assert_quiet(async || {
+        assert_eq!(h.prompts_to(&session).len(), count + 1);
+    })
+    .await;
 }
 
 /// A pending review of the viewer's own, and its pending comments and
@@ -659,7 +667,7 @@ async fn a_reply_in_a_review_thread_starts_one_round() {
 #[tokio::test]
 async fn a_pending_review_gives_the_reviewer_session_no_live_view_comment_or_news() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -697,19 +705,21 @@ async fn a_pending_review_gives_the_reviewer_session_no_live_view_comment_or_new
     // Prove the quiet, not merely that nothing has arrived yet: the flush
     // inside `fetch_again` only proves the fetch's own pass is reconciled,
     // not that a prompt it queued has reached the agent.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        h.prompts_to(&session).len(),
-        briefed,
-        "a pending review wakes no reviewer session"
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            h.prompts_to(&session).len(),
+            briefed,
+            "a pending review wakes no reviewer session"
+        );
+    })
+    .await;
 }
 
 /// Each push reaches an idle review session immediately.
 #[tokio::test]
 async fn a_push_reaches_an_idle_session_without_a_wait() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     stub.reprogram(script(&Shown {
         author: "me",
@@ -802,7 +812,7 @@ async fn a_push_reaches_an_idle_session_without_a_wait() {
 #[tokio::test]
 async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     let second = push(&path);
     stub.reprogram(script(&Shown::open(&second)));
@@ -864,7 +874,7 @@ async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
 #[tokio::test]
 async fn a_review_posts_its_findings_by_priority_and_an_approval_is_refused() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1012,7 +1022,7 @@ async fn a_review_posts_its_findings_by_priority_and_an_approval_is_refused() {
 #[tokio::test]
 async fn a_review_strips_a_trailing_trailer_from_its_findings() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1049,7 +1059,7 @@ async fn a_review_strips_a_trailing_trailer_from_its_findings() {
 #[tokio::test]
 async fn a_review_resolves_its_own_fixed_finding() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     let threads = json!({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
         {"id": "PRRT_501", "isResolved": false, "comments": {"nodes": [{"databaseId": 501}]}},
@@ -1171,7 +1181,7 @@ async fn a_review_resolves_its_own_fixed_finding() {
 #[tokio::test]
 async fn a_submitted_review_stores_its_head_and_raises_no_waiting_user() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     stub.reprogram(script(&Shown::open(&first)));
     let repo = repository(&h, &path).await;
@@ -1197,7 +1207,7 @@ async fn a_submitted_review_stores_its_head_and_raises_no_waiting_user() {
 #[tokio::test]
 async fn a_quiet_submit_stores_the_checkout_head_and_calls_no_forge() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     stub.reprogram(script(&Shown::open(&first)));
     let repo = repository(&h, &path).await;
@@ -1207,7 +1217,9 @@ async fn a_quiet_submit_stores_the_checkout_head_and_calls_no_forge() {
     // A fetch that the test itself waits on ends the start-up fetches, so
     // that only the submit can add a forge call. Then empty the cache: a
     // submit that read the request would call the forge.
+    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
     fetch_again(&h, &stub, &repo).await;
+    settle_request_fetches(&h, &stub).await;
     let calls = stub.invocations().len();
     h.launcher.live.remove(&id);
     let answered: Value = h
@@ -1232,7 +1244,7 @@ async fn a_quiet_submit_stores_the_checkout_head_and_calls_no_forge() {
 #[tokio::test]
 async fn a_submitted_review_stores_the_checkout_head_when_the_forge_head_moved() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     stub.reprogram(script(&Shown::open(&first)));
     let repo = repository(&h, &path).await;
@@ -1291,15 +1303,17 @@ async fn a_submitted_review_stores_the_checkout_head_when_the_forge_head_moved()
     .await;
     idle_session(&h, &id).await;
     assert_eq!(sh(&worktree, "git rev-parse HEAD"), second);
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(h.prompts_to(&session).len(), count + 1);
+    assert_quiet(async || {
+        assert_eq!(h.prompts_to(&session).len(), count + 1);
+    })
+    .await;
 }
 
 /// The review session of a request that ends, or that no longer asks for
 /// my review, is killed and its worktree removed.
 async fn the_review_ends_when_the_request_shows(shown: impl Fn(&str) -> Shown<'_>) {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1398,7 +1412,7 @@ async fn assert_review_survives_withdrawal(r: &Reviewed) {
 #[tokio::test]
 async fn an_unassigned_dependabot_request_is_reviewed_until_stopped() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     let shown = || Shown {
         author: "dependabot[bot]",
@@ -1479,7 +1493,7 @@ struct Reviewed {
 
 async fn reviewed() -> Reviewed {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1589,7 +1603,7 @@ async fn a_request_withdrawn_after_my_review_keeps_its_manual_review() {
 #[tokio::test]
 async fn a_request_of_mine_is_reviewed_once_asked_and_its_review_is_a_comment() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown {
         author: "me",
@@ -1728,7 +1742,7 @@ async fn a_request_of_mine_is_reviewed_once_asked_and_its_review_is_a_comment() 
 #[tokio::test]
 async fn asking_needs_a_model_and_takes_a_review_request_of_anothers() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     let before = stub.fetches();
     stub.reprogram(script(&Shown {
@@ -1821,7 +1835,7 @@ async fn asking_needs_a_model_and_takes_a_review_request_of_anothers() {
 #[tokio::test]
 async fn a_detail_read_before_any_fetch_keeps_a_review_request_asking() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1831,6 +1845,7 @@ async fn a_detail_read_before_any_fetch_keeps_a_review_request_asking() {
         stub.fetches() >= 1
     })
     .await;
+    settle_request_fetches(&h, &stub).await;
     stub.reprogram(script(&Shown {
         listed: false,
         timeline: &["review_requested", "reviewed"],
@@ -1894,7 +1909,7 @@ fn put_review(repo: &str, body: Value) -> Request<Body> {
 async fn a_review_is_one_goal_less_task_and_a_repeat_keeps_it() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -1970,7 +1985,7 @@ async fn a_review_is_one_goal_less_task_and_a_repeat_keeps_it() {
 async fn stopping_a_review_cancels_its_task_and_the_next_ask_starts_a_new_one() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2038,7 +2053,7 @@ async fn stopping_a_review_cancels_its_task_and_the_next_ask_starts_a_new_one() 
 async fn a_merged_request_finishes_its_review_task() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2089,7 +2104,7 @@ async fn a_merged_request_finishes_its_review_task() {
 async fn a_closed_request_fails_its_review_task() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2140,7 +2155,7 @@ async fn a_closed_request_fails_its_review_task() {
 #[tokio::test]
 async fn a_review_refuses_a_model_outside_the_workflow_band() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2178,7 +2193,7 @@ async fn a_review_refuses_a_model_outside_the_workflow_band() {
 async fn cancelling_the_review_task_stops_the_review_and_it_stays_stopped() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2234,7 +2249,7 @@ async fn cancelling_the_review_task_stops_the_review_and_it_stays_stopped() {
 async fn the_review_session_cannot_cancel_its_own_task() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2274,7 +2289,7 @@ async fn the_review_session_cannot_cancel_its_own_task() {
 async fn a_pass_between_the_task_and_the_ask_of_a_start_waits_for_the_start() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2338,7 +2353,7 @@ async fn a_pass_between_the_task_and_the_ask_of_a_start_waits_for_the_start() {
 async fn a_stop_and_a_start_at_once_leave_one_whole_state() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2389,7 +2404,7 @@ async fn a_stop_and_a_start_at_once_leave_one_whole_state() {
 async fn cancelling_a_replaced_review_task_leaves_its_replacement_alone() {
     use ariadne_core::workflow::PrOperation;
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, head) = checkout(&h);
     stub.reprogram(script(&Shown::open(&head)));
     let repo = repository(&h, &path).await;
@@ -2461,7 +2476,7 @@ async fn cancelling_a_replaced_review_task_leaves_its_replacement_alone() {
 #[tokio::test]
 async fn a_forge_re_request_round_waits_for_the_read_of_the_new_head() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     stub.reprogram(script(&Shown::open(&first)));
     let repo = repository(&h, &path).await;
@@ -2536,7 +2551,7 @@ async fn a_forge_re_request_round_waits_for_the_read_of_the_new_head() {
 #[tokio::test]
 async fn a_review_round_needs_an_ask_and_runs_on_the_current_head() {
     let stub = stub_forge_cli(json!([]));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let (path, first) = checkout(&h);
     stub.reprogram(script(&Shown::open(&first)));
     let repo = repository(&h, &path).await;
@@ -2609,8 +2624,10 @@ async fn a_review_round_needs_an_ask_and_runs_on_the_current_head() {
         third
     );
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(h.prompts_to(&session).len(), count + 2);
+    assert_quiet(async || {
+        assert_eq!(h.prompts_to(&session).len(), count + 2);
+    })
+    .await;
     idle_session(&h, &id).await;
     stub.reprogram(script(&Shown {
         listed: false,
@@ -2635,4 +2652,78 @@ async fn a_review_round_needs_an_ask_and_runs_on_the_current_head() {
     .await;
     let doc: Value = h.get("/api-docs/openapi.json").await;
     assert!(doc["paths"]["/v1/repositories/{id}/pull-requests/{number}/review-round"]["post"]["responses"]["202"].is_object());
+}
+
+#[tokio::test]
+async fn an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
+    let session = idle_session(&h, &id).await;
+    let reviews = format!("/v1/pull-requests/{id}/reviews");
+    h.error(as_session(&reviews, &session.id, json!({"event":"comment", "result":"no_changes_required", "reviewed_sha":"another-commit"})), StatusCode::CONFLICT).await;
+    let _: Value = h
+        .json(
+            as_session(
+                &reviews,
+                &session.id,
+                json!({"event":"comment", "result":"no_changes_required", "reviewed_sha":head}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert_eq!(detail["ariadne_review_result"], "no_changes_required");
+    let _ = h
+        .json::<Value>(
+            as_session(
+                &reviews,
+                &session.id,
+                json!({"event":"comment", "result":"incomplete", "reviewed_sha":head}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert_eq!(detail["ariadne_review_result"], "incomplete");
+    let (status, _) = h
+        .send(post_json(
+            &format!("/v1/repositories/{repo}/pull-requests/1/review-round"),
+            json!({}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert!(detail["ariadne_review_result"].is_null());
+    let document: Value = h.get("/api-docs/openapi.json").await;
+    let snapshot: Value =
+        serde_json::from_str(include_str!("../../../../ui/openapi.json")).unwrap();
+    for name in ["PullRequestDto", "SubmitReviewRequest"] {
+        assert_eq!(
+            document["components"]["schemas"][name],
+            snapshot["components"]["schemas"][name]
+        );
+    }
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    fetch_again(&h, &stub, &repo).await;
+    let (status, _) = h
+        .send(as_session(
+            &reviews,
+            &session.id,
+            json!({"event":"comment", "result":"no_changes_required", "reviewed_sha":head}),
+        ))
+        .await;
+    assert!(matches!(status, StatusCode::CREATED | StatusCode::CONFLICT));
+    let detail: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    assert_eq!(detail["head_sha"], second);
+    assert!(
+        detail["ariadne_review_result"].is_null(),
+        "an older commit cannot restore a clean result"
+    );
 }

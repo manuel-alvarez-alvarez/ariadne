@@ -38,7 +38,7 @@ pub enum HostColor {
 }
 
 /// One host a client can address: this daemon, or one the database stores.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct HostDto {
     pub name: String,
     pub color: Option<HostColor>,
@@ -53,6 +53,156 @@ pub struct HostDto {
     pub remote: Option<String>,
     /// How far the host has taken this daemon's catalogs and settings.
     pub sync: HostSyncDto,
+    /// The latest sample of the host's machine. Null while the host is not
+    /// `ready`, and for a host whose daemon sends no stats.
+    #[serde(default)]
+    pub stats: Option<HostStatsDto>,
+    /// The level of each metric of `stats` against the host limits. Null
+    /// where `stats` is null.
+    #[serde(default)]
+    pub pressure: Option<HostPressureDto>,
+    /// True while `pressure.level` is `hold`: the host starts no new task
+    /// and no next column.
+    #[serde(default)]
+    pub held: bool,
+    /// The metrics that hold the host, with their values, for example
+    /// "memory 92 %". Null while the host is not held.
+    #[serde(default)]
+    pub held_reason: Option<String>,
+}
+
+/// One sample of a host's machine (037).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct HostStatsDto {
+    /// When the sample was taken, as RFC 3339.
+    pub sampled_at: String,
+    /// The CPU use of all cores since the sample before, from 0 to 100.
+    pub cpu_percent: f64,
+    /// The 1-minute load average divided by `cores`.
+    pub load_per_core: f64,
+    /// The logical cores of the machine.
+    pub cores: u32,
+    /// The memory in use, from the available memory: `100 × (total −
+    /// available) / total`.
+    pub memory_used_percent: f64,
+    pub memory_total_bytes: u64,
+    pub memory_available_bytes: u64,
+    pub swap_used_bytes: u64,
+    /// The free space of the volume that holds the Ariadne home, for an
+    /// unprivileged user.
+    pub disk_free_bytes: u64,
+    pub disk_total_bytes: u64,
+}
+
+/// The level of one metric against its limits.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PressureLevel {
+    /// Below the warn level, or no level is set.
+    #[default]
+    Ok,
+    /// At or past the warn level.
+    Warn,
+    /// At or past the hold level, or not yet below it for the settle time.
+    Hold,
+}
+
+/// The level of each metric of a host's stats, and the worst of them (037).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HostPressureDto {
+    /// The worst level of the five metrics.
+    pub level: PressureLevel,
+    pub cpu: PressureLevel,
+    pub load: PressureLevel,
+    pub memory: PressureLevel,
+    pub swap: PressureLevel,
+    pub disk: PressureLevel,
+}
+
+impl HostPressureDto {
+    /// The metrics at `hold`, each with its value in `stats`, for example
+    /// "memory 92 %". `None` where no metric is at `hold`.
+    pub fn held_reason(&self, stats: &HostStatsDto) -> Option<String> {
+        const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+        let held = [
+            (
+                self.memory,
+                format!("memory {:.0} %", stats.memory_used_percent),
+            ),
+            (
+                self.load,
+                format!("load {:.2} per core", stats.load_per_core),
+            ),
+            (
+                self.disk,
+                format!("disk {:.1} GB free", stats.disk_free_bytes as f64 / GB),
+            ),
+            (
+                self.swap,
+                format!("swap {:.1} GB used", stats.swap_used_bytes as f64 / GB),
+            ),
+            (self.cpu, format!("cpu {:.0} %", stats.cpu_percent)),
+        ]
+        .into_iter()
+        .filter(|(level, _)| *level == PressureLevel::Hold)
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>();
+        (!held.is_empty()).then(|| held.join(", "))
+    }
+}
+
+/// The warn and hold levels of one metric. A level that is null, or not
+/// given, is not checked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct HostLimitDto {
+    pub warn: Option<f64>,
+    pub hold: Option<f64>,
+}
+
+impl HostLimitDto {
+    const fn levels(warn: Option<f64>, hold: Option<f64>) -> Self {
+        Self { warn, hold }
+    }
+}
+
+/// The one global set of host limits (037), in the `host_limits` section of
+/// the settings file. A metric that is not given keeps its default levels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct HostLimitsDto {
+    /// CPU use in %, at or over. No level by default.
+    pub cpu_percent: HostLimitDto,
+    /// The 1-minute load per logical core, at or over. Warn 1.0, hold 1.5.
+    pub load_per_core: HostLimitDto,
+    /// Memory used in %, at or over. Warn 80, hold 90.
+    pub memory_percent: HostLimitDto,
+    /// Swap used in GB, over. Warn 1, no hold.
+    pub swap_used_gb: HostLimitDto,
+    /// Free disk in GB, under. Warn 20, hold 5.
+    pub disk_free_gb: HostLimitDto,
+}
+
+impl Default for HostLimitsDto {
+    fn default() -> Self {
+        Self {
+            cpu_percent: HostLimitDto::levels(None, None),
+            load_per_core: HostLimitDto::levels(Some(1.0), Some(1.5)),
+            memory_percent: HostLimitDto::levels(Some(80.0), Some(90.0)),
+            swap_used_gb: HostLimitDto::levels(Some(1.0), None),
+            disk_free_gb: HostLimitDto::levels(Some(20.0), Some(5.0)),
+        }
+    }
+}
+
+impl HostLimitsDto {
+    /// Whether these are the default limits. A push leaves them out then,
+    /// so a worker of an older version still takes the settings.
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Whether a host holds what this daemon last pushed to it.
@@ -245,7 +395,7 @@ pub struct HostSetupDto {
 }
 
 /// Settings shared between machines. Worker locations never enter this payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PortableConfigDto {
     pub delete_merged_branches: bool,
@@ -260,6 +410,10 @@ pub struct PortableConfigDto {
     pub acp_agents: Vec<PortableAgentDto>,
     /// Only explicitly configured flags participate in synchronization.
     pub agent_flags: std::collections::BTreeMap<String, Vec<String>>,
+    /// The host limits. Left out where they are the defaults, and the
+    /// defaults where left out.
+    #[serde(default, skip_serializing_if = "HostLimitsDto::is_default")]
+    pub host_limits: HostLimitsDto,
 }
 
 /// An agent command, keyed by its stable registry identifier.

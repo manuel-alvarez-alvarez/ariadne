@@ -6,13 +6,12 @@
 //! the body parsed and written back as compact JSON, beside the lowercased
 //! headers and the query.
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::common::daemon::Daemon;
 use crate::common::forge::{Invocation, StubForgeCli, answer, stub_forge_cli};
 use crate::common::{
-    Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, git_repo_copy, harness, next_event, post_json,
-    put_json, sh, store_copy,
+    Harness, RUNS_OUT, TIMEOUT, assert_quiet, eventually, git_repo_copy, harness, next_event,
+    post_json, put_json, sh, store_copy,
 };
 use ariadne_api::repositories::{ForgeTunnelDto, TunnelState};
 use ariadne_daemon::forge::tunnel::Tunnel;
@@ -27,13 +26,13 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl, urlsplit
 
 state, api_port = sys.argv[1], int(sys.argv[2])
-parent = os.getppid()
+ready = threading.Event()
+ready.set()
 streams, lock = {}, threading.Lock()
 
 def orphaned():
     # Ends with the test process, however that one ends.
-    while os.getppid() == parent:
-        time.sleep(0.2)
+    sys.stdin.read()
     os._exit(0)
 
 def log(name, line):
@@ -44,9 +43,7 @@ class Api(BaseHTTPRequestHandler):
     def do_GET(self):
         channel = urlsplit(self.path).path.strip("/")
         log("requests.log", channel)
-        # The test holds the answer while this file exists.
-        while os.path.exists(os.path.join(state, "hold")):
-            time.sleep(0.02)
+        ready.wait()
         events = queue.Queue()
         with lock:
             streams.setdefault(channel, []).append(events)
@@ -74,6 +71,14 @@ class Api(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlsplit(self.path)
+        if url.path in ("/__hold", "/__release"):
+            if url.path == "/__hold":
+                ready.clear()
+            else:
+                ready.set()
+            self.send_response(204)
+            self.end_headers()
+            return
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         delivery = {name.lower(): value for name, value in self.headers.items()}
         delivery["body"] = json.loads(raw)
@@ -110,6 +115,7 @@ api.serve_forever()
 /// A running stand-in server. Dropping it kills it.
 struct StandIn {
     child: tokio::process::Child,
+    client: reqwest::Client,
     dir: PathBuf,
     api: u16,
 }
@@ -127,12 +133,14 @@ impl StandIn {
             .arg(dir)
             .arg(api.to_string())
             .kill_on_drop(true)
+            .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         eventually(TIMEOUT, "the stand-in to bind", async || ports.exists()).await;
         let bound: Value = serde_json::from_str(&std::fs::read_to_string(&ports).unwrap()).unwrap();
         Self {
             child,
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
             dir: dir.to_path_buf(),
             api: bound["api"].as_u64().unwrap() as u16,
         }
@@ -161,12 +169,17 @@ impl StandIn {
     }
 
     /// Hold each stream's answer until [`StandIn::release`].
-    fn hold(&self) {
-        std::fs::write(self.dir.join("hold"), "").unwrap();
+    async fn hold(&self) {
+        self.control("__hold").await;
     }
 
-    fn release(&self) {
-        std::fs::remove_file(self.dir.join("hold")).unwrap();
+    async fn release(&self) {
+        self.control("__release").await;
+    }
+
+    async fn control(&self, action: &str) {
+        let response = self.client.post(self.url(action)).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
 
     /// Stop the pings: an open stream that says nothing.
@@ -339,14 +352,6 @@ async fn other_repository(h: &Harness) -> String {
     repo["id"].as_str().unwrap().into()
 }
 
-/// Fetches so far: each one lists the open requests once.
-fn fetches(stub: &StubForgeCli) -> usize {
-    stub.invocations()
-        .iter()
-        .filter(|call| call.args.starts_with(&["pr".into(), "list".into()]))
-        .count()
-}
-
 /// Whether a call is a hook request: an `api` call on a `hooks` path.
 fn is_hook_call(call: &Invocation) -> bool {
     call.args.first().is_some_and(|a| a == "api")
@@ -374,20 +379,10 @@ fn fetches_after_the_last_hook_call(stub: &StubForgeCli) -> usize {
         .count()
 }
 
-/// Listen for [`QUIET`]: the fetch count stays at `count`. A fetch that never
+/// Listen for a quiet interval: the fetch count stays at `count`. A fetch that never
 /// comes publishes nothing to wait for, so only its absence proves it.
 async fn quiet(stub: &StubForgeCli, count: usize) {
-    assert!(
-        tokio::time::timeout(QUIET, async {
-            loop {
-                assert_eq!(fetches(stub), count);
-                // The pace of the check inside the QUIET listen.
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .is_err()
-    );
+    assert_quiet(async || assert_eq!(stub.started_fetches(), count)).await;
 }
 
 async fn tunnel(h: &Harness) -> ForgeTunnelDto {
@@ -458,18 +453,13 @@ async fn live_at(h: &Harness, stub: &StubForgeCli, gates: &Gates, id: &str, url:
         "a fetch stands at the lists gate while the hook goes live"
     );
     // The held fetch has listed its open requests, so it counts already.
-    let done = fetches(stub);
-    let answered = calls.iter().filter(|c| is_issues_call(c)).count();
+    let done = stub.started_fetches();
+    let answered = stub.fetches();
     gates.open();
     eventually(
         TIMEOUT,
         "the held fetch and the catch-up fetch",
-        async || {
-            let calls = stub.invocations();
-            fetches(stub) == done + 1
-                && calls.iter().filter(|c| is_issues_call(c)).count() == answered + 2
-                && stub.completed() == calls.len()
-        },
+        async || stub.started_fetches() == done + 1 && stub.fetches() == answered + 2,
     )
     .await;
     // `WakeOnly` runs no timer fetch, and nothing the test waits for later
@@ -560,10 +550,10 @@ async fn a_tunnel_to_the_listener_registers_the_hook_and_a_delivery_through_it_f
     let gates = Gates::shut();
     let stub = stub_forge_cli(script(&[], &gates));
     let (h, listener) = daemon(home.path(), &stub, ordinary_timeouts()).await;
-    server.hold();
+    server.hold().await;
     let id = enable(&h).await;
     call_after(&stub, 0, "the first fetch at the lists gate", is_list_call).await;
-    server.release();
+    server.release().await;
     let channel = channel(&h).await;
     let count = live_at(&h, &stub, &gates, &id, &server.url(&channel)).await;
     assert_eq!(server.requests(), std::slice::from_ref(&channel));
@@ -592,7 +582,7 @@ async fn a_tunnel_to_the_listener_registers_the_hook_and_a_delivery_through_it_f
 
     assert_eq!(deliver(&h, &id, &url, COMPACT).await, StatusCode::OK);
     eventually(TIMEOUT, "the delivery's fetch", async || {
-        fetches(&stub) == count + 1
+        stub.started_fetches() == count + 1
     })
     .await;
     quiet(&stub, count + 1).await;
@@ -623,10 +613,10 @@ async fn a_server_that_goes_away_restores_the_timer_and_one_that_returns_goes_li
         ..Timeouts::default()
     };
     let (h, _listener) = daemon(home.path(), &stub, timeouts).await;
-    server.hold();
+    server.hold().await;
     let id = enable(&h).await;
     call_after(&stub, 0, "the first fetch at the lists gate", is_list_call).await;
-    server.release();
+    server.release().await;
     let channel = channel(&h).await;
     live_at(&h, &stub, &gates, &id, &server.url(&channel)).await;
     let other = other_repository(&h).await;
@@ -722,15 +712,15 @@ async fn the_switch_moves_the_fetch_without_touching_the_hooks_and_survives_a_re
     let gates = Gates::shut();
     let stub = stub_forge_cli(script(&[], &gates));
     let timeouts = Timeouts {
-        forge_poll: RUNS_OUT,
+        forge_poll: RUNS_OUT / 2,
         forge_wake_debounce: RUNS_OUT / 10,
         ..Timeouts::default()
     };
     let (h, _listener) = daemon(home.path(), &stub, timeouts).await;
-    server.hold();
+    server.hold().await;
     let id = enable(&h).await;
     call_after(&stub, 0, "the first fetch at the lists gate", is_list_call).await;
-    server.release();
+    server.release().await;
     let channel = channel(&h).await;
     live_at(&h, &stub, &gates, &id, &server.url(&channel)).await;
     let hooks = hook_calls(&stub);
@@ -797,8 +787,10 @@ async fn the_switch_moves_the_fetch_without_touching_the_hooks_and_survives_a_re
     assert!(!status.enabled);
     // A tunnel that opened anyway would ask the stand-in, and a switch that
     // stays off publishes no event that would show it.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(restarted.status().await.unwrap().state, TunnelState::Off);
+    assert_quiet(async || {
+        assert_eq!(restarted.status().await.unwrap().state, TunnelState::Off);
+    })
+    .await;
     assert_eq!(
         server.requests().len(),
         requests,
@@ -818,10 +810,10 @@ async fn the_configured_channel_is_asked_for_and_the_stored_one_again_after_a_re
     let gates = Gates::shut();
     let stub = stub_forge_cli(script(&[], &gates));
     let (h, _listener) = daemon(configured.path(), &stub, ordinary_timeouts()).await;
-    server.hold();
+    server.hold().await;
     let id = enable(&h).await;
     call_after(&stub, 0, "the first fetch at the lists gate", is_list_call).await;
-    server.release();
+    server.release().await;
     live_at(&h, &stub, &gates, &id, &server.url("widgets-hooks")).await;
     assert_eq!(server.requests(), ["widgets-hooks"]);
     assert_eq!(h.store.forge_settings().await.unwrap().tunnel_channel, None);
@@ -834,10 +826,10 @@ async fn the_configured_channel_is_asked_for_and_the_stored_one_again_after_a_re
     let stored = home(&format!("tunnel_host = \"{}\"\n", server.host()));
     let stub = stub_forge_cli(script(&[], &gates));
     let (h, _listener) = daemon(stored.path(), &stub, ordinary_timeouts()).await;
-    server.hold();
+    server.hold().await;
     let id = enable(&h).await;
     call_after(&stub, 0, "the first fetch at the lists gate", is_list_call).await;
-    server.release();
+    server.release().await;
     let channel = channel(&h).await;
     assert!(
         channel.len() == 22 && channel.bytes().all(|b| b.is_ascii_alphanumeric()),
@@ -889,7 +881,9 @@ async fn a_public_url_or_no_enabled_integration_opens_no_tunnel() {
     );
     eventually(TIMEOUT, "the first fetch", async || {
         let calls = stub.invocations();
-        fetches(&stub) == 1 && calls.iter().any(is_issues_call) && stub.completed() == calls.len()
+        stub.started_fetches() == 1
+            && calls.iter().any(is_issues_call)
+            && stub.completed() == calls.len()
     })
     .await;
     // `WakeOnly` runs no timer fetch, and nothing later would show one.
@@ -910,8 +904,10 @@ async fn a_public_url_or_no_enabled_integration_opens_no_tunnel() {
         .await;
     // A tunnel that opened anyway would ask the stand-in, and no event the
     // daemon publishes after a repository without a forge would show it.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(tunnel(&h).await.state, TunnelState::Off);
+    assert_quiet(async || {
+        assert_eq!(tunnel(&h).await.state, TunnelState::Off);
+    })
+    .await;
     assert!(server.requests().is_empty());
 }
 
@@ -946,17 +942,17 @@ async fn a_delivery_and_a_timer_fetch_record_the_same_pull_request_rows() {
     let gates = Gates::shut();
     let stub = stub_forge_cli(script(&before, &gates));
     let (h, _listener) = daemon(tunnelled.path(), &stub, ordinary_timeouts()).await;
-    server.hold();
+    server.hold().await;
     let id = enable(&h).await;
     call_after(&stub, 0, "the first fetch at the lists gate", is_list_call).await;
-    server.release();
+    server.release().await;
     let channel = channel(&h).await;
     let count = live_at(&h, &stub, &gates, &id, &server.url(&channel)).await;
     stub.reprogram(script(&after, &gates));
     let url = hook(&server.url(&channel), &id);
     assert_eq!(deliver(&h, &id, &url, COMPACT).await, StatusCode::OK);
     eventually(TIMEOUT, "the delivery's fetch", async || {
-        fetches(&stub) == count + 1
+        stub.started_fetches() == count + 1
     })
     .await;
     eventually(TIMEOUT, "the delivered row", async || {
@@ -976,7 +972,7 @@ async fn a_delivery_and_a_timer_fetch_record_the_same_pull_request_rows() {
         timed.path(),
         &stub,
         Timeouts {
-            forge_poll: RUNS_OUT,
+            forge_poll: RUNS_OUT / 2,
             forge_wake_debounce: RUNS_OUT / 10,
             ..Timeouts::default()
         },
@@ -1014,7 +1010,7 @@ async fn a_switch_off_during_registration_cancels_it_and_publishes_no_url() {
     let gates = Gates::opened();
     let stub = stub_forge_cli(script(&[], &gates));
     let (h, _listener) = daemon(home.path(), &stub, ordinary_timeouts()).await;
-    server.hold();
+    server.hold().await;
     let id = enable(&h).await;
     eventually(TIMEOUT, "the registration to be held", async || {
         server.requests().len() == 1
@@ -1032,18 +1028,19 @@ async fn a_switch_off_during_registration_cancels_it_and_publishes_no_url() {
         row.webhook_error.as_deref() == Some("tunnel off")
     })
     .await;
-    server.release();
+    server.release().await;
     // The released answer goes to an attempt the switch already dropped,
     // so no event follows it to show a URL or a hook it should not bring.
-    tokio::time::sleep(QUIET).await;
-
-    let row = h.store.forge_integration(&id).await.unwrap().unwrap();
-    assert_eq!(row.webhook_state, "polling");
-    assert_eq!(row.webhook_url, None);
-    assert_eq!(hook_calls(&stub), 0, "no hook after the switch off");
-    let state = tunnel(&h).await;
-    assert_eq!(state.state, TunnelState::Off);
-    assert_eq!(state.url, None);
+    assert_quiet(async || {
+        let row = h.store.forge_integration(&id).await.unwrap().unwrap();
+        assert_eq!(row.webhook_state, "polling");
+        assert_eq!(row.webhook_url, None);
+        assert_eq!(hook_calls(&stub), 0, "no hook after the switch off");
+        let state = tunnel(&h).await;
+        assert_eq!(state.state, TunnelState::Off);
+        assert_eq!(state.url, None);
+    })
+    .await;
 }
 
 #[tokio::test]

@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Mutex, RwLock};
 
 use anyhow::{Context, Result, bail};
-use ariadne_api::hosts::{ConfigSyncDto, PortableAgentDto, PortableConfigDto, SyncState};
+use ariadne_api::hosts::{
+    ConfigSyncDto, HostLimitsDto, PortableAgentDto, PortableConfigDto, SyncState,
+};
 use ariadne_core::{SessionStatus, TaskStatus};
 use ariadne_store::{AgentSession, SessionFilter, Store, TaskFilter};
 use tokio::sync::RwLock as AsyncRwLock;
@@ -69,6 +71,7 @@ impl Config {
                 })
                 .collect(),
             agent_flags: BTreeMap::new(),
+            host_limits: self.host_limits,
         }
     }
 }
@@ -385,6 +388,7 @@ fn validate(config: &PortableConfigDto) -> Result<()> {
             bail!("{key} must be a positive, representable number of days");
         }
     }
+    validate_host_limits(&config.host_limits)?;
     tracing_subscriber::EnvFilter::try_new(&config.log_filter).context("invalid log_filter")?;
     let url = url::Url::parse(&config.acp_registry_url).context("invalid acp_registry_url")?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -398,6 +402,24 @@ fn validate(config: &PortableConfigDto) -> Result<()> {
             || agent.command.first().is_none_or(|arg| arg.is_empty())
         {
             bail!("invalid or duplicate agent {}", agent.id);
+        }
+    }
+    Ok(())
+}
+
+/// Each level of `limits` is a finite number of zero or more.
+pub(crate) fn validate_host_limits(limits: &HostLimitsDto) -> Result<()> {
+    for (metric, limit) in [
+        ("cpu_percent", limits.cpu_percent),
+        ("load_per_core", limits.load_per_core),
+        ("memory_percent", limits.memory_percent),
+        ("swap_used_gb", limits.swap_used_gb),
+        ("disk_free_gb", limits.disk_free_gb),
+    ] {
+        for (name, level) in [("warn", limit.warn), ("hold", limit.hold)] {
+            if level.is_some_and(|level| !level.is_finite() || level < 0.0) {
+                bail!("host_limits.{metric}.{name} must be a number of zero or more");
+            }
         }
     }
     Ok(())
@@ -435,6 +457,7 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
     cfg.telemetry_logs_days = saved.telemetry_logs_days;
     cfg.telemetry_rollups_days = saved.telemetry_rollups_days;
     cfg.acp_registry_url = saved.acp_registry_url;
+    cfg.host_limits = saved.host_limits;
     let worker_agents = std::mem::take(&mut cfg.acp_agents);
     cfg.acp_agents = saved
         .acp_agents

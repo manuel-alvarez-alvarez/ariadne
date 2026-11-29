@@ -166,6 +166,7 @@ export function TaskCard({
       ? lastActivityAt
       : task.updated_at
   const state = cardState(task)
+  const wait = waitReason(task)
   const terminal = task.status === "cancelled"
   // `to.replace` is set exactly when a goal panel is open — the card's own
   // link is replacing it rather than stacking on it, on the board behind it
@@ -181,7 +182,7 @@ export function TaskCard({
     : undefined
   const hints = cardHints(
     { ...task, host: displayedHost },
-    { state, flagged, currentStep, currentAgent, activity, steps },
+    { state, flagged, currentStep, currentAgent, activity, steps, wait },
   )
 
   return (
@@ -246,6 +247,16 @@ export function TaskCard({
         <div className="mt-1.5 flex min-w-0 items-center text-xs text-muted-foreground">
           <StepTrack task={task} steps={steps} />
         </div>
+
+        {wait && (
+          <p
+            data-task-wait
+            title={wait}
+            className="mt-1 min-w-0 truncate text-xs text-status-warn-fg"
+          >
+            {wait}
+          </p>
+        )}
 
         <div className="mt-auto flex min-w-0 items-center gap-x-2 pt-1 text-xs whitespace-nowrap text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">
@@ -329,6 +340,17 @@ export function cardState(task: TaskDto): CardState | null {
 }
 
 /**
+ * Why a task that has not ended waits to start, or to start its next column —
+ * the daemon's own words, such as "Waiting: host over capacity (memory 92 %)"
+ * for a held host. A failed or cancelled task's reason is its ending and stays
+ * in the state badge's hint.
+ */
+export function waitReason(task: TaskDto): string | null {
+  if (!task.reason || ["finished", "failed", "cancelled"].includes(task.status)) return null
+  return task.reason
+}
+
+/**
  * The outline the card wears, when it wears one — one colour for however many
  * things are wrong with the task at once.
  *
@@ -370,7 +392,9 @@ export function cardHints(
     currentAgent,
     activity,
     steps,
+    wait,
   }: {
+    wait?: string | null
     activity: string
     steps: WorkflowStepDto[]
     state: CardState | null
@@ -382,6 +406,7 @@ export function cardHints(
   const hints: string[] = []
   if (flagged) hints.push(SESSION_ATTENTION_META[flagged].hint)
   if (state) hints.push(`${state.label}. ${state.hint}`)
+  if (wait) hints.push(wait)
   if (steps.length > 0)
     hints.push(
       `Workflow: ${steps.map((step) => (step.id === currentStep?.id ? `${step.title} (current)` : step.title)).join(", ")}`,

@@ -76,6 +76,8 @@ export type AgentEventDto = Schemas["AgentEventDto"]
 export type ResyncDto = Schemas["ResyncDto"]
 export type HeartbeatDto = Schemas["HeartbeatDto"]
 export type HostDto = Schemas["HostDto"]
+export type HostStatsDto = Schemas["HostStatsDto"]
+export type PressureLevel = Schemas["PressureLevel"]
 export type CreateHost = Schemas["CreateHost"]
 export type PatchHost = Schemas["PatchHost"]
 

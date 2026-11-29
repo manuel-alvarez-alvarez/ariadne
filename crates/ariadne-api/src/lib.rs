@@ -42,6 +42,14 @@ pub struct HealthResponse {
     /// answers (037).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// The latest sample of the daemon's machine (037). Null before the
+    /// first sample, and from a daemon from before this field.
+    #[serde(default)]
+    pub stats: Option<hosts::HostStatsDto>,
+    /// The level of each metric of `stats` against the host limits, with
+    /// the settle time applied. Null where `stats` is null.
+    #[serde(default)]
+    pub pressure: Option<hosts::HostPressureDto>,
 }
 
 /// Response of `GET /v1/version`.

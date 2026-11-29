@@ -55,6 +55,9 @@ pub struct Timeouts {
     /// a `ready` host since its last good answer, and a `connecting` host
     /// since it started to connect (037).
     pub host_unanswered: Duration,
+    /// How long a host metric at `hold` must stay below its hold level
+    /// before it leaves `hold` (037).
+    pub host_hold_settle: Duration,
     /// The first wait before a failed push to a host is tried again (037).
     /// Each failure doubles it, up to 60 seconds; a push that succeeds
     /// resets it.
@@ -68,6 +71,12 @@ pub struct Timeouts {
     pub far_call: Duration,
     /// Check whether worker maintenance has drained its admitted tasks.
     pub worker_maintenance: Duration,
+    /// How long a burst of filesystem events on a repository's refs is held
+    /// before a followed task branch is resolved. One commit writes the ref,
+    /// its lock file and the reflog, and `git gc` rewrites `packed-refs`
+    /// beside them; resolving on each would ask git the same question
+    /// several times over.
+    pub branch_debounce: Duration,
     /// How long one detail fetch of a pull request may take: its comments,
     /// checks and base, read off the forge after a repository fetch (026).
     pub forge_details: Duration,
@@ -219,10 +228,12 @@ impl Default for Timeouts {
             ssh_probe_interval: Duration::from_millis(200),
             host_check: Duration::from_secs(5),
             host_unanswered: Duration::from_secs(15),
+            host_hold_settle: Duration::from_secs(60),
             host_sync_retry: Duration::from_secs(1),
             far_retry: Duration::from_secs(1),
             far_call: Duration::from_secs(30),
             worker_maintenance: Duration::from_millis(100),
+            branch_debounce: Duration::from_millis(50),
             forge_details: Duration::from_secs(30),
             forge_rate_limit_pause: Duration::from_secs(900),
             forge_poll_backoff_cap: Duration::from_secs(3600),

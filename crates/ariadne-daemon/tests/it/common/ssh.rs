@@ -1,9 +1,7 @@
 //! A scriptable stub of `ssh`, as test support (037).
 //!
-//! [`stub_ssh`] writes one python3 program and links it as `ssh`, as
-//! [`super::forge`] links its stub forge CLI: one shared launcher, so no test
-//! waits on macOS to check a new executable. Each run logs its pid and its
-//! arguments, then reads a JSON script, an object with:
+//! [`stub_ssh`] links a shared launcher as `ssh`. Each run logs its pid and
+//! arguments, then answers from a JSON script, an object with:
 //!
 //! - `forward`: listen on the `-L` port and relay each connection to the
 //!   `-L` remote, a unix socket path or a TCP `host:port`, as `ssh` does.
@@ -35,11 +33,9 @@
 //! A `setup` run is answered by the launcher itself, in the shell, when the
 //! script holds only keys that `fast_env` lists: a python start costs more
 //! than the whole run, and a setup makes dozens of runs. The launcher logs
-//! the run as the stub does. Any other key (`hold_reaping`, `runtime_bash`,
-//! `runtime_disconnect`, `stray_pid`, `health_failure`, `raw_path` and the
-//! rest) sends every run to python. So does a maintenance or stray-process
-//! run, and a run that names a `repo` where the script has a
-//! `repository_fixture`.
+//! the run as the stub does. Unrecognized keys send every run to python.
+//! Python also handles maintenance, stray-process stops, repository fixture
+//! commands and runtime commands that need a disconnect or a missing Bash.
 //!
 //! [`super::HarnessBuilder::ssh`] points the daemon's `ssh_bin` at it.
 
@@ -67,7 +63,7 @@ impl StubSsh {
         let Ok(log) = std::fs::read_to_string(&self.log) else {
             return Vec::new();
         };
-        log.lines()
+        log.split_terminator('\0')
             .map(|line| {
                 if let Some(fast) = line.strip_prefix('#') {
                     return fast_run(fast);
@@ -83,22 +79,14 @@ impl StubSsh {
     }
 }
 
-/// A run the launcher itself logged, with no python: its pid, then its
-/// arguments as hex, NUL ending each one.
+/// The launcher's record holds the pid and arguments, separated by ASCII
+/// Unit Separator. Both writers end records with NUL.
 fn fast_run(line: &str) -> Run {
-    let (pid, hex) = line.split_once(' ').unwrap_or((line, ""));
-    let bytes: Vec<u8> = (0..hex.len() / 2)
-        .map(|at| u8::from_str_radix(&hex[at * 2..at * 2 + 2], 16).unwrap())
-        .collect();
-    let mut args: Vec<String> = bytes
-        .split(|byte| *byte == 0)
-        .map(|arg| String::from_utf8_lossy(arg).into_owned())
-        .collect();
-    args.pop();
+    let mut fields = line.split('\x1f');
     Run {
-        pid: pid.parse().unwrap(),
+        pid: fields.next().unwrap().parse().unwrap(),
         reaper: None,
-        args,
+        args: fields.map(String::from).collect(),
     }
 }
 
@@ -115,7 +103,7 @@ fn fast_env(script: &Value) -> Option<String> {
     if script.get("hold_reaping").is_some() {
         return None;
     }
-    const KNOWN: [&str; 14] = [
+    const KNOWN: [&str; 17] = [
         "home",
         "path",
         "os",
@@ -130,11 +118,11 @@ fn fast_env(script: &Value) -> Option<String> {
         "inherited_path",
         "maintenance_fixture",
         "repository_fixture",
+        "runtime_bash",
+        "runtime_disconnect",
+        "service_pid",
     ];
-    if setup
-        .keys()
-        .any(|key| key != "service_pid" && !KNOWN.contains(&key.as_str()))
-    {
+    if setup.keys().any(|key| !KNOWN.contains(&key.as_str())) {
         return None;
     }
     let text = |key: &str, default: &str| -> Option<String> {
@@ -155,6 +143,7 @@ fn fast_env(script: &Value) -> Option<String> {
     };
     let mut env = String::new();
     let mut set = |name: &str, value: &str| env.push_str(&format!("{name}={}\n", quoted(value)));
+    set("separator", "\x1f");
     set("home", &home);
     set("service_pid", &service_pid.to_string());
     set("ARIADNE_SETUP_LOGIN_PATH", &text("path", "/usr/bin:/bin")?);
@@ -172,7 +161,10 @@ fn fast_env(script: &Value) -> Option<String> {
     set("ARIADNE_SETUP_SERVICE_FAIL", &text("fail_service", "")?);
     // Only a run that names a repository goes to python then.
     let fixture = setup.contains_key("repository_fixture");
-    env.push_str(&format!("repo_fixture={}\n", u8::from(fixture)));
+    set("repo_fixture", if fixture { "1" } else { "0" });
+    let special_runtime =
+        setup.contains_key("runtime_bash") || !text("runtime_disconnect", "")?.is_empty();
+    set("special_runtime", if special_runtime { "1" } else { "0" });
     // The launcher prefixes its own directory to this.
     match setup.get("inherited_path") {
         None => env.push_str("inherited=$PATH\n"),
@@ -193,7 +185,7 @@ pub(crate) fn stub_ssh(script: Value) -> StubSsh {
         std::process::id().to_string(),
     )
     .unwrap();
-    std::fs::write(dir.path().join("ssh-stub.py"), STUB).unwrap();
+    std::os::unix::fs::symlink(super::shared_script(STUB), dir.path().join("ssh-stub.py")).unwrap();
     if let Some(env) = fast_env(&script) {
         std::fs::write(dir.path().join("ssh-fast.env"), env).unwrap();
     }
@@ -206,7 +198,7 @@ pub(crate) fn stub_ssh(script: Value) -> StubSsh {
         std::os::unix::fs::symlink(&service, service_bin.join(tool)).unwrap();
     }
     let shell = super::shared_script(
-        "#!/bin/sh\ncase \"$1\" in -lc) ;; -ilc) [ \"$ARIADNE_SETUP_INTERACTIVE\" != fail ] || exit 1;; *) exit 1;; esac\n[ \"$ARIADNE_SETUP_SHELL_FAIL\" != 1 ] || exit 1\nprintf '%s' \"$ARIADNE_SETUP_SHELL_BANNER\"\nif [ \"$ARIADNE_SETUP_NO_MARKERS\" = 1 ]; then printf '%s' \"$ARIADNE_SETUP_LOGIN_PATH\"; exit 0; fi\nPATH=$ARIADNE_SETUP_LOGIN_PATH\nif [ \"$1\" = -ilc ]; then\n    case \"$ARIADNE_SETUP_INTERACTIVE\" in\n        unmarked) printf '%s' \"$ARIADNE_SETUP_INTERACTIVE_PATH\"; exit 0;;\n        empty) PATH=;;\n        *) [ -z \"$ARIADNE_SETUP_INTERACTIVE_PATH\" ] || PATH=$ARIADNE_SETUP_INTERACTIVE_PATH;;\n    esac\nfi\nexport PATH\n/bin/sh -c \"$2\"\nresult=$?\nprintf '%s' \"$ARIADNE_SETUP_SHELL_SUFFIX\"\nexit \"$result\"\n",
+        "#!/bin/sh\ncase \"$1\" in -lc) ;; -ilc) [ \"$ARIADNE_SETUP_INTERACTIVE\" != fail ] || exit 1;; *) exit 1;; esac\n[ \"$ARIADNE_SETUP_SHELL_FAIL\" != 1 ] || exit 1\nprintf '%s' \"$ARIADNE_SETUP_SHELL_BANNER\"\nif [ \"$ARIADNE_SETUP_NO_MARKERS\" = 1 ]; then printf '%s' \"$ARIADNE_SETUP_LOGIN_PATH\"; exit 0; fi\nPATH=$ARIADNE_SETUP_LOGIN_PATH\nif [ \"$1\" = -ilc ]; then\n    case \"$ARIADNE_SETUP_INTERACTIVE\" in\n        unmarked) printf '%s' \"$ARIADNE_SETUP_INTERACTIVE_PATH\"; exit 0;;\n        empty) PATH=;;\n        *) [ -z \"$ARIADNE_SETUP_INTERACTIVE_PATH\" ] || PATH=$ARIADNE_SETUP_INTERACTIVE_PATH;;\n    esac\nfi\nexport PATH\n[ -n \"$ARIADNE_SETUP_SHELL_SUFFIX\" ] || exec /bin/sh -c \"$2\"\n/bin/sh -c \"$2\"\nresult=$?\nprintf '%s' \"$ARIADNE_SETUP_SHELL_SUFFIX\"\nexit \"$result\"\n",
     );
     std::os::unix::fs::symlink(shell, dir.path().join("login-shell")).unwrap();
     let launcher = super::shared_script(LAUNCHER);
@@ -214,7 +206,7 @@ pub(crate) fn stub_ssh(script: Value) -> StubSsh {
     std::os::unix::fs::symlink(&launcher, &bin).unwrap();
     StubSsh {
         ssh: bin.display().to_string(),
-        log: dir.path().join("ssh-runs.jsonl"),
+        log: dir.path().join("ssh-runs"),
         _dir: dir,
     }
 }
@@ -238,14 +230,18 @@ if [ -f "$dir/ssh-fast.env" ]; then
             *--maintenance-protocol*|*"daemon maintenance"*|*"-o comm="*) slow=1;;
             *repo*) slow=$repo_fixture;;
         esac
+        case $last in
+            *"bounded provide"*|*/bin/bash*)
+                [ "$special_runtime" = 0 ] || slow=1;;
+        esac
+        record='#'$$
+        for arg do
+            case $arg in *"$separator"*) slow=1; break;; esac
+            record=$record$separator$arg
+        done
         if [ $slow = 0 ]; then
-            # od's bytes come back in words split by spaces and newlines: the shell
-            # splits them and joins them again, so no second process strips them.
-            hex=$(printf '%s\0' "$@" | od -An -v -tx1)
-            set -- $hex
-            ifs=$IFS; IFS=
-            printf '#%s %s\n' "$$" "$*" >> "$dir/ssh-runs.jsonl"
-            IFS=$ifs
+            # Append a complete record in one write, even for multiline arguments.
+            printf '%s\000' "$record" >> "$dir/ssh-runs"
             case $last in
                 *MainPID*|*"pid = "*) echo "$service_pid"; exit 0;;
                 *"daemon status"*) printf '{"status": "ok", "pid": %s}\n' "$service_pid"; exit 0;;
@@ -296,8 +292,8 @@ if script.get("hold_reaping"):
         os._exit(0)
 threading.Thread(target=orphaned, daemon=True).start()
 
-with open(os.path.join(dir, "ssh-runs.jsonl"), "a") as f:
-    f.write(json.dumps({"pid": os.getpid(), "args": args, "reaper": reaper}) + "\n")
+with open(os.path.join(dir, "ssh-runs"), "a") as f:
+    f.write(json.dumps({"pid": os.getpid(), "args": args, "reaper": reaper}) + "\0")
 
 def end():
     sys.stderr.write(script.get("stderr", ""))

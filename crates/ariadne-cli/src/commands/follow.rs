@@ -361,17 +361,26 @@ mod tests {
         let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
         // Accepted and held: no status line, no headers, ever. The connections
         // are kept alive by the task owning them.
+        let (accepted_tx, accepted) = tokio::sync::oneshot::channel();
         let _accepting = tokio::spawn(async move {
             let mut held = Vec::new();
+            let mut accepted_tx = Some(accepted_tx);
             while let Ok((connection, _)) = listener.accept().await {
                 held.push(connection);
+                if let Some(tx) = accepted_tx.take() {
+                    let _ = tx.send(());
+                }
             }
         });
 
         let client = Client::unix(&socket);
         let began = std::time::Instant::now();
         let opened = first(
-            async { sleep(Duration::from_millis(50)).await },
+            // The interruption comes once the server holds the connection, so
+            // it is the stream that was waiting on a silent server.
+            async {
+                let _ = accepted.await;
+            },
             client.stream("/v1/events/stream"),
         )
         .await;

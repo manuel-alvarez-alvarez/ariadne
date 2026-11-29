@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-11-28
+updated: 2026-11-29
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -15,6 +15,8 @@ tests:
   - crates/ariadne-daemon/tests/it/auto_switch.rs
   - crates/ariadne-daemon/src/scheduler/mod.rs
   - crates/ariadne-daemon/tests/it/acp_recovery.rs
+  - crates/ariadne-daemon/tests/it/host_load.rs
+  - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
 ---
 
 # Scheduler, attention and watchdogs
@@ -266,8 +268,42 @@ the ACP runtime that takes a prompt (021).
     stalled and never relaunched. The watchdog asks the runtime, since the
     question sets no attention reason. Once the question closes, the quiet
     clock applies again.
+46. While the host's `pressure.level` is `hold` (037 rules 114 to 116), the
+    scheduler starts no new task on the host: a `ready` task stays `ready`.
+    It starts no next column of a task under way either: a column whose
+    agent is not up, or whose agent has not had its briefing, waits. A
+    review or babysit operation (029, 032) starts no session, and restarts
+    none for a new pin, skills or task. An agent already at work goes on,
+    and its step calls move the task as before.
+47. A task that waits on a held host has the reason `Waiting: host NAME is
+    over capacity (HELD)`, where NAME is the short name of the machine and
+    HELD is the host's `held_reason`, for example `Waiting: host malvarez is
+    over capacity (memory 92 %)`. Each change of the reason publishes
+    `task_updated`. The reason clears when the task starts its work.
+48. A pass that holds a task back spends nothing of its launch budget (rule
+    26), and runs no quiet watchdog for its column (rule 9). So the watchdog
+    fails no task that waits on a held host. The agent of a column that the
+    task has left is not watched (rule 16).
+49. Each start and each lift of the hold wakes a full pass of the scheduler.
+    So the held work starts with no user action and no wait for the periodic
+    tick, and the reason of each held task is set at once. The daemon takes
+    its first sample before the scheduler starts, so no pass reads a machine
+    that has not been measured. While the host is held, the quiet watchdog
+    relaunches no agent (rule 9): the relaunch starts a process, and it waits
+    for the lift.
 
 ## Acceptance criteria
+
+- Rules 46, 47 and 49, a new task: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`.
+  Rules 46 to 49, a next column, with the quiet agent of the column before
+  past its relaunch time and more passes than the launch budget:
+  `host_load::a_hold_between_columns_waits_without_the_watchdog_and_lifts`.
+  Rule 49, the first sample before the first pass:
+  `host_load::the_first_sample_is_in_before_the_scheduler_starts`. Rule 49,
+  the relaunch: `host_load::a_hold_defers_the_relaunch_of_a_quiet_agent`.
+  Rules 46, 47 and 49, a review or babysit operation:
+  `pull_request_babysit::a_held_host_starts_no_keeper_until_the_hold_lifts` and
+  `pull_request_babysit::a_held_host_starts_no_reviewer_until_the_hold_lifts`.
 
 - The orchestrator of a goal under way stays up
   (`scheduler_attention.rs::an_idle_orchestrator_stays_up_for_the_whole_goal`),

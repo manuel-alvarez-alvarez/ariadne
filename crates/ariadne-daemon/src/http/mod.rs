@@ -212,6 +212,9 @@ impl AppState {
         ariadne_api::hosts::ConfigSyncDto, ariadne_api::hosts::PortableConfigDto,
         ariadne_api::hosts::PortableAgentDto, ariadne_api::hosts::HostSyncDto, ariadne_api::hosts::SyncState,
         ariadne_api::hosts::MissingRepositoryDto,
+        ariadne_api::hosts::HostStatsDto, ariadne_api::hosts::HostPressureDto,
+        ariadne_api::hosts::PressureLevel, ariadne_api::hosts::HostLimitsDto,
+        ariadne_api::hosts::HostLimitDto,
         ariadne_api::events::AgentEventDto, ariadne_api::events::AgentEventSummaryDto,
         ariadne_api::events::EventOrder, ariadne_api::events::PermissionReplyDto,
         ariadne_api::logs::LogLineDto, ariadne_api::logs::LogSnapshotResponse,
@@ -723,10 +726,13 @@ fn is_loopback_host(host: &HeaderValue) -> bool {
 #[utoipa::path(get, path = "/v1/health", tag = "system",
     responses((status = 200, description = "Daemon is healthy", body = HealthResponse)))]
 async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+    let (stats, pressure) = state.launcher.cfg.load.latest();
     Json(HealthResponse {
         status: "ok".into(),
         uptime_secs: state.started_at.elapsed().as_secs(),
         pid: Some(std::process::id()),
+        stats,
+        pressure,
     })
 }
 

@@ -788,6 +788,18 @@ impl super::Scheduler {
         // A session belongs to the task it started under (029): one left
         // over from a task a stop ended, or from before operation tasks,
         // goes, and the open task's own session takes the request.
+        let restarts = matches!(
+            (&running, owner),
+            (Some(session), Some(owner)) if session.task_id.as_deref() != Some(owner.task.id.as_str())
+        );
+        // A held host starts no review session, and keeps the one at work
+        // (037): the operation's task says why it waits.
+        if self
+            .pull_request_held(owner, running.is_none() || restarts)
+            .await?
+        {
+            return Ok(());
+        }
         if let (Some(session), Some(owner)) = (&running, owner)
             && session.task_id.as_deref() != Some(owner.task.id.as_str())
         {
@@ -827,6 +839,9 @@ impl super::Scheduler {
             self.store
                 .set_pull_request_told_head(&pull.id, &pull.head_sha)
                 .await?;
+            self.store
+                .clear_pull_request_review_result(&pull.id)
+                .await?;
             self.launcher
                 .live
                 .start_review_rounds(&pull.id, pull.review_requested);
@@ -852,6 +867,9 @@ impl super::Scheduler {
             && let Some(reason) = reason
         {
             let repo = self.store.get_repository(&pull.repository_id).await?;
+            self.store
+                .clear_pull_request_review_result(&pull.id)
+                .await?;
             self.launcher.review_worktree(pull, &repo).await?;
             round.lines = news::review_round(pull, reason).lines;
             if self.tell_request_news(&session, pull, round)?
@@ -954,6 +972,24 @@ impl super::Scheduler {
             effort: pull.babysit_effort.clone(),
         };
         let skills = pull.babysit_skills();
+        // A held host starts no keeper session, and restarts none (037):
+        // the keeper at work goes on, and the operation's task says why a
+        // new one waits.
+        let restarts = running.as_ref().is_some_and(|session| {
+            session.model != pin.model
+                || session.effort != pin.effort
+                || self
+                    .keeper_skills_applied
+                    .get(&pull.id)
+                    .is_some_and(|applied| *applied != skills)
+                || owner.is_some_and(|o| session.task_id.as_deref() != Some(o.task.id.as_str()))
+        });
+        if self
+            .pull_request_held(owner, running.is_none() || restarts)
+            .await?
+        {
+            return Ok(());
+        }
         let Some(session) = running else {
             self.keeper_skills_applied
                 .insert(pull.id.clone(), skills.clone());
@@ -1001,6 +1037,20 @@ impl super::Scheduler {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Whether a held host holds back a session that `starts` for a
+    /// request (037). The operation's task, where there is one, keeps why
+    /// it waits, and the wait clears once nothing is held back.
+    async fn pull_request_held(
+        &self,
+        owner: Option<&PrOperationOwner>,
+        starts: bool,
+    ) -> anyhow::Result<bool> {
+        match owner {
+            Some(owner) => self.held_back(&owner.task, starts).await,
+            None => Ok(starts && self.launcher.cfg.load.held_reason().is_some()),
+        }
     }
 
     /// Start a keeper session, or put the one it had back on its feet,

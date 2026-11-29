@@ -4,7 +4,7 @@
 //! fetch runs once a slot frees, whether the fetch ahead of it finished,
 //! failed, or was cancelled by disabling its integration mid-fetch.
 use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
-use crate::common::{Harness, QUIET, TIMEOUT, eventually, harness, post_json, put_json, sh};
+use crate::common::{Harness, TIMEOUT, assert_quiet, eventually, harness, post_json, put_json, sh};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -86,9 +86,11 @@ async fn at_most_two_fetches_run_at_once_against_one_forge_host_and_a_third_wait
     entries.push(issues("acme", "three"));
     stub.reprogram(json!(entries));
 
-    repo_on(&h, "github.com", "acme", "one").await;
-    repo_on(&h, "github.com", "acme", "two").await;
-    repo_on(&h, "github.com", "acme", "three").await;
+    tokio::join!(
+        repo_on(&h, "github.com", "acme", "one"),
+        repo_on(&h, "github.com", "acme", "two"),
+        repo_on(&h, "github.com", "acme", "three"),
+    );
 
     let started = |stub: &StubForgeCli| {
         [
@@ -106,8 +108,10 @@ async fn at_most_two_fetches_run_at_once_against_one_forge_host_and_a_third_wait
         async || started(&stub) == 2,
     )
     .await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(started(&stub), 2, "a third fetch must wait for capacity");
+    assert_quiet(async || {
+        assert_eq!(started(&stub), 2, "a third fetch must wait for capacity");
+    })
+    .await;
 
     std::fs::write(&gate, "").unwrap();
     eventually(
@@ -134,8 +138,10 @@ async fn a_different_forge_host_has_its_own_independent_capacity() {
     entries.push(issues("acme", "solo"));
     stub.reprogram(json!(entries));
 
-    repo_on(&h, "github.com", "acme", "one").await;
-    repo_on(&h, "github.com", "acme", "two").await;
+    tokio::join!(
+        repo_on(&h, "github.com", "acme", "one"),
+        repo_on(&h, "github.com", "acme", "two"),
+    );
     eventually(TIMEOUT, "the busy host's own two fetches", async || {
         listed(&stub, "github.com", "acme", "one") && listed(&stub, "github.com", "acme", "two")
     })
@@ -221,11 +227,13 @@ async fn a_cancelled_fetch_releases_its_hosts_capacity_for_a_queued_one() {
     .await;
 
     repo_on(&h, "github.com", "acme", "c").await;
-    tokio::time::sleep(QUIET).await;
-    assert!(
-        !listed(&stub, "github.com", "acme", "c"),
-        "c must wait while a and b hold the only two slots"
-    );
+    assert_quiet(async || {
+        assert!(
+            !listed(&stub, "github.com", "acme", "c"),
+            "c must wait while a and b hold the only two slots"
+        );
+    })
+    .await;
 
     // Disabling b cancels its worker mid-fetch (026), which must drop its
     // permit rather than hold the slot for a worker that no longer runs.
@@ -276,8 +284,10 @@ async fn a_repository_moved_to_a_full_host_waits_for_that_hosts_capacity() {
     )
     .await;
 
-    repo_on(&h, "github.other.test", "acme", "x").await;
-    repo_on(&h, "github.other.test", "acme", "y").await;
+    tokio::join!(
+        repo_on(&h, "github.other.test", "acme", "x"),
+        repo_on(&h, "github.other.test", "acme", "y"),
+    );
     eventually(
         TIMEOUT,
         "x and y fill the destination host's own cap",
@@ -303,11 +313,13 @@ async fn a_repository_moved_to_a_full_host_waits_for_that_hosts_capacity() {
         )
         .await;
 
-    tokio::time::sleep(QUIET).await;
-    assert!(
-        !listed(&stub, "github.other.test", "acme", "z"),
-        "z must wait for its new host's own capacity, not slip through on its old host"
-    );
+    assert_quiet(async || {
+        assert!(
+            !listed(&stub, "github.other.test", "acme", "z"),
+            "z must wait for its new host's own capacity, not slip through on its old host"
+        );
+    })
+    .await;
 
     std::fs::write(&gate, "").unwrap();
     eventually(

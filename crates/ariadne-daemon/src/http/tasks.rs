@@ -508,10 +508,14 @@ async fn far_transition(state: &AppState, task: &Task, action: &str) -> ApiResul
                 branch: far.branch,
                 pr_url: far.pr_url,
                 merge_commit: far.merge_commit,
-                reason: far.reason,
+                reason: far.reason.clone(),
             },
         )
         .await?;
+    let wait = (!far.status.is_terminal())
+        .then_some(far.reason.as_deref())
+        .flatten();
+    state.store.set_task_wait(&task.id, wait).await?;
     state.notify_scheduler(&task.id);
     Ok(state.store.get_task(&task.id).await?)
 }

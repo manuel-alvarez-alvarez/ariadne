@@ -5,7 +5,7 @@
  * where they point somewhere, its description rendered, and the sessions
  * that work on it.
  *
- * Everything that can be done to a request is here rather than on its row:
+ * The panel and the row Actions menu share the request controls:
  * ask Ariadne to review any open request and stop asking (029),
  * or to babysit one by hand and stop that too (032). Nothing adds or
  * removes a request: Ariadne works on one while it reviews it, babysits it
@@ -28,7 +28,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { BotIcon, BotOffIcon } from "lucide-react"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
 import {
@@ -53,6 +53,12 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
@@ -80,7 +86,7 @@ import {
 import { useRequestCopies } from "./review-hosts"
 import { StartBabysitDialog } from "./start-babysit-dialog"
 import { StartReviewDialog } from "./start-review-dialog"
-import { ARIADNE_BABYSITTING, ARIADNE_REVIEWING, CHECKS, REVIEW } from "./status"
+import { ARIADNE_BABYSITTING, ARIADNE_RESULT, ARIADNE_REVIEWING, CHECKS, REVIEW } from "./status"
 
 const TABS = ["description", "sessions"] as const
 type Tab = (typeof TABS)[number]
@@ -310,13 +316,15 @@ function liveOn(sessions: SessionDto[] | undefined, seat: Seat): string[] {
  * host reviews offers no second review, and one a host or a task keeps
  * offers no second keeper.
  */
-function PullRequestHeader({
+export function PullRequestHeader({
   pull,
   host,
   copies,
   settled,
   onSessionStarted,
+  menu = false,
 }: {
+  menu?: boolean
   pull: PullRequestDto
   /** The host the request is on. */
   host: Host
@@ -363,122 +371,157 @@ function PullRequestHeader({
     repository_id: copy.repository_id,
     number: copy.number,
   })
+  const Action = menu ? MenuAction : Button
+  const controls = (
+    <div className={menu ? "flex flex-col items-stretch gap-2" : "flex items-center gap-2"}>
+      {pull.state === "open" ? (
+        <>
+          {!settled ? (
+            <Skeleton aria-label="Loading review actions" className="h-8 w-28" />
+          ) : (
+            <ButtonGroup aria-label="Review" orientation={menu ? "vertical" : "horizontal"}>
+              {reviewer ? (
+                <>
+                  <Action
+                    variant="outline"
+                    size="sm"
+                    pending={ask.isPending}
+                    onClick={() => ask.mutate({ ...target(reviewer), asked: false })}
+                  >
+                    <BotOffIcon />
+                    Stop review
+                  </Action>
+                  <Action
+                    variant="outline"
+                    size="sm"
+                    pending={round.isPending}
+                    onClick={() => round.mutate(target(reviewer))}
+                  >
+                    {menu ? "New review turn" : "New turn"}
+                  </Action>
+                </>
+              ) : (
+                <Action size="sm" disabled={!settled} onClick={() => setStarting(true)}>
+                  <BotIcon />
+                  Start review
+                </Action>
+              )}
+            </ButtonGroup>
+          )}
+          {!settled ? (
+            <Skeleton aria-label="Loading babysit actions" className="h-8 w-28" />
+          ) : (
+            <ButtonGroup aria-label="Babysit" orientation={menu ? "vertical" : "horizontal"}>
+              {!taskKeeper && babysitter ? (
+                <Action
+                  variant="outline"
+                  size="sm"
+                  pending={babysit.isPending}
+                  onClick={() => babysit.mutate({ ...target(babysitter), asked: false })}
+                >
+                  <BotOffIcon />
+                  Stop babysit
+                </Action>
+              ) : null}
+              {keeper ? (
+                <Action
+                  variant="outline"
+                  size="sm"
+                  pending={keeperTurn.isPending}
+                  onClick={() => keeperTurn.mutate(target(keeper))}
+                >
+                  {menu ? "New babysit turn" : "New turn"}
+                </Action>
+              ) : (
+                <Action size="sm" disabled={!settled} onClick={() => setBabysitting(true)}>
+                  <BotIcon />
+                  Start babysit
+                </Action>
+              )}
+            </ButtonGroup>
+          )}
+        </>
+      ) : null}
+    </div>
+  )
   return (
     <>
-      <PanelHeader
-        title={`#${pull.number} ${pull.title}`}
-        actions={
-          <div className="flex items-center gap-2">
-            {pull.state === "open" ? (
-              <>
-                {!settled ? (
-                  <Skeleton aria-label="Loading review actions" className="h-8 w-28" />
-                ) : (
-                  <ButtonGroup aria-label="Review">
-                    {reviewer ? (
-                      <>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          pending={ask.isPending}
-                          onClick={() => ask.mutate({ ...target(reviewer), asked: false })}
-                        >
-                          <BotOffIcon />
-                          Stop review
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          pending={round.isPending}
-                          onClick={() => round.mutate(target(reviewer))}
-                        >
-                          New turn
-                        </Button>
-                      </>
-                    ) : (
-                      <Button size="sm" disabled={!settled} onClick={() => setStarting(true)}>
-                        <BotIcon />
-                        Start review
-                      </Button>
-                    )}
-                  </ButtonGroup>
-                )}
-                {!settled ? (
-                  <Skeleton aria-label="Loading babysit actions" className="h-8 w-28" />
-                ) : (
-                  <ButtonGroup aria-label="Babysit">
-                    {!taskKeeper && babysitter ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        pending={babysit.isPending}
-                        onClick={() => babysit.mutate({ ...target(babysitter), asked: false })}
-                      >
-                        <BotOffIcon />
-                        Stop babysit
-                      </Button>
-                    ) : null}
-                    {keeper ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        pending={keeperTurn.isPending}
-                        onClick={() => keeperTurn.mutate(target(keeper))}
-                      >
-                        New turn
-                      </Button>
-                    ) : (
-                      <Button size="sm" disabled={!settled} onClick={() => setBabysitting(true)}>
-                        <BotIcon />
-                        Start babysit
-                      </Button>
-                    )}
-                  </ButtonGroup>
-                )}
-              </>
-            ) : null}
-          </div>
-        }
-        status={
-          <>
-            {showHost ? <HostLabel host={host} /> : null}
-            <StatusBadge
-              label={
-                pull.state === "open" ? (pull.draft ? "Draft" : "Open") : capitalize(pull.state)
-              }
-              box="outlined"
-            />
-            {checks ? (
-              <StatusBadge label={checks.label} tone={checks.tone} dot={checks.dot} />
-            ) : null}
-            {review ? <StatusBadge label={review.label} tone={review.tone} /> : null}
-            {reviewer ? (
-              <span className="inline-flex items-center gap-1" data-slot="ariadne-work">
-                <StatusBadge label={ARIADNE_REVIEWING.label} tone={ARIADNE_REVIEWING.tone} />
-                {showHost ? <HostLabel host={reviewer.host} /> : null}
-              </span>
-            ) : null}
-            {reviewTask ? <OperationTaskLink {...reviewTask} label="Review task" /> : null}
-            {babysitter ? (
-              <span className="inline-flex items-center gap-1" data-slot="ariadne-work">
-                <StatusBadge label={ARIADNE_BABYSITTING.label} tone={ARIADNE_BABYSITTING.tone} />
-                {showHost ? <HostLabel host={babysitter.host} /> : null}
-              </span>
-            ) : null}
-            {babysitTask ? <OperationTaskLink {...babysitTask} label="Babysit task" /> : null}
-          </>
-        }
-        id={pull.id ? <CopyableId value={pull.id} label="pull request id" /> : undefined}
-        stamps={
-          <>
-            <span>opened</span>
-            <When at={pull.opened_at} label="opened" />
-            <span aria-hidden="true">·</span>
-            <span>updated</span>
-            <When at={pull.updated_at} label="updated" />
-          </>
-        }
-      />
+      {menu ? (
+        <DropdownMenu defaultOpen>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={`Actions for #${pull.number}`}
+                pending={
+                  ask.isPending || round.isPending || keeperTurn.isPending || babysit.isPending
+                }
+              />
+            }
+          >
+            Actions
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>{controls}</DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <PanelHeader
+          title={`#${pull.number} ${pull.title}`}
+          actions={controls}
+          status={
+            <>
+              {showHost ? <HostLabel host={host} /> : null}
+              <StatusBadge
+                label={
+                  pull.state === "open" ? (pull.draft ? "Draft" : "Open") : capitalize(pull.state)
+                }
+                box="outlined"
+              />
+              {checks ? (
+                <StatusBadge label={checks.label} tone={checks.tone} dot={checks.dot} />
+              ) : null}
+              {review ? <StatusBadge label={review.label} tone={review.tone} /> : null}
+              {reviewer ? (
+                <span className="inline-flex items-center gap-1" data-slot="ariadne-work">
+                  <StatusBadge label={ARIADNE_REVIEWING.label} tone={ARIADNE_REVIEWING.tone} />
+                  {showHost ? <HostLabel host={reviewer.host} /> : null}
+                </span>
+              ) : null}
+              {copies
+                .filter((copy) => copy.head_sha === pull.head_sha && copy.ariadne_review_result)
+                .map((copy) => (
+                  <span key={copy.host} className="inline-flex items-center gap-1">
+                    <StatusBadge
+                      label={
+                        ARIADNE_RESULT[copy.ariadne_review_result ?? ""] ??
+                        "Ariadne: unknown result"
+                      }
+                    />
+                    {showHost ? <HostLabel host={copy.host} /> : null}
+                  </span>
+                ))}
+              {reviewTask ? <OperationTaskLink {...reviewTask} label="Review task" /> : null}
+              {babysitter ? (
+                <span className="inline-flex items-center gap-1" data-slot="ariadne-work">
+                  <StatusBadge label={ARIADNE_BABYSITTING.label} tone={ARIADNE_BABYSITTING.tone} />
+                  {showHost ? <HostLabel host={babysitter.host} /> : null}
+                </span>
+              ) : null}
+              {babysitTask ? <OperationTaskLink {...babysitTask} label="Babysit task" /> : null}
+            </>
+          }
+          id={pull.id ? <CopyableId value={pull.id} label="pull request id" /> : undefined}
+          stamps={
+            <>
+              <span>opened</span>
+              <When at={pull.opened_at} label="opened" />
+              <span aria-hidden="true">·</span>
+              <span>updated</span>
+              <When at={pull.updated_at} label="updated" />
+            </>
+          }
+        />
+      )}
       <StartReviewDialog
         pull={pull}
         host={host}
@@ -774,4 +817,16 @@ function PullRequestSessionView({
 
 function capitalize(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1)
+}
+
+function MenuAction({ children, pending, disabled, onClick }: ComponentProps<typeof Button>) {
+  return (
+    <DropdownMenuItem
+      disabled={disabled || pending}
+      aria-busy={pending || undefined}
+      onClick={onClick as ComponentProps<typeof DropdownMenuItem>["onClick"]}
+    >
+      {children}
+    </DropdownMenuItem>
+  )
 }

@@ -35,7 +35,7 @@ Any open request, regardless of its author or assigned reviewers,
 gets a review session once the user asks Ariadne for one — never on its
 own. The ask makes one staffed task with no goal, and the review session is
 that task's agent (rule 10b). The daemon starts rounds as rules 7 and 8 specify. It posts one review in the user's name, and the forge approval stays
-the user's. Ariadne holds no approval of its own for a request: the status
+the user's. Ariadne gives no forge approval of its own for a request: the status
 rule 15a once gave is retired (rule 15a).
 
 ## Scope
@@ -321,7 +321,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     - A longer reproduction becomes prose steps.
     - A comment names no local file: no file under `/tmp`, no worktree path and no scratch file.
     - Proof code still goes under `/tmp` for the reviewer's own run.
-15a. Ariadne holds no approval of its own for a request. The user gives approval.
+15a. Ariadne gives no forge approval of its own for a request. The user gives approval.
     No tool approves or merges.
 16. Diffs and reviews are accepted from the request's own session
     alone. Another session, or a call with no session, gets 403.
@@ -352,7 +352,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     `pr-reviewer` as for the other review skills. It posts only new inline findings. It creates
     no summary, status table, summary comment, or summary draft. It records
     the reviewed revision and evidence that covers its current head. It
-    never gives a forge approval, and Ariadne holds no approval of its own
+    never gives a forge approval, and Ariadne gives no forge approval of its own
     (rule 15a).
 
     A round reads the ask, diff, checks, owned threads, hunt, self-disproof pass, then posts.
@@ -427,6 +427,9 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     a request of theirs is actually ready to merge. A pr-reviewer session's
     own completed review raises no notification, no attention row and no
     badge increment of any kind.
+
+19. A submitted review can carry `result` and `reviewed_sha`. The result is `no_changes_required`, `findings`, or `incomplete`. A clean result requires a completed review without active findings. The daemon checks the supplied commit against the reviewed checkout. Legacy submissions establish no clean result. A new review or round clears the result. The API exposes a stored result only for the current commit. Session termination establishes no result. Forge approval remains the forge's own decision, including retained approval after a push.
+
 
 ## Acceptance criteria
 
@@ -589,6 +592,10 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   `pr.rs::tests::pr_review_sends_the_ask_body_with_its_pin_and_the_stop_body_alone`,
   `::pr_review_with_no_model_and_no_stop_is_refused`,
   `::pr_review_refuses_stop_combined_with_an_asking_flag_and_a_bare_default_model`.
+
+
+- Explicit results are separate from approval: `pull-requests-page.test.tsx::shows explicit Ariadne results separately from forge approval`.
+- Results bind to commits and clear on a new round: `pull_request_reviews.rs::an_explicit_review_result_tracks_its_commit_and_a_new_round_clears_it`, `store.rs::a_review_result_is_explicit_and_bound_to_its_commit`.
 
 ## Sources
 

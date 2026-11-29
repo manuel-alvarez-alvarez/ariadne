@@ -48,8 +48,11 @@ pub struct TaskDto {
     /// the response only.
     pub pr_url: Option<String>,
     /// Why a `failed` or `cancelled` task ended — an agent's own `fail_task`
-    /// reason, a dependency that never landed, a cancelled goal. Null for
-    /// every other status, and for an ending nobody gave a reason for.
+    /// reason, a dependency that never landed, a cancelled goal. For a task
+    /// that has not ended, why it waits to start or to start its next
+    /// column, for example "Waiting: host malvarez is over capacity (memory
+    /// 92 %)" (037). Null otherwise, and for an ending nobody gave a reason
+    /// for.
     pub reason: Option<String>,
     /// What the agents of this task have spent between them.
     pub usage: TaskUsageDto,

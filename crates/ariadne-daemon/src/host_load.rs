@@ -1,0 +1,426 @@
+//! The load of this daemon's own machine, and the hold it puts on new work
+//! (037).
+//!
+//! The daemon samples its machine at each host check: CPU, the 1-minute load
+//! per logical core, memory used from the available memory, swap used, and
+//! the free and total space of the volume that holds the Ariadne home. Each
+//! metric gets a level against the global host limits. A metric at `hold`
+//! leaves it only after it stays below its hold level for the settle time,
+//! so a load that moves about its limit does not start and stop work again
+//! and again. While the worst level is `hold`, the scheduler starts no new
+//! task and no next column (009).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use ariadne_api::hosts::{
+    HostLimitDto, HostLimitsDto, HostPressureDto, HostStatsDto, PressureLevel,
+};
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+/// The latest sample of this daemon's machine, its pressure, and whether it
+/// holds new work. One for each daemon, shared by every clone of its
+/// [`crate::config::Config`].
+pub struct HostLoad {
+    state: Mutex<State>,
+    /// Whether the machine holds new work: what the scheduler wakes on.
+    held: watch::Sender<bool>,
+}
+
+impl Default for HostLoad {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            held: watch::Sender::new(false),
+        }
+    }
+}
+
+impl std::fmt::Debug for HostLoad {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostLoad").finish_non_exhaustive()
+    }
+}
+
+#[derive(Default)]
+struct State {
+    stats: Option<HostStatsDto>,
+    pressure: Option<HostPressureDto>,
+    settle: Settle,
+}
+
+/// The settle state of each metric, in the order of [`metrics`].
+type Settle = [Holding; 5];
+
+/// Whether one metric is at `hold`, and since when it is below its hold
+/// level while it still is.
+#[derive(Debug, Default, Clone, Copy)]
+struct Holding {
+    held: bool,
+    below_since: Option<Instant>,
+}
+
+impl HostLoad {
+    /// The latest sample and its pressure. Both are `None` before the first
+    /// sample.
+    pub fn latest(&self) -> (Option<HostStatsDto>, Option<HostPressureDto>) {
+        let state = self.state.lock().unwrap();
+        (state.stats.clone(), state.pressure)
+    }
+
+    /// The metrics that hold the machine, with their values, for example
+    /// "memory 92 %". `None` while it holds no work.
+    pub fn held_reason(&self) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        held_reason(state.stats.as_ref(), state.pressure.as_ref())
+    }
+
+    /// Follow whether the machine holds new work.
+    pub(crate) fn subscribe(&self) -> watch::Receiver<bool> {
+        self.held.subscribe()
+    }
+
+    /// Keep `stats` as the latest sample, with its pressure against `limits`
+    /// at `now`. A metric at `hold` stays there until it has been below its
+    /// hold level for `settle`. Answers whether the stats, the pressure or
+    /// the hold changed.
+    pub fn record(
+        &self,
+        stats: HostStatsDto,
+        limits: &HostLimitsDto,
+        settle: Duration,
+        now: Instant,
+    ) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            let pressure = pressure(&stats, limits, &mut state.settle, settle, now);
+            let changed = state.stats.as_ref() != Some(&stats) || state.pressure != Some(pressure);
+            state.stats = Some(stats);
+            state.pressure = Some(pressure);
+            changed
+        };
+        let held = self.held_reason().is_some();
+        self.held
+            .send_if_modified(|was| std::mem::replace(was, held) != held);
+        changed
+    }
+}
+
+/// [`HostPressureDto::held_reason`] where there is a sample.
+pub(crate) fn held_reason(
+    stats: Option<&HostStatsDto>,
+    pressure: Option<&HostPressureDto>,
+) -> Option<String> {
+    pressure?.held_reason(stats?)
+}
+
+/// The text a task carries while it waits on a held host.
+pub(crate) fn waiting_reason(held: &str) -> String {
+    format!("Waiting: host {} is over capacity ({held})", machine_name())
+}
+
+/// The short name of this machine, as `hostname -s` gives it.
+fn machine_name() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(|| {
+        sysinfo::System::host_name()
+            .ok()
+            .and_then(|name| name.split('.').next().map(str::to_string))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "local".into())
+    })
+}
+
+/// Which values of a metric reach one of its levels.
+#[derive(Clone, Copy)]
+enum Reach {
+    /// A value at or over the level.
+    AtOrOver,
+    /// A value over the level.
+    Over,
+    /// A value under the level.
+    Under,
+}
+
+impl Reach {
+    fn reaches(self, value: f64, level: Option<f64>) -> bool {
+        level.is_some_and(|level| match self {
+            Self::AtOrOver => value >= level,
+            Self::Over => value > level,
+            Self::Under => value < level,
+        })
+    }
+}
+
+/// Each metric of `stats` with its limits and which values reach them, in
+/// the order of the fields of [`HostPressureDto`] after `level`.
+fn metrics(stats: &HostStatsDto, limits: &HostLimitsDto) -> [(f64, HostLimitDto, Reach); 5] {
+    let gb = |bytes: u64| bytes as f64 / crate::ai_permissions::hardware::GIB as f64;
+    [
+        (stats.cpu_percent, limits.cpu_percent, Reach::AtOrOver),
+        (stats.load_per_core, limits.load_per_core, Reach::AtOrOver),
+        (
+            stats.memory_used_percent,
+            limits.memory_percent,
+            Reach::AtOrOver,
+        ),
+        (gb(stats.swap_used_bytes), limits.swap_used_gb, Reach::Over),
+        (gb(stats.disk_free_bytes), limits.disk_free_gb, Reach::Under),
+    ]
+}
+
+/// The level of each metric of `stats` against `limits` at `now`, with the
+/// settle time of a metric that leaves `hold` kept in `held`.
+fn pressure(
+    stats: &HostStatsDto,
+    limits: &HostLimitsDto,
+    held: &mut Settle,
+    settle: Duration,
+    now: Instant,
+) -> HostPressureDto {
+    let mut levels = [PressureLevel::Ok; 5];
+    for (index, (value, limit, reach)) in metrics(stats, limits).into_iter().enumerate() {
+        let holding = &mut held[index];
+        if reach.reaches(value, limit.hold) {
+            *holding = Holding {
+                held: true,
+                below_since: None,
+            };
+        } else if holding.held {
+            let since = *holding.below_since.get_or_insert(now);
+            if now.duration_since(since) >= settle {
+                *holding = Holding::default();
+            }
+        }
+        levels[index] = if holding.held {
+            PressureLevel::Hold
+        } else if reach.reaches(value, limit.warn) {
+            PressureLevel::Warn
+        } else {
+            PressureLevel::Ok
+        };
+    }
+    let [cpu, load, memory, swap, disk] = levels;
+    HostPressureDto {
+        level: levels.into_iter().max().unwrap_or_default(),
+        cpu,
+        load,
+        memory,
+        swap,
+        disk,
+    }
+}
+
+/// What samples this machine: a [`sysinfo::System`] kept from one sample to
+/// the next, since CPU use is the difference between two of them.
+pub(crate) struct Sampler {
+    system: Option<sysinfo::System>,
+    root: PathBuf,
+}
+
+impl Sampler {
+    /// A sampler of this machine, with the disk of the volume of `root`.
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            system: sysinfo::System::new().ok(),
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// One sample. It blocks: run it off the async runtime.
+    pub(crate) fn sample(&mut self) -> HostStatsDto {
+        let (cpu_percent, cpus, memory_total, memory_available, swap_used) =
+            match self.system.as_mut() {
+                Some(system) => {
+                    system.refresh_cpu_usage();
+                    system.refresh_memory();
+                    (
+                        f64::from(system.global_cpu_usage()),
+                        system.cpus().len(),
+                        system.total_memory(),
+                        system.available_memory(),
+                        system.used_swap(),
+                    )
+                }
+                None => (0.0, 0, 0, 0, 0),
+            };
+        let cores = match cpus {
+            0 => std::thread::available_parallelism().map_or(1, usize::from),
+            cpus => cpus,
+        };
+        let load = sysinfo::System::load_average().map_or(0.0, |load| load.one);
+        let (disk_free, disk_total) = rustix::fs::statvfs(&self.root).map_or((0, 0), |disk| {
+            (
+                disk.f_bavail.saturating_mul(disk.f_frsize),
+                disk.f_blocks.saturating_mul(disk.f_frsize),
+            )
+        });
+        let memory_used_percent = match memory_total {
+            0 => 0.0,
+            total => 100.0 * total.saturating_sub(memory_available) as f64 / total as f64,
+        };
+        HostStatsDto {
+            sampled_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            cpu_percent,
+            load_per_core: load / cores as f64,
+            cores: u32::try_from(cores).unwrap_or(u32::MAX),
+            memory_used_percent,
+            memory_total_bytes: memory_total,
+            memory_available_bytes: memory_available,
+            swap_used_bytes: swap_used,
+            disk_free_bytes: disk_free,
+            disk_total_bytes: disk_total,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GIB: u64 = crate::ai_permissions::hardware::GIB;
+
+    fn stats(memory: f64, load: f64, disk_free_gb: u64, swap_gb: u64) -> HostStatsDto {
+        HostStatsDto {
+            sampled_at: "2026-11-29T10:00:00Z".into(),
+            cpu_percent: 99.0,
+            load_per_core: load,
+            cores: 8,
+            memory_used_percent: memory,
+            memory_total_bytes: 16 * GIB,
+            memory_available_bytes: 2 * GIB,
+            swap_used_bytes: swap_gb * GIB,
+            disk_free_bytes: disk_free_gb * GIB,
+            disk_total_bytes: 500 * GIB,
+        }
+    }
+
+    fn levels(stats: &HostStatsDto) -> HostPressureDto {
+        pressure(
+            stats,
+            &HostLimitsDto::default(),
+            &mut Settle::default(),
+            Duration::ZERO,
+            Instant::now(),
+        )
+    }
+
+    /// The default warn levels: memory 80 %, load per core 1.0, disk free
+    /// under 20 GB and swap over 1 GB. CPU % has none, so 99 % is `ok`.
+    #[test]
+    fn the_default_warn_levels_are_memory_80_load_1_disk_20_gb_and_swap_1_gb() {
+        use PressureLevel::{Ok, Warn};
+        let calm = levels(&stats(79.0, 0.99, 21, 0));
+        assert_eq!(
+            [
+                calm.level,
+                calm.cpu,
+                calm.load,
+                calm.memory,
+                calm.swap,
+                calm.disk
+            ],
+            [Ok; 6]
+        );
+        let warned = levels(&stats(80.0, 1.0, 19, 2));
+        assert_eq!(
+            [
+                warned.level,
+                warned.cpu,
+                warned.load,
+                warned.memory,
+                warned.swap,
+                warned.disk
+            ],
+            [Warn, Ok, Warn, Warn, Warn, Warn]
+        );
+    }
+
+    /// Swap warns only over 1 GB: exactly 1 GB is `ok`, and one byte more
+    /// warns.
+    #[test]
+    fn swap_warns_only_over_1_gb() {
+        let mut at = stats(50.0, 0.5, 100, 1);
+        assert_eq!(levels(&at).swap, PressureLevel::Ok);
+        at.swap_used_bytes += 1;
+        assert_eq!(levels(&at).swap, PressureLevel::Warn);
+    }
+
+    /// The default hold levels: memory 90 %, load per core 1.5 and disk
+    /// free under 5 GB. Swap has no hold level, so 64 GB of it warns only.
+    #[test]
+    fn the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb() {
+        use PressureLevel::{Hold, Ok, Warn};
+        let memory = levels(&stats(90.0, 0.5, 100, 64));
+        assert_eq!(
+            (memory.level, memory.memory, memory.swap, memory.cpu),
+            (Hold, Hold, Warn, Ok)
+        );
+        let load = levels(&stats(50.0, 1.5, 100, 0));
+        assert_eq!((load.level, load.load), (Hold, Hold));
+        let disk = levels(&stats(50.0, 0.5, 4, 0));
+        assert_eq!((disk.level, disk.disk), (Hold, Hold));
+        assert_eq!(
+            disk.held_reason(&stats(50.0, 0.5, 4, 0)).as_deref(),
+            Some("disk 4.0 GB free")
+        );
+        assert_eq!(
+            memory.held_reason(&stats(92.0, 0.5, 100, 64)).as_deref(),
+            Some("memory 92 %")
+        );
+    }
+
+    /// A metric leaves `hold` only once it has stayed below its hold level
+    /// for the settle time. A return over the level starts the wait again.
+    #[test]
+    fn a_metric_leaves_hold_only_after_the_settle_time_below_its_level() {
+        let load = HostLoad::default();
+        let limits = HostLimitsDto::default();
+        let settle = Duration::from_secs(60);
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let held = load.subscribe();
+
+        assert!(load.record(stats(95.0, 0.5, 100, 0), &limits, settle, at(0)));
+        assert_eq!(load.held_reason().as_deref(), Some("memory 95 %"));
+        assert!(*held.borrow());
+
+        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(10));
+        assert_eq!(load.latest().1.unwrap().memory, PressureLevel::Hold);
+        load.record(stats(95.0, 0.5, 100, 0), &limits, settle, at(50));
+        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(60));
+        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(119));
+        assert_eq!(
+            load.held_reason().as_deref(),
+            Some("memory 70 %"),
+            "the wait started again at 60 s"
+        );
+
+        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(120));
+        let pressure = load.latest().1.unwrap();
+        assert_eq!(
+            (pressure.level, pressure.memory),
+            (PressureLevel::Ok, PressureLevel::Ok)
+        );
+        assert_eq!(load.held_reason(), None);
+        assert!(!*held.borrow());
+    }
+
+    /// A real sample of this machine has its cores and memory, and the disk
+    /// of the volume it names.
+    #[test]
+    fn a_sample_reads_the_cores_the_memory_and_the_disk_of_the_home() {
+        let home = tempfile::tempdir().unwrap();
+        let mut sampler = Sampler::new(home.path());
+        let sample = sampler.sample();
+        assert!(sample.cores >= 1);
+        assert!(sample.memory_total_bytes > 0);
+        assert!(sample.memory_available_bytes <= sample.memory_total_bytes);
+        assert!((0.0..=100.0).contains(&sample.memory_used_percent));
+        assert!(sample.disk_total_bytes > 0);
+        assert!(sample.disk_free_bytes <= sample.disk_total_bytes);
+        assert!(chrono::DateTime::parse_from_rfc3339(&sample.sampled_at).is_ok());
+    }
+}

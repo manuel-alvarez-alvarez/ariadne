@@ -51,6 +51,42 @@ pub(crate) struct Invocation {
     pub input: Option<String>,
 }
 
+/// A scheduler for request tests that reconcile bursts of short stub turns.
+pub(crate) fn request_harness() -> super::HarnessBuilder {
+    let builder = super::harness().scheduler();
+    let mut timeouts = builder.timeouts;
+    timeouts.session_wake = super::RUNS_OUT / 10;
+    builder.timeouts(timeouts)
+}
+
+/// Drain repository fetches and their scheduler work before clearing live
+/// evidence. Call this in wake-only mode after the last explicit wake.
+pub(crate) async fn settle_request_fetches(h: &super::Harness, stub: &StubForgeCli) {
+    use super::{QUIET, TIMEOUT, eventually};
+
+    eventually(
+        TIMEOUT,
+        "repository fetches and scheduler work to settle",
+        async || {
+            let completed = stub.fetches();
+            if stub.started_fetches() != completed {
+                return false;
+            }
+            h.flush_scheduler().await;
+            let changed =
+                async || stub.started_fetches() != completed || stub.fetches() != completed;
+            let quiet = tokio::time::timeout(
+                QUIET,
+                eventually(TIMEOUT, "another repository fetch", changed),
+            )
+            .await
+            .is_err();
+            quiet && !changed().await
+        },
+    )
+    .await;
+}
+
 impl StubForgeCli {
     pub(crate) fn set_parent_pid(&self, pid: u32) {
         std::fs::write(self._dir.path().join("forge-parent-pid"), pid.to_string()).unwrap();
@@ -106,6 +142,18 @@ impl StubForgeCli {
                 }
             })
             .collect()
+    }
+
+    /// Repository fetches that reached their open pull-request listing.
+    /// Use this count to detect an extra fetch as soon as it starts.
+    pub(crate) fn started_fetches(&self) -> usize {
+        self.invocations()
+            .iter()
+            .filter(|call| {
+                call.args.first().is_some_and(|arg| arg == "pr")
+                    && call.args.get(1).is_some_and(|arg| arg == "list")
+            })
+            .count()
     }
 
     /// How many selected forge reads have completed. The default counts

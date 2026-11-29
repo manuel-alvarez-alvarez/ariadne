@@ -29,6 +29,9 @@ pub struct PullRequestDto {
     /// The rolled-up checks: `pending`, `success`, `failure` or `none`.
     pub checks: String,
     pub review_decision: String,
+    /// Explicit review result for the current commit; absent until submitted.
+    #[serde(default)]
+    pub ariadne_review_result: Option<String>,
     /// The forge's own mergeability for the head now: `clean`, `blocked`,
     /// `dirty` or `unknown` where the forge has not finished computing it.
     #[serde(default)]
@@ -172,6 +175,12 @@ pub struct PullRequestDiffQuery {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitReviewRequest {
+    /// Explicit completion: no_changes_required, findings, or incomplete.
+    #[serde(default)]
+    pub result: Option<String>,
+    /// The commit the explicit result describes.
+    #[serde(default)]
+    pub reviewed_sha: Option<String>,
     /// `request_changes` or `comment`. Every other event is refused.
     pub event: String,
     /// The body of this review round, published above its inline findings.

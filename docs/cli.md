@@ -1193,7 +1193,12 @@ See [the setup contract](../specs/037-hosts.md#ssh-worker-setup).
 
 Without `--host`, commands use the resolved daemon endpoint.
 
-Use `ariadne host ls` to list configured hosts. The columns are `name`, `kind`, `status`, `endpoint`, `remote`, `sync`, `missing`, `skipped`, `error` and `sync_error`.
+Use `ariadne host ls` to list configured hosts. The columns are `name`, `kind`, `status`, `cpu`, `load`, `memory`, `swap`, `disk`, `pressure`, `held`, `endpoint`, `remote`, `sync`, `missing`, `skipped`, `error` and `sync_error`.
+`cpu`, `load`, `memory`, `swap` and `disk` are the latest sample of the host's machine.
+`pressure` is the worst level of the sample: `ok`, `warn` or `hold`.
+`held` names the metrics that hold the host, for example `memory 92 %`.
+A held host starts no new task and no next column. See [Host limits](configuration.md#host-limits).
+A host that is down, or that sends no stats, shows `-` in these columns.
 The `sync` column is `in_sync`, `pending`, `pending_restart` or `failed`.
 `pending_restart` means the worker waits for admitted tasks before applying registry changes. `missing` counts the repositories the host lacks. `skipped` counts the learned permissions not pushed. `remote` is the far address of an `ssh` host. `sync_error` is why the last push failed. `--columns` selects them, and `--format json` prints the host objects.
 Use `ariadne host reconnect NAME` to reconnect one named host, or `ariadne host reconnect all` for each named host.

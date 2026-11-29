@@ -2,7 +2,7 @@
 //! holds the forge's list, and requests are kept only while Ariadne works on
 //! them.
 use crate::common::forge::{answer, check_states, stub_forge_cli};
-use crate::common::{delete, get, harness, post_json, sh};
+use crate::common::{assert_quiet, delete, get, harness, post_json, sh};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -269,7 +269,7 @@ async fn a_review_request_has_a_row_while_it_is_reviewed_and_none_once_it_merged
 
 #[tokio::test]
 async fn timer_wake_only_and_disable_control_repository_fetches() {
-    use crate::common::{QUIET, RUNS_OUT, TIMEOUT, eventually, put_json};
+    use crate::common::{RUNS_OUT, TIMEOUT, eventually, put_json};
     use ariadne_daemon::{forge::poll::Mode, timeouts::Timeouts};
     let stub = stub_forge_cli(script(
         vec![github_pull(1, "other")],
@@ -278,29 +278,29 @@ async fn timer_wake_only_and_disable_control_repository_fetches() {
     let h = harness()
         .forge_cli(&stub)
         .timeouts(Timeouts {
-            forge_poll: RUNS_OUT,
-            forge_wake_debounce: RUNS_OUT / 10,
+            forge_poll: RUNS_OUT / 10,
+            forge_wake_debounce: RUNS_OUT / 100,
             ..Default::default()
         })
         .await;
     let id = enabled_repository(&h).await;
-    let lists = || {
-        stub.invocations()
-            .iter()
-            .filter(|i| i.args.starts_with(&["pr".into(), "list".into()]))
-            .count()
-    };
+    let lists = || stub.started_fetches();
     eventually(TIMEOUT, "enable and timer fetch", async || lists() >= 2).await;
     h.state.forge_poll.set_mode(&id, Mode::WakeOnly);
-    let idle = || stub.completed() == stub.invocations().len();
-    eventually(TIMEOUT, "the fetches to settle", async || idle()).await;
+    eventually(TIMEOUT, "the timer fetch to finish", async || {
+        stub.fetches() >= 2
+    })
+    .await;
     let count = lists();
     // Prove that WakeOnly starts no timer fetch.
-    tokio::time::sleep(QUIET + RUNS_OUT).await;
-    assert_eq!(lists(), count, "WakeOnly must not use the timer");
+    assert_quiet(async || {
+        assert_eq!(lists(), count, "WakeOnly must not use the timer");
+    })
+    .await;
+    let finished = stub.fetches();
     h.state.forge_poll.wake(&id);
     eventually(TIMEOUT, "the wake's fetch", async || {
-        lists() == count + 1 && idle()
+        lists() == count + 1 && stub.fetches() > finished
     })
     .await;
     assert_eq!(lists(), count + 1, "one wake lists the open requests once");
@@ -316,8 +316,10 @@ async fn timer_wake_only_and_disable_control_repository_fetches() {
     let count = lists();
     h.state.forge_poll.wake(&id);
     // Prove that the disabled repository makes no timer or wake fetch.
-    tokio::time::sleep(QUIET + RUNS_OUT).await;
-    assert_eq!(lists(), count);
+    assert_quiet(async || {
+        assert_eq!(lists(), count);
+    })
+    .await;
     // Nothing reads the forge for it now: its requests are not listed.
     h.error(
         get(&format!("/v1/pull-requests?repo={id}")),
@@ -328,7 +330,7 @@ async fn timer_wake_only_and_disable_control_repository_fetches() {
 
 #[tokio::test]
 async fn wakes_during_a_fetch_coalesce_into_one_following_fetch() {
-    use crate::common::{QUIET, TIMEOUT, eventually};
+    use crate::common::{TIMEOUT, eventually};
     use ariadne_daemon::forge::poll::Mode;
     let stub = stub_forge_cli(script(vec![], github_pull(1, "other")));
     let h = harness().forge_cli(&stub).await;
@@ -337,12 +339,7 @@ async fn wakes_during_a_fetch_coalesce_into_one_following_fetch() {
     blocked[2]["wait_for"] = json!(gate);
     stub.reprogram(blocked);
     let id = enabled_repository(&h).await;
-    let lists = || {
-        stub.invocations()
-            .iter()
-            .filter(|i| i.args.starts_with(&["pr".into(), "list".into()]))
-            .count()
-    };
+    let lists = || stub.started_fetches();
     // A fetch reads its open list, with its review requests, once.
     eventually(TIMEOUT, "blocked first fetch", async || lists() == 1).await;
     h.state.forge_poll.set_mode(&id, Mode::WakeOnly);
@@ -350,13 +347,17 @@ async fn wakes_during_a_fetch_coalesce_into_one_following_fetch() {
         h.state.forge_poll.wake(&id);
     }
     // Prove that no second fetch starts before the gate opens.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(lists(), 1, "a second fetch must wait for the first");
+    assert_quiet(async || {
+        assert_eq!(lists(), 1, "a second fetch must wait for the first");
+    })
+    .await;
     std::fs::write(gate, "").unwrap();
     eventually(TIMEOUT, "the one following fetch", async || lists() == 2).await;
     // Prove that the coalesced wakes start no later fetch.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(lists(), 2, "the five wakes must coalesce");
+    assert_quiet(async || {
+        assert_eq!(lists(), 2, "the five wakes must coalesce");
+    })
+    .await;
 }
 
 /// A request of mine is Ariadne's to work on once a task opened it (005,
@@ -613,22 +614,14 @@ async fn a_fetch_drops_the_viewers_own_pending_review_and_its_comments() {
 /// review request it was reading gets no row.
 #[tokio::test]
 async fn disabling_during_a_fetch_cancels_it_without_starting_work() {
-    use crate::common::{QUIET, TIMEOUT, eventually, put_json};
+    use crate::common::{TIMEOUT, eventually, put_json};
     use ariadne_daemon::forge::poll::Mode;
     let stub = stub_forge_cli(script(vec![], github_pull(1, "other")));
     let h = harness().forge_cli(&stub).await;
     let repo = enabled_repository(&h).await;
     h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
-    let lists = || {
-        stub.invocations()
-            .iter()
-            .filter(|i| i.args.starts_with(&["pr".into(), "list".into()]))
-            .count()
-    };
-    eventually(TIMEOUT, "the first fetch", async || {
-        lists() >= 1 && stub.completed() == stub.invocations().len()
-    })
-    .await;
+    let lists = || stub.started_fetches();
+    eventually(TIMEOUT, "the first fetch", async || stub.fetches() >= 1).await;
     let gate = h.dir.path().join("release-disabled");
     let mut blocked = script(vec![github_pull(1, "other")], github_pull(1, "other"));
     blocked[2]["wait_for"] = json!(gate);
@@ -648,15 +641,17 @@ async fn disabling_during_a_fetch_cancels_it_without_starting_work() {
     std::fs::write(gate, "").unwrap();
     h.state.forge_poll.wake(&repo);
     // Prove that the canceled fetch creates no pull request row or new fetch.
-    tokio::time::sleep(QUIET).await;
-    assert!(
-        h.store
-            .list_pull_requests(ariadne_store::PullRequestFilter::default())
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(lists(), 2);
+    assert_quiet(async || {
+        assert!(
+            h.store
+                .list_pull_requests(ariadne_store::PullRequestFilter::default())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(lists(), 2);
+    })
+    .await;
 }
 
 /// Each fetch reads the repository's open issues too, and publishes
@@ -752,10 +747,7 @@ async fn a_fetch_publishes_pull_requests_changed_only_when_the_requests_moved() 
     // listed/requested state `pulls_moved` watches, each
     // publishing its own event; drain the second before the quiet check
     // below, which is about a later, unchanged fetch, not this first one.
-    while tokio::time::timeout(QUIET, next_event(&mut events, moved))
-        .await
-        .is_ok()
-    {}
+    next_event(&mut events, moved).await;
     h.state.forge_poll.wake(&id);
     assert!(
         tokio::time::timeout(QUIET, next_event(&mut events, moved))
@@ -816,10 +808,7 @@ async fn a_mergeability_only_transition_publishes_pull_requests_changed() {
         stub.fetches() >= 1
     })
     .await;
-    while tokio::time::timeout(QUIET, next_event(&mut events, moved))
-        .await
-        .is_ok()
-    {}
+    next_event(&mut events, moved).await;
     h.state.forge_poll.wake(&id);
     assert!(
         tokio::time::timeout(QUIET, next_event(&mut events, moved))
@@ -986,7 +975,7 @@ async fn an_evidence_refresh_failure_and_recovery_at_the_same_head_publish_pull_
 /// fetch that succeeds again publishes the recovery the same way.
 #[tokio::test]
 async fn an_outer_list_failure_publishes_pull_requests_changed() {
-    use crate::common::{QUIET, TIMEOUT, eventually, next_event};
+    use crate::common::{TIMEOUT, eventually, next_event};
     use ariadne_api::stream::DomainEvent;
     use ariadne_daemon::forge::poll::Mode;
     let full = script(vec![github_pull(1, "other")], github_pull(1, "other"));
@@ -1012,10 +1001,7 @@ async fn an_outer_list_failure_publishes_pull_requests_changed() {
     })
     .await;
     h.state.forge_poll.set_mode(&id, Mode::WakeOnly);
-    while tokio::time::timeout(QUIET, next_event(&mut events, moved))
-        .await
-        .is_ok()
-    {}
+    next_event(&mut events, moved).await;
     // `evidence_ok` above is set mid-fetch, before the round's own trailing
     // calls end: waited out here too, before the script changes below.
     eventually(TIMEOUT, "the first fetch to end", async || {

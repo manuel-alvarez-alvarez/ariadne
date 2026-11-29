@@ -387,3 +387,36 @@ impl Store {
         }
     }
 }
+
+impl Store {
+    /// The submitted result for this commit alone (029).
+    pub async fn pull_request_review_result(&self, id: &str, sha: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("SELECT result FROM pull_request_review_results WHERE pull_request_id = ? AND head_sha = ?")
+            .bind(id).bind(sha).fetch_optional(self.r()).await?)
+    }
+
+    /// Save an explicit submitted result, without changing forge approval (029).
+    pub async fn set_pull_request_review_result(
+        &self,
+        id: &str,
+        sha: &str,
+        result: &str,
+    ) -> Result<()> {
+        sqlx::query("INSERT INTO pull_request_review_results (pull_request_id, head_sha, result) VALUES (?, ?, ?) ON CONFLICT(pull_request_id) DO UPDATE SET head_sha = excluded.head_sha, result = excluded.result")
+            .bind(id).bind(sha).bind(result).execute(self.w()).await?;
+        let row = self.get_pull_request(id).await?;
+        self.publish(Change::PullRequestsChanged(row.repository_id));
+        Ok(())
+    }
+
+    /// A new round has no completed result (029).
+    pub async fn clear_pull_request_review_result(&self, id: &str) -> Result<()> {
+        sqlx::query("DELETE FROM pull_request_review_results WHERE pull_request_id = ?")
+            .bind(id)
+            .execute(self.w())
+            .await?;
+        let row = self.get_pull_request(id).await?;
+        self.publish(Change::PullRequestsChanged(row.repository_id));
+        Ok(())
+    }
+}

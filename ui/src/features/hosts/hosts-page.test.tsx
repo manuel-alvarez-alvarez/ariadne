@@ -69,16 +69,27 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
     "local",
     "local",
     "ready",
+    "No data",
     "http://127.0.0.1:7676",
     "-",
     "-",
     "",
   ])
-  expect(hostRow("box")).toEqual(["box", "direct", "ready", "http://box.test:7676", "-", "-", ""])
+  expect(hostRow("box")).toEqual([
+    "box",
+    "direct",
+    "ready",
+    "No data",
+    "http://box.test:7676",
+    "-",
+    "-",
+    "",
+  ])
   expect(hostRow("far")).toEqual([
     "far",
     "ssh",
     "not reachable",
+    "No data",
     "-",
     "ssh forward not started",
     "-",
@@ -94,7 +105,16 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
   })
 
   await waitFor(() =>
-    expect(hostRow("far")).toEqual(["far", "ssh", "ready", "http://127.0.0.1:7701", "-", "-", ""]),
+    expect(hostRow("far")).toEqual([
+      "far",
+      "ssh",
+      "ready",
+      "No data",
+      "http://127.0.0.1:7701",
+      "-",
+      "-",
+      "",
+    ]),
   )
 })
 
@@ -194,8 +214,9 @@ it("shows the reach of a socket-path host and its reason in the words of the pic
   renderScreen(<HostsPage />)
 
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
-  expect(hostRow("far").slice(2, 5)).toEqual([
+  expect(hostRow("far").slice(2, 6)).toEqual([
     "not reachable",
+    "No data",
     "/run/ariadned.sock",
     "/run/ariadned.sock is not an http:// or https:// endpoint",
   ])
@@ -221,9 +242,9 @@ it("shows the daemon version and uptime of each reachable host, from its stream'
       hostStreams.markHeartbeat("far", { version: "0.7.0", started_at: "2026-01-01T00:00:00Z" })
     })
 
-    await waitFor(() => expect(hostRow("box")[5]).toBe("0.8.1 · up 1h"))
-    expect(hostRow("local")[5]).toBe("0.9.0 · up 1h")
-    expect(hostRow("far")[5]).toBe("-")
+    await waitFor(() => expect(hostRow("box")[6]).toBe("0.8.1 · up 1h"))
+    expect(hostRow("local")[6]).toBe("0.9.0 · up 1h")
+    expect(hostRow("far")[6]).toBe("-")
   } finally {
     vi.useRealTimers()
     useHostStreamStore.setState({ streams: {} })

@@ -13,7 +13,7 @@ import { repositoriesQueryOptions } from "@/features/repositories/queries"
 /** What names one repository on every host, or null for one with no forge. */
 export function forgeKey(repository: RepositoryDto): string | null {
   const { forge } = repository
-  return forge ? `${forge.kind}:${forge.owner}/${forge.name}` : null
+  return forge ? `${forge.kind}:${forge.host}:${forge.owner}/${forge.name}` : null
 }
 
 /**

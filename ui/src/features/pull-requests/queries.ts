@@ -112,6 +112,7 @@ export function useAskReview() {
       ),
     onSuccess: (pull, { host }) => {
       client.setQueryData(qk.pullRequests.detail(host, pullRequestKey(pull)), pull)
+      if (pull.id) client.setQueryData(qk.pullRequests.detail(host, pull.id), pull)
       void client.invalidateQueries({ queryKey: qk.pullRequests.lists(host) })
     },
   })
@@ -149,6 +150,7 @@ export function useAskBabysit() {
       ),
     onSuccess: (pull, { host }) => {
       client.setQueryData(qk.pullRequests.detail(host, pullRequestKey(pull)), pull)
+      if (pull.id) client.setQueryData(qk.pullRequests.detail(host, pull.id), pull)
       void client.invalidateQueries({ queryKey: qk.pullRequests.lists(host) })
     },
   })
@@ -156,6 +158,7 @@ export function useAskBabysit() {
 
 /** Ask for a reviewer round on the current head. */
 export function useReviewRound() {
+  const client = useQueryClient()
   return useMutation({
     mutationFn: ({
       host,
@@ -171,6 +174,7 @@ export function useReviewRound() {
           params: { path: { id: repository_id, number } },
         }),
       ),
+    onSuccess: (_, { host }) => client.invalidateQueries({ queryKey: qk.pullRequests.all(host) }),
   })
 }
 
@@ -273,6 +277,9 @@ export function usePullRequestLists(hosts: readonly { host: Host; filters: PullR
       result.error ? [{ host: names[index] as Host, error: result.error as Error }] : [],
     ),
     isPending: !answered && retained === undefined && results.every((result) => result.isPending),
+    isComplete: results.every(
+      (result) => result.data !== undefined && !result.hasNextPage && !result.isError,
+    ),
     hasNextPage: results.some((result) => result.hasNextPage),
     isFetchingNextPage: results.some((result) => result.isFetchingNextPage),
     pages: results.reduce((count, result) => count + (result.data?.pages.length ?? 0), 0),

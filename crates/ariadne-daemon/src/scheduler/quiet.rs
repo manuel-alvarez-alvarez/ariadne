@@ -105,6 +105,12 @@ impl super::Scheduler {
             done.flagged = false;
         }
         if quiet_secs >= QUIET_RELAUNCH_SECS {
+            // A relaunch starts a new agent process. A held host starts none,
+            // and an agent slowed by the load is not wedged: the relaunch
+            // waits for the hold to lift.
+            if self.launcher.cfg.load.held_reason().is_some() {
+                return Ok(());
+            }
             return self.relaunch_wedged(session, resume).await;
         }
         if quiet_secs >= QUIET_FLAG_SECS {

@@ -1024,6 +1024,20 @@ pub(super) async fn submit_review(
 ) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
     let row = state.store.get_pull_request(&id).await?;
     let session = own_session(&state, &headers, &row).await?;
+    if let Some(result) = req.result.as_deref() {
+        if !matches!(result, "no_changes_required" | "findings" | "incomplete")
+            || req.reviewed_sha.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(ApiError::bad_request(
+                "an explicit result needs a reviewed_sha and a valid result",
+            ));
+        }
+        if result == "no_changes_required" && !req.comments.is_empty() {
+            return Err(ApiError::bad_request(
+                "a clean result cannot carry findings",
+            ));
+        }
+    }
     let asked = match req.event.as_str() {
         "request_changes" => true,
         "comment" => false,
@@ -1099,6 +1113,14 @@ pub(super) async fn submit_review(
             None => row.told_head_sha.clone(),
         };
         if let Some(reviewed_sha) = reviewed_sha {
+            record_review_result(
+                &state,
+                &row.id,
+                &reviewed_sha,
+                req.reviewed_sha.as_deref(),
+                req.result.as_deref(),
+            )
+            .await?;
             state
                 .store
                 .set_pull_request_reviewed(&row.id, &reviewed_sha)
@@ -1136,6 +1158,11 @@ pub(super) async fn submit_review(
             .map_err(|e| ApiError::conflict(format!("{e:#}")))?,
         None => pull.head_sha.clone(),
     };
+    if req.result.is_some() && req.reviewed_sha.as_deref() != Some(reviewed_sha.as_str()) {
+        return Err(ApiError::conflict(
+            "the result must name the reviewed checkout commit",
+        ));
+    }
     let forge = integration(&state, &pull.repository_id).await?;
     let login = forge.login.clone().unwrap_or_default();
     // A change request has a P0 or P1 finding on a changed line, either
@@ -1176,6 +1203,14 @@ pub(super) async fn submit_review(
         .store
         .set_pull_request_reviewed(&pull.id, &reviewed_sha)
         .await?;
+    record_review_result(
+        &state,
+        &pull.id,
+        &reviewed_sha,
+        req.reviewed_sha.as_deref(),
+        req.result.as_deref(),
+    )
+    .await?;
     // The findings are the review's the moment the forge holds them.
     hold_review_comments(&state, &pull.id, &mut posted).await?;
     let ids: Vec<String> = posted.iter().map(|c| c.forge_id.clone()).collect();
@@ -1329,6 +1364,10 @@ pub(super) async fn ask_review(
     // pass starts a session for a review that is going away.
     let row = match &pin {
         Some((pin, skills)) => {
+            state
+                .store
+                .clear_pull_request_review_result(&row.id)
+                .await?;
             state
                 .store
                 .start_pr_operation(StartPrOperation {
@@ -1606,6 +1645,10 @@ pub(super) async fn review_round(
     let row = row
         .filter(|row| row.review_asked)
         .ok_or_else(|| ApiError::conflict("no review is asked on this request"))?;
+    state
+        .store
+        .clear_pull_request_review_result(&row.id)
+        .await?;
     state.launcher.live.ask_review_round(&row.id);
     state.notify_scheduler_pull_request(&row.id);
     Ok(StatusCode::ACCEPTED)
@@ -1634,4 +1677,25 @@ pub(super) async fn keeper_turn(
     state.launcher.live.ask_keeper_turn(&row.id);
     state.notify_scheduler_pull_request(&row.id);
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn record_review_result(
+    state: &AppState,
+    id: &str,
+    checkout: &str,
+    claimed: Option<&str>,
+    result: Option<&str>,
+) -> ApiResult<()> {
+    if let Some(result) = result {
+        if claimed != Some(checkout) {
+            return Err(ApiError::conflict(
+                "the result must name the reviewed checkout commit",
+            ));
+        }
+        state
+            .store
+            .set_pull_request_review_result(id, checkout, result)
+            .await?;
+    }
+    Ok(())
 }
