@@ -97,7 +97,7 @@ impl App {
             whole.height - bar_rows,
         );
         let input = self.input.height(area.width).min(area.height);
-        let bottom = area.height.saturating_sub(input).min(2);
+        let bottom = area.height.saturating_sub(input).min(1);
         let below = input + bottom;
         let most = (area.height.saturating_sub(below) / 2) as usize;
         let attention = self.attention_lines(width, most);
@@ -165,7 +165,7 @@ impl App {
             self.zone == Zone::Input && !self.keys_open,
         );
         frame.render_widget(
-            Paragraph::new(Text::from(self.status_rows(width, usize::from(bottom)))),
+            Paragraph::new(Text::from(self.status_row(width))),
             bottom_area,
         );
         if self.keys_open {
@@ -726,15 +726,21 @@ impl App {
                             .contains(command.command.as_str()),
                         _ => false,
                     };
-                    let mut lines: Vec<Line<'static>> =
-                        detail::lines(read, raw, whole, room.saturating_sub(gap), cut)
-                            .into_iter()
-                            .map(|line| {
-                                let mut spans = vec![Span::raw(" ".repeat(gap))];
-                                spans.extend(line.spans);
-                                indent(Line::from(spans).style(line.style))
-                            })
-                            .collect();
+                    let mut lines: Vec<Line<'static>> = detail::lines(
+                        read,
+                        raw,
+                        whole,
+                        room.saturating_sub(gap),
+                        cut,
+                        self.raw_errors.get(&call.id).map(String::as_str),
+                    )
+                    .into_iter()
+                    .map(|line| {
+                        let mut spans = vec![Span::raw(" ".repeat(gap))];
+                        spans.extend(line.spans);
+                        indent(Line::from(spans).style(line.style))
+                    })
+                    .collect();
                     lines.extend(permission_body(item.turn()));
                     lines
                 }
@@ -963,10 +969,10 @@ impl App {
         self.form_lines(width, most).unwrap_or_default()
     }
 
-    /// The rows under the input box, `rows` of them: row 1 has the state of
-    /// the session and the hint for the keys, or the state of the link while
-    /// it needs saying, and row 2 has the facts of the session.
-    fn status_rows(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    /// The row under the input box: the state of the session, its model, its
+    /// context and its cost, and the hint for the keys, or the state of the
+    /// link while it needs saying.
+    fn status_row(&self, width: usize) -> Vec<Line<'static>> {
         let mut said = Vec::new();
         if !self.live {
             said.push("reconnecting");
@@ -975,19 +981,12 @@ impl App {
             said.push("ctrl-c again to leave");
         }
         let said = (!said.is_empty()).then(|| said.join(theme::SEPARATOR));
-        let view = self.view.as_ref();
-        vec![
-            status::state_row(view, said.as_deref(), width),
-            status::facts_row(
-                view.map(|view| view.session()),
-                self.model.as_deref(),
-                self.name.as_deref(),
-                width,
-            ),
-        ]
-        .into_iter()
-        .take(rows)
-        .collect()
+        vec![status::state_row(
+            self.view.as_ref(),
+            self.model.as_deref(),
+            said.as_deref(),
+            width,
+        )]
     }
 
     /// The list of every key, over the screen, in a group for each zone. The
@@ -1502,7 +1501,7 @@ fn step_body(step: &StepDto, width: usize) -> Vec<Line<'static>> {
                     .skip(1)
                     .map(|line| line.strip_prefix(STEP_INDENT).unwrap_or(line).to_string()),
             );
-            markdown::plain(&said.join("\n"), room, DIM)
+            markdown::styled_render(&said.join("\n"), room, DIM)
                 .into_iter()
                 .map(indent)
                 .collect()
@@ -1531,7 +1530,7 @@ fn permission_lines(
     if let Some(by) = &permission.subagent {
         asked.push_str(&format!(" · asked by subagent {}", by.title));
     }
-    for mut line in markdown::plain(&asked, width.saturating_sub(2), QUESTION) {
+    for mut line in markdown::styled_render(&asked, width.saturating_sub(2), QUESTION) {
         line.spans
             .insert(0, Span::styled(theme::OPTION_PICKED, ASK));
         lines.push(line);

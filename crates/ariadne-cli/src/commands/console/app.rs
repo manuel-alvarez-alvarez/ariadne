@@ -49,11 +49,10 @@ pub(super) async fn attach(client: &Client, id: &str) -> Result<()> {
     if let Some(model) = row.as_ref().map(|row| row.model.as_str()) {
         app.stored_model(model);
     }
-    let (title, name) = match &row {
-        Some(row) => session_names(client, row).await,
+    let name = match &row {
+        Some(row) => session_name_of(client, row).await,
         None => Default::default(),
     };
-    app.named(&title);
     // The terminal is held before the screen is drawn, so a terminal that
     // cannot be drawn on at all is still given back.
     let held = Held::take(Screen::default().titled(&name))?;
@@ -87,13 +86,12 @@ async fn session_row(client: &Client, id: &str) -> Option<SessionDto> {
         .ok()
 }
 
-/// The title of the session, which row 2 shows, and its name, which titles
-/// the window: the name is as `ariadne session ls` shows it, the title of
-/// the task, the goal or the pull request behind it, then its seat and step.
-async fn session_names(client: &Client, row: &SessionDto) -> (String, String) {
+/// The name of the session, which titles the window: as `ariadne session ls`
+/// shows it, the title of the task, the goal or the pull request behind it,
+/// then its seat and step.
+async fn session_name_of(client: &Client, row: &SessionDto) -> String {
     let title = session_title(client, row).await;
-    let name = session_name(title.as_deref(), row.seat, row.step.as_deref());
-    (title.unwrap_or_default(), name)
+    session_name(title.as_deref(), row.seat, row.step.as_deref())
 }
 
 /// The title `ariadne session ls` shows, found as the daemon finds it: the
@@ -890,7 +888,7 @@ mod tests {
         let client = Client::tcp(format!("http://{address}"));
         let row = crate::commands::fixtures::session("s1", "g1", Some("t1"));
 
-        let (_, name) = session_names(&client, &row).await;
+        let name = session_name_of(&client, &row).await;
         server.abort();
 
         assert_eq!(name, "task t1 · agent · develop");
@@ -927,8 +925,8 @@ mod tests {
         pulled.step = None;
         let lost = crate::commands::fixtures::session("s2", "g1", Some("gone"));
 
-        let (_, pulled) = session_names(&client, &pulled).await;
-        let (_, lost) = session_names(&client, &lost).await;
+        let pulled = session_name_of(&client, &pulled).await;
+        let lost = session_name_of(&client, &lost).await;
         server.abort();
 
         assert_eq!(
