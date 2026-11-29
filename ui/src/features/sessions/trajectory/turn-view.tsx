@@ -395,10 +395,13 @@ function RunView({
     [run.interrupted, "interrupted"],
     [run.running, "running"],
   ] as const
-  // No tool call counts, and every step the console knows is a thought.
+  // No tool call counts, the console knows every step of the run, and each
+  // one is a thought. A closed run not yet read is named `Tools`.
   const thinking =
     counts.every(([count]) => count === 0) &&
     run.messages + run.questions === 0 &&
+    merged.length > 0 &&
+    merged.length >= run.steps &&
     merged.every((step) => step.type === "thought")
   const answered = answeredPermissions([...read, ...steps])
   return (

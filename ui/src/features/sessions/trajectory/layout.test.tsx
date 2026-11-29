@@ -140,6 +140,17 @@ it("labels a run of thoughts only Thinking, and any other run Tools", () => {
   expect(handles[1]?.textContent).toMatch(/^Tools/)
 })
 
+it("labels a closed run Tools while its steps are not read", () => {
+  const turn = aTurn()
+  const id = anId()
+  turn.steps = []
+  turn.segments = [aRun(id, { completed: 0 })]
+  daemonFetch.mockResolvedValue(Response.json({ steps: [], earlier_steps: 0 }))
+  renderTurn(turn)
+  const handle = screen.getByRole("button", { expanded: false })
+  expect(handle.textContent).toMatch(/^Tools/)
+})
+
 it("separates the blocks of a turn by one gap, at one left edge, with no divider on the first turn", () => {
   const turn = aTurn()
   const message = aMessageStep(turn.id, { content: text("Hello") })

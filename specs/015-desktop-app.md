@@ -1692,6 +1692,8 @@ the ops of each update by id.
 91. A run handle is a button with a chevron, the label Tools, and `aria-expanded`.
     A run with only thoughts has the label Thinking
     (`ui/src/features/sessions/trajectory/layout.test.tsx::labels a run of thoughts only Thinking, and any other run Tools`).
+    A closed run whose steps are not read has the label Tools
+    (`ui/src/features/sessions/trajectory/layout.test.tsx::labels a closed run Tools while its steps are not read`).
     It shows elapsed time and its done, failed, cancelled, interrupted and running counts above zero.
     Opening a run reads its steps through the steps route with the run's `before` cursor.
     Paging stops at the page that holds the first step of that run. Read and search groups stay inside the run.
