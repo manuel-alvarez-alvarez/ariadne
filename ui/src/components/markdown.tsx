@@ -156,7 +156,17 @@ function fence(children: ReactNode): { code: string; language: string | undefine
   return { code, language: /language-([\w+#-]+)/.exec(child.props.className ?? "")?.[1] }
 }
 
-export function Markdown({ children, className }: { children: string; className?: string }) {
+export function Markdown({
+  children,
+  className,
+  copies,
+}: {
+  children: string
+  className?: string
+  /** The full clipboard text of each fenced block in order, where `children` shows only a part. */
+  copies?: string[]
+}) {
+  let fenced = 0
   return (
     <div className={cn(PROSE, className)}>
       <ReactMarkdown
@@ -170,7 +180,11 @@ export function Markdown({ children, className }: { children: string; className?
           pre: ({ children: content }) => {
             const block = fence(content)
             return block ? (
-              <CodeBlock code={block.code} language={block.language} />
+              <CodeBlock
+                code={block.code}
+                copy={copies?.[fenced++] ?? block.code}
+                language={block.language}
+              />
             ) : (
               <pre className="whitespace-pre-wrap break-words">{content}</pre>
             )

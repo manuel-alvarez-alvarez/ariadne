@@ -1040,6 +1040,28 @@ it("folds a long file to its first 24 lines, shows the rest in place, and keeps 
   expect(section(detail, "a.txt").querySelectorAll("[data-line]")).toHaveLength(30)
 })
 
+it("keeps Copy whole on a fenced block that a folded result cuts", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: {
+      type: "fetch",
+      url: "https://example.com/docs",
+      text: `Steps\n\n\`\`\`sh\n${lines(30)}\n\`\`\``,
+    },
+  }
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const result = await waitFor(() => section(detail, "result"))
+  await user.click(within(result).getByRole("button", { name: "Copy Shell code" }))
+  expect(await navigator.clipboard.readText()).toBe(lines(30))
+})
+
 it("folds a long permission question to its first 24 lines and shows the rest in place", async () => {
   const user = userEvent.setup()
   let step = {} as StepDto

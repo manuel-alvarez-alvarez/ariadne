@@ -2120,7 +2120,8 @@ view.
      `Show 16 lines more`. The tests read the lines drawn, not the layout
      (`::folds a long output to its last 12 lines and shows the whole of it in place`,
      `::folds a long file to its first 24 lines, shows the rest in place, and keeps Copy whole`,
-     `::folds a long permission question to its first 24 lines and shows the rest in place`).
+     `::folds a long permission question to its first 24 lines and shows the rest in place`,
+     `::keeps Copy whole on a fenced block that a folded result cuts`).
 101. The detail of a tool call is read from
      `GET /v1/sessions/{id}/trajectory/items/{item_id}` and draws by its
      `type`. A `command` shows the command and its output, with the working

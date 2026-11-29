@@ -348,10 +348,32 @@ function MarkdownSection({ name, text, fold }: { name: string; text: string; fol
   return (
     <div data-section={name} className="rounded-md border border-border/60 px-2 pt-0.5 pb-1.5">
       <div className="text-[11px] text-muted-foreground">{name}</div>
-      <Markdown>{folded.text}</Markdown>
+      <Markdown copies={folded.hidden > 0 ? fencedBlocks(text) : undefined}>{folded.text}</Markdown>
       <FoldControl folded={folded} />
     </div>
   )
+}
+
+/** The text of each fenced code block of a Markdown text, in order, so Copy takes a block a fold cut. */
+function fencedBlocks(markdown: string): string[] {
+  const blocks: string[] = []
+  let open: { mark: string; lines: string[] } | undefined
+  for (const line of markdown.split("\n")) {
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (!open) {
+      if (mark) open = { mark, lines: [] }
+    } else if (
+      mark &&
+      mark[0] === open.mark[0] &&
+      mark.length >= open.mark.length &&
+      line.trim() === mark
+    ) {
+      blocks.push(open.lines.join("\n"))
+      open = undefined
+    } else open.lines.push(line)
+  }
+  if (open) blocks.push(open.lines.join("\n"))
+  return blocks
 }
 
 /** One code section: its own frame, its name, its language and its Copy. */
@@ -741,7 +763,7 @@ function FoldedMarkdown({ text, fold }: { text: string; fold: boolean }) {
   const folded = useFold(text, "start", fold)
   return (
     <>
-      <Markdown>{folded.text}</Markdown>
+      <Markdown copies={folded.hidden > 0 ? fencedBlocks(text) : undefined}>{folded.text}</Markdown>
       <FoldControl folded={folded} />
     </>
   )
