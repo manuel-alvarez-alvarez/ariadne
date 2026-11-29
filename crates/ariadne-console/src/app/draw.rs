@@ -17,8 +17,8 @@ use ariadne_api::trajectory::{
 
 use crate::markdown;
 use crate::theme::{
-    self, ADDED, AGENT, ASK, Actor, DAEMON, DIM, FAIL, FRAME, PICKED, PROMPT, QUESTION, REMOVED,
-    SPINNER, TOOL, USER,
+    self, ADDED, AGENT, ASK, Actor, CANCELLED, DAEMON, DIM, FAIL, FRAME, PICKED, PROMPT, QUESTION,
+    REMOVED, SPINNER, TOOL, USER,
 };
 use crate::trajectory::{kind, text};
 use crate::wrap;
@@ -29,10 +29,8 @@ use super::{
 };
 
 /// The marks of an item that is closed and of one that is open.
-pub(super) const FOLDED: &str = "▸ ";
-pub(super) const UNFOLDED: &str = "▾ ";
-/// The marks of a turn or a step that was cancelled, and of a question.
-const CANCELLED: &str = "⊘";
+pub(super) use crate::theme::{FOLDED, UNFOLDED};
+/// The mark of a question.
 pub(super) const WAITS: &str = "?";
 const NOTE: &str = "∙";
 /// How far a step row is indented under its turn, and its body under it.

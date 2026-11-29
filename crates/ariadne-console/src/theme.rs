@@ -127,6 +127,11 @@ pub const CALL_DONE: &str = "✓";
 pub const CALL_FAILED: &str = "✗";
 pub const CALL_RUNNING: &str = "◐";
 pub const CALL_PENDING: &str = "○";
+/// A cancelled turn, step, or permission.
+pub const CANCELLED: &str = "⊘";
+/// The marks of a closed and an open item.
+pub const FOLDED: &str = "▸ ";
+pub const UNFOLDED: &str = "▾ ";
 
 /// One glyph per ACP kind of call, so the eye tells a command from a read from
 /// an edit before reading a word, and the glyph of a kind that is none of
@@ -194,6 +199,9 @@ mod tests {
             (CALL_DONE, "done"),
             (CALL_RUNNING, "in progress"),
             (CALL_PENDING, "pending"),
+            (CANCELLED, "cancelled"),
+            (FOLDED, "closed"),
+            (UNFOLDED, "open"),
             (PLAN_TODO, "to do"),
             (PLAN_DOING, "in progress"),
             (PLAN_DONE, "done"),
