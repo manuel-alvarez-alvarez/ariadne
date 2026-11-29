@@ -1621,9 +1621,13 @@ fn a_choice_and_its_other_companion_are_one_step_and_the_typed_answer_stands_for
     assert_eq!(count(&screen, "1 of 2"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "recommended"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "(Recommended)"), 0, "{screen:#?}");
+    assert_eq!(count(&screen, "Which branch?"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "Which checks?"), 0, "{screen:#?}");
 
     assert_eq!(type_and_enter(&mut app, "release"), Action::None);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "Which checks?"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "Which branch?"), 0, "{screen:#?}");
     press(&mut app, KeyCode::Char(' '));
     let content = accepted(type_and_enter(&mut app, "lint"));
 

@@ -82,7 +82,7 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
     The question itself is a message of the transcript (rule 41). The area above the input holds only the answer bar.
     The bar has a top rule with the label "question", as the permission picker has.
     In a form of several questions, the label is the title, the position and the answer marks.
-    Under the rule are the numbered choices of the question and the own-answer entry. Descriptions use the dim style.
+    Under the rule is the text of the question, where its field description differs from the message, then the numbered choices of the question and the own-answer entry. Descriptions use the dim style.
     A field that takes text shows "Type your answer in the box." in place of choices.
     While the form is read, the bar shows "reading the question…" under the rule.
     A case-insensitive "(Recommended)" suffix becomes an accent "recommended" tag.

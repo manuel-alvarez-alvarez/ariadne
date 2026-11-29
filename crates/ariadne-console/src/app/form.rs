@@ -129,8 +129,8 @@ pub(super) fn choice_count(field: &FormField) -> usize {
 /// The open question being answered, between two rules. The top rule is
 /// labelled `question`, or, in a form of several questions, with the title,
 /// the position and the answer marks of the question being answered. Under
-/// it are the choices of that question and the own-answer entry: the
-/// transcript shows the agent's message (008, rule 41).
+/// it are the text of that question where it differs from the message, its
+/// choices and the own-answer entry: the transcript shows the agent's message (008, rule 41).
 fn draw(
     message: &str,
     fields: &[FormField],
@@ -163,6 +163,15 @@ fn draw(
         }
     }
     let mut lines = vec![rule(&label, width)];
+    // The step holds no later question of a form, so the bar says the text of
+    // the one being answered when it is not the message.
+    if let Some(text) = field
+        .description
+        .as_deref()
+        .filter(|text| !text.is_empty() && *text != message)
+    {
+        lines.extend(hung(text, "", DIM, DIM, width));
+    }
     let mut selected = None;
     if let FieldKind::Single(choices) | FieldKind::Multi(choices) = &field.kind {
         for (index, choice) in choices.iter().enumerate() {
