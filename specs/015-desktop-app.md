@@ -2110,9 +2110,17 @@ view.
      under the part (above it, for an output) names the lines it left out,
      as `Show N lines more` or `Show N lines before`, and shows the text
      whole in place. The full view (rule 107) shows every text whole. Copy
-     copies the whole text, shown or not
+     copies the whole text, shown or not. A long permission or question text
+     folds the same way. A one-time headless browser probe of the built app on
+     2026-11-29, at viewports of 1400 by 800 and 700 by 700 CSS pixels, opened
+     a command with 60 lines of output and a 300-character line, and a
+     permission with a 40-line question: each open detail had `overflow-y` of
+     `visible` and a content height equal to its box (404 and 388 pixels), had
+     no sideways overflow, and showed `Show 49 lines before` and
+     `Show 16 lines more`. The tests read the lines drawn, not the layout
      (`::folds a long output to its last 12 lines and shows the whole of it in place`,
-     `::folds a long file to its first 24 lines, shows the rest in place, and keeps Copy whole`).
+     `::folds a long file to its first 24 lines, shows the rest in place, and keeps Copy whole`,
+     `::folds a long permission question to its first 24 lines and shows the rest in place`).
 101. The detail of a tool call is read from
      `GET /v1/sessions/{id}/trajectory/items/{item_id}` and draws by its
      `type`. A `command` shows the command and its output, with the working
@@ -2127,7 +2135,9 @@ view.
      `::draws a read as the file with its language and its line numbers`,
      `::draws a search and a fetch as the query or the URL, and the result`).
 102. The controls of a detail, `Open` and `Raw`, come first and its content
-     second, so they are in reach with no scroll through its content. Each code
+     second, so they are in reach with no scroll through its content. The
+     probe of rule 100 measured `Open` and `Raw` 4 pixels below the top of the
+     detail at both viewports, with 60 lines of output under them. Each code
      section is a `CodeBlock` under one frame of its own, never a frame in a
      frame, with its name and its language. `Copy` in a section copies the
      content of that section
@@ -2209,7 +2219,12 @@ view.
      `ui/src/features/sessions/trajectory/step-detail.test.tsx::wraps a long line of a Markdown fallback block`).
      A probe of the built app on 2026-11-29 found the detail of a step 388
      pixels high with no sideways overflow, beside an output line of 300
-     characters and no break; it measured no activity payload.
+     characters and no break. It also opened an activity payload holding a
+     600-character token with no break and a 120-word line, at 1400 and 700
+     pixels wide: the block had `overflow-x` of `auto` and its text
+     `white-space` of `pre-wrap`; its text was 525 and 649 pixels wide in a
+     block of 543 and 667, so no line left the block, and the block ended at
+     1384 and 684 pixels, inside the viewport.
 108. The full view takes the keyboard on its Close button, for each step it
      shows: an `Open` inside the view shows another step there, and the
      keyboard stays in the view. Escape in the full view closes it and does

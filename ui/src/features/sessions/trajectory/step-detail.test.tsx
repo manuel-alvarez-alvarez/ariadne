@@ -16,6 +16,7 @@ import { daemonFetch, renderScreen } from "@/test/harness"
 import {
   anErrorStep,
   anUpdate,
+  aPermissionStep,
   aSnapshot,
   aSubagentStep,
   aToolStep,
@@ -1033,8 +1034,26 @@ it("folds a long file to its first 24 lines, shows the rest in place, and keeps 
   const detail = detailOf(tool) as HTMLElement
   const file = await waitFor(() => section(detail, "a.txt"))
   expect(file.querySelectorAll("[data-line]")).toHaveLength(24)
+  await user.click(within(file).getByRole("button", { name: "Copy a.txt" }))
+  expect(await navigator.clipboard.readText()).toBe(lines(30))
   await user.click(within(file).getByRole("button", { name: "Show 6 lines more" }))
   expect(section(detail, "a.txt").querySelectorAll("[data-line]")).toHaveLength(30)
+})
+
+it("folds a long permission question to its first 24 lines and shows the rest in place", async () => {
+  const user = userEvent.setup()
+  let step = {} as StepDto
+  renderTurn((turnId) => {
+    step = aPermissionStep(turnId, { question: lines(30, "ask"), state: "answered" })
+    return [step]
+  })
+
+  await user.click(row(step))
+  const detail = detailOf(step) as HTMLElement
+  expect(detail.textContent).toContain("ask 24")
+  expect(detail.textContent).not.toContain("ask 25")
+  await user.click(within(detail).getByRole("button", { name: "Show 6 lines more" }))
+  expect(detail.textContent).toContain("ask 30")
 })
 
 it("puts Open and Raw before the content, and shows a long text whole in the full view", async () => {

@@ -697,7 +697,7 @@ function PlainBody({
       return (
         <>
           <div className="px-2 text-sm">
-            <Markdown>{step.question}</Markdown>
+            <FoldedMarkdown text={step.question} fold={fold} />
           </div>
           {step.tool.subject ? <Section name="call" code={step.tool.subject} fold={fold} /> : null}
           {step.answer ? (
@@ -710,7 +710,7 @@ function PlainBody({
     case "question":
       return (
         <div className="px-2 text-sm">
-          <Markdown>{step.question}</Markdown>
+          <FoldedMarkdown text={step.question} fold={fold} />
           {step.options.length > 0 ? (
             <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
               {step.options.map((option) => (
