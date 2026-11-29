@@ -84,7 +84,7 @@ function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`
 }
 
-/** One fact of the second row: whole or not shown, never cut. */
+/** One fact of the row: whole or not shown, never cut. */
 export interface StatusFact {
   key: string
   /** What the fact says, drawn. */
@@ -98,7 +98,7 @@ export interface StatusFact {
   drop?: number
 }
 
-/** The words of the first row. */
+/** The words of the state. */
 export type StateWord =
   | "starting"
   | "idle"
@@ -119,13 +119,12 @@ const STATE_LOOKS: Record<StateWord, { icon: LucideIcon; tone: string; spin?: bo
 }
 
 /**
- * The two status rows under the composer. The first is the state icon, the
- * state word and the clock of the running turn. The second is the session's
- * facts, in the order the caller gives. Each row is one line: the second
- * wraps inside a clip of exactly one line. A row too narrow for its facts
- * drops the ones with a `drop` rank whole, the highest rank first, until the
- * rest fit; the clip is only the backstop for facts that never drop. The tool of a running
- * turn is cut with an ellipsis at half of the first row.
+ * The one status row under the composer: the state icon, the state word, the
+ * title of the running tool and the clock of the running turn, then the
+ * session's facts in the order the caller gives. The row is one line. A row
+ * too narrow for it cuts the tool with an ellipsis first, and then drops the
+ * facts with a `drop` rank whole, the highest rank first, until the rest fit.
+ * The tool of a running turn takes no more than half of the row.
  */
 export function StatusRow({
   state,
@@ -140,51 +139,14 @@ export function StatusRow({
   const firstLine = turn?.tool?.split("\n")[0] ?? ""
   const look = STATE_LOOKS[state]
   const Icon = look.icon
-  return (
-    <section aria-label="Session status" className="border-t px-3 py-1">
-      <div
-        data-row="state"
-        className={cn(
-          "flex h-4 items-center gap-x-1.5 overflow-hidden whitespace-nowrap font-mono text-xs leading-4",
-          look.tone,
-        )}
-      >
-        <Icon className={cn("size-3 shrink-0", look.spin && "animate-spin")} aria-hidden />
-        {state === "running" && turn?.tool !== undefined ? (
-          <Tooltip>
-            <TooltipTrigger render={<span className="max-w-[50%] min-w-0 truncate" />}>
-              running {firstLine}
-            </TooltipTrigger>
-            <TooltipContent className="break-words">{turn.tool}</TooltipContent>
-          </Tooltip>
-        ) : (
-          <span>{state}</span>
-        )}
-        {turn?.seconds === undefined ? null : (
-          <span className="shrink-0 text-muted-foreground">{clock(turn.seconds)}</span>
-        )}
-      </div>
-      <Facts facts={facts} />
-    </section>
-  )
-}
-
-const FACT_GAP_PX = 12
-
-/**
- * The facts of the second row. A copy of every fact, unseen, is measured at
- * its whole width; the row then shows the facts that fit its own width, and
- * drops the others whole in rank order. Where the row has no layout yet, all
- * show.
- */
-function Facts({ facts }: { facts: StatusFact[] }) {
-  const list = useRef<HTMLUListElement>(null)
+  const line = useRef<HTMLDivElement>(null)
+  const lead = useRef<HTMLDivElement>(null)
   const ghost = useRef<HTMLUListElement>(null)
   const [dropped, setDropped] = useState("")
   const [width, setWidth] = useState(0)
 
   useLayoutEffect(() => {
-    const element = list.current
+    const element = line.current
     if (!element) return
     setWidth(element.clientWidth)
     if (typeof ResizeObserver === "undefined") return
@@ -193,46 +155,101 @@ function Facts({ facts }: { facts: StatusFact[] }) {
     return () => observer.disconnect()
   }, [])
 
+  // Each render: the state word, the clock and the facts move the room the facts have.
   useLayoutEffect(() => {
     const widths = [...(ghost.current?.children ?? [])].map(
       (child) => (child as HTMLElement).offsetWidth,
     )
-    setDropped(fitFacts(facts, widths, width).join(" "))
-  }, [facts, width])
+    // The room is the row less what the tool never gives up: the icon, the clock, their gaps and
+    // the least of the tool. The width of each is its own, so the sum does not move with the room.
+    const parts = [...(lead.current?.children ?? [])] as HTMLElement[]
+    const own = (part: HTMLElement) => part.getBoundingClientRect().width
+    const fixed =
+      parts.reduce(
+        (sum, part) =>
+          sum +
+          (part.hasAttribute("data-tool") ? Math.min(TOOL_MIN_PX, part.scrollWidth) : own(part)),
+        0,
+      ) +
+      LEAD_GAP_PX * Math.max(0, parts.length - 1)
+    const room = width - fixed - FACT_GAP_PX
+    setDropped(width <= 0 ? "" : fitFacts(facts, widths, room).join(" "))
+  })
 
   const gone = dropped.split(" ")
+  const shown = facts.filter((fact) => !gone.includes(fact.key))
   return (
-    <div className="relative h-4 overflow-hidden">
-      <ul
-        ref={list}
-        aria-label="Session facts"
-        data-row="facts"
-        className="flex h-4 flex-wrap items-center gap-x-3 overflow-hidden whitespace-nowrap font-mono text-xs leading-4 text-muted-foreground *:h-4"
+    <section aria-label="Session status" className="relative border-t px-3 py-1">
+      <div
+        ref={line}
+        data-row="line"
+        className="flex h-4 items-center gap-x-3 overflow-hidden whitespace-nowrap font-mono text-xs leading-4"
       >
-        {facts
-          .filter((fact) => !gone.includes(fact.key))
-          .map((fact) => (
-            <li key={fact.key} aria-label={fact.name} title={fact.hint} className={fact.tone}>
-              {fact.text}
-            </li>
-          ))}
-      </ul>
+        <div
+          ref={lead}
+          data-row="state"
+          className={cn("flex min-w-0 items-center gap-x-1.5", look.tone)}
+        >
+          <Icon className={cn("size-3 shrink-0", look.spin && "animate-spin")} aria-hidden />
+          {state === "running" && turn?.tool !== undefined ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    data-tool
+                    className="min-w-0 truncate"
+                    style={width > 0 ? { maxWidth: width / 2 } : undefined}
+                  />
+                }
+              >
+                running {firstLine}
+              </TooltipTrigger>
+              <TooltipContent className="break-words">{turn.tool}</TooltipContent>
+            </Tooltip>
+          ) : (
+            <span>{state}</span>
+          )}
+          {turn?.seconds === undefined ? null : (
+            <span className="shrink-0 text-muted-foreground">{clock(turn.seconds)}</span>
+          )}
+        </div>
+        {shown.length === 0 ? null : (
+          <ul
+            aria-label="Session facts"
+            data-row="facts"
+            className="flex h-4 shrink-0 items-center gap-x-3 overflow-hidden whitespace-nowrap text-muted-foreground *:h-4"
+          >
+            {shown.map((fact) => (
+              <li key={fact.key} aria-label={fact.name} title={fact.hint} className={fact.tone}>
+                {fact.text}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {/* A copy of every fact, unseen, measured at its whole width. */}
       <ul
         ref={ghost}
         aria-hidden
-        className="pointer-events-none invisible absolute top-0 left-0 flex w-max items-center gap-x-3 whitespace-nowrap font-mono text-xs leading-4 *:h-4"
+        className="pointer-events-none invisible absolute flex w-max items-center gap-x-3 whitespace-nowrap font-mono text-xs leading-4 *:h-4"
       >
         {facts.map((fact) => (
           <li key={fact.key}>{fact.text}</li>
         ))}
       </ul>
-    </div>
+    </section>
   )
 }
 
+const FACT_GAP_PX = 12
+/** The gap of the state group: `gap-x-1.5`. */
+const LEAD_GAP_PX = 6
+/** The least of the tool that the row keeps before it drops a fact. */
+const TOOL_MIN_PX = 64
+
 /** The keys to drop so that the rest fit `room` pixels: the highest rank first, each whole. */
 function fitFacts(facts: StatusFact[], widths: number[], room: number): string[] {
-  if (room <= 0 || widths.length !== facts.length) return []
+  if (widths.length !== facts.length) return []
   const kept = new Set(facts.map((fact) => fact.key))
   const total = () =>
     facts.reduce((sum, fact, at) => (kept.has(fact.key) ? sum + (widths[at] ?? 0) : sum), 0) +

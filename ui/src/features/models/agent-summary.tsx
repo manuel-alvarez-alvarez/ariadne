@@ -15,9 +15,8 @@
  * had to say which of two won.
  */
 
-import type { Seat } from "@/api"
 import { SkillName } from "@/features/skills/skill-name"
-import { cn, SEAT_LABELS } from "@/lib/format"
+import { cn } from "@/lib/format"
 
 import { ModelPin } from "./model-pin"
 
@@ -63,33 +62,6 @@ export function AgentSummary({
           ))
         )}
       </span>
-      <ModelPin model={model} effort={effort} mode="line" className="text-muted-foreground" />
-    </span>
-  )
-}
-
-/**
- * A session's agent in two lines: the seat it sits in, and below it what it
- * was launched on.
- *
- * A session carries the seat and the pin but not the skills — those belong to
- * the staffed agent, which a session only points at — so this says what it
- * knows rather than fetching a task per row to say more.
- */
-export function SeatSummary({
-  seat,
-  model,
-  effort,
-  className,
-}: {
-  seat: Seat
-  model: string
-  effort?: string | null
-  className?: string
-}) {
-  return (
-    <span className={cn("flex min-w-0 flex-col gap-0.5", className)}>
-      <span>{SEAT_LABELS[seat]}</span>
       <ModelPin model={model} effort={effort} mode="line" className="text-muted-foreground" />
     </span>
   )

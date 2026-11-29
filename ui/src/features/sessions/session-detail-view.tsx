@@ -31,8 +31,9 @@ import { Skeleton } from "@/components/ui/skeleton"
  * not cacheable state, and owns its own stream (see `trajectory/trajectory-console.tsx`).
  *
  * The facts are dense, like the goal and task panels' own, and a chevron
- * folds them to the one line that still says what the console beneath them
- * is running and what it has spent. The chevron sits in the line of the panel
+ * folds them away. They hold what the console's one status row leaves out
+ * (the seat, the step, the host, the agent, the effort, the mode and the
+ * tokens), so no fact shows two times. The chevron sits in the line of the panel
  * heading, and the fold is a setting: open until the user folds it, then
  * kept across sessions and restarts. The stamps that say when (`Started`, `Last activity`)
  * sit on their own meta line under the heading instead of taking a fact's
@@ -47,10 +48,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 import { useQuery } from "@tanstack/react-query"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
-import type { ReactNode } from "react"
+import { type ReactNode, useCallback, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
-import type { Host, SessionDto } from "@/api"
+import type { Host, SessionDto, TrajectorySnapshotDto } from "@/api"
 import { CopyableId, CopyableIdMenu } from "@/components/copyable-id"
 import { Fact, FactList } from "@/components/fact-list"
 import { HostLabel } from "@/components/host-label"
@@ -63,14 +64,12 @@ import { When } from "@/components/when"
 // barrel: `@/features/tasks` re-exports the task panel, whose sessions tab
 // leads back here, and the round trip is an import cycle.
 import { goalQueryOptions } from "@/features/goals/queries"
-import { SeatSummary } from "@/features/models/agent-summary"
-import { ModelPin } from "@/features/models/model-pin"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { useSourceHost } from "@/features/tasks/source-host"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { sessionCopyEntries } from "@/lib/clipboard"
-import { formatTokens } from "@/lib/format"
+import { SEAT_LABELS } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
 import { useSettingsStore } from "@/stores/settings"
@@ -84,6 +83,7 @@ import {
   sessionHeading,
   shownAttention,
 } from "./session-display"
+import { modeName } from "./trajectory/status-slot"
 import { TrajectoryConsole } from "./trajectory/trajectory-console"
 
 /**
@@ -124,6 +124,8 @@ export function SessionPanelHeader({
   })
   const attention = shownAttention(session)
   const showHost = usePanelShowsHost()
+  // The open facts name the host; the heading names it only while they are folded.
+  const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
   return (
     <PanelHeader
       breadcrumb={breadcrumb}
@@ -145,7 +147,7 @@ export function SessionPanelHeader({
               orthogonal — an agent blocked on a permission prompt is still
               running — and the pair is what says what to do about it. */}
           {attention ? <SessionAttentionBadge attention={attention} /> : null}
-          {showHost ? <HostLabel host={host} /> : null}
+          {showHost && !factsOpen ? <HostLabel host={host} /> : null}
         </>
       }
       id={
@@ -241,11 +243,31 @@ export function SessionDetailView({
   // Open until the user folds it, and remembered: the control is in the
   // panel heading's line (`SessionFactsToggle`), which reads the same value.
   const factsOpen = useSettingsStore((state) => state.sessionFactsOpen)
-  const hasContext =
-    session.context_used !== null &&
-    session.context_used !== undefined &&
-    session.context_size !== null &&
-    session.context_size !== undefined
+  // The session state of the trajectory, once the console has read it: it says the host, the
+  // agent and the mode, which the session row does not.
+  // Kept with the host and session it was read for: the panel can switch to another session
+  // before that one's first snapshot, and the old facts are not the new session's.
+  const [reading, setReading] = useState<{
+    key: string
+    session: TrajectorySnapshotDto["session"]
+  }>()
+  const liveKey = `${host}/${session.id}`
+  const live = reading?.key === liveKey ? reading.session : undefined
+  // A stable callback: the console tells again each time the callback changes, and the state it
+  // still holds right after a switch would then be taken for the new session's.
+  const currentKey = useRef(liveKey)
+  currentKey.current = liveKey
+  const setLive = useCallback(
+    (next: TrajectorySnapshotDto["session"]) =>
+      setReading({ key: currentKey.current, session: next }),
+    [],
+  )
+  const seat = live?.seat ?? session.seat
+  const step = live?.step ?? session.step
+  const agent = live?.agent ?? session.model.split(":")[0]
+  const effort = live?.effort ?? session.effort
+  const mode = live ? modeName(live) : null
+  const showHost = usePanelShowsHost()
 
   // Replaces rather than pushes: which half of a session is on screen is not a
   // step of its own, and Back should leave the session, not walk its tabs.
@@ -262,14 +284,6 @@ export function SessionDetailView({
       <SessionBlockedBanner session={session} />
 
       <div className="flex flex-col gap-2">
-        {/* Folded, the facts are the one line that still says what the
-            console below is running and what it has spent. */}
-        {factsOpen ? null : (
-          <div className="flex min-w-0 items-center gap-3 text-xs">
-            <ModelPin model={session.model} effort={session.effort} mode="line" />
-            <TokenFigure usage={session.usage} />
-          </div>
-        )}
         {factsOpen ? (
           <FactList dense>
             {context === "goal" || !session.goal_id ? null : (
@@ -317,19 +331,16 @@ export function SessionDetailView({
                 <PullRequestLink id={session.pull_request_id} host={host} />
               </Fact>
             ) : null}
-            {/* One fact, not two: what the agent runs on is the tail of this line
-                (`claude-agent-acp:claude-opus-5`), and a Model row under it repeated
-                that tail with the agent half taken off. The session's own snapshot,
-                not the profile's current fields — the profile may have been edited
-                since this agent was launched. A session with no seat names its
-                agent the same way, having none to lead with. */}
-            <Fact label="Agent">
-              {session.seat ? (
-                <SeatSummary seat={session.seat} model={session.model} effort={session.effort} />
-              ) : (
-                <ModelPin model={session.model} effort={session.effort} mode="line" />
-              )}
-            </Fact>
+            {seat ? <Fact label="Seat">{SEAT_LABELS[seat]}</Fact> : null}
+            {step ? <Fact label="Step">{step}</Fact> : null}
+            {showHost ? (
+              <Fact label="Host">
+                <HostLabel host={host} />
+              </Fact>
+            ) : null}
+            <Fact label="Agent">{agent}</Fact>
+            {effort ? <Fact label="Effort">{effort}</Fact> : null}
+            {mode ? <Fact label="Mode">{mode}</Fact> : null}
             {session.switched_from ? (
               <Fact label="Continues">
                 <Link to={switchedFromTo} replace className="block truncate hover:underline">
@@ -354,13 +365,8 @@ export function SessionDetailView({
                 until it reports anything, which is a number and not a blank: an
                 agent that has spent nothing is what a session just spawned is. */}
             <Fact label="Tokens">
-              <TokenFigure usage={session.usage} />
+              <TokenFigure usage={live?.usage ?? session.usage} />
             </Fact>
-            {hasContext ? (
-              <Fact label="Context">
-                <ContextMeter used={session.context_used ?? 0} size={session.context_size ?? 0} />
-              </Fact>
-            ) : null}
             {session.attention_reason ? (
               <Fact label="Needs attention since">
                 <When at={session.attention_since} label="since" />
@@ -389,7 +395,7 @@ export function SessionDetailView({
             sessionId={session.id}
             status={session.status}
             autoFocus={focusTerminal}
-            usage={{ input: session.usage.input_tokens, output: session.usage.output_tokens }}
+            onSessionState={setLive}
             className="h-full min-h-0"
             session={session}
             canSwitch={goal.data?.status !== "cancelled"}
@@ -416,29 +422,4 @@ function Mono({ children }: { children: ReactNode }) {
 
 function Dash() {
   return <span className="text-muted-foreground">—</span>
-}
-
-/**
- * The reported context window as a bar, 4rem wide, beside the pair of
- * figures it is a bar *of* — decorative rather than its own fact, since the
- * text beside it already says the same thing a screen reader can read.
- */
-function ContextMeter({ used, size }: { used: number; size: number }) {
-  const fraction = size > 0 ? Math.min(1, Math.max(0, used / size)) : 0
-  return (
-    <span className="flex items-center gap-2">
-      <span
-        aria-hidden="true"
-        className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted"
-      >
-        <span
-          className="block h-full rounded-full bg-foreground"
-          style={{ width: `${fraction * 100}%` }}
-        />
-      </span>
-      <span className="tabular-nums">
-        {formatTokens(used)} / {formatTokens(size)}
-      </span>
-    </span>
-  )
 }

@@ -201,10 +201,14 @@ it("shows one plan line above the composer while a plan has an open entry, and a
   expect(within(finished).getByRole("button").textContent).toBe("Plan 3/3·done")
 })
 
-it("shows the seat, the step, the host, the agent, the model, the effort, the mode, the context, the tokens and the cost in order, named", () => {
-  const snapshot = aSnapshot([aTurn()])
+it("shows the state, the tool, the clock, the model, the context and the cost in one row, named", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const snapshot = aSnapshot([
+    { ...turn, steps: [aToolStep(turn.id, { status: "running", subject: "npm test" })] },
+  ])
   snapshot.session = {
     ...snapshot.session,
+    running_turn_id: turn.id,
     seat: "reviewer",
     step: "review",
     host: "build-1",
@@ -225,53 +229,44 @@ it("shows the seat, the step, the host, the agent, the model, the effort, the mo
     cost: { amount: 0.42, currency: "USD" },
     usage: { input_tokens: 1200, output_tokens: 340, cached_input_tokens: 0 },
   }
-  renderConsole(snapshot)
+  renderConsole(snapshot, "running")
 
-  const row = screen.getByRole("region", { name: "Session status" })
+  const rows = screen.getAllByRole("region", { name: "Session status" })
+  expect(rows).toHaveLength(1)
+  const row = rows[0] as HTMLElement
+  expect(row.querySelectorAll("[data-row=line]")).toHaveLength(1)
   const state = row.querySelector("[data-row=state]") as HTMLElement
-  expect(state.textContent).toBe("idle")
+  expect(state.textContent).toMatch(/^running npm test\d+s$|^running npm test.*\d+m \d+s$/)
   const facts = within(row).getByRole("list", { name: "Session facts" })
   expect(
     within(facts)
       .getAllByRole("listitem")
       .map((fact) => fact.getAttribute("aria-label")),
-  ).toEqual([
-    "Seat: Reviewer",
-    "Step: review",
-    "Host: build-1",
-    "Agent: codex-acp",
-    "Model: Opus 5.5",
-    "Effort: high",
-    "Mode: Code",
-    "Context used: 25%",
-    "Tokens: 1.2k in, 340 out",
-    "Cost: $0.42",
-  ])
-  expect(facts.textContent).toBe(
-    "reviewerreviewbuild-1codex-acpOpus 5.5highmode Codecontext 25%↑1.2k ↓340$0.42",
-  )
+  ).toEqual(["Model: Opus 5.5", "Context used: 25%", "Cost: $0.42"])
+  // No other fact shows: the seat, the step, the host, the agent, the effort, the mode and the tokens are the panel's.
+  expect(facts.textContent).toBe("Opus 5.5context 25%$0.42")
+  expect(row.textContent).not.toMatch(/reviewer|review\b|build-1|codex-acp|high|mode|↑/)
   // jsdom lays nothing out: the classes keep the row to one line of whole facts,
   // and the browser proof of spec 015 rule 99b measures them.
   expect(facts.className).toContain("whitespace-nowrap")
   expect(facts.className).toContain("overflow-hidden")
-  expect(facts.className).toContain("flex-wrap")
   expect(facts.className).toContain("h-4")
 })
 
-it("takes the seat, the step, the host, the agent, the model and the effort from the session state, and follows a session_patch", () => {
+it("follows a session_patch in the model of the row", () => {
   const snapshot = aSnapshot([aTurn()])
-  snapshot.session = { ...snapshot.session, seat: "agent", step: "develop", model: "opus" }
+  snapshot.session = { ...snapshot.session, model: "opus" }
   const { source } = renderConsole(snapshot)
-  expect(screen.getByLabelText("Step: develop")).toBeTruthy()
+  expect(screen.getByLabelText("Model: opus")).toBeTruthy()
 
   act(() => {
     source.emit(
       "update",
-      anUpdate(2, [{ op: "session_patch", session: { ...snapshot.session, step: "review" } }]),
+      anUpdate(2, [{ op: "session_patch", session: { ...snapshot.session, model: "sonnet" } }]),
     )
   })
-  expect(screen.getByLabelText("Step: review")).toBeTruthy()
-  expect(screen.queryByLabelText("Step: develop")).toBeNull()
+  expect(screen.getByLabelText("Model: sonnet")).toBeTruthy()
+  expect(screen.queryByLabelText("Model: opus")).toBeNull()
 })
 
 it("shows the context in the warning colour from 80% and in the danger colour from 95%", () => {
@@ -291,12 +286,12 @@ it("shows the context in the warning colour from 80% and in the danger colour fr
   expect(colourOf(94.5)).not.toContain("text-status-danger-fg")
 })
 
-/** Lay the row out: each fact is `width` px wide, the facts row `room`, and `wide` facts by label are wider. */
+/** Lay the row out: it is `room` px wide, and each fact is as wide as `widthOf` says. */
 function layOut(room: number, widthOf: (text: string) => number) {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.getAttribute("aria-label") === "Session facts" ? room : 0
+    return this.getAttribute("data-row") === "line" ? room : 0
   })
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
     this: HTMLElement,
@@ -312,60 +307,42 @@ function allFacts(): TrajectorySnapshotDto {
   snapshot.session = {
     ...snapshot.session,
     model: "opus",
-    effort: "high",
-    mode: { current_id: "code", available: [{ id: "code", name: "Code" }] },
     context: { used: 10, size: 100 },
     cost: { amount: 1, currency: "USD" },
-    usage: { input_tokens: 10, output_tokens: 10, cached_input_tokens: 0 },
   }
   return snapshot
 }
 
 const shownFacts = () =>
-  within(screen.getByRole("list", { name: "Session facts" }))
+  within(screen.getByRole("region", { name: "Session status" }))
     .queryAllByRole("listitem")
     .map((fact) => fact.getAttribute("aria-label")?.split(":")[0])
 
-it("drops whole facts of a narrow second row in rank order, and the seat, the model and the context last", () => {
-  // Ten facts of 100 px and nine gaps of 12 px need 1108 px.
-  layOut(1108, () => 100)
+it("drops whole facts of a narrow row in rank order: the cost, the model, then the context", () => {
+  // Three facts of 100 px and two gaps of 12 px need 324 px. The row keeps a gap of 12 px after
+  // the state, and the icon and the word are 0 px wide here, with the gap of 6 px between them.
+  const need = 3 * 100 + 2 * 12 + 12 + 6
+  const order = [
+    [need, ["Model", "Context used", "Cost"]],
+    [need - 1, ["Model", "Context used"]],
+    [need - 112 - 1, ["Context used"]],
+    [need - 224 - 1, []],
+  ] as const
+  for (const [room, left] of order) {
+    layOut(room, () => 100)
+    renderConsole(allFacts())
+    expect(shownFacts()).toEqual(left)
+    cleanup()
+    vi.restoreAllMocks()
+  }
+})
+
+it("drops a model that is wider than the row whole, never cut", () => {
+  layOut(300, (text) => (text === "opus" ? 585 : 100))
   renderConsole(allFacts())
-  expect(shownFacts()).toHaveLength(10)
-  cleanup()
 
-  // Each narrower room drops the next fact in rank: cost, tokens, mode, effort, agent, host, step.
-  const order = ["Cost", "Tokens", "Mode", "Effort", "Agent", "Host", "Step"]
-  let left = [
-    "Seat",
-    "Step",
-    "Host",
-    "Agent",
-    "Model",
-    "Effort",
-    "Mode",
-    "Context used",
-    "Tokens",
-    "Cost",
-  ]
-  for (const gone of order) {
-    layOut(left.length * 100 + (left.length - 1) * 12 - 1, () => 100)
-    renderConsole(allFacts())
-    left = left.filter((name) => name !== gone)
-    expect(shownFacts()).toEqual(left)
-    cleanup()
-    vi.restoreAllMocks()
-  }
-  expect(left).toEqual(["Seat", "Model", "Context used"])
-
-  // Then the seat, the model and the context drop, each whole, in that order.
-  for (const gone of ["Seat", "Model", "Context used"]) {
-    layOut(left.length * 100 + (left.length - 1) * 12 - 1, () => 100)
-    renderConsole(allFacts())
-    left = left.filter((name) => name !== gone)
-    expect(shownFacts()).toEqual(left)
-    cleanup()
-    vi.restoreAllMocks()
-  }
+  expect(shownFacts()).not.toContain("Model")
+  expect(shownFacts()).toEqual(["Context used"])
 })
 
 it("limits the dock to a share of the window and scrolls it, so a long question keeps its answers in reach", () => {
@@ -378,28 +355,6 @@ it("limits the dock to a share of the window and scrolls it, so a long question 
   // jsdom lays out nothing: the dock may shrink, so a short console keeps the
   // composer and the status row. A browser probe of the built app measured it.
   expect(dock.className).not.toContain("shrink-0")
-})
-
-it("drops a model that is wider than the row whole, never cut", () => {
-  layOut(300, (text) => (text === "opus" ? 585 : 100))
-  renderConsole(allFacts())
-
-  expect(shownFacts()).not.toContain("Model")
-})
-
-it("opens a console whose daemon sends no host, and shows no host fact", () => {
-  const snapshot = allFacts()
-  delete (snapshot.session as { host?: string }).host
-  renderConsole(snapshot)
-
-  expect(shownFacts()).not.toContain("Host")
-})
-
-it("keeps the seat, the model and the context when a long step fills the row", () => {
-  layOut(500, (text) => (text === "develop" ? 400 : 100))
-  renderConsole(allFacts())
-
-  expect(shownFacts()).toEqual(["Seat", "Model", "Context used"])
 })
 
 it("shows waiting for you in the warning colour while a permission or a question is open", () => {
@@ -525,27 +480,6 @@ it("shows no strip when no subagent runs or belongs to the newest turn, and keep
   expect(screen.queryByRole("region", { name: "Console dock" })).toBeNull()
   await userEvent.setup().click(activityLine(older))
   await within(article(older)).findByText("Old survey")
-})
-
-it("shows the mode one time when the mode state and a mode option both name it", () => {
-  const snapshot = aSnapshot([aTurn()])
-  snapshot.session = {
-    ...snapshot.session,
-    mode: { current_id: "code", available: [{ id: "code", name: "Code" }] },
-    config_options: [
-      {
-        id: "mode",
-        name: "Mode",
-        category: "mode",
-        current_value: "code",
-        values: [{ value: "code", name: "Code" }],
-      },
-    ],
-  }
-  renderConsole(snapshot)
-
-  const row = screen.getByRole("region", { name: "Session status" })
-  expect(within(row).getAllByLabelText(/^Mode/)).toHaveLength(1)
 })
 
 it("counts no running subagent in the status row, and draws no bar of views for one", () => {
@@ -887,7 +821,7 @@ it("loads back to the oldest turn it had loaded before it puts the reader's plac
   await waitFor(() => expect(again.top).toBe(250))
 })
 
-it("names the session in the header when the agent gives no title", () => {
+it("shows no subtitle when the agent gives no title, so the console never repeats the panel title", () => {
   const snapshot = aSnapshot([aTurn()])
   snapshot.session = { ...snapshot.session, title: null }
   renderScreen(
@@ -904,7 +838,8 @@ it("names the session in the header when the agent gives no title", () => {
     source.emit("snapshot", snapshot)
   })
 
-  expect(screen.getByLabelText("Session title").textContent).toBe("Reviewer session")
+  expect(screen.queryByLabelText("Session title")).toBeNull()
+  expect(screen.queryByText("Reviewer session")).toBeNull()
 })
 
 it("puts the find icon in the header row and opens the find pane below it", () => {

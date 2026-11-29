@@ -18,8 +18,3 @@ export interface AgentCommand {
   /** What its argument is, as the agent says it. */
   hint?: string
 }
-
-export interface TokenTotals {
-  input: number
-  output: number
-}
