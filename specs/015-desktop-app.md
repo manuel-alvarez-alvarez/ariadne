@@ -2210,25 +2210,35 @@ view.
      Review targets wait for the other hosts' repositories.
      Review and babysit controls show Skeletons until every host answers or fails.
 
-118. The console draws each text by its kind. A text that parses whole as a
-     JSON object or array draws indented and coloured, as a `json`
+118. The console draws each text by its kind. A text that parses whole as
+     JSON, a scalar too, draws indented and coloured, as a `json`
      `CodeBlock`: a generic tool call's output, a fetch's result and an
      activity payload. A text with an untrusted marker is never JSON, so
-     it keeps rule 114's highlight. A note, an error, its diagnosis, a
+     it keeps rule 114's highlight, and a payload with one hides the
+     markers and highlights the text between them. Code inside untrusted
+     prose keeps the highlight too. A note, an error, its diagnosis, a
      compaction error and the permission question, in a step and in its
      card, draw as Markdown. Generic output and fetch output that are not
      JSON draw as Markdown. Command output and search results stay plain
      and exact. An open generic call shows its input as coloured JSON above
-     its output, read with `raw=true`; its raw output shows only behind
+     its output, also when its content is empty, read with `raw=true`; its raw output shows only behind
      `Raw`, which still shows the source text (rule 103). The task summary
      draws the task reason as Markdown, as the task history does
-     (`ui/src/lib/whole-json.test.ts::indents a text that parses whole as a JSON object or array`,
+     (`ui/src/lib/whole-json.test.ts::draws a JSON scalar as JSON`,
+     `::indents a text that parses whole as a JSON object or array`,
      `::leaves prose, partial JSON and untrusted text alone`,
      `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws output that parses whole as JSON indented and coloured, and the rest as Markdown`,
      `::keeps command output and search results plain and exact`,
      `::shows the input of an open generic call as JSON above its output, and Raw still shows the source`,
      `::draws an error as Markdown, and keeps the untrusted highlight`,
+     `::draws a JSON scalar as JSON, and a call with an input and no content as its input`,
+     `ui/src/features/sessions/trajectory/text-kinds.test.tsx::draws a note as Markdown`,
+     `::draws an error and its diagnosis as Markdown`,
+     `::draws the error of a compaction as Markdown`,
+     `::draws the permission question as Markdown, in its step and in its card`,
+     `::keeps the highlight of untrusted text in inline and fenced code`,
      `ui/src/features/sessions/session-activity.test.tsx::draws an event payload as indented, coloured JSON`,
+     `::keeps the untrusted highlight in an event payload, with the markers hidden`,
      `ui/src/features/tasks/task-panel.test.tsx::draws the task reason in the summary as Markdown`).
 
 ## Acceptance criteria
