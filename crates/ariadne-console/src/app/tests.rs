@@ -112,10 +112,33 @@ fn app_with(turns: Vec<Value>) -> App {
     app
 }
 
-fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
+/// The screen as drawn, with the one-column margin of the transcript.
+fn draw_whole(app: &App, width: u16, height: u16) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     rows(terminal.backend().buffer())
+}
+
+/// The screen without the margin of the transcript, so a row reads from the
+/// column where its content starts.
+fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
+    unmargined(app, draw_whole(app, width, height))
+}
+
+/// `screen` of `app` less the margin of the transcript rows.
+fn unmargined(app: &App, screen: Vec<String>) -> Vec<String> {
+    let transcript = match app.keys_open {
+        true => 0,
+        false => usize::from(app.layout.borrow().area.height),
+    };
+    screen
+        .into_iter()
+        .enumerate()
+        .map(|(at, row)| match at < transcript {
+            true => row.strip_prefix(' ').map(str::to_string).unwrap_or(row),
+            false => row,
+        })
+        .collect()
 }
 
 fn rows(buffer: &Buffer) -> Vec<String> {
@@ -299,7 +322,7 @@ async fn run(
     drive(&mut terminal, source, stub, events, app)
         .await
         .unwrap();
-    rows(terminal.backend().buffer())
+    unmargined(app, rows(terminal.backend().buffer()))
 }
 
 type Events = std::pin::Pin<Box<dyn futures_util::Stream<Item = std::io::Result<TermEvent>>>>;
@@ -925,7 +948,7 @@ fn an_older_run_and_ten_more() -> Vec<Value> {
             &format!("t{n:02}"),
             "completed",
             json!({"prompt": {"id": format!("t{n:02}"), "source": "console",
-                              "text": format!("Filler {n}\n\nmore\n\nend"), "content": []},
+                              "text": format!("Filler {n}\n\nmore"), "content": []},
                    "segments": [one_run()]}),
         )
     };
@@ -1874,7 +1897,7 @@ fn same_screen(tap: &Tap, emulator: &mut vt100::Parser, app: &App, width: u16, h
         .rows(0, width)
         .map(|row| row.trim_end().to_string())
         .collect();
-    assert_eq!(emulated, draw(app, width, height));
+    assert_eq!(emulated, draw_whole(app, width, height));
 }
 
 #[tokio::test]
@@ -2000,9 +2023,10 @@ fn buffer(app: &App, width: u16, height: u16) -> Buffer {
     terminal.backend().buffer().clone()
 }
 
-/// `left`, then `tail` against the right edge of a screen `WIDTH` wide.
+/// `left`, then `tail` against the right edge of a transcript of a screen
+/// `WIDTH` wide: the screen less the margin on each side.
 fn flush(left: &str, tail: &str) -> String {
-    flush_at(left, tail, WIDTH)
+    flush_at(left, tail, WIDTH - 2)
 }
 
 fn flush_at(left: &str, tail: &str, width: u16) -> String {
@@ -2818,7 +2842,7 @@ async fn an_info_note_shows_in_the_open_turn_and_not_in_the_folded_one() {
     assert!(
         screen
             .iter()
-            .any(|row| row == "    · note       mode changed"),
+            .any(|row| row == "    ∙ note       mode changed"),
         "{screen:#?}"
     );
 }
@@ -2831,7 +2855,7 @@ fn tail_mark_style(app: &App, width: u16) -> ratatui::style::Style {
         .iter()
         .position(|row| row.contains("Bash · Bash subject"))
         .unwrap();
-    drawn[(width - 4, u16::try_from(y).unwrap())].style()
+    drawn[(width - 5, u16::try_from(y).unwrap())].style()
 }
 
 /// A turn whose one call carries a permission answered as given.
@@ -2888,7 +2912,7 @@ async fn an_answered_permission_is_a_mark_on_the_row_of_its_call() {
         assert!(
             screen
                 .iter()
-                .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✓ 2s", 80)),
+                .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✓ 2s", 78)),
             "{by}: {screen:#?}"
         );
         let mark = tail_mark_style(&app, 80);
@@ -2903,7 +2927,7 @@ async fn an_answered_permission_is_a_mark_on_the_row_of_its_call() {
         assert!(
             screen
                 .iter()
-                .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "2s", 80)),
+                .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "2s", 78)),
             "{by}: {screen:#?}"
         );
     }
@@ -2915,7 +2939,7 @@ async fn an_answered_permission_is_a_mark_on_the_row_of_its_call() {
     assert!(
         screen
             .iter()
-            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 80)),
+            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 78)),
         "{screen:#?}"
     );
     let mark = tail_mark_style(&app, 80);
@@ -2931,7 +2955,7 @@ async fn a_learn_mode_rejection_with_an_id_of_the_agent_is_still_a_red_mark() {
     assert!(
         screen
             .iter()
-            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 80)),
+            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 78)),
         "{screen:#?}"
     );
     let (mut app, _) = answered_call_as("console", "agent-reject-once", "Reject", false).await;
@@ -2940,7 +2964,7 @@ async fn a_learn_mode_rejection_with_an_id_of_the_agent_is_still_a_red_mark() {
     assert!(
         screen
             .iter()
-            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 80)),
+            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 78)),
         "{screen:#?}"
     );
 }
@@ -2964,7 +2988,7 @@ async fn an_ask_mode_rejection_whose_option_shares_a_name_is_still_a_red_mark() 
     assert!(
         screen
             .iter()
-            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 80)),
+            .any(|row| *row == flush_at("    ✓ $ Bash · Bash subject", "✗ 2s", 78)),
         "{screen:#?}"
     );
 }
@@ -2974,7 +2998,7 @@ fn a_row_whose_subject_has_no_room_keeps_its_whole_tail() {
     let stat = json!({"diff_stat": {"files": 1, "added": 12, "removed": 3}});
     let app = open_turn(vec![kinded("a", "edit", "completed", stat)]);
 
-    let screen = draw(&app, 18, HEIGHT);
+    let screen = draw(&app, 20, HEIGHT);
 
     assert!(
         screen
@@ -3759,7 +3783,7 @@ fn a_note_draws_as_markdown() {
         .unwrap();
     let x = screen[at].find("almost").unwrap();
     assert!(
-        drawn[(x as u16, at as u16)]
+        drawn[(x as u16 + 1, at as u16)]
             .style()
             .add_modifier
             .contains(ratatui::style::Modifier::BOLD),
@@ -3849,7 +3873,7 @@ async fn a_host_that_reads_no_detail_shows_the_step_text_and_the_reason() {
     )
     .await
     .unwrap();
-    let screen = rows(terminal.backend().buffer());
+    let screen = unmargined(&app, rows(terminal.backend().buffer()));
 
     assert!(
         screen.iter().any(|row| row == "      Bash · Bash subject"),
@@ -3904,7 +3928,7 @@ fn a_kind_with_no_icon_shows_the_fallback_icon() {
 
     let screen = draw(&app, WIDTH, HEIGHT);
 
-    assert_eq!(screen[2], flush("    ✓ ◆ teleport a · a.rs", "2s"));
+    assert_eq!(screen[2], flush("    ✓ ⋄ teleport a · a.rs", "2s"));
 }
 
 #[test]
@@ -3934,7 +3958,7 @@ fn a_group_row_cuts_its_subjects_to_the_width() {
 
     let screen = draw(&app, 30, HEIGHT);
 
-    assert_eq!(screen[2].chars().count(), 30, "{screen:#?}");
+    assert_eq!(screen[2].chars().count(), 28, "{screen:#?}");
     assert!(screen[2].ends_with('…'), "{screen:#?}");
 }
 
@@ -3979,7 +4003,8 @@ fn enter_on_a_group_row_opens_its_steps_as_rows_that_open_their_detail() {
     app.event(key(KeyCode::Down));
     app.event(key(KeyCode::Enter));
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(screen[4], "        reading the detail…", "{screen:#?}");
+    assert_eq!(screen[4], "", "{screen:#?}");
+    assert_eq!(screen[5], "        reading the detail…", "{screen:#?}");
 }
 
 #[test]
@@ -4451,7 +4476,8 @@ fn the_line_at_the_cursor_is_reversed_across_the_width_in_one_style() {
 
     let drawn = buffer(&app, WIDTH, HEIGHT);
 
-    for x in 0..WIDTH {
+    // The margin on each side is outside the transcript, so outside the bar.
+    for x in 1..WIDTH - 1 {
         let style = drawn[(x, 1)].style();
         assert!(
             style
@@ -4595,7 +4621,7 @@ fn a_turn_line_of_any_state_shows_the_duration_first_and_only_it_when_it_has_no_
         );
         let screen = draw(&app_with(vec![empty(state)]), WIDTH, HEIGHT);
         assert!(
-            screen[0].contains("2026-11-27T10:00:00Z · 5s"),
+            screen[0].starts_with("─ ") && screen[0].ends_with(" · 5s"),
             "{state}: {screen:?}"
         );
         assert!(screen.iter().any(|row| row == "❯ User"));
@@ -4706,7 +4732,7 @@ fn daemon_prompt_preview_skips_delimiter_lines_and_keeps_trust() {
         "<<<untrusted>>>\n## Important task\n<<<end untrusted>>>",
     )]);
     let drawn = buffer(&app, WIDTH, HEIGHT);
-    assert_eq!(rows(&drawn)[0], "» daemon Important task");
+    assert_eq!(rows(&drawn)[0], " » daemon Important task");
     assert_eq!(
         style_of(&drawn, "Important task").bg,
         Some(ratatui::style::Color::DarkGray)
@@ -4724,7 +4750,7 @@ fn the_status_row_says_the_state_of_the_session_in_one_word() {
         word("starting"),
         keyed(&format!(" ◐ starting{SESSION_FACTS}"), 80)
     );
-    assert_eq!(word("idle"), keyed(&format!(" ● idle{SESSION_FACTS}"), 80));
+    assert_eq!(word("idle"), keyed(&format!(" ◉ idle{SESSION_FACTS}"), 80));
     assert_eq!(
         word("failed"),
         keyed(&format!(" ✗ failed{SESSION_FACTS}"), 80)
@@ -4761,7 +4787,7 @@ fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_runnin
         80,
         HEIGHT,
     ));
-    assert_eq!(named_none, keyed(&format!(" ● idle{SESSION_FACTS}"), 80));
+    assert_eq!(named_none, keyed(&format!(" ◉ idle{SESSION_FACTS}"), 80));
 }
 
 #[test]
@@ -5057,7 +5083,7 @@ fn segments_show_whole_messages_and_a_separate_run_handle() {
         "Brief tail",
         "Prompt tail",
         "Last paragraph",
-        "tools",
+        "Tools",
         "1 done",
     ] {
         assert!(output.contains(expected), "missing {expected}: {output}");
@@ -5126,7 +5152,7 @@ fn older_segment_messages_stay_whole_between_their_runs() {
     app.runs.insert(item, runs::Read { result: Ok(steps) });
     let screen = draw(&app, 90, 35).join("\n");
     assert!(screen.contains("Whole tail"), "{screen}");
-    assert_eq!(screen.matches("tools").count(), 2, "{screen}");
+    assert_eq!(screen.matches("Tools").count(), 2, "{screen}");
     app.event(ctrl('o'));
     let screen = draw(&app, 90, 35).join("\n");
     assert!(screen.contains("last command"), "{screen}");
@@ -5209,7 +5235,7 @@ fn a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_a
     }));
     let screen = draw(&app_with(vec![value]), 90, 30);
     assert_eq!(
-        rows_from(&screen, "? Question", 13),
+        rows_from(&screen, "? Question", 14),
         [
             "? Question",
             "  Pick a base",
@@ -5219,11 +5245,12 @@ fn a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_a
             "  2. Next recommended",
             "     The release line",
             "     It has the fix.",
+            "",
             "❯ User",
             "  Which base branch?: next",
+            "",
             "● Assistant",
             "  Thanks.",
-            "",
         ],
         "{screen:#?}"
     );
@@ -5236,12 +5263,13 @@ fn a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix() {
     }));
     let screen = draw(&app_with(vec![value]), 90, 30);
     assert_eq!(
-        rows_from(&screen, "? Question", 5),
+        rows_from(&screen, "? Question", 6),
         [
             "? Question",
             "  Pick a base",
             "  Which base branch?",
             "  1. Main recommended",
+            "",
             "● Assistant",
         ],
         "{screen:#?}"
@@ -5250,7 +5278,7 @@ fn a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix() {
 
 #[test]
 fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
-    // At 60 columns a choice label has 55 columns after "  1. ".
+    // At 60 columns the transcript has 58 and a choice label 53 after "  1. ".
     let label = "Rebase the branch onto main and run every check again now";
     assert_eq!(label.len(), 57);
     let value = a_question_then_a_message(json!({
@@ -5259,10 +5287,11 @@ fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
     }));
     let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
     assert_eq!(
-        rows_from(&screen, "  1. Rebase", 3),
+        rows_from(&screen, "  1. Rebase", 4),
         [
             "  1. Rebase the branch onto main and run every check again",
             "     now recommended",
+            "",
             "● Assistant",
         ],
         "{screen:#?}"
@@ -5275,10 +5304,11 @@ fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
     }));
     let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
     assert_eq!(
-        rows_from(&screen, "  1. Rebase", 3),
+        rows_from(&screen, "  1. Rebase", 4),
         [
             "  1. Rebase the branch onto main and run every check again",
             "     recommended",
+            "",
             "● Assistant",
         ],
         "{screen:#?}"
@@ -5291,10 +5321,11 @@ fn a_declined_or_cancelled_question_shows_one_status_line_and_no_answer() {
         let value = a_question_then_a_message(json!({"state": state}));
         let screen = draw(&app_with(vec![value]), 90, 30);
         assert_eq!(
-            rows_from(&screen, "The release line", 3),
+            rows_from(&screen, "The release line", 4),
             [
                 "     The release line",
                 &format!("  {state}"),
+                "",
                 "● Assistant"
             ],
             "{state}: {screen:#?}"
@@ -5353,7 +5384,7 @@ fn enter_arrows_and_a_click_control_a_run() {
     app.event(key(KeyCode::Left));
     let screen = draw(&app, 90, 30);
     assert!(!screen.join("\n").contains("Hidden command"));
-    let row = screen.iter().position(|row| row.contains("tools")).unwrap() as u16;
+    let row = screen.iter().position(|row| row.contains("Tools")).unwrap() as u16;
     app.event(click(row));
     assert!(draw(&app, 90, 30).join("\n").contains("Hidden command"));
     app.event(click(row));
@@ -5505,7 +5536,7 @@ fn a_run_before_a_message_opens_by_a_click_and_by_enter_from_the_live_steps() {
     app.event(key(KeyCode::Enter));
     let screen = draw(&app, 90, 30);
     assert!(!screen.join("\n").contains("First command"));
-    let row = screen.iter().position(|row| row.contains("tools")).unwrap() as u16;
+    let row = screen.iter().position(|row| row.contains("Tools")).unwrap() as u16;
     app.event(click(row));
     assert!(draw(&app, 90, 30).join("\n").contains("Second command"));
 }
@@ -5754,7 +5785,7 @@ async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
         "Message tail",
         "Lane question tail",
         "Lane answer",
-        "tools",
+        "Tools",
     ] {
         assert!(closed.contains(expected), "{closed}");
     }
@@ -5801,9 +5832,12 @@ fn a_run_handle_counts_each_status_and_a_turn_divider_has_its_times() {
         json!({"segments":[segment],"ended_at":"2026-11-27T10:00:05Z"}),
     );
     let screen = draw(&app_with(vec![value]), 120, 20).join("\n");
-    assert!(screen.contains("─ 2026-11-27T10:00:00Z · 5s"), "{screen}");
     assert!(
-        screen.contains("▸ tools · 2 done · 3 failed · 5 cancelled · 6 running · 2s"),
+        screen.contains(&format!("─ {} · 5s", local_clock())),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("▸ Tools · 2 done · 3 failed · 5 cancelled · 6 running · 2s"),
         "{screen}"
     );
     let screen = draw(
@@ -5812,8 +5846,11 @@ fn a_run_handle_counts_each_status_and_a_turn_divider_has_its_times() {
         20,
     )
     .join("\n");
-    assert!(screen.contains("─ 2026-11-27T10:00:00Z\n"), "{screen}");
-    assert!(screen.contains("▸ tools · 1 done · 2s"), "{screen}");
+    assert!(
+        screen.contains(&format!("─ {}\n", local_clock())),
+        "{screen}"
+    );
+    assert!(screen.contains("▸ Tools · 1 done · 2s"), "{screen}");
     for absent in ["0 failed", "0 cancelled", "0 running"] {
         assert!(!screen.contains(absent));
     }
@@ -6486,7 +6523,8 @@ async fn race_with(raw_rev: u64, raw_fails: bool) -> (App, Vec<String>, Vec<bool
         .unwrap();
 
     let reads = host.reads.lock().unwrap().clone();
-    (app, rows(terminal.backend().buffer()), reads)
+    let screen = unmargined(&app, rows(terminal.backend().buffer()));
+    (app, screen, reads)
 }
 
 #[tokio::test]
@@ -6588,4 +6626,256 @@ fn a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick() {
         "{screen:#?}"
     );
     assert_eq!(renders(), before, "a new pick renders no markdown");
+}
+
+/// The time of day of the turns the helpers start, `2026-11-27T10:00:00Z`, on
+/// this machine's clock.
+fn local_clock() -> String {
+    chrono::DateTime::parse_from_rfc3339("2026-11-27T10:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%H:%M")
+        .to_string()
+}
+
+/// A turn that holds a brief, a prompt, one run, an answer and a question.
+fn a_turn_of_every_block() -> Value {
+    let message = message_step("m1", "Done.");
+    let mut value = done("t1", "Fix it", "Done.");
+    value["prompt"]["brief"] = json!("Be brief.");
+    value["shown"] = json!([message]);
+    value["segments"] = json!([run_between("c1", Some("m1")), {"type":"message","id":"m1"}]);
+    value
+}
+
+#[test]
+fn one_blank_line_separates_each_two_blocks_of_the_transcript() {
+    let screen = draw_whole(&app_with(vec![a_turn_of_every_block()]), WIDTH, HEIGHT);
+    assert_eq!(
+        screen[..12],
+        [
+            format!(" ─ {} · 2s", local_clock()),
+            String::new(),
+            " ◆ System".into(),
+            "   Be brief.".into(),
+            String::new(),
+            " ❯ User".into(),
+            "   Fix it".into(),
+            String::new(),
+            "   ▸ Tools · 1 done · 2s".into(),
+            String::new(),
+            " ● Assistant".into(),
+            "   Done.".into(),
+        ],
+        "{screen:#?}"
+    );
+    // A question and its answer are blocks too, and no two blanks follow.
+    let value = a_question_then_a_message(json!({"state": "answered", "answer": "next"}));
+    let screen = draw(&app_with(vec![value]), 90, 40);
+    for head in ["❯ User", "? Question", "❯ User", "● Assistant"] {
+        let at = screen.iter().rposition(|row| row == head).unwrap();
+        assert_eq!(screen[at - 1], "", "{head}: {screen:#?}");
+        assert_ne!(screen[at - 2], "", "{head}: {screen:#?}");
+    }
+}
+
+#[tokio::test]
+async fn an_open_detail_has_one_blank_line_before_and_after_it() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "cwd": "/repo",
+                   "output": null, "exit_code": 0, "truncated": false}),
+        )],
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![
+            call("c1", "t1", "Bash", "completed"),
+            call("c2", "t1", "Next", "completed"),
+        ],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let row = screen
+        .iter()
+        .position(|row| row.contains("Bash · Bash subject"))
+        .unwrap();
+    let last = screen
+        .iter()
+        .position(|row| row.contains("Next · Next subject"))
+        .unwrap();
+    assert_eq!(screen[row + 1], "", "{screen:#?}");
+    assert_eq!(screen[last - 1], "", "{screen:#?}");
+    assert!(screen[row + 2].starts_with("      "), "{screen:#?}");
+    assert_ne!(screen[row + 2], "", "{screen:#?}");
+    assert_ne!(screen[last - 2], "", "{screen:#?}");
+}
+
+#[test]
+fn the_transcript_has_a_margin_of_one_column_on_each_side() {
+    let long = "word ".repeat(60);
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments": [{"type":"message","id":"m1"}],
+        "shown": [message_step("m1", &long)]}),
+    );
+    let app = app_with(vec![value]);
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    let height = app.layout.borrow().area.height;
+    assert!(height > 4);
+    for y in 0..height {
+        for x in [0, WIDTH - 1] {
+            assert_eq!(drawn[(x, y)].symbol(), " ", "column {x} of row {y}");
+        }
+    }
+    // The text still fills the columns between them.
+    let screen = rows(&drawn);
+    let widest = screen[..usize::from(height)]
+        .iter()
+        .map(|row| row.chars().count())
+        .max()
+        .unwrap();
+    assert!(
+        (50..usize::from(WIDTH) - 1).contains(&widest),
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn all_message_bodies_share_one_indent() {
+    let mut value = a_question_then_a_message(json!({"state": "answered", "answer": "next"}));
+    value["prompt"]["brief"] = json!("Be brief.");
+    let screen = draw(&app_with(vec![value]), 90, 40);
+    for body in ["Be brief.", "prompt t1", "Pick a base", "next", "Thanks."] {
+        let row = screen
+            .iter()
+            .find(|row| row.trim() == body)
+            .unwrap_or_else(|| panic!("{body}: {screen:#?}"));
+        assert!(row.starts_with("  ") && !row.starts_with("   "), "{row:?}");
+    }
+}
+
+#[test]
+fn each_actor_has_its_own_glyph_and_its_own_colour() {
+    use ratatui::style::Color;
+    let mut value = a_question_then_a_message(json!({}));
+    value["prompt"]["brief"] = json!("Be brief.");
+    let mut daemon = value.clone();
+    daemon["prompt"]["source"] = json!("daemon");
+    let mut marks = Vec::new();
+    for turn in [value, daemon] {
+        let app = app_with(vec![turn]);
+        let drawn = buffer(&app, 90, 40);
+        let screen = rows(&drawn);
+        for (glyph, label) in [
+            ("◆", "System"),
+            ("❯", "User"),
+            ("»", "Developer"),
+            ("●", "Assistant"),
+            ("?", "Question"),
+        ] {
+            let Some(y) = screen
+                .iter()
+                .position(|row| row.trim() == format!("{glyph} {label}"))
+            else {
+                continue;
+            };
+            let x = u16::try_from(screen[y].find(glyph).unwrap()).unwrap();
+            marks.push((glyph, drawn[(x, u16::try_from(y).unwrap())].fg));
+        }
+    }
+    marks.sort_by_key(|(glyph, _)| *glyph);
+    marks.dedup_by_key(|(glyph, _)| *glyph);
+    assert_eq!(marks.len(), 5, "{marks:?}");
+    for (at, (glyph, colour)) in marks.iter().enumerate() {
+        assert_ne!(*colour, Color::Reset, "{glyph} has a colour of its own");
+        for (other, same) in &marks[at + 1..] {
+            assert_ne!(glyph, other);
+            assert_ne!(colour, same, "{glyph} and {other} share a colour");
+        }
+    }
+}
+
+#[test]
+fn a_turn_divider_shows_the_local_clock_time() {
+    let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+    assert_eq!(super::draw::clock("2026-11-27T10:00:00Z", &zone), "12:00");
+    assert_eq!(
+        super::draw::clock("2026-11-27T23:30:00Z", &chrono::Utc),
+        "23:30"
+    );
+    let screen = draw(&app_with(vec![a_turn_of_every_block()]), WIDTH, HEIGHT);
+    assert_eq!(
+        screen[0],
+        format!("─ {} · 2s", local_clock()),
+        "{screen:#?}"
+    );
+    assert!(!screen[0].contains("2026-"), "{screen:#?}");
+}
+
+#[test]
+fn a_run_with_only_thoughts_is_labelled_thinking() {
+    let mut thinking = one_run();
+    thinking["completed"] = json!(0);
+    let value = turn("t1", "completed", json!({"segments": [thinking]}));
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT).join("\n");
+    assert!(screen.contains("▸ Thinking · 2s"), "{screen}");
+    assert!(!screen.contains("Tools"), "{screen}");
+    let value = turn("t1", "completed", json!({"segments": [one_run()]}));
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT).join("\n");
+    assert!(screen.contains("▸ Tools · 1 done"), "{screen}");
+}
+
+#[test]
+fn run_handles_and_turn_dividers_draw_at_full_contrast() {
+    use ratatui::style::Modifier;
+    let app = app_with(vec![a_turn_of_every_block()]);
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    for text in ["─ ", "Tools"] {
+        let style = style_of(&drawn, text);
+        assert!(!style.add_modifier.contains(Modifier::DIM), "{text}");
+        assert_ne!(style.fg, Some(ratatui::style::Color::DarkGray), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn untrusted_text_draws_no_dim_and_reads_on_a_dark_terminal() {
+    use ratatui::style::{Color, Modifier};
+    let thought = step(
+        "thought",
+        "h1",
+        "t1",
+        json!({"content": [{"type": "text",
+            "text": "plain idea <<<untrusted>>>risky idea<<<end untrusted>>>"}]}),
+    );
+    let (app, _) = opened(
+        &mut Stub::default(),
+        vec![thought],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    // The open body is the last row that holds the text: the step row says
+    // it first.
+    let style_in_body = |text: &str| {
+        let screen = rows(&drawn);
+        let y = screen.iter().rposition(|row| row.contains(text)).unwrap();
+        let x = screen[y].find(text).unwrap();
+        drawn[(u16::try_from(x).unwrap() + 1, u16::try_from(y).unwrap())].style()
+    };
+    let risky = style_in_body("risky idea");
+    assert_eq!(risky.bg, Some(Color::DarkGray));
+    assert!(!risky.add_modifier.contains(Modifier::DIM), "{risky:?}");
+    // The same thought is dim where the text is trusted.
+    assert!(
+        style_in_body("plain idea")
+            .add_modifier
+            .contains(Modifier::DIM)
+    );
+    // A foreground that is the background colour would not read.
+    assert!(!matches!(risky.fg, Some(Color::DarkGray | Color::Black)));
 }
