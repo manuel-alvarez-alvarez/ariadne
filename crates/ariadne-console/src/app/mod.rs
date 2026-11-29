@@ -1167,7 +1167,7 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // Ctrl-C twice, so that one of them cannot throw away a half-typed
-        // prompt; Ctrl-D at once, which is the end of input a shell gives.
+        // prompt. Ctrl-D leaves only when the input box is empty.
         if ctrl && key.code == KeyCode::Char('c') {
             return match std::mem::replace(&mut self.armed, true) {
                 true => Action::Quit,
@@ -1176,7 +1176,11 @@ impl App {
         }
         self.armed = false;
         if ctrl && key.code == KeyCode::Char('d') {
-            return Action::Quit;
+            return if self.input.is_empty() {
+                Action::Quit
+            } else {
+                Action::None
+            };
         }
         if ctrl && key.code == KeyCode::Char('t') {
             self.plan_open = !self.plan_open && self.plan().is_some();
@@ -1224,6 +1228,10 @@ impl App {
         {
             self.keys_open = true;
             self.keys_scroll.set(0);
+            return Action::None;
+        }
+        if key.code == KeyCode::Esc && !self.notices.is_empty() {
+            self.notices.clear();
             return Action::None;
         }
         if key.code == KeyCode::Esc && self.tab.is_some() {
