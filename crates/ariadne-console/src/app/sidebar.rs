@@ -237,7 +237,8 @@ fn context_rows(session: &SessionStateDto, width: usize, room: usize, rows: &mut
     }
     // The bar and then the share: the status row says the share where the
     // sidebar does not.
-    context.is_some() && section("CONTEXT", body, room, rows) >= 2
+    let placed = section("CONTEXT", body, room, rows);
+    context.is_some() && placed >= 2
 }
 
 /// The checklist of the plan in at most `room` rows, each entry on its own
