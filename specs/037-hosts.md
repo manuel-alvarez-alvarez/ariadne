@@ -17,6 +17,7 @@ tests:
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/host_health.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
+  - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
   - crates/ariadne-daemon/src/host_load.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
   - crates/ariadne-daemon/tests/it/host_reconnect.rs
@@ -797,7 +798,7 @@ picker, the Hosts screen and one stream per host — is spec
      | `memory_percent` | at or over | 80 | 90 |
      | `load_per_core` | at or over | 1.0 | 1.5 |
      | `disk_free_gb` | under | 20 | 5 |
-     | `swap_used_gb` | at or over | 1 | none |
+     | `swap_used_gb` | over | 1 | none |
      | `cpu_percent` | at or over | none | none |
 
      The daemon pushes the limits to each host in `PortableConfigDto.host_limits`
@@ -817,7 +818,8 @@ picker, the Hosts screen and one stream per host — is spec
      `hold` with its value, for example `memory 92 %` or
      `memory 92 %, load 1.62 per core`, and is null while the host is not held.
 117. A host that is held starts no new task and no next column (spec 009,
-     rules 46 to 49). Each worker applies its own hold to the work it starts.
+     rules 46 to 49). This includes the session of a review or babysit
+     operation (029, 032). Each worker applies its own hold to the work it starts.
 118. `ariadne host ls` has the columns `cpu`, `load`, `memory`, `swap`, `disk`,
      `pressure` (the worst level) and `held` (the hold reason). A host with no
      stats shows `-` in each. The MCP tool `list_hosts` gives `stats`,
@@ -829,15 +831,18 @@ picker, the Hosts screen and one stream per host — is spec
   and `host_load::a_daemon_with_no_sample_gives_null_stats_and_no_hold`.
   The sample itself: `host_load::tests::a_sample_reads_the_cores_the_memory_and_the_disk_of_the_home`
   in `crates/ariadne-daemon/src/host_load.rs`.
-- Rule 114: `host_load::the_settings_file_holds_the_limits_and_their_defaults`, and
+- Rule 114: `host_load::the_settings_file_holds_the_limits_and_their_defaults`,
+  `host_load::tests::swap_warns_only_over_1_gb`, and
   `host_load::tests::the_default_warn_levels_are_memory_80_load_1_disk_20_gb_and_swap_1_gb`
   and `::the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb`.
   The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
 - Rule 116: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`, which also
   proves null stats for a host that sends none and for a host that is down.
-- Rule 117: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts` and
-  `host_load::a_hold_between_columns_waits_without_the_watchdog_and_lifts`.
+- Rule 117: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`,
+  `host_load::a_hold_between_columns_waits_without_the_watchdog_and_lifts`,
+  `pull_request_babysit::a_held_host_starts_no_keeper_until_the_hold_lifts` and
+  `pull_request_babysit::a_held_host_starts_no_reviewer_until_the_hold_lifts`.
 - Rule 118: `crates/ariadne-cli/tests/hosts.rs::host_ls_shows_the_stats_the_worst_level_and_the_hold_of_each_host`
   and `commands::mcp::tools::tests::the_hosts_and_the_models_of_a_host_reach_the_orchestrator`.
 

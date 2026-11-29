@@ -2005,3 +2005,85 @@ async fn keeper_push_and_external_push_reach_the_reviewer_independently() {
     )
     .await;
 }
+
+/// While the host is held, an ask for a keeper or a reviewer starts no
+/// session, and the operation's task says why it waits (037, 009). When the
+/// hold lifts, the session starts with no new ask, and no periodic pass is
+/// near.
+async fn a_held_host_starts_the_operation_when_the_hold_lifts(seat: Seat) {
+    use crate::host_load::{FULL, held, limits, push_limits, waits_on_memory};
+    let stub = stub_forge_cli(json!([]));
+    let h = harness()
+        .timeouts(Timeouts {
+            cancel_grace: RUNS_OUT / 10,
+            forge_wake_debounce: RUNS_OUT / 100,
+            ..crate::host_load::timeouts()
+        })
+        .scheduler()
+        .forge_cli(&stub)
+        .host_load(FULL)
+        .await;
+    held(&h, true).await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown {
+        author: "dependabot[bot]",
+        ..Shown::open(&head)
+    }));
+    let repo = repository(&h, &path).await;
+    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
+    let route = match seat {
+        Seat::Keeper => "ariadne-babysit",
+        _ => "ariadne-review",
+    };
+    let asked: Value = h
+        .json(
+            put_json(
+                &format!("/v1/repositories/{repo}/pull-requests/1/{route}"),
+                json!({"asked": true, "model": PIN}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let id = asked["id"].as_str().expect("a row").to_string();
+    let row: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
+    let task = row["operations"][0]["task_id"]
+        .as_str()
+        .expect("the operation's task")
+        .to_string();
+    let reason = || async {
+        let dto: Value = h.get(&format!("/v1/tasks/{task}")).await;
+        dto["reason"].as_str().map(str::to_string)
+    };
+    eventually(TIMEOUT, "the reason of the held operation", async || {
+        reason().await.is_some_and(|r| waits_on_memory(&r))
+    })
+    .await;
+    h.flush_scheduler().await;
+    assert!(
+        sessions(&h, &id)
+            .await
+            .iter()
+            .all(|s| s.seat() != Some(seat)),
+        "no session starts on a held host"
+    );
+
+    push_limits(&h, limits(None)).await;
+    held(&h, false).await;
+    eventually(TIMEOUT, "the session once the hold lifts", async || {
+        sessions(&h, &id).await.iter().any(|s| {
+            s.seat() == Some(seat) && s.status() == SessionStatus::Idle && s.launched_at.is_some()
+        })
+    })
+    .await;
+    assert_eq!(reason().await, None);
+}
+
+#[tokio::test]
+async fn a_held_host_starts_no_keeper_until_the_hold_lifts() {
+    a_held_host_starts_the_operation_when_the_hold_lifts(Seat::Keeper).await;
+}
+
+#[tokio::test]
+async fn a_held_host_starts_no_reviewer_until_the_hold_lifts() {
+    a_held_host_starts_the_operation_when_the_hold_lifts(Seat::Reviewer).await;
+}

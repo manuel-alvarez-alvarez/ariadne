@@ -28,12 +28,12 @@ const CALM: &str = "cpu_percent = {}\nload_per_core = {}\nmemory_percent = {}\n\
                     swap_used_gb = {}\ndisk_free_gb = {}\n";
 
 /// The `[host_limits]` section that holds any machine.
-const FULL: &str = "cpu_percent = {}\nload_per_core = {}\nmemory_percent = { hold = 0 }\n\
+pub(crate) const FULL: &str = "cpu_percent = {}\nload_per_core = {}\nmemory_percent = { hold = 0 }\n\
                     swap_used_gb = {}\ndisk_free_gb = {}\n";
 
 /// The limits as the settings push carries them: a memory hold level of
 /// `memory_hold`, and no other level.
-fn limits(memory_hold: Option<f64>) -> Value {
+pub(crate) fn limits(memory_hold: Option<f64>) -> Value {
     json!({
         "cpu_percent": {}, "load_per_core": {}, "swap_used_gb": {}, "disk_free_gb": {},
         "memory_percent": {"hold": memory_hold},
@@ -42,7 +42,7 @@ fn limits(memory_hold: Option<f64>) -> Value {
 
 /// A sample at each 50 ms, a settle time that runs out, and no periodic
 /// pass of the scheduler: what starts held work is the lift itself.
-fn timeouts() -> Timeouts {
+pub(crate) fn timeouts() -> Timeouts {
     Timeouts {
         host_check: RUNS_OUT / 10,
         host_hold_settle: RUNS_OUT,
@@ -60,7 +60,7 @@ async fn local(h: &Harness) -> HostDto {
 }
 
 /// Wait until `local` is held, or not.
-async fn held(h: &Harness, held: bool) -> HostDto {
+pub(crate) async fn held(h: &Harness, held: bool) -> HostDto {
     eventually_some(TIMEOUT, "the hold of the local host", || async {
         let host = local(h).await;
         (host.held == held).then_some(host)
@@ -70,7 +70,7 @@ async fn held(h: &Harness, held: bool) -> HostDto {
 
 /// Push `limits` to the daemon as a source daemon does, with its other
 /// settings as they are.
-async fn push_limits(h: &Harness, limits: Value) {
+pub(crate) async fn push_limits(h: &Harness, limits: Value) {
     let current: Value = h.get("/v1/config/sync").await;
     let mut settings = current["configuration"].clone();
     settings["host_limits"] = limits;
@@ -166,7 +166,7 @@ async fn reason(h: &Harness, task: &Task) -> Option<String> {
 /// Whether `reason` says the task waits on this host for its memory, in
 /// the words of the task's reason: "Waiting: host NAME is over capacity
 /// (memory N %)".
-fn waits_on_memory(reason: &str) -> bool {
+pub(crate) fn waits_on_memory(reason: &str) -> bool {
     reason
         .strip_prefix("Waiting: host ")
         .and_then(|rest| rest.split_once(" is over capacity (memory "))

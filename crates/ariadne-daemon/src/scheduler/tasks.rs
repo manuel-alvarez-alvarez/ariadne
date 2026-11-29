@@ -477,7 +477,7 @@ impl super::Scheduler {
     /// limit (037): keep why it waits, and answer true. Nothing is spent of
     /// its launch budget and no watchdog runs for it, since nothing of it is
     /// at work. Otherwise clear the wait and answer false.
-    async fn held_back(&self, task: &Task, starts: bool) -> anyhow::Result<bool> {
+    pub(super) async fn held_back(&self, task: &Task, starts: bool) -> anyhow::Result<bool> {
         let reason = self
             .launcher
             .cfg

@@ -109,7 +109,8 @@ The sample has these metrics:
 - `cpu_percent`: the CPU use of all cores.
 
 `[host_limits]` gives each metric a `warn` level and a `hold` level. A metric
-reaches a level at or over it. `disk_free_gb` reaches a level under it. A
+reaches a level at or over it. `swap_used_gb` reaches a level over it, and
+`disk_free_gb` reaches a level under it. A
 metric that you leave out keeps its defaults. A level that you leave out of a
 metric's table is not checked. Thus `swap_used_gb = { warn = 1 }` has no hold
 level, and `cpu_percent = {}` has no level at all. A negative level stops the
@@ -117,7 +118,8 @@ daemon at startup and names the key.
 
 While a metric is at its hold level, the host is held:
 
-- The host starts no new task and no next column of a task.
+- The host starts no new task and no next column of a task. It starts no
+  review or babysit session either.
 - The agents that already run on it continue their work.
 - A task that waits shows why, for example "Waiting: host malvarez is over
   capacity (memory 92 %)".

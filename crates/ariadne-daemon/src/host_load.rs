@@ -133,17 +133,41 @@ fn machine_name() -> &'static str {
     })
 }
 
-/// Each metric of `stats` with its limits, and whether a value at or over a
-/// level reaches it (`true`) or a value under it does (`false`). In the
-/// order of the fields of [`HostPressureDto`] after `level`.
-fn metrics(stats: &HostStatsDto, limits: &HostLimitsDto) -> [(f64, HostLimitDto, bool); 5] {
+/// Which values of a metric reach one of its levels.
+#[derive(Clone, Copy)]
+enum Reach {
+    /// A value at or over the level.
+    AtOrOver,
+    /// A value over the level.
+    Over,
+    /// A value under the level.
+    Under,
+}
+
+impl Reach {
+    fn reaches(self, value: f64, level: Option<f64>) -> bool {
+        level.is_some_and(|level| match self {
+            Self::AtOrOver => value >= level,
+            Self::Over => value > level,
+            Self::Under => value < level,
+        })
+    }
+}
+
+/// Each metric of `stats` with its limits and which values reach them, in
+/// the order of the fields of [`HostPressureDto`] after `level`.
+fn metrics(stats: &HostStatsDto, limits: &HostLimitsDto) -> [(f64, HostLimitDto, Reach); 5] {
     let gb = |bytes: u64| bytes as f64 / crate::ai_permissions::hardware::GIB as f64;
     [
-        (stats.cpu_percent, limits.cpu_percent, true),
-        (stats.load_per_core, limits.load_per_core, true),
-        (stats.memory_used_percent, limits.memory_percent, true),
-        (gb(stats.swap_used_bytes), limits.swap_used_gb, true),
-        (gb(stats.disk_free_bytes), limits.disk_free_gb, false),
+        (stats.cpu_percent, limits.cpu_percent, Reach::AtOrOver),
+        (stats.load_per_core, limits.load_per_core, Reach::AtOrOver),
+        (
+            stats.memory_used_percent,
+            limits.memory_percent,
+            Reach::AtOrOver,
+        ),
+        (gb(stats.swap_used_bytes), limits.swap_used_gb, Reach::Over),
+        (gb(stats.disk_free_bytes), limits.disk_free_gb, Reach::Under),
     ]
 }
 
@@ -156,13 +180,10 @@ fn pressure(
     settle: Duration,
     now: Instant,
 ) -> HostPressureDto {
-    let reaches = |value: f64, level: Option<f64>, over: bool| {
-        level.is_some_and(|level| if over { value >= level } else { value < level })
-    };
     let mut levels = [PressureLevel::Ok; 5];
-    for (index, (value, limit, over)) in metrics(stats, limits).into_iter().enumerate() {
+    for (index, (value, limit, reach)) in metrics(stats, limits).into_iter().enumerate() {
         let holding = &mut held[index];
-        if reaches(value, limit.hold, over) {
+        if reach.reaches(value, limit.hold) {
             *holding = Holding {
                 held: true,
                 below_since: None,
@@ -175,7 +196,7 @@ fn pressure(
         }
         levels[index] = if holding.held {
             PressureLevel::Hold
-        } else if reaches(value, limit.warn, over) {
+        } else if reach.reaches(value, limit.warn) {
             PressureLevel::Warn
         } else {
             PressureLevel::Ok
@@ -303,7 +324,7 @@ mod tests {
             ],
             [Ok; 6]
         );
-        let warned = levels(&stats(80.0, 1.0, 19, 1));
+        let warned = levels(&stats(80.0, 1.0, 19, 2));
         assert_eq!(
             [
                 warned.level,
@@ -315,6 +336,16 @@ mod tests {
             ],
             [Warn, Ok, Warn, Warn, Warn, Warn]
         );
+    }
+
+    /// Swap warns only over 1 GB: exactly 1 GB is `ok`, and one byte more
+    /// warns.
+    #[test]
+    fn swap_warns_only_over_1_gb() {
+        let mut at = stats(50.0, 0.5, 100, 1);
+        assert_eq!(levels(&at).swap, PressureLevel::Ok);
+        at.swap_used_bytes += 1;
+        assert_eq!(levels(&at).swap, PressureLevel::Warn);
     }
 
     /// The default hold levels: memory 90 %, load per core 1.5 and disk
