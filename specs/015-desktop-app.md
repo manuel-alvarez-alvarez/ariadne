@@ -1676,17 +1676,22 @@ the ops of each update by id.
     `GET /v1/sessions/{id}/trajectory/stream` (rule 21)
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the turn console in the session view, with no parameter`).
 90. A turn starts with a divider. It shows the start time and, after the turn ends, its duration.
+    The first turn has no divider, so one line shows under the console header (rule 112a).
     The transcript follows `TurnDto.segments` in order. Each message and question shows whole between its tool runs.
     Each run has one collapsible.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::shows whole messages and answered questions between tool runs`,
     `::pages one open run by its cursor and keeps messages between run handles`).
     Older snapshots without segments retain the previous turn layout.
 90a. Messages show rendered Markdown, a visible actor label, and the actor icon.
-    The actors are System, Developer, User and Assistant. A prompt's `brief` shows whole as System above the prompt.
+    The actors are System, Developer, User and Assistant. The System frame has a filled background and a left edge;
+    the Assistant frame has neither, so the two differ clearly
+    (`ui/src/features/sessions/trajectory/layout.test.tsx::frames the System message and the Assistant message differently`). A prompt's `brief` shows whole as System above the prompt.
     Prompts have no `Show more` control. Untrusted prose keeps rule 114's highlight in every message.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::shows the seat brief above the whole prompt with actor labels and untrusted highlights`,
     `ui/src/features/sessions/console/blocks.test.tsx::renders developer prompts as full Markdown without a fold`).
 91. A run handle is a button with a chevron, the label Tools, and `aria-expanded`.
+    A run with only thoughts has the label Thinking
+    (`ui/src/features/sessions/trajectory/layout.test.tsx::labels a run of thoughts only Thinking, and any other run Tools`).
     It shows elapsed time and its done, failed, cancelled, interrupted and running counts above zero.
     Opening a run reads its steps through the steps route with the run's `before` cursor.
     Paging stops at the page that holds the first step of that run. Read and search groups stay inside the run.
@@ -2099,7 +2104,8 @@ view.
 
 100. A step row is a button with a chevron and `aria-expanded`. A click, Enter or Space
      opens the detail of the step under the row, to a set height, and the
-     same action closes it. The rows of an open fold, the last rows of a
+     same action closes it. A click in an open detail closes nothing
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes nothing on a click in an open body, and closes on a click of the head row`). The rows of an open fold, the last rows of a
      running turn and the errors of a turn's `attention` all open this way
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens a step under its row on a click, Enter or Space, to a set height, and closes it the same way`).
 101. The detail of a tool call is read from
@@ -2270,7 +2276,7 @@ view.
        icon. A step of another kind ends a group, and a group of one step is
        a normal step row. Each run groups its own steps (rule 91). A browser probe of a session panel at viewports
        of 1400, 900 and 640 CSS pixels found the subjects cut with an
-       ellipsis inside the group row, and each row one line of 20 pixels
+       ellipsis inside the group row, and each row one line of 28 pixels (rule 112a)
        (`::folds consecutive read and search steps into one group row of their subjects`,
        `::gives a group of one kind the icon of that kind`).
      - The state of a group is running while a step in it runs, failed if a
@@ -2291,6 +2297,33 @@ view.
        its accessible name
        (`::shows the author of each turn part as an icon, its word as the name`,
        `ui/src/features/sessions/console/blocks.test.tsx::renders developer prompts as full Markdown without a fold`).
+
+112a. The transcript is easy to read and to click at the same font, text size
+    and line height. Only gaps and padding change.
+    - One gap of 8 CSS pixels separates each two blocks of a turn: messages,
+      questions, run handles, notices and the blocks of a run. An open
+      detail has 4 pixels before it and 4 after it. All blocks of a turn
+      start at one left edge, and a notice has no indent. The first turn has
+      no divider
+      (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, with no divider on the first turn`).
+    - A row that opens a block is a button of at least 28 CSS pixels, from
+      its padding, across the full width: a step row, a group row, a plan
+      row and a run handle. Each has a hover state and a focus ring
+      (`ui/src/features/sessions/trajectory/layout.test.tsx::gives a step row, a group row, a run handle and a plan row one height, width, hover and focus ring`).
+    - A row that opens a block has one chevron. A row that opens nothing has
+      none (`ui/src/features/sessions/trajectory/layout.test.tsx::draws one chevron on a row that opens a block, and none on a row that opens nothing`).
+    - Faint text draws at the full muted colour: code line numbers, option
+      numbers, command hints and descriptions, and captions. No opacity or
+      alpha lowers them
+      (`ui/src/features/sessions/trajectory/layout.test.tsx::draws option numbers and code line numbers at the full muted colour`).
+    - Probe (2026-11-29, headless Chromium on the built app, a session
+      panel over a stand-in daemon, viewports of 1400, 900 and 640 CSS
+      pixels): each head row measured 28 pixels high and the full width of
+      the transcript, each with one chevron; each two blocks were 8 pixels
+      apart; an open detail was 4 pixels from its row; all blocks of the
+      turn had one left edge; the first turn had a 0 pixel divider and began
+      8 pixels under the header; a click in an open body left it open; a run
+      of thoughts read Thinking.
 
 113. A block that depends on remote data shows a Skeleton until the data resolves.
      It never presents a local default as the remote answer.

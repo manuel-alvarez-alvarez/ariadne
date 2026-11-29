@@ -119,7 +119,7 @@ function firstLine(text: string): string {
   )
 }
 
-const ROW = "flex min-w-0 items-center gap-2 rounded-md px-2 py-0.5 font-mono text-xs"
+const ROW = "flex min-h-7 min-w-0 items-center gap-2 rounded-md px-2 py-1.5 font-mono text-xs"
 const DISCLOSURE =
   "w-full min-w-0 flex-1 cursor-pointer text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
 
@@ -165,11 +165,6 @@ export function StepRow({
     permission ? <PermissionMark key="permission" step={permission} /> : null,
     facts.count || facts.duration ? (
       <span key="time" className="ml-auto flex shrink-0 gap-2 tabular-nums text-muted-foreground">
-        {open ? (
-          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
-        ) : (
-          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
-        )}
         {spaced([
           facts.count ? <span key="count">{facts.count}</span> : null,
           facts.duration ? <span key="duration">{facts.duration}</span> : null,

@@ -125,9 +125,9 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
       data-turn-id={turn.id}
       data-block-id={turn.id}
       aria-label={`Turn ${formatClock(turn.started_at)}`}
-      className="space-y-2"
+      className="group/turn space-y-2"
     >
-      <div className="flex items-center gap-2 border-t pt-2 font-mono text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 border-t pt-2 group-first/turn:border-t-0 group-first/turn:pt-0 font-mono text-xs text-muted-foreground">
         <StateIcon state={turn.state} />
         <time dateTime={turn.started_at}>{formatClock(turn.started_at)}</time>
         {turn.ended_at ? <span>{elapsed(turn.started_at, turn.ended_at)}</span> : null}
@@ -395,17 +395,22 @@ function RunView({
     [run.interrupted, "interrupted"],
     [run.running, "running"],
   ] as const
+  // No tool call counts, and every step the console knows is a thought.
+  const thinking =
+    counts.every(([count]) => count === 0) &&
+    run.messages + run.questions === 0 &&
+    merged.every((step) => step.type === "thought")
   const answered = answeredPermissions([...read, ...steps])
   return (
-    <div data-run-id={run.id}>
+    <div data-run-id={run.id} className="space-y-2">
       <Collapsible open={open} onOpenChange={onToggle}>
-        <CollapsibleTrigger className="flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono text-xs text-muted-foreground">
+        <CollapsibleTrigger className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
           {open ? (
-            <ChevronDownIcon aria-hidden className="size-3.5" />
+            <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
           ) : (
-            <ChevronRightIcon aria-hidden className="size-3.5" />
+            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
           )}
-          <span>Tools</span>
+          <span>{thinking ? "Thinking" : "Tools"}</span>
           {counts
             .filter(([count]) => count > 0)
             .map(([count, label]) => (
@@ -510,7 +515,7 @@ function StepGroup({ steps, children }: { steps: readonly ToolStep[]; children: 
     <div>
       <GroupRow steps={steps} open={open} onToggle={toggle} />
       {open ? (
-        <ul aria-label="Steps of the group" className="mt-0.5 ml-4 space-y-0.5">
+        <ul aria-label="Steps of the group" className="my-1 ml-4 space-y-0.5">
           {children}
         </ul>
       ) : null}

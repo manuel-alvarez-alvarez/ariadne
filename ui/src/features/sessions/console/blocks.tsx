@@ -28,10 +28,10 @@ const ACTOR_ICONS = {
 } as const
 
 const ACTOR_FRAMES: Record<Actor, string> = {
-  System: "bg-muted/30 ring-1 ring-inset ring-border/60",
+  System: "border-l-2 border-muted-foreground bg-muted/70 ring-1 ring-inset ring-border",
   Developer: "bg-muted/50 ring-1 ring-inset ring-border/60",
   User: "bg-primary/12 ring-1 ring-inset ring-border/50",
-  Assistant: "bg-muted/30 ring-1 ring-inset ring-border/40",
+  Assistant: "ring-1 ring-inset ring-border/40",
   Question: "bg-muted/30 ring-1 ring-inset ring-question-fg/40",
 }
 
@@ -123,7 +123,9 @@ export function PermissionPicker({
             index === selected ? "bg-primary text-primary-foreground" : "hover:bg-muted",
           )}
         >
-          <span className="w-4 text-right opacity-70">{index + 1}.</span>
+          <span className={cn("w-4 text-right", index !== selected && "text-muted-foreground")}>
+            {index + 1}.
+          </span>
           {option.name}
           {answering === option.id ? (
             <Loader2Icon className="size-3 animate-spin" aria-hidden />
