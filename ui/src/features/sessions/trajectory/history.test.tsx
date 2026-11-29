@@ -28,6 +28,9 @@ beforeEach(() => {
   )
   updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", "history"), {
     blockFolds: {},
+    rowFolds: {},
+    runReads: {},
+    anchor: undefined,
     turnEarlier: {},
     oldest: undefined,
   })

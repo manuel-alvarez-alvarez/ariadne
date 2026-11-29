@@ -9,12 +9,14 @@
  * afresh. Each entry is scoped by the host and the session, and `local`'s also by
  * the daemon's address, so two daemons, or two sessions, never share a draft.
  *
- * `blockFolds` holds one fold preference per turn or plan id, and
- * `scrollTop` with `following` holds the reader's place. Write them with
+ * `blockFolds` holds one fold preference per turn, run or plan id, and
+ * `rowFolds` the open groups and step details. `scrollTop`, `anchor` and
+ * `following` hold the reader's place, and `runReads` the steps each opened
+ * run read, so a pane mounted again draws them at once. Write them with
  * `updateViewState`; a fold with no preference starts closed.
  */
 
-import type { Host } from "@/api"
+import type { Host, StepDto } from "@/api"
 
 /** A message the daemon refused, kept so it can be sent again or edited. */
 export type FailedSend = {
@@ -31,10 +33,22 @@ type ConsoleViewState = {
   oldest: string | undefined
   /** The count of steps before the oldest loaded page of each turn. */
   turnEarlier?: Record<string, number>
+  /**
+   * The row at the top of the reader's view, its offset from the top of the
+   * box, and the share of it above the box where its top is above.
+   */
+  anchor?: { key: string; offset: number; share?: number }
   /** True while the reader is at the newest output. */
   following: boolean
-  /** A fold preference per turn or plan id; a fold with none starts closed. */
+  /** A fold preference per turn, run or plan id; a fold with none starts closed. */
   blockFolds: Record<string, boolean>
+  /**
+   * The groups and the step details the reader opened, by row id, and, by
+   * run id, the ended steps a closed run holds open below its handle.
+   */
+  rowFolds: Record<string, boolean | string>
+  /** The steps each opened run read, by run id. */
+  runReads: Record<string, StepDto[]>
   /** The sends the daemon refused, each with its Retry and Edit. */
   failed: FailedSend[]
 }
@@ -45,6 +59,8 @@ const initial: ConsoleViewState = {
   oldest: undefined,
   following: true,
   blockFolds: {},
+  rowFolds: {},
+  runReads: {},
   failed: [],
 }
 

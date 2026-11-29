@@ -13,16 +13,19 @@
  * answer it from the card and from an empty composer. Escape inside the
  * console closes the slash-command list, else cancels a running turn.
  *
- * A scroll to the top loads the older whole turns and keeps the reader's
- * place. The console follows the newest output while the reader is at the
- * bottom, and shows `Jump to latest` once the reader scrolls away.
+ * A scroll to the top loads the older whole turns. The transcript moves
+ * only when the reader moves it, or while the reader follows the newest
+ * output at the end (`reader-place.ts`): content that loads above, a step
+ * that ends and a block that opens or closes keep the rows in view where they
+ * were. `Jump to latest` shows once the reader scrolls away, marked `New
+ * output` once new content arrives under the view.
  *
  * Expand opens the console in a modal, and Collapse brings it back. Each
  * mounts a new pane, as a change of tab does, so the pane keeps its view in
  * `console-view-state.ts`: the draft, the refused prompts, the open folds,
- * the reader's place and whether it follows. A pane mounted again loads the
- * older turns back to the oldest one it had loaded, then puts the place
- * back.
+ * runs, groups and step details, the reader's place and whether it follows.
+ * A pane mounted again loads the older turns back to the oldest one it had
+ * loaded, then puts the place back.
  */
 
 import { skipToken, useQuery } from "@tanstack/react-query"
@@ -82,6 +85,8 @@ import { TrajectoryFind } from "./find-slot"
 import { StepWorkspace } from "./full-view"
 import { PermissionCard } from "./permission-card"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
+import { type KeptPlace, ReaderPlace } from "./reader-place"
+import { ViewKeyContext } from "./row-folds"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
 import {
   addStepPage,
@@ -110,9 +115,6 @@ let sendCount = 0
 
 /** How near the top, in pixels, still counts as reaching the oldest turn shown. */
 const TOP_SLACK_PX = 8
-
-/** How near the bottom, in pixels, still counts as reading the newest output. */
-const FOLLOW_SLACK_PX = 24
 
 const IDLE: PageLoad = { state: "idle" }
 
@@ -237,13 +239,16 @@ function TrajectoryPane({
   const log = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const caret = useRef<number | null>(null)
-  const following = useRef(true)
-  const pinned = useRef<number | null>(null)
-  /** The scroll box's size before a page of older turns, to keep the reader's place after it. */
-  const anchor = useRef<{ height: number; top: number } | null>(null)
-  const seen = useRef(state)
   /** The place a pane mounted again puts back, once it loaded back to the oldest turn kept. */
-  const restore = useRef<{ scrollTop: number; oldest?: string } | null>(null)
+  const restore = useRef<(KeptPlace & { oldest?: string }) | null>(null)
+  const place = useRef<ReaderPlace | null>(null)
+  if (!place.current) {
+    // Read before the first drawing, which would else follow and keep that.
+    place.current = new ReaderPlace()
+    restore.current = keptRestore(place.current, readViewState(key))
+  }
+  /** True from a stream update until the transcript is drawn with it. */
+  const streamed = useRef(false)
   const collapseButton = useRef<HTMLButtonElement>(null)
   /** Bumped by each snapshot, so a page asked for before it is dropped. */
   const generation = useRef(0)
@@ -276,10 +281,9 @@ function TrajectoryPane({
     // The view this session's console kept: its folds and the reader's place.
     const kept = readViewState(consoleViewKey(host, baseUrl ?? "", sessionId))
     setOpen(openFolds(kept.blockFolds))
-    following.current = kept.following
+    if (place.current) restore.current = keptRestore(place.current, kept)
     setAway(!kept.following)
     setUnread(false)
-    restore.current = kept.following ? null : { scrollTop: kept.scrollTop, oldest: kept.oldest }
     setLoads({})
     setQuestions([])
     setQuestionsError(null)
@@ -300,7 +304,10 @@ function TrajectoryPane({
         setState((current) => applySnapshot(current, snapshot))
         readQuestions()
       },
-      onUpdate: (update) => setState((current) => applyUpdate(current, update)),
+      onUpdate: (update) => {
+        streamed.current = true
+        setState((current) => applyUpdate(current, update))
+      },
       onStatus: (next, error) => {
         setStreamStatus(next)
         setStreamError(error ?? null)
@@ -376,39 +383,69 @@ function TrajectoryPane({
   const suggestions = live && !pending && !dismissed ? suggest(commands, draft, cursor) : undefined
   const pickedSuggestion = Math.min(suggested, Math.max((suggestions?.length ?? 1) - 1, 0))
 
-  // Follow the newest output, unless the reader scrolled away to read. A
-  // refused send and an opened fold change the height too.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the refused sends and the folds are triggers, not read
+  /** Keep the reader's place for a pane mounted again, where it moved. */
+  const keepPlace = useCallback(() => {
+    const reader = place.current
+    if (!reader || restore.current) return
+    const now = readViewState(keyRef.current)
+    const kept = reader.kept()
+    if (
+      now.following !== reader.following ||
+      now.scrollTop !== kept.scrollTop ||
+      now.anchor?.key !== kept.anchor?.key ||
+      now.anchor?.offset !== kept.anchor?.offset
+    )
+      updateViewState(keyRef.current, { ...kept, following: reader.following })
+  }, [])
+
+  /** Put the reader's place back after a change, and say whether new output came under the view. */
+  const settle = useCallback(
+    (fromStream: boolean) => {
+      const reader = place.current
+      if (!reader) return
+      reader.attach(log.current)
+      const grew = reader.settle()
+      setAway(!reader.following)
+      if (reader.following) setUnread(false)
+      else if (fromStream && grew > 0.5 && !restore.current) setUnread(true)
+      keepPlace()
+    },
+    [keepPlace],
+  )
+
+  // Each drawing of the transcript puts the place back: the newest output
+  // while the reader follows, else the row the reader reads.
+  useLayoutEffect(() => {
+    const fromStream = streamed.current
+    streamed.current = false
+    settle(fromStream)
+  })
+
+  // A panel that is resized, or a block that grows or shrinks after it is
+  // drawn, keeps the place too.
+  const resizes = useRef<ResizeObserver | null>(null)
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => settle(false))
+    resizes.current = observer
+    return () => {
+      observer.disconnect()
+      resizes.current = null
+    }
+  }, [settle])
   useLayoutEffect(() => {
     const el = log.current
-    if (!el) return
-    const kept = anchor.current
-    anchor.current = null
-    if (kept) el.scrollTop = kept.top + (el.scrollHeight - kept.height)
-    else if (following.current) pin(el, pinned)
-    else if (!restore.current && seen.current !== state) setUnread(true)
-    seen.current = state
-  }, [state, failed, open])
-
-  // A panel that is resized, or a turn that grows after it is drawn, keeps a
-  // following reader at the newest output.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new turns are the trigger, so they are observed
-  useEffect(() => {
-    const el = log.current
-    if (!el || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => {
-      if (following.current) pin(el, pinned)
-    })
+    const observer = resizes.current
+    if (!el || !observer) return
     observer.observe(el)
     for (const inner of Array.from(el.children)) observer.observe(inner)
-    return () => observer.disconnect()
-  }, [state.turns.length])
+  })
 
   function jumpToLatest() {
-    const el = log.current
-    if (!el) return
-    following.current = true
-    pin(el, pinned)
+    const reader = place.current
+    if (!reader) return
+    reader.attach(log.current)
+    reader.follow()
     setAway(false)
     setUnread(false)
     updateViewState(keyRef.current, { following: true })
@@ -430,8 +467,7 @@ function TrajectoryPane({
       )
       if (generation.current !== mine) return
       loadingOlder.current = false
-      const el = log.current
-      anchor.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null
+      place.current?.keepAbove()
       setState((current) => prependTurns(current, page))
       const reached = page.turns[0]?.id
       const kept = readViewState(keyRef.current).oldest
@@ -474,7 +510,8 @@ function TrajectoryPane({
       if (history.state !== "error") return
     }
     restore.current = null
-    el.scrollTop = back.scrollTop
+    place.current?.attach(el)
+    place.current?.restore(back)
   })
 
   /** Load a page of a turn's steps: its last ones, or with `before` the ones older than that step. */
@@ -867,68 +904,73 @@ function TrajectoryPane({
           ref={log}
           role="log"
           aria-label="Console transcript"
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2"
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2 [overflow-anchor:none]"
           onScroll={(event) => {
             const el = event.currentTarget
-            // Our own scroll to the newest output is not the reader leaving.
-            if (el.scrollTop === pinned.current) pinned.current = null
-            else {
-              following.current =
-                el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLACK_PX
-              setAway(!following.current)
-              if (following.current) setUnread(false)
+            const reader = place.current
+            // The place's own scroll is not the reader leaving.
+            if (reader?.scrolled()) {
+              setAway(!reader.following)
+              if (reader.following) setUnread(false)
+              keepPlace()
             }
-            if (!restore.current)
-              updateViewState(keyRef.current, {
-                scrollTop: el.scrollTop,
-                following: following.current,
-              })
             if (el.scrollTop <= TOP_SLACK_PX) void loadOlder()
           }}
+          onWheel={(event) => {
+            place.current?.wheeled(event.deltaY)
+            if (place.current && !place.current.following) setAway(true)
+          }}
+          onClickCapture={(event) => {
+            // A block the reader opens or closes keeps its head row in place.
+            const head = (event.target as Element).closest("[aria-expanded]")
+            if (head && event.currentTarget.contains(head)) place.current?.hold(head)
+          }}
         >
-          {shown.map((turn) => (
-            <TurnView
-              key={turn.id}
-              host={host}
-              sessionId={sessionId}
-              turn={turn}
-              page={state.pages[turn.id]}
-              load={loads[turn.id] ?? IDLE}
-              open={open[turn.id] === true}
-              now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
-              plans={finished.get(turn.id) ?? NO_PLANS}
-              folds={open}
-              onToggle={toggleFold}
-              onEarlier={earlierSteps}
-            />
-          ))}
-          {state.queued.map((prompt) => (
-            <div key={prompt.id} data-block="prompt">
-              <PromptBox text={prompt.text} queued />
-            </div>
-          ))}
-          {questionsError ? (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
-            >
-              Could not read the open questions: {questionsError}
-              <IconButton
-                size="icon-xs"
-                icon={<RotateCcwIcon />}
-                label="Retry"
-                onClick={readQuestions}
+          <ViewKeyContext.Provider value={key}>
+            {shown.map((turn) => (
+              <TurnView
+                key={turn.id}
+                host={host}
+                sessionId={sessionId}
+                turn={turn}
+                page={state.pages[turn.id]}
+                load={loads[turn.id] ?? IDLE}
+                open={open[turn.id] === true}
+                now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
+                plans={finished.get(turn.id) ?? NO_PLANS}
+                folds={open}
+                onToggle={toggleFold}
+                onEarlier={earlierSteps}
               />
-            </div>
-          ) : null}
-          {failed.map((one) => (
-            <FailedMessage
-              key={one.id}
-              one={one}
-              onRetry={() => retry(one)}
-              onEdit={() => editFailed(one)}
-            />
-          ))}
+            ))}
+            {state.queued.map((prompt) => (
+              <div key={prompt.id} data-block="prompt">
+                <PromptBox text={prompt.text} queued />
+              </div>
+            ))}
+            {questionsError ? (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
+              >
+                Could not read the open questions: {questionsError}
+                <IconButton
+                  size="icon-xs"
+                  icon={<RotateCcwIcon />}
+                  label="Retry"
+                  onClick={readQuestions}
+                />
+              </div>
+            ) : null}
+            {failed.map((one) => (
+              <FailedMessage
+                key={one.id}
+                one={one}
+                onRetry={() => retry(one)}
+                onEdit={() => editFailed(one)}
+              />
+            ))}
+          </ViewKeyContext.Provider>
         </div>
         {away ? (
           <IconButton
@@ -1000,11 +1042,13 @@ function turnsText(state: TrajectoryState): string {
     .join("\n\n")
 }
 
-/**
- * Scroll to the newest output, and remember where to: the scroll event that
- * follows is ours, not the reader's. A box with nothing to scroll sends none.
- */
-function pin(el: HTMLElement, pinned: { current: number | null }) {
-  el.scrollTop = el.scrollHeight
-  pinned.current = el.scrollTop > 0 ? el.scrollTop : null
+/** The place a pane puts back from the kept view, and whether it follows. */
+function keptRestore(
+  place: ReaderPlace,
+  kept: ReturnType<typeof readViewState>,
+): (KeptPlace & { oldest?: string }) | null {
+  place.following = kept.following
+  return kept.following
+    ? null
+    : { scrollTop: kept.scrollTop, anchor: kept.anchor, oldest: kept.oldest }
 }

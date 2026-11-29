@@ -56,6 +56,9 @@ beforeEach(() => {
     following: true,
     oldest: undefined,
     blockFolds: {},
+    rowFolds: {},
+    runReads: {},
+    anchor: undefined,
     turnEarlier: {},
   })
   stubEventSource()

@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-11-28
+updated: 2026-11-29
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -1693,6 +1693,9 @@ the ops of each update by id.
     `::opens a run to its steps in the daemon's order when a question follows it`,
     `::opens a run to its steps in the daemon's order when it is the last run of the turn`).
 92. Running steps show below their run handle outside the fold. They enter the fold when they end.
+    A step whose detail the reader opened below the closed run is the one exception: when it
+    ends, it stays below the handle with its detail open, until the run opens or the reader
+    closes the detail (rule 96e).
     The latest streamed step wins over a previously read step.
     Errors, warning notes and compactions remain visible when the run closes.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::keeps a running step outside a closed run and moves it into the fold when it ends`,
@@ -1764,8 +1767,8 @@ the ops of each update by id.
     and no answer. The turn then keeps the stream's state and attention and
     the page's prompt and answer, whichever of the two comes first. A later
     header with no prompt or answer keeps the ones the reader loaded. The
-    reader's place holds. The console follows the newest output while the
-    reader is at the bottom, and shows `Jump to latest`, marked `New output`,
+    reader's place holds, as rules 96a to 96f say. The console follows the
+    newest output while the reader is at the end, and shows `Jump to latest`
     once the reader scrolls away
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::loads older turns at the top and keeps the reader's place`,
     `::loads older turns while the turns fit the box and no scroll can reach the top`,
@@ -1782,6 +1785,60 @@ the ops of each update by id.
     `ui/src/features/sessions/trajectory/store.test.ts::replaces a turn and a step by id, so an upsert never shows an item two times`,
     `::ignores a revision it has applied already`,
     `::replaces the state with a snapshot and drops the pages loaded before it`).
+96a. The transcript moves only when the reader moves it, or when the reader
+    follows the newest output (`trajectory/reader-place.ts`). The reader follows
+    while the scroll box is at its end, less than 1 px from it. A scroll up by
+    any distance stops the follow, and so does a turn of the wheel up. A
+    scroll that the box has not reported yet when output arrives also stops
+    it. The box then stays where the reader put it
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::keeps the place of a reader who scrolls up by two pixels while output arrives`,
+    `::keeps the place of a reader whose scroll the box has not told of when output arrives`).
+96b. While the reader does not follow, one row holds the reader's place: the
+    deepest row or part of a turn that crosses the top edge of the box, else
+    the first row under that edge. After each change the box scrolls so that
+    row keeps its offset from the top edge. The macOS webview (WKWebView) has
+    no CSS scroll anchoring, so the console does this in script, and the box
+    sets `overflow-anchor: none` so that a browser with scroll anchoring does
+    not move it a second time. Content that loads above the view, such as
+    older turns or the earlier messages of a turn, thus does not move the rows
+    in view
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::keeps the rows in view when earlier messages load in a turn above them`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::loads older turns at the top and keeps the reader's place`).
+96c. A block that the reader opens or closes keeps its head row at the same
+    place on the screen, also while the view follows. The click on a control
+    with `aria-expanded` in the transcript holds that control's place: a run
+    handle, a group row, a step row, an activity line, a plan line or a count
+    row. Where the rows under a closed block are too short to keep the place,
+    the box adds padding under the rows. The padding goes once it is out of
+    view. The view follows again only when the reader goes back to the end
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::keeps the head row of a run in place when the reader opens it at the end`,
+    `::keeps the head row of a run in place when the reader closes it at the end`).
+96d. `Jump to latest` carries the mark `New output` only when a stream update
+    made the content under the view grow. A change above the view, a change
+    that adds nothing under it and a page of older turns add no mark. `Jump to
+    latest` follows the newest output again, and clears the mark
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::marks New output only when new content arrives under the view`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::follows the newest output, and offers Jump to latest once the reader scrolls away`).
+96e. A step detail that the reader opened stays open when its step ends. Its
+    open state is the console's, not the row's (`trajectory/row-folds.ts`), so
+    a row that moves between lists keeps it. Below a closed run, the ended step
+    stays where it was, open (rule 92)
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::keeps a step detail the reader opened open and in view when its step ends`).
+96f. The view follows the newest output while the reader is at the end: each
+    change and each resize of the box puts the box at its end
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::follows the newest output, and offers Jump to latest once the reader scrolls away`).
+    Rules 96a to 96f have a browser proof: headless Chrome 158, 1400 by 900
+    CSS pixels, on the built app, with a stand-in daemon that streamed a
+    running session of eight turns into the session panel. A scroll up of 2 px
+    and of 40 px during output kept the box at that offset, and each showed
+    `New output` once a new step came under the view. A run handle opened and
+    then closed at the end kept its row at 300 px and at 170 px from the top
+    of the box. The close added 130 px of padding, and the padding went at the
+    next scroll up. A change of a step that added no row showed no mark. A
+    step detail opened at 302 px stayed open and at 302 px when its step ended.
+    The earlier messages of a turn above the view loaded 2.5 seconds late, and
+    the first row in view moved by 0.5 px, a rounding of the layout. No step
+    of the proof drew a page error.
 98. The turn console uses the app's tokens in both themes. No source of it
     names a fixed colour, and nothing it draws shows one, in the light or the
     dark theme, the shared parts of `console/` included. The shared form
@@ -1909,11 +1966,14 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     `ui/src/features/sessions/trajectory/console-state.test.tsx::shows the warnings and the compaction of a closed turn from its notices, and reads no steps for them`).
 99g. The console expands into a modal and collapses back. Expand, collapse and a change of tab each
     mount a new pane. The console keeps the draft, the scroll place and
-    whether it follows, and the open folds of each session, the turns' and
-    the plans', in memory and per daemon address and session
-    (`console/console-view-state.ts`). Another session or another daemon starts
+    whether it follows, and the open folds of each session, in memory and per
+    daemon address and session (`console/console-view-state.ts`). The open
+    folds are the turns', the runs', the plans', the groups' and the step
+    details'. The console also keeps the steps that each open run read, so a
+    new pane draws an open run at once. Another session or another daemon starts
     with its own, and a browser restart forgets them. A new pane reads them
     back, and each console on screen holds one stream
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::brings back each open run, group and step detail through expand and collapse`),
     (`ui/src/features/sessions/console/composer.test.tsx::brings a session's draft back after the console is unmounted`,
     `::keeps each daemon's and each session's state apart`,
     `::keeps a named host's state when its address changes, and gives the host's reason while it is down`),
@@ -1922,7 +1982,17 @@ plans and the `note` and `compaction` steps of the trajectory (040).
 99h. A pane mounted again reads the older turns back to the oldest turn the
     console had loaded. It restores each open fold's loaded step range
     before it restores the scroll offset. This keeps the older rows
-    loaded by Show earlier in the open fold
+    loaded by Show earlier in the open fold. The pane then puts back the row
+    that held the reader's place (rule 96b) at its offset. A row whose top was
+    above the box gets back the same share of it above the box, so the modal,
+    which is wider, shows the same part of the row. Where the row is not drawn
+    yet, the scroll offset holds until the row shows. A browser proof on the
+    built app, as rule 96f gives it, opened a run, a group and a step detail,
+    and left a message 330 px above the top of a box 541 px wide, 65.8% of the
+    message. The modal, 1366 px wide, showed the same message at the top with
+    65.9% of it above, with the run, the group and the detail open. Collapse
+    put the message back at 330 px above, with the three open
+    (`ui/src/features/sessions/trajectory/reader-place.test.tsx::brings back the row at the top, by its share above the box, in a box of another width`)
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::loads back to the oldest turn it had loaded before it puts the reader's place back`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::puts the place back once the open folds read their rows, not before`).
 
@@ -2792,6 +2862,21 @@ view.
   `::keeps each daemon's and each session's state apart`,
   `::keeps a named host's state when its address changes, and gives the host's reason while it is down`,
   `::holds one open stream for the console shown, and none once it is hidden`).
+- The transcript moves only when the reader moves it, or while the reader
+  follows at the end. A row in view keeps its place when content loads above
+  it and when a block opens or closes. `New output` marks only new content
+  under the view, and an open step detail stays open when its step ends
+  (rules 96a to 96f). A pane mounted again brings back each open run, group
+  and step detail, and the row at the top (rules 99g and 99h)
+  (`ui/src/features/sessions/trajectory/reader-place.test.tsx::keeps the place of a reader who scrolls up by two pixels while output arrives`,
+  `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
+  `::keeps the head row of a run in place when the reader opens it at the end`,
+  `::keeps the head row of a run in place when the reader closes it at the end`,
+  `::keeps the rows in view when earlier messages load in a turn above them`,
+  `::marks New output only when new content arrives under the view`,
+  `::brings back each open run, group and step detail through expand and collapse`,
+  `::keeps a step detail the reader opened open and in view when its step ends`,
+  `::brings back the row at the top, by its share above the box, in a box of another width`).
 - A prompt and a developer prompt render as
   Markdown, with a single newline kept and a fence a `CodeBlock` (rule 21)
   (`ui/src/features/sessions/console/blocks.test.tsx::renders a prompt as Markdown: headings, task lists, a fenced block, and a single newline still breaks`,

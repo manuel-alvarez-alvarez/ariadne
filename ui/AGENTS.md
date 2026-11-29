@@ -523,16 +523,22 @@ shares in `src/features/sessions/console/`:
 - `plan.tsx` draws a plan line and its checklist, and `notices.tsx` the
   warning and compaction lines and the mark of an answered permission.
 - `trajectory-console.tsx` holds the pane: the stream, the scroll, the keys
-  and the composer.
+  and the composer. `reader-place.ts` keeps the reader's place in the scroll
+  box: it follows the newest output at the end, else it keeps one row at its
+  offset after each change (spec 015, rules 96a to 96f). WKWebView has no CSS
+  scroll anchoring, so do not rely on `overflow-anchor`.
+- `row-folds.ts` keeps the open groups and step details in the view state,
+  so a row that moves between lists, or a pane mounted again, keeps them.
 
 The parts in `console/` are:
 
 - `console-view-state.ts` retains, in memory and per host and session (`local`
   also per daemon address), what a console keeps while it is off screen: the
-  draft, the scroll position, whether it follows, the folds and the refused
-  prompts. Write to it through `updateViewState`; a pane mounted again reads
-  it back, so expand, collapse and a change of tab, which each mount a new
-  pane, keep them.
+  draft, the scroll position and the row at the top, whether it follows,
+  the folds of turns, runs, plans, groups and step details, the steps each
+  open run read, and the refused prompts. Write to it through
+  `updateViewState`; a pane mounted again reads it back, so expand, collapse
+  and a change of tab, which each mount a new pane, keep them.
 - `composer.tsx` is the composer row (the input box, suggestions, Send and
   Stop, footer), and `composer-menu.tsx` the plus menu: the agent's commands
   and the session actions. Switch and Resume are `SwitchSessionDialog` and

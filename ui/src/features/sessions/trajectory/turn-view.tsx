@@ -1,5 +1,6 @@
 import { api, unwrap } from "@/api"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { readViewState, updateViewState } from "../console/console-view-state"
 import { LegacyTurnView } from "./legacy-turn-view"
 /** Ordered whole messages and questions, separated by collapsible tool runs. */
 
@@ -24,6 +25,14 @@ import {
   permissionOf,
 } from "./notices"
 import { type Plan, PlanLine, planFoldId } from "./plan"
+import {
+  detailFoldId,
+  groupFoldId,
+  heldFoldId,
+  useOpenRows,
+  useRowFold,
+  useViewKey,
+} from "./row-folds"
 import { mergeInOrder, placeShown, runSteps } from "./run-order"
 import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
@@ -283,16 +292,24 @@ function RunView({
   open: boolean
   onToggle: () => void
 }) {
-  const [read, setRead] = useState<StepDto[]>([])
+  // A pane mounted again draws the steps the run read before at once, so the
+  // reader's place holds the same rows, and reads them again behind them.
+  const viewKey = useViewKey()
+  const [read, setRead] = useState<StepDto[]>(
+    () => (viewKey ? readViewState(viewKey).runReads[run.id] : undefined) ?? [],
+  )
   const [load, setLoad] = useState<PageLoad>({ state: "idle" })
-  const [loaded, setLoaded] = useState(false)
+  const [loaded, setLoaded] = useState(
+    () => viewKey !== null && readViewState(viewKey).runReads[run.id] !== undefined,
+  )
   const [attempt, setAttempt] = useState(0)
+  const openRows = useOpenRows()
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry repeats the read
   useEffect(() => {
     if (!open || complete) return
     let active = true
     async function fetchRun() {
-      setLoad({ state: "loading" })
+      if (!loaded) setLoad({ state: "loading" })
       try {
         let before = run.before ?? undefined
         let held: StepDto[] = []
@@ -317,8 +334,13 @@ function RunView({
             break
           before = first
         }
-        setRead(runSteps(held, run))
+        const steps = runSteps(held, run)
+        setRead(steps)
         setLoaded(true)
+        if (viewKey) {
+          const kept = readViewState(viewKey).runReads
+          updateViewState(viewKey, { runReads: { ...kept, [run.id]: steps } })
+        }
         setLoad({ state: "idle" })
       } catch (error) {
         if (active)
@@ -349,11 +371,27 @@ function RunView({
       step.type !== "error" &&
       !isPending(step),
   )
+  // A step that ends while the reader has its detail open below the closed
+  // run stays there, open, until the run opens or the reader closes it.
+  const heldKey = heldFoldId(run.id)
+  const heldIds = openRows[heldKey]
+  const held = typeof heldIds === "string" ? heldIds.split(" ") : []
   const live = rows.filter(
     (step) =>
       (step.type === "tool_call" && step.status === "running") ||
-      (step.type === "subagent" && (!step.state || step.state === "running")),
+      (step.type === "subagent" && (!step.state || step.state === "running")) ||
+      (!open && held.includes(step.id) && openRows[detailFoldId(step.id)] === true),
   )
+  const holding = live
+    .flatMap((step) => (openRows[detailFoldId(step.id)] === true ? [step.id] : []))
+    .join(" ")
+  // Kept in the view state, so a pane mounted again holds the same steps.
+  useEffect(() => {
+    if (!viewKey) return
+    const kept = readViewState(viewKey).rowFolds
+    if ((kept[heldKey] ?? "") !== holding)
+      updateViewState(viewKey, { rowFolds: { ...kept, [heldKey]: holding } })
+  }, [viewKey, heldKey, holding])
   const folded = rows.filter((step) => !live.includes(step))
   const counts = [
     [run.completed, "done"],
@@ -472,10 +510,10 @@ function StepRows({
 
 /** A group row, and the rows of its calls while it is open. */
 function StepGroup({ steps, children }: { steps: readonly ToolStep[]; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
+  const [open, toggle] = useRowFold(groupFoldId(steps[0]?.id ?? ""))
   return (
     <div>
-      <GroupRow steps={steps} open={open} onToggle={() => setOpen((was) => !was)} />
+      <GroupRow steps={steps} open={open} onToggle={toggle} />
       {open ? (
         <ul aria-label="Steps of the group" className="mt-0.5 ml-4 space-y-0.5">
           {children}

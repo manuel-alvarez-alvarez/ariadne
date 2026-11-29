@@ -20,7 +20,7 @@
  */
 
 import { ChevronDownIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react"
-import { Fragment, memo, type ReactNode, useState } from "react"
+import { Fragment, memo, type ReactNode } from "react"
 
 import type { ContentBlockDto, Host, QuestionDto, StepDto, TurnDto } from "@/api"
 import { Markdown } from "@/components/markdown"
@@ -41,6 +41,7 @@ import {
   permissionOf,
 } from "./notices"
 import { type Plan, PlanLine, planFoldId } from "./plan"
+import { groupFoldId, useRowFold } from "./row-folds"
 import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { StateIcon } from "./step-icons"
@@ -297,10 +298,10 @@ function StepRows({
 
 /** A group row, and the rows of its calls while it is open. */
 function StepGroup({ steps, children }: { steps: readonly ToolStep[]; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
+  const [open, toggle] = useRowFold(groupFoldId(steps[0]?.id ?? ""))
   return (
     <div>
-      <GroupRow steps={steps} open={open} onToggle={() => setOpen((was) => !was)} />
+      <GroupRow steps={steps} open={open} onToggle={toggle} />
       {open ? (
         <ul aria-label="Steps of the group" className="mt-0.5 ml-4 space-y-0.5">
           {children}

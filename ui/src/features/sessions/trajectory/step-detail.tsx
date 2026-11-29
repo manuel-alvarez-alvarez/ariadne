@@ -43,6 +43,7 @@ import { parseUnifiedDiff } from "../../tasks/diff-parse"
 import { MediaBlocks } from "./content-blocks"
 import { useChildSteps, useFullView } from "./full-view-context"
 import { type PermissionStep, permissionAnswer } from "./notices"
+import { detailFoldId, useRowFold } from "./row-folds"
 import { mergeInOrder } from "./run-order"
 import { StepRow } from "./step-row"
 import { childSteps, contentText } from "./store"
@@ -69,18 +70,12 @@ export function StepDetail({
   now: string
   permission?: PermissionStep
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, toggle] = useRowFold(detailFoldId(step.id))
   const answer = permission ? permissionAnswer(permission) : undefined
   return (
     <div>
       <div className="flex min-w-0 items-center gap-1">
-        <StepRow
-          step={step}
-          now={now}
-          permission={permission}
-          open={open}
-          onToggle={() => setOpen((was) => !was)}
-        />
+        <StepRow step={step} now={now} permission={permission} open={open} onToggle={toggle} />
         {step.type === "subagent" && step.can_cancel ? (
           <CancelSubagent host={host} sessionId={sessionId} step={step} />
         ) : null}
