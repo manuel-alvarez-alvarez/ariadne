@@ -46,6 +46,16 @@ export function formatBytes(bytes: number): string {
   return `${text} ${UNITS[unit]}`
 }
 
+/** A sampled number as it is, with the noise of floating point arithmetic cut off. */
+export function exactNumber(value: number): string {
+  return String(Number(value.toPrecision(12)))
+}
+
+/** A byte count in its unit and in full: "11.5 GB (12,368,000,000 B)". */
+export function exactBytes(bytes: number): string {
+  return `${formatBytes(bytes)} (${bytes.toLocaleString("en-US", { maximumFractionDigits: 0 })} B)`
+}
+
 /** A percent without decimals, as the summary and the hover card write it. */
 export function formatPercent(value: number): string {
   return `${Math.round(value)}%`

@@ -87,24 +87,37 @@ it("colours each meter by its own level: green ok, amber warn, red hold", async 
   expect(fillClasses[2]).toContain("bg-status-danger")
 })
 
-it("shows the exact values of the sample in a hover card on the Load cell", async () => {
+it("shows the exact values of a sample with fractional percentages and non-round byte counts in a hover card", async () => {
   const user = userEvent.setup()
-  stub([LOCAL, loaded()])
+  const sample = {
+    ...STATS,
+    cpu_percent: 37.46,
+    load_per_core: 0.8512,
+    memory_used_percent: 72.34,
+    memory_total_bytes: 17_179_869_184,
+    memory_available_bytes: 4_748_906_897,
+    swap_used_bytes: 2_147_483_649,
+    disk_free_bytes: 128_849_018_881,
+    disk_total_bytes: 499_963_174_912,
+  }
+  stub([LOCAL, loaded({ stats: sample })])
   renderScreen(<HostsPage />)
 
   const row = await rowOf("box")
   await user.hover(
-    within(row).getByRole("button", { name: "CPU 40% · Mem 72% · Disk 120 GB free" }),
+    within(row).getByRole("button", { name: /^CPU 37% · Mem 72% · Disk 120 GB free$/ }),
   )
 
   const card = await screen.findByText("Load per core")
   const details = card.closest("dl") as HTMLElement
   const value = (name: string) => within(details).getByText(name).nextElementSibling?.textContent
-  expect(value("CPU")).toBe("40%")
-  expect(value("Load per core")).toBe("0.85 (8 cores)")
-  expect(value("Memory")).toBe("11.5 GB of 16 GB (72%)")
-  expect(value("Swap used")).toBe("2 GB")
-  expect(value("Disk free")).toBe("120 GB of 500 GB")
+  expect(value("CPU")).toBe("37.46%")
+  expect(value("Load per core")).toBe("0.8512 (8 cores)")
+  expect(value("Memory used")).toBe("72.34% · 11.6 GB (12,430,962,287 B)")
+  expect(value("Memory total")).toBe("16 GB (17,179,869,184 B)")
+  expect(value("Swap used")).toBe("2 GB (2,147,483,649 B)")
+  expect(value("Disk free")).toBe("120 GB (128,849,018,881 B)")
+  expect(value("Disk total")).toBe("466 GB (499,963,174,912 B)")
   expect(value("Sampled")).toMatch(/2026|Nov/)
 })
 

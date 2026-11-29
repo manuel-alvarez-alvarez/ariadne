@@ -11,7 +11,8 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { cn, formatAbsolute } from "@/lib/format"
 import {
   diskUsedPercent,
-  formatBytes,
+  exactBytes,
+  exactNumber,
   formatPercent,
   type HostLoad,
   heldNote,
@@ -48,20 +49,19 @@ function Meter({
   )
 }
 
-/** The exact values of one sample, one row each. */
+/** The values of one sample as the daemon measured them, one row each. */
 function LoadDetails({ stats }: { stats: HostStatsDto }) {
   const rows: [string, string][] = [
-    ["CPU", formatPercent(stats.cpu_percent)],
-    ["Load per core", `${stats.load_per_core.toFixed(2)} (${stats.cores} cores)`],
+    ["CPU", `${exactNumber(stats.cpu_percent)}%`],
+    ["Load per core", `${exactNumber(stats.load_per_core)} (${stats.cores} cores)`],
     [
-      "Memory",
-      `${formatBytes(stats.memory_total_bytes - stats.memory_available_bytes)} of ${formatBytes(stats.memory_total_bytes)} (${formatPercent(stats.memory_used_percent)})`,
+      "Memory used",
+      `${exactNumber(stats.memory_used_percent)}% · ${exactBytes(stats.memory_total_bytes - stats.memory_available_bytes)}`,
     ],
-    ["Swap used", formatBytes(stats.swap_used_bytes)],
-    [
-      "Disk free",
-      `${formatBytes(stats.disk_free_bytes)} of ${formatBytes(stats.disk_total_bytes)}`,
-    ],
+    ["Memory total", exactBytes(stats.memory_total_bytes)],
+    ["Swap used", exactBytes(stats.swap_used_bytes)],
+    ["Disk free", exactBytes(stats.disk_free_bytes)],
+    ["Disk total", exactBytes(stats.disk_total_bytes)],
     ["Sampled", formatAbsolute(stats.sampled_at)],
   ]
   return (
@@ -100,7 +100,7 @@ export function HostLoadCell({ load }: { load: HostLoad }) {
         />
         <Meter label="Disk used" percent={diskUsedPercent(stats)} level={pressure?.disk ?? "ok"} />
       </HoverCardTrigger>
-      <HoverCardContent align="start">
+      <HoverCardContent align="start" className="w-80">
         <LoadDetails stats={stats} />
       </HoverCardContent>
     </HoverCard>
