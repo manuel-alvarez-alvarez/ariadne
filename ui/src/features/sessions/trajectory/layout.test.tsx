@@ -11,6 +11,7 @@ import { expect, it, vi } from "vitest"
 
 import type { StepDto, TurnDto } from "@/api"
 import { CodeBlock } from "@/components/code-block"
+import { formatClock } from "@/lib/format"
 import { daemonFetch } from "@/test/harness"
 import { aMessageStep, anId, aSubagentStep, aToolStep, aTurn, text } from "@/test/trajectory"
 import { MessageBox, PermissionPicker } from "../console/blocks"
@@ -316,7 +317,9 @@ it("shows the whole step title on hover and keeps its clock time", () => {
   const step = aToolStep(anId(), { title: "Read a very long file name" })
   render(<StepRow step={step} now="2026-11-14T10:01:00Z" />)
   expect(screen.getByText(step.title).getAttribute("title")).toBe(step.title)
-  expect(document.querySelector("[data-step-id]")?.getAttribute("title")).toBeTruthy()
+  expect(document.querySelector("[data-step-id]")?.getAttribute("title")).toBe(
+    formatClock(step.created_at),
+  )
 })
 
 it("shows the whole current plan entry on hover", () => {

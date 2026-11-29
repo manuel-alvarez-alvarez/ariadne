@@ -1058,3 +1058,21 @@ it("opens the closed block and scrolls to the marked Find match", async () => {
   )
   expect(place.top).toBeGreaterThan(0)
 })
+
+it("opens the group that the run draws when a running call splits it", async () => {
+  const turn = aTurn()
+  const running = aToolStep(turn.id, { kind: "read", status: "running", title: "Read A" })
+  const first = aToolStep(turn.id, { kind: "read", title: "Read B" })
+  const match = aToolStep(turn.id, { kind: "read", title: "Needle C" })
+  turn.steps = [running, first, match]
+  renderConsole(aSnapshot([turn]))
+  const log = transcript()
+  expect(log.querySelector(`[data-step-id="${match.id}"]`)).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Find in transcript" }))
+  fireEvent.change(screen.getByRole("textbox", { name: "Find in transcript" }), {
+    target: { value: "Needle" },
+  })
+  await waitFor(() =>
+    expect(log.querySelector(`[data-step-id="${match.id}"][data-find-match]`)).not.toBeNull(),
+  )
+})

@@ -637,9 +637,16 @@ function TrajectoryPane({
       )
         blocks[segment.id] = false
     }
-    for (const entry of groupSteps(steps)) {
-      if (entry.type === "group" && entry.steps.some((step) => step.id === id))
-        rows[`group:${entry.steps[0]?.id}`] = true
+    // RunView groups its running steps apart from the others, so a group
+    // starts at a different step than in the whole list: open each.
+    const running = (step: (typeof steps)[number]) =>
+      (step.type === "tool_call" && step.status === "running") ||
+      (step.type === "subagent" && (!step.state || step.state === "running"))
+    for (const list of [steps, steps.filter((step) => !running(step)), steps.filter(running)]) {
+      for (const entry of groupSteps(list)) {
+        if (entry.type === "group" && entry.steps.some((step) => step.id === id))
+          rows[`group:${entry.steps[0]?.id}`] = true
+      }
     }
     rows[`step:${id}`] = true
     findTarget.current = id.startsWith(`${turn.id}:`)
@@ -655,7 +662,10 @@ function TrajectoryPane({
     const node = log.current.querySelector<HTMLElement>(
       `[${target.slice(0, at)}="${CSS.escape(target.slice(at + 1))}"]`,
     )
-    if (!node) return
+    if (!node) {
+      findTarget.current = null
+      return
+    }
     for (const old of log.current.querySelectorAll("[data-find-match]")) {
       old.removeAttribute("data-find-match")
       old.classList.remove("ring-2", "ring-ring")
