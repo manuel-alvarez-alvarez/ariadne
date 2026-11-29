@@ -156,7 +156,8 @@ table.
 
 | Content | How it shows |
 | --- | --- |
-| A pending permission or question | the bar above the input, `◇` in yellow, and `◇ waiting for you` in the status row |
+| A pending permission | the bar above the input, `◇` in yellow, and `◇ waiting for you` in the status row |
+| An open question | the live transcript picker, or `◇ question waiting` above the input while off screen |
 | An error of a turn | always shown, also in a closed turn |
 | Your prompt | the accent bar, full text |
 | An answer of the agent | plain text, no label |
