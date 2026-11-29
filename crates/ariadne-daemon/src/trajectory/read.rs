@@ -3206,6 +3206,82 @@ mod tests {
         }
     }
 
+    /// A step has one place in a warm snapshot, in the update that changed
+    /// it last, in a page of the steps route and in a cold read, and the
+    /// page gives the places in its order: the turn's (rules 58, 59).
+    #[tokio::test]
+    async fn a_step_has_one_place_in_a_snapshot_an_update_a_page_and_a_cold_read() {
+        let (store, session, _dir) = session().await;
+        a_long_turn(&store, &session).await;
+        // A message id `<id>:output:<n>` sorts before every id of the turn.
+        commit(
+            &store,
+            &session,
+            "agent_message",
+            json!({"text": "late", "item_id": "0:output:1"}),
+        )
+        .await;
+        let tail = call(&store, &session, "c-tail", "read", "completed").await;
+        let events = store.list_session_events(&session).await.unwrap();
+        let turn = events[0].id.clone();
+
+        let mut warm = scratch(&session);
+        let mut updated = std::collections::HashMap::new();
+        for event in events {
+            for op in warm.apply(&crate::http::convert::event_dto(event), true) {
+                if let TrajectoryOpDto::ItemUpsert { step } = op {
+                    updated.insert(step_id(&step).to_string(), step.place());
+                }
+            }
+        }
+        let warm = warm.snapshot(0, 20, None).turns.remove(0);
+        let cold = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        )
+        .snapshot(0, 20, None)
+        .turns
+        .remove(0);
+        let page = read_steps(&store, &session, &turn, MAIN_LANE, None, 200, 10_000)
+            .await
+            .unwrap()
+            .expect("the turn exists");
+        assert_eq!(page.earlier, 0, "one page holds the turn");
+        let paged = folded(&session, page.read).held_steps(&turn, MAIN_LANE);
+        let place = |id: &str| {
+            paged
+                .iter()
+                .find(|step| step_id(step) == id)
+                .unwrap_or_else(|| panic!("the page loads {id}"))
+                .place()
+        };
+        let places: Vec<u64> = page
+            .page
+            .iter()
+            .map(|id| place(id).expect("each step has a place"))
+            .collect();
+        assert!(
+            places.windows(2).all(|pair| pair[0] < pair[1]),
+            "the places sort in the page's order: {places:?}"
+        );
+        assert_eq!(page.page.last(), Some(&tail));
+        assert_eq!(
+            place("0:output:1"),
+            Some(places[places.len() - 2]),
+            "the message before the last call"
+        );
+        assert!(!warm.steps.is_empty() && !warm.shown.is_empty());
+        for step in warm.steps.iter().chain(&warm.shown) {
+            let id = step_id(step);
+            assert_eq!(step.place(), place(id), "the snapshot and the page: {id}");
+            assert_eq!(updated[id], place(id), "the update and the page: {id}");
+        }
+        assert_eq!(cold.steps, warm.steps, "a cold read gives the same steps");
+        assert_eq!(cold.shown, warm.shown);
+    }
+
     /// Twenty closed turns of 25 messages and 20 warnings each, read with
     /// the budget of a read: each turn the read shows holds its whole
     /// `shown`, the plan and the subagent load, and a warm snapshot of the

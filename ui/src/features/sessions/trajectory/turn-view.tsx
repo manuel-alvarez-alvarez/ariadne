@@ -223,7 +223,7 @@ function expandHistory(segments: TurnDto["segments"], ordered: readonly StepDto[
   let history: Run | undefined
   const expanded = segments.flatMap((segment): TurnDto["segments"] => {
     if (segment.type !== "run" || segment.messages + segment.questions === 0) return [segment]
-    const steps = runSteps(ordered, segment)
+    const steps = runSteps(ordered, segment, segments)
     if (steps.length < segment.steps) {
       history = segment
       return [segment]
@@ -356,6 +356,7 @@ function RunView({
     runSteps(
       steps.filter((step) => step.lane === turn.lane),
       run,
+      turn.segments,
     ),
   )
   const rows = merged.filter(

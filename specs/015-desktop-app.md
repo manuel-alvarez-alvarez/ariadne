@@ -3447,6 +3447,10 @@ Stepper acceptance for rule 22f:
 - Attention-strip companions and recommendation:
   `ui/src/features/goals/attention-forms.test.tsx::answers one Claude question with its companion and Recommended badge in place`.
 
+The desktop follows spec 040 rule 59 for step placement.
+`ui/src/features/sessions/trajectory/run-order.test.ts` proves that an unread
+older run retains a late tool while the newest run receives a new tool.
+
 ## Known gap
 
 A closed form of several questions loses its later questions after the

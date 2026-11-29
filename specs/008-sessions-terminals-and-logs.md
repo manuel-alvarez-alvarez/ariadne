@@ -409,11 +409,16 @@ Number selection and question navigation use
 
 49. Rule 63: a key and a click take effect while a read is under way (`ariadne-console::app::tests::a_key_and_a_click_take_effect_while_a_read_is_under_way`) and while the stream sends with no pause (`::keys_take_effect_while_the_stream_sends_updates_with_no_pause`). A draw renders only the Markdown of a changed block (`::a_draw_renders_the_markdown_of_a_changed_block_only`), also for a permission and a question form and a new pick (`::a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick`, `::a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick`). The loop draws one time for each event (`::the_loop_draws_the_screen_one_time_for_each_event`). A read that ends after a reconnect leaves the new view as it is (`::a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is`). A detail read that ends after the raw read keeps the raw view (`::a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view`). A detail read of an older revision that ends last changes nothing (`::a_detail_read_of_an_older_revision_that_ends_last_changes_nothing`). A failed read shows its error (`::question_reads_retry_after_failure_and_reconnect`, `::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`), also a raw read that fails before the typed detail ends (`::a_raw_read_that_fails_before_the_detail_read_ends_still_shows_its_error`). The daemon terminal route behaves the same (`crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`).
 
+50. Spec 040 rule 59 places late tools in their original run before any read.
+    `ariadne-console::app::tests::an_unread_old_run_keeps_a_late_tool_by_its_place`
+    also proves that a new tool enters the newest run.
+    Existing run tests prove compatibility with hosts that omit `place`.
+
 ## Known gap
 
 A closed form of several questions shows only what its trajectory step holds: the message and the first choice field, with the answer. The later questions of the form do not show in the transcript of the terminal console. The console reads no event of the session to find them.
 
-A late tool of an older run that the reader has not opened shows in the newest run until the reader opens that older run. The live steps do not tell a late tool from a new one, and the API gives no place for each step.
+
 
 ## Sources
 

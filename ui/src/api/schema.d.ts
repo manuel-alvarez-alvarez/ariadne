@@ -3614,6 +3614,11 @@ export interface components {
             error?: string | null;
             id: string;
             lane: string;
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             status: components["schemas"]["CompactionStatus"];
             summary: components["schemas"]["ContentBlockDto"][];
             turn_id: string;
@@ -4129,6 +4134,11 @@ export interface components {
             diagnosis?: string | null;
             id: string;
             lane: string;
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             text: string;
             turn_id: string;
         };
@@ -4642,6 +4652,11 @@ export interface components {
             lane: string;
             /** @description The ACP `messageId`, where the agent sent one. */
             message_id?: string | null;
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             /** @description Still taking text: `text_append` ops extend it. */
             streaming: boolean;
             turn_id: string;
@@ -4708,6 +4723,11 @@ export interface components {
             lane: string;
             /** @description The kind of the event the note is about. */
             origin: string;
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             severity: components["schemas"]["NoteSeverity"];
             text: string;
             turn_id: string;
@@ -4809,6 +4829,11 @@ export interface components {
             /** @description The learned rule that answered, as `command` or `family <key>`. */
             learned?: string | null;
             options: components["schemas"]["PermissionOptionDto"][];
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             question: string;
             state: components["schemas"]["PermissionState"];
             subagent?: components["schemas"]["SubagentRefDto"] | null;
@@ -5113,6 +5138,11 @@ export interface components {
             id: string;
             lane: string;
             options: components["schemas"]["QuestionOptionDto"][];
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             question: string;
             recommendation_reason?: string | null;
             recommended?: string | null;
@@ -5650,6 +5680,11 @@ export interface components {
             ended_at?: string | null;
             id: string;
             lane: string;
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             started_at: string;
             /** @description `running`, `completed`, `failed` or `cancelled`, where the agent says. */
             state?: string | null;
@@ -6003,6 +6038,11 @@ export interface components {
             created_at: string;
             id: string;
             lane: string;
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             streaming: boolean;
             turn_id: string;
         };
@@ -6070,6 +6110,11 @@ export interface components {
             locations: components["schemas"]["LocationDto"][];
             /** @description The id of the permission step that asked about this call. */
             permission?: string | null;
+            /**
+             * Format: int64
+             * @description The place of the step in its turn (040, rule 59).
+             */
+            place?: number | null;
             /** @description The start of what the call gave back. */
             preview?: string | null;
             started_at: string;

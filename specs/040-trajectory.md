@@ -585,6 +585,13 @@ Out:
     same events, and choose the same turns (rules 38, 41), also after
     later events (rule 47).
 
+59. Each step gives `place`, a zero-based unsigned integer within its turn.
+    All lanes share the counter. Each opener takes the next value.
+    Updates retain that value. Snapshots, updates and steps pages agree.
+    Cold reads and warm hubs agree, including steps outside the loaded window.
+    Hosts that omit the field remain readable.
+    Both consoles use the value to order steps and select their run.
+
 ## Acceptance criteria
 
 1. The facts of an event, its lane, and the daemon's own allow
@@ -958,6 +965,11 @@ the running turn, and
 `read.rs::a_running_turns_window_is_its_last_steps_whatever_follows_them`
 and `fold.rs::heads_and_whole_events_count_a_turn_the_same` end turns with
 their calls.
+
+103. Rule 59: `fold.rs::each_step_takes_the_next_place_of_its_turn_as_it_opens`
+    proves all step kinds and updates. `read.rs::a_step_has_one_place_in_a_snapshot_an_update_a_page_and_a_cold_read`
+    proves each read path. `ariadne-api::trajectory::tests::a_step_without_a_place_reads_with_none`
+    proves older hosts. The committed API pair test proves the schema.
 
 ## Known gap
 

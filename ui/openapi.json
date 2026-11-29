@@ -7057,6 +7057,15 @@
           "lane": {
             "type": "string"
           },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
+          },
           "status": {
             "$ref": "#/components/schemas/CompactionStatus"
           },
@@ -8618,6 +8627,15 @@
           "lane": {
             "type": "string"
           },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
+          },
           "text": {
             "type": "string"
           },
@@ -9875,6 +9893,15 @@
             ],
             "description": "The ACP `messageId`, where the agent sent one."
           },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
+          },
           "streaming": {
             "type": "boolean",
             "description": "Still taking text: `text_append` ops extend it."
@@ -10037,6 +10064,15 @@
           "origin": {
             "type": "string",
             "description": "The kind of the event the note is about."
+          },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
           },
           "severity": {
             "$ref": "#/components/schemas/NoteSeverity"
@@ -10368,6 +10404,15 @@
             "items": {
               "$ref": "#/components/schemas/PermissionOptionDto"
             }
+          },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
           },
           "question": {
             "type": "string"
@@ -11206,6 +11251,15 @@
             "items": {
               "$ref": "#/components/schemas/QuestionOptionDto"
             }
+          },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
           },
           "question": {
             "type": "string"
@@ -12791,6 +12845,15 @@
           "lane": {
             "type": "string"
           },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
+          },
           "started_at": {
             "type": "string"
           },
@@ -13704,6 +13767,15 @@
           "lane": {
             "type": "string"
           },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
+          },
           "streaming": {
             "type": "boolean"
           },
@@ -13870,6 +13942,15 @@
               "null"
             ],
             "description": "The id of the permission step that asked about this call."
+          },
+          "place": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The place of the step in its turn (040, rule 59).",
+            "minimum": 0
           },
           "preview": {
             "type": [

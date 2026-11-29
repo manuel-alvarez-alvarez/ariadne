@@ -6589,3 +6589,39 @@ fn a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick() {
     );
     assert_eq!(renders(), before, "a new pick renders no markdown");
 }
+
+#[test]
+fn an_unread_old_run_keeps_a_late_tool_by_its_place() {
+    let mut message = message_step("middle", "Between runs");
+    message["place"] = json!(3);
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments": [run_between("first", Some("middle")),
+                {"type":"message","id":"middle"}, run_between("new", None)],
+            "shown": [message], "steps": []
+        }),
+    );
+    let mut app = app_with(vec![value]);
+    for (rev, (id, place)) in [(2, ("late", 1)), (3, ("fresh", 5))] {
+        let mut tool = call(id, "t1", id, "running");
+        tool["place"] = json!(place);
+        app.frame(Frame::Update(update(
+            rev,
+            json!([{"op":"item_upsert","step":tool}]),
+        )));
+    }
+    let turn = &app.turns()[0];
+    for (index, expected) in [(0, "late"), (2, "fresh")] {
+        let ariadne_api::trajectory::TurnSegmentDto::Run(run) = &turn.segments[index] else {
+            panic!()
+        };
+        let ids: Vec<_> = app
+            .run_steps(turn, run)
+            .iter()
+            .map(|step| crate::trajectory::step_id(step).to_string())
+            .collect();
+        assert_eq!(ids, [expected]);
+    }
+}
