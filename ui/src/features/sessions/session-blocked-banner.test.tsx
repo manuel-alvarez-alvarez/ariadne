@@ -30,11 +30,13 @@ it("says what a permission prompt is waiting for, and where to answer it", () =>
   expect(screen.getByText(/options in the console below/)).not.toBeNull()
 })
 
-it("asks for an answer when the agent asked a question", () => {
+it("points a question at the answer bar above the composer", () => {
   renderScreen(<SessionBlockedBanner session={{ ...SESSION, attention_reason: "waiting_input" }} />)
 
   expect(screen.getByText("The agent asked a question")).not.toBeNull()
-  expect(screen.getByText(/into the console below/)).not.toBeNull()
+  expect(
+    screen.getByText("Answer in the bar above the composer of the console below."),
+  ).not.toBeNull()
 })
 
 // The reason outlives the agent: a session that died while blocked still

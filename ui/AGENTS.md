@@ -549,8 +549,10 @@ The parts in `console/` are:
 - `status.tsx` draws the two status rows, the stream and history lines and a failed
   send. `blocks.tsx` draws the prompt box and the permission picker.
   `transcript-find.tsx` is the find control.
-- `form-card.tsx` draws a question the agent asks with its own tool (an ACP
-  form elicitation) as a card; `form-questions.ts` reads its schema, lists
+- `form-card.tsx` draws the answer bar of a question the agent asks with its
+  own tool (an ACP form elicitation), above the composer; the question itself
+  is a transcript message (`trajectory/question-message.tsx`).
+  `form-questions.ts` reads its schema, lists
   the open questions with `GET /v1/sessions/{id}/questions`, and posts to
   `POST /v1/sessions/{id}/questions/{question_id}/answer`.
 
@@ -567,7 +569,7 @@ has no handler in the browser and desktop console.
 
 The shared parts of `console/` keep their own look. Where one draws a fixed
 colour, the console recolours it on a wrapper, as
-`[&_.text-purple-500]:text-question-fg` does for the question card. The tests
+`[&_.text-purple-500]:text-question-fg` does for the answer bar. The tests
 build turns and steps with `src/test/trajectory.ts`, drive the console
 through the `EventSource` stand-in in `src/test/event-source.ts`, and
 `drawnColours` in `src/test/colours.ts` finds a fixed colour that is drawn and

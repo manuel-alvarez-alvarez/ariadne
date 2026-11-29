@@ -378,6 +378,9 @@ it("limits the dock to a share of the window and scrolls it, so a long question 
   const dock = screen.getByRole("region", { name: "Console dock" })
   expect(dock.className).toContain("max-h-[45vh]")
   expect(dock.className).toContain("overflow-y-auto")
+  // jsdom lays out nothing: the dock may shrink, so a short console keeps the
+  // composer and the status row. A browser probe of the built app measured it.
+  expect(dock.className).not.toContain("shrink-0")
 })
 
 it("drops a model that is wider than the row whole, never cut", () => {

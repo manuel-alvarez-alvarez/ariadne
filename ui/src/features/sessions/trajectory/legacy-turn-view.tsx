@@ -8,7 +8,8 @@
  * message streams as the answer.
  *
  * What waits on a person and the errors of the turn (`attention`) show
- * whatever the fold: an open question is a card, and an error is a row.
+ * whatever the fold: each question of the turn is a message before the
+ * answer (`question-message.tsx`), and an error is a row.
  * Where the daemon holds more of them than `attention` carries, one row
  * gives the count and opens the steps of the turn. A pending permission is
  * not drawn here: it is a card above the composer.
@@ -19,18 +20,15 @@
  * that row shows. A finished plan shows in the turn that last changed it.
  */
 
-import { ChevronDownIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { Fragment, memo, type ReactNode } from "react"
 
 import type { ContentBlockDto, Host, QuestionDto, StepDto, TurnDto } from "@/api"
-import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
 import { cn, formatClock } from "@/lib/format"
 
 import { MessageBox, PromptBox } from "../console/blocks"
 import { elapsed } from "../console/elapsed"
-import { FormCard } from "../console/form-card"
-import { formQuestions } from "../console/form-questions"
 import { MediaBlocks } from "./content-blocks"
 import {
   answeredPermissions,
@@ -41,6 +39,7 @@ import {
   permissionOf,
 } from "./notices"
 import { type Plan, PlanLine, planFoldId } from "./plan"
+import { QuestionMessage } from "./question-message"
 import { groupFoldId, useRowFold } from "./row-folds"
 import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
@@ -52,9 +51,6 @@ import { contentText, foldSteps, promptText, type StepPage } from "./store"
 const LIVE_STEPS = 3
 
 type QuestionStep = Extract<StepDto, { type: "question" }>
-
-/** Recolours the marker of the shared question card with the app's token, in both themes. */
-const QUESTION_MARKER = "[&_.text-purple-500]:text-question-fg"
 
 /** Where the load of a turn's steps stands. */
 export type PageLoad =
@@ -78,6 +74,8 @@ interface TurnViewProps {
   /** Open or close the fold of a turn, or of a plan's checklist, by its id. */
   onToggle: (id: string) => void
   onEarlier: (turnId: string) => void
+  /** Every form of a question the console has read, by question id. */
+  forms?: Readonly<Record<string, QuestionDto>>
 }
 
 export const LegacyTurnView = memo(function LegacyTurnView({
@@ -92,6 +90,7 @@ export const LegacyTurnView = memo(function LegacyTurnView({
   folds,
   onToggle,
   onEarlier,
+  forms = {},
 }: TurnViewProps) {
   const running = turn.state === "running"
   // A pending permission is the card above the composer, never a row too.
@@ -111,6 +110,7 @@ export const LegacyTurnView = memo(function LegacyTurnView({
         (step) =>
           !isPending(step) &&
           !isNotice(step) &&
+          step.type !== "question" &&
           !marked(step, calls) &&
           step.id !== turn.answer_step_id,
       )
@@ -123,7 +123,11 @@ export const LegacyTurnView = memo(function LegacyTurnView({
     running && !open
       ? foldSteps(turn, undefined).steps.filter(
           (step) =>
-            step.type !== "message" && !isPending(step) && !isNotice(step) && !isInfoNote(step),
+            step.type !== "message" &&
+            step.type !== "question" &&
+            !isPending(step) &&
+            !isNotice(step) &&
+            !isInfoNote(step),
         )
       : []
   const lastCalls = new Set(liveRows.slice(-LIVE_STEPS).map((step) => step.id))
@@ -140,6 +144,7 @@ export const LegacyTurnView = memo(function LegacyTurnView({
     .filter(isNotice)
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
   const earlier = fold.earlier
+  const questions = questionsOf(turn, fold.steps)
   return (
     <article
       data-turn-id={turn.id}
@@ -241,6 +246,9 @@ export const LegacyTurnView = memo(function LegacyTurnView({
           />
         </div>
       ))}
+      {questions.map((step) => (
+        <QuestionMessage key={step.id} step={step} form={forms[step.request_id]} />
+      ))}
       {answer || media ? (
         <MessageBox actor="Assistant" text={answer}>
           <MediaBlocks host={host} blocks={blocks} />
@@ -319,6 +327,14 @@ function markOf(
   return step.type === "tool_call" ? permissionOf(step, answered) : undefined
 }
 
+/** The questions of the turn's own lane, each once, in the step order the daemon gave, then any only the attention holds. */
+function questionsOf(turn: TurnDto, steps: readonly StepDto[]): QuestionStep[] {
+  const byId = new Map<string, QuestionStep>()
+  for (const step of [...steps, ...turn.attention])
+    if (step.type === "question" && step.lane === turn.lane) byId.set(step.id, step)
+  return [...byId.values()]
+}
+
 function isPending(step: StepDto): boolean {
   return step.type === "permission" && step.state === "pending"
 }
@@ -395,54 +411,4 @@ function LoadLine({ load }: { load: PageLoad }) {
       </p>
     )
   return null
-}
-
-/**
- * An open question of the turn. With its form from the session's open
- * questions it is the card of today, which answers on the question's own
- * route. Until the form is read it shows the question and its choices.
- */
-export function QuestionCard({
-  host,
-  sessionId,
-  step,
-  live,
-  questions,
-}: {
-  host: Host
-  sessionId: string
-  step: QuestionStep
-  live: boolean
-  questions: readonly QuestionDto[]
-}) {
-  const listed = questions.find((one) => one.id === step.request_id)
-  const form = listed ? formQuestions([], [listed])[0] : undefined
-  // The card is the console's of today, which draws its marker in a fixed
-  // colour: here the marker takes the app's question token instead.
-  if (form)
-    return (
-      <div className={QUESTION_MARKER}>
-        <FormCard host={host} sessionId={sessionId} question={form} live={live} />
-      </div>
-    )
-  return (
-    <section
-      aria-label="Question"
-      data-step-id={step.id}
-      className="rounded-md bg-muted/40 px-3 py-2 text-sm ring-1 ring-inset ring-border/60"
-    >
-      <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
-        <CircleHelpIcon aria-hidden className="size-3.5 shrink-0" />
-        {step.hint || "Question"}
-      </div>
-      <Markdown>{step.question}</Markdown>
-      {step.options.length > 0 ? (
-        <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
-          {step.options.map((option) => (
-            <li key={option.id}>{option.label}</li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
-  )
 }
