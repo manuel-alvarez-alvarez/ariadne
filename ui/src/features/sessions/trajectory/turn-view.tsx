@@ -149,7 +149,13 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
           )
         const step = byId.get(segment.id)
         return step ? (
-          <TranscriptStep key={segment.id} host={host} step={step} forms={forms} />
+          <TranscriptStep
+            key={segment.id}
+            host={host}
+            sessionId={sessionId}
+            step={step}
+            forms={forms}
+          />
         ) : null
       })}
       {missing ? <LoadLine load={load.state === "idle" ? { state: "loading" } : load} /> : null}
@@ -185,10 +191,12 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
 
 function TranscriptStep({
   host,
+  sessionId,
   step,
   forms,
 }: {
   host: Host
+  sessionId: string
   step: StepDto
   forms: Readonly<Record<string, QuestionDto>>
 }) {
@@ -200,7 +208,15 @@ function TranscriptStep({
         </MessageBox>
       </div>
     )
-  if (step.type === "question") return <QuestionMessage step={step} form={forms[step.request_id]} />
+  if (step.type === "question")
+    return (
+      <QuestionMessage
+        host={host}
+        sessionId={sessionId}
+        step={step}
+        form={forms[step.request_id]}
+      />
+    )
   return null
 }
 

@@ -246,7 +246,13 @@ export const LegacyTurnView = memo(function LegacyTurnView({
         </div>
       ))}
       {questions.map((step) => (
-        <QuestionMessage key={step.id} step={step} form={forms[step.request_id]} />
+        <QuestionMessage
+          key={step.id}
+          host={host}
+          sessionId={sessionId}
+          step={step}
+          form={forms[step.request_id]}
+        />
       ))}
       {answer || media ? (
         <MessageBox actor="Assistant" text={answer}>

@@ -297,6 +297,7 @@ the host first; below, the host is left out of each key for brevity:
 ["tasks",        "detail", id, "transitions" | "diff"]
 ["sessions",     "list", filters]   ["sessions", "detail", id]
 ["sessions",     "detail", id, "questions"]
+["sessions",     "detail", id, "question-form", stepId]
 ["sessions",     "detail", id, "pending-permission", { stamp }]
 ["sessions",     "detail", id, "permission-answer"]  (a mutation key)
 ["sessions",     "detail", id, "trajectory-item", itemId, { rev, raw }]
@@ -548,7 +549,10 @@ A prompt and a permission pick both post `{"text"}` to
 `POST /v1/sessions/{id}/console/input`. A cancel posts
 `POST /v1/sessions/{id}/console/cancel` with no body. A failed post is kept in
 the console with Retry and Edit. The UI reads a session through the trajectory
-routes alone.
+routes alone, with one exception: a question message without a listed form
+reads the form from its own `question` event, one `GET /v1/events` of one
+event (`readQuestionForm`). The step's id is that event's id, and the step
+holds the first choice field of a form alone.
 
 Escape inside the console cancels a running turn and never reaches the pane
 or the modal; inside a step's full view it closes the view. ⌘Escape moves the

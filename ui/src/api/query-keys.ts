@@ -113,6 +113,12 @@ export const qk = {
     /** The session's open native questions (`GET /v1/sessions/{id}/questions`). */
     questions: (host: Host, id: string) => [host, "sessions", "detail", id, "questions"] as const,
     /**
+     * The form of one question step, read from its own `question` event
+     * (`GET /v1/events`): the step holds the first choice field alone.
+     */
+    questionForm: (host: Host, id: string, stepId: string) =>
+      [host, "sessions", "detail", id, "question-form", stepId] as const,
+    /**
      * The newest turns of the session (`GET /v1/sessions/{id}/trajectory`), read
      * for the permission an attention block shows. `stamp` is when the host's
      * attention list last moved: a new list is a new key, so the block reads the

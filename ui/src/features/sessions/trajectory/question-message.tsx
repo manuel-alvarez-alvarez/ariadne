@@ -2,19 +2,28 @@
  * A question the agent asks, as a message of the transcript: the frame and
  * the header of the other messages under the label `Question`, the question
  * as Markdown, and each choice with its description. A form the console has
- * read adds each of its questions. The recommended choice has a
+ * read adds each of its questions: from the session's open questions, else
+ * from the `question` event that asked it. The recommended choice has a
  * `Recommended` mark and the agent's reason. The answer is a User
  * message after it, and a declined or cancelled question has one status
  * line. The answer bar above the composer answers an open one.
  */
 
-import type { Host, QuestionDto, StepDto } from "@/api"
+import { skipToken, useQuery } from "@tanstack/react-query"
+
+import { type Host, type QuestionDto, qk, type StepDto } from "@/api"
 import { Markdown } from "@/components/markdown"
 import { Badge } from "@/components/ui/badge"
 
 import { MessageBox } from "../console/blocks"
 import { FormCard } from "../console/form-card"
-import { choiceLabel, formFields, formQuestions, questionSteps } from "../console/form-questions"
+import {
+  choiceLabel,
+  formFields,
+  formQuestions,
+  questionSteps,
+  readQuestionForm,
+} from "../console/form-questions"
 
 type QuestionStep = Extract<StepDto, { type: "question" }>
 
@@ -85,12 +94,30 @@ function partsOf(step: QuestionStep, form: QuestionDto | undefined): Part[] {
   ]
 }
 
-export function QuestionMessage({ step, form }: { step: QuestionStep; form?: QuestionDto }) {
+export function QuestionMessage({
+  host,
+  sessionId,
+  step,
+  form,
+}: {
+  host: Host
+  sessionId: string
+  step: QuestionStep
+  /** The form the console read from its open questions, where it did. */
+  form?: QuestionDto
+}) {
+  // Otherwise the question's own event holds its form, read once: it never changes.
+  const read = useQuery({
+    queryKey: qk.sessions.questionForm(host, sessionId, step.id),
+    queryFn: form ? skipToken : () => readQuestionForm(host, sessionId, step.id),
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const shown = form ?? read.data ?? undefined
   const closed = CLOSED[step.state]
   return (
     <div data-step-id={step.id} className="space-y-2">
       <MessageBox actor="Question" text={step.question}>
-        {partsOf(step, form).map((part) => (
+        {partsOf(step, shown).map((part) => (
           <div key={part.key} className="mt-1">
             {part.title ? <strong className="block">{part.title}</strong> : null}
             {part.description ? <Markdown>{part.description}</Markdown> : null}

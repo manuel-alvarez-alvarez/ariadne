@@ -250,6 +250,52 @@ export function formQuestions(
 /** How a question closed that the console did not see close. */
 const GONE: FormClosed = { action: "cancel", content: {}, closedBy: "unknown" }
 
+/** Crockford's base 32, the alphabet of a ULID. */
+const ULID_DIGITS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+/** The id just before a ULID, so a read `after` it starts at that ULID. */
+function previousId(id: string): string {
+  const digits = id.split("")
+  for (let at = digits.length - 1; at >= 0; at--) {
+    const value = ULID_DIGITS.indexOf(digits[at] ?? "")
+    if (value > 0) {
+      digits[at] = ULID_DIGITS[value - 1] ?? "0"
+      return digits.join("")
+    }
+    digits[at] = ULID_DIGITS.at(-1) ?? "Z"
+  }
+  return ""
+}
+
+/**
+ * The form of a question step, read from the `question` event that asked it:
+ * the step's id is that event's id. A step of another kind of question, or
+ * an event that is gone, has none.
+ */
+export async function readQuestionForm(
+  host: Host,
+  sessionId: string,
+  stepId: string,
+): Promise<QuestionDto | null> {
+  const events = await unwrap(
+    api(host).GET("/v1/events", {
+      params: { query: { session: sessionId, after: previousId(stepId), limit: 1 } },
+    }),
+  )
+  const event = Array.isArray(events) ? events[0] : undefined
+  if (event?.id !== stepId || event.kind !== "question") return null
+  const question = record(record(event.payload)?.question)
+  const id = text(question?.id)
+  if (!question || id === undefined) return null
+  return {
+    id,
+    session_id: sessionId,
+    message: text(question.message) ?? "",
+    schema: (record(question.schema) ?? {}) as QuestionDto["schema"],
+    created_at: text(question.created_at) ?? event.created_at,
+  }
+}
+
 /** The open questions of a session, oldest first. */
 export async function listQuestions(host: Host, sessionId: string): Promise<QuestionDto[]> {
   const listed = await unwrap(
