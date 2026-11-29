@@ -47,6 +47,7 @@ import {
   qk,
   type SessionDto,
   type SessionStatus,
+  type TrajectorySnapshotDto,
   unwrap,
 } from "@/api"
 import { IconButton } from "@/components/icon-button"
@@ -74,7 +75,7 @@ import {
   HistoryLine,
   StreamStatusLine,
 } from "../console/status"
-import type { PermissionOption, TokenTotals } from "../console/transcript"
+import type { PermissionOption } from "../console/transcript"
 import { SwitchSessionDialog, useResumeAction } from "../session-actions"
 import { isLiveStatus } from "../session-display"
 import { TrajectoryDock } from "./dock-slot"
@@ -125,8 +126,8 @@ type ConsoleProps = {
   status: SessionStatus
   /** Hand the input the keyboard as soon as it is on screen. */
   autoFocus?: boolean
-  /** What the session row reports spending, until the trajectory says. */
-  usage?: TokenTotals
+  /** Told each time the trajectory's session state changes: the panel's facts read it. */
+  onSessionState?: (session: TrajectorySnapshotDto["session"]) => void
   className?: string
   /** The session, for the menu's Switch; without it the menu offers none. */
   session?: SessionDto
@@ -178,7 +179,7 @@ function TrajectoryPane({
   sessionId,
   status,
   autoFocus,
-  usage,
+  onSessionState,
   className,
   session,
   canSwitch = true,
@@ -342,6 +343,9 @@ function TrajectoryPane({
 
   const live = isLiveStatus(status)
   const sessionState = state.session
+  useEffect(() => {
+    if (sessionState) onSessionState?.(sessionState)
+  }, [sessionState, onSessionState])
   // Once a snapshot came, a turn runs only where the trajectory names it.
   const running = sessionState
     ? (sessionState.running_turn_id ?? null) !== null
@@ -767,10 +771,6 @@ function TrajectoryPane({
   )
 
   const nowIso = new Date(now).toISOString()
-  const usageNow = sessionState?.usage
-  const tokens = usageNow
-    ? { input: usageNow.input_tokens, output: usageNow.output_tokens }
-    : (usage ?? { input: 0, output: 0 })
   const waiting =
     pending !== undefined ||
     state.turns.some((turn) =>
@@ -798,7 +798,7 @@ function TrajectoryPane({
           <span role="status" className="flex min-w-0 items-center gap-3">
             <StreamStatusLine status={streamStatus} error={streamError} />
           </span>
-          <ConsoleSubtitle title={sessionState?.title} session={session} />
+          <ConsoleSubtitle title={sessionState?.title} />
         </div>
         <TrajectoryFind
           turns={shown}
@@ -971,7 +971,6 @@ function TrajectoryPane({
             : undefined
         }
         waiting={waiting}
-        tokens={tokens}
         session={sessionState}
       />
       {session ? (

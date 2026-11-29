@@ -473,7 +473,7 @@ it("replaces the state on a reconnect and shows no item two times", () => {
   screen.getByText("Live")
 })
 
-it("shows the session's status, the running turn and the token totals in the status row", () => {
+it("shows the session's status and the running turn in the status row, and no token totals", () => {
   const snapshot = aSnapshot([aTurn({ state: "running", ended_at: null })])
   snapshot.session.status = "running"
   snapshot.session.usage = { input_tokens: 1200, output_tokens: 340, cached_input_tokens: 0 }
@@ -481,7 +481,7 @@ it("shows the session's status, the running turn and the token totals in the sta
 
   const row = screen.getByRole("region", { name: "Session status" })
   within(row).getByText("thinking")
-  within(row).getByLabelText("Tokens: 1.2k in, 340 out")
+  expect(within(row).queryByLabelText(/^Tokens/)).toBeNull()
 })
 
 it("takes the state word and the busy state from the trajectory once its snapshot came", () => {

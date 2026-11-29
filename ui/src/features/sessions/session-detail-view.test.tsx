@@ -2,12 +2,13 @@
 
 /** The fold of the session facts: in the panel heading's line, and remembered. */
 
-import { cleanup, fireEvent, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { beforeEach, expect, it } from "vitest"
 import { useSettingsStore } from "@/stores/settings"
-import { stubEventSource } from "@/test/event-source"
+import { latestSource, stubEventSource } from "@/test/event-source"
 import { aSession } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
+import { aSnapshot, aTurn } from "@/test/trajectory"
 
 import { SessionDetailView, SessionPanelHeader } from "./session-detail-view"
 
@@ -62,4 +63,58 @@ it("keeps the fold across a restart of the app", async () => {
 it("opens the facts when the user has not folded them", () => {
   renderPanel()
   expect(screen.getByRole("button", { name: "Collapse session facts" })).toBeTruthy()
+})
+
+function readFacts() {
+  const source = latestSource()
+  const snapshot = aSnapshot([aTurn()])
+  snapshot.session = {
+    ...snapshot.session,
+    seat: "reviewer",
+    step: "review",
+    host: "build-1",
+    agent: "codex-acp",
+    model: "opus",
+    effort: "high",
+    mode: { current_id: "code", available: [{ id: "code", name: "Code" }] },
+    context: { used: 50_000, size: 200_000 },
+    cost: { amount: 0.42, currency: "USD" },
+  }
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", snapshot)
+  })
+}
+
+it("holds the seat, the step, the host, the agent, the effort, the mode and the tokens in the open facts", () => {
+  renderPanel()
+  readFacts()
+
+  const labels = within(document.body)
+    .getAllByText(/^(Seat|Step|Host|Agent|Effort|Mode|Tokens|Model|Context)$/)
+    .map((one) => one.textContent)
+  expect(labels).toEqual(["Seat", "Step", "Host", "Agent", "Effort", "Mode", "Tokens"])
+  const value = (label: string) => screen.getByText(label).nextElementSibling?.textContent
+  expect(value("Seat")).toBe("Reviewer")
+  expect(value("Step")).toBe("review")
+  expect(value("Host")).toBe("build-1")
+  expect(value("Agent")).toBe("codex-acp")
+  expect(value("Effort")).toBe("high")
+  expect(value("Mode")).toBe("Code")
+})
+
+it("shows no fact two times: the model, the context and the cost stay in the console row", () => {
+  renderPanel()
+  readFacts()
+
+  // The row of the console holds them, once.
+  expect(screen.getAllByLabelText("Model: opus")).toHaveLength(1)
+  expect(screen.getAllByLabelText("Context used: 25%")).toHaveLength(1)
+  expect(screen.getAllByText("build-1")).toHaveLength(1)
+
+  fireEvent.click(screen.getByRole("button", { name: "Collapse session facts" }))
+  // Folded, the panel shows no model or tokens of its own.
+  expect(screen.getAllByLabelText("Model: opus")).toHaveLength(1)
+  expect(screen.queryByText("Tokens")).toBeNull()
+  expect(screen.queryByText("build-1")).toBeNull()
 })

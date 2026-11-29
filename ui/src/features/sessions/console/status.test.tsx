@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-/** The two status rows under the composer: one line each, whatever the tool's name holds. */
+/** The one status row under the composer: one line, whatever the tool's name holds. */
 
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -26,8 +26,7 @@ it("holds the turn activity to half of the row, cut with an ellipsis, and never 
   const fact = screen.getByLabelText("Context used: 25%")
   expect(fact.className).not.toContain("truncate")
   const line = screen.getByRole("list", { name: "Session facts" })
-  expect(line.className).toContain("flex-wrap")
-  // The clip is one line high and the padding sits outside it, so no part of a second line shows.
+  // The row is one line high, so no part of a second line shows.
   expect(line.className).toContain("h-4")
   expect(line.className).toContain("overflow-hidden")
 })

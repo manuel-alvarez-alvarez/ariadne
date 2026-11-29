@@ -1,25 +1,22 @@
 /**
- * The two status rows under the composer, and the subtitle of the console.
+ * The one status row under the composer, and the subtitle of the console.
  *
- * The first row shows the state icon, the state word and the clock of the
- * running turn. The second shows the session's facts, from the session state
- * of the trajectory and not from the URL: the seat, the step, the host, the
- * agent, the model, the effort, the mode, the context, the tokens and the
- * cost, in that order. The row is one line at every width: the facts that do
- * not fit are dropped whole, never cut, and they drop in the rank of `DROP`,
- * measured against the width of each fact.
+ * The row shows the state icon, the state word with the title of the running
+ * tool and the clock of the running turn, then the model, the context and the
+ * cost, from the session state of the trajectory and not from the URL. The
+ * row is one line at every width: the tool is cut first, then the facts drop
+ * whole, never cut, in the rank of `DROP`, measured against the width of each
+ * fact. The seat, the step, the host, the agent, the effort, the mode and the
+ * tokens show in the facts of the session panel.
  *
- * The subtitle is the title the agent gave the session, else the heading the
- * session panel shows.
+ * The subtitle is the title the agent gave the session, and nothing else: the
+ * session panel already shows its own heading.
  */
 
-import type { SessionDto, SessionStatus, TrajectorySnapshotDto } from "@/api"
-import { HostLabel } from "@/components/host-label"
-import { formatTokens, SEAT_LABELS } from "@/lib/format"
+import type { SessionStatus, TrajectorySnapshotDto } from "@/api"
+import { formatTokens } from "@/lib/format"
 
 import { type StateWord, type StatusFact, StatusRow } from "../console/status"
-import type { TokenTotals } from "../console/transcript"
-import { sessionHeading } from "../session-display"
 
 type SessionState = TrajectorySnapshotDto["session"]
 
@@ -29,33 +26,19 @@ const CONTEXT_DANGER = 95
 
 /**
  * The rank at which each fact leaves a row that is too narrow: the highest
- * first. The context, the model and the seat rank lowest, so they drop last,
- * and each still drops whole when it alone does not fit.
+ * first. The cost drops first, then the model, then the context.
  */
-const DROP = {
-  context: 1,
-  model: 2,
-  seat: 3,
-  step: 4,
-  host: 5,
-  agent: 6,
-  effort: 7,
-  mode: 8,
-  tokens: 9,
-  cost: 10,
-} as const
+const DROP = { context: 1, model: 2, cost: 3 } as const
 
 export function TrajectoryStatus({
   status,
   turn,
   waiting,
-  tokens,
   session,
 }: {
   status: SessionStatus
   turn?: { tool?: string; seconds?: number }
   waiting: boolean
-  tokens: TokenTotals
   /** The session's state from the trajectory, once a snapshot said it. */
   session?: SessionState
 }) {
@@ -68,7 +51,7 @@ export function TrajectoryStatus({
         waiting,
       )}
       turn={turn}
-      facts={session ? stateFacts(session, tokens) : []}
+      facts={session ? stateFacts(session) : []}
     />
   )
 }
@@ -94,18 +77,8 @@ function stateWord(
   }
 }
 
-/**
- * The title the agent gave the session, under the console's stream line. With
- * none, the heading the session panel shows.
- */
-export function ConsoleSubtitle({
-  title,
-  session,
-}: {
-  title?: string | null
-  session?: Pick<SessionDto, "seat">
-}) {
-  title ||= session ? sessionHeading(session) : null
+/** The title the agent gave the session, under the console's stream line. */
+export function ConsoleSubtitle({ title }: { title?: string | null }) {
   if (!title) return null
   return (
     <p
@@ -120,53 +93,13 @@ export function ConsoleSubtitle({
 }
 
 /**
- * The facts of the second row, in their order. A fact the session state does
- * not have is left out.
+ * The facts of the row, in their order: the model, the context and the cost.
+ * A fact the session state does not have is left out.
  */
-function stateFacts(session: SessionState, tokens: TokenTotals): StatusFact[] {
+function stateFacts(session: SessionState): StatusFact[] {
   const facts: StatusFact[] = []
-  if (session.seat) {
-    facts.push({
-      key: "seat",
-      text: session.seat,
-      name: `Seat: ${SEAT_LABELS[session.seat]}`,
-      drop: DROP.seat,
-    })
-  }
-  if (session.step) {
-    facts.push({ key: "step", text: session.step, name: `Step: ${session.step}`, drop: DROP.step })
-  }
-  // A daemon that predates the session facts sends no host.
-  if (session.host) {
-    facts.push({
-      key: "host",
-      text: <HostLabel host={session.host} className="h-4 px-1.5 py-0 text-xs" />,
-      name: `Host: ${session.host}`,
-      drop: DROP.host,
-    })
-  }
-  facts.push({
-    key: "agent",
-    text: session.agent,
-    name: `Agent: ${session.agent}`,
-    drop: DROP.agent,
-  })
   const model = optionName(session, "model", session.model)
   if (model) facts.push({ key: "model", text: model, name: `Model: ${model}`, drop: DROP.model })
-  if (session.effort) {
-    facts.push({
-      key: "effort",
-      text: session.effort,
-      name: `Effort: ${session.effort}`,
-      drop: DROP.effort,
-    })
-  }
-  const mode = session.mode?.current_id
-    ? (session.mode.available.find((one) => one.id === session.mode?.current_id)?.name ??
-      session.mode.current_id)
-    : optionName(session, "mode", null)
-  if (mode)
-    facts.push({ key: "mode", text: `mode ${mode}`, name: `Mode: ${mode}`, drop: DROP.mode })
   const context = session.context
   if (context && context.size > 0) {
     const exact = (context.used / context.size) * 100
@@ -185,19 +118,19 @@ function stateFacts(session: SessionState, tokens: TokenTotals): StatusFact[] {
             : undefined,
     })
   }
-  if (tokens.input > 0 || tokens.output > 0) {
-    facts.push({
-      key: "tokens",
-      text: `↑${formatTokens(tokens.input)} ↓${formatTokens(tokens.output)}`,
-      name: `Tokens: ${formatTokens(tokens.input)} in, ${formatTokens(tokens.output)} out`,
-      drop: DROP.tokens,
-    })
-  }
   if (session.cost) {
     const cost = money(session.cost)
     facts.push({ key: "cost", text: cost, name: `Cost: ${cost}`, drop: DROP.cost })
   }
   return facts
+}
+
+/** The name of the mode of a session: its mode state, else the config option of category `mode`. */
+export function modeName(session: SessionState): string | null {
+  return session.mode?.current_id
+    ? (session.mode.available.find((one) => one.id === session.mode?.current_id)?.name ??
+        session.mode.current_id)
+    : optionName(session, "mode", null)
 }
 
 /** The name of the current value of the config option of a category, else `fallback`. */
