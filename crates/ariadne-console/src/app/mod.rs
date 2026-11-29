@@ -58,6 +58,7 @@ mod input;
 mod reads;
 mod runs;
 mod scroll;
+mod sidebar;
 mod status;
 mod tabs;
 
@@ -348,6 +349,8 @@ struct Layout {
     /// The row of the strip of subagent links, and the columns of each link
     /// with the tab it opens: `None` is `main`.
     strip: (u16, Vec<(u16, u16, Option<String>)>),
+    /// The sidebar, and the tab a click on each of its rows opens.
+    side: (Rect, Vec<Option<String>>),
 }
 
 impl Layout {
@@ -435,6 +438,9 @@ pub struct App {
     /// The model the session was launched with, as the host read it: what
     /// the status row names where the agent reports no model option.
     model: Option<String>,
+    /// Whether the sidebar shows on a terminal wide enough for it. Ctrl-B
+    /// hides it and shows it again.
+    sidebar: bool,
     /// The blocks that hold the view of the transcript. `None` follows the
     /// end of the transcript.
     scroll: RefCell<Option<Anchor>>,
@@ -523,6 +529,7 @@ impl App {
             plan_scroll: Cell::new(0),
             plan_shown: Cell::new(WHEEL),
             model: None,
+            sidebar: true,
             scroll: RefCell::new(None),
             pin: RefCell::new(None),
             left_at: RefCell::new(None),
@@ -734,7 +741,7 @@ impl App {
         if let Some(permission) = self.permission()
             && permission.id != self.picked.0
         {
-            self.picked = (permission.id.clone(), 0);
+            self.picked = (permission.id.clone(), safe_pick(permission));
         }
     }
 
@@ -1182,6 +1189,10 @@ impl App {
                 Action::None
             };
         }
+        if ctrl && key.code == KeyCode::Char('b') {
+            self.sidebar = !self.sidebar;
+            return Action::None;
+        }
         if ctrl && key.code == KeyCode::Char('t') {
             self.plan_open = !self.plan_open && self.plan().is_some();
             return Action::None;
@@ -1592,6 +1603,19 @@ impl App {
                     self.show(tab);
                     return Action::None;
                 }
+                // A click on a subagent of the sidebar opens its tab.
+                let side = {
+                    let layout = self.layout.borrow();
+                    let (area, tabs) = &layout.side;
+                    (area.contains(ratatui::layout::Position::new(mouse.column, mouse.row)))
+                        .then(|| tabs.get(usize::from(mouse.row - area.y)).cloned().flatten())
+                };
+                if let Some(tab) = side {
+                    if let Some(tab) = tab {
+                        self.show(Some(tab));
+                    }
+                    return Action::None;
+                }
                 // A click on the sign of new lines returns to the end.
                 if self.layout.borrow().sign == Some(mouse.row) {
                     self.follow();
@@ -1656,6 +1680,19 @@ impl App {
         ));
         out
     }
+}
+
+/// The option a new permission starts on: the first that allows once, else
+/// the first that grants nothing for good. Enter on a new request never
+/// gives a lasting allow by itself.
+fn safe_pick(permission: &PermissionStepDto) -> usize {
+    let kind = |at: &usize| permission.options[*at].kind.as_deref();
+    let options = 0..permission.options.len();
+    options
+        .clone()
+        .find(|at| kind(at) == Some("allow_once"))
+        .or_else(|| options.clone().find(|at| kind(at) != Some("allow_always")))
+        .unwrap_or_default()
 }
 
 /// The lane a step is in: the session's own, or a subagent's id.

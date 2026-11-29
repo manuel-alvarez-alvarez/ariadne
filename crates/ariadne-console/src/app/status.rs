@@ -9,7 +9,7 @@ use ariadne_api::trajectory::{
 };
 use ariadne_core::{Seat, SessionStatus};
 
-use crate::theme::{self, AGENT, ASK, DIM, FAIL, PLAN, TOOL, WARNING};
+use crate::theme::{self, ACCENT, ACTIVE, DIM, FAIL, SUCCESS, WARNING};
 use crate::trajectory::View;
 use crate::wrap;
 
@@ -54,7 +54,7 @@ pub(super) fn plan_lines(
     );
     let room = width.saturating_sub(wrap::width(&lead));
     let mut head = crate::markdown::brief(&current, room, Style::new());
-    head.spans.insert(0, Span::styled(lead, PLAN));
+    head.spans.insert(0, Span::styled(lead, ACCENT));
     let mut lines = vec![head];
     if !open {
         return (lines, 0, 0);
@@ -63,7 +63,7 @@ pub(super) fn plan_lines(
     for entry in &plan.entries {
         let (mark, style) = match entry.status.as_str() {
             "completed" => (theme::PLAN_DONE, DIM),
-            "in_progress" => (theme::PLAN_DOING, TOOL),
+            "in_progress" => (theme::PLAN_DOING, ACTIVE),
             _ => (theme::PLAN_TODO, Style::new()),
         };
         let room = width.saturating_sub(wrap::width(mark));
@@ -181,7 +181,7 @@ fn state_of(view: &View) -> State {
         };
         return State {
             mark: theme::CALL_RUNNING,
-            style: TOOL,
+            style: ACTIVE,
             word: word.to_string(),
             word_style: Style::new(),
             tool,
@@ -189,9 +189,9 @@ fn state_of(view: &View) -> State {
         };
     }
     let (mark, style, word, word_style) = match session.status {
-        SessionStatus::Starting => (theme::CALL_RUNNING, TOOL, "starting", Style::new()),
-        SessionStatus::Running => (theme::CALL_RUNNING, TOOL, "thinking", Style::new()),
-        SessionStatus::Idle => (theme::SESSION_IDLE, AGENT, "idle", Style::new()),
+        SessionStatus::Starting => (theme::CALL_RUNNING, ACTIVE, "starting", Style::new()),
+        SessionStatus::Running => (theme::CALL_RUNNING, ACTIVE, "thinking", Style::new()),
+        SessionStatus::Idle => (theme::SESSION_IDLE, SUCCESS, "idle", Style::new()),
         SessionStatus::Failed => (theme::CALL_FAILED, FAIL, "failed", FAIL),
         SessionStatus::Exited => (theme::SESSION_ENDED, DIM, "ended", DIM),
     };
@@ -330,7 +330,7 @@ fn compose(mut facts: Vec<Fact>, hint: Option<u8>, width: usize) -> Line<'static
 /// The model of the session: the name of the model config option of the
 /// agent, else the model of the session state, else the stored model of the
 /// session row.
-fn model_of(session: &SessionStateDto, stored: Option<&str>) -> Option<String> {
+pub(super) fn model_of(session: &SessionStateDto, stored: Option<&str>) -> Option<String> {
     session
         .config_options
         .iter()
@@ -363,10 +363,15 @@ pub(super) fn state_row(
     view: Option<&View>,
     stored_model: Option<&str>,
     said: Option<&str>,
+    sidebar: bool,
     width: usize,
 ) -> Line<'static> {
     if let Some(said) = said {
-        return compose(vec![Fact::new(3, said, ASK).cut()], Some(u8::MAX), width);
+        return compose(
+            vec![Fact::new(3, said, WARNING).cut()],
+            Some(u8::MAX),
+            width,
+        );
     }
     let Some(view) = view else {
         return compose(Vec::new(), Some(u8::MAX), width);
@@ -382,18 +387,36 @@ pub(super) fn state_row(
             .map(|tool| Fact::new(0, tool, Style::new()).after(" ").cut()),
     );
     facts.extend(state.clock.map(|clock| Fact::new(5, clock, DIM)));
+    // The subagents that run now, so a background agent is never out of
+    // sight. The hint drops before them.
+    let agents = view
+        .subagents()
+        .iter()
+        .filter(|subagent| super::draw::subagent_mark(subagent).0 == theme::CALL_RUNNING)
+        .count();
+    if agents > 0 {
+        let said = match agents {
+            1 => "1 agent running".to_string(),
+            agents => format!("{agents} agents running"),
+        };
+        facts.push(Fact::new(4, said, ACTIVE));
+    }
+    // The sidebar shows the model, the context and the cost, so the row
+    // does not say them again.
+    if sidebar {
+        return compose(facts, Some(4), width);
+    }
     let session = view.session();
     if let Some(model) = model_of(session, stored_model) {
         facts.push(Fact::new(2, model, DIM));
     }
     if let Some(context) = session.context.filter(|context| context.size > 0) {
         let percent = context.used.saturating_mul(100) / context.size;
-        let style = match percent {
-            95.. => FAIL,
-            80.. => WARNING,
-            _ => DIM,
-        };
-        facts.push(Fact::new(3, format!("context {percent}%"), style));
+        facts.push(Fact::new(
+            3,
+            format!("context {percent}%"),
+            context_style(percent),
+        ));
     }
     if let Some(cost) = &session.cost {
         let said = match cost.currency.as_str() {
@@ -403,4 +426,24 @@ pub(super) fn state_row(
         facts.push(Fact::new(1, said, DIM));
     }
     compose(facts, Some(4), width)
+}
+
+/// The colour of a context `percent` full: the warning colour from 80% and
+/// the danger colour from 95%.
+pub(super) fn context_style(percent: u64) -> Style {
+    match percent {
+        95.. => FAIL,
+        80.. => WARNING,
+        _ => DIM,
+    }
+}
+
+/// A count of tokens as a person reads it: `840`, `84k`, `1.2M`.
+pub(super) fn usage_size(tokens: u64) -> String {
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..10_000 => format!("{:.1}k", tokens as f64 / 1_000.0),
+        10_000..1_000_000 => format!("{}k", tokens / 1_000),
+        _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
+    }
 }

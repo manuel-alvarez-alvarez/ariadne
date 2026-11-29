@@ -17,8 +17,8 @@ use ariadne_api::trajectory::{
 
 use crate::markdown;
 use crate::theme::{
-    self, ADDED, AGENT, ASK, Actor, CANCELLED, DAEMON, DIM, FAIL, FRAME, PICKED, PROMPT, QUESTION,
-    REMOVED, SPINNER, TOOL, USER,
+    self, ACCENT, ACTIVE, ADDED, Actor, CANCELLED, DAEMON, DIM, FAIL, FRAME, ICON, PICKED, PROMPT,
+    QUESTION, REMOVED, SPINNER, SUCCESS, USER, WARNING,
 };
 use crate::trajectory::{kind, text};
 use crate::wrap;
@@ -28,10 +28,10 @@ use super::{
     App, Detail, Entry, Item, LIVE_STEPS, Zone, detail, grouped, is_live, lane_of, status,
 };
 
+/// The mark of a question.
+pub(super) use crate::theme::WAITS;
 /// The marks of an item that is closed and of one that is open.
 pub(super) use crate::theme::{FOLDED, UNFOLDED};
-/// The mark of a question.
-pub(super) const WAITS: &str = "?";
 const NOTE: &str = "∙";
 /// How far a step row is indented under its turn, and its body under it.
 /// Each level of a subagent adds [`DEPTH_INDENT`].
@@ -39,13 +39,31 @@ const STEP_INDENT: &str = "    ";
 const BODY_INDENT: &str = "      ";
 /// The indent that every message body shares, under the glyph of its head.
 const MESSAGE_INDENT: &str = "  ";
+/// The widest a line of prose wraps at: a longer line is hard to read, and
+/// a wide terminal gives its columns to the sidebar and to the tails of the
+/// rows of tools (DESIGN.md, "Width").
+const PROSE: usize = 100;
 /// The columns of margin on each side of the transcript.
 const MARGIN: u16 = 1;
 const DEPTH_INDENT: &str = "  ";
 /// The columns the kind of a step row is padded to.
 const KIND_WIDTH: usize = 10;
+/// A prompt longer than this many rows shows its first [`PROMPT_KEEP`] rows
+/// until it is opened.
+const PROMPT_FOLD: usize = 12;
+const PROMPT_KEEP: usize = 8;
 /// The label in the rule over a pending permission.
 const PERMISSION_LABEL: &str = "permission";
+/// The tag of a permission option whose answer holds after this call.
+const LASTING: &str = "remembered";
+/// The call a permission allows: bold, as a file header is.
+const FILE_STYLE: Style = theme::FILE;
+
+/// What an empty transcript says: what the box does, and where the keys are.
+const EMPTY: [&str; 2] = [
+    "No turn yet. What you type below is the first prompt.",
+    "Enter sends · / lists the commands · ? lists the keys",
+];
 
 /// The sign over the last row of a held view when new lines are below it.
 const NEW_LINES: &str = "↓ new lines below · end or a click returns";
@@ -126,6 +144,13 @@ impl App {
             }
             None => Vec::new(),
         };
+        // The sidebar holds the checklist of the plan, so the plan line
+        // does not show beside it.
+        let side = self.sidebar_shows(whole.width);
+        let plan = match side {
+            true => Vec::new(),
+            false => plan,
+        };
         let plan_rows = plan.len() as u16;
         let room = area
             .height
@@ -155,6 +180,17 @@ impl App {
             links
         });
         self.layout.borrow_mut().strip = (strip_area.y, links.unwrap_or_default());
+        let transcript_area = match side {
+            true => {
+                let (text, bar) = split_side(transcript_area);
+                self.draw_sidebar(frame, bar);
+                text
+            }
+            false => {
+                self.layout.borrow_mut().side = (Rect::default(), Vec::new());
+                transcript_area
+            }
+        };
         self.draw_transcript(frame, transcript_area);
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
@@ -325,10 +361,9 @@ impl App {
             return rows;
         }
         if self.turns().is_empty() && self.pending.is_empty() {
-            rows.push(Row::of(
-                Line::styled("no turn yet: what you type below is the first prompt", DIM),
-                None,
-            ));
+            for line in EMPTY {
+                rows.push(Row::of(Line::styled(wrap::clip(line, width), DIM), None));
+            }
         }
         for turn in self.turns() {
             self.turn_rows(turn, width, &mut rows);
@@ -336,7 +371,7 @@ impl App {
         for prompt in &self.pending {
             self.message_rows(&theme::USER_ACTOR, prompt, width, &mut rows);
             rows.push(Row::of(
-                Line::styled(format!("  {}", theme::QUEUED), DIM),
+                Line::styled(format!("  {} {}", theme::CALL_PENDING, theme::QUEUED), DIM),
                 None,
             ));
         }
@@ -879,14 +914,14 @@ impl App {
             .iter()
             .any(|step| state(step) == ToolCallStatus::Running)
         {
-            (theme::CALL_RUNNING, TOOL)
+            (theme::CALL_RUNNING, ACTIVE)
         } else if group
             .iter()
             .any(|step| state(step) == ToolCallStatus::Failed)
         {
             (theme::CALL_FAILED, FAIL)
         } else {
-            (theme::CALL_DONE, AGENT)
+            (theme::CALL_DONE, SUCCESS)
         };
         // One glyph has one meaning: a group of one kind has the icon of
         // that kind, and a mixed group has the glyph of a group.
@@ -908,7 +943,7 @@ impl App {
         let mut spans = vec![
             Span::raw(lead),
             Span::styled(format!("{mark} "), style),
-            Span::styled(format!("{icon} "), TOOL),
+            Span::styled(format!("{icon} "), ICON),
         ];
         spans.extend(markdown::brief(&subjects.join(", "), room, Style::new()).spans);
         Line::from(spans)
@@ -916,8 +951,8 @@ impl App {
 
     fn turn_mark(&self, turn: &TurnDto) -> (&'static str, Style) {
         match turn.state {
-            TurnState::Running => (SPINNER[self.tick % SPINNER.len()], TOOL),
-            TurnState::Completed => (theme::CALL_DONE, AGENT),
+            TurnState::Running => (SPINNER[self.tick % SPINNER.len()], ACTIVE),
+            TurnState::Completed => (theme::CALL_DONE, SUCCESS),
             TurnState::Failed => (theme::CALL_FAILED, FAIL),
             TurnState::Cancelled | TurnState::Interrupted => (CANCELLED, DIM),
         }
@@ -957,8 +992,8 @@ impl App {
         // A tool call shows the icon of its kind; every other step names its
         // kind.
         let (label, kind_style) = match step {
-            StepDto::ToolCall(call) => (theme::kind_icon(call.kind.as_deref()).to_string(), TOOL),
-            StepDto::Subagent(_) => (theme::SUBAGENT.to_string(), TOOL),
+            StepDto::ToolCall(call) => (theme::kind_icon(call.kind.as_deref()).to_string(), ICON),
+            StepDto::Subagent(_) => (theme::SUBAGENT.to_string(), ICON),
             other => (format!("{:<KIND_WIDTH$}", step_kind(other)), DIM),
         };
         let indent = format!("{STEP_INDENT}{}", DEPTH_INDENT.repeat(depth));
@@ -1036,10 +1071,25 @@ impl App {
 
     /// The pending permission or the open question, above the input.
     fn attention_lines(&self, width: usize, most: usize) -> Vec<Line<'static>> {
-        if let Some(permission) = self.permission() {
-            return permission_lines(&self.markdown, permission, self.picked.1, width, most);
+        let mut lines = match self.permission() {
+            Some(permission) => {
+                permission_lines(&self.markdown, permission, self.picked.1, width, most)
+            }
+            None => self.form_lines(width, most).unwrap_or_default(),
+        };
+        // The top rule of the input box closes the bar, so the bar draws no
+        // rule of its own under it.
+        let rule = |line: &Line<'_>| {
+            line.width() > 0
+                && line
+                    .spans
+                    .iter()
+                    .all(|span| span.content.chars().all(|c| c.to_string() == theme::RULE))
+        };
+        if lines.len() > 1 && lines.last().is_some_and(rule) {
+            lines.pop();
         }
-        self.form_lines(width, most).unwrap_or_default()
+        lines
     }
 
     /// The row under the input box: the state of the session, its model, its
@@ -1058,8 +1108,30 @@ impl App {
             self.view.as_ref(),
             self.model.as_deref(),
             said.as_deref(),
+            self.sidebar_shows(u16::try_from(width).unwrap_or(u16::MAX)),
             width,
         )]
+    }
+
+    /// The sidebar in `area`: a dim rule down its left edge, a gap, and its
+    /// rows.
+    fn draw_sidebar(&self, frame: &mut Draw, area: Rect) {
+        let text = usize::from(area.width.saturating_sub(2));
+        let rows = self.sidebar_rows(text, usize::from(area.height));
+        let lines: Vec<Line<'static>> =
+            (0..area.height)
+                .map(|at| {
+                    let mut spans = vec![Span::styled(format!("{} ", theme::SIDE_RULE), FRAME)];
+                    if let Some(row) = rows.get(usize::from(at)) {
+                        spans.extend(row.line.spans.iter().cloned().map(|span| {
+                            Span::styled(span.content, row.line.style.patch(span.style))
+                        }));
+                    }
+                    Line::from(spans)
+                })
+                .collect();
+        frame.render_widget(Paragraph::new(Text::from(lines)), area);
+        self.layout.borrow_mut().side = (area, rows.into_iter().map(|row| row.tab).collect());
     }
 
     /// The list of every key, over the screen, in a group for each zone. The
@@ -1276,6 +1348,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-o", "open or close the newest run"),
             ("ctrl-t", "open or close the plan"),
             ("click plan", "open or close the plan"),
+            ("ctrl-b", "hide or show the sidebar"),
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),
             ("esc", "dismiss error notices first"),
@@ -1288,13 +1361,13 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
 
 /// The status mark of a step and its style.
 fn step_mark(step: &StepDto) -> (&'static str, Style) {
-    let done = (theme::CALL_DONE, AGENT);
+    let done = (theme::CALL_DONE, SUCCESS);
     let failed = (theme::CALL_FAILED, FAIL);
     let cancelled = (CANCELLED, DIM);
-    let running = (theme::CALL_RUNNING, TOOL);
+    let running = (theme::CALL_RUNNING, ACTIVE);
     match step {
         StepDto::ToolCall(call) => match call.status {
-            ToolCallStatus::Pending => (theme::CALL_PENDING, TOOL),
+            ToolCallStatus::Pending => (theme::CALL_PENDING, DIM),
             ToolCallStatus::Running => running,
             ToolCallStatus::Completed => done,
             ToolCallStatus::Failed => failed,
@@ -1304,18 +1377,18 @@ fn step_mark(step: &StepDto) -> (&'static str, Style) {
         StepDto::Message(_) => done,
         StepDto::Thought(_) => (NOTE, DIM),
         StepDto::Permission(permission) => match permission.state {
-            PermissionState::Pending => (WAITS, ASK),
+            PermissionState::Pending => (WAITS, WARNING),
             PermissionState::Answered => done,
             PermissionState::Cancelled => cancelled,
         },
         StepDto::Question(question) => match question.state {
-            QuestionState::Open => (WAITS, ASK),
+            QuestionState::Open => (WAITS, WARNING),
             QuestionState::Answered => done,
             QuestionState::Declined | QuestionState::Cancelled => cancelled,
         },
         StepDto::Note(note) => match note.severity {
             NoteSeverity::Info => (NOTE, DIM),
-            NoteSeverity::Warning => ("!", TOOL),
+            NoteSeverity::Warning => ("!", WARNING),
         },
         StepDto::Error(_) => failed,
         StepDto::Subagent(subagent) => subagent_mark(subagent),
@@ -1330,11 +1403,11 @@ fn step_mark(step: &StepDto) -> (&'static str, Style) {
 /// The state mark of a subagent and its style, on its row and its tab.
 pub(super) fn subagent_mark(subagent: &SubagentStepDto) -> (&'static str, Style) {
     match subagent.state.as_deref() {
-        Some("completed") => (theme::CALL_DONE, AGENT),
+        Some("completed") => (theme::CALL_DONE, SUCCESS),
         Some("failed") => (theme::CALL_FAILED, FAIL),
         Some("cancelled") => (CANCELLED, DIM),
-        _ if subagent.ended_at.is_none() => (theme::CALL_RUNNING, TOOL),
-        _ => (theme::CALL_DONE, AGENT),
+        _ if subagent.ended_at.is_none() => (theme::CALL_RUNNING, ACTIVE),
+        _ => (theme::CALL_DONE, SUCCESS),
     }
 }
 
@@ -1614,38 +1687,33 @@ fn permission_lines(
     most: usize,
 ) -> Vec<Line<'static>> {
     let width = width.max(8);
-    let lead = format!("{} ", theme::RULE);
-    let rest = width.saturating_sub(wrap::width(&lead) + PERMISSION_LABEL.len() + 1);
-    let mut lines = vec![Line::from(vec![
-        Span::styled(lead, FRAME),
-        Span::styled(PERMISSION_LABEL, ASK),
-        Span::styled(format!(" {}", theme::RULE.repeat(rest)), FRAME),
-    ])];
+    let mut lines = vec![bar_rule(PERMISSION_LABEL, width)];
     let mut asked = permission.question.clone();
     if let Some(by) = &permission.subagent {
         asked.push_str(&format!(" · asked by subagent {}", by.title));
     }
     for mut line in memo.styled(&asked, width.saturating_sub(2), QUESTION) {
-        line.spans
-            .insert(0, Span::styled(theme::OPTION_PICKED, ASK));
-        lines.push(line);
-    }
-    let mut call = permission.tool.title.clone();
-    if let Some(subject) = permission
-        .tool
-        .subject
-        .as_deref()
-        .filter(|subject| *subject != call)
-    {
-        call.push_str(&format!(" · {subject}"));
-    }
-    for mut line in markdown::plain(&call, width.saturating_sub(2), TOOL) {
         line.spans.insert(0, Span::raw("  "));
         lines.push(line);
     }
+    // The exact call that the answer allows, whole: a command is never cut
+    // where a person decides on it.
+    let call = match permission.tool.subject.as_deref() {
+        Some(subject) if subject != permission.tool.title => {
+            format!(
+                "{} {subject}",
+                theme::kind_icon(permission.tool.kind.as_deref())
+            )
+        }
+        _ => permission.tool.title.clone(),
+    };
+    for mut line in markdown::plain(&call, width.saturating_sub(4), FILE_STYLE) {
+        line.spans.insert(0, Span::raw("    "));
+        lines.push(line);
+    }
     if let Some(ai) = &permission.ai {
-        for mut line in markdown::plain(ai, width.saturating_sub(2), DIM) {
-            line.spans.insert(0, Span::raw("  "));
+        for mut line in markdown::plain(ai, width.saturating_sub(4), DIM) {
+            line.spans.insert(0, Span::raw("    "));
             lines.push(line);
         }
     }
@@ -1660,10 +1728,19 @@ fn permission_lines(
             false => (theme::OPTION_IDLE, Style::new()),
         };
         let said = format!("{}. {}", at + 1, option.name);
-        for (row, mut line) in markdown::plain(&said, width.saturating_sub(4), style)
-            .into_iter()
-            .enumerate()
-        {
+        // An answer that lasts says so, in the colour of a decision.
+        let lasting = matches!(
+            option.kind.as_deref(),
+            Some("allow_always" | "reject_always")
+        );
+        let mut option_lines = markdown::plain(&said, width.saturating_sub(4), style);
+        if lasting && let Some(last) = option_lines.last_mut() {
+            last.spans.push(Span::styled(
+                format!("{}{LASTING}", theme::SEPARATOR),
+                WARNING,
+            ));
+        }
+        for (row, mut line) in option_lines.into_iter().enumerate() {
             let lead = if row == 0 { mark } else { "  " };
             line.spans.insert(0, Span::styled(lead, style));
             line.spans.insert(0, Span::raw("  "));
@@ -1674,6 +1751,29 @@ fn permission_lines(
     let tail = lines.len().saturating_sub(most);
     let start = selected.map_or(tail, |row| tail.min(row));
     lines.into_iter().skip(start).take(most).collect()
+}
+
+/// The top rule of the bar above the input: the mark of what waits for a
+/// person, and `label`, in the colour of a decision.
+pub(super) fn bar_rule(label: &str, width: usize) -> Line<'static> {
+    let lead = format!("{} ", theme::RULE);
+    let label = format!("{} {label}", theme::WAITS);
+    let rest = width.saturating_sub(wrap::width(&lead) + wrap::width(&label) + 1);
+    Line::from(vec![
+        Span::styled(lead, FRAME),
+        Span::styled(label, WARNING),
+        Span::styled(format!(" {}", theme::RULE.repeat(rest)), FRAME),
+    ])
+}
+
+/// `area` split into the transcript on the left and the sidebar on the
+/// right.
+fn split_side(area: Rect) -> (Rect, Rect) {
+    let side = super::sidebar::WIDTH.min(area.width);
+    (
+        Rect::new(area.x, area.y, area.width - side, area.height),
+        Rect::new(area.x + area.width - side, area.y, side, area.height),
+    )
 }
 
 /// A line in the dim style, except the text on the untrusted highlight,
@@ -1696,6 +1796,11 @@ fn gap(rows: &mut Vec<Row>) {
     if rows.last().is_some_and(|row| row.line.width() > 0) {
         rows.push(Row::of(Line::default(), None));
     }
+}
+
+/// The columns a message body at `width` wraps its prose at.
+fn prose(width: usize) -> usize {
+    width.saturating_sub(MESSAGE_INDENT.len()).min(PROSE)
 }
 
 /// The time of day of an RFC 3339 instant in `zone`, as the desktop console
@@ -1741,18 +1846,96 @@ impl App {
             .collect()
     }
 
+    /// A message of `actor`: a prompt has its bar down the left edge, a
+    /// prompt of the daemon and a question have a head row with their label,
+    /// and an answer of the agent is its text alone, as a document.
     fn message_rows(&self, actor: &Actor, said: &str, width: usize, rows: &mut Vec<Row>) {
         gap(rows);
-        rows.push(Row::of(
-            Line::styled(format!("{} {}", actor.glyph, actor.label), actor.style),
-            None,
-        ));
-        for mut line in self
-            .markdown
-            .render(said, width.saturating_sub(MESSAGE_INDENT.len()))
-        {
-            line.spans.insert(0, Span::raw(MESSAGE_INDENT));
+        let bar = actor.glyph == theme::PROMPT_BAR;
+        let lead = || match bar {
+            true => Span::styled(format!("{} ", theme::PROMPT_BAR), actor.style),
+            false => Span::raw(MESSAGE_INDENT),
+        };
+        if actor.label != theme::USER_ACTOR.label && !actor.glyph.is_empty() {
+            rows.push(Row::of(
+                Line::from(vec![
+                    Span::styled(format!("{} ", actor.glyph), actor.style),
+                    Span::styled(actor.label, actor.style.add_modifier(Modifier::BOLD)),
+                ]),
+                None,
+            ));
+        }
+        for mut line in self.markdown.render(said, prose(width)) {
+            line.spans.insert(0, lead());
             rows.push(Row::of(line, None));
+        }
+    }
+
+    /// A prompt of `item`, as [`Self::message_rows`] draws it, cut to its
+    /// first [`PROMPT_KEEP`] rows while it is longer than [`PROMPT_FOLD`]
+    /// and closed. A row under the cut says how many rows it left out.
+    fn prompt_rows(
+        &self,
+        actor: &Actor,
+        said: &str,
+        item: &Item,
+        width: usize,
+        rows: &mut Vec<Row>,
+    ) {
+        let first = rows.len();
+        self.message_rows(actor, said, width, rows);
+        let body = rows[first..]
+            .iter()
+            .position(|row| row.line.width() > 0)
+            .map_or(rows.len(), |at| first + at);
+        let head = usize::from(actor.label != theme::USER_ACTOR.label);
+        let shown = rows.len() - body;
+        let whole = self.open.contains(item) || self.whole.contains(item);
+        if !whole && shown > PROMPT_FOLD {
+            rows.truncate(body + head + PROMPT_KEEP);
+            let left = shown - head - PROMPT_KEEP;
+            rows.push(Row::of(
+                Line::from(vec![
+                    Span::styled(format!("{} ", theme::PROMPT_BAR), actor.style),
+                    Span::styled(format!("… {left} more lines"), DIM),
+                ]),
+                None,
+            ));
+        }
+        for row in &mut rows[first..] {
+            if !row.line.spans.is_empty() {
+                row.item = Some(item.clone());
+            }
+        }
+        if let Some(row) = rows[first..].iter_mut().find(|row| row.item.is_some()) {
+            row.head = true;
+        }
+    }
+
+    /// The seat brief of a prompt: one folded row with its size, and its
+    /// whole text once opened.
+    fn brief_rows(&self, brief: &str, item: &Item, width: usize, rows: &mut Vec<Row>) {
+        gap(rows);
+        let open = self.open.contains(item);
+        let size = match brief.trim_end().lines().count() {
+            1 => "1 line".to_string(),
+            lines => format!("{lines} lines"),
+        };
+        let label = format!(
+            "{}{}{}{size}",
+            if open { UNFOLDED } else { FOLDED },
+            theme::SYSTEM_ACTOR.label,
+            theme::SEPARATOR,
+        );
+        rows.push(Row::head(
+            Line::styled(wrap::clip(&label, width), theme::SYSTEM_ACTOR.style),
+            item,
+        ));
+        if open {
+            for mut line in self.markdown.render(brief, prose(width)) {
+                line.spans.insert(0, Span::raw(MESSAGE_INDENT));
+                rows.push(Row::of(line, Some(item)));
+            }
         }
     }
 
@@ -1779,19 +1962,11 @@ impl App {
         );
         if let Some(prompt) = &turn.prompt {
             if let Some(brief) = &prompt.brief {
-                let first = rows.len();
-                self.message_rows(&theme::SYSTEM_ACTOR, brief, width, rows);
-                for row in &mut rows[first..] {
-                    if !row.line.spans.is_empty() {
-                        row.item = Some(Item::Text {
-                            turn: turn.id.clone(),
-                            brief: true,
-                        });
-                    }
-                }
-                if let Some(row) = rows[first..].iter_mut().find(|row| row.item.is_some()) {
-                    row.head = true;
-                }
+                let item = Item::Text {
+                    turn: turn.id.clone(),
+                    brief: true,
+                };
+                self.brief_rows(brief, &item, width, rows);
             }
             let actor = if super::from_console(turn) {
                 &theme::USER_ACTOR
@@ -1799,19 +1974,11 @@ impl App {
                 &theme::DEVELOPER_ACTOR
             };
             let said = prompt.text.clone().unwrap_or_else(|| text(&prompt.content));
-            let first = rows.len();
-            self.message_rows(actor, &said, width, rows);
-            for row in &mut rows[first..] {
-                if !row.line.spans.is_empty() {
-                    row.item = Some(Item::Text {
-                        turn: turn.id.clone(),
-                        brief: false,
-                    });
-                }
-            }
-            if let Some(row) = rows[first..].iter_mut().find(|row| row.item.is_some()) {
-                row.head = true;
-            }
+            let item = Item::Text {
+                turn: turn.id.clone(),
+                brief: false,
+            };
+            self.prompt_rows(actor, &said, &item, width, rows);
         }
         self.segment_entries(turn, width, rows, false);
     }
@@ -1917,27 +2084,10 @@ impl App {
         let open = self.open.contains(&item);
         gap(rows);
         let first_row = rows.len();
-        let tools = run.completed + run.failed + run.cancelled + run.interrupted + run.running;
-        let mut label = format!(
-            "  {}{}",
-            if open { UNFOLDED } else { FOLDED },
-            if tools == 0 { "Thinking" } else { "Tools" }
-        );
-        for (count, name) in [
-            (run.completed, "done"),
-            (run.failed, "failed"),
-            (run.cancelled + run.interrupted, "cancelled"),
-            (run.running, "running"),
-        ] {
-            if count > 0 {
-                label.push_str(&format!(" · {count} {name}"));
-            }
-        }
-        if let Some(duration) = took(&run.started_at, run.ended_at.as_deref()) {
-            label.push_str(&format!(" · {duration}"));
-        }
+        let steps = self.run_steps(turn, run);
+        let known = steps.len() as u64 >= run.steps;
         rows.push(Row::head(
-            Line::styled(wrap::clip(&label, width), Style::new()),
+            run_handle(run, known.then_some(steps.as_slice()), open, width),
             &item,
         ));
         let read = self.runs.get(&item);
@@ -1960,7 +2110,6 @@ impl App {
                 )),
             }
         }
-        let steps = self.run_steps(turn, run);
         let noticed = |step: &&StepDto| {
             turn.notices
                 .iter()
@@ -1973,17 +2122,19 @@ impl App {
                     crate::trajectory::step_id(notice) == crate::trajectory::step_id(step)
                 })
         };
+        // Live calls and failed calls always sit directly below the handle,
+        // outside the fold: a quiet summary never hides a failure.
+        let kept = |step: &&StepDto| is_live(step) || failed(step);
         let ended = super::unmarked(
             steps
                 .iter()
                 .copied()
-                .filter(|step| !is_live(step) && !noticed(step))
+                .filter(|step| !kept(step) && !noticed(step))
                 .collect(),
         );
-        // Live calls always sit directly below the handle, outside the fold.
         let live = steps
             .into_iter()
-            .filter(|step| is_live(step) && !noticed(step))
+            .filter(|step| kept(step) && !noticed(step))
             .map(|step| (0, step))
             .collect();
         self.entry_rows(&turn.id, grouped(live), width, &|_| false, &mut false, rows);
@@ -2005,11 +2156,11 @@ impl App {
     fn whole_step_rows(&self, turn: &str, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
         gap(rows);
         let first = rows.len();
-        self.whole_step_lines(step, width, rows);
         let item = Item::Step {
             turn: turn.to_string(),
             step: crate::trajectory::step_id(step).to_string(),
         };
+        self.whole_step_lines(step, &item, width, rows);
         for row in &mut rows[first..] {
             if !row.line.spans.is_empty() {
                 row.item = Some(item.clone());
@@ -2021,26 +2172,59 @@ impl App {
         }
     }
 
-    fn whole_step_lines(&self, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+    fn whole_step_lines(&self, step: &StepDto, item: &Item, width: usize, rows: &mut Vec<Row>) {
         match step {
             StepDto::Message(message) => {
-                let actor = &theme::ASSISTANT_ACTOR;
                 gap(rows);
-                rows.push(Row::of(
-                    Line::styled(format!("{} {}", actor.glyph, actor.label), actor.style),
-                    None,
-                ));
-                for mut line in content_lines(
-                    &self.markdown,
-                    &message.content,
-                    width.saturating_sub(MESSAGE_INDENT.len()),
-                ) {
+                for mut line in content_lines(&self.markdown, &message.content, prose(width)) {
                     line.spans.insert(0, Span::raw(MESSAGE_INDENT));
                     rows.push(Row::of(line, None));
                 }
             }
             StepDto::Question(question) => {
-                self.message_rows(&theme::QUESTION_ACTOR, &question.question, width, rows);
+                // A question that is over is one row of what came of it, and
+                // opens to the whole question and its answer.
+                if question.state != QuestionState::Open {
+                    let open = self.open.contains(item);
+                    gap(rows);
+                    let (mark, style, said) = match question.state {
+                        QuestionState::Answered => (
+                            theme::CALL_DONE,
+                            SUCCESS,
+                            std::iter::once("Answered")
+                                .chain(
+                                    question
+                                        .answer
+                                        .as_deref()
+                                        .unwrap_or_default()
+                                        .lines()
+                                        .map(str::trim)
+                                        .filter(|line| !line.is_empty()),
+                                )
+                                .collect::<Vec<_>>()
+                                .join(theme::SEPARATOR),
+                        ),
+                        QuestionState::Declined => (CANCELLED, DIM, "Declined".to_string()),
+                        _ => (CANCELLED, DIM, "Cancelled".to_string()),
+                    };
+                    let mut line = Line::from(vec![
+                        Span::styled(if open { UNFOLDED } else { FOLDED }, DIM),
+                        Span::styled(format!("{mark} "), style),
+                    ]);
+                    let room = width.saturating_sub(line.width());
+                    line.spans
+                        .extend(markdown::brief(&said, room, Style::new()).spans);
+                    rows.push(Row::head(line, item));
+                    if !open {
+                        return;
+                    }
+                    for mut line in self.markdown.render(&question.question, prose(width)) {
+                        line.spans.insert(0, Span::raw(MESSAGE_INDENT));
+                        rows.push(Row::of(line, None));
+                    }
+                } else {
+                    self.message_rows(&theme::QUESTION_ACTOR, &question.question, width, rows);
+                }
                 let body = |text: &str, hang: usize, style: Style, rows: &mut Vec<Row>| {
                     for mut line in self
                         .markdown
@@ -2098,9 +2282,9 @@ impl App {
                             const TAG: &str = "recommended";
                             match lines.last_mut() {
                                 Some(last) if hang + last.width() + 1 + TAG.len() <= width => {
-                                    last.spans.push(Span::styled(format!(" {TAG}"), ASK));
+                                    last.spans.push(Span::styled(format!(" {TAG}"), ACCENT));
                                 }
-                                _ => lines.push(Line::styled(TAG, ASK)),
+                                _ => lines.push(Line::styled(TAG, ACCENT)),
                             }
                         }
                         for (row, mut line) in lines.into_iter().enumerate() {
@@ -2135,6 +2319,189 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Whether `step` is a tool call that failed.
+fn failed(step: &&StepDto) -> bool {
+    matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed)
+}
+
+/// `count` of `one`, or of `many` where it is not one.
+fn counted(count: usize, one: &str, many: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {many}"),
+    }
+}
+
+/// What a run did, in words, from the kinds of its calls: `Explored 3 files ·
+/// 2 searches`, `Edited 1 file · ran 2 commands`. `None` where the run has no
+/// call.
+fn run_summary(steps: &[&StepDto]) -> Option<String> {
+    let mut read = Vec::new();
+    let (
+        mut searches,
+        mut edited,
+        mut deleted,
+        mut moved,
+        mut ran,
+        mut fetched,
+        mut other,
+        mut agents,
+    ) = (0, 0, 0, 0, 0, 0, 0, 0);
+    for step in steps {
+        match step {
+            StepDto::ToolCall(call) => match call.kind.as_deref() {
+                Some("read") => {
+                    let file = call.subject.clone().unwrap_or_else(|| call.id.clone());
+                    if !read.contains(&file) {
+                        read.push(file);
+                    }
+                }
+                Some("search") => searches += 1,
+                Some("edit") => {
+                    edited += call
+                        .diff_stat
+                        .map_or(1, |stat| usize::try_from(stat.files.max(1)).unwrap_or(1));
+                }
+                Some("delete") => deleted += 1,
+                Some("move") => moved += 1,
+                Some("execute") => ran += 1,
+                Some("fetch") => fetched += 1,
+                _ => other += 1,
+            },
+            StepDto::Subagent(_) => agents += 1,
+            _ => {}
+        }
+    }
+    let explored = !read.is_empty() && edited + deleted + moved + ran + fetched + other == 0;
+    let mut parts = Vec::new();
+    if !read.is_empty() {
+        let verb = if explored { "explored" } else { "read" };
+        parts.push(format!("{verb} {}", counted(read.len(), "file", "files")));
+    }
+    if searches > 0 {
+        parts.push(counted(searches, "search", "searches"));
+    }
+    for (count, verb) in [(edited, "edited"), (deleted, "deleted"), (moved, "moved")] {
+        if count > 0 {
+            parts.push(format!("{verb} {}", counted(count, "file", "files")));
+        }
+    }
+    if ran > 0 {
+        parts.push(format!("ran {}", counted(ran, "command", "commands")));
+    }
+    if fetched > 0 {
+        parts.push(counted(fetched, "fetch", "fetches"));
+    }
+    if other > 0 {
+        parts.push(counted(other, "other tool", "other tools"));
+    }
+    if agents > 0 {
+        parts.push(counted(agents, "subagent", "subagents"));
+    }
+    let said = parts.join(theme::SEPARATOR);
+    let mut letters = said.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+}
+
+/// The handle of a run: its fold mark, what it did, the counts of its calls
+/// that did not end well, and in one column at the right edge the lines its
+/// edits changed and its time. `steps` are its steps, where all of them are
+/// known; else the handle counts its calls.
+fn run_handle(
+    run: &ariadne_api::trajectory::RunSegmentDto,
+    steps: Option<&[&StepDto]>,
+    open: bool,
+    width: usize,
+) -> Line<'static> {
+    let tools = run.completed + run.failed + run.cancelled + run.interrupted + run.running;
+    let summary = steps.and_then(run_summary);
+    let said = match (summary, tools) {
+        (_, 0) => "Thinking".to_string(),
+        (Some(summary), _) => summary,
+        (None, tools) => counted(tools as usize, "tool", "tools"),
+    };
+    let mut spans = vec![
+        Span::raw("  "),
+        Span::styled(if open { UNFOLDED } else { FOLDED }, Style::new()),
+        Span::raw(said),
+    ];
+    for (count, name, style) in [
+        (run.failed, "failed", FAIL),
+        (run.cancelled + run.interrupted, "cancelled", DIM),
+        (run.running, "running", ACTIVE),
+    ] {
+        if count > 0 {
+            spans.push(Span::styled(theme::SEPARATOR, DIM));
+            spans.push(Span::styled(format!("{count} {name}"), style));
+        }
+    }
+    let mut tail: Vec<Span<'static>> = Vec::new();
+    let (added, removed) =
+        steps
+            .unwrap_or_default()
+            .iter()
+            .fold((0, 0), |(added, removed), step| match step {
+                StepDto::ToolCall(call) if call.kind.as_deref() == Some("edit") => {
+                    call.diff_stat.map_or((added, removed), |stat| {
+                        (added + stat.added, removed + stat.removed)
+                    })
+                }
+                _ => (added, removed),
+            });
+    if added + removed > 0 {
+        tail.push(Span::styled(format!("+{added}"), ADDED));
+        tail.push(Span::raw(" "));
+        tail.push(Span::styled(format!("-{removed}"), REMOVED));
+    }
+    if let Some(duration) = took(&run.started_at, run.ended_at.as_deref()) {
+        if !tail.is_empty() {
+            tail.push(Span::raw(" "));
+        }
+        tail.push(Span::styled(duration, DIM));
+    }
+    flush_tail(spans, tail, width)
+}
+
+/// `spans` with `tail` in one column at the right edge. Where both do not
+/// fit, `spans` is cut first, and the tail drops only where no column of
+/// `spans` would be left.
+fn flush_tail(spans: Vec<Span<'static>>, tail: Vec<Span<'static>>, width: usize) -> Line<'static> {
+    let tail_width: usize = tail.iter().map(|span| wrap::width(&span.content)).sum();
+    let (tail, tail_width) = match tail_width + 8 < width {
+        true => (tail, tail_width),
+        false => (Vec::new(), 0),
+    };
+    let room = width.saturating_sub(tail_width + usize::from(tail_width > 0));
+    let mut spans = clip_line(spans, room);
+    if tail_width > 0 {
+        let used: usize = spans.iter().map(|span| wrap::width(&span.content)).sum();
+        spans.push(Span::raw(" ".repeat(width - tail_width - used)));
+        spans.extend(tail);
+    }
+    Line::from(spans)
+}
+
+/// `spans` cut to `room` columns, each part keeping its style.
+fn clip_line(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'static>> {
+    let mut left = room;
+    let mut kept = Vec::new();
+    for span in spans {
+        let width = wrap::width(&span.content);
+        if width <= left {
+            left -= width;
+            kept.push(span);
+            continue;
+        }
+        if left > 0 {
+            kept.push(Span::styled(wrap::clip(&span.content, left), span.style));
+        }
+        break;
+    }
+    kept
 }
 
 /// Split a fully read lane at each message and question.

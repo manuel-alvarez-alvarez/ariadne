@@ -531,10 +531,9 @@ fn enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it() {
     let held = draw(&app, WIDTH, HEIGHT);
 
     assert_eq!(action, Action::Send("Second".into()));
-    assert_eq!(count(&queued, "❯ User"), 1, "{queued:#?}");
-    assert_eq!(count(&queued, "  Second"), 1, "{queued:#?}");
-    assert_eq!(count(&queued, "queued"), 1, "{queued:#?}");
-    assert_eq!(count(&held, "  Second"), 1, "{held:#?}");
+    assert_eq!(count(&queued, "▎ Second"), 1, "{queued:#?}");
+    assert_eq!(count(&queued, "○ queued"), 1, "{queued:#?}");
+    assert_eq!(count(&held, "▎ Second"), 1, "{held:#?}");
     assert_eq!(count(&held, "queued"), 0, "{held:#?}");
 }
 
@@ -949,7 +948,7 @@ fn an_older_run_and_ten_more() -> Vec<Value> {
             &format!("t{n:02}"),
             "completed",
             json!({"prompt": {"id": format!("t{n:02}"), "source": "console",
-                              "text": format!("Filler {n}\n\nmore"), "content": []},
+                              "text": format!("Filler {n}\n\nmore  \nend"), "content": []},
                    "segments": [one_run()]}),
         )
     };
@@ -1241,13 +1240,13 @@ async fn a_pending_permission_shows_above_the_input_and_enter_sends_the_picked_o
     assert_eq!(*stub.sent.lock().unwrap(), ["no"]);
     let rule = screen
         .iter()
-        .position(|row| row.starts_with("─ permission ─"))
+        .position(|row| row.starts_with("─ ◇ permission ─"))
         .unwrap();
     assert_eq!(
         screen[rule + 1..rule + 5],
         [
-            "❯ Allow Bash?",
-            "  Bash · cargo test",
+            "  Allow Bash?",
+            "    $ cargo test",
             "    1. Allow",
             "  ❯ 2. Reject"
         ]
@@ -1357,12 +1356,12 @@ async fn an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it(
     )
     .await;
     let rule = format!(
-        "{} question {}",
+        "{} ◇ question {}",
         crate::theme::RULE,
-        crate::theme::RULE.repeat(WIDTH as usize - 11)
+        crate::theme::RULE.repeat(WIDTH as usize - 13)
     );
     assert_eq!(
-        rows_from(&screen, "─ question", 4),
+        rows_from(&screen, "─ ◇ question", 4),
         [
             rule.as_str(),
             "    1. Main",
@@ -1422,7 +1421,7 @@ async fn the_active_question_and_choice_stay_visible_after_resize_and_answer() {
         .unwrap();
 
     let screen = rows(terminal.backend().buffer());
-    assert_eq!(count(&screen, "─ question"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "─ ◇ question"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "❯ 1. Main"), 1, "{screen:#?}");
     let answers = stub.answers.lock().unwrap();
     assert_eq!(answers.len(), 1);
@@ -1451,13 +1450,13 @@ async fn escape_declines_the_open_question() {
 fn a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_the_bar() {
     let app = asked(three_fields());
     let screen = draw(&app, WIDTH, HEIGHT);
-    let label = "─ Which base branch? · 1 of 3 ○ ○ ○ ";
+    let label = "─ ◇ Which base branch? · 1 of 3 ○ ○ ○ ";
     let rule = format!(
         "{label}{}",
         crate::theme::RULE.repeat(WIDTH as usize - label.chars().count())
     );
     assert_eq!(
-        rows_from(&screen, "─ Which base branch?", 3),
+        rows_from(&screen, "─ ◇ Which base branch?", 3),
         [
             rule.as_str(),
             "  ❯ 1. Main",
@@ -1475,7 +1474,7 @@ fn a_field_that_takes_text_shows_where_to_type_under_the_rule_of_the_bar() {
     }}));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(
-        rows_from(&screen, "─ question", 3)[1..],
+        rows_from(&screen, "─ ◇ question", 3)[1..],
         [
             "  Type your answer in the box.",
             &crate::theme::RULE.repeat(WIDTH as usize)
@@ -1490,7 +1489,7 @@ fn a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line() {
     app.frame(asking());
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(
-        rows_from(&screen, "─ question", 2)[1],
+        rows_from(&screen, "─ ◇ question", 2)[1],
         "  reading the question…",
         "{screen:#?}"
     );
@@ -1514,7 +1513,7 @@ fn a_short_screen_keeps_the_rule_of_the_bar_and_the_selected_choice() {
     let screen = draw(&app, WIDTH, 14);
     let rule = screen
         .iter()
-        .position(|row| row.starts_with("─ question"))
+        .position(|row| row.starts_with("─ ◇ question"))
         .unwrap_or_else(|| panic!("no rule in {screen:#?}"));
     let picked = screen
         .iter()
@@ -2388,7 +2387,7 @@ fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_th
     };
     let strip = at(" ✓ Explore");
     let plan = at("▸ plan 0/1");
-    let permission = at("─ permission ─");
+    let permission = at("─ ◇ permission ─");
     let input = at("❯ Tell the agent");
     assert!(
         strip < plan && plan < permission && permission < input,
@@ -2441,7 +2440,7 @@ async fn the_strip_and_the_plan_line_come_before_an_open_question_and_the_input(
     };
     let strip = at(" ✓ Explore");
     let plan = at("▸ plan 0/1");
-    let question = at("─ question");
+    let question = at("─ ◇ question");
     let input = at("❯ Enter answers the question");
     assert_eq!(plan, strip + 1, "the plan line follows the strip");
     assert!(
@@ -3178,7 +3177,8 @@ fn every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal() {
     app.event(key(KeyCode::Char('?')));
     let mut seen = String::new();
     let mut first = None;
-    for _ in 0..40 {
+    // More presses than the list has rows: the scroll stops at its end.
+    for _ in 0..60 {
         let screen = draw(&app, WIDTH, HEIGHT);
         assert!(screen[0].contains("? or esc closes"), "{screen:#?}");
         assert!(screen.iter().all(|row| row.chars().count() <= 60));
@@ -3213,6 +3213,7 @@ fn every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal() {
         "pgdn",
         "ctrl-o",
         "ctrl-t",
+        "ctrl-b",
         "ctrl-c",
         "ctrl-d",
         "tab",
@@ -3664,16 +3665,20 @@ fn a_permission_draws_its_call_undimmed_and_names_the_subagent_that_asks() {
     assert!(
         screen
             .iter()
-            .any(|row| row == "❯ Allow Bash? · asked by subagent explorer"),
+            .any(|row| row == "  Allow Bash? · asked by subagent explorer"),
         "{screen:#?}"
     );
+    // The call the answer allows is whole, bold and never dim.
     let drawn = buffer(&app, WIDTH, HEIGHT);
-    let style = style_of(&drawn, "Bash · cargo test");
+    let style = style_of(&drawn, "$ cargo test");
     assert!(
         !style.add_modifier.contains(ratatui::style::Modifier::DIM),
         "{style:?}"
     );
-    assert_eq!(style.fg, Some(ratatui::style::Color::Yellow));
+    assert!(
+        style.add_modifier.contains(ratatui::style::Modifier::BOLD),
+        "{style:?}"
+    );
 }
 
 #[test]
@@ -3687,7 +3692,7 @@ fn the_permission_question_draws_as_markdown() {
     )]);
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
-        screen.iter().any(|row| row == "❯ Allow Bash now?"),
+        screen.iter().any(|row| row == "  Allow Bash now?"),
         "{screen:#?}"
     );
 }
@@ -4625,7 +4630,7 @@ fn a_turn_line_of_any_state_shows_the_duration_first_and_only_it_when_it_has_no_
             screen[0].starts_with("─ ") && screen[0].ends_with(" · 5s"),
             "{state}: {screen:?}"
         );
-        assert!(screen.iter().any(|row| row == "❯ User"));
+        assert!(screen.iter().any(|row| row == "▎ Go"));
     }
 }
 
@@ -4802,9 +4807,11 @@ fn a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_t
     )];
     let app = in_state("running", Some("t1"), turns);
     let at = |width: u16| bottom_row(&draw(&app, width, HEIGHT));
-    // The widest width at which each fact is no longer whole.
+    // The widest width at which each fact is no longer whole, below the
+    // width that shows the sidebar, which holds the model, the context and
+    // the cost in place of the row.
     let lost = |whole: &dyn Fn(&str) -> bool| {
-        (12..=160u16)
+        (12..super::sidebar::FROM)
             .rev()
             .find(|width| !whole(&at(*width)))
             .unwrap()
@@ -4836,7 +4843,7 @@ fn the_status_row_shows_waiting_for_you_in_the_warning_colour_while_a_question_i
         .rposition(|row| row.starts_with("───"))
         .unwrap()
         + 1;
-    assert!(screen[at].starts_with(" ? waiting for you"), "{screen:#?}");
+    assert!(screen[at].starts_with(" ◇ waiting for you"), "{screen:#?}");
     for column in [1, 3, 10] {
         assert_eq!(
             buffer[(column, u16::try_from(at).unwrap())].fg,
@@ -4856,7 +4863,7 @@ fn the_status_row_shows_waiting_for_you_while_a_permission_is_pending() {
             json!({"attention": [permission()], "steps": [permission()]}),
         )],
     ));
-    assert!(bottom_row(&draw(&app, 60, HEIGHT)).starts_with(" ? waiting for you"));
+    assert!(bottom_row(&draw(&app, 60, HEIGHT)).starts_with(" ◇ waiting for you"));
 }
 
 #[test]
@@ -5078,18 +5085,17 @@ fn segments_show_whole_messages_and_a_separate_run_handle() {
         .map(|cell| cell.symbol())
         .collect::<String>();
     for expected in [
-        "System",
-        "User",
-        "Assistant",
-        "Brief tail",
-        "Prompt tail",
+        "System instructions · 3 lines",
+        "▎ Typed",
+        "▎ Prompt tail",
         "Last paragraph",
-        "Tools",
-        "1 done",
+        "1 tool",
     ] {
         assert!(output.contains(expected), "missing {expected}: {output}");
     }
     assert!(!output.contains("**Typed**"), "prompt must render Markdown");
+    // The brief is folded until it is opened.
+    assert!(!output.contains("Brief tail"), "{output}");
 }
 
 #[test]
@@ -5153,7 +5159,7 @@ fn older_segment_messages_stay_whole_between_their_runs() {
     app.runs.insert(item, runs::Read { result: Ok(steps) });
     let screen = draw(&app, 90, 35).join("\n");
     assert!(screen.contains("Whole tail"), "{screen}");
-    assert_eq!(screen.matches("Tools").count(), 2, "{screen}");
+    assert_eq!(screen.matches("Ran 1 command").count(), 2, "{screen}");
     app.event(ctrl('o'));
     let screen = draw(&app, 90, 35).join("\n");
     assert!(screen.contains("last command"), "{screen}");
@@ -5176,9 +5182,9 @@ fn an_answered_segment_question_keeps_its_options_and_answer() {
         "completed",
         json!({"segments":[{"type":"question","id":"q1"}], "shown":[question]}),
     );
-    let screen = draw(&app_with(vec![value]), 90, 30).join("\n");
+    let screen = draw(&questions_opened(app_with(vec![value])), 90, 30).join("\n");
     for expected in [
-        "? Question",
+        "▾ ✓ Answered · Use main",
         "Question tail",
         "Main branch",
         "Stable base",
@@ -5219,6 +5225,23 @@ fn a_question_then_a_message(fields: Value) -> Value {
     )
 }
 
+/// `app` with each question of its transcript that is over opened, as Enter
+/// on its row opens it.
+fn questions_opened(mut app: App) -> App {
+    open_questions(&mut app);
+    app
+}
+
+fn open_questions(app: &mut App) {
+    for item in app.transcript_items() {
+        if let Item::Step { turn, step } = &item
+            && matches!(app.step(turn, step), Some(StepDto::Question(_)))
+        {
+            app.open_item(item);
+        }
+    }
+}
+
 /// The rows of the transcript from the first row that holds `from`, `count` long.
 fn rows_from(screen: &[String], from: &str, count: usize) -> Vec<String> {
     let at = screen
@@ -5234,11 +5257,18 @@ fn a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_a
         "state": "answered", "answer": "Which base branch?: next",
         "recommended": "next", "recommendation_reason": "It has the *fix*."
     }));
-    let screen = draw(&app_with(vec![value]), 90, 30);
+    let app = app_with(vec![value]);
+    let folded = draw(&app, 90, 30);
     assert_eq!(
-        rows_from(&screen, "? Question", 14),
+        rows_from(&folded, "▸ ✓ Answered", 3),
+        ["▸ ✓ Answered · Which base branch?: next", "", "  Thanks.",],
+        "{folded:#?}"
+    );
+    let screen = draw(&questions_opened(app), 90, 30);
+    assert_eq!(
+        rows_from(&screen, "▾ ✓ Answered", 13),
         [
-            "? Question",
+            "▾ ✓ Answered · Which base branch?: next",
             "  Pick a base",
             "  Which base branch?",
             "  1. Main",
@@ -5247,11 +5277,10 @@ fn a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_a
             "     The release line",
             "     It has the fix.",
             "",
-            "❯ User",
-            "  Which base branch?: next",
+            "▎ Which base branch?: next",
             "",
-            "● Assistant",
             "  Thanks.",
+            "",
         ],
         "{screen:#?}"
     );
@@ -5264,14 +5293,14 @@ fn a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix() {
     }));
     let screen = draw(&app_with(vec![value]), 90, 30);
     assert_eq!(
-        rows_from(&screen, "? Question", 6),
+        rows_from(&screen, "◇ Question", 6),
         [
-            "? Question",
+            "◇ Question",
             "  Pick a base",
             "  Which base branch?",
             "  1. Main recommended",
             "",
-            "● Assistant",
+            "  Thanks.",
         ],
         "{screen:#?}"
     );
@@ -5293,7 +5322,7 @@ fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
             "  1. Rebase the branch onto main and run every check again",
             "     now recommended",
             "",
-            "● Assistant",
+            "  Thanks.",
         ],
         "{screen:#?}"
     );
@@ -5310,7 +5339,7 @@ fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
             "  1. Rebase the branch onto main and run every check again",
             "     recommended",
             "",
-            "● Assistant",
+            "  Thanks.",
         ],
         "{screen:#?}"
     );
@@ -5320,19 +5349,27 @@ fn a_recommended_label_that_fills_its_row_keeps_the_whole_tag() {
 fn a_declined_or_cancelled_question_shows_one_status_line_and_no_answer() {
     for state in ["declined", "cancelled"] {
         let value = a_question_then_a_message(json!({"state": state}));
-        let screen = draw(&app_with(vec![value]), 90, 30);
+        let app = app_with(vec![value]);
+        let word = format!("{}{}", state[..1].to_uppercase(), &state[1..]);
+        let folded = draw(&app, 90, 30);
+        assert_eq!(
+            rows_from(&folded, "▸ ⊘", 3),
+            [&format!("▸ ⊘ {word}"), "", "  Thanks."],
+            "{state}: {folded:#?}"
+        );
+        let screen = draw(&questions_opened(app), 90, 30);
         assert_eq!(
             rows_from(&screen, "The release line", 4),
             [
                 "     The release line",
                 &format!("  {state}"),
                 "",
-                "● Assistant"
+                "  Thanks."
             ],
             "{state}: {screen:#?}"
         );
         assert_eq!(
-            count(&screen, "❯ User"),
+            count(&screen, "▎"),
             1,
             "only the prompt: {state}: {screen:#?}"
         );
@@ -5385,7 +5422,10 @@ fn enter_arrows_and_a_click_control_a_run() {
     app.event(key(KeyCode::Left));
     let screen = draw(&app, 90, 30);
     assert!(!screen.join("\n").contains("Hidden command"));
-    let row = screen.iter().position(|row| row.contains("Tools")).unwrap() as u16;
+    let row = screen
+        .iter()
+        .position(|row| row.contains("Ran 1 command"))
+        .unwrap() as u16;
     app.event(click(row));
     assert!(draw(&app, 90, 30).join("\n").contains("Hidden command"));
     app.event(click(row));
@@ -5538,7 +5578,10 @@ fn a_run_before_a_message_opens_by_a_click_and_by_enter_from_the_live_steps() {
     app.event(key(KeyCode::Enter));
     let screen = draw(&app, 90, 30);
     assert!(!screen.join("\n").contains("First command"));
-    let row = screen.iter().position(|row| row.contains("Tools")).unwrap() as u16;
+    let row = screen
+        .iter()
+        .position(|row| row.contains("Ran 2 commands"))
+        .unwrap() as u16;
     app.event(click(row));
     assert!(draw(&app, 90, 30).join("\n").contains("Second command"));
 }
@@ -5632,7 +5675,7 @@ fn an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_ord
         "Older first",
         "Older said",
         "Older second",
-        "Older asks",
+        "Answered · Yes",
         "Older third",
     ] {
         assert!(screen.contains(expected), "{expected}: {screen}");
@@ -5640,8 +5683,8 @@ fn an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_ord
     let at = |text: &str| screen.find(text).unwrap();
     assert!(at("Older first") < at("Older said"), "{screen}");
     assert!(at("Older said") < at("Older second"), "{screen}");
-    assert!(at("Older second") < at("Older asks"), "{screen}");
-    assert!(at("Older asks") < at("Older third"), "{screen}");
+    assert!(at("Older second") < at("Answered · Yes"), "{screen}");
+    assert!(at("Answered · Yes") < at("Older third"), "{screen}");
 }
 
 #[tokio::test]
@@ -5726,16 +5769,18 @@ fn each_actor_keeps_its_whole_markdown_and_untrusted_highlight() {
         "completed",
         json!({"prompt":{"id":"t2","source":"console","text":prose("User"),"content":[]}}),
     );
-    let app = app_with(vec![daemon, user]);
+    let mut app = app_with(vec![daemon, user]);
+    // The brief shows whole once it is opened.
+    app.open_item(Item::Text {
+        turn: "t1".into(),
+        brief: true,
+    });
     let drawn = buffer(&app, 100, 45);
     let screen = rows(&drawn).join("\n");
-    for (glyph, actor) in [
-        ("◆", "System"),
-        ("»", "Developer"),
-        ("❯", "User"),
-        ("●", "Assistant"),
-    ] {
-        assert!(screen.contains(&format!("{glyph} {actor}")), "{screen}");
+    for head in ["▾ System instructions", "▎ Developer"] {
+        assert!(screen.contains(head), "{screen}");
+    }
+    for actor in ["System", "Developer", "User", "Assistant"] {
         assert!(screen.contains(&format!("{actor} tail")), "{screen}");
         assert_eq!(
             style_of(&drawn, &format!("{actor} data")).bg,
@@ -5782,17 +5827,20 @@ async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
     let mut app = App::new("s1");
     run(&mut app, &mut stub, frames, vec![ctrl('n')]).await;
     let closed = draw(&app, 100, 35).join("\n");
+    for expected in ["Message tail", "✓ Answered · Lane answer", "1 tool"] {
+        assert!(closed.contains(expected), "{closed}");
+    }
+    // The answered question opens to its whole form, as it does in main.
+    open_questions(&mut app);
+    let whole = draw(&app, 100, 35).join("\n");
     for expected in [
-        "● Assistant",
-        "Message tail",
         "Lane question tail",
         "Lane pick",
         "Lane blue",
         "Lane red",
         "Lane answer",
-        "Tools",
     ] {
-        assert!(closed.contains(expected), "{closed}");
+        assert!(whole.contains(expected), "{whole}");
     }
     assert!(!closed.contains("Lane command"));
     run(
@@ -5842,10 +5890,19 @@ fn a_run_handle_counts_each_status_and_a_turn_divider_has_its_times() {
         screen.contains(&format!("─ {} · 5s", local_clock())),
         "{screen}"
     );
+    // The total counts the calls; only the counts that did not end well
+    // follow it, and the time is at the right edge.
+    let handle = screen
+        .lines()
+        .find(|row| row.contains("▸ 16 tools"))
+        .unwrap_or_else(|| panic!("{screen}"));
     assert!(
-        screen.contains("▸ Tools · 2 done · 3 failed · 5 cancelled · 6 running · 2s"),
-        "{screen}"
+        handle.starts_with("  ▸ 16 tools · 3 failed · 5 cancelled · 6 running ")
+            && handle.ends_with(" 2s")
+            && handle.chars().count() == 118,
+        "{handle:?}"
     );
+    assert!(!handle.contains("done"), "{handle:?}");
     let screen = draw(
         &app_with(vec![turn("t1", "running", json!({"segments":[one_run()]}))]),
         100,
@@ -5856,7 +5913,7 @@ fn a_run_handle_counts_each_status_and_a_turn_divider_has_its_times() {
         screen.contains(&format!("─ {}\n", local_clock())),
         "{screen}"
     );
-    assert!(screen.contains("▸ Tools · 1 done · 2s"), "{screen}");
+    assert!(screen.contains("▸ 1 tool "), "{screen}");
     for absent in ["0 failed", "0 cancelled", "0 running"] {
         assert!(!screen.contains(absent));
     }
@@ -6698,23 +6755,23 @@ fn one_blank_line_separates_each_two_blocks_of_the_transcript() {
         [
             format!(" ─ {} · 2s", local_clock()),
             String::new(),
-            " ◆ System".into(),
-            "   Be brief.".into(),
+            " ▸ System instructions · 1 line".into(),
             String::new(),
-            " ❯ User".into(),
-            "   Fix it".into(),
+            " ▎ Fix it".into(),
             String::new(),
-            "   ▸ Tools · 1 done · 2s".into(),
+            format!("   ▸ 1 tool{}2s", " ".repeat(46)),
             String::new(),
-            " ● Assistant".into(),
             "   Done.".into(),
+            String::new(),
+            String::new(),
+            String::new(),
         ],
         "{screen:#?}"
     );
     // A question and its answer are blocks too, and no two blanks follow.
     let value = a_question_then_a_message(json!({"state": "answered", "answer": "next"}));
-    let screen = draw(&app_with(vec![value]), 90, 40);
-    for head in ["❯ User", "? Question", "❯ User", "● Assistant"] {
+    let screen = draw(&questions_opened(app_with(vec![value])), 90, 40);
+    for head in ["▎ prompt t1", "▾ ✓ Answered · next", "▎ next", "  Thanks."] {
         let at = screen.iter().rposition(|row| row == head).unwrap();
         assert_eq!(screen[at - 1], "", "{head}: {screen:#?}");
         assert_ne!(screen[at - 2], "", "{head}: {screen:#?}");
@@ -6791,54 +6848,59 @@ fn the_transcript_has_a_margin_of_one_column_on_each_side() {
 fn all_message_bodies_share_one_indent() {
     let mut value = a_question_then_a_message(json!({"state": "answered", "answer": "next"}));
     value["prompt"]["brief"] = json!("Be brief.");
-    let screen = draw(&app_with(vec![value]), 90, 40);
+    let mut app = questions_opened(app_with(vec![value]));
+    app.open_item(Item::Text {
+        turn: "t1".into(),
+        brief: true,
+    });
+    let screen = draw(&app, 90, 40);
+    // A body starts after two columns: blank, or the bar of a prompt.
     for body in ["Be brief.", "prompt t1", "Pick a base", "next", "Thanks."] {
         let row = screen
             .iter()
-            .find(|row| row.trim() == body)
+            .find(|row| row.trim_start_matches(crate::theme::PROMPT_BAR).trim() == body)
             .unwrap_or_else(|| panic!("{body}: {screen:#?}"));
-        assert!(row.starts_with("  ") && !row.starts_with("   "), "{row:?}");
+        let lead: String = row.chars().take(3).collect();
+        assert!(
+            lead == format!("  {}", &body[..1]) || lead == format!("▎ {}", &body[..1]),
+            "{row:?}"
+        );
     }
 }
 
 #[test]
-fn each_actor_has_its_own_glyph_and_its_own_colour() {
+fn each_actor_has_its_own_mark_and_its_colour_says_its_role() {
     use ratatui::style::Color;
     let mut value = a_question_then_a_message(json!({}));
     value["prompt"]["brief"] = json!("Be brief.");
     let mut daemon = value.clone();
     daemon["prompt"]["source"] = json!("daemon");
-    let mut marks = Vec::new();
-    for turn in [value, daemon] {
-        let app = app_with(vec![turn]);
-        let drawn = buffer(&app, 90, 40);
+    let colour_at = |app: &App, text: &str| {
+        let drawn = buffer(app, 90, 40);
         let screen = rows(&drawn);
-        for (glyph, label) in [
-            ("◆", "System"),
-            ("❯", "User"),
-            ("»", "Developer"),
-            ("●", "Assistant"),
-            ("?", "Question"),
-        ] {
-            let Some(y) = screen
-                .iter()
-                .position(|row| row.trim() == format!("{glyph} {label}"))
-            else {
-                continue;
-            };
-            let x = u16::try_from(screen[y].find(glyph).unwrap()).unwrap();
-            marks.push((glyph, drawn[(x, u16::try_from(y).unwrap())].fg));
-        }
-    }
-    marks.sort_by_key(|(glyph, _)| *glyph);
-    marks.dedup_by_key(|(glyph, _)| *glyph);
-    assert_eq!(marks.len(), 5, "{marks:?}");
-    for (at, (glyph, colour)) in marks.iter().enumerate() {
-        assert_ne!(*colour, Color::Reset, "{glyph} has a colour of its own");
-        for (other, same) in &marks[at + 1..] {
-            assert_ne!(glyph, other);
-            assert_ne!(colour, same, "{glyph} and {other} share a colour");
-        }
+        let y = screen
+            .iter()
+            .position(|row| row.trim_start().starts_with(text))
+            .unwrap_or_else(|| panic!("no {text:?} in {screen:#?}"));
+        let x = screen[y].find(text).unwrap();
+        drawn[(u16::try_from(x).unwrap(), u16::try_from(y).unwrap())].fg
+    };
+    let typed = app_with(vec![value]);
+    let sent = app_with(vec![daemon]);
+    // A typed prompt has the bar in the accent; a prompt of the daemon has
+    // the bar in the colour of information and its label.
+    assert_eq!(colour_at(&typed, "▎ prompt t1"), Color::Magenta);
+    assert_eq!(colour_at(&sent, "▎ Developer"), Color::Blue);
+    // An open question waits for a person: the warning colour and its mark.
+    assert_eq!(colour_at(&typed, "◇ Question"), Color::Yellow);
+    // The brief is a folded row of the system; an answer has no head.
+    assert_eq!(
+        count(&draw(&typed, 90, 40), "▸ System instructions · 1 line"),
+        1
+    );
+    assert_eq!(colour_at(&typed, "Thanks."), Color::Reset);
+    for label in ["● Assistant", "❯ User", "◆ System"] {
+        assert_eq!(count(&draw(&typed, 90, 40), label), 0, "{label}");
     }
 }
 
@@ -6865,11 +6927,11 @@ fn a_run_with_only_thoughts_is_labelled_thinking() {
     thinking["completed"] = json!(0);
     let value = turn("t1", "completed", json!({"segments": [thinking]}));
     let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT).join("\n");
-    assert!(screen.contains("▸ Thinking · 2s"), "{screen}");
-    assert!(!screen.contains("Tools"), "{screen}");
+    assert!(screen.contains("▸ Thinking "), "{screen}");
+    assert!(!screen.contains("tool"), "{screen}");
     let value = turn("t1", "completed", json!({"segments": [one_run()]}));
     let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT).join("\n");
-    assert!(screen.contains("▸ Tools · 1 done"), "{screen}");
+    assert!(screen.contains("▸ 1 tool "), "{screen}");
 }
 
 #[test]
@@ -6877,7 +6939,7 @@ fn run_handles_and_turn_dividers_draw_at_full_contrast() {
     use ratatui::style::Modifier;
     let app = app_with(vec![a_turn_of_every_block()]);
     let drawn = buffer(&app, WIDTH, HEIGHT);
-    for text in ["─ ", "Tools"] {
+    for text in ["─ ", "1 tool"] {
         let style = style_of(&drawn, text);
         assert!(!style.add_modifier.contains(Modifier::DIM), "{text}");
         assert_ne!(style.fg, Some(ratatui::style::Color::DarkGray), "{text}");
@@ -6931,7 +6993,16 @@ fn a_closed_form_draws_every_field_from_the_trajectory() {
             "count":{"type":"integer","title":"Count","description":"How many"}}},
         "answers":{"color":"blue","count":3}
     }));
-    let screen = draw(&app_with(vec![value]), 90, 40).join("\n");
+    // Closed, the form is one row of its answers; open, it is whole.
+    let app = app_with(vec![value]);
+    let folded = draw(&app, 90, 40);
+    assert_eq!(
+        count(&folded, "▸ ✓ Answered · color: blue · count: 3"),
+        1,
+        "{folded:#?}"
+    );
+    assert_eq!(count(&folded, "Pick a color"), 0, "{folded:#?}");
+    let screen = draw(&questions_opened(app), 90, 40).join("\n");
     for text in [
         "Color",
         "Pick a color",
@@ -6949,7 +7020,7 @@ fn a_closed_form_draws_every_field_from_the_trajectory() {
 fn a_closed_form_of_untitled_fields_names_each_by_its_key() {
     let value = a_question_then_a_message(json!({"state":"declined","question":"Configure limits",
         "form":{"properties":{"cpu":{"type":"integer"},"memory":{"type":"integer"}}}}));
-    let screen = draw(&app_with(vec![value]), 90, 40).join("\n");
+    let screen = draw(&questions_opened(app_with(vec![value])), 90, 40).join("\n");
     for text in ["cpu", "memory"] {
         assert!(screen.contains(text), "{text}: {screen}");
     }
@@ -6978,7 +7049,7 @@ fn reopened_forms_keep_multi_select_custom_fields_and_closed_states() {
                 "pick_custom":{"type":"string","title":"Own color","description":"Add another color"}}}}));
         // Each new App reconstructs the transcript from its snapshot alone.
         for _ in 0..2 {
-            let screen = draw(&app_with(vec![value.clone()]), 90, 40).join("\n");
+            let screen = draw(&questions_opened(app_with(vec![value.clone()])), 90, 40).join("\n");
             for text in ["Colors", "Red", "Blue", "Own color", "Add another color"] {
                 assert!(screen.contains(text), "{text}: {screen}");
             }
@@ -7065,21 +7136,31 @@ fn a_selected_message_marks_its_head_and_body_and_keeps_the_actor_colour() {
         "t1",
         "completed",
         json!({
+            "prompt": {"id": "t1", "source": "console", "prompt_kind": null,
+                       "content": [{"type": "text", "text": "Head text\n\nBody text"}]},
             "segments":[{"type":"message","id":"m1"}],
             "steps":[message_step("m1", "Visible text")]
         }),
     )]);
     let before = buffer(&app, WIDTH, HEIGHT);
-    let colour = style_of(&before, "● Assistant").fg;
-    app.event(click(row_of(&rows(&before), "Visible text")));
+    let colour = style_of(&before, "▎ Head text").fg;
+    assert_eq!(colour, Some(ratatui::style::Color::Magenta));
+    app.event(click(row_of(&rows(&before), "Body text")));
     let selected = buffer(&app, WIDTH, HEIGHT);
-    for text in ["● Assistant", "Visible text"] {
+    for text in ["▎ Head text", "Head text", "Body text"] {
         assert_eq!(
             style_of(&selected, text).bg,
             Some(ratatui::style::Color::Rgb(40, 44, 52))
         );
     }
-    assert_eq!(style_of(&selected, "● Assistant").fg, colour);
+    assert_eq!(style_of(&selected, "▎ Head text").fg, colour);
+    // An answer of the agent is selected the same way, by a click on it.
+    app.event(click(row_of(&rows(&selected), "Visible text")));
+    let selected = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&selected, "Visible text").bg,
+        Some(ratatui::style::Color::Rgb(40, 44, 52))
+    );
 }
 
 #[test]
@@ -7093,9 +7174,9 @@ fn a_selected_run_marks_its_open_steps_too() {
         }),
     )]);
     let screen = draw(&app, WIDTH, HEIGHT);
-    app.event(click(row_of(&screen, "Tools")));
+    app.event(click(row_of(&screen, "Ran 1 command")));
     let selected = buffer(&app, WIDTH, HEIGHT);
-    for text in ["Tools", "Selected command"] {
+    for text in ["Ran 1 command", "Selected command"] {
         assert_eq!(
             style_of(&selected, text).bg,
             Some(ratatui::style::Color::Rgb(40, 44, 52))
@@ -7153,4 +7234,340 @@ fn the_key_list_names_scroll_keys_selection_and_current_transcript_items() {
     }
     assert!(!text.contains("its turn"));
     assert!(!text.contains("close a turn"));
+}
+
+#[tokio::test]
+async fn a_new_permission_starts_on_the_option_that_allows_once_and_tags_lasting_answers() {
+    let mut asking = permission();
+    asking["options"] = json!([
+        {"id": "always", "name": "Always allow", "kind": "allow_always"},
+        {"id": "once", "name": "Allow", "kind": "allow_once"},
+        {"id": "no", "name": "Reject", "kind": "reject_once"},
+        {"id": "never", "name": "Always reject", "kind": "reject_always"}
+    ]);
+    let asked = turn(
+        "t1",
+        "running",
+        json!({"attention": [asking.clone()], "steps": [asking]}),
+    );
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![snap(1, vec![asked])],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    // Enter on a new request allows once, never for good.
+    assert_eq!(*stub.sent.lock().unwrap(), ["once"]);
+    let rule = screen
+        .iter()
+        .position(|row| row.starts_with("─ ◇ permission ─"))
+        .unwrap();
+    assert_eq!(
+        screen[rule + 3..rule + 7],
+        [
+            "    1. Always allow · remembered",
+            "  ❯ 2. Allow",
+            "    3. Reject",
+            "    4. Always reject · remembered",
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn a_failed_call_stays_under_its_closed_run_and_the_handle_says_what_the_run_did() {
+    let read = |id: &str, path: &str| {
+        step(
+            "tool_call",
+            id,
+            "t1",
+            json!({"title": format!("Read {path}"), "kind": "read", "status": "completed",
+                   "subject": path, "ended_at": "2026-11-27T10:00:01Z"}),
+        )
+    };
+    let search = step(
+        "tool_call",
+        "s1",
+        "t1",
+        json!({"title": "grep frame", "kind": "search", "status": "completed",
+               "subject": "frame", "ended_at": "2026-11-27T10:00:01Z"}),
+    );
+    let edit = step(
+        "tool_call",
+        "e1",
+        "t1",
+        json!({"title": "Edit src/a.rs", "kind": "edit", "status": "completed",
+               "subject": "src/a.rs", "diff_stat": {"files": 1, "added": 24, "removed": 6},
+               "ended_at": "2026-11-27T10:00:01Z"}),
+    );
+    let mut failed = call("x1", "t1", "cargo test", "failed");
+    failed["subject"] = json!("cargo test");
+    let explored = json!({"type":"run","id":"r1","before":"m1","steps":3,"messages":0,"questions":0,
+        "completed":3,"failed":0,"cancelled":0,"interrupted":0,"running":0,
+        "started_at":"2026-11-27T10:00:00Z","ended_at":"2026-11-27T10:00:04Z"});
+    let changed = json!({"type":"run","id":"e1","before":null,"steps":2,"messages":0,"questions":0,
+        "completed":1,"failed":1,"cancelled":0,"interrupted":0,"running":0,
+        "started_at":"2026-11-27T10:00:05Z","ended_at":"2026-11-27T10:00:07Z"});
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments": [explored, {"type":"message","id":"m1"}, changed],
+            "steps": [read("r1", "src/a.rs"), read("r2", "src/b.rs"), search,
+                      message_step("m1", "Found it."), edit, failed]
+        }),
+    );
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+    let handle = |text: &str| {
+        screen
+            .iter()
+            .find(|row| row.starts_with(&format!("  ▸ {text}")))
+            .unwrap_or_else(|| panic!("no {text:?}: {screen:#?}"))
+            .clone()
+    };
+    // Reads and searches alone explore; the tail holds the lines an edit
+    // changed and the time, at the right edge.
+    assert!(handle("Explored 2 files · 1 search").ends_with(" 4s"));
+    let changed = handle("Edited 1 file · ran 1 command · 1 failed");
+    assert!(changed.ends_with(" +24 -6 2s"), "{changed:?}");
+    assert_eq!(
+        changed.chars().count(),
+        usize::from(WIDTH) - 2,
+        "{changed:?}"
+    );
+    // The closed run keeps its failed call in sight, and only it.
+    assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "src/a.rs"), 0, "{screen:#?}");
+}
+
+#[test]
+fn a_long_prompt_shows_its_first_rows_until_it_is_opened() {
+    let long: String = (1..=20).map(|n| format!("Line {n}\n\n")).collect();
+    let mut value = done("t1", &long, "Done.");
+    value["segments"] = json!([{"type":"message","id":"m1"}]);
+    value["shown"] = json!([message_step("m1", "Done.")]);
+    let mut app = app_with(vec![value]);
+    let screen = draw(&app, WIDTH, 60);
+    assert_eq!(count(&screen, "▎ Line 4"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "▎ Line 5"), 0, "{screen:#?}");
+    // Twenty paragraphs are thirty-nine rows; the first eight show.
+    assert_eq!(count(&screen, "▎ … 31 more lines"), 1, "{screen:#?}");
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Home));
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, WIDTH, 60);
+    assert_eq!(count(&screen, "▎ Line 20"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "more lines"), 0, "{screen:#?}");
+}
+
+#[test]
+fn a_brief_is_one_folded_row_that_enter_opens_and_left_closes() {
+    let mut value = done("t1", "Fix it", "Done.");
+    value["prompt"]["brief"] = json!("You are the **engineer**.\n\nRead the rules first.");
+    value["segments"] = json!([{"type":"message","id":"m1"}]);
+    value["shown"] = json!([message_step("m1", "Done.")]);
+    let mut app = app_with(vec![value]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        count(&screen, "▸ System instructions · 3 lines"),
+        1,
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "engineer"), 0, "{screen:#?}");
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Home));
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        count(&screen, "▾ System instructions · 3 lines"),
+        1,
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "  You are the engineer."), 1, "{screen:#?}");
+    app.event(key(KeyCode::Left));
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "engineer"), 0);
+}
+
+/// A session of a developer seat with a plan and the two subagents of
+/// [`explore_and_review`], one of them still running.
+fn a_planned_session_with_subagents() -> App {
+    let mut app = in_state("running", Some("t1"), vec![running("t1", "Work", vec![])]);
+    let mut snapshot = snapshot(2, vec![running("t1", "Work", vec![])]);
+    snapshot.session = app.view.as_ref().unwrap().session().clone();
+    let [review, _] = explore_and_review();
+    let explore = subagent("sub1", "t1", "Explore", "running", "2026-11-27T10:00:00Z");
+    snapshot.subagents = [explore, review]
+        .into_iter()
+        .map(|value| serde_json::from_value(value).unwrap())
+        .collect();
+    snapshot.plans = vec![
+        serde_json::from_value(json!({
+            "plan_id": "p1", "variant": "entries", "markdown": null, "path": null,
+            "turn_id": "t1", "removed": false, "updated_at": "2026-11-27T10:00:00Z",
+            "entries": [
+                {"content": "Read the code", "status": "completed", "priority": null},
+                {"content": "Write the test", "status": "in_progress", "priority": null},
+                {"content": "Review", "status": "pending", "priority": null}
+            ]
+        }))
+        .unwrap(),
+    ];
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    app
+}
+
+#[test]
+fn a_wide_terminal_shows_the_sidebar_and_the_row_and_plan_line_do_not_repeat_it() {
+    let mut app = a_planned_session_with_subagents();
+    let wide = super::sidebar::FROM;
+    let screen = draw_whole(&app, wide, 40);
+    let side = |row: &String| {
+        row.split_once(crate::theme::SIDE_RULE)
+            .map(|(_, side)| side.trim().to_string())
+    };
+    let sidebar: Vec<String> = screen.iter().filter_map(side).collect();
+    for expected in [
+        "SESSION",
+        "Opus 5.5 · Code",
+        "$0.42 reported",
+        "CONTEXT",
+        "45% · 90k of 200k",
+        "12k in · 3.1k out",
+        "PLAN · 1/3",
+        "AGENTS · 1 running · 1 failed",
+    ] {
+        assert!(
+            sidebar.iter().any(|row| row == expected),
+            "{expected}: {sidebar:#?}"
+        );
+    }
+    let bar = sidebar.iter().find(|row| row.contains('█')).unwrap();
+    assert_eq!(bar, &format!("{}{}", "█".repeat(9), "░".repeat(11)));
+    for entry in ["☑ Read the code", "◐ Write the test", "☐ Review"] {
+        assert!(
+            sidebar.iter().any(|row| row == entry),
+            "{entry}: {sidebar:#?}"
+        );
+    }
+    assert!(
+        sidebar
+            .iter()
+            .any(|row| row.starts_with("◐ Explore") && row.ends_with("3 steps"))
+    );
+    assert!(sidebar.iter().any(|row| row.starts_with("✗ Review")));
+    // The plan line and the model, context and cost of the row are in the
+    // sidebar, so they show once.
+    assert_eq!(count(&screen, "plan 1/3"), 0, "{screen:#?}");
+    let row = bottom_row(&screen);
+    for absent in ["Opus 5.5", "context", "$0.42"] {
+        assert!(!row.contains(absent), "{row}");
+    }
+    assert!(row.contains("1 agent running"), "{row}");
+
+    // A click on a subagent of the sidebar opens its tab.
+    let at = screen
+        .iter()
+        .position(|row| side(row).is_some_and(|side| side.starts_with("✗ Review")))
+        .unwrap();
+    app.event(TermEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: wide - 10,
+        row: u16::try_from(at).unwrap(),
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!(app.tab.as_deref(), Some("sub2"));
+
+    // Ctrl-B hides it; one column narrower it does not show at all.
+    app.event(ctrl('b'));
+    let hidden = draw_whole(&app, wide, 40);
+    assert!(
+        hidden
+            .iter()
+            .all(|row| !row.contains(crate::theme::SIDE_RULE))
+    );
+    assert!(bottom_row(&hidden).contains("Opus 5.5"));
+    app.event(ctrl('b'));
+    let narrow = draw_whole(&app, wide - 1, 40);
+    assert!(
+        narrow
+            .iter()
+            .all(|row| !row.contains(crate::theme::SIDE_RULE))
+    );
+    assert_eq!(count(&narrow, "plan 1/3"), 1, "{narrow:#?}");
+}
+
+#[test]
+fn the_status_row_counts_the_subagents_that_run_and_drops_them_after_the_hint() {
+    let app = a_planned_session_with_subagents();
+    let row = bottom_row(&draw(&app, 100, HEIGHT));
+    assert!(row.contains(" · 1 agent running · "), "{row}");
+    // Narrow, the keys hint goes before the count of agents.
+    let narrow = (20..100u16)
+        .rev()
+        .find(|width| !bottom_row(&draw(&app, *width, HEIGHT)).contains("? keys"))
+        .unwrap();
+    assert!(
+        bottom_row(&draw(&app, narrow, HEIGHT)).contains("1 agent running"),
+        "{}",
+        bottom_row(&draw(&app, narrow, HEIGHT))
+    );
+}
+
+#[test]
+fn the_box_with_the_keys_has_the_accent_on_its_top_rule_and_its_prompt() {
+    use ratatui::style::{Color, Modifier};
+    let mut app = app_with(vec![done("t1", "Work", "Done.")]);
+    let input_rule = |drawn: &Buffer| {
+        let screen = rows(drawn);
+        let y = screen.iter().position(|row| row.starts_with("❯ ")).unwrap();
+        (
+            drawn[(0, u16::try_from(y - 1).unwrap())].style(),
+            drawn[(0, u16::try_from(y).unwrap())].style(),
+        )
+    };
+    let (rule, prompt) = input_rule(&buffer(&app, WIDTH, HEIGHT));
+    assert_eq!(
+        (rule.fg, prompt.fg),
+        (Some(Color::Magenta), Some(Color::Magenta))
+    );
+    app.event(key(KeyCode::Tab));
+    let (rule, prompt) = input_rule(&buffer(&app, WIDTH, HEIGHT));
+    assert!(rule.add_modifier.contains(Modifier::DIM) && rule.fg != Some(Color::Magenta));
+    assert!(prompt.add_modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn an_empty_transcript_says_what_the_box_does_and_where_the_keys_are() {
+    let screen = draw(&app_with(vec![]), WIDTH, HEIGHT);
+    assert_eq!(
+        screen[..2],
+        [
+            "No turn yet. What you type below is the first prompt.",
+            "Enter sends · / lists the commands · ? lists the keys",
+        ],
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn prose_wraps_at_a_hundred_columns_on_a_wide_terminal() {
+    let long = "word ".repeat(80);
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments": [{"type":"message","id":"m1"}],
+        "shown": [message_step("m1", &long)]}),
+    );
+    let screen = draw(&app_with(vec![value]), 139, 40);
+    let widest = screen
+        .iter()
+        .filter(|row| row.contains("word"))
+        .map(|row| row.chars().count())
+        .max()
+        .unwrap();
+    // Two columns of indent and a hundred of prose, with the last word whole.
+    assert!((96..=102).contains(&widest), "{widest}: {screen:#?}");
 }

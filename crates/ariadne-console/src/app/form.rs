@@ -22,7 +22,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::fields::{self, FieldKind, FormChoice, FormField};
 use crate::markdown::Memo;
-use crate::theme::{self, ASK, DIM, FAIL, FRAME, PICKED};
+use crate::theme::{self, ACCENT, DIM, FAIL, FRAME, PICKED, WARNING};
 
 use super::{Action, App};
 use crate::wrap;
@@ -234,9 +234,9 @@ fn rule(label: &str, width: usize) -> Line<'static> {
     if room == 0 {
         return Line::from(Span::styled(theme::RULE.repeat(width), FRAME));
     }
-    let label = wrap::clip(label, room);
+    let label = wrap::clip(&format!("{} {label}", theme::WAITS), room);
     let rest = room.saturating_sub(label.width());
-    let mut spans = vec![Span::styled(lead, FRAME), Span::styled(label, ASK)];
+    let mut spans = vec![Span::styled(lead, FRAME), Span::styled(label, WARNING)];
     if rest > 0 {
         spans.push(Span::styled(
             format!(" {}", theme::RULE.repeat(rest - 1)),
@@ -281,7 +281,7 @@ fn choice_lines(
     let style = if highlighted { PICKED } else { Style::new() };
     let mut lines = hung(memo, title, &lead, style, style, width);
     if recommended {
-        lines.extend(hung(memo, "recommended", "    ", ASK, ASK, width));
+        lines.extend(hung(memo, "recommended", "    ", ACCENT, ACCENT, width));
     }
     if let Some(description) = &choice.description {
         lines.extend(hung(memo, description, "    ", DIM, DIM, width));

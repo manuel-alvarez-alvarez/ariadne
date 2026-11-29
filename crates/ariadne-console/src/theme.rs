@@ -6,46 +6,66 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
+// The palette is semantic and has six roles. Each role is one of the
+// sixteen colours of the terminal, so the terminal's own theme decides each
+// hue, and a light and a dark theme both read. The daemon terminal route
+// asks the terminal nothing, so the console cannot learn its background and
+// paints no surface of its own (DESIGN.md, "Colour").
+//
+// - Accent: focus, the selection, the user's own voice and what a key acts on.
+// - Active: work in progress.
+// - Success: a done step and an added line.
+// - Warning: something waits for a person, or is near a limit.
+// - Error: a failure and a removed line.
+// - Muted: routine operations and metadata.
+//
+// Identity comes from words and marks, never from a colour alone: a role
+// colour is always next to a glyph or a word that says the same thing.
+
+pub const ACCENT: Style = Style::new().fg(Color::Magenta);
+pub const ACTIVE: Style = Style::new().fg(Color::Cyan);
+pub const SUCCESS: Style = Style::new().fg(Color::Green);
+/// A warning: a question waiting on a person, a context near its end.
+pub const WARNING: Style = Style::new().fg(Color::Yellow);
+pub const FAIL: Style = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
+pub const DIM: Style = Style::new().add_modifier(Modifier::DIM);
+
 /// Background for prose supplied as untrusted data. Dim text does not read on
 /// it, so it takes the dim away from the text it covers.
 pub const UNTRUSTED: Style = Style::new()
     .bg(Color::DarkGray)
     .remove_modifier(Modifier::DIM);
-pub const USER: Style = Style::new().fg(Color::Cyan);
+/// The bar and the marks of what the user typed.
+pub const USER: Style = ACCENT;
 /// The text of a typed prompt: the terminal's own foreground, bold, so it
 /// reads on a dark and a light theme alike. The bar and the marker carry the
 /// user's colour.
 pub const PROMPT: Style = Style::new().add_modifier(Modifier::BOLD);
-/// A prompt the daemon sent: the user's colour, dimmed — it was said to the
-/// agent on the user's behalf, not by them.
-pub const DAEMON: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::DIM);
-pub const AGENT: Style = Style::new().fg(Color::Green);
-pub const TOOL: Style = Style::new().fg(Color::Yellow);
-pub const PLAN: Style = Style::new().fg(Color::Blue);
-pub const ASK: Style = Style::new().fg(Color::Magenta);
+/// A prompt the daemon sent: said to the agent on the user's behalf, not by
+/// them, so its bar is the colour of information.
+pub const DAEMON: Style = Style::new().fg(Color::Blue);
+/// The icon of a kind of call: routine, so it is quiet. Its state mark
+/// carries the colour.
+pub const ICON: Style = DIM;
 /// The question of a permission picker, and the option it is on.
 pub const QUESTION: Style = Style::new().add_modifier(Modifier::BOLD);
-pub const PICKED: Style = Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD);
+pub const PICKED: Style = ACCENT.add_modifier(Modifier::BOLD);
 /// The rules that frame the picker.
 pub const FRAME: Style = Style::new().add_modifier(Modifier::DIM);
-/// A warning: a question waiting on a person, a context near its end.
-pub const WARNING: Style = Style::new().fg(Color::Yellow);
-pub const FAIL: Style = Style::new().fg(Color::Red).add_modifier(Modifier::BOLD);
-pub const DIM: Style = Style::new().add_modifier(Modifier::DIM);
 /// A tool's output body: the terminal's own foreground, not dimmed. A file's
 /// contents, a compiler error and a failing test all land here, and it is
 /// the text a reader most wants — dimming it would make it the hardest to
 /// read.
 pub const OUTPUT: Style = Style::new();
-/// Markdown headings separate the parts of an agent answer.
-pub const HEADING: Style = Style::new()
-    .fg(Color::Cyan)
-    .add_modifier(Modifier::BOLD.union(Modifier::UNDERLINED));
-/// A table's header row: a heading's colour, bold, and not underlined — the
-/// rule drawn under the row is its line, and an underline would be a second.
-pub const TABLE_HEADER: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-/// Markdown code spans and blocks use one quiet, distinct colour.
-pub const CODE: Style = Style::new().fg(Color::Yellow);
+/// Markdown headings separate the parts of an agent answer. Weight, not
+/// colour, marks them, so an answer reads as one document.
+pub const HEADING: Style = Style::new().add_modifier(Modifier::BOLD.union(Modifier::UNDERLINED));
+/// A table's header row: bold, and not underlined — the rule drawn under the
+/// row is its line, and an underline would be a second.
+pub const TABLE_HEADER: Style = Style::new().add_modifier(Modifier::BOLD);
+/// Markdown code spans and blocks use one quiet, distinct colour, which no
+/// state uses.
+pub const CODE: Style = Style::new().fg(Color::Blue);
 /// A fenced block in a language its grammar knows, coloured by what each
 /// part of a line is. The eight ANSI colours alone, so the terminal's own
 /// theme decides each hue; what is none of these is plain.
@@ -58,7 +78,7 @@ pub const CODE_PLAIN: Style = Style::new();
 /// Markdown structure is context, not the answer itself.
 pub const MARK: Style = Style::new().add_modifier(Modifier::DIM);
 /// The lines of a diff: added, removed, the hunk header, and the file header.
-pub const ADDED: Style = Style::new().fg(Color::Green);
+pub const ADDED: Style = SUCCESS;
 pub const REMOVED: Style = Style::new().fg(Color::Red);
 pub const HUNK: Style = Style::new().fg(Color::Cyan);
 pub const FILE: Style = Style::new().add_modifier(Modifier::BOLD);
@@ -77,8 +97,14 @@ pub const SESSION_ENDED: &str = "■";
 /// Where a block starts: what was typed, and what went wrong. A typed prompt
 /// has the input box's glyph.
 pub const USER_MARKER: &str = "❯ ";
+/// The bar down the left edge of a prompt: what the user typed, and what the
+/// daemon said for them. Its colour tells the two apart, and a prompt of the
+/// daemon has its label too.
+pub const PROMPT_BAR: &str = "▎";
 /// One speaker of the transcript: the glyph and the label that head its
-/// message, and the style of that head. Each has its own glyph and colour.
+/// message, and the style of that head. A brief has no glyph: it is one
+/// folded row. An answer of the agent has no actor at all: it reads as a
+/// document.
 pub struct Actor {
     pub label: &'static str,
     pub glyph: &'static str,
@@ -86,30 +112,29 @@ pub struct Actor {
 }
 
 pub const SYSTEM_ACTOR: Actor = Actor {
-    label: "System",
-    glyph: "◆",
-    style: Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+    label: "System instructions",
+    glyph: "",
+    style: DIM,
 };
 pub const USER_ACTOR: Actor = Actor {
     label: "User",
-    glyph: "❯",
+    glyph: PROMPT_BAR,
     style: USER,
 };
 pub const DEVELOPER_ACTOR: Actor = Actor {
     label: "Developer",
-    glyph: "»",
-    style: Style::new().fg(Color::Blue),
-};
-pub const ASSISTANT_ACTOR: Actor = Actor {
-    label: "Assistant",
-    glyph: "●",
-    style: AGENT,
+    glyph: PROMPT_BAR,
+    style: DAEMON,
 };
 pub const QUESTION_ACTOR: Actor = Actor {
     label: "Question",
-    glyph: "?",
-    style: ASK,
+    glyph: WAITS,
+    style: WARNING,
 };
+
+/// The mark of what waits for a person: an open question and a pending
+/// permission.
+pub const WAITS: &str = "◇";
 
 /// The tag of a typed prompt the daemon has not taken yet.
 pub const QUEUED: &str = "queued";
@@ -132,6 +157,8 @@ pub const CANCELLED: &str = "⊘";
 /// The marks of a closed and an open item.
 pub const FOLDED: &str = "▸ ";
 pub const UNFOLDED: &str = "▾ ";
+/// The rule down the left edge of the sidebar.
+pub const SIDE_RULE: &str = "┊";
 /// A boundary between turns in the transcript.
 pub const TURN_DIVIDER: &str = "─";
 
@@ -208,7 +235,6 @@ mod tests {
             (INPUT_RULE, "a boundary"),
             (RULE, "a boundary"),
             (SUBAGENT, "a subagent"),
-            (USER_ACTOR.glyph, "the user's"),
             (SEPARATOR, "a separator"),
             ("…", "omitted or forthcoming text"),
             ("↓", "more below"),
@@ -226,37 +252,22 @@ mod tests {
         marks.push((KIND_FALLBACK, "a call of another kind"));
         marks.push((GROUP, "a group of calls"));
         marks.push((SESSION_IDLE, "a session that waits"));
-        marks.push((SYSTEM_ACTOR.glyph, "the system's"));
-        marks.push((DEVELOPER_ACTOR.glyph, "the developer's"));
-        marks.push((ASSISTANT_ACTOR.glyph, "the assistant's"));
-        marks.push((QUESTION_ACTOR.glyph, "waits for an answer"));
+        marks.push((QUESTION_ACTOR.glyph, "waits for a person"));
+        marks.push((WAITS, "waits for a person"));
         marks.push((SESSION_ENDED, "a session that ended"));
-        marks.push(("?", "waits for an answer"));
         marks.push(("∙", "a note"));
         marks.push(("·", "a separator"));
-        let actors = [
-            SYSTEM_ACTOR,
-            USER_ACTOR,
-            DEVELOPER_ACTOR,
-            ASSISTANT_ACTOR,
-            QUESTION_ACTOR,
-        ];
-        for (at, actor) in actors.iter().enumerate() {
-            for other in &actors[at + 1..] {
-                assert!(
-                    actor.glyph != other.glyph,
-                    "{} and {}",
-                    actor.label,
-                    other.label
-                );
-                assert!(
-                    actor.style.fg != other.style.fg,
-                    "{} and {} share a colour",
-                    actor.label,
-                    other.label
-                );
-            }
-        }
+        marks.push((PROMPT_BAR, "a prompt"));
+        marks.push((USER_ACTOR.glyph, "a prompt"));
+        marks.push((DEVELOPER_ACTOR.glyph, "a prompt"));
+        marks.push((SIDE_RULE, "a boundary"));
+        // A brief has no glyph: it is a folded row.
+        assert!(SYSTEM_ACTOR.glyph.is_empty());
+        // A typed prompt and a prompt of the daemon share the bar, and their
+        // colours and the label of the daemon's tell them apart.
+        assert!(USER_ACTOR.style.fg != DEVELOPER_ACTOR.style.fg);
+        // The colour of what waits for a person is the warning colour.
+        assert_eq!(QUESTION_ACTOR.style, WARNING);
         // A move names the old place and the new, as a renamed file does.
         let rename = "→";
 
