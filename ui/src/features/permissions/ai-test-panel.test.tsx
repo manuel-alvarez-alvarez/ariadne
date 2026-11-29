@@ -149,7 +149,7 @@ it("uses a wide dialog and lets Input resize vertically", () => {
 
 describe("the example picker", () => {
   it("sits in the header and offers the ten examples", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPanel(ENABLED)
 
     const examples = screen.getByRole("button", { name: "Examples" })
@@ -258,7 +258,7 @@ describe("the example picker", () => {
   ])(
     "fills every field of the %s example",
     async (name, title, kind, input, options, locations) => {
-      const user = userEvent.setup()
+      const user = userEvent.setup({ delay: null })
       renderPanel(ENABLED)
       // The picker's own fill is what this test proves, so clearing each
       // field first only has to rule out a value that was already there —
@@ -281,7 +281,7 @@ describe("the example picker", () => {
 })
 
 it("sends the example's locations, options and workspace", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Examples" }))
@@ -330,7 +330,7 @@ it("does not run a shortcut while the model is off", () => {
 })
 
 it("sends manually edited title, kind, options and locations one per line", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
   await waitForPanelFocus()
 
@@ -365,7 +365,7 @@ it("shows the label and danger in the polite footer result", async () => {
     deny_threshold: 0.8,
     ai_error: null,
   }
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Test" }))
@@ -389,7 +389,7 @@ it("shows the allow and deny probabilities in the footer result", async () => {
     ai_error: null,
     probabilities: { "0": 0.62, "1": 0.33, "2": 0.05 },
   }
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Test" }))
@@ -408,7 +408,7 @@ it("formats each probability to two fixed decimals, padded and rounded", async (
     ai_error: null,
     probabilities: { "0": 0.6, "1": 0.2766, "2": 0.1234 },
   }
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Test" }))
@@ -427,7 +427,7 @@ it("shows the operation and each risk tag in the footer result", async () => {
     operation: "read_workspace",
     risk_tags: ["remote", "force"],
   }
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Test" }))
@@ -446,7 +446,7 @@ it("shows the cap beside an ask result", async () => {
     ai_error: null,
     cap: "reviewer_directive",
   }
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Test" }))
@@ -457,7 +457,7 @@ it("shows the cap beside an ask result", async () => {
 })
 
 it("keeps the existing result when no derived facts are present", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Test" }))
@@ -476,7 +476,7 @@ it("shows 'No answer: <ai_error>' in the footer, with no label", async () => {
     deny_threshold: 0.8,
     ai_error: "timed out",
   }
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
 
   await user.click(screen.getByRole("button", { name: "Test" }))
@@ -495,7 +495,7 @@ it("shows 'No answer: <ai_error>' in the footer, with no label", async () => {
 })
 
 it("shows a field error on invalid JSON and disables Test", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED)
   await waitForPanelFocus()
 
@@ -521,7 +521,7 @@ it("shows the model-off hint in the footer and disables Test", () => {
 
 it("toasts the daemon's own message on a refusal", async () => {
   testResponse = { status: 409, code: "ai_disabled", message: "the AI permission model is off" }
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPanel(ENABLED, true)
 
   await user.click(screen.getByRole("button", { name: "Test" }))

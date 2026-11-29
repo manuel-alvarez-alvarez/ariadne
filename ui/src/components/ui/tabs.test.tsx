@@ -79,7 +79,7 @@ it("names the word in a tooltip when the word is hidden", async () => {
     </Tabs>,
   )
 
-  await userEvent.hover(screen.getByRole("tab", { name: "Diff" }))
+  await userEvent.setup({ delay: null }).hover(screen.getByRole("tab", { name: "Diff" }))
   await waitFor(() =>
     expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe("Diff"),
   )

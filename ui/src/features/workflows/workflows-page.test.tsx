@@ -169,7 +169,7 @@ describe("the combobox", () => {
   })
 
   it("groups shipped workflows apart from user workflows and shows their columns", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -184,7 +184,7 @@ describe("the combobox", () => {
   })
 
   it("narrows by a step's title even where the name shares none of its words", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -199,7 +199,7 @@ describe("the combobox", () => {
   })
 
   it("narrows by name, and says so when nothing is left", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -233,7 +233,7 @@ describe("the selection", () => {
   })
 
   it("puts a picked workflow in the URL and opens its editor below the combobox", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -245,7 +245,7 @@ describe("the selection", () => {
   })
 
   it("picks with the keyboard: open, filter, enter", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openComboboxWithKeyboard(user)
 
@@ -257,7 +257,7 @@ describe("the selection", () => {
   })
 
   it("picks with the keyboard: open, arrow, enter", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openComboboxWithKeyboard(user)
 
@@ -274,7 +274,7 @@ describe("the selection", () => {
   })
 
   it("closes on Escape, leaving the selection as it was", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openComboboxWithKeyboard(user)
 
@@ -287,7 +287,7 @@ describe("the selection", () => {
   })
 
   it("opens on the workflow a link named, so a mention of one leads here", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await screen.findByRole("button", { name: "Workflow" })
 
@@ -304,7 +304,7 @@ describe("the selection", () => {
   })
 
   it("says so when the URL names a workflow the daemon does not have", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.workflow("gone-since"))
     await screen.findByRole("button", { name: "Workflow" })
 
@@ -319,7 +319,7 @@ describe("the selection", () => {
 
 describe("leaving a dirty workflow", () => {
   it("asks before picking a different workflow from the combobox", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.workflow(SHIPPED.name))
     await editorFor(SHIPPED.name)
 
@@ -336,7 +336,7 @@ describe("leaving a dirty workflow", () => {
   })
 
   it("keeps the draft and stays, on Keep editing", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.workflow(SHIPPED.name))
     await editorFor(SHIPPED.name)
 
@@ -355,7 +355,7 @@ describe("leaving a dirty workflow", () => {
   })
 
   it("discards the draft and switches, on Discard", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.workflow(SHIPPED.name))
     await editorFor(SHIPPED.name)
 
@@ -371,11 +371,19 @@ describe("leaving a dirty workflow", () => {
   })
 
   it("asks before a route to another screen leaves a dirty workflow, too", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.workflow(SHIPPED.name))
     await editorFor(SHIPPED.name)
 
     await user.type(screen.getByRole("textbox", { name: "Document" }), "x")
+    // The page blocks a route once the editor reports the draft as dirty, which
+    // is when Save turns on; without a timer tick between the two steps the
+    // click would be ahead of it.
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    )
     await user.click(screen.getByRole("button", { name: "go to agents" }))
 
     const dialog = await screen.findByRole("dialog", { name: "Discard changes?" })

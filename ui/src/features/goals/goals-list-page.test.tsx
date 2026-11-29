@@ -70,7 +70,7 @@ it("leaves every status tab unselected for a custom selection", async () => {
 })
 
 it("sets each named segment in the URL and remembered filter", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = renderBoard("/goals")
   await waitFor(() => expect(goalRequests()).toContain(null))
 
@@ -101,7 +101,7 @@ it("ignores a status the daemon does not define", async () => {
 })
 
 it("puts a checked status in the URL and in the next request", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = renderBoard("/goals")
   await waitFor(() => expect(goalRequests().length).toBeGreaterThan(0))
 
@@ -118,7 +118,7 @@ it("puts a checked status in the URL and in the next request", async () => {
 })
 
 it("clears back to all statuses, dropping the param", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = renderBoard("/goals?status=active,completed")
   await waitFor(() => expect(goalRequests().length).toBeGreaterThan(0))
 
@@ -130,7 +130,7 @@ it("clears back to all statuses, dropping the param", async () => {
 })
 
 it("opens and toggles from the keyboard", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = renderBoard("/goals")
   await waitFor(() => expect(goalRequests().length).toBeGreaterThan(0))
 
@@ -163,7 +163,7 @@ function leaveAndComeBack() {
 }
 
 it("comes back to the filter the board was left with", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
   await waitFor(() => expect(goalRequests().length).toBeGreaterThan(0))
 
@@ -181,7 +181,7 @@ it("comes back to the filter the board was left with", async () => {
 })
 
 it("leaves a cleared filter cleared", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals?status=active")
   await waitFor(() => expect(goalRequests()).toContain("active"))
 
@@ -220,7 +220,7 @@ it("restores the filter under a panel the entry opened", async () => {
 })
 
 it("keeps the filter where a restart can find it", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
   await waitFor(() => expect(goalRequests().length).toBeGreaterThan(0))
 
@@ -235,7 +235,7 @@ it("keeps the filter where a restart can find it", async () => {
 })
 
 it("keeps the cached goals under a retryable warning when a refresh fails, and clears it on success", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { queryClient } = renderScreen(<GoalsListPage />, { route: "/goals" })
   await screen.findByText(GOAL.title)
 
@@ -297,7 +297,7 @@ it("narrows the board by title, and names only the search when nothing matches",
     aGoal({ id: "g2", title: "Fix billing" }),
     aGoal({ id: "g3", title: "Write docs" }),
   ])
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
 
   await screen.findByRole("link", { name: "Write docs" })
@@ -316,7 +316,7 @@ it("matches the title alone, not a repository path", async () => {
     aGoal({ id: "g1", title: "Fix login", repos: [web] }),
     aGoal({ id: "g2", title: "Write docs", repos: [web] }),
   ])
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
 
   await screen.findByRole("link", { name: "Fix login" })
@@ -342,7 +342,7 @@ it("narrows by the title search within the selected statuses", async () => {
         : []
     return Promise.resolve(jsonResponse(body))
   })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals?status=active")
 
   await screen.findByRole("link", { name: "Write docs" })
@@ -386,12 +386,12 @@ it("shows terminal tasks when leaving the Active filter", async () => {
   renderBoard("/goals?status=planning,active")
   expect(await screen.findByRole("heading", { name: "Tasks (0)" })).toBeTruthy()
   expect(screen.queryByText("Completed task")).toBeNull()
-  await userEvent.click(screen.getByRole("tab", { name: "All" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "All" }))
   expect(await screen.findByText("Completed task")).toBeTruthy()
 })
 
 it("offers one New menu: Goal opens the goal dialog with its N hint, Task the goal-less task dialog", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
 
   expect(screen.queryByRole("button", { name: "New goal" })).toBeNull()
@@ -406,7 +406,7 @@ it("offers one New menu: Goal opens the goal dialog with its N hint, Task the go
 })
 
 it("opens the goal-less task dialog from the Task item of the New menu", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderBoard("/goals")
 
   await user.click(await screen.findByRole("button", { name: "New" }))

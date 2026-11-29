@@ -30,7 +30,7 @@ it.each([
   ["finished", "Task finished before cancellation", "Finished"],
 ] as const)("reports cancellation response %s", async (status, message, label) => {
   feedback.mockClear()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const task = remote("in_progress")
   daemonFetch.mockImplementation(async (request: Request) =>
     request.url.endsWith("/cancel") ? jsonResponse({ ...task, status }) : jsonResponse([]),
@@ -54,7 +54,7 @@ it.each([
   ["in_progress", "In progress"],
 ] as const)("reports retry response %s", async (status, label) => {
   feedback.mockClear()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const task = remote("failed")
   daemonFetch.mockImplementation(async (request: Request) =>
     request.url.endsWith("/retry") ? jsonResponse({ ...task, status }) : jsonResponse([]),
@@ -73,7 +73,7 @@ it.each([
 
 it("reports a retry request awaiting worker acknowledgment", async () => {
   feedback.mockClear()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const task = remote("failed")
   daemonFetch.mockImplementation(async (request: Request) =>
     request.url.endsWith("/retry") ? jsonResponse(task) : jsonResponse([]),
@@ -90,7 +90,7 @@ it("reports a retry request awaiting worker acknowledgment", async () => {
 })
 
 it("draws Retry task as an icon whose tooltip says what a retry keeps", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const task = remote("failed")
   daemonFetch.mockImplementation(async () => jsonResponse([]))
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {

@@ -155,7 +155,7 @@ it("keeps the host of a goal chip and applies it only while that host is selecte
 })
 
 it("takes the host of a goal picked in a row, and Clear filters removes both chips", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts(BOTH)
   renderScreen(<SessionsPage />, { route: "/sessions?status=failed" })
 
@@ -214,7 +214,7 @@ async function consoleStream(): Promise<FakeEventSource> {
 }
 
 it("opens the trajectory stream of a remote session on its host and sends input there", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = boxSession()
   const stream = await consoleStream()
   expect(stream.url).toBe(`${BOX}/v1/sessions/${REMOTE.id}/trajectory/stream`)
@@ -331,7 +331,7 @@ it("names the host in the title of a sessions list that failed on a named host",
 })
 
 it("names the host in the title of an activity tab that failed on a named host", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({
     box: {
       [`/v1/sessions/${REMOTE.id}`]: REMOTE,

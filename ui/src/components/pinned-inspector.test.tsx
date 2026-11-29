@@ -88,7 +88,7 @@ it("keeps nested confirmations modal and gives Escape to the dialog first", asyn
       </PanelSheet>
     </InspectorLayoutContext.Provider>,
   )
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   fireEvent.click(screen.getByRole("button", { name: "Pin inspector" }))
   await user.click(screen.getByRole("button", { name: "Confirm action" }))
   await waitFor(() =>

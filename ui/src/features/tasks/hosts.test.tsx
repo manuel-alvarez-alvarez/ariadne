@@ -91,7 +91,7 @@ it("names the host of the task panel under any pick while a named host is listed
 })
 
 it("retries a failed task on the host the panel is open on", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = stubHosts({
     box: {
       [`/v1/tasks/${TASK.id}`]: TASK,
@@ -154,7 +154,7 @@ it("opens a dependency of a task of a named host on that host", async () => {
 })
 
 it("opens the source goal from a worker task through the matching daemon identity", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const remote = aTask({
     ...TASK,
     execution_context: {
@@ -185,7 +185,7 @@ it("opens the source goal from a worker task through the matching daemon identit
 })
 
 it("edits a worker draft using its saved workflow without a goal", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const remote = aTask({
     ...TASK,
     status: "pending",

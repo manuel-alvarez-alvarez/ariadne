@@ -79,7 +79,7 @@ describe("renaming", () => {
   })
 
   it("creates the dashboard's document under the new name, then deletes the old one", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { onOpenChange, onRenamed } = renderDialog()
 
     fireEvent.change(within(dialog()).getByLabelText("Name"), { target: { value: "" } })
@@ -101,7 +101,7 @@ describe("renaming", () => {
   })
 
   it("refuses a name of only spaces, before the daemon is asked", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderDialog()
 
     fireEvent.change(within(dialog()).getByLabelText("Name"), { target: { value: "" } })
@@ -113,7 +113,7 @@ describe("renaming", () => {
   })
 
   it("puts a name already taken on the name field, and never deletes the old dashboard", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => errorResponse(409, "conflict", "dashboard on-call is taken"))
     const { onOpenChange } = renderDialog()
 

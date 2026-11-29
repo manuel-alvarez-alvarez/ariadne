@@ -73,7 +73,7 @@ it("shows a skeleton in the pin picker until the catalog answers", async () => {
       onChange={() => {}}
     />,
   )
-  await userEvent.setup().click(screen.getByRole("button", { name: /Model/ }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: /Model/ }))
   skeleton("Loading catalog")
   expect(screen.queryByText("Loading the catalog…")).toBeNull()
 })

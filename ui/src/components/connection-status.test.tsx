@@ -84,7 +84,7 @@ it("shows danger once the daemon is unreachable, and stops pulsing", () => {
 
 it("details the URL, the uptime and the error in its tooltip", async () => {
   mountStatus()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.tab()
 
   expect(await screen.findByText("http://127.0.0.1:7676")).toBeTruthy()
@@ -93,7 +93,7 @@ it("details the URL, the uptime and the error in its tooltip", async () => {
 
 it("says why the connection went, once it is gone", async () => {
   mountStatus({ status: "disconnected", uptimeSecs: null, error: "no heartbeat from the daemon" })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.tab()
 
   expect(await screen.findByText("Daemon: disconnected")).toBeTruthy()
@@ -107,7 +107,7 @@ it("shows the dot alone in the rail, named by a tooltip instead of a label", asy
   expect(dot(button).contains("bg-status-done")).toBe(true)
   expect(button.getAttribute("aria-label")).toBe("Daemon status: ariadned 0.3.1")
 
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.hover(button)
   expect(await screen.findByText("ariadned 0.3.1")).toBeTruthy()
 })

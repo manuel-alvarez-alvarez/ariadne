@@ -186,7 +186,7 @@ describe("the combobox", () => {
   })
 
   it("groups the shipped skills apart from the ones you wrote", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -200,7 +200,7 @@ describe("the combobox", () => {
   })
 
   it("says what each skill is for, under its name", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -208,7 +208,7 @@ describe("the combobox", () => {
   })
 
   it("badges only a shipped skill somebody has rewritten", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -220,7 +220,7 @@ describe("the combobox", () => {
   })
 
   it("narrows by name or by what the skill is for, and says so when nothing is left", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -249,7 +249,7 @@ describe("the selection", () => {
   })
 
   it("puts a picked skill in the URL and opens its document", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
 
@@ -264,7 +264,7 @@ describe("the selection", () => {
   })
 
   it("opens on the skill a link named, so a mention of one leads here", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await screen.findByRole("button", { name: "Skill" })
 
@@ -275,7 +275,7 @@ describe("the selection", () => {
   })
 
   it("picks with the keyboard: open, filter, enter", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openComboboxWithKeyboard(user)
 
@@ -287,7 +287,7 @@ describe("the selection", () => {
   })
 
   it("picks with the keyboard: open, arrow, enter", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openComboboxWithKeyboard(user)
 
@@ -304,7 +304,7 @@ describe("the selection", () => {
   })
 
   it("closes on Escape, leaving the selection as it was", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openComboboxWithKeyboard(user)
 
@@ -326,7 +326,7 @@ describe("the selection", () => {
   })
 
   it("says so when the URL names a skill the daemon does not have", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill("gone-since"))
     await screen.findByRole("button", { name: "Skill" })
 
@@ -340,7 +340,7 @@ describe("the selection", () => {
   })
 
   it("shows one skill's document under one skill's name, never the last one's", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill(CODING.name))
     await editorFor("coding")
 
@@ -356,7 +356,7 @@ describe("the selection", () => {
 
 describe("leaving a dirty skill", () => {
   it("asks before switching to a different skill from the combobox", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill(CODING.name))
     await editorFor("coding")
 
@@ -373,7 +373,7 @@ describe("leaving a dirty skill", () => {
   })
 
   it("keeps the draft and stays, on Keep editing", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill(CODING.name))
     await editorFor("coding")
 
@@ -393,7 +393,7 @@ describe("leaving a dirty skill", () => {
   })
 
   it("discards the draft and switches, on Discard", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill(CODING.name))
     await editorFor("coding")
 
@@ -412,7 +412,7 @@ describe("leaving a dirty skill", () => {
   })
 
   it("asks before Back leaves a dirty skill, too", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await openCombobox(user)
     await user.click(row("coding"))
@@ -429,7 +429,7 @@ describe("leaving a dirty skill", () => {
   })
 
   it("asks before a route to another screen leaves a dirty skill, too", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill(CODING.name))
     await editorFor("coding")
 
@@ -443,7 +443,7 @@ describe("leaving a dirty skill", () => {
   })
 
   it("leaves a clean skill with no prompt", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill(CODING.name))
     await editorFor("coding")
 
@@ -461,7 +461,7 @@ describe("writing and deleting", () => {
    * screen's is where the new skill lands.
    */
   it("writes a skill from the dialog and opens it", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage()
     await screen.findByRole("button", { name: "Skill" })
 
@@ -483,7 +483,7 @@ describe("writing and deleting", () => {
   })
 
   it("deletes the selected skill and clears the selection", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage(paths.skill(MINE.name))
     await editorFor("api-design")
 

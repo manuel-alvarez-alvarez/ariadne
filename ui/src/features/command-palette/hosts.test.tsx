@@ -55,7 +55,7 @@ beforeEach(() => {
 afterEach(() => forgetHosts())
 
 it("lists the tasks of every selected host, and opens a row on its own host", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
@@ -69,7 +69,7 @@ it("lists the tasks of every selected host, and opens a row on its own host", as
 })
 
 it("names local on a local row under All", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
@@ -82,7 +82,7 @@ it("names local on a local row under All", async () => {
 
 it("names the host of every row under one picked host", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
@@ -105,7 +105,7 @@ it("offers New task for the open goal on its own host under another pick", async
 
 it("searches the hosts outside the pick too", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
 
   await user.type(screen.getByRole("combobox"), "zebra")
@@ -142,7 +142,7 @@ it("opens the agents of a named host from Needs attention with the pick set to A
       },
     },
   })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { location } = renderScreen(<CommandPalette open {...handlers} />, { route: "/goals" })
 
   await user.click(await screen.findByRole("option", { name: /Summary of box-agents/ }))
@@ -152,7 +152,7 @@ it("opens the agents of a named host from Needs attention with the pick set to A
 })
 
 it("copies the attach command with the host of the open session", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, {
     route: `/sessions?session=${SESSION.id}&host=box`,
   })
@@ -164,7 +164,7 @@ it("copies the attach command with the host of the open session", async () => {
 })
 
 it("copies the attach command of a local task with no host flag", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, { route: `/goals?task=${MINE.id}` })
 
   await user.click(await screen.findByText("Copy attach command"))
@@ -174,7 +174,7 @@ it("copies the attach command of a local task with no host flag", async () => {
 })
 
 it("shows a source projection and worker response as one task", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const task = aTask({
     id: "remote-task",
     goal_id: GOAL.id,

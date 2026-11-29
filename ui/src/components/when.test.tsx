@@ -56,7 +56,7 @@ it("moves the compact form on the same clock", () => {
 })
 
 it("opens the absolute stamp on focus, not only on hover", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount(<When at={A_MINUTE_AGO} label="updated" />)
 
   await user.tab()
@@ -64,7 +64,7 @@ it("opens the absolute stamp on focus, not only on hover", async () => {
 })
 
 it("carries the sibling stamps a row has no room for", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount(
     <When
       at={A_MINUTE_AGO}
@@ -88,7 +88,7 @@ it("carries the instant a machine reads", () => {
 
 /** A dash is not worth a focus stop: there is no stamp behind it to show. */
 it("renders a nullish stamp as a dash with nothing to open", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount(<When at={null} label="ended" />)
 
   expect(screen.getByText("—")).not.toBeNull()

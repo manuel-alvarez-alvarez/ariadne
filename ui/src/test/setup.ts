@@ -77,10 +77,49 @@ if (typeof window !== "undefined") {
     }) as MediaQueryList
 }
 
+// A `popstate` listener belongs to the router that added it. The window outlives
+// the test file (`isolate: false`), and a data router from a finished test —
+// `createBrowserRouter` never removes its own — would answer the next file's
+// history change against routes that no longer exist. So the ones a test adds
+// are taken off again when it ends.
+//
+// The set lives on `window`, not in this module: the module is evaluated afresh
+// for every file, while the wrapper that fills the set is installed once.
+const popstate = Symbol.for("ariadne.test.popstateListeners")
+interface PopstateListener {
+  listener: EventListenerOrEventListenerObject
+  capture: boolean
+}
+type Tracked = Window & { [popstate]?: Set<PopstateListener> }
+if (typeof window !== "undefined" && !(popstate in window)) {
+  const listeners = new Set<PopstateListener>()
+  const add = window.addEventListener.bind(window)
+  ;(window as Tracked)[popstate] = listeners
+  window.addEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions,
+  ) => {
+    if (type === "popstate" && listener) {
+      // Removal matches the capture flag it was added with, `true` or `{ capture: true }`.
+      const capture = typeof options === "boolean" ? options : (options?.capture ?? false)
+      listeners.add({ listener, capture })
+    }
+    add(type, listener as EventListener, options)
+  }) as typeof window.addEventListener
+}
+
 afterEach(() => {
   if (typeof window !== "undefined") cleanup()
+  const listeners = typeof window === "undefined" ? undefined : (window as Tracked)[popstate]
+  for (const { listener, capture } of listeners ?? [])
+    window.removeEventListener("popstate", listener, capture)
+  listeners?.clear()
   daemonFetch.mockReset()
   vi.unstubAllGlobals()
+  // The worker outlives the file (`isolate: false`): a test that leaves fake
+  // timers on would hand them to every file that follows it.
+  vi.useRealTimers()
 })
 
 /** As much of the `Storage` interface as anything in the app asks for. */

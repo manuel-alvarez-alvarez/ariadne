@@ -48,7 +48,7 @@ it("shows only the first line of a multiline tool name, whole on hover", async (
   expect((row.firstElementChild as HTMLElement).className).toContain("whitespace-nowrap")
   expect(row.textContent).toContain("3s")
 
-  await userEvent.setup().hover(shown)
+  await userEvent.setup({ delay: null }).hover(shown)
   const whole = await screen.findByText(/npm run build/)
   expect(whole.textContent).toBe("Bash\nnpm run build\n--verbose")
 })

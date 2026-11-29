@@ -139,7 +139,7 @@ it("shows the turn console in the session view, with no parameter", () => {
 
 it("keeps the draft and the refused prompts apart for each session", async () => {
   const other = "01JSESS0000000000000000002"
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const view = renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="idle" />)
   act(() => {
     latestSource().succeed()
@@ -167,7 +167,7 @@ it("draws a closed turn as its prompt, one activity line and its answer", () => 
 })
 
 it("opens the activity line to the step rows of the turn", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ earlier_steps: 2 })
   const tool = aToolStep(turn.id)
   const thought = {
@@ -230,7 +230,7 @@ it("shows the last steps of the running turn live, and streams its text", () => 
 })
 
 it("draws a pending permission as a card above the composer, answered by its keys", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null })
   const permission = aPermissionStep(turn.id)
   renderConsole(aSnapshot([{ ...turn, attention: [permission] }]), "running")
@@ -258,7 +258,7 @@ it("draws a pending permission as a card above the composer, answered by its key
 })
 
 it("always shows an open question and each error, and counts the rest in one row", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ attention_more: 4 })
   const question = aQuestionStep(turn.id)
   const error = anErrorStep(turn.id)
@@ -300,7 +300,7 @@ it("always shows an open question and each error, and counts the rest in one row
 })
 
 it("sends a prompt as queued, and drops the queued block once a turn holds it", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { source } = renderConsole(aSnapshot([aTurn()]))
 
   await user.type(input(), "Add a test{Enter}")
@@ -327,7 +327,7 @@ it("sends a prompt as queued, and drops the queued block once a turn holds it", 
 })
 
 it("keeps a refused prompt with Retry and Edit", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const refused = () => errorResponse(409, "busy", "the agent is busy")
   reply("POST", "/console/input", refused, refused)
   renderConsole(aSnapshot([]))
@@ -349,7 +349,7 @@ it("keeps a refused prompt with Retry and Edit", async () => {
 })
 
 it("cancels a running turn with Stop and with Escape", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderConsole(aSnapshot([aTurn({ state: "running", ended_at: null })]), "running")
 
   await user.click(screen.getByRole("button", { name: "Stop the turn" }))
@@ -360,7 +360,7 @@ it("cancels a running turn with Stop and with Escape", async () => {
 })
 
 it("lists the agent's slash commands from the session state", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const snapshot = aSnapshot([])
   snapshot.session.commands = [
     { name: "review", description: "Review the branch" },
@@ -439,7 +439,7 @@ it("reads older turns from the history it holds, not from an old turn the stream
 })
 
 it("follows the newest output, and offers Jump to latest once the reader scrolls away", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null })
   const { source } = renderConsole(aSnapshot([turn]), "running")
   // Each new step adds a row under the others.
@@ -514,7 +514,7 @@ it("shows a turn activity and Stop while running_turn_id names a turn, whatever 
 })
 
 it("moves the keyboard to the pane's Close button on ⌘Escape, and closes nothing", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const heard: string[] = []
   renderScreen(
     // biome-ignore lint/a11y/noStaticElementInteractions: the stand-in pane only listens
@@ -560,7 +560,7 @@ it("keeps the steps of a subagent out of its parent's last rows", () => {
 })
 
 it("draws a pending permission only as its card, in the last rows and in the open fold", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null })
   const permission = aPermissionStep(turn.id, { tool: { title: "Delete the build" } })
   reply(
@@ -579,7 +579,7 @@ it("draws a pending permission only as its card, in the last rows and in the ope
 })
 
 it("keeps the attention count as a disclosure once the fold is open", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ attention_more: 2 })
   reply("GET", `/trajectory/turns/${turn.id}/steps`, Response.json({ steps: [], earlier_steps: 0 }))
   renderConsole(aSnapshot([turn]))
@@ -593,7 +593,7 @@ it("keeps the attention count as a disclosure once the fold is open", async () =
 })
 
 it("says a failed read of the questions, and reads them again on Retry", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null })
   const question = aQuestionStep(turn.id)
   // The snapshot reads the questions, and so does the open question it brings.
@@ -688,7 +688,7 @@ it("draws every part with the app's tokens, shared cards included, in both theme
 
 /** Open the fold of a closed turn on the steps the steps route gives. */
 async function openFold(turn: TurnDto, steps: StepDto[]) {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   reply("GET", `/trajectory/turns/${turn.id}/steps`, Response.json({ steps, earlier_steps: 0 }))
   renderConsole(aSnapshot([turn]))
   await user.click(activityLine(turn))
@@ -746,7 +746,7 @@ it("shows a step state with the icon and the colour the board gives the same sta
   const turn = aTurn({ state: "running", ended_at: null })
   const states = ["running", "completed", "failed", "cancelled", "pending"] as const
   const steps = states.map((status) => aToolStep(turn.id, { title: status, status }))
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   reply("GET", `/trajectory/turns/${turn.id}/steps`, Response.json({ steps, earlier_steps: 0 }))
   renderConsole(aSnapshot([{ ...turn, steps }]), "running")
   await user.click(activityLine(turn))
@@ -977,7 +977,7 @@ it("shows a typed prompt whole, and a daemon prompt of 4 lines whole", () => {
 })
 
 it("shows the first line of a title, and a subject only when the title lacks it", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const multi = aToolStep(turn.id, { title: "Run the tests\nwith more words", subject: "npm test" })
   const same = aToolStep(turn.id, { title: "Read src/main.rs", subject: "src/main.rs" })
@@ -1011,7 +1011,7 @@ it("shows the first line of a title, and a subject only when the title lacks it"
 })
 
 it("does not show the message step that is the answer of an open turn", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const message = aMessageStep(turn.id, { streaming: false, content: text("Fixed it") })
   const tool = aToolStep(turn.id)

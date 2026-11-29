@@ -62,7 +62,7 @@ describe("SettingsDialog", () => {
   })
 
   it("sends app diagnostics by default and lets the user disable them", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
 
     const toggle = screen.getByRole("switch", { name: "Send app diagnostics to the daemon" })
@@ -72,7 +72,7 @@ describe("SettingsDialog", () => {
   })
 
   it("saves the daemon URL from the button beside the field, and closes", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     renderScreen(
       <>
@@ -98,7 +98,7 @@ describe("SettingsDialog", () => {
   })
 
   it("shows the field error and saves nothing for an invalid URL", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     renderScreen(<SettingsDialog open onOpenChange={onOpenChange} />)
 
@@ -129,7 +129,7 @@ describe("SettingsDialog", () => {
   })
 
   it("says what the tunnel is for, shows its state, and its switch turns it off and on", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
 
     expect(screen.getByText(/forwards to the daemon/)).toBeDefined()
@@ -165,7 +165,7 @@ describe("SettingsDialog", () => {
   })
 
   it("announces stream changes without moving focus and gives neutral failure guidance", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<SettingsDialog open onOpenChange={() => {}} />)
     await waitFor(() => expect(document.activeElement?.textContent).toBe("Daemon setup help"))
     const field = screen.getByLabelText("Daemon URL")

@@ -101,7 +101,7 @@ it("resets the pane to 36rem on a double-click of the handle", () => {
 it("closes the pane from a click on its scrim, as from its close button", async () => {
   const onClose = vi.fn()
   renderScreen(<PanelSheet onClose={onClose}>Content</PanelSheet>)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const scrim = document.querySelector('[data-slot="docked-pane-scrim"]')
   if (!scrim) throw new Error("no scrim over the screen")
   await user.click(scrim)
@@ -118,7 +118,7 @@ it("puts the close button first in the pane's tab order", async () => {
   )
   const pane = screen.getByRole("region")
   pane.focus()
-  await userEvent.setup().tab()
+  await userEvent.setup({ delay: null }).tab()
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }))
 })
 
@@ -130,7 +130,7 @@ it("keeps Tab inside the pane while it is open", async () => {
       <button type="button">Inside</button>
     </PanelSheet>,
   )
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const close = screen.getByRole("button", { name: "Close" })
   const last = screen.getByRole("separator")
   last.focus()
@@ -160,7 +160,7 @@ it("darkens the screen with the dialog's own SCRIM token", () => {
 it("expands the pane to near-fullscreen and back on a second press", async () => {
   useSettingsStore.setState({ panelWidth: 576 })
   renderScreen(<PanelSheet onClose={() => {}}>Content</PanelSheet>)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pane = screen.getByRole("region")
   expect(pane.className).toContain("md:w-[var(--pane-width)]")
   expect(screen.getByRole("separator", { name: "Resize details" })).toBeTruthy()
@@ -182,7 +182,7 @@ it("expands the pane to near-fullscreen and back on a second press", async () =>
 it("still closes the expanded pane from its scrim and from Escape", async () => {
   const onClose = vi.fn()
   renderScreen(<PanelSheet onClose={onClose}>Content</PanelSheet>)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("button", { name: "Expand the panel" }))
   const scrim = document.querySelector('[data-slot="docked-pane-scrim"]')
   if (!scrim) throw new Error("no scrim over the screen")
@@ -200,7 +200,7 @@ it("keeps Tab inside the expanded pane, past the close and toggle, with no resiz
       <button type="button">Inside</button>
     </PanelSheet>,
   )
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("button", { name: "Expand the panel" }))
   const close = screen.getByRole("button", { name: "Close" })
   const toggle = screen.getByRole("button", { name: "Collapse the panel" })

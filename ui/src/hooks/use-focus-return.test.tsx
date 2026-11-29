@@ -92,7 +92,7 @@ function mount({ at = "/", ...props }: { at?: string; withRow?: boolean } = {}) 
       </BrowserRouter>
     </StrictMode>,
   )
-  return userEvent.setup()
+  return userEvent.setup({ delay: null })
 }
 
 /** The panel's own drill-down, opened from the row that stands for a session. */

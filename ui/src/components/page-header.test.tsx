@@ -54,7 +54,7 @@ it("shows its description as the tooltip of the shell's header title", async () 
   renderScreen(<RouterProvider router={router} />, { route: null })
 
   const title = screen.getByRole("heading", { level: 1, name: "Goals" })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.hover(title)
 
   expect(await screen.findByText("What Ariadne is working on.")).not.toBeNull()

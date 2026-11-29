@@ -262,7 +262,7 @@ describe("a handle released at a new value", () => {
 
     const allow = screen.getByRole("slider", { name: "Allow threshold" })
     allow.focus()
-    await userEvent.keyboard("{ArrowRight}")
+    await userEvent.setup({ delay: null }).keyboard("{ArrowRight}")
 
     expect(mutateMock).toHaveBeenCalledTimes(1)
     expect(mutateMock).toHaveBeenCalledWith({ allow_threshold: 0.21 }, expect.anything())
@@ -273,7 +273,7 @@ describe("a handle released at a new value", () => {
 
     const deny = screen.getByRole("slider", { name: "Deny threshold" })
     deny.focus()
-    await userEvent.keyboard("{ArrowLeft}")
+    await userEvent.setup({ delay: null }).keyboard("{ArrowLeft}")
 
     expect(mutateMock).toHaveBeenCalledTimes(1)
     expect(mutateMock).toHaveBeenCalledWith({ deny_threshold: 0.79 }, expect.anything())
@@ -284,7 +284,7 @@ describe("a handle released at a new value", () => {
 
     const allow = screen.getByRole("slider", { name: "Allow threshold" })
     allow.focus()
-    await userEvent.keyboard("{End}")
+    await userEvent.setup({ delay: null }).keyboard("{End}")
 
     expect(mutateMock).toHaveBeenCalledTimes(1)
     const [body] = mutateMock.mock.calls[0] as [{ allow_threshold: number }]
@@ -296,7 +296,7 @@ describe("a handle released at a new value", () => {
 
     const deny = screen.getByRole("slider", { name: "Deny threshold" })
     deny.focus()
-    await userEvent.keyboard("{Home}")
+    await userEvent.setup({ delay: null }).keyboard("{Home}")
 
     expect(mutateMock).toHaveBeenCalledTimes(1)
     const [body] = mutateMock.mock.calls[0] as [{ deny_threshold: number }]
@@ -306,7 +306,7 @@ describe("a handle released at a new value", () => {
 
 describe("an input left or Entered", () => {
   it("sends one PUT with only the allow field, four decimals kept", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     render(<ThresholdRange allowThreshold={0.2} denyThreshold={0.8} mutate={mutate} />)
 
     const allow = screen.getByRole("spinbutton", { name: "Allow threshold" })
@@ -319,7 +319,7 @@ describe("an input left or Entered", () => {
   })
 
   it("sends one PUT with only the deny field, on Enter", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     render(<ThresholdRange allowThreshold={0.2} denyThreshold={0.8} mutate={mutate} />)
 
     const deny = screen.getByRole("spinbutton", { name: "Deny threshold" })
@@ -331,7 +331,7 @@ describe("an input left or Entered", () => {
   })
 
   it("rounds a fifth allow decimal to four before sending", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     render(<ThresholdRange allowThreshold={0.2} denyThreshold={0.8} mutate={mutate} />)
 
     const allow = screen.getByRole("spinbutton", { name: "Allow threshold" })
@@ -344,7 +344,7 @@ describe("an input left or Entered", () => {
   })
 
   it("rounds a fifth deny decimal to four before sending", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     render(<ThresholdRange allowThreshold={0.2} denyThreshold={0.8} mutate={mutate} />)
 
     const deny = screen.getByRole("spinbutton", { name: "Deny threshold" })
@@ -356,7 +356,7 @@ describe("an input left or Entered", () => {
   })
 
   it("clamps a typed allow value of 5 to 1 before sending", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     render(<ThresholdRange allowThreshold={0.2} denyThreshold={0.8} mutate={mutate} />)
 
     const allow = screen.getByRole("spinbutton", { name: "Allow threshold" })
@@ -369,7 +369,7 @@ describe("an input left or Entered", () => {
   })
 
   it("clamps a typed deny value of -1 to 0 before sending", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     render(<ThresholdRange allowThreshold={0.2} denyThreshold={0.8} mutate={mutate} />)
 
     const deny = screen.getByRole("spinbutton", { name: "Deny threshold" })

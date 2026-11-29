@@ -70,7 +70,7 @@ async function openConnect(): Promise<HTMLElement> {
 }
 
 it("adds a host with name, address, colour and an Advanced remote socket, and shows its row through host_updated", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const hosts = [LOCAL, BOX]
   const seen = stubHosts(
     {
@@ -118,7 +118,7 @@ it("offers Default and the eight colours as swatches", async () => {
 })
 
 it("sends only the changed fields of a named host, an emptied remote as null and Default as null", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = stubHosts(
     {
       local: {
@@ -150,7 +150,7 @@ it("sends only the changed fields of a named host, an emptied remote as null and
 })
 
 it("edits the colour of local alone", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = stubHosts(
     {
       local: {
@@ -173,7 +173,7 @@ it("edits the colour of local alone", async () => {
 })
 
 it("shows a refusal at the field it names, and any other in the dialog", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let answer = errorResponse(
     400,
     "bad_request",
@@ -210,7 +210,7 @@ it("shows a refusal at the field it names, and any other in the dialog", async (
 })
 
 it("disables the submit button while its request runs", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = stubHosts(
     {
       local: {
@@ -231,7 +231,7 @@ it("disables the submit button while its request runs", async () => {
 })
 
 it("removes a named host after a confirmation that says the far daemon keeps running", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = stubHosts(
     {
       local: { "/v1/host-setups": [], "/v1/hosts/box": () => new Response(null, { status: 204 }) },
@@ -258,7 +258,7 @@ it("removes a named host after a confirmation that says the far daemon keeps run
 })
 
 it("shows the error of a failed removal in a toast", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts(
     {
       local: {
@@ -276,7 +276,7 @@ it("shows the error of a failed removal in a toast", async () => {
 })
 
 it("sends color null when a new host keeps the Default colour", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = stubHosts(
     {
       local: {

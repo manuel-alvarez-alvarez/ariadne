@@ -45,7 +45,7 @@ it("pins a column's model and effort through the three-column picker", async () 
   const goal = aGoal({
     steps: [{ id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] }],
   })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
 
   const trigger = await screen.findByRole("button", { name: "Build runs on" })
@@ -77,7 +77,7 @@ it("selects one repository and closes the search", async () => {
   const first = aRepository({ id: "first", path: "/first" })
   const second = aRepository({ id: "second", path: "/second" })
   const goal = aGoal({ repos: [first, second] })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
   await user.click(await screen.findByRole("combobox", { name: "Repository" }))
   await user.click(await screen.findByText("/second"))

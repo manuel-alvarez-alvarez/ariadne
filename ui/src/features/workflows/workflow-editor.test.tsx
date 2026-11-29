@@ -50,7 +50,7 @@ describe("the workflow editor", () => {
   })
 
   it("keeps a dirty draft when a newer row arrives", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const workflow = aWorkflow()
     daemonFetch.mockImplementation(async () =>
       jsonResponse({ name: workflow.name, steps: workflow.steps }),

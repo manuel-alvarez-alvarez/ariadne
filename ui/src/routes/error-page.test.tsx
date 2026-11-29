@@ -62,7 +62,7 @@ it("says a crash is a crash, and shows what it said", () => {
 
 it("hands the whole of it to the clipboard, address included", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {})
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount(<Boom />)
 
   await user.click(screen.getByRole("button", { name: "Copy details" }))

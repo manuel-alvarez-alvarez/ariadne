@@ -64,7 +64,7 @@ async function expectPaneFocus() {
 
 it("keeps focus in the task pane after opening a goal from the board", async () => {
   mount("/goals")
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("link", { name: goal.title }))
   const pane = await screen.findByRole("region", { name: goal.title })
   await user.click(within(pane).getByRole("link", { name: new RegExp(task.title) }))
@@ -77,7 +77,7 @@ it.each([
   ["Cancel task", "/goals?task=t1"],
 ] as const)("keeps focus in the pane after confirming %s", async (label, route) => {
   mount(route, "in_progress")
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("button", { name: label }))
   const dialog = await screen.findByRole("dialog")
   await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
@@ -88,7 +88,7 @@ it.each([
 
 it("keeps focus in the pane after Retry task removes its button", async () => {
   mount("/goals?task=t1", "failed")
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("button", { name: "Retry task" }))
   await waitFor(() => expect(screen.queryByRole("button", { name: "Retry task" })).toBeNull())
   await expectPaneFocus()
@@ -99,7 +99,7 @@ it.each([
   ["diff", "/goals?task=t1&tab=diff"],
 ])("keeps focus in the pane after collapsing the %s", async (name, route) => {
   mount(route)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(await screen.findByRole("button", { name: `Expand the ${name}` }))
   await user.click(
     await screen.findByRole("button", { name: `Collapse the ${name} back into the panel` }),
@@ -110,7 +110,7 @@ it.each([
 
 it("keeps focus in the pane across an expand and a collapse", async () => {
   mount("/goals?task=t1")
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(await screen.findByRole("button", { name: "Expand the panel" }))
   await expectPaneFocus()
   await user.click(screen.getByRole("button", { name: "Collapse the panel" }))
@@ -119,7 +119,7 @@ it("keeps focus in the pane across an expand and a collapse", async () => {
 
 it("returns focus to the board opener after closing an expanded pane", async () => {
   mount("/goals")
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const opener = screen.getByRole("link", { name: goal.title })
   await user.click(opener)
   await screen.findByRole("region", { name: goal.title })
@@ -133,7 +133,7 @@ it.each(["task", "goal breadcrumb"])(
   "returns focus to the board opener after closing the replacement %s",
   async (replacement) => {
     mount("/goals")
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const opener = screen.getByRole("link", { name: goal.title })
     await user.click(opener)
     const pane = await screen.findByRole("region", { name: goal.title })

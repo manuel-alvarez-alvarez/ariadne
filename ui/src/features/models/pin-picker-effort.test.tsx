@@ -29,7 +29,7 @@ import { PinPicker } from "./pin-picker"
 beforeEach(resetPickerSettings)
 
 it("offers no free-text row, and keeps a saved pin the catalog does not carry on the trigger", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker({ model: "claude-agent-acp:some-future-model", effort: "high" })
 
   expect(reads()).toBe("some-future-model · high")
@@ -41,7 +41,7 @@ it("offers no free-text row, and keeps a saved pin the catalog does not carry on
 })
 
 it("drops an effort the model moved to does not take", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker({ model: "claude-agent-acp:claude-sonnet-5", effort: "medium" })
 
   // The glm model runs at the variants it alone was configured with, and
@@ -54,7 +54,7 @@ it("drops an effort the model moved to does not take", async () => {
 })
 
 it("keeps an effort the model moved to takes as well", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker({ model: "claude-agent-acp:claude-sonnet-5", effort: "max" })
 
   await openPicker(user)
@@ -65,7 +65,7 @@ it("keeps an effort the model moved to takes as well", async () => {
 })
 
 it("drops the effort of a model that takes none, and says so", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker({ model: "claude-agent-acp:claude-sonnet-5", effort: "medium" })
 
   await openPicker(user)
@@ -77,7 +77,7 @@ it("drops the effort of a model that takes none, and says so", async () => {
 })
 
 it("requires a model before it offers effort choices", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker()
 
   await openPicker(user)
@@ -90,7 +90,7 @@ it("requires a model before it offers effort choices", async () => {
 // configured with, and only that agent knows the list: the daemon takes any
 // effort that is not blank, so the column holds it to nothing either.
 it("takes free text for a model of a known agent the catalog does not list", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker({ model: "codex-acp:gpt-5.9-unreleased" })
 
   await openPicker(user)
@@ -100,7 +100,7 @@ it("takes free text for a model of a known agent the catalog does not list", asy
 })
 
 it("takes free text for a model nothing has discovered", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker({ model: "opencode-acp:ollama/llama3:8b", catalog: false })
 
   await openPicker(user)
@@ -110,7 +110,7 @@ it("takes free text for a model nothing has discovered", async () => {
 })
 
 it("picks with the keyboard alone: search, arrows, enter", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker()
 
   await openPicker(user)
@@ -127,7 +127,7 @@ it("picks with the keyboard alone: search, arrows, enter", async () => {
 })
 
 it("moves across the columns with the arrow keys", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker()
 
   await openPicker(user)
@@ -145,7 +145,7 @@ it("moves across the columns with the arrow keys", async () => {
 })
 
 it("closes on Escape, and leaves the form dialog open", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let pin = { model: "claude-agent-acp:claude-sonnet-5", effort: "medium" }
   renderScreen(
     <Dialog open onOpenChange={() => {}}>

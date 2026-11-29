@@ -45,7 +45,7 @@ function Screen() {
 function mount() {
   for (const handler of Object.values(handlers)) handler.mockClear()
   render(<Screen />)
-  return userEvent.setup()
+  return userEvent.setup({ delay: null })
 }
 
 it("opens the cheat sheet on a bare ?", async () => {

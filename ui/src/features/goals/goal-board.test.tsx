@@ -758,7 +758,7 @@ it("names a waiting task's icon by its state word and keeps the dependencies in 
 
   const row = (await screen.findByText("Second")).closest("[data-task-row]") as HTMLElement
   const icon = within(row).getByRole("img", { name: "Pending" })
-  await userEvent.hover(icon)
+  await userEvent.setup({ delay: null }).hover(icon)
   expect(
     (await screen.findAllByText("Pending — Waits for 1 task to merge")).length,
   ).toBeGreaterThan(0)

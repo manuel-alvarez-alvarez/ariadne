@@ -11,7 +11,7 @@ import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 import { IssuesPage } from "./issues-page"
 
 it("lists forge issues and fills the goal dialog from a chosen issue", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const repository = aRepository({
     id: "repo-1",
     forge: {
@@ -119,7 +119,7 @@ it("submits a goal dialog opened from an issue with the issue's data and the mod
 })
 
 it("asks for issues assigned to me first, and for every open one once the switch is off", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const repository = aRepository({ id: "repo-1", forge: aForge({ enabled: true }) })
   const asked: string[] = []
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
@@ -145,7 +145,7 @@ it("asks for issues assigned to me first, and for every open one once the switch
 })
 
 it("narrows the issues to the words of their title or description", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const repository = aRepository({ id: "repo-1", forge: aForge({ enabled: true }) })
   const issue = (number: number, title: string, body: string) => ({
     number,

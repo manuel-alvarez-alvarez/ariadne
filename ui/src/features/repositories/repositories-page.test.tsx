@@ -113,7 +113,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("shows each repository workflow and opens its workflow", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { location } = renderScreen(<RepositoriesPage />)
 
     expect(await screen.findByRole("columnheader", { name: "Workflow" })).toBeDefined()
@@ -126,7 +126,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("shows smee green while the hook is live, and red with the error when it is not", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon([
       {
         ...ARIADNE,
@@ -206,7 +206,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("shows polling with the tunnel off: green with how to turn it on, red with the fetch error", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon([
       { ...ARIADNE, forge: aForge({ enabled: true }) },
       {
@@ -238,7 +238,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("shows green polling with the webhook off, and says so with the interval", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon([
       {
         ...ARIADNE,
@@ -256,7 +256,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("shows amber polling when the forge refused the hook for rights, and says how to fix it", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon([
       {
         ...ARIADNE,
@@ -372,7 +372,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("copies the whole path, which is longer than what the column shows", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<RepositoriesPage />)
 
     const [path] = await screen.findAllByRole("button", { name: "Copy repository path" })
@@ -389,7 +389,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("offers the way out of an empty list, which is where a fresh install starts", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon([])
     renderScreen(<RepositoriesPage />)
 
@@ -404,7 +404,7 @@ describe("RepositoriesPage", () => {
   })
 
   it("opens the edit dialog on the repository of the row it was clicked in", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<RepositoriesPage />)
 
     await user.click(await screen.findByRole("button", { name: `Edit ${SANDBOX.path}` }))
@@ -417,7 +417,7 @@ describe("RepositoriesPage", () => {
 
 describe("removing a repository", () => {
   it("keeps the daemon's refusal on screen and stops offering the click", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<RepositoriesPage />)
     deleteFailure = {
       status: 409,
@@ -437,7 +437,7 @@ describe("removing a repository", () => {
   })
 
   it("closes on a 204, which is the whole of a successful delete", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<RepositoriesPage />)
 
     await user.click(await screen.findByRole("button", { name: `Remove ${SANDBOX.path}` }))

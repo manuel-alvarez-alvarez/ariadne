@@ -185,7 +185,7 @@ it("replaces Add host and Set up worker with one Add machine action that asks fo
   expect(screen.queryByRole("button", { name: "Add host" })).toBeNull()
   expect(screen.queryByRole("button", { name: "Set up worker" })).toBeNull()
 
-  await userEvent.setup().click(screen.getByRole("button", { name: "Add machine" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Add machine" }))
   const dialog = await screen.findByRole("dialog")
   const install = within(dialog).getByRole("radio", {
     name: "Install Ariadne on a machine through SSH",
@@ -203,7 +203,7 @@ it("replaces Add host and Set up worker with one Add machine action that asks fo
 it("asks Connect for the name and the SSH address alone, says why Next waits, and inspects", async () => {
   const seen = stubSetup()
   renderScreen(<HostsPage />)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const dialog = await openInstall()
 
   const steps = within(dialog).getByRole("list", { name: "Steps" })
@@ -270,7 +270,7 @@ it("shows the programs as one line and selects available agents, GitHub CLI and 
 it("asks one sign-in choice per needed sign-in, and copies only where inspection permits it", async () => {
   const seen = stubSetup()
   renderScreen(<HostsPage />)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const dialog = await toSelect()
 
   const groups = within(dialog).getAllByRole("radiogroup")
@@ -309,7 +309,7 @@ it("asks one sign-in choice per needed sign-in, and copies only where inspection
 it("sends a source only when the Advanced inputs name the programs, and says why Next waits", async () => {
   const seen = stubSetup()
   renderScreen(<HostsPage />)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const dialog = await toSelect()
 
   await user.click(within(dialog).getByText("Advanced"))
@@ -336,7 +336,7 @@ it("sends a source only when the Advanced inputs name the programs, and says why
 it("reviews the plan in three groups, keeps the inputs on Back, and reviews a changed selection again", async () => {
   const seen = stubSetup()
   renderScreen(<HostsPage />)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const dialog = await toSelect()
   fireEvent.change(within(dialog).getByLabelText("Destination for project"), {
     target: { value: "~/code/project" },
@@ -375,7 +375,7 @@ it("reviews the plan in three groups, keeps the inputs on Back, and reviews a ch
 it("closes during the installation with no question, and the setup continues in the daemon", async () => {
   const seen = stubSetup()
   renderScreen(<HostsPage />)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const dialog = await toSelect()
   fireEvent.click(nextButton(dialog))
   fireEvent.click(await within(dialog).findByRole("button", { name: "Install" }))

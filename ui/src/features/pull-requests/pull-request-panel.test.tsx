@@ -153,7 +153,7 @@ it("links each failed check to its run, and lists the request's review sessions"
   expect(screen.queryByRole("link", { name: "deploy" })).toBeNull()
   expect(screen.getByText("Ahead of the head")).toBeTruthy()
 
-  await userEvent.click(screen.getByRole("tab", { name: "Sessions" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "Sessions" }))
   expect(await screen.findByText("No Ariadne session on this request yet")).toBeTruthy()
   expect(asked.some((url) => new URL(url).searchParams.get("pull_request") === "pull-42")).toBe(
     true,
@@ -161,7 +161,7 @@ it("links each failed check to its run, and lists the request's review sessions"
 })
 
 it("starts and stops a review of a Dependabot request without a review assignment", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let row: PullRequestDto = { ...pull, author_login: "dependabot[bot]", review_requested: false }
   const review = aSession({
     id: "01JSESS0000000000000REVIEW",
@@ -275,7 +275,7 @@ it("links the task of a babysit", async () => {
 })
 
 it("opens the console of a review resumed on the same session", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let row: PullRequestDto = {
     ...pull,
     role: "author",
@@ -313,7 +313,7 @@ it("opens the console of a review resumed on the same session", async () => {
 })
 
 it("starts and stops babysitting a Dependabot request without a review assignment", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let row: PullRequestDto = { ...pull, author_login: "dependabot[bot]", review_requested: false }
   const keeper = aSession({
     id: "01JSESS0000000000000KEEPER",
@@ -438,7 +438,7 @@ it("asks for another review round and shows the daemon refusal", async () => {
     return answer?.(input) ?? jsonResponse(pull)
   })
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  await userEvent.click(
+  await userEvent.setup({ delay: null }).click(
     await within(await screen.findByRole("group", { name: "Review" })).findByRole("button", {
       name: "New turn",
     }),
@@ -466,7 +466,7 @@ it("asks for a keeper turn on a task kept request and shows the daemon refusal",
     return answer?.(input) ?? jsonResponse(pull)
   })
   renderScreen(<PullRequestPanel id="repo:42" onClose={() => {}} />)
-  await userEvent.click(
+  await userEvent.setup({ delay: null }).click(
     await within(await screen.findByRole("group", { name: "Babysit" })).findByRole("button", {
       name: "New turn",
     }),

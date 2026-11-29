@@ -109,7 +109,7 @@ it("starts at one line, grows with its text to six lines, then scrolls inside", 
 })
 
 it("sends with Enter and the Send control, and keeps a newline, a composition and a paste", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount()
   const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement
   expect(send.disabled).toBe(true)
@@ -160,7 +160,7 @@ it("draws Send and Stop as icons without a label, on a row that never wraps", ()
 })
 
 it("keeps a refused message with Retry, and Retry sends the same text without touching the draft", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let refuse = true
   answer(() =>
     refuse
@@ -183,7 +183,7 @@ it("keeps a refused message with Retry, and Retry sends the same text without to
 })
 
 it("returns a refused message for editing in front of the newer draft", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   answer(() => errorResponse(409, "session_not_live", "not live"))
   mount()
   fireEvent.change(input(), { target: { value: "ship it" } })
@@ -217,7 +217,7 @@ function commands(
 }
 
 it("cuts a long command name and the copy label in the menu, whole on hover, with no sideways scroll", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const long = `${"very-long-command-".repeat(6)}end`
   const { source } = mount()
   commands(source, [{ name: long, description: "Does a long thing" }])
@@ -234,7 +234,7 @@ it("cuts a long command name and the copy label in the menu, whole on hover, wit
 })
 
 it("inserts a menu command in front of the draft for editing, and hands the composer focus", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { source } = mount()
   commands(source)
   fireEvent.change(input(), { target: { value: "the auth module" } })
@@ -251,7 +251,7 @@ it("inserts a menu command in front of the draft for editing, and hands the comp
 })
 
 it("picks a menu entry with the keyboard", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { source } = mount()
   commands(source)
 
@@ -266,7 +266,7 @@ it("picks a menu entry with the keyboard", async () => {
 })
 
 it("completes a suggestion on a click, keeping the composer's focus", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { source } = mount()
   commands(source)
   input().focus()
@@ -281,7 +281,7 @@ it("completes a suggestion on a click, keeping the composer's focus", async () =
 })
 
 it("offers Resume only once the session has ended, and resumes through the existing route", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   answer(() => jsonResponse(aSession({ id: SESSION_ID, status: "running" })))
   const onResumed = vi.fn()
   mount(aSnapshot([]), "exited", { onResumed })
@@ -294,7 +294,7 @@ it("offers Resume only once the session has ended, and resumes through the exist
 })
 
 it("hides Resume while the session is live, and Switch where it cannot switch", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount(aSnapshot([]), "idle", { session: aSession({ id: SESSION_ID }), canSwitch: false })
 
   await openMenu(user)
@@ -305,7 +305,7 @@ it("hides Resume while the session is live, and Switch where it cannot switch", 
 })
 
 it("opens the switch dialog from the menu", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount(aSnapshot([]), "idle", { session: aSession({ id: SESSION_ID }) })
 
   await openMenu(user)
@@ -315,7 +315,7 @@ it("opens the switch dialog from the menu", async () => {
 })
 
 it("copies only the loaded transcript of the view shown, and names that scope", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const written: string[] = []
   vi.stubGlobal("navigator", {
     ...navigator,
@@ -331,7 +331,7 @@ it("copies only the loaded transcript of the view shown, and names that scope", 
 })
 
 it("omits global fold actions from the menu", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount()
   await openMenu(user)
   expect(screen.queryByRole("button", { name: /^(Expand all|Collapse all)$/ })).toBeNull()
@@ -401,7 +401,7 @@ it("keeps a named host's state when its address changes, and gives the host's re
 })
 
 it("holds one open stream for the console shown, and none once it is hidden", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount()
   const open = () => FakeEventSource.instances.filter((source) => !source.closed)
   expect(open()).toHaveLength(1)
@@ -417,7 +417,7 @@ it("holds one open stream for the console shown, and none once it is hidden", as
 })
 
 it("completes a suggestion by keyboard or click and keeps the text after the command", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { source } = mount()
   commands(source)
   input().focus()
@@ -455,7 +455,7 @@ it("keeps a refused message, with Retry and Edit, when the console is unmounted 
 })
 
 it("shows in the replacement pane a send that fails after the console was expanded", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let refuse: () => void = () => {}
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
@@ -479,7 +479,7 @@ it("shows in the replacement pane a send that fails after the console was expand
 })
 
 it("keeps a draft of only spaces and newlines when a menu command is inserted", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { source } = mount()
   commands(source)
   fireEvent.change(input(), { target: { value: " \n " } })
