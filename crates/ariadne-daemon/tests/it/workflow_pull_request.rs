@@ -121,7 +121,7 @@ async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
 }
 
 async fn request_column(hold_news: bool, deploy_after: bool) -> RequestColumn {
-    request_column_with_full_reconcile(hold_news, deploy_after, RUNS_OUT / 2).await
+    request_column_with_full_reconcile(hold_news, deploy_after, RUNS_OUT / 10).await
 }
 
 /// The same request-column fixture with no periodic scheduler pass during
@@ -144,18 +144,14 @@ async fn request_column_with_full_reconcile(
     full_reconcile: Duration,
 ) -> RequestColumn {
     let forge = stub_forge_cli(script("OPEN", "unused", &[], &[]));
-    // Every one of these is 5 s by default, and this fixture kills a
-    // held-open turn, finishes a task and reconciles its request all in
-    // one pass: at the default, whichever of the three a run happens to
-    // need runs this fixture's every caller past the three-second ceiling.
-    // `forge_wake_debounce` is carried over from `harness`'s own default
-    // rather than left to its 5 s production one, which overriding the
-    // whole struct would otherwise reset.
+    // Speed up turn cancellation and scheduler coalescing in this fixture.
     let h = harness()
         .scheduler()
         .forge_cli(&forge)
         .timeouts(ariadne_daemon::timeouts::Timeouts {
-            cancel_grace: RUNS_OUT / 2,
+            cancel_grace: RUNS_OUT / 20,
+            turn_end_grace: RUNS_OUT / 20,
+            session_wake: RUNS_OUT / 10,
             full_reconcile,
             forge_wake_debounce: Duration::from_millis(1),
             ..ariadne_daemon::timeouts::Timeouts::default()

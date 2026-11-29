@@ -9,10 +9,12 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 
-use crate::common::forge::{StubForgeCli, answer, check_states, stub_forge_cli};
+use crate::common::forge::{
+    StubForgeCli, answer, check_states, request_harness, settle_request_fetches, stub_forge_cli,
+};
 use crate::common::{
-    Harness, QUIET, TIMEOUT, as_session, eventually, harness, next_event, post_json, sh, test_pin,
-    with_forge,
+    Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, harness, next_event, post_json,
+    sh, test_pin, with_forge,
 };
 use ariadne_api::SESSION_HEADER;
 use ariadne_api::tasks::TaskDto;
@@ -257,7 +259,7 @@ async fn ready_to_open(script: Value) -> ReadyToOpen {
 /// [`kept_request_running`] instead.
 async fn kept_request(script: Value) -> Kept {
     let stub = stub_forge_cli(script);
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let path = h.git_repo("repo");
     let repo_row = h.repository(&path).await;
     let goal = h
@@ -492,12 +494,14 @@ async fn the_news_of_its_request_reaches_the_pr_agent_once() {
     // agent, since the ACP prompt queue drains on its own task behind that
     // decision. The quiet is still waited out for that last, real step.
     h.flush_scheduler().await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        h.prompts_to(&agent).len(),
-        briefed + 1,
-        "the same details are no news"
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            h.prompts_to(&agent).len(),
+            briefed + 1,
+            "the same details are no news"
+        );
+    })
+    .await;
 
     let failed = json!([{"name": "lint", "html_url": "https://ci.example/1",
         "conclusion": "failure", "status": "completed"}]);
@@ -595,12 +599,14 @@ async fn a_pending_reviews_comments_give_no_live_view_comment_and_no_news() {
     // it does not prove a prompt that pass queued has reached the agent,
     // since that drains on a task of its own behind the scheduler. Prove
     // the quiet, not merely that nothing has arrived yet.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        h.prompts_to(&agent).len(),
-        briefed,
-        "a pending review wakes no agent"
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            h.prompts_to(&agent).len(),
+            briefed,
+            "a pending review wakes no agent"
+        );
+    })
+    .await;
 }
 
 /// The `pr` agent replies through the forge's reply command, stored as my
@@ -1722,6 +1728,8 @@ async fn a_first_successful_route_level_read_creates_the_readiness_item_and_publ
     })
     .await;
 
+    settle_request_fetches(&h, &stub).await;
+
     // A restart, or an outer list failure before the poll's own first
     // read, leaves the cache holding nothing of this row, though the
     // store's own `ready` claim stands untouched.
@@ -2084,15 +2092,17 @@ async fn an_ariadne_review_of_a_kept_request_reaches_its_pr_agent() {
     })
     .await;
     fetch_again(&h, &stub, &repo).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        h.prompts_to(&agent)
-            .iter()
-            .skip(keeper_before)
-            .filter(|p| p.contains("rc-602"))
-            .count(),
-        1
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            h.prompts_to(&agent)
+                .iter()
+                .skip(keeper_before)
+                .filter(|p| p.contains("rc-602"))
+                .count(),
+            1
+        );
+    })
+    .await;
     assert_eq!(h.prompts_to(&review).len(), reviewer_before + 1);
 }
 
@@ -2195,12 +2205,14 @@ async fn a_check_that_recovers_and_fails_again_is_told_again() {
     // the previous failure's delivery drains on the ACP queue behind it.
     // Nothing else can prove that queue has stayed quiet before the next
     // failure begins, so keep the absence listen here.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        h.prompts_to(&agent).len(),
-        before_recovery,
-        "the recovery itself was no news"
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            h.prompts_to(&agent).len(),
+            before_recovery,
+            "the recovery itself was no news"
+        );
+    })
+    .await;
 
     stub.reprogram(moved_at(
         script("OPEN", &[], failed),
@@ -2300,7 +2312,7 @@ async fn a_closed_request_i_review_deletes_no_branch() {
         "[]",
         &threads.to_string(),
     ));
-    let h = harness().scheduler().forge_cli(&stub).await;
+    let h = request_harness().forge_cli(&stub).await;
     let path = h.git_repo("widgets");
     sh(
         &path,

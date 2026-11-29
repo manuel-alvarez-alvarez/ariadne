@@ -1,6 +1,8 @@
 //! Signed deliveries and hook lifecycle through the dedicated listener (027).
 use crate::common::forge::{StubForgeCli, answer, stub_forge_cli};
-use crate::common::{QUIET, TIMEOUT, eventually, harness, post_json, put_json, sh};
+use crate::common::{
+    QUIET, TIMEOUT, assert_quiet, eventually, harness, post_json, put_json, sh, store_copy,
+};
 use ariadne_core::flaky_test;
 use ariadne_daemon::webhooks::WebhookListen;
 use axum::http::StatusCode;
@@ -98,30 +100,10 @@ async fn enable(h: &crate::common::Harness) -> String {
     repo["id"].as_str().unwrap().into()
 }
 
-fn fetches(stub: &StubForgeCli) -> usize {
-    // One repository fetch lists the open requests once, its review
-    // requests named on each of them.
-    stub.invocations()
-        .iter()
-        .filter(|call| call.args.first().is_some_and(|a| a == "pr"))
-        .filter(|call| call.args.get(1).is_some_and(|a| a == "list"))
-        .count()
-}
-
 /// Listen for [`QUIET`]: the fetch count stays at `count`. A fetch that never
 /// comes publishes nothing to wait for, so only its absence proves it.
 async fn quiet(stub: &StubForgeCli, count: usize) {
-    assert!(
-        tokio::time::timeout(QUIET, async {
-            loop {
-                assert_eq!(fetches(stub), count);
-                // The pace of the check inside the QUIET listen.
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .is_err()
-    );
+    assert_quiet(async || assert_eq!(stub.started_fetches(), count)).await;
 }
 
 async fn deliveries() {
@@ -136,7 +118,7 @@ async fn deliveries() {
         .home(home.path().to_path_buf())
         .forge_cli(&stub)
         .timeouts(ariadne_daemon::timeouts::Timeouts {
-            forge_poll: crate::common::RUNS_OUT,
+            forge_poll: crate::common::RUNS_OUT / 2,
             forge_wake_debounce: crate::common::RUNS_OUT / 10,
             ..Default::default()
         })
@@ -147,7 +129,7 @@ async fn deliveries() {
             .unwrap();
     let id = enable(&h).await;
     eventually(TIMEOUT, "webhook state or fetch", async || {
-        fetches(&stub) == 1
+        stub.started_fetches() == 1
     })
     .await;
     let row = h.store.forge_integration(&id).await.unwrap().unwrap();
@@ -232,7 +214,7 @@ async fn deliveries() {
         StatusCode::ACCEPTED
     );
     eventually(TIMEOUT, "webhook state or fetch", async || {
-        fetches(&stub) == 2
+        stub.started_fetches() == 2
     })
     .await;
     assert!(
@@ -329,7 +311,7 @@ async fn url_changes() {
     let h = harness()
         .forge_cli(&stub)
         .timeouts(ariadne_daemon::timeouts::Timeouts {
-            forge_poll: crate::common::RUNS_OUT,
+            forge_poll: crate::common::RUNS_OUT / 2,
             forge_wake_debounce: crate::common::RUNS_OUT / 10,
             ..Default::default()
         })
@@ -338,7 +320,7 @@ async fn url_changes() {
     url.set(Some("https://first.example".into()));
     let id = enable(&h).await;
     eventually(TIMEOUT, "webhook state or fetch", async || {
-        fetches(&stub) == 1
+        stub.started_fetches() == 1
     })
     .await;
     let kind = "github";
@@ -360,7 +342,7 @@ async fn url_changes() {
             .any(|c| c.args.iter().any(|a| a == "PATCH"))
     );
     eventually(TIMEOUT, "webhook state or fetch", async || {
-        fetches(&stub) == 2
+        stub.started_fetches() == 2
     })
     .await;
     url.set(None);
@@ -372,7 +354,7 @@ async fn url_changes() {
             .unwrap()
             .webhook_state
             == "polling"
-            && fetches(&stub) == 3
+            && stub.started_fetches() == 3
     })
     .await;
     assert!(
@@ -385,7 +367,7 @@ async fn url_changes() {
             .is_none()
     );
     eventually(TIMEOUT, "timer after withdrawal", async || {
-        fetches(&stub) >= 4
+        stub.started_fetches() >= 4
     })
     .await;
     url.set(Some("https://second.example".into()));
@@ -475,7 +457,10 @@ async fn a_refused_hook_keeps_the_forge_message_and_timer_fetches() {
     assert!(row.webhook_error.unwrap().contains("Validation Failed"));
     let dto: Value = h.get(&format!("/v1/repositories/{id}")).await;
     assert_eq!(dto["forge"]["webhook"]["rights_refused"], false);
-    eventually(TIMEOUT, "timer fetches", async || fetches(&stub) >= 3).await;
+    eventually(TIMEOUT, "timer fetches", async || {
+        stub.started_fetches() >= 3
+    })
+    .await;
     assert_eq!(creates(&stub), 1, "no timer fetch retries the hook");
 }
 
@@ -514,11 +499,12 @@ async fn a_rights_refusal_polls_and_a_timer_retry_goes_live_without_a_restart() 
     assert_eq!(dto["forge"]["webhook"]["rights_refused"], false);
     assert!(dto["forge"]["webhook"]["error"].is_null());
     // Wake-only: the timer (100 ms here) fetches no more.
+    let created = creates(&stub);
     let mut settled = 0;
     eventually(TIMEOUT, "the timer to stop", async || {
-        let count = fetches(&stub);
+        let count = stub.started_fetches();
         let held = tokio::time::timeout(QUIET, async {
-            while fetches(&stub) == count {
+            while stub.started_fetches() == count {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
         })
@@ -530,8 +516,7 @@ async fn a_rights_refusal_polls_and_a_timer_retry_goes_live_without_a_restart() 
         held
     })
     .await;
-    let created = creates(&stub);
-    quiet(&stub, settled).await;
+    assert_eq!(stub.started_fetches(), settled);
     assert_eq!(creates(&stub), created, "a live hook is not created again");
 }
 
@@ -550,19 +535,19 @@ flaky_test! {
         let id = enable(&h).await;
         assert_eq!(creates(&stub), 1);
 
-        // The URL is withdrawn: the timer fetches and creates nothing.
-        public.set(None);
-        eventually(TIMEOUT, "the withdrawn URL is polling", async || {
-            row(&h, &id).await.webhook_error.is_none()
-        })
-        .await;
-        let created = creates(&stub);
-        let before = fetches(&stub);
-        eventually(TIMEOUT, "timer fetches", async || {
-            fetches(&stub) >= before + 3
-        })
-        .await;
-        assert_eq!(creates(&stub), created, "no retry without a URL");
+    // The URL is withdrawn: the timer fetches and creates nothing.
+    public.set(None);
+    eventually(TIMEOUT, "the withdrawn URL is polling", async || {
+        row(&h, &id).await.webhook_error.is_none()
+    })
+    .await;
+    let created = creates(&stub);
+    let before = stub.started_fetches();
+    eventually(TIMEOUT, "timer fetches", async || {
+        stub.started_fetches() >= before + 3
+    })
+    .await;
+    assert_eq!(creates(&stub), created, "no retry without a URL");
 
         // The URL returns and is refused again, then the switch goes off.
         public.set(Some("https://hooks.example".into()));
@@ -582,15 +567,22 @@ flaky_test! {
                 StatusCode::OK,
             )
             .await;
-        let dto: Value = h.get(&format!("/v1/repositories/{id}")).await;
-        assert_eq!(dto["forge"]["webhook"]["rights_refused"], false);
-        let created = creates(&stub);
-        let before = fetches(&stub);
-        eventually(TIMEOUT, "timer fetches", async || {
-            fetches(&stub) >= before + 3
-        })
-        .await;
-        assert_eq!(creates(&stub), created, "no retry with the switch off");
+    eventually(
+        TIMEOUT,
+        "the switch clears the rights refusal",
+        async || {
+            let dto: Value = h.get(&format!("/v1/repositories/{id}")).await;
+            dto["forge"]["webhook"]["rights_refused"] == false
+        },
+    )
+    .await;
+    let created = creates(&stub);
+    let before = stub.started_fetches();
+    eventually(TIMEOUT, "timer fetches", async || {
+        stub.started_fetches() >= before + 3
+    })
+    .await;
+    assert_eq!(creates(&stub), created, "no retry with the switch off");
 
         // On again and refused again, then the integration is disabled.
         let _: Value = h
@@ -606,19 +598,19 @@ flaky_test! {
             row(&h, &id).await.webhook_rights_refused
         })
         .await;
-        let _: Value = h
-            .json(
-                put_json(
-                    &format!("/v1/repositories/{id}"),
-                    json!({"forge":{"enabled":false}}),
-                ),
-                StatusCode::OK,
-            )
-            .await;
-        let created = creates(&stub);
-        let before = fetches(&stub);
-        quiet(&stub, before).await;
-        assert_eq!(creates(&stub), created, "no retry while disabled");
+    let _: Value = h
+        .json(
+            put_json(
+                &format!("/v1/repositories/{id}"),
+                json!({"forge":{"enabled":false}}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let created = creates(&stub);
+    let before = stub.started_fetches();
+    quiet(&stub, before).await;
+    assert_eq!(creates(&stub), created, "no retry while disabled");
     }
 }
 
@@ -628,7 +620,7 @@ async fn a_missing_stored_hook_restores_timer_and_wakes_a_fetch() {
     let h = harness()
         .forge_cli(&stub)
         .timeouts(ariadne_daemon::timeouts::Timeouts {
-            forge_poll: crate::common::RUNS_OUT,
+            forge_poll: crate::common::RUNS_OUT / 2,
             forge_wake_debounce: crate::common::RUNS_OUT / 10,
             ..Default::default()
         })
@@ -636,14 +628,12 @@ async fn a_missing_stored_hook_restores_timer_and_wakes_a_fetch() {
     let public = h.state.forge_poll.webhook_url();
     public.set(Some("https://first.example".into()));
     let id = enable(&h).await;
-    eventually(TIMEOUT, "initial fetch", async || fetches(&stub) == 1).await;
-    // `fetches` above only counts the round's leading `pr list` call; wait
-    // for its own trailing issues call too, so the round's own last call
-    // cannot straggle into the reprogrammed script below.
+    // Wait for the trailing issues call before changing the script.
     eventually(TIMEOUT, "the initial fetch to finish", async || {
         stub.fetches() >= 1
     })
     .await;
+    assert_eq!(stub.started_fetches(), 1);
     let mut entries = script().as_array().unwrap().clone();
     entries.pop();
     entries.push(json!({"args":["api"],"exit":1,"stderr":"HTTP 404: hook not found"}));
@@ -651,11 +641,11 @@ async fn a_missing_stored_hook_restores_timer_and_wakes_a_fetch() {
     public.set(Some("https://second.example".into()));
     eventually(TIMEOUT, "missing hook switches to polling", async || {
         let row = h.store.forge_integration(&id).await.unwrap().unwrap();
-        row.webhook_state == "polling" && row.webhook_id.is_none() && fetches(&stub) >= 2
+        row.webhook_state == "polling" && row.webhook_id.is_none() && stub.started_fetches() >= 2
     })
     .await;
     eventually(TIMEOUT, "timer after missing hook", async || {
-        fetches(&stub) >= 3
+        stub.started_fetches() >= 3
     })
     .await;
 }
@@ -666,7 +656,7 @@ async fn a_failed_hook_update_keeps_its_id_and_reports_the_error_with_timer_fall
     let h = harness()
         .forge_cli(&stub)
         .timeouts(ariadne_daemon::timeouts::Timeouts {
-            forge_poll: crate::common::RUNS_OUT,
+            forge_poll: crate::common::RUNS_OUT / 2,
             forge_wake_debounce: crate::common::RUNS_OUT / 10,
             ..Default::default()
         })
@@ -674,13 +664,12 @@ async fn a_failed_hook_update_keeps_its_id_and_reports_the_error_with_timer_fall
     let public = h.state.forge_poll.webhook_url();
     public.set(Some("https://first.example".into()));
     let id = enable(&h).await;
-    eventually(TIMEOUT, "initial fetch", async || fetches(&stub) == 1).await;
-    // As above: prove the round's own trailing issues call is over too,
-    // before its script changes under it.
+    // Wait for the trailing issues call before changing the script.
     eventually(TIMEOUT, "the initial fetch to finish", async || {
         stub.fetches() >= 1
     })
     .await;
+    assert_eq!(stub.started_fetches(), 1);
     let secret = h
         .store
         .forge_integration(&id)
@@ -708,7 +697,10 @@ async fn a_failed_hook_update_keeps_its_id_and_reports_the_error_with_timer_fall
     assert_eq!(row.webhook_id, Some(17));
     assert!(row.webhook_error.as_deref().unwrap().contains("HTTP 500"));
     assert!(!row.webhook_error.as_deref().unwrap().contains(&secret));
-    eventually(TIMEOUT, "timer after failure", async || fetches(&stub) >= 3).await;
+    eventually(TIMEOUT, "timer after failure", async || {
+        stub.started_fetches() >= 3
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -716,8 +708,17 @@ async fn startup_checks_a_stored_hook_without_creating_another_and_fetches_once(
     use ariadne_core::ForgeKind;
     use ariadne_store::{NewRepository, SetForgeIntegration, Store};
     let stub = stub_forge_cli(script());
-    let h = harness().forge_cli(&stub).await;
-    let store = Store::open(&h.dir.path().join("restart.db")).await.unwrap();
+    let h = harness()
+        .forge_cli(&stub)
+        .timeouts(ariadne_daemon::timeouts::Timeouts {
+            forge_poll: crate::common::RUNS_OUT / 2,
+            forge_wake_debounce: crate::common::RUNS_OUT / 10,
+            ..Default::default()
+        })
+        .await;
+    let path = h.dir.path().join("restart.db");
+    store_copy(&path).await;
+    let store = Store::open(&path).await.unwrap();
     let repo = store
         .create_repository_with_forge(
             NewRepository {
@@ -756,13 +757,12 @@ async fn startup_checks_a_stored_hook_without_creating_another_and_fetches_once(
         std::sync::Arc::new(cfg),
         &bus,
         ariadne_daemon::forge::live::LivePulls::default(),
-        ariadne_daemon::timeouts::Timeouts {
-            forge_poll: crate::common::RUNS_OUT,
-            forge_wake_debounce: crate::common::RUNS_OUT / 10,
-            ..Default::default()
-        },
+        h.timeouts,
     );
-    eventually(TIMEOUT, "startup fetch", async || fetches(&stub) == 1).await;
+    eventually(TIMEOUT, "startup fetch", async || {
+        stub.started_fetches() == 1
+    })
+    .await;
     quiet(&stub, 1).await;
     let calls = stub.invocations();
     assert_eq!(
@@ -924,9 +924,9 @@ async fn a_webhook_switched_off_deletes_the_hook_polls_without_error_and_registe
     );
     assert!(row(&h, &id).await.webhook_error.is_none());
     assert!(row(&h, &id).await.enabled, "the integration stays enabled");
-    let before = fetches(&stub);
+    let before = stub.started_fetches();
     eventually(TIMEOUT, "the timer fetches", async || {
-        fetches(&stub) > before + 1
+        stub.started_fetches() > before + 1
     })
     .await;
 
@@ -976,7 +976,10 @@ async fn a_switched_off_webhook_registers_no_hook_for_a_new_repository() {
         )
         .await;
     let id = repo["id"].as_str().unwrap();
-    eventually(TIMEOUT, "the timer fetches", async || fetches(&stub) >= 2).await;
+    eventually(TIMEOUT, "the timer fetches", async || {
+        stub.started_fetches() >= 2
+    })
+    .await;
     let row = row(&h, id).await;
     assert_eq!(row.webhook_state, "polling");
     assert!(row.webhook_error.is_none() && row.webhook_id.is_none());
@@ -1001,7 +1004,10 @@ async fn the_poll_interval_is_bounded_stored_and_moves_the_timer_without_a_resta
         })
         .await;
     let id = enable(&h).await;
-    eventually(TIMEOUT, "the timer fetches", async || fetches(&stub) >= 3).await;
+    eventually(TIMEOUT, "the timer fetches", async || {
+        stub.started_fetches() >= 3
+    })
+    .await;
 
     for minutes in [0, 61] {
         let refused = h
@@ -1035,9 +1041,9 @@ async fn the_poll_interval_is_bounded_stored_and_moves_the_timer_without_a_resta
         TIMEOUT,
         "the timer to stop at the new interval",
         async || {
-            let count = fetches(&stub);
+            let count = stub.started_fetches();
             let held = tokio::time::timeout(QUIET, async {
-                while fetches(&stub) == count {
+                while stub.started_fetches() == count {
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
             })
@@ -1050,7 +1056,7 @@ async fn the_poll_interval_is_bounded_stored_and_moves_the_timer_without_a_resta
         },
     )
     .await;
-    quiet(&stub, settled).await;
+    assert_eq!(stub.started_fetches(), settled);
 
     let reset: Value = h
         .json(
@@ -1063,7 +1069,7 @@ async fn the_poll_interval_is_bounded_stored_and_moves_the_timer_without_a_resta
         .await;
     assert_eq!(reset["forge"]["poll_interval_minutes"], Value::Null);
     eventually(TIMEOUT, "the default timer returns", async || {
-        fetches(&stub) >= settled + 3
+        stub.started_fetches() >= settled + 3
     })
     .await;
 }
