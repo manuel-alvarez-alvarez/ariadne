@@ -33,6 +33,9 @@ function resetViewStates() {
       oldest: undefined,
       following: true,
       blockFolds: {},
+      rowFolds: {},
+      runReads: {},
+      anchor: undefined,
       failed: [],
     })
   }

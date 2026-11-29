@@ -26,7 +26,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { BracesIcon, CopyIcon, Maximize2Icon } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
@@ -44,9 +44,11 @@ import { parseUnifiedDiff } from "../../tasks/diff-parse"
 import { MediaBlocks } from "./content-blocks"
 import { useChildSteps, useFullView } from "./full-view-context"
 import { type PermissionStep, permissionAnswer } from "./notices"
+import { detailFoldId, useRowFold } from "./row-folds"
 import { mergeInOrder } from "./run-order"
 import { StepRow } from "./step-row"
 import { childSteps, contentText } from "./store"
+import { useStreamGrowth } from "./stream-growth"
 
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
@@ -70,18 +72,12 @@ export function StepDetail({
   now: string
   permission?: PermissionStep
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, toggle] = useRowFold(detailFoldId(step.id))
   const answer = permission ? permissionAnswer(permission) : undefined
   return (
     <div>
       <div className="flex min-w-0 items-center gap-1">
-        <StepRow
-          step={step}
-          now={now}
-          permission={permission}
-          open={open}
-          onToggle={() => setOpen((was) => !was)}
-        />
+        <StepRow step={step} now={now} permission={permission} open={open} onToggle={toggle} />
         {step.type === "subagent" && step.can_cancel ? (
           <CancelSubagent host={host} sessionId={sessionId} step={step} />
         ) : null}
@@ -205,6 +201,16 @@ function ToolBody({
     placeholderData: keepPreviousData,
     enabled: raw || generic,
   })
+  // The read at a new `detail_rev` is output of the stream.
+  useStreamGrowth(detail.data)
+  // The raw read at a new `detail_rev` grows a visible raw result on its own,
+  // when Raw was open before the revision came. Opening Raw is the reader's own.
+  const rawOpenedAt = useRef<number | undefined>(undefined)
+  if (!raw) rawOpenedAt.current = undefined
+  else if (rawOpenedAt.current === undefined) rawOpenedAt.current = step.detail_rev
+  // The read that answers a revision of the stream is output even as the first.
+  const superseded = raw && step.detail_rev !== rawOpenedAt.current && !rawRead.isPlaceholderData
+  useStreamGrowth(superseded ? rawRead.data : undefined, true)
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">

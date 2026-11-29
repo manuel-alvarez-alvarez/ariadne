@@ -52,7 +52,10 @@ beforeEach(() => {
       scrollTop: 0,
       following: true,
       oldest: undefined,
+      anchor: undefined,
       blockFolds: {},
+      rowFolds: {},
+      runReads: {},
     })
   }
   stubEventSource()
@@ -400,6 +403,7 @@ it("loads older turns at the top and keeps the reader's place", async () => {
     top: 300,
   }
   sizeLog(transcript(), state)
+  fireEvent.scroll(transcript())
 
   state.top = 0
   fireEvent.scroll(transcript())
@@ -438,11 +442,13 @@ it("follows the newest output, and offers Jump to latest once the reader scrolls
   const user = userEvent.setup()
   const turn = aTurn({ state: "running", ended_at: null })
   const { source } = renderConsole(aSnapshot([turn]), "running")
-  const state = { height: () => 1000, top: 0 }
+  // Each new step adds a row under the others.
+  const rows = () => transcript().querySelectorAll("[data-step-id]").length
+  const state = { height: () => 1000 + 20 * rows(), top: 0 }
   sizeLog(transcript(), state)
 
   act(() => source.emit("update", anUpdate(2, [{ op: "item_upsert", step: aToolStep(turn.id) }])))
-  expect(state.top).toBe(1000)
+  expect(state.top).toBe(state.height())
 
   state.top = 100
   fireEvent.scroll(transcript())
@@ -452,7 +458,7 @@ it("follows the newest output, and offers Jump to latest once the reader scrolls
   expect(screen.getByRole("button", { name: /Jump to latest/ }).textContent).toBe("New output")
 
   await user.click(screen.getByRole("button", { name: /Jump to latest/ }))
-  expect(state.top).toBe(1000)
+  expect(state.top).toBe(state.height())
   expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull()
 })
 
