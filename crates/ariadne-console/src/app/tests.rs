@@ -3627,6 +3627,33 @@ async fn an_open_generic_call_shows_its_input_as_coloured_json_above_its_output(
 }
 
 #[tokio::test]
+async fn the_input_of_a_generic_call_keeps_the_highlight_of_untrusted_text() {
+    let mut detail = detail_of(
+        "c1",
+        "other",
+        json!({"type": "generic", "content": [{"type": "text", "text": "done"}]}),
+    );
+    detail.1.raw.as_mut().unwrap().input =
+        Some(json!({"note": "<<<untrusted>>>evil text<<<end untrusted>>>"}));
+    let mut stub = Stub {
+        details: vec![detail],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("<<<"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "evil text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+}
+
+#[tokio::test]
 async fn command_output_that_is_json_stays_plain_and_exact() {
     let output = r#"{"a":1}"#;
     let mut stub = Stub {
