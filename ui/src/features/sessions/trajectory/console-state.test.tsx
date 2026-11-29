@@ -1024,3 +1024,37 @@ it("lets only the transcript scroll while the Console tab shows, and the pane bo
   await user.click(screen.getByRole("tab", { name: "Agent activity" }))
   expect(view.className).not.toContain("overflow-hidden")
 })
+
+it("opens the closed block and scrolls to the marked Find match", async () => {
+  const turn = aTurn()
+  const tool = aToolStep(turn.id, { title: "Needle operation" })
+  turn.steps = [tool]
+  renderConsole(aSnapshot([turn]))
+  const log = transcript()
+  const place = { top: 0, height: () => 2000 }
+  sizeLog(log, place)
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return {
+      top: this.getAttribute("data-step-id") === tool.id ? 400 : 0,
+      bottom: 450,
+      height: 50,
+      left: 0,
+      right: 500,
+      width: 500,
+      x: 0,
+      y: 0,
+      toJSON() {},
+    }
+  })
+  expect(log.querySelector(`[data-step-id="${tool.id}"]`)).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Find in transcript" }))
+  fireEvent.change(screen.getByRole("textbox", { name: "Find in transcript" }), {
+    target: { value: "Needle" },
+  })
+  await waitFor(() =>
+    expect(log.querySelector(`[data-step-id="${tool.id}"][data-find-match]`)).not.toBeNull(),
+  )
+  expect(place.top).toBeGreaterThan(0)
+})

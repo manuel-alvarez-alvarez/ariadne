@@ -149,11 +149,11 @@ export function StepRow({
       label={facts.kind}
       className="text-muted-foreground"
     />,
-    <span key="title" className="min-w-0 truncate text-foreground">
+    <span key="title" title={facts.title} className="min-w-0 truncate text-foreground">
       {facts.title}
     </span>,
     facts.subject ? (
-      <span key="subject" className="min-w-0 truncate text-muted-foreground">
+      <span key="subject" title={facts.subject} className="min-w-0 truncate text-muted-foreground">
         {facts.subject}
       </span>
     ) : null,

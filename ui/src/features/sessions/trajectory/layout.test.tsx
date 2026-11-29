@@ -12,13 +12,14 @@ import { expect, it, vi } from "vitest"
 import type { StepDto, TurnDto } from "@/api"
 import { CodeBlock } from "@/components/code-block"
 import { daemonFetch } from "@/test/harness"
-import { aMessageStep, anId, aToolStep, aTurn, text } from "@/test/trajectory"
-
+import { aMessageStep, anId, aSubagentStep, aToolStep, aTurn, text } from "@/test/trajectory"
 import { MessageBox, PermissionPicker } from "../console/blocks"
 import { Composer } from "../console/composer"
+import { FullViewContext } from "./full-view-context"
 import { NoticeLine } from "./notices"
 import { PlanLine } from "./plan"
 import { StepRow } from "./step-row"
+import { SubagentStrip } from "./subagent-strip"
 import { TurnView } from "./turn-view"
 
 type Run = Extract<TurnDto["segments"][number], { type: "run" }>
@@ -309,4 +310,44 @@ it("draws no empty list, so an open run with nothing folded and a closed run add
   const content = open.container.querySelector("[data-slot=collapsible-content]")
   expect(content?.querySelectorAll("ul")).toHaveLength(0)
   expect(content?.children).toHaveLength(0)
+})
+
+it("shows the whole step title on hover and keeps its clock time", () => {
+  const step = aToolStep(anId(), { title: "Read a very long file name" })
+  render(<StepRow step={step} now="2026-11-14T10:01:00Z" />)
+  expect(screen.getByText(step.title).getAttribute("title")).toBe(step.title)
+  expect(document.querySelector("[data-step-id]")?.getAttribute("title")).toBeTruthy()
+})
+
+it("shows the whole current plan entry on hover", () => {
+  render(
+    <PlanLine
+      plan={{
+        plan_id: anId(),
+        variant: "entries",
+        entries: [{ content: "Read every source file", status: "pending" }],
+        turn_id: anId(),
+        removed: false,
+        updated_at: "2026-11-14T10:00:00Z",
+      }}
+      open={false}
+      onToggle={() => {}}
+    />,
+  )
+  expect(screen.getByText("Read every source file").getAttribute("title")).toBe(
+    "Read every source file",
+  )
+})
+
+it("shows the whole subagent link on hover and in its accessible name", () => {
+  const agent = aSubagentStep(anId(), { title: "Inspect every source file" })
+  render(
+    <FullViewContext.Provider value={{ show: () => {}, close: () => {}, showLane: () => {} }}>
+      <SubagentStrip subagents={[agent]} />
+    </FullViewContext.Provider>,
+  )
+  expect(
+    screen.getByRole("button", { name: "Open subagent Inspect every source file" }),
+  ).toBeTruthy()
+  expect(screen.getByText(agent.title).getAttribute("title")).toBe(agent.title)
 })

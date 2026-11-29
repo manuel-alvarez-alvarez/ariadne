@@ -54,7 +54,9 @@ export function SubagentStrip({ subagents }: { subagents: Subagent[] }) {
             onClick={() => view.showLane?.({ ...one, type: "subagent" } satisfies StepDto)}
           >
             <StateIcon state={one.state ?? (runs(one) ? "running" : "completed")} />
-            <span className="min-w-0 truncate">{one.title}</span>
+            <span title={one.title} className="min-w-0 truncate">
+              {one.title}
+            </span>
           </button>
         )
       })}
