@@ -1855,6 +1855,56 @@ fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_th
     );
 }
 
+#[tokio::test]
+async fn the_strip_and_the_plan_line_come_before_an_open_question_and_the_input() {
+    let mut app = App::new("s1");
+    let mut stub = Stub {
+        questions: vec![form()],
+        ..Stub::default()
+    };
+    let Frame::Snapshot(mut snapshot, rest) = asking() else {
+        panic!("asking is a snapshot");
+    };
+    snapshot.subagents = explore_and_review()
+        .iter()
+        .map(|value| serde_json::from_value(value.clone()).unwrap())
+        .collect();
+    snapshot.plans = vec![
+        serde_json::from_value(json!({
+            "plan_id": "p1", "variant": "entries",
+            "entries": [{"content": "Write it", "status": "in_progress", "priority": null}],
+            "markdown": null, "path": null, "turn_id": "t1", "removed": false,
+            "updated_at": "2026-11-27T10:00:00Z"
+        }))
+        .unwrap(),
+    ];
+
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![Frame::Snapshot(snapshot, rest)],
+        vec![],
+    )
+    .await;
+
+    let at = |text: &str| {
+        screen
+            .iter()
+            .position(|row| row.contains(text))
+            .unwrap_or_else(|| panic!("no {text:?} in {screen:#?}"))
+    };
+    let strip = at(" ✓ Explore");
+    let plan = at("▸ plan 0/1");
+    let question = at("Which base branch?");
+    let input = at("❯ Tell the agent");
+    assert_eq!(plan, strip + 1, "the plan line follows the strip");
+    assert!(
+        plan < question && question < input,
+        "the question follows the plan line and comes before the input: {screen:#?}"
+    );
+    assert!(!screen[0].contains("Explore"), "{screen:#?}");
+}
+
 #[test]
 fn a_session_with_no_subagent_shows_no_tab_bar_and_the_transcript_uses_the_row() {
     let app = app_with(vec![done("t1", "Fix it", "Fixed.")]);
