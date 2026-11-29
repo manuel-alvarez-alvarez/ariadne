@@ -930,6 +930,40 @@ impl Store {
         .flatten())
     }
 
+    /// Keep why the scheduler holds `task_id` back, or clear it with `None`,
+    /// and announce the task where that changed. Nothing is written to the
+    /// database: the scheduler sets it on each pass that holds the task.
+    pub async fn set_task_wait(&self, task_id: &str, reason: Option<&str>) -> Result<()> {
+        let changed = {
+            let mut waits = self.task_waits.lock().unwrap();
+            match reason {
+                Some(reason) => {
+                    waits
+                        .insert(task_id.to_string(), reason.to_string())
+                        .as_deref()
+                        != Some(reason)
+                }
+                None => waits.remove(task_id).is_some(),
+            }
+        };
+        if changed {
+            let task = self.get_task(task_id).await?;
+            self.publish(Change::TaskUpdated {
+                task,
+                transition: None,
+            });
+        }
+        Ok(())
+    }
+
+    /// Why the scheduler holds `task` back, while it has not ended.
+    pub fn task_wait(&self, task: &Task) -> Option<String> {
+        if task.status().is_terminal() {
+            return None;
+        }
+        self.task_waits.lock().unwrap().get(&task.id).cloned()
+    }
+
     /// The id of the transition that most recently moved `task_id` to
     /// `status`: a stable identifier for *that occurrence* of the status,
     /// unlike `Task::updated_at`, which a metadata edit — `update_task`

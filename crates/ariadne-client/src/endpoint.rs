@@ -199,6 +199,9 @@ pub struct FileConfig {
     /// Other machines' daemons, by name (037).
     #[serde(default)]
     pub hosts: Hosts,
+    /// The warn and hold levels of each host metric (037). A metric that is
+    /// not given keeps its defaults.
+    pub host_limits: Option<ariadne_api::hosts::HostLimitsDto>,
 }
 
 /// Why `<home>/config.toml` could not be read as configuration.

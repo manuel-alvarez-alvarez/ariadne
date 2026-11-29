@@ -30,6 +30,13 @@ fn print_hosts(hosts: &[HostDto], format: Format) -> Result<()> {
             col("name", UNCAPPED),
             col("kind", UNCAPPED),
             col("status", UNCAPPED),
+            col("cpu", UNCAPPED),
+            col("load", UNCAPPED),
+            col("memory", UNCAPPED),
+            col("swap", UNCAPPED),
+            col("disk", UNCAPPED),
+            col("pressure", UNCAPPED),
+            col("held", UNCAPPED),
             col("endpoint", UNCAPPED),
             col("remote", UNCAPPED),
             col("sync", UNCAPPED),
@@ -42,10 +49,18 @@ fn print_hosts(hosts: &[HostDto], format: Format) -> Result<()> {
             let value = serde_json::to_value(host).expect("host serializes");
             let text = |v: &serde_json::Value| v.as_str().unwrap_or("-").to_owned();
             let sync = &value["sync"];
+            let [cpu, load, memory, swap, disk] = stats_cells(host);
             vec![
                 text(&value["name"]),
                 text(&value["kind"]),
                 text(&value["status"]),
+                cpu,
+                load,
+                memory,
+                swap,
+                disk,
+                text(&value["pressure"]["level"]),
+                host.held_reason.clone().unwrap_or_else(|| "-".into()),
                 text(&value["endpoint"]),
                 text(&value["remote"]),
                 text(&sync["state"]),
@@ -57,6 +72,22 @@ fn print_hosts(hosts: &[HostDto], format: Format) -> Result<()> {
         },
         "",
     )
+}
+
+/// The `cpu`, `load`, `memory`, `swap` and `disk` cells of a host: `-` in
+/// each for a host that sends no stats.
+fn stats_cells(host: &HostDto) -> [String; 5] {
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    match &host.stats {
+        Some(stats) => [
+            format!("{:.0} %", stats.cpu_percent),
+            format!("{:.2}", stats.load_per_core),
+            format!("{:.0} %", stats.memory_used_percent),
+            format!("{:.1} GB", stats.swap_used_bytes as f64 / GB),
+            format!("{:.0} GB free", stats.disk_free_bytes as f64 / GB),
+        ],
+        None => std::array::from_fn(|_| "-".to_string()),
+    }
 }
 
 /// `host add`: store a host in the local daemon and print its row.

@@ -549,6 +549,14 @@ impl Follower<'_> {
                 warn!(host = self.host, task = task_id, %error, "cannot mirror a far task")
             }
         }
+        // What the worker says holds the task back, kept or cleared on every
+        // update, also one that leaves the status as it was.
+        let wait = (!far.status.is_terminal())
+            .then_some(far.reason.as_deref())
+            .flatten();
+        if let Err(error) = self.ctx.store.set_task_wait(task_id, wait).await {
+            warn!(host = self.host, task = task_id, %error, "cannot keep a far task's wait");
+        }
     }
 
     /// Send each far task that is free to start to the host. Answers when to

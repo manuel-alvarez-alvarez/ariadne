@@ -505,7 +505,7 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "List the hosts a task can run on, in order. Each entry gives:\n- its `name`\n- its `status`: `ready`, `connecting` or `down`; only a `ready` host runs a task\n- `sync.state`: `in_sync`, `pending` or `failed`\n- `sync.missing_repositories`: the repositories the host lacks"
+        description = "List the hosts a task can run on, in order. Each entry gives `name`, `status`, `sync.state` and `sync.missing_repositories`. Only a `ready` host runs a task. It also gives `stats`, `pressure` (`ok`, `warn` or `hold`), `held` and `held_reason`. A held host starts no new task."
     )]
     async fn list_hosts(
         &self,
@@ -527,6 +527,10 @@ impl AriadneMcp {
                             .cloned()
                             .unwrap_or_default(),
                     },
+                    "stats": host["stats"],
+                    "pressure": host["pressure"]["level"],
+                    "held": host["held"].as_bool().unwrap_or(false),
+                    "held_reason": host["held_reason"],
                 })
             })
             .collect();
@@ -2325,9 +2329,24 @@ mod tests {
         }
     }
 
-    /// A host reaches the orchestrator as its name, status and sync, in the
-    /// order the daemon lists them, and `list_models` with a host asks for
-    /// that host's models.
+    /// One host that reports its stats and holds new work, and one of an
+    /// older version that sends no stats.
+    const LOADED_HOSTS: &str = r#"[
+        {"name": "local", "kind": "local", "endpoint": "/run/a.sock", "status": "ready",
+         "sync": {"state": "in_sync", "error": null, "missing_repositories": [], "skipped_permissions": 0},
+         "stats": {"sampled_at": "2026-11-29T10:00:00Z", "cpu_percent": 37.4, "load_per_core": 0.4,
+                   "cores": 8, "memory_used_percent": 92.3, "memory_total_bytes": 17179869184,
+                   "memory_available_bytes": 1073741824, "swap_used_bytes": 0,
+                   "disk_free_bytes": 128849018880, "disk_total_bytes": 536870912000},
+         "pressure": {"level": "hold", "cpu": "ok", "load": "ok", "memory": "hold", "swap": "ok", "disk": "ok"},
+         "held": true, "held_reason": "memory 92 %"},
+        {"name": "old", "kind": "direct", "endpoint": "http://10.0.0.3:7676", "status": "ready",
+         "sync": {"state": "in_sync", "error": null, "missing_repositories": [], "skipped_permissions": 0}}
+    ]"#;
+
+    /// A host reaches the orchestrator as its name, status, sync, stats,
+    /// worst pressure level and hold, in the order the daemon lists them,
+    /// and `list_models` with a host asks for that host's models.
     #[tokio::test]
     async fn the_hosts_and_the_models_of_a_host_reach_the_orchestrator() {
         const HOSTS: &str = r#"[
@@ -2361,6 +2380,24 @@ mod tests {
             serde_json::json!([{"name": "ariadne"}])
         );
         assert!(hosts[1].get("endpoint").is_none());
+
+        let (endpoint, _) = recording_daemon_answering(LOADED_HOSTS).await;
+        let answered = orchestrator_at(&endpoint)
+            .list_hosts(Parameters(Empty {}))
+            .await
+            .expect("list the loaded hosts");
+        let ContentBlock::Text(text) = &answered.content[0] else {
+            panic!("the hosts came back as something other than text");
+        };
+        let hosts: serde_json::Value = serde_json::from_str(&text.text).expect("json");
+        assert_eq!(hosts[0]["pressure"], "hold");
+        assert_eq!(hosts[0]["held"], true);
+        assert_eq!(hosts[0]["held_reason"], "memory 92 %");
+        assert_eq!(hosts[0]["stats"]["memory_used_percent"], 92.3);
+        assert_eq!(hosts[0]["stats"]["cores"], 8);
+        assert_eq!(hosts[1]["stats"], serde_json::Value::Null);
+        assert_eq!(hosts[1]["pressure"], serde_json::Value::Null);
+        assert_eq!(hosts[1]["held"], false);
 
         let (endpoint, seen) = recording_daemon_answering("[]").await;
         orchestrator_at(&endpoint)

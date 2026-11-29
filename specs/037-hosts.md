@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-11-28
+updated: 2026-11-29
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -16,6 +16,10 @@ tests:
   - crates/ariadne-daemon/tests/it/portable_config.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/host_health.rs
+  - crates/ariadne-daemon/tests/it/host_load.rs
+  - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
+  - crates/ariadne-daemon/src/host_load.rs
+  - crates/ariadne-cli/src/commands/mcp/tools.rs
   - crates/ariadne-daemon/tests/it/host_reconnect.rs
   - crates/ariadne-daemon/tests/it/learned_permissions.rs
   - crates/ariadne-daemon/tests/it/host_queries.rs
@@ -66,12 +70,14 @@ picker, the Hosts screen and one stream per host — is spec
    `ssh`); `endpoint` (the address a client on this machine uses: for `local`
    the `tcp_listen` URL when set, else the socket path; for `direct` the
    configured value; for `ssh` null until a forward is up); `status` (`ready`,
-   `connecting`, `down`); `error`; `remote`; `sync` (rule 22); and nullable `color` (rule 56).
+   `connecting`, `down`); `error`; `remote`; `sync` (rule 22); nullable `color` (rule 56);
+   and `stats`, `pressure`, `held` and `held_reason` (rules 112 to 116).
 5. An `ssh` host is `down`, with a null `endpoint` and the error
    `ssh forward not started`, until its forward starts. A `direct` host is
    `connecting` until its first health check (rule 30).
 6. `host_updated` carries the full `HostDto` after each add or change.
-   Runtime changes of status, endpoint, error, or sync also publish `host_updated`.
+   Runtime changes of status, endpoint, error, sync, stats, pressure, or hold also publish
+   `host_updated`.
    Removal publishes `host_deleted` with the full removed `HostDto`.
 7. OpenAPI carries the routes, DTOs, colour enum, and both host events.
 8. `ariadned --help` lists `ssh_bin` and does not list the retired hosts table.
@@ -767,7 +773,83 @@ picker, the Hosts screen and one stream per host — is spec
      Source cancel and retry use the existing worker controls. Goal tasks retain their rules.
      A goal-less reference wakes no goal reconciliation when its cache refreshes.
 
+### Load and hold
+
+112. Each daemon samples its own machine at each `host_check`, off the async
+     runtime. `HostStatsDto` is `sampled_at` (RFC 3339), `cpu_percent`,
+     `load_per_core` (the 1-minute load divided by `cores`), `cores` (logical),
+     `memory_used_percent` (`100 × (total − available) / total`),
+     `memory_total_bytes`, `memory_available_bytes`, `swap_used_bytes`, and
+     `disk_free_bytes` and `disk_total_bytes` of the volume that holds the
+     Ariadne home.
+113. `GET /v1/health` gives the latest sample in `stats`, and its levels in
+     `pressure`. Both are null before the first sample, and absent from a
+     daemon of an older version.
+114. The settings file holds one global `[host_limits]` section. It has
+     `cpu_percent`, `load_per_core`, `memory_percent`, `swap_used_gb` and
+     `disk_free_gb`, each a table of an optional `warn` and `hold` level. A
+     metric that the section does not name keeps its defaults. A level that
+     its table does not name is not checked. A level that is not a finite
+     number of zero or more refuses the start and the push, and names the key.
+     The defaults are:
+
+     | Metric | Reaches a level when | Warn | Hold |
+     | --- | --- | --- | --- |
+     | `memory_percent` | at or over | 80 | 90 |
+     | `load_per_core` | at or over | 1.0 | 1.5 |
+     | `disk_free_gb` | under | 20 | 5 |
+     | `swap_used_gb` | over | 1 | none |
+     | `cpu_percent` | at or over | none | none |
+
+     The daemon pushes the limits to each host in `PortableConfigDto.host_limits`
+     with the other settings (rule 64). A push of the default limits leaves the
+     field out, so a worker of an older version takes it. A push without the
+     field gives the defaults.
+115. `HostPressureDto` gives `cpu`, `load`, `memory`, `swap` and `disk`, each
+     `ok`, `warn` or `hold`, and `level`, the worst of them. A metric at `hold`
+     stays at `hold` until it has been below its hold level for
+     `Timeouts::host_hold_settle` (60 seconds). A return to its hold level
+     starts that wait again.
+116. `HostDto.stats` and `HostDto.pressure` are what the host reported last:
+     for `local` the latest sample, and for another host the `stats` and
+     `pressure` of its last good health answer (rule 30). Both are null for
+     a host that is not `ready` and for a host that sends no stats. `held` is
+     true while `pressure.level` is `hold`. `held_reason` names each metric at
+     `hold` with its value, for example `memory 92 %` or
+     `memory 92 %, load 1.62 per core`, and is null while the host is not held.
+     The row that says `ready` carries the answer that made it so, after the
+     first probe, a recovery and a reconnect. A worker's wait reason on a
+     far task is kept for the task, also where its status does not change.
+117. A host that is held starts no new task and no next column (spec 009,
+     rules 46 to 49). This includes the session of a review or babysit
+     operation (029, 032). Each worker applies its own hold to the work it starts.
+118. `ariadne host ls` has the columns `cpu`, `load`, `memory`, `swap`, `disk`,
+     `pressure` (the worst level) and `held` (the hold reason). A host with no
+     stats shows `-` in each. The MCP tool `list_hosts` gives `stats`,
+     `pressure` (the worst level), `held` and `held_reason` of each host.
+
 ## Acceptance criteria
+
+- Rules 112 and 113: `host_load::the_health_and_the_local_host_carry_the_latest_sample_of_the_machine`
+  and `host_load::a_daemon_with_no_sample_gives_null_stats_and_no_hold`.
+  The sample itself: `host_load::tests::a_sample_reads_the_cores_the_memory_and_the_disk_of_the_home`
+  in `crates/ariadne-daemon/src/host_load.rs`.
+- Rule 114: `host_load::the_settings_file_holds_the_limits_and_their_defaults`,
+  `host_load::tests::swap_warns_only_over_1_gb`, and
+  `host_load::tests::the_default_warn_levels_are_memory_80_load_1_disk_20_gb_and_swap_1_gb`
+  and `::the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb`.
+  The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`.
+- Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
+- Rule 116: `far_tasks::a_far_task_mirrors_the_wait_reason_its_host_reports`,
+  `host_load::the_first_ready_row_carries_the_hold_of_the_answer` and
+  `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`, which also
+  proves null stats for a host that sends none and for a host that is down.
+- Rule 117: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`,
+  `host_load::a_hold_between_columns_waits_without_the_watchdog_and_lifts`,
+  `pull_request_babysit::a_held_host_starts_no_keeper_until_the_hold_lifts` and
+  `pull_request_babysit::a_held_host_starts_no_reviewer_until_the_hold_lifts`.
+- Rule 118: `crates/ariadne-cli/tests/hosts.rs::host_ls_shows_the_stats_the_worst_level_and_the_hold_of_each_host`
+  and `commands::mcp::tools::tests::the_hosts_and_the_models_of_a_host_reach_the_orchestrator`.
 
 - Admission: `far_tasks::source_references::goal_less_admission_checks_the_host_and_saves_its_workflow`.
 - Rule 111: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
@@ -1159,6 +1241,7 @@ Desktop proof: `ui/src/features/hosts/add-machine.test.tsx::reviews the plan in 
 `crates/ariadne-client/src/endpoint.rs`, `crates/ariadne-api/src/hosts.rs`,
 `crates/ariadne-daemon/src/config.rs`,
 `crates/ariadne-daemon/src/hosts.rs`, `crates/ariadne-daemon/src/hosts/sync.rs`,
+`crates/ariadne-daemon/src/host_load.rs`,
 `crates/ariadne-daemon/src/timeouts.rs`,
 `crates/ariadne-daemon/src/http/hosts.rs`,
 `crates/ariadne-daemon/src/http/permissions.rs`,

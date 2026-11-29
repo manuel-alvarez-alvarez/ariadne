@@ -178,6 +178,7 @@ pub(crate) struct HarnessBuilder {
     ssh_bin: Option<String>,
     daemon_build: Option<ariadne_daemon::build::Build>,
     index_fetch: Option<Arc<dyn IndexFetch>>,
+    host_load: Option<String>,
 }
 
 /// The pin the fixtures staff an agent on: a model of the registry agent the
@@ -245,6 +246,7 @@ pub(crate) fn harness() -> HarnessBuilder {
         ssh_bin: None,
         daemon_build: None,
         index_fetch: None,
+        host_load: None,
     }
 }
 
@@ -413,6 +415,16 @@ impl HarnessBuilder {
         self
     }
 
+    /// Sample the machine at each `host_check`, as the daemon does, against
+    /// the `[host_limits]` section `limits` (037). A harness of its own
+    /// [`Self::home`] writes that section itself. Off by default: every
+    /// sample publishes `host_updated`, and the machine running the tests
+    /// can be over the default limits.
+    pub(crate) fn host_load(mut self, limits: &str) -> Self {
+        self.host_load = Some(limits.to_string());
+        self
+    }
+
     /// Record `build` as how the daemon was built, in place of what Cargo
     /// recorded for the test binary (037, rule 46).
     pub(crate) fn daemon_build(mut self, build: ariadne_daemon::build::Build) -> Self {
@@ -463,9 +475,15 @@ impl HarnessBuilder {
                     Some(id) => format!("[[acp_agents]]\nid = \"{id}\"\ncommand = [{command:?}]\n"),
                     None => String::new(),
                 };
+                let limits = match &self.host_load {
+                    Some(limits) => format!("[host_limits]\n{limits}"),
+                    None => String::new(),
+                };
                 std::fs::write(
                     home.join("config.toml"),
-                    format!("[[acp_agents]]\nid = \"{STUB}\"\ncommand = [{command:?}]\n{second}"),
+                    format!(
+                        "[[acp_agents]]\nid = \"{STUB}\"\ncommand = [{command:?}]\n{second}{limits}"
+                    ),
                 )
                 .unwrap();
                 home
@@ -580,6 +598,19 @@ impl HarnessBuilder {
             branches: BranchWatchers::new(bus.clone()),
             live: ariadne_daemon::forge::live::LivePulls::default(),
         });
+        // As in the daemon, the machine is sampled before the scheduler starts.
+        // Started by a test about the forwards or the sync: a harness runs
+        // no `ssh` and pushes to no host.
+        let hosts = ariadne_daemon::hosts::Hosts::new(
+            launcher.cfg.clone(),
+            store.clone(),
+            bus.clone(),
+            self.timeouts,
+        )
+        .await;
+        if self.host_load.is_some() {
+            hosts.start_load().await;
+        }
         let sched = self
             .scheduler
             .then(|| scheduler::start(store.clone(), launcher.clone(), false, self.timeouts));
@@ -611,15 +642,6 @@ impl HarnessBuilder {
             forge_poll.connect_scheduler(sched.clone());
         }
         let _ = launcher.forge_poll.set(forge_poll.clone());
-        // Started by a test about the forwards or the sync: a harness runs
-        // no `ssh` and pushes to no host.
-        let hosts = ariadne_daemon::hosts::Hosts::new(
-            launcher.cfg.clone(),
-            store.clone(),
-            bus.clone(),
-            self.timeouts,
-        )
-        .await;
         let state = AppState {
             tunnel,
             hosts,

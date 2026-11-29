@@ -379,6 +379,74 @@ async fn host_ls_shows_remote_and_sync_state_of_each_host() {
     server.abort();
 }
 
+/// `host ls` shows each host's stats, its worst pressure level and its
+/// hold. A host that sends no stats shows `-` in each of them.
+#[tokio::test]
+async fn host_ls_shows_the_stats_the_worst_level_and_the_hold_of_each_host() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let gib: u64 = 1024 * 1024 * 1024;
+    let registry = json!([
+        {"name":"local","kind":"local","status":"ready","endpoint":endpoint,"error":null,"remote":null,"sync":{"state":"in_sync","error":null,"missing_repositories":[],"skipped_permissions":0},
+         "stats":{"sampled_at":"2026-11-29T10:00:00Z","cpu_percent":37.4,"load_per_core":1.62,"cores":8,"memory_used_percent":92.3,"memory_total_bytes":16 * gib,"memory_available_bytes":gib,"swap_used_bytes":2 * gib,"disk_free_bytes":120 * gib,"disk_total_bytes":500 * gib},
+         "pressure":{"level":"hold","cpu":"ok","load":"hold","memory":"hold","swap":"warn","disk":"ok"},
+         "held":true,"held_reason":"memory 92 %, load 1.62 per core"},
+        {"name":"old","kind":"direct","status":"ready","endpoint":"http://127.0.0.1:1","error":null,"remote":null,"sync":{"state":"in_sync","error":null,"missing_repositories":[],"skipped_permissions":0}}
+    ]);
+    let app = Router::new().route("/v1/hosts", get(move || async move { Json(registry) }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ariadne"))
+        .args(["--endpoint", &endpoint])
+        .args([
+            "host",
+            "ls",
+            "--no-trunc",
+            "--columns",
+            "name,cpu,load,memory,swap,disk,pressure,held",
+        ])
+        .env("ARIADNE_TELEMETRY", "off")
+        .output()
+        .await
+        .unwrap();
+    let table = String::from_utf8_lossy(&output.stdout).into_owned();
+    let lines: Vec<_> = table
+        .lines()
+        .map(|l| {
+            l.split("  ")
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        lines[0],
+        [
+            "NAME", "CPU", "LOAD", "MEMORY", "SWAP", "DISK", "PRESSURE", "HELD"
+        ],
+        "{table}"
+    );
+    assert_eq!(
+        lines[1],
+        [
+            "local",
+            "37 %",
+            "1.62",
+            "92 %",
+            "2.0 GB",
+            "120 GB free",
+            "hold",
+            "memory 92 %, load 1.62 per core"
+        ],
+        "{table}"
+    );
+    assert_eq!(
+        lines[2],
+        ["old", "-", "-", "-", "-", "-", "-", "-"],
+        "{table}"
+    );
+    server.abort();
+}
+
 /// Every request a stub daemon gets, as `METHOD /path`, answered with a 404.
 fn recorder(seen: &Arc<Mutex<Vec<String>>>) -> Router {
     let seen = Arc::clone(seen);
