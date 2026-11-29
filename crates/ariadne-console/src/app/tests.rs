@@ -8238,6 +8238,23 @@ fn an_offscreen_question_takes_one_key_to_scroll_back_before_it_answers() {
 }
 
 #[test]
+fn a_typed_prompt_is_sent_while_the_live_question_waits_off_screen() {
+    let mut app = asked(three_fields());
+    draw(&app, WIDTH, HEIGHT);
+    let text = (0..50).map(|_| "Later text\n\n").collect::<String>();
+    let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
+    value["shown"][1]["content"] = json!([{"type":"text", "text":text}]);
+    app.frame(snap(2, vec![value]));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "◇ question waiting"), 1, "{screen:#?}");
+    typed(&mut app, "hello");
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Action::Send("hello".into())
+    );
+}
+
+#[test]
 fn a_click_on_the_waiting_row_scrolls_the_live_question_into_view() {
     let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
     value["shown"][1]["content"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);

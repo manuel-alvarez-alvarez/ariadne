@@ -286,9 +286,11 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     For a question that owns the keys (rule 38), the first answer key scrolls it into view.
     This key does not change the answer.
     The next key acts on the question. Typed text still comes from the input box.
+    Enter with typed text on a field that takes no text is a prompt: it is sent, and does not scroll.
     A click on the waiting row also scrolls the live question into view.
     Tests: `ariadne-console::app::tests::an_offscreen_question_takes_one_key_to_scroll_back_before_it_answers`,
     `::a_click_on_the_waiting_row_scrolls_the_live_question_into_view`,
+    `::a_typed_prompt_is_sent_while_the_live_question_waits_off_screen`,
     `::a_selected_offscreen_question_keeps_its_scroll_key_while_a_permission_waits`.
     The permission bar keeps its top rule and selected choice visible after a resize and on a short screen.
     The top rule of a permission has the mark `◇` and the label `permission` in the warning colour. Under it are the question, then the exact call it allows, bold and whole: the icon of its kind and its subject, never cut. Then the reason of the AI, where it gave one, and the numbered options.

@@ -420,6 +420,19 @@ impl App {
         })
     }
 
+    /// Whether the current field of the open question takes the typed text
+    /// as its answer, rather than the text being a prompt.
+    fn field_takes_text(&self) -> bool {
+        let Some((question, Some((_, all_fields)))) = self.question() else {
+            return false;
+        };
+        let fields = fields::questions(&all_fields);
+        let state = self.form_state(&question.request_id);
+        fields.get(state.field).is_some_and(|field| {
+            choice_count(field) == 0 || fields::companion(&all_fields, field).is_some()
+        })
+    }
+
     /// One key on the open question, or `None` where the key is the input
     /// box's: text typed on a choice field is a prompt.
     pub(super) fn form_key(&mut self, key: KeyEvent) -> Option<Action> {
@@ -434,7 +447,10 @@ impl App {
             | KeyCode::Tab
             | KeyCode::Left
             | KeyCode::Right => self.input.is_empty(),
-            KeyCode::Enter | KeyCode::Esc => key.modifiers.is_empty(),
+            KeyCode::Esc => key.modifiers.is_empty(),
+            KeyCode::Enter => {
+                key.modifiers.is_empty() && (self.input.is_empty() || self.field_takes_text())
+            }
             _ => false,
         };
         if answer_key && self.layout.borrow().question_waiting.is_some() {
