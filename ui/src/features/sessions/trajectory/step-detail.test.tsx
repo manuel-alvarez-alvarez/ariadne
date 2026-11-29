@@ -480,7 +480,7 @@ it("draws a subagent step with its title, task, state, time and step count, open
   for (const word of ["subagent", "running"]) within(line).getByRole("img", { name: word })
   expect(line.textContent).toMatch(/\d+m \d+s|\d+s/)
 
-  await user.click(line)
+  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
   const detail = detailOf(subagent) as HTMLElement
   const steps = await within(detail).findByRole("list", { name: "Steps of Explore the tests" })
   const read = requests.find((one) => one.query.get("subagent") === subagent.subagent_id)
@@ -524,7 +524,7 @@ it("opens the whole step beside the conversation on a panel of 880 px or wider",
   ]
   act(() => resize(1000))
 
-  await user.click(row(subagent))
+  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
   await user.click(within(detailOf(subagent) as HTMLElement).getByRole("button", { name: "Open" }))
   const view = screen.getByRole("complementary", { name: "Full view" })
   await user.click(await within(view).findByRole("button", { name: /Tools/ }))
@@ -680,7 +680,7 @@ it("shows the new progress of a subagent's running call while its step count hol
     detail: { type: "command", command: "npm test one", output: "first line", truncated: false },
   }
 
-  await user.click(row(subagent))
+  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
   const steps = await within(detailOf(subagent) as HTMLElement).findByRole("list", {
     name: "Steps of Explore the tests",
   })
@@ -713,7 +713,7 @@ it("reads the earlier steps of a subagent with Show N earlier", async () => {
   ) as [ToolStep, ToolStep, ToolStep]
   subagentSteps[subagent.subagent_id] = [oldest, middle, newest]
 
-  await user.click(row(subagent))
+  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
   const detail = detailOf(subagent) as HTMLElement
   const steps = await within(detail).findByRole("list", { name: "Steps of Explore the tests" })
   expect(within(steps).queryByRole("button", { name: /Oldest call/ })).toBeNull()
@@ -745,7 +745,7 @@ it("keeps the keyboard in the full view when an Open inside it shows another ste
   details[inner.id] = { detail: { type: "command", command: "npm test one", truncated: false } }
   act(() => resize(1000))
 
-  row(subagent).focus()
+  screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }).focus()
   await user.keyboard("{Enter}")
   const open = within(detailOf(subagent) as HTMLElement).getByRole("button", { name: "Open" })
   open.focus()
@@ -798,14 +798,14 @@ it("keeps showing child tool progress after its inline subagent collapses", asyn
     detail: { type: "command", command: "npm test", output: "before collapse", truncated: false },
   }
   act(() => resize(880))
-  await user.click(row(subagent))
+  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
   await waitFor(() => row(child))
   await user.click(row(child))
   await user.click(within(detailOf(child) as HTMLElement).getByRole("button", { name: "Open" }))
   const view = screen.getByRole("complementary", { name: "Full view" })
   await within(view).findByText("before collapse")
 
-  await user.click(row(subagent))
+  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
   expect(detailOf(subagent)).toBeNull()
   details[child.id] = {
     detail: { type: "command", command: "npm test", output: "after collapse", truncated: false },
@@ -853,7 +853,7 @@ it("opens a subagent's steps in the scroll of the transcript, with no box of its
     aToolStep(subagent.turn_id, { lane: subagent.subagent_id }),
   ]
 
-  await user.click(row(subagent))
+  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
 
   const detail = detailOf(subagent) as HTMLElement
   expect(detail.className).not.toContain("max-h-")
@@ -1191,4 +1191,23 @@ it("closes nothing on a click in an open body, and closes on a click of the head
   expect(detailOf(tool)).not.toBeNull()
   await user.click(row(tool))
   expect(detailOf(tool)).toBeNull()
+})
+
+it("closes a step full view when a subagent row replaces main", async () => {
+  stubPanelWidth()
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  let child = aSubagentStep("none")
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    child = aSubagentStep(turnId)
+    return [tool, child]
+  })
+  act(() => resize(1000))
+  await user.click(row(tool))
+  await user.click(within(detailOf(tool) as HTMLElement).getByRole("button", { name: "Open" }))
+  expect(screen.getByRole("complementary", { name: "Full view" })).toBeTruthy()
+  await user.click(row(child))
+  expect(screen.getByRole("log", { name: "Subagent transcript" })).toBeTruthy()
+  expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
 })

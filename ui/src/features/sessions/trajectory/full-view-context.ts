@@ -10,6 +10,9 @@ import { createContext, useContext } from "react"
 import type { StepDto } from "@/api"
 
 export interface FullView {
+  lane?: Extract<StepDto, { type: "subagent" }>
+  showLane?: (step: Extract<StepDto, { type: "subagent" }>) => void
+  closeLane?: () => void
   /** Show `step` whole. The keyboard goes back to `trigger` when the view closes. */
   show: (step: StepDto, trigger?: HTMLElement | null) => void
   /** The step the view shows now, if it shows one. */

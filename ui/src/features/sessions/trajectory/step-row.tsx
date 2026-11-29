@@ -16,8 +16,8 @@ import type { ReactNode } from "react"
 import type { StepDto } from "@/api"
 import { NamedIcon } from "@/components/named-icon"
 import { cn, formatClock } from "@/lib/format"
-
 import { elapsed } from "../console/elapsed"
+import { useFullView } from "./full-view-context"
 import { PermissionMark, type PermissionStep } from "./notices"
 import { groupState, type ToolStep } from "./step-groups"
 import { GROUP_ICON, kindIcon, StateIcon } from "./step-icons"
@@ -139,6 +139,7 @@ export function StepRow({
   /** Open or close the detail: the row is then a disclosure. */
   onToggle?: () => void
 }) {
+  const view = useFullView()
   const facts = stepFacts(step, now)
   const cells = spaced([
     <StateIcon key="state" state={facts.status} />,
@@ -184,20 +185,35 @@ export function StepRow({
       </div>
     )
   return (
-    <button
-      type="button"
-      {...shared}
-      aria-expanded={open === true}
-      onClick={onToggle}
-      className={cn(ROW, DISCLOSURE, open && "bg-muted/40")}
-    >
-      {open ? (
-        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
-      ) : (
-        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
-      )}
-      {cells}
-    </button>
+    <>
+      <button
+        type="button"
+        {...shared}
+        aria-expanded={step.type === "subagent" && view?.showLane ? undefined : open === true}
+        onClick={() =>
+          step.type === "subagent" && view?.showLane ? view.showLane(step) : onToggle()
+        }
+        className={cn(ROW, DISCLOSURE, open && "bg-muted/40")}
+      >
+        {open ? (
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+        ) : (
+          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+        )}
+        {cells}
+      </button>
+      {step.type === "subagent" && view?.showLane ? (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground"
+          aria-label={`Toggle details of ${step.title}`}
+          aria-expanded={open === true}
+          onClick={onToggle}
+        >
+          Details
+        </button>
+      ) : null}
+    </>
   )
 }
 
