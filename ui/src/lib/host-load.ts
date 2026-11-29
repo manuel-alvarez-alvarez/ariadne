@@ -46,9 +46,9 @@ function formatBytes(bytes: number): string {
   return `${text} ${UNITS[unit]}`
 }
 
-/** A sampled number as it is, with the noise of floating point arithmetic cut off. */
+/** A sampled number as it was received, with every digit it carries. */
 export function exactNumber(value: number): string {
-  return String(Number(value.toPrecision(12)))
+  return String(value)
 }
 
 /** A byte count in its unit and in full: "11.5 GB (12,368,000,000 B)". */

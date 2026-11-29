@@ -2509,7 +2509,7 @@ view.
       three slim meters, CPU, Memory and Disk used, each in the colour of its
       own `pressure` level: green for `ok`, amber for `warn`, red for
       `hold`. A hover card on the cell, opened by hover or focus, gives the
-      exact values as sampled, with no rounding: CPU %, load per core with the
+      exact values as sampled, with every digit received and no rounding: CPU %, load per core with the
       core count, memory used (percent and bytes) and total, swap used, disk
       free and total, each byte count in full, and the sample time. A host with
       `null` stats shows no meters and a muted "No data".

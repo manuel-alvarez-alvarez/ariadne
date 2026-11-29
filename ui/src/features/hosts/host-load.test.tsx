@@ -91,9 +91,9 @@ it("shows the exact values of a sample with fractional percentages and non-round
   const user = userEvent.setup()
   const sample = {
     ...STATS,
-    cpu_percent: 37.46,
-    load_per_core: 0.8512,
-    memory_used_percent: 72.34,
+    cpu_percent: 37.46123456789012,
+    load_per_core: 0.3333333333333333,
+    memory_used_percent: 72.34567890123456,
     memory_total_bytes: 17_179_869_184,
     memory_available_bytes: 4_748_906_897,
     swap_used_bytes: 2_147_483_649,
@@ -111,9 +111,9 @@ it("shows the exact values of a sample with fractional percentages and non-round
   const card = await screen.findByText("Load per core")
   const details = card.closest("dl") as HTMLElement
   const value = (name: string) => within(details).getByText(name).nextElementSibling?.textContent
-  expect(value("CPU")).toBe("37.46%")
-  expect(value("Load per core")).toBe("0.8512 (8 cores)")
-  expect(value("Memory used")).toBe("72.34% · 11.6 GB (12,430,962,287 B)")
+  expect(value("CPU")).toBe("37.46123456789012%")
+  expect(value("Load per core")).toBe("0.3333333333333333 (8 cores)")
+  expect(value("Memory used")).toBe("72.34567890123456% · 11.6 GB (12,430,962,287 B)")
   expect(value("Memory total")).toBe("16 GB (17,179,869,184 B)")
   expect(value("Swap used")).toBe("2 GB (2,147,483,649 B)")
   expect(value("Disk free")).toBe("120 GB (128,849,018,881 B)")
