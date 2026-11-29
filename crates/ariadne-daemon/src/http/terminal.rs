@@ -40,7 +40,8 @@ use ariadne_api::sessions::{
     TerminalMouse, TerminalServerMessage,
 };
 use ariadne_api::trajectory::{
-    StepDto, TrajectoryQuery, TrajectorySnapshotDto, TrajectoryStepsQuery,
+    StepDto, ToolCallDetailDto, TrajectoryItemQuery, TrajectoryQuery, TrajectorySnapshotDto,
+    TrajectoryStepsQuery,
 };
 use ariadne_console::ansi::{FULL_SCREEN_OFF, FULL_SCREEN_ON, TITLE_RESTORE, title};
 use ariadne_console::app::{App, Frame, HISTORY_PAGE, Host, drive, reach_back, session_name};
@@ -460,6 +461,22 @@ impl Host for Posts {
             }
         }
         Ok(steps)
+    }
+
+    async fn detail(&self, step_id: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
+        trajectory::item(
+            State(self.state.clone()),
+            Path((self.id.clone(), step_id.to_string())),
+            Query(TrajectoryItemQuery { raw }),
+        )
+        .await
+        .map(|detail| detail.0)
+        .map_err(|error| {
+            format!(
+                "the detail of the step could not be read: {}",
+                error.body.error.message
+            )
+        })
     }
 
     async fn questions(&self) -> Result<Vec<QuestionDto>, String> {

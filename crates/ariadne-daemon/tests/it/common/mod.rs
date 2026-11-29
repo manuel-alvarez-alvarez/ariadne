@@ -1617,6 +1617,20 @@ impl Harness {
             .unwrap();
     }
 
+    /// Drop the stored events of a session's tool calls, the way a pruned
+    /// history leaves a step that a client still holds with nothing behind
+    /// it. Straight SQL: no route removes a stored event.
+    pub(crate) async fn forget_tool_calls(&self, session_id: &str) {
+        sqlx::query(
+            "DELETE FROM agent_events WHERE session_id = ? AND kind IN \
+             ('pre_tool_use', 'tool_call_update', 'post_tool_use', 'tool_call_abandoned')",
+        )
+        .bind(session_id)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
     /// Stage a skill this release no longer ships, staffed on `agent_id`.
     /// Straight SQL: `set_agent_skills` refuses a name nothing answers to, so
     /// the only way to reach the state an old database carries — a staffing
