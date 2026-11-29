@@ -17,7 +17,7 @@ use ariadne_api::trajectory::{ContentBlockDto, ToolCallDetailDto, ToolDetailDto}
 
 use crate::diff::{folded, folded_diff, folded_top};
 use crate::markdown;
-use crate::theme::{DIM, FAIL, FILE, OUTPUT, TOOL};
+use crate::theme::{DIM, FAIL, FILE, OUTPUT};
 use crate::wrap::{self, wrap};
 
 /// How many of its last lines a command's output keeps while folded.
@@ -61,7 +61,7 @@ pub(super) fn lines(
             let mut lines: Vec<Line<'static>> = match cut {
                 true => wrap(&format!("$ {}", command.command), room)
                     .into_iter()
-                    .map(|part| said(&part, TOOL))
+                    .map(|part| said(&part, FILE))
                     .collect(),
                 false => Vec::new(),
             };
@@ -212,7 +212,7 @@ fn found(
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if let Some(subject) = subject {
-        lines.push(said(&wrap::clip(subject, room), TOOL));
+        lines.push(said(&wrap::clip(subject, room), FILE));
     }
     if let Some(text) = text {
         let body = match fetched {

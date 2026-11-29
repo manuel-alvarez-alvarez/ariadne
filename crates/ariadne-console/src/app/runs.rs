@@ -60,7 +60,9 @@ impl App {
     pub(super) fn want_run(&self, turn: &TurnDto, run: &RunSegmentDto) -> bool {
         let item = Self::run_item(turn, run);
         self.open.contains(&item)
-            || ((run.messages > 0 || run.questions > 0)
+            // A run that failed is read once it shows, so that its closed
+            // handle can show the call that failed (008, rule 42).
+            || ((run.messages > 0 || run.questions > 0 || run.failed > 0)
                 && self.visible_runs.borrow().contains(&item))
     }
 

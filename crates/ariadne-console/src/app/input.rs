@@ -110,9 +110,15 @@ impl Input {
     ) {
         let width = usize::from(area.width);
         self.width.set(width);
+        // The box that has the keys says so with the accent on its top rule
+        // and its prompt; the box without them is dim.
         let rule = Line::styled(INPUT_RULE.repeat(width), DIM);
+        let top = match focused {
+            true => Line::styled(INPUT_RULE.repeat(width), USER),
+            false => rule.clone(),
+        };
         frame.render_widget(
-            Paragraph::new(rule.clone()),
+            Paragraph::new(top),
             Rect::new(area.x, area.y, area.width, 1),
         );
         frame.render_widget(
@@ -132,7 +138,7 @@ impl Input {
             .enumerate()
             .map(|(at, row)| {
                 let marker = if at == 0 {
-                    Span::styled(INPUT_PROMPT, USER)
+                    Span::styled(INPUT_PROMPT, if focused { USER } else { DIM })
                 } else {
                     Span::raw(INPUT_CONTINUATION)
                 };

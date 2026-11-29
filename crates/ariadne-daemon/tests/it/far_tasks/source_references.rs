@@ -683,7 +683,8 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
         &mut emulator,
         "the worker transcript",
         |screen| {
-            screen.contents().contains("worker transcript") && screen.contents().contains("▸ Tools")
+            screen.contents().contains("worker transcript")
+                && screen.contents().contains("▸ 1 tool")
         },
     )
     .await;
@@ -693,7 +694,7 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
         .screen()
         .contents()
         .lines()
-        .position(|line| line.contains("▸ Tools"))
+        .position(|line| line.contains("▸ 1 tool"))
         .unwrap();
     socket
         .send(send(

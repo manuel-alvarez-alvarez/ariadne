@@ -320,9 +320,8 @@ async fn the_terminal_draws_the_full_screen_console_at_the_client_size() {
         "the one status row is the last row:\n{screen}"
     );
     assert!(
-        rows.iter().any(|row| row.contains("▸ Tools · 1 done"))
-            && rows.iter().any(|row| row.contains("» Developer"))
-            && rows.iter().any(|row| row.contains("● Assistant"))
+        rows.iter().any(|row| row.contains("▸ 1 tool"))
+            && rows.iter().any(|row| row.contains("▎ Developer"))
             && rows.iter().any(|row| row.trim() == "done"),
         "the transcript shows actor messages and a run handle:\n{screen}"
     );
@@ -343,7 +342,8 @@ async fn the_terminal_shows_one_status_row_and_names_the_window_with_the_session
         .unwrap();
     let name = format!("{} · agent · develop", task.title);
 
-    let mut client = Client::open(address, &session.id, 160, 40).await;
+    // Below the width of the sidebar, the row holds the model itself.
+    let mut client = Client::open(address, &session.id, 120, 40).await;
     client
         .read_until("the console", |screen| screen.contains(READY))
         .await;
@@ -681,7 +681,7 @@ async fn a_click_message_opens_and_closes_the_run_under_it() {
     let row = client
         .screen()
         .lines()
-        .position(|row| row.contains("▸ Tools"))
+        .position(|row| row.contains("▸ 1 tool"))
         .unwrap() as u16;
     client.mouse(TerminalMouse::Click, 4, row).await;
     let on_its_row = |screen: &str, handle: &str| {
@@ -692,13 +692,13 @@ async fn a_click_message_opens_and_closes_the_run_under_it() {
     };
     client
         .read_until("the steps of the clicked run", |screen| {
-            on_its_row(screen, "▾ Tools") && has_step(screen)
+            on_its_row(screen, "  ▾ ") && has_step(screen)
         })
         .await;
     client.mouse(TerminalMouse::Click, 4, row).await;
     client
         .read_until("the clicked run closed again", |screen| {
-            !has_step(screen) && on_its_row(screen, "▸ Tools") && screen.contains("done")
+            !has_step(screen) && on_its_row(screen, "  ▸ ") && screen.contains("done")
         })
         .await;
 }
@@ -715,7 +715,7 @@ async fn a_body_click_keeps_the_daemon_terminal_step_open() {
     let row = client
         .screen()
         .lines()
-        .position(|line| line.contains("▸ Tools"))
+        .position(|line| line.contains("▸ 1 tool"))
         .unwrap() as u16;
     client.mouse(TerminalMouse::Click, 4, row).await;
     client
@@ -762,15 +762,16 @@ async fn a_body_click_keeps_the_daemon_terminal_step_open() {
 async fn a_wheel_message_scrolls_the_transcript() {
     let has_answer = |screen: &str| screen.lines().any(|row| row.trim() == "done");
     let (_dir, _stub, _h, session, address) = idle_daemon().await;
-    // Two transcript rows show the answer and its trailing space at the end.
-    // One wheel step reaches the run handle above the Assistant message.
-    let mut client = Client::open(address, &session.id, 100, 7).await;
+    // Two transcript rows show the answer and the blank row above it at the
+    // end. One wheel step of three lines passes the run handle and reaches
+    // the prompt above it.
+    let mut client = Client::open(address, &session.id, 100, 6).await;
     client
         .read_until("the end of the transcript", |screen| {
             has_answer(screen) && screen.contains(READY)
         })
         .await;
-    let first = "▸ Tools";
+    let first = "▎ ";
     assert!(!client.screen().contains(first), "{}", client.screen());
 
     client.mouse(TerminalMouse::WheelUp, 4, 1).await;

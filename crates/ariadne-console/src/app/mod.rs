@@ -58,6 +58,7 @@ mod input;
 mod reads;
 mod runs;
 mod scroll;
+mod sidebar;
 mod status;
 mod tabs;
 
@@ -348,6 +349,8 @@ struct Layout {
     /// The row of the strip of subagent links, and the columns of each link
     /// with the tab it opens: `None` is `main`.
     strip: (u16, Vec<(u16, u16, Option<String>)>),
+    /// The sidebar, and the tab a click on each of its rows opens.
+    side: (Rect, Vec<Option<String>>),
 }
 
 impl Layout {
@@ -432,9 +435,14 @@ pub struct App {
     /// How many entry lines the open checklist showed at the last draw: the
     /// most one notch of the wheel moves it, so no entry is skipped.
     plan_shown: Cell<usize>,
+    /// The facts of the status row that the sidebar showed at the last draw.
+    side_shown: Cell<status::Shown>,
     /// The model the session was launched with, as the host read it: what
     /// the status row names where the agent reports no model option.
     model: Option<String>,
+    /// Whether the sidebar shows on a terminal wide enough for it. Ctrl-B
+    /// hides it and shows it again.
+    sidebar: bool,
     /// The blocks that hold the view of the transcript. `None` follows the
     /// end of the transcript.
     scroll: RefCell<Option<Anchor>>,
@@ -460,9 +468,12 @@ pub struct App {
     scrolled: Cell<usize>,
     /// Escape closed the suggestion list until the box is empty again.
     dismissed: bool,
-    /// The option of the pending permission that Enter sends, and the
-    /// permission it is for.
-    picked: (String, usize),
+    /// The option of the pending permission that Enter sends, if one is
+    /// picked, and the permission it is for.
+    picked: (String, Option<usize>),
+    /// Whether the last draw showed the whole call of the pending
+    /// permission and its picked option, so that Enter may answer it.
+    answerable: Cell<bool>,
     /// How far the person is through the open question.
     form: FormState,
     /// The forms of the open questions, by question id.
@@ -522,7 +533,9 @@ impl App {
             plan_open: false,
             plan_scroll: Cell::new(0),
             plan_shown: Cell::new(WHEEL),
+            side_shown: Cell::default(),
             model: None,
+            sidebar: true,
             scroll: RefCell::new(None),
             pin: RefCell::new(None),
             left_at: RefCell::new(None),
@@ -535,7 +548,8 @@ impl App {
             suggested: 0,
             scrolled: Cell::new(0),
             dismissed: false,
-            picked: (String::new(), 0),
+            picked: (String::new(), None),
+            answerable: Cell::new(false),
             form: FormState::default(),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
@@ -734,7 +748,9 @@ impl App {
         if let Some(permission) = self.permission()
             && permission.id != self.picked.0
         {
-            self.picked = (permission.id.clone(), 0);
+            self.picked = (permission.id.clone(), safe_pick(permission));
+            // A new request is answered only once a draw has shown it.
+            self.answerable.set(false);
         }
     }
 
@@ -1182,6 +1198,10 @@ impl App {
                 Action::None
             };
         }
+        if ctrl && key.code == KeyCode::Char('b') {
+            self.sidebar = !self.sidebar;
+            return Action::None;
+        }
         if ctrl && key.code == KeyCode::Char('t') {
             self.plan_open = !self.plan_open && self.plan().is_some();
             return Action::None;
@@ -1275,22 +1295,26 @@ impl App {
             let picked = self.picked.1;
             match key.code {
                 KeyCode::Up => {
-                    self.picked.1 = picked.saturating_sub(1);
+                    self.picked.1 = Some(picked.unwrap_or_default().saturating_sub(1));
                     return Action::None;
                 }
                 KeyCode::Down => {
-                    self.picked.1 = (picked + 1).min(count.saturating_sub(1));
+                    let next = picked.map_or(0, |at| at + 1);
+                    self.picked.1 = Some(next.min(count.saturating_sub(1)));
                     return Action::None;
                 }
                 KeyCode::Char(digit @ '1'..='9') => {
                     let index = digit as usize - '1' as usize;
                     if index < count {
-                        self.picked.1 = index;
+                        self.picked.1 = Some(index);
                     }
                     return Action::None;
                 }
                 KeyCode::Enter => {
-                    return match permission.options.get(picked) {
+                    if !self.answerable.get() {
+                        return Action::None;
+                    }
+                    return match picked.and_then(|at| permission.options.get(at)) {
                         Some(option) => Action::Send(option.id.clone()),
                         None => Action::None,
                     };
@@ -1409,7 +1433,9 @@ impl App {
                 }
             }
             KeyCode::Left => match self.cursor.clone() {
-                Some(cursor) if self.open.contains(&cursor) => {
+                // A click on the more-lines row shows an item whole without
+                // opening it, so Left folds either.
+                Some(cursor) if self.open.contains(&cursor) || self.whole.contains(&cursor) => {
                     self.pin(&cursor);
                     self.open.remove(&cursor);
                     self.whole.remove(&cursor);
@@ -1592,6 +1618,19 @@ impl App {
                     self.show(tab);
                     return Action::None;
                 }
+                // A click on a subagent of the sidebar opens its tab.
+                let side = {
+                    let layout = self.layout.borrow();
+                    let (area, tabs) = &layout.side;
+                    (area.contains(ratatui::layout::Position::new(mouse.column, mouse.row)))
+                        .then(|| tabs.get(usize::from(mouse.row - area.y)).cloned().flatten())
+                };
+                if let Some(tab) = side {
+                    if let Some(tab) = tab {
+                        self.show(Some(tab));
+                    }
+                    return Action::None;
+                }
                 // A click on the sign of new lines returns to the end.
                 if self.layout.borrow().sign == Some(mouse.row) {
                     self.follow();
@@ -1656,6 +1695,18 @@ impl App {
         ));
         out
     }
+}
+
+/// The option a new permission starts on: the first that allows once, else
+/// the first that grants nothing for good, else none. Enter on a new
+/// request never gives a lasting allow by itself.
+fn safe_pick(permission: &PermissionStepDto) -> Option<usize> {
+    let kind = |at: &usize| permission.options[*at].kind.as_deref();
+    let options = 0..permission.options.len();
+    options
+        .clone()
+        .find(|at| kind(at) == Some("allow_once"))
+        .or_else(|| options.clone().find(|at| kind(at) != Some("allow_always")))
 }
 
 /// The lane a step is in: the session's own, or a subagent's id.

@@ -109,25 +109,60 @@ scrollback stay as they were. The screen has these parts, from the top:
 - The input box.
 - The bottom row, with the state of the session and `? keys`.
 
-```
-❯ Run the tests
-  ▸ ✓ 12s · 4 steps · 1 file changed
-  All 345 tests pass.
+On a terminal of 140 columns or more, a sidebar shows to the right of the
+transcript (see [The sidebar](#the-sidebar)).
 
-❯ Fix the lint
-  ▸ ⠹ 4s · 2 steps
-    ◐ $ cargo clippy                                       2s
+```
+─ 10:42 · 12s
+
+▸ System instructions · 24 lines
+
+▎ Fix the lint and run the tests.
+
+  ▸ Explored 3 files · 1 search                              2s
+
+  The lint fails on an unused import in `src/lib.rs`.
+
+  ▸ Edited 1 file · ran 2 commands · 1 failed        +1 -2 9s
+    ✗ $ cargo test                                           5s
 ▸ plan 1/3 · Fix the lint
 ──────────────────────────────────────────────────────────────
 ❯ Tell the agent what to do
 ──────────────────────────────────────────────────────────────
- ◐ · Add the frobnicator · agent · develop · Opus 5.5   ? keys
+ ◐ running cargo clippy · 4s · Opus 5.5 · context 42%  ? keys
 ```
+
+The design of the console, the research behind it, and its known gaps are
+in [`crates/ariadne-console/DESIGN.md`](../crates/ariadne-console/DESIGN.md).
 
 ### Turns
 
-A turn shows your prompt after `❯`, one activity line, and the answer of the
-agent. The activity line has a fold mark (`▸` closed, `▾` open), the state mark
+A turn starts with a divider that shows its start time, and its duration
+once it ends. A turn that failed, was cancelled or was interrupted says so
+after the duration, such as `─ 10:42 · 6s · ⊘ cancelled`. Under the divider:
+
+- The seat brief, where the daemon sent one, is one folded row:
+  `▸ System instructions · 24 lines`. Press Enter on it, or click it, to read
+  it whole.
+- Your prompt has a bar `▎` down its left edge, in the accent colour. A
+  prompt the daemon sent has the same bar in blue, under a `▎ Developer`
+  row. A prompt longer than 12 rows shows its first 8 rows and
+  `… N more lines`; press Enter on it, or click that row, to read it whole.
+- Each answer of the agent is its text alone, with no label, as a document.
+- Each run of tool calls between two answers is one row, its handle. The
+  handle says what the run did, such as `Explored 3 files · 1 search` or
+  `Edited 1 file · ran 2 commands`, then the calls that failed, were
+  cancelled or still run. On the right are the lines its edits changed and
+  its time. Where the console does not hold the steps of an older run, the
+  handle counts its calls: `4 tools`. A call that runs or failed always
+  shows under the handle, also while the run is closed: the console reads
+  the steps of a run with a failure once the run comes into view.
+- An open question shows as `◇ Question`, in yellow. Once it is over it is
+  one folded row, such as `▸ ✓ Answered · Main`; open it to read the whole
+  question and your answer.
+
+A turn without these segments, from an older daemon, shows your prompt after
+`❯`, one activity line, and the answer of the agent. The activity line has a fold mark (`▸` closed, `▾` open), the state mark
 of the turn, how long it took, then its counts: steps first, then changed files,
 failed, cancelled and subagents, each only above zero. A prompt the daemon sent
 shows its first line with text after `» daemon`, without its Markdown mark.
@@ -234,12 +269,49 @@ scrolls the plan`. Turn the wheel over the checklist to see the other
 entries. One notch moves no more lines than the checklist shows, so no
 entry is skipped.
 
+### The sidebar
+
+On a terminal of 140 columns or more, a sidebar of 34 columns shows to the
+right of the transcript. It has only the sections that have something to
+say:
+
+```
+┊ SESSION
+┊ Opus 5.5 · Code
+┊ $1.42 reported
+┊
+┊ CONTEXT
+┊ ████████░░░░░░░░░░░░
+┊ 42% · 84k of 200k
+┊ 412k in · 18k out · 380k cached
+┊
+┊ AGENTS · 1 running
+┊ ◐ Test engineer           8 steps
+┊
+┊ PLAN · 2/4
+┊ ☑ Inspect frame merging
+┊ ◐ Add regression tests
+```
+
+The cost and the tokens are what the agent reported. Click a subagent to
+open its tab. The subagents come before the plan, so they stay in sight on
+a short terminal; where they do not all fit, a last row counts the rest, such
+as `… 2 more · ctrl-n opens each`, and Ctrl-N opens each one. Where the plan
+does not fit, the sidebar always shows the current entry, the entries round
+it where there is room, and a row such as `↑ 7 · ↓ 3 · ctrl-t lists all`. While the sidebar shows the whole plan, the plan line above the input
+does not show; while it shows a part, the plan line stays, and Ctrl-T opens
+the whole checklist. While the sidebar shows the model, the context and the
+cost, the bottom row does not show them again. A fact that a short sidebar
+leaves out stays in the bottom row. Press Ctrl-B to hide the
+sidebar, and again to show it.
+
 ### The bottom row
 
 One row sits under the input box. On the left it shows the mark of the
-session state (`◐` running, `●` idle, `✗` failed, `■` ended), the name of
-the session, the model, the mode, how much of the context window it uses, and the cost. An item that the
-agent does not report is not shown. On a narrow terminal the row drops whole
+session state (`◐` running, `◉` idle, `◇` waiting for you, `✗` failed, `■`
+ended), the state word, the clock of the running turn, the count of the
+subagents that run now, the model, how much of the context window it uses,
+and the cost. An item that the agent does not report is not shown. On a narrow terminal the row drops whole
 items, the least important first: the name, the cost, the context, the mode,
 the model and the mark. The name is the title and the seat that `ariadne
 session ls` shows, with the step where the session has one; a name that is too
@@ -281,8 +353,9 @@ line. In the input zone, End does this while the box is empty. A resize draws
 the whole screen again at the new size, keeps the top item at the top, and
 loses no line.
 
-The input box has a dim rule above and below it. Its prompt is `❯ `, and
-continued rows align under the text. An empty box says `Tell the agent what
+The input box has a rule above and below it. While the box has the keys,
+its top rule and its prompt `❯ ` are in the accent colour; while the
+transcript has them, the box is dim. Continued rows align under the text. An empty box says `Tell the agent what
 to do` in dim text. The box grows to four text rows, then scrolls with the
 cursor.
 
@@ -301,6 +374,7 @@ cursor.
 | PgUp, PgDn | Scrolls the transcript a screen, in both zones |
 | Ctrl-O | Opens or closes the newest turn |
 | Ctrl-T | Opens or closes the checklist of the plan |
+| Ctrl-B | Hides or shows the sidebar, on a terminal of 140 columns or more |
 | Ctrl-N, Ctrl-P | Moves to the next tab or to the tab before, in both zones |
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |
@@ -313,8 +387,8 @@ Moving down past the newest history entry restores the draft you were typing.
 History includes prompts typed at a console, never prompts sent by the
 daemon.
 
-A typed prompt shows as `❯ text` straight away. Until a turn holds it, it
-carries a dim `queued` tag: a prompt typed while a turn runs waits for that
+A typed prompt shows with its bar straight away. Until a turn holds it, it
+carries a dim `○ queued` row: a prompt typed while a turn runs waits for that
 turn to end. A prompt the daemon refuses leaves the queue, and the reason
 shows under the transcript after `✗`. If the daemon's stream drops, the
 footer says `reconnecting` until it is back, and nothing already on screen
@@ -399,21 +473,29 @@ typed turn in each line when the turn ends, with all its steps when you give
 Use `ariadne session send <session-id> "Please explain the failure"`
 when a script or a one-line response is enough. When a session is waiting on a
 permission request, the console shows it above the input: the question, the
-call it asks about, why the AI permission model had a part where it did, and
-then its choices. Pick one with the arrow keys or its number key, and press
-Enter. See [Permission modes](permissions.md).
+exact call it allows, whole and in bold, why the AI permission model had a
+part where it did, and then its choices. A choice whose answer lasts after
+this call ends with ` · remembered`. A new request starts on the choice that
+allows once, so Enter by reflex never gives a lasting allow. Where every
+choice lasts, no choice is picked, and Enter does nothing until you pick one.
+Pick one with the arrow keys or its number key, and press Enter. On a short
+terminal, the exact call and the picked choice always stay in sight. Where
+they do not fit, the console says `the call does not fit · a taller terminal
+answers it`, and Enter does nothing until the terminal is taller. See [Permission
+modes](permissions.md).
 When an agent asks you a question, it uses the question tool of its own
 client: the question, the options you can pick, the option it recommends
 first, and why. The console draws the question as a form above the input,
-one field at a time, under a `question` rule:
+one field at a time, under a `◇ question` rule:
 
 ```
-─ question ─────────────────────────────────────
+─ ◇ question ───────────────────────────────────
 Pick a base branch
 ❯ 1/1 Which base branch should the task land on? · pick one
   ❯ 1. Main (Recommended) — Land on the trunk. The trunk is green.
     2. Next
 ────────────────────────────────────────────────
+❯ Enter answers the question
 ```
 
 Pick a choice with the arrows or its number key, check several with Space,
@@ -424,15 +506,17 @@ the question open. While a permission request is open, your input answers
 the permission and leaves the question open.
 
 ```
-─ permission ───────────────────────────────────
-❯ Allow Bash?
-  Bash · cargo build
-  ❯ 1. Allow
-    2. Reject
+─ ◇ permission ─────────────────────────────────
+  Allow Bash?
+    $ cargo build
+    1. Always allow · remembered
+  ❯ 2. Allow
+    3. Reject
 ────────────────────────────────────────────────
+❯ Tell the agent what to do
 ```
 
-Two rules frame the question. Once you answer, the permission leaves the
+The top rule of the bar and the top rule of the input box frame the request. Once you answer, the permission leaves the
 space above the input, and the option you chose is a mark on the row of its
 call.
 
