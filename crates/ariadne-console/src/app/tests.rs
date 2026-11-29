@@ -6377,6 +6377,7 @@ async fn a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is() {
 struct Racing {
     release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     raw_rev: u64,
+    raw_fails: bool,
     reads: Mutex<Vec<bool>>,
 }
 
@@ -6399,6 +6400,9 @@ impl Host for Racing {
 
     async fn detail(&self, _: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
         self.reads.lock().unwrap().push(raw);
+        if raw && self.raw_fails {
+            return Err("the raw read failed".to_string());
+        }
         let rev = if raw { self.raw_rev } else { 0 };
         let (_, mut detail) = detail_of(
             "c1",
@@ -6432,12 +6436,18 @@ impl Host for Racing {
 /// raw ends after the raw read. Gives back the app, the last screen and
 /// the reads, `true` for each raw read.
 async fn race(raw_rev: u64) -> (App, Vec<String>, Vec<bool>) {
+    race_with(raw_rev, false).await
+}
+
+/// [`race`], where the raw read fails when `raw_fails`.
+async fn race_with(raw_rev: u64, raw_fails: bool) -> (App, Vec<String>, Vec<bool>) {
     let mut app = App::new("s1");
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     let (release, released) = tokio::sync::oneshot::channel();
     let host = &mut Racing {
         release: Mutex::new(Some(released)),
         raw_rev,
+        raw_fails,
         reads: Mutex::new(Vec::new()),
     };
     let (taken, all_taken) = tokio::sync::oneshot::channel::<()>();
@@ -6512,6 +6522,21 @@ async fn a_detail_read_of_an_older_revision_that_ends_last_changes_nothing() {
     let detail = draw(&app, WIDTH, HEIGHT).join("\n");
     assert!(detail.contains("output of revision 1"), "{detail}");
     assert!(!detail.contains("output of revision 0"), "{detail}");
+}
+
+#[tokio::test]
+async fn a_raw_read_that_fails_before_the_detail_read_ends_still_shows_its_error() {
+    let (_, screen, reads) = race_with(0, true).await;
+
+    assert_eq!(reads, vec![false, true]);
+    assert!(
+        screen.iter().any(|row| row.contains("the raw read failed")),
+        "{screen:#?}"
+    );
+    assert!(
+        !screen.iter().any(|row| row.contains("reading the raw")),
+        "{screen:#?}"
+    );
 }
 
 /// How many times this thread rendered markdown.

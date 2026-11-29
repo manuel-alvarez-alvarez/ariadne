@@ -785,13 +785,18 @@ impl App {
                 }
                 Detail::Read(Box::new(detail))
             }
-            // A later read that fails, such as the raw input of a call,
-            // leaves the detail already held on screen. A failed raw read
-            // says why in the raw view.
-            Err(reason) if matches!(self.details.get(&step_id), Some(Detail::Read(_))) => {
-                if raw {
-                    self.raw_errors.insert(step_id, reason);
+            // A failed raw read says why in the raw view, also while the
+            // typed detail is still on its way.
+            Err(reason) if raw => {
+                self.raw_errors.insert(step_id.clone(), reason.clone());
+                if matches!(self.details.get(&step_id), Some(Detail::Read(_))) {
+                    self.settle();
+                    return;
                 }
+                Detail::Failed(reason)
+            }
+            // A later read that fails leaves the detail already held on screen.
+            Err(_) if matches!(self.details.get(&step_id), Some(Detail::Read(_))) => {
                 self.settle();
                 return;
             }
