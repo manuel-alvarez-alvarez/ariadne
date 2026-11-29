@@ -6101,3 +6101,159 @@ async fn a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is() {
     assert!(opened.contains("New command"), "{opened}");
     assert!(!opened.contains("Old command"), "{opened}");
 }
+
+/// A host whose detail read without raw waits for `release`, and whose raw
+/// read ends at once.
+struct Racing {
+    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    reads: Mutex<Vec<bool>>,
+}
+
+impl Host for Racing {
+    async fn send(&self, _: String) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn answer(&self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn cancel(&self) {}
+
+    async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
+        Ok(vec![
+            serde_json::from_value(call("c1", "t1", "Bash", "completed")).unwrap(),
+        ])
+    }
+
+    async fn detail(&self, _: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
+        self.reads.lock().unwrap().push(raw);
+        let (_, mut detail) = detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "cwd": null,
+                   "output": "ok", "exit_code": 0, "truncated": false}),
+        );
+        if !raw {
+            let release = self.release.lock().unwrap().take();
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+            detail.raw = None;
+        }
+        Ok(detail)
+    }
+
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
+        Ok(Vec::new())
+    }
+
+    fn copy(&self, _: String) {}
+}
+
+#[tokio::test]
+async fn a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view() {
+    let mut app = App::new("s1");
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let host = &mut Racing {
+        release: Mutex::new(Some(released)),
+        reads: Mutex::new(Vec::new()),
+    };
+    let (taken, all_taken) = tokio::sync::oneshot::channel::<()>();
+    let mut taken = Some(taken);
+    let source = stream::iter([Ok(snap(1, vec![done("t1", "Fix it", "Fixed.")]))]).chain(
+        stream::poll_fn(move |_| {
+            if let Some(taken) = taken.take() {
+                let _ = taken.send(());
+            }
+            std::task::Poll::Pending
+        }),
+    );
+    // Enter opens the call, and its read without raw waits. `r` reads the
+    // raw input and output, and that read ends first. The read without raw
+    // ends after it.
+    let keys = [
+        ctrl('o'),
+        key(KeyCode::Tab),
+        key(KeyCode::Down),
+        key(KeyCode::Enter),
+        key(KeyCode::Char('r')),
+    ];
+    let mut release = Some(release);
+    let events = stream::once(all_taken)
+        .filter_map(|_| async { None })
+        .chain(stream::iter(keys.map(Ok)))
+        .chain(stream::once(async move {
+            let _ = release.take().unwrap().send(());
+            Ok(TermEvent::FocusGained)
+        }))
+        .chain(stream::iter([ctrl('c'), ctrl('c')].map(Ok)))
+        .chain(stream::pending());
+
+    drive(&mut terminal, source, host, Box::pin(events), &mut app)
+        .await
+        .unwrap();
+
+    assert_eq!(*host.reads.lock().unwrap(), vec![false, true]);
+    let screen = rows(terminal.backend().buffer());
+    assert!(
+        screen.iter().any(|row| row == "      raw input"),
+        "{screen:#?}"
+    );
+    assert!(
+        !screen.iter().any(|row| row.contains("reading the raw")),
+        "{screen:#?}"
+    );
+}
+
+/// How many times this thread rendered markdown.
+fn renders() -> usize {
+    crate::markdown::RENDERS.with(std::cell::Cell::get)
+}
+
+#[test]
+fn a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick() {
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"attention": [permission()], "steps": [permission()]}),
+    )]);
+    draw(&app, WIDTH, HEIGHT);
+
+    let before = renders();
+    draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        renders(),
+        before,
+        "an unchanged permission renders no markdown"
+    );
+
+    app.event(key(KeyCode::Down));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row == "  ❯ 2. Reject"),
+        "{screen:#?}"
+    );
+    assert_eq!(renders(), before, "a new pick renders no markdown");
+}
+
+#[test]
+fn a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick() {
+    let mut app = App::new("s1");
+    app.frame(asking());
+    app.questions_read(vec![form()]);
+    draw(&app, WIDTH, HEIGHT);
+
+    let before = renders();
+    draw(&app, WIDTH, HEIGHT);
+    assert_eq!(renders(), before, "an unchanged form renders no markdown");
+
+    app.event(key(KeyCode::Down));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row.contains("❯ 2. Next")),
+        "{screen:#?}"
+    );
+    assert_eq!(renders(), before, "a new pick renders no markdown");
+}

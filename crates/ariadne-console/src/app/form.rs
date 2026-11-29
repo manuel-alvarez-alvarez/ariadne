@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 use unicode_width::UnicodeWidthStr;
 
 use crate::fields::{self, FieldKind, FormChoice, FormField};
+use crate::markdown::Memo;
 use crate::theme::{self, ASK, DIM, FAIL, FRAME, PICKED, QUESTION};
 
 use super::{Action, App};
@@ -126,6 +127,7 @@ pub(super) fn choice_count(field: &FormField) -> usize {
 /// message, the fields already answered with their answers, the field being
 /// answered with its choices, and the fields still to come.
 fn draw(
+    memo: &Memo,
     message: &str,
     fields: &[FormField],
     state: &FormState,
@@ -156,8 +158,9 @@ fn draw(
             header.push_str(if answered { " ✓" } else { " ○" });
         }
     }
-    let mut lines = hung(&header, theme::OPTION_PICKED, ASK, QUESTION, width);
+    let mut lines = hung(memo, &header, theme::OPTION_PICKED, ASK, QUESTION, width);
     lines.extend(hung(
+        memo,
         field.description.as_deref().unwrap_or(message),
         "",
         QUESTION,
@@ -171,6 +174,7 @@ fn draw(
                 selected = Some(lines.len());
             }
             lines.extend(choice_lines(
+                memo,
                 index,
                 choice,
                 state.picked == index,
@@ -183,6 +187,7 @@ fn draw(
                 selected = Some(lines.len());
             }
             lines.extend(choice_lines(
+                memo,
                 choices.len(),
                 &FormChoice {
                     title: "Type your own answer…".into(),
@@ -231,6 +236,7 @@ fn rule(width: usize) -> Line<'static> {
 /// One choice, numbered from one, with its box where the field takes several,
 /// and its description after it: the highlighted one marked.
 fn choice_lines(
+    memo: &Memo,
     at: usize,
     choice: &FormChoice,
     highlighted: bool,
@@ -256,18 +262,19 @@ fn choice_lines(
         &choice.title
     };
     let style = if highlighted { PICKED } else { Style::new() };
-    let mut lines = hung(title, &lead, style, style, width);
+    let mut lines = hung(memo, title, &lead, style, style, width);
     if recommended {
-        lines.extend(hung("recommended", "    ", ASK, ASK, width));
+        lines.extend(hung(memo, "recommended", "    ", ASK, ASK, width));
     }
     if let Some(description) = &choice.description {
-        lines.extend(hung(description, "    ", DIM, DIM, width));
+        lines.extend(hung(memo, description, "    ", DIM, DIM, width));
     }
     lines
 }
 
 /// `text` wrapped under `lead`, its later rows hung under the first.
 fn hung(
+    memo: &Memo,
     text: &str,
     lead: &str,
     lead_style: Style,
@@ -275,7 +282,7 @@ fn hung(
     width: usize,
 ) -> Vec<Line<'static>> {
     let hang = lead.width();
-    crate::markdown::styled_render(text, width.saturating_sub(hang), style)
+    memo.styled(text, width.saturating_sub(hang), style)
         .into_iter()
         .enumerate()
         .map(|(row, mut line)| {
@@ -312,8 +319,10 @@ impl App {
     /// The open question as the form draws it, above the input.
     pub(super) fn form_lines(&self, width: usize, most: usize) -> Option<Vec<Line<'static>>> {
         let (question, form) = self.question()?;
+        let memo = &self.markdown;
         Some(match form {
             Some((message, fields)) => draw(
+                memo,
                 &message,
                 &fields,
                 &self.form_state(&question.request_id),
@@ -322,13 +331,14 @@ impl App {
             ),
             None => {
                 let mut lines = hung(
+                    memo,
                     &question.question,
                     theme::OPTION_PICKED,
                     ASK,
                     QUESTION,
                     width,
                 );
-                lines.extend(hung("reading the question…", "  ", DIM, DIM, width));
+                lines.extend(hung(memo, "reading the question…", "  ", DIM, DIM, width));
                 lines.truncate(most);
                 lines
             }

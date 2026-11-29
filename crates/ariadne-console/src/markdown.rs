@@ -72,8 +72,8 @@ impl Memo {
         lines
     }
 
-    /// [`styled_render`], from the lines of an earlier call where it had
-    /// them.
+    /// The markdown of `text` with `style` under each span, so a lead span
+    /// put before a line is not drawn in it.
     pub(crate) fn styled(&self, text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
         let mut lines = self.render(text, width);
         for line in &mut lines {
@@ -89,18 +89,6 @@ impl Memo {
     pub(crate) fn sweep(&self) {
         *self.last.borrow_mut() = std::mem::take(&mut *self.now.borrow_mut());
     }
-}
-
-/// Render `text` as markdown with `style` under each span, so a lead
-/// span put before a line is not drawn in it.
-pub(crate) fn styled_render(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
-    let mut lines = render(text, width);
-    for line in &mut lines {
-        for span in &mut line.spans {
-            span.style = style.patch(span.style);
-        }
-    }
-    lines
 }
 
 /// Wrap prose without interpreting its Markdown. Delimiters affect only style.

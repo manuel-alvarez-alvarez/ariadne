@@ -767,8 +767,22 @@ impl App {
         detail: Result<ToolCallDetailDto, String>,
     ) {
         let detail = match detail {
-            Ok(detail) => {
-                self.raw_errors.remove(&step_id);
+            Ok(mut detail) => {
+                // The reads with and without raw run side by side. A read
+                // of an older revision changes nothing, and a read without
+                // raw keeps the raw input and output of its revision.
+                if let Some(Detail::Read(held)) = self.details.get(&step_id) {
+                    if held.detail_rev > detail.detail_rev {
+                        self.settle();
+                        return;
+                    }
+                    if detail.raw.is_none() && held.detail_rev == detail.detail_rev {
+                        detail.raw = held.raw.clone();
+                    }
+                }
+                if detail.raw.is_some() {
+                    self.raw_errors.remove(&step_id);
+                }
                 Detail::Read(Box::new(detail))
             }
             // A later read that fails, such as the raw input of a call,

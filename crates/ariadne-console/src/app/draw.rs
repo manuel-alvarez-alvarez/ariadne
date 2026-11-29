@@ -978,7 +978,7 @@ impl App {
     /// The pending permission or the open question, above the input.
     fn attention_lines(&self, width: usize, most: usize) -> Vec<Line<'static>> {
         if let Some(permission) = self.permission() {
-            return permission_lines(permission, self.picked.1, width, most);
+            return permission_lines(&self.markdown, permission, self.picked.1, width, most);
         }
         self.form_lines(width, most).unwrap_or_default()
     }
@@ -1532,6 +1532,7 @@ fn step_body(memo: &markdown::Memo, step: &StepDto, width: usize) -> Vec<Line<'s
 /// asks about, why the AI permission model had a part, and the options,
 /// numbered, the pick marked.
 fn permission_lines(
+    memo: &markdown::Memo,
     permission: &PermissionStepDto,
     picked: usize,
     width: usize,
@@ -1549,7 +1550,7 @@ fn permission_lines(
     if let Some(by) = &permission.subagent {
         asked.push_str(&format!(" · asked by subagent {}", by.title));
     }
-    for mut line in markdown::styled_render(&asked, width.saturating_sub(2), QUESTION) {
+    for mut line in memo.styled(&asked, width.saturating_sub(2), QUESTION) {
         line.spans
             .insert(0, Span::styled(theme::OPTION_PICKED, ASK));
         lines.push(line);
