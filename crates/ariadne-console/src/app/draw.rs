@@ -23,6 +23,7 @@ use crate::theme::{
 use crate::trajectory::{kind, text};
 use crate::wrap;
 
+use super::scroll::{Block, Blocks};
 use super::{
     App, Detail, Entry, Item, LIVE_STEPS, Zone, detail, grouped, is_live, lane_of, status,
 };
@@ -44,12 +45,17 @@ const KIND_WIDTH: usize = 10;
 /// The label in the rule over a pending permission.
 const PERMISSION_LABEL: &str = "permission";
 
+/// The sign over the last row of a held view when new lines are below it.
+const NEW_LINES: &str = "↓ new lines below · end or a click returns";
+
 /// One line of the transcript: what it draws, the item a click on it opens,
-/// and whether it is the line the cursor marks for that item.
+/// whether it is the line the cursor marks for that item, and the block it
+/// starts, if any.
 struct Row {
     line: Line<'static>,
     item: Option<Item>,
     head: bool,
+    block: Option<Block>,
 }
 
 impl Row {
@@ -58,6 +64,7 @@ impl Row {
             line,
             item: item.cloned(),
             head: false,
+            block: None,
         }
     }
 
@@ -66,7 +73,14 @@ impl Row {
             line,
             item: Some(item.clone()),
             head: true,
+            block: Some(Block::Item(item.clone())),
         }
+    }
+
+    /// The row starts `block`.
+    fn starts(mut self, block: Block) -> Self {
+        self.block = Some(block);
+        self
     }
 }
 
@@ -157,8 +171,34 @@ impl App {
     fn draw_transcript(&self, frame: &mut Draw, area: Rect) {
         let rows = self.rows(usize::from(area.width));
         let height = usize::from(area.height);
-        let bottom = rows.len().saturating_sub(height);
-        let mut top = self.scroll.get().unwrap_or(bottom).min(bottom);
+        let total = rows.len();
+        let bottom = total.saturating_sub(height);
+        let blocks = Blocks::new(
+            rows.iter()
+                .enumerate()
+                .filter_map(|(at, row)| Some((row.block.clone()?, at))),
+            total,
+        );
+        // A held view keeps its blocks where they were. Lines that came or
+        // went above it, or a new width, do not move it.
+        let held = self
+            .scroll
+            .borrow()
+            .as_ref()
+            .map(|anchor| blocks.top(anchor, area.width));
+        let mut top = match held {
+            None => bottom,
+            Some(top) => top
+                .unwrap_or(self.layout.borrow().top)
+                .min(total.saturating_sub(1)),
+        };
+        // A block that opened or closed keeps its head row on its screen row.
+        if let Some((item, row)) = self.pin.take()
+            && let Some(head) = blocks.start(&Block::Item(item))
+        {
+            top = head.saturating_sub(row);
+        }
+        let mut revealed = None;
         if self.reveal.replace(false)
             && let Some(cursor) = &self.cursor
             && let Some(at) = rows
@@ -170,7 +210,26 @@ impl App {
             } else if at >= top + height {
                 top = at + 1 - height;
             }
-            self.scroll.set((top < bottom).then_some(top));
+            revealed = Some(at);
+        }
+        // A view at the end follows it.
+        if top == bottom {
+            self.follow();
+            top = bottom;
+        } else {
+            self.hold(blocks.anchor(top, height, area.width), &blocks);
+        }
+        let mut sign = (height > 0 && self.new_lines_below(&blocks, top, height))
+            .then(|| area.y + area.height - 1);
+        // The sign covers the last row, so the cursor moves up from under it.
+        if sign.is_some() && revealed == Some(top + height - 1) {
+            top += 1;
+            if top == bottom {
+                self.follow();
+            } else {
+                self.hold(blocks.anchor(top, height, area.width), &blocks);
+            }
+            sign = (self.new_lines_below(&blocks, top, height)).then(|| area.y + area.height - 1);
         }
         let mut visible = self.visible_runs.borrow_mut();
         visible.clear();
@@ -183,7 +242,7 @@ impl App {
         let marked = (self.zone == Zone::Transcript)
             .then_some(self.cursor.as_ref())
             .flatten();
-        let lines: Vec<Line<'static>> = rows
+        let mut lines: Vec<Line<'static>> = rows
             .iter()
             .skip(top)
             .take(height)
@@ -192,12 +251,22 @@ impl App {
                 false => row.line.clone(),
             })
             .collect();
+        if sign.is_some() {
+            lines.truncate(height - 1);
+            lines.resize(height - 1, Line::default());
+            lines.push(cursor_line(
+                &Line::raw(wrap::clip(NEW_LINES, usize::from(area.width))),
+                usize::from(area.width),
+            ));
+        }
         frame.render_widget(Paragraph::new(Text::from(lines)), area);
         let mut layout = self.layout.borrow_mut();
         layout.area = area;
         layout.top = top;
-        layout.total = rows.len();
+        layout.total = total;
         layout.items = rows.into_iter().map(|row| row.item).collect();
+        layout.blocks = blocks;
+        layout.sign = sign;
     }
 
     /// Every line of the transcript at `width`: the turns in main, and
@@ -417,7 +486,11 @@ impl App {
                     let lead = if at == 0 { theme::USER_MARKER } else { "  " };
                     line.style = PROMPT;
                     line.spans.insert(0, Span::styled(lead, USER));
-                    rows.push(Row::of(line, Some(&item)));
+                    let row = Row::of(line, Some(&item));
+                    rows.push(match at {
+                        0 => row.starts(Block::Turn(turn.id.clone())),
+                        _ => row,
+                    });
                 }
             }
             Some(prompt) => {
@@ -444,10 +517,13 @@ impl App {
                     }
                 }
             }
-            None => rows.push(Row::of(
-                Line::styled("» session · before the first prompt", DAEMON),
-                Some(&item),
-            )),
+            None => rows.push(
+                Row::of(
+                    Line::styled("» session · before the first prompt", DAEMON),
+                    Some(&item),
+                )
+                .starts(Block::Turn(turn.id.clone())),
+            ),
         }
 
         let (mark, style) = self.turn_mark(turn);
@@ -1567,10 +1643,10 @@ impl App {
                 .map(|duration| format!(" · {duration}"))
                 .unwrap_or_default()
         );
-        rows.push(Row::of(
-            Line::styled(wrap::clip(&divider, width), DIM),
-            None,
-        ));
+        rows.push(
+            Row::of(Line::styled(wrap::clip(&divider, width), DIM), None)
+                .starts(Block::Turn(turn.id.clone())),
+        );
         if let Some(prompt) = &turn.prompt {
             if let Some(brief) = &prompt.brief {
                 self.message_rows("System", "◆", brief, width, rows);
@@ -1762,6 +1838,14 @@ impl App {
     }
 
     fn whole_step_rows(&self, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+        let first = rows.len();
+        self.whole_step_lines(step, width, rows);
+        if let Some(row) = rows.get_mut(first) {
+            row.block = Some(Block::Step(crate::trajectory::step_id(step).to_string()));
+        }
+    }
+
+    fn whole_step_lines(&self, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
         match step {
             StepDto::Message(message) => {
                 rows.push(Row::of(Line::styled("● Assistant", AGENT), None));
