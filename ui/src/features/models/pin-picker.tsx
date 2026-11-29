@@ -56,6 +56,7 @@ import {
 
 import type { EffortDto, Host, ModelDto } from "@/api"
 import { HostDot } from "@/components/host-dot"
+import { HostLoadLines, PressureDot } from "@/components/host-load"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -64,6 +65,7 @@ import { Switch } from "@/components/ui/switch"
 import { AgentIcon } from "@/features/agents/agent-icon"
 import { acpAgentsQueryOptions } from "@/features/agents/queries"
 import { cn } from "@/lib/format"
+import type { HostLoad } from "@/lib/host-load"
 import { useSettingsStore } from "@/stores/settings"
 
 import { parseModelRef } from "./model-ref"
@@ -83,6 +85,8 @@ interface HostChoice {
   host: Host
   /** Set when the host cannot be picked: shown on its row, which is disabled. */
   reason?: string | null
+  /** The host's load and hold: its dot, summary line and "New work waits" note. */
+  load?: HostLoad
 }
 
 /** What an unpinned effort is called, in the column and on the trigger. */
@@ -311,9 +315,13 @@ export function PinPicker({
       <>
         <HostDot host={choice.host} className="mt-1" />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span data-slot="option-label" className="truncate">
-            {choice.host}
+          <span className="flex items-center gap-1.5">
+            <span data-slot="option-label" className="truncate">
+              {choice.host}
+            </span>
+            {choice.load ? <PressureDot load={choice.load} /> : null}
           </span>
+          {choice.load ? <HostLoadLines load={choice.load} /> : null}
           {choice.reason ? (
             <span className="text-xs leading-snug text-muted-foreground">{choice.reason}</span>
           ) : null}

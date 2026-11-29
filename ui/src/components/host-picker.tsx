@@ -14,6 +14,7 @@ import { ServerIcon } from "lucide-react"
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
 import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"
+import { HostLoadLines, PressureDot } from "@/components/host-load"
 import { syncLabel } from "@/components/host-sync"
 import { ReconnectHostButton } from "@/components/reconnect-host-button"
 import { Button } from "@/components/ui/button"
@@ -105,7 +106,7 @@ export function HostPicker() {
           </span>
         ) : null}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
+      <DropdownMenuContent align="end" className="w-80">
         <DropdownMenuRadioGroup value={shown} onValueChange={(value) => setPick(String(value))}>
           <DropdownMenuRadioItem value={ALL}>All hosts</DropdownMenuRadioItem>
           <DropdownMenuSeparator />
@@ -123,7 +124,7 @@ export function HostPicker() {
   )
 }
 
-/** One host: its name, and for a named host its status, why it is down, its stream and its sync. */
+/** One host: its name, its pressure dot and load, and for a named host its status, why it is down, its stream and its sync. */
 function HostOption({ host }: { host: HostView }) {
   const status = hostStatus(host)
   const stream = useHostStreamStore((state) => state.streams[host.name])
@@ -134,6 +135,7 @@ function HostOption({ host }: { host: HostView }) {
   return (
     <span className="flex min-w-0 flex-1 flex-col">
       <span className="flex items-center gap-2">
+        <PressureDot load={host} />
         <HostLabel host={host.name} className="truncate" />
         {host.name === LOCAL_HOST ? null : (
           <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
@@ -142,6 +144,7 @@ function HostOption({ host }: { host: HostView }) {
           </span>
         )}
       </span>
+      <HostLoadLines load={host} />
       {notes.map((note) => (
         <span key={note} className="truncate text-xs text-muted-foreground">
           {note}

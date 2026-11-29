@@ -815,3 +815,16 @@ it("keeps a far task when another host has no identity", async () => {
   renderScreen(<GoalBoard hosts={["local", "offline"]} goals={[]} />)
   expect(await screen.findByText("Kept far work")).toBeTruthy()
 })
+
+it("gives the row of a task held by a host over capacity the daemon's wait reason in its description", async () => {
+  const goal = aGoal({ title: GOAL_TITLE })
+  const reason = "Waiting: host box is over capacity (memory 92 %)"
+  stubDaemon([aTask({ id: "t1", goal_id: goal.id, title: "Held back", status: "ready", reason })])
+  board([goal])
+
+  const row = (await screen.findByText("Held back")).closest("[data-task-row]") as HTMLElement
+  const link = within(row).getByRole("link")
+  expect(
+    document.getElementById(link.getAttribute("aria-describedby") ?? "")?.textContent,
+  ).toContain(reason)
+})

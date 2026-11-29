@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest"
 
 import { aModel, anEffort, aRepository, aTask, aWorkflow } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
-import { BOX, LOCAL, stubHosts } from "@/test/hosts"
+import { BOX, heldBox, LOCAL, stubHosts } from "@/test/hosts"
 import { CreateStandaloneTaskDialog } from "./create-standalone-task-dialog"
 
 const REPO = aRepository({ path: "/work/ariadne" })
@@ -321,4 +321,23 @@ it("keeps Create task disabled while the hosts list loads, with the form filled"
   const create = screen.getByRole("button", { name: "Create task" }) as HTMLButtonElement
   expect(create.disabled).toBe(true)
   expect(seen.some((one) => one.method === "POST")).toBe(false)
+})
+
+it("shows the dot and summary line of each host in the host select, and a held host stays selectable with its note", async () => {
+  const user = userEvent.setup()
+  stubDaemon([LOCAL, heldBox()])
+  renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
+
+  await user.click(await screen.findByRole("combobox", { name: "Host" }))
+  const box = await screen.findByRole("option", { name: /box/ })
+  expect(within(box).getByRole("img", { name: "Load over limit" })).toBeTruthy()
+  expect(within(box).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+  expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
+  expect(box.getAttribute("aria-disabled")).not.toBe("true")
+
+  await user.click(box)
+  // The picked host reads on the trigger as its name alone: one line.
+  const trigger = screen.getByRole("combobox", { name: "Host" })
+  await waitFor(() => expect(trigger.textContent).toContain("box"))
+  expect(trigger.querySelector("[data-slot=select-value]")?.textContent).toContain("box")
 })

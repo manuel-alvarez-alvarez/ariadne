@@ -151,7 +151,7 @@ export function CreateGoalDialog({
   // One host is no choice: the picker offers hosts once there are two.
   const hostChoices =
     hosts.length > 1 || host !== LOCAL_HOST
-      ? hosts.map((one) => ({ host: one.name, reason: one.unreachable }))
+      ? hosts.map((one) => ({ host: one.name, reason: one.unreachable, load: one }))
       : undefined
   const sync = hosts.find((one) => one.name === host)?.sync
 
