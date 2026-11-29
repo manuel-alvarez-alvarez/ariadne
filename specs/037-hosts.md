@@ -840,7 +840,8 @@ picker, the Hosts screen and one stream per host — is spec
   and `::the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb`.
   The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
-- Rule 116: `host_load::the_first_ready_row_carries_the_hold_of_the_answer` and
+- Rule 116: `far_tasks::a_far_task_mirrors_the_wait_reason_its_host_reports`,
+  `host_load::the_first_ready_row_carries_the_hold_of_the_answer` and
   `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`, which also
   proves null stats for a host that sends none and for a host that is down.
 - Rule 117: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`,

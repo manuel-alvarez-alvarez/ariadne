@@ -1170,6 +1170,42 @@ async fn a_far_task_mirrors_the_state_its_host_reports() {
     assert!(!here.host_unreachable);
 }
 
+/// The wait reason of a far task follows the host's, set, changed and cleared
+/// while the task stays `in_progress` (037 rule 116).
+#[tokio::test]
+async fn a_far_task_mirrors_the_wait_reason_its_host_reports() {
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let goal = goal_on(&p.local, &repo).await;
+    let mirrored = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Wait on me", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    let sent = far_task(&p.far, &goal, "Wait on me").await;
+    start_on_far(&p.far, &sent.id).await;
+    eventually(TIMEOUT, "the far task in progress here", || async {
+        task(&p.local, &mirrored.id).await.status == TaskStatus::InProgress
+    })
+    .await;
+
+    for wait in [
+        Some("Waiting: host far is over capacity (memory 92 %)"),
+        Some("Waiting: host far is over capacity (memory 95 %)"),
+        None,
+    ] {
+        p.far.store.set_task_wait(&sent.id, wait).await.unwrap();
+        eventually(TIMEOUT, "the wait reason mirrored", || async {
+            let here = task(&p.local, &mirrored.id).await;
+            here.status == TaskStatus::InProgress && here.reason.as_deref() == wait
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn a_far_task_keeps_its_state_while_its_host_is_away() {
     let p = pair().await;

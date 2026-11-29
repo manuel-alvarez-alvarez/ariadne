@@ -598,6 +598,19 @@ impl HarnessBuilder {
             branches: BranchWatchers::new(bus.clone()),
             live: ariadne_daemon::forge::live::LivePulls::default(),
         });
+        // As in the daemon, the machine is sampled before the scheduler starts.
+        // Started by a test about the forwards or the sync: a harness runs
+        // no `ssh` and pushes to no host.
+        let hosts = ariadne_daemon::hosts::Hosts::new(
+            launcher.cfg.clone(),
+            store.clone(),
+            bus.clone(),
+            self.timeouts,
+        )
+        .await;
+        if self.host_load.is_some() {
+            hosts.start_load().await;
+        }
         let sched = self
             .scheduler
             .then(|| scheduler::start(store.clone(), launcher.clone(), false, self.timeouts));
@@ -629,18 +642,6 @@ impl HarnessBuilder {
             forge_poll.connect_scheduler(sched.clone());
         }
         let _ = launcher.forge_poll.set(forge_poll.clone());
-        // Started by a test about the forwards or the sync: a harness runs
-        // no `ssh` and pushes to no host.
-        let hosts = ariadne_daemon::hosts::Hosts::new(
-            launcher.cfg.clone(),
-            store.clone(),
-            bus.clone(),
-            self.timeouts,
-        )
-        .await;
-        if self.host_load.is_some() {
-            hosts.start_load().await;
-        }
         let state = AppState {
             tunnel,
             hosts,

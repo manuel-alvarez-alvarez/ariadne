@@ -298,8 +298,9 @@ the ACP runtime that takes a prompt (021).
   Rules 46 to 49, a next column, with the quiet agent of the column before
   past its relaunch time and more passes than the launch budget:
   `host_load::a_hold_between_columns_waits_without_the_watchdog_and_lifts`.
-  Rule 49, the first sample and the relaunch:
-  `host_load::a_hold_defers_the_relaunch_of_a_quiet_agent`.
+  Rule 49, the first sample before the first pass:
+  `host_load::the_first_sample_is_in_before_the_scheduler_starts`. Rule 49,
+  the relaunch: `host_load::a_hold_defers_the_relaunch_of_a_quiet_agent`.
   Rules 46, 47 and 49, a review or babysit operation:
   `pull_request_babysit::a_held_host_starts_no_keeper_until_the_hold_lifts` and
   `pull_request_babysit::a_held_host_starts_no_reviewer_until_the_hold_lifts`.

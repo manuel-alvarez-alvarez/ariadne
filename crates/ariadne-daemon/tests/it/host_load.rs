@@ -439,6 +439,40 @@ async fn a_hold_defers_the_relaunch_of_a_quiet_agent() {
     assert!(h.launcher.acp.is_running(&develop.id));
 }
 
+/// The daemon samples its machine before the scheduler starts: the first pass
+/// reads a hold, never an unmeasured machine. Work persisted before the start
+/// is left `ready`, with no agent, by that pass.
+#[tokio::test]
+async fn the_first_sample_is_in_before_the_scheduler_starts() {
+    let h = harness()
+        .scheduler()
+        .timeouts(timeouts())
+        .host_load(FULL)
+        .await;
+    // No wait: the hold is there as soon as the daemon is up.
+    assert!(local(&h).await.held);
+    let task = stepped(&h).await;
+    eventually(TIMEOUT, "the reason of the held task", || async {
+        reason(&h, &task)
+            .await
+            .is_some_and(|reason| waits_on_memory(&reason))
+    })
+    .await;
+    h.flush_scheduler().await;
+    let held = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(held.status(), TaskStatus::Ready);
+    assert!(
+        h.store
+            .list_sessions(SessionFilter {
+                task_id: Some(task.id.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// The row that says `ready` already carries the hold of the answer that made
 /// it so: a host over its limits is never ready and clear.
 #[tokio::test]
