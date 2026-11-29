@@ -743,6 +743,12 @@ impl App {
     fn detail_read(&mut self, step_id: String, detail: Result<ToolCallDetailDto, String>) {
         let detail = match detail {
             Ok(detail) => Detail::Read(Box::new(detail)),
+            // A later read that fails, such as the raw input of a generic
+            // call, leaves the detail already held on screen.
+            Err(_) if matches!(self.details.get(&step_id), Some(Detail::Read(_))) => {
+                self.settle();
+                return;
+            }
             Err(reason) => Detail::Failed(reason),
         };
         self.details.insert(step_id, detail);

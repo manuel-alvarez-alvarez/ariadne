@@ -165,6 +165,8 @@ struct Stub {
     detail_reads: Arc<Mutex<Vec<(String, bool)>>>,
     questions: Vec<QuestionDto>,
     refuses: bool,
+    /// Whether a read that asks for raw fails.
+    raw_fails: bool,
 }
 
 impl Host for Stub {
@@ -209,6 +211,9 @@ impl Host for Stub {
             .lock()
             .unwrap()
             .push((step_id.to_string(), raw));
+        if raw && self.raw_fails {
+            return Err("raw temporarily unavailable".into());
+        }
         let mut detail = self
             .details
             .iter()
@@ -4943,4 +4948,51 @@ async fn a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
 #[tokio::test]
 async fn a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
     a_cached_call_finishes_inside_its_closed_run("sub1", false).await;
+}
+
+#[tokio::test]
+async fn a_failed_raw_read_keeps_the_generic_output_already_read() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "generic",
+            json!({"type": "generic", "content": [{"type": "text", "text": "full output"}]}),
+        )],
+        raw_fails: true,
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("full output"), "{screen:?}");
+}
+
+#[tokio::test]
+async fn json_with_an_untrusted_marker_keeps_its_syntax_colours() {
+    let text = r#"{"count":42,"note":"<<<untrusted>>>external text<<<end untrusted>>>"}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": text}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("<<<"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(style_of(&drawn, "42").fg, Some(ratatui::style::Color::Cyan));
+    assert_eq!(
+        style_of(&drawn, "external text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
 }

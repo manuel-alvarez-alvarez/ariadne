@@ -868,9 +868,22 @@ impl Writer {
 /// fenced block is, and plain where no grammar is bundled. A line longer
 /// than `width` goes on under a continuation mark.
 pub(crate) fn code(text: &str, language: Option<&str>, width: usize) -> Vec<Line<'static>> {
+    code_marked(text, language, width, &[])
+}
+
+/// As `code`, with the byte ranges of `text` in `untrusted` drawn over the
+/// colours with the untrusted background.
+fn code_marked(
+    text: &str,
+    language: Option<&str>,
+    width: usize,
+    untrusted: &[std::ops::Range<usize>],
+) -> Vec<Line<'static>> {
     let mut highlight = language.and_then(Highlight::new);
     let mut lines = Vec::new();
-    for line in text.trim_end_matches('\n').lines() {
+    let text = text.trim_end_matches('\n');
+    for line in text.lines() {
+        let base = line.as_ptr() as usize - text.as_ptr() as usize;
         let runs = match highlight.as_mut().map(|highlight| highlight.line(line)) {
             Some(Some(runs)) => runs,
             Some(None) => {
@@ -879,6 +892,7 @@ pub(crate) fn code(text: &str, language: Option<&str>, width: usize) -> Vec<Line
             }
             None => vec![(0, CODE_PLAIN)],
         };
+        let runs = mark_untrusted(runs, line.len(), base, untrusted);
         let mut rest = line;
         let mut first = true;
         loop {
@@ -901,15 +915,83 @@ pub(crate) fn code(text: &str, language: Option<&str>, width: usize) -> Vec<Line
     lines
 }
 
-/// `value` as indented JSON, coloured as a fenced `json` block is. A value
-/// that holds an untrusted marker once decoded draws as plain prose
-/// instead, which keeps the highlight.
+/// `value` as indented JSON, coloured as a fenced `json` block is. Text
+/// between untrusted markers once decoded keeps its colours and takes the
+/// untrusted background.
 pub(crate) fn json(value: &serde_json::Value, width: usize) -> Vec<Line<'static>> {
     let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
-    if pretty.contains("<<<untrusted>>>") || pretty.contains("<<<end untrusted>>>") {
-        return plain(&pretty, width, crate::theme::OUTPUT);
+    if !pretty.contains("<<<untrusted>>>") && !pretty.contains("<<<end untrusted>>>") {
+        return code(&pretty, Some("json"), width);
     }
-    code(&pretty, Some("json"), width)
+    let (text, regions) = trust_regions_raw(&pretty);
+    code_marked(&text, Some("json"), width, &regions)
+}
+
+/// The colour runs of one line, cut at the edges of the untrusted ranges and
+/// patched with the untrusted background inside them. `base` is the byte
+/// where the line starts in the text the ranges refer to.
+fn mark_untrusted(
+    runs: Vec<(usize, Style)>,
+    len: usize,
+    base: usize,
+    untrusted: &[std::ops::Range<usize>],
+) -> Vec<(usize, Style)> {
+    if untrusted.is_empty() {
+        return runs;
+    }
+    let mut cuts: Vec<usize> = runs.iter().map(|&(at, _)| at).collect();
+    for region in untrusted {
+        for edge in [region.start, region.end] {
+            if (base..base + len).contains(&edge) {
+                cuts.push(edge - base);
+            }
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Vec::new();
+    for at in cuts {
+        let style = runs
+            .iter()
+            .rev()
+            .find(|&&(start, _)| start <= at)
+            .map_or(CODE_PLAIN, |&(_, style)| style);
+        let inside = untrusted.iter().any(|region| region.contains(&(base + at)));
+        let style = if inside {
+            style.patch(crate::theme::UNTRUSTED)
+        } else {
+            style
+        };
+        mark(&mut out, at, style);
+    }
+    out
+}
+
+/// The text without its untrusted markers, and the byte ranges they held.
+/// Every marker counts, as no Markdown wraps JSON text.
+fn trust_regions_raw(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut out = String::new();
+    let mut regions = Vec::new();
+    let mut opening = None;
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        if rest.starts_with("<<<untrusted>>>") {
+            opening.get_or_insert(out.len());
+            rest = &rest["<<<untrusted>>>".len()..];
+        } else if rest.starts_with("<<<end untrusted>>>") {
+            if let Some(start) = opening.take() {
+                regions.push(start..out.len());
+            }
+            rest = &rest["<<<end untrusted>>>".len()..];
+        } else {
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    if let Some(start) = opening {
+        regions.push(start..out.len());
+    }
+    (out, regions)
 }
 
 /// `text` as coloured, indented JSON where the whole of it parses as JSON.
