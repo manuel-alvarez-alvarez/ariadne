@@ -27,6 +27,7 @@ import {
 } from "@/components/form-dialog"
 import { FormSelect } from "@/components/form-select"
 import { HostDot } from "@/components/host-dot"
+import { HostLoadLines, PressureDot } from "@/components/host-load"
 import { MarkdownField } from "@/components/markdown-field"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -202,12 +203,21 @@ export function CreateStandaloneTaskDialog({
                 name="host"
                 id="standalone-host"
                 empty={LOCAL_HOST}
-                renderOption={(option) => (
-                  <span className="flex items-center gap-2">
-                    <HostDot host={option.value} />
-                    {option.label}
-                  </span>
-                )}
+                renderOption={(option) => {
+                  const row = hosts.find((one) => one.name === option.value)
+                  return (
+                    <span className="flex min-w-0 items-start gap-2">
+                      <HostDot host={option.value} className="mt-1" />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="flex items-center gap-1.5">
+                          {option.label}
+                          {row ? <PressureDot load={row} /> : null}
+                        </span>
+                        {row ? <HostLoadLines load={row} /> : null}
+                      </span>
+                    </span>
+                  )
+                }}
                 onValueChange={() => {
                   // A model is one host's: the rows start again on the new host's catalog.
                   form.setValue(

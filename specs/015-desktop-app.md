@@ -2502,6 +2502,45 @@ view.
      `ui/src/features/sessions/session-activity.test.tsx::draws an event payload as indented, coloured JSON`,
      `::keeps the untrusted highlight in an event payload, with the markers hidden`,
      `ui/src/features/tasks/task-panel.test.tsx::draws the task reason in the summary as Markdown`).
+119. The app shows each host's load and hold from the host row the daemon
+    sends (`HostDto.stats`, `pressure`, `held` and `held_reason`, 037), with
+    no read of its own: `host_updated` repaints it through `dispatch.ts`.
+    - The Hosts table has a Load column after Status. A host with stats shows
+      three slim meters, CPU, Memory and Disk used, each in the colour of its
+      own `pressure` level: green for `ok`, amber for `warn`, red for
+      `hold`. A hover card on the cell, opened by hover or focus, gives the
+      exact values: CPU %, load per core with the core count, memory used and
+      total, swap used, disk free and total, and the sample time. A host with
+      `null` stats shows no meters and a muted "No data".
+    - The Status cell of a held host also shows a red "Held" badge with the
+      reason, for example "Held: memory 92 %".
+    - The header host picker shows each host's pressure dot, one dot in the
+      colour of the worst level, and a summary line under its name, for
+      example "CPU 40% · Mem 72% · Disk 120 GB free". The host column of the
+      goal dialog's model picker and the host select of the dialog for a
+      task with no goal (rule 87) show the same dot and line. A host with no
+      stats shows neither. In the select, the line shows in the list and not
+      in the trigger.
+    - A held host stays selectable in each of them. Its row shows the note
+      "New work waits: <reason>".
+    - A task card, and a board row's description, show the task's `reason`
+      while the task has not ended, for example "Waiting: host over capacity
+      (memory 92 %)": a task that waits on a held host says why. The reason
+      of a failed or cancelled task stays in its badge hint.
+    (`ui/src/features/hosts/host-load.test.tsx::shows CPU, Memory and Disk used as three meters in the Load column`,
+    `::colours each meter by its own level: green ok, amber warn, red hold`,
+    `::shows the exact values of the sample in a hover card on the Load cell`,
+    `::shows no meters and a muted No data for a host with null stats`,
+    `::shows a red Held badge with the reason of a held host, and none otherwise`,
+    `::repaints the meters and the Held badge from host_updated, with no new read`,
+    `::draws one pressure dot of the worst level and the summary line of each host in the header picker`,
+    `::keeps a held host selectable in the header picker, with the note that new work waits`,
+    `ui/src/features/goals/create-goal-hosts.test.tsx::shows each host of the goal dialog's host column with its dot and summary line, and keeps a held host selectable`,
+    `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::shows the dot and summary line of each host in the host select, and a held host stays selectable with its note`,
+    `ui/src/features/tasks/task-card.test.tsx::shows why a task waits on a held host, in the daemon's words`,
+    `::shows no wait line for a task that has not been held`,
+    `::keeps the reason of a failed task in the badge hint, not on a wait line`,
+    `ui/src/features/goals/goal-board.test.tsx::gives the row of a task held by a host over capacity the daemon's wait reason in its description`).
 
 ## Acceptance criteria
 

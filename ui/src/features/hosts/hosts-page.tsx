@@ -1,7 +1,8 @@
 /**
  * The Hosts screen: every host of the settings daemon's `GET /v1/hosts`, with
  * the facts `ariadne host ls` prints — name, kind, status, endpoint and
- * error — live through `host_updated`.
+ * error — and its load and hold (a Load column of three meters, a Held badge),
+ * live through `host_updated`.
  *
  * Configured hosts and installed machines share this list. "Add machine"
  * opens one step-by-step dialog that installs Ariadne through SSH or connects
@@ -19,9 +20,11 @@ import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
 import { HostLabel } from "@/components/host-label"
+import { HostLoadCell } from "@/components/host-load"
 import { hostStatus } from "@/components/host-picker"
 import { PageHeader } from "@/components/page-header"
 import { ReconnectHostButton } from "@/components/reconnect-host-button"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -82,6 +85,7 @@ export function HostsPage() {
             <TableHead>Name</TableHead>
             <TableHead>Kind</TableHead>
             <TableHead>Status</TableHead>
+            <TableHead>Load</TableHead>
             <TableHead>Endpoint</TableHead>
             <TableHead>Error</TableHead>
             <TableHead>Daemon</TableHead>
@@ -94,7 +98,7 @@ export function HostsPage() {
           {isPending
             ? [0, 1, 2].map((row) => (
                 <TableRow key={row}>
-                  <TableCell colSpan={7}>
+                  <TableCell colSpan={8}>
                     <Skeleton aria-label="Loading hosts" className="h-10 w-full" />
                   </TableCell>
                 </TableRow>
@@ -123,7 +127,7 @@ export function HostsPage() {
               ))}
           {!isPending && setupsPending ? (
             <TableRow>
-              <TableCell colSpan={7}>
+              <TableCell colSpan={8}>
                 <Skeleton aria-label="Loading saved setups" className="h-10 w-full" />
               </TableCell>
             </TableRow>
@@ -176,7 +180,19 @@ function HostRow({
         <HostLabel host={host.name} />
       </TableCell>
       <TableCell>{host.kind}</TableCell>
-      <TableCell>{hostStatus(host).label}</TableCell>
+      <TableCell>
+        <span className="flex flex-wrap items-center gap-1.5">
+          {hostStatus(host).label}
+          {host.held ? (
+            <Badge variant="destructive">
+              {host.held_reason ? `Held: ${host.held_reason}` : "Held"}
+            </Badge>
+          ) : null}
+        </span>
+      </TableCell>
+      <TableCell>
+        <HostLoadCell load={host} />
+      </TableCell>
       <TableCell className="font-mono break-all whitespace-normal">
         {host.endpoint ?? "-"}
       </TableCell>
@@ -245,6 +261,7 @@ function SetupRow({
       <TableCell>{setup.name}</TableCell>
       <TableCell>ssh</TableCell>
       <TableCell>{stateLabel(setup)}</TableCell>
+      <TableCell>-</TableCell>
       <TableCell className="font-mono break-all whitespace-normal">{setup.ssh}</TableCell>
       <TableCell className="break-words whitespace-normal">
         {setup.steps.find((step) => step.error && !step.skipped)?.error ?? "-"}

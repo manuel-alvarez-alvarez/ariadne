@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { useSettingsStore } from "@/stores/settings"
 import { aGoal, aModel, anEffort, aRepository, aWorkflow } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
-import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { BOX, forgetHosts, heldBox, LOCAL, stubHosts } from "@/test/hosts"
 import { contentOf } from "@/test/text-content"
 import { CreateGoalDialog } from "./create-goal-dialog"
 
@@ -285,3 +285,31 @@ function reads(seen: ReturnType<typeof stubHosts>, host: "local" | "box"): strin
     ),
   ].sort()
 }
+
+it("shows each host of the goal dialog's host column with its dot and summary line, and keeps a held host selectable", async () => {
+  const user = userEvent.setup()
+  const answers = { "/v1/repositories": [], "/v1/models": [aModel()], "/v1/workflows": [] }
+  stubHosts({ local: answers, box: answers }, [LOCAL, heldBox()])
+  renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
+
+  const dialog = await screen.findByRole("dialog", { name: "New goal" })
+  await user.click(await within(dialog).findByRole("button", { name: "Orchestrator runs on" }))
+  const hostsColumn = await screen.findByRole("listbox", { name: "Hosts" })
+  const box = within(hostsColumn).getByRole("option", { name: /box/ })
+
+  expect(within(box).getByRole("img", { name: "Load over limit" })).toBeTruthy()
+  expect(within(box).getByText("CPU 40% · Mem 92% · Disk 120 GB free")).toBeTruthy()
+  expect(within(box).getByText("New work waits: memory 92 %")).toBeTruthy()
+  expect(box.getAttribute("aria-disabled")).not.toBe("true")
+  // `local` has no sample: no dot and no summary line.
+  const local = within(hostsColumn).getByRole("option", { name: /local/ })
+  expect(within(local).queryByRole("img")).toBeNull()
+  expect(within(local).queryByText(/CPU/)).toBeNull()
+
+  await user.click(box)
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: "Orchestrator runs on" }).textContent,
+    ).toContain("box"),
+  )
+})

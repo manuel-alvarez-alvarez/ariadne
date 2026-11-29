@@ -396,3 +396,23 @@ it("labels an unknown execution owner as unconfigured after identities resolve",
   expect(await screen.findByText("Unconfigured worker")).toBeTruthy()
   expect(screen.queryByText("gpu")).toBeNull()
 })
+
+it("shows why a task waits on a held host, in the daemon's words", () => {
+  const reason = "Waiting: host box is over capacity (memory 92 %)"
+  card({ status: "ready", reason })
+  expect(screen.getByText(reason)).toBeTruthy()
+  expect(
+    document.getElementById(screen.getByRole("link").getAttribute("aria-describedby") ?? "")
+      ?.textContent,
+  ).toContain(reason)
+})
+
+it("shows no wait line for a task that has not been held", () => {
+  card({ status: "ready", reason: null })
+  expect(document.querySelector("[data-task-wait]")).toBeNull()
+})
+
+it("keeps the reason of a failed task in the badge hint, not on a wait line", () => {
+  card({ status: "failed", reason: "the build broke" })
+  expect(document.querySelector("[data-task-wait]")).toBeNull()
+})

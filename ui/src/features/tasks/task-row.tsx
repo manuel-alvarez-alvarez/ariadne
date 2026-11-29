@@ -37,7 +37,7 @@ import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack, stepDotsWidth } from "./step-track"
 import { findStep, stepTitle } from "./steps"
-import { cardBorder, cardHints, cardState, repeatsCard } from "./task-card"
+import { cardBorder, cardHints, cardState, repeatsCard, waitReason } from "./task-card"
 
 /** Nothing inside the row's link takes a tab stop of its own. */
 const NOT_A_STOP = -1
@@ -127,6 +127,7 @@ export function TaskRow({
       ? lastActivityAt
       : task.updated_at
   const state = cardState(task)
+  const wait = waitReason(task)
   const statusMeta = TASK_STATUS_META[task.status]
   const to = useTaskPanelTo(task.id, host)
   const flagged = attention && !repeatsCard(attention, state) ? attention : null
@@ -137,7 +138,7 @@ export function TaskRow({
     : undefined
   const hints = cardHints(
     { ...task, host: displayedHost },
-    { state, flagged, currentStep, currentAgent, activity, steps },
+    { state, flagged, currentStep, currentAgent, activity, steps, wait },
   )
 
   return (
@@ -183,7 +184,7 @@ export function TaskRow({
           <StatusIcon
             icon={task.stalled ? STALLED_META.icon : statusMeta.icon}
             label={task.stalled ? STALLED_META.label : statusMeta.label}
-            hint={state?.hint ?? statusMeta.hint}
+            hint={wait ?? state?.hint ?? statusMeta.hint}
             tone={task.stalled ? STALLED_META.text : statusMeta.text}
             hintTabIndex={NOT_A_STOP}
           />
