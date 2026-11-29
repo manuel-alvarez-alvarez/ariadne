@@ -6102,10 +6102,11 @@ async fn a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is() {
     assert!(!opened.contains("Old command"), "{opened}");
 }
 
-/// A host whose detail read without raw waits for `release`, and whose raw
-/// read ends at once.
+/// A host whose detail read without raw waits for `release` and gives
+/// revision 0, and whose raw read ends at once and gives `raw_rev`.
 struct Racing {
     release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    raw_rev: u64,
     reads: Mutex<Vec<bool>>,
 }
 
@@ -6128,12 +6129,18 @@ impl Host for Racing {
 
     async fn detail(&self, _: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
         self.reads.lock().unwrap().push(raw);
+        let rev = if raw { self.raw_rev } else { 0 };
         let (_, mut detail) = detail_of(
             "c1",
             "execute",
             json!({"type": "command", "command": "cargo test", "cwd": null,
-                   "output": "ok", "exit_code": 0, "truncated": false}),
+                   "output": format!("output of revision {rev}"), "exit_code": 0,
+                   "truncated": false}),
         );
+        detail.detail_rev = rev;
+        if let Some(raw) = detail.raw.as_mut() {
+            raw.output = Some(json!({"revision": rev}));
+        }
         if !raw {
             let release = self.release.lock().unwrap().take();
             if let Some(release) = release {
@@ -6151,13 +6158,16 @@ impl Host for Racing {
     fn copy(&self, _: String) {}
 }
 
-#[tokio::test]
-async fn a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view() {
+/// Open the call `c1` and press `r` on a [`Racing`] host. The read without
+/// raw ends after the raw read. Gives back the app, the last screen and
+/// the reads, `true` for each raw read.
+async fn race(raw_rev: u64) -> (App, Vec<String>, Vec<bool>) {
     let mut app = App::new("s1");
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     let (release, released) = tokio::sync::oneshot::channel();
     let host = &mut Racing {
         release: Mutex::new(Some(released)),
+        raw_rev,
         reads: Mutex::new(Vec::new()),
     };
     let (taken, all_taken) = tokio::sync::oneshot::channel::<()>();
@@ -6195,8 +6205,15 @@ async fn a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view() {
         .await
         .unwrap();
 
-    assert_eq!(*host.reads.lock().unwrap(), vec![false, true]);
-    let screen = rows(terminal.backend().buffer());
+    let reads = host.reads.lock().unwrap().clone();
+    (app, rows(terminal.backend().buffer()), reads)
+}
+
+#[tokio::test]
+async fn a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view() {
+    let (_, screen, reads) = race(0).await;
+
+    assert_eq!(reads, vec![false, true]);
     assert!(
         screen.iter().any(|row| row == "      raw input"),
         "{screen:#?}"
@@ -6205,6 +6222,26 @@ async fn a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view() {
         !screen.iter().any(|row| row.contains("reading the raw")),
         "{screen:#?}"
     );
+}
+
+#[tokio::test]
+async fn a_detail_read_of_an_older_revision_that_ends_last_changes_nothing() {
+    let (mut app, screen, reads) = race(1).await;
+
+    assert_eq!(reads, vec![false, true]);
+    assert!(
+        screen.iter().any(|row| row == "        \"revision\": 1"),
+        "{screen:#?}"
+    );
+    assert!(
+        !screen.iter().any(|row| row.contains("reading the raw")),
+        "{screen:#?}"
+    );
+    // Out of the raw view, the call shows the detail of revision 1.
+    app.event(key(KeyCode::Char('r')));
+    let detail = draw(&app, WIDTH, HEIGHT).join("\n");
+    assert!(detail.contains("output of revision 1"), "{detail}");
+    assert!(!detail.contains("output of revision 0"), "{detail}");
 }
 
 /// How many times this thread rendered markdown.
