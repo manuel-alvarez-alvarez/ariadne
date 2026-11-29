@@ -65,7 +65,9 @@ function partsOf(step: QuestionStep, form: QuestionDto | undefined): Part[] {
     return steps.map(({ field }) => ({
       key: field.key,
       title:
-        field.title !== field.key && (steps.length > 1 || !step.question.includes(field.title))
+        // A field with no title falls back to its key. With several fields the key
+        // tells them apart; a lone field is the question itself.
+        steps.length > 1 || (field.title !== field.key && !step.question.includes(field.title))
           ? field.title
           : undefined,
       description: field.description,

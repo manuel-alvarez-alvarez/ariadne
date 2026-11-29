@@ -2050,9 +2050,14 @@ impl App {
                 if let Some(schema) = &question.form {
                     let fields = crate::fields::form_fields(schema, &question.question);
                     for field in &fields {
-                        if field.title != field.key
-                            && (fields.len() > 1 || !question.question.contains(&field.title))
-                        {
+                        // An untitled field carries the question as its title. With
+                        // several fields its key tells them apart; a lone field is
+                        // the question itself.
+                        let untitled = field.title == question.question;
+                        if fields.len() > 1 {
+                            let title = if untitled { &field.key } else { &field.title };
+                            body(title, 2, QUESTION, rows);
+                        } else if !question.question.contains(&field.title) {
                             body(&field.title, 2, QUESTION, rows);
                         }
                         if let Some(description) = &field.description {

@@ -293,3 +293,18 @@ it.each(["answered", "declined", "cancelled"] as const)(
     }
   },
 )
+
+it("names each field of a closed form that has no titles by its key", () => {
+  const turn = aTurn()
+  const question = aQuestionStep(turn.id, {
+    state: "declined",
+    question: "Configure limits",
+    options: [],
+    form: { properties: { cpu: { type: "integer" }, memory: { type: "integer" } } },
+  })
+  turn.shown = [question]
+  turn.segments = [{ type: "question", id: question.id }]
+  renderTurn(turn)
+  expect(screen.getByText("cpu")).toBeTruthy()
+  expect(screen.getByText("memory")).toBeTruthy()
+})

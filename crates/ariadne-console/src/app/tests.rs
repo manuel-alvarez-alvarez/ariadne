@@ -6942,6 +6942,16 @@ fn a_closed_form_draws_every_field_from_the_trajectory() {
 }
 
 #[test]
+fn a_closed_form_of_untitled_fields_names_each_by_its_key() {
+    let value = a_question_then_a_message(json!({"state":"declined","question":"Configure limits",
+        "form":{"properties":{"cpu":{"type":"integer"},"memory":{"type":"integer"}}}}));
+    let screen = draw(&app_with(vec![value]), 90, 40).join("\n");
+    for text in ["cpu", "memory"] {
+        assert!(screen.contains(text), "{text}: {screen}");
+    }
+}
+
+#[test]
 fn a_single_form_field_does_not_repeat_the_question_message() {
     for field in [
         json!({"type":"string","enum":["a","b"]}),
