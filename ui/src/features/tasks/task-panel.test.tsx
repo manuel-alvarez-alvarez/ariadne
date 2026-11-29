@@ -387,3 +387,13 @@ it("shows the task's state in the pane as a pill with its word", async () => {
   expect(pills.some((pill) => pill.className.includes("rounded-full"))).toBe(true)
   expect(screen.queryByRole("img", { name: "Failed" })).toBeNull()
 })
+
+it("draws the task reason in the summary as Markdown", async () => {
+  const task = aTask({ status: "failed", step: null, reason: "It **broke** here", depends_on: [] })
+  daemonFetch.mockImplementation(() => new Promise(() => {}))
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
+  const summary = await screen.findByRole("region", { name: "Execution summary" })
+  expect(summary.querySelector("strong")?.textContent).toBe("broke")
+})

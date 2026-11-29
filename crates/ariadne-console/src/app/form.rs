@@ -275,7 +275,7 @@ fn hung(
     width: usize,
 ) -> Vec<Line<'static>> {
     let hang = lead.width();
-    crate::markdown::plain(text, width.saturating_sub(hang), style)
+    crate::markdown::styled_render(text, width.saturating_sub(hang), style)
         .into_iter()
         .enumerate()
         .map(|(row, mut line)| {

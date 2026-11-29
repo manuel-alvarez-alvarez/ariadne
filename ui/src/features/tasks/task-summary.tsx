@@ -18,6 +18,7 @@ import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
 
 import type { SessionDto, TaskDto, WorkflowStepDto } from "@/api"
+import { Markdown } from "@/components/markdown"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   isLiveStatus,
@@ -119,7 +120,9 @@ export function TaskSummary({
           <span className={cn("size-2 shrink-0 rounded-full", TASK_STATUS_META[task.status].dot)} />
           {headline}
         </p>
-        {detail ? <p className="pl-4 text-xs text-muted-foreground">{detail}</p> : null}
+        {detail ? (
+          <Markdown className="pl-4 text-xs text-muted-foreground">{detail}</Markdown>
+        ) : null}
       </div>
       {listed || pendingList || stalled || asking.length > 0 ? (
         <ul className="divide-y border-t text-xs">

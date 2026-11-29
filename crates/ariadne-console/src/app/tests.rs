@@ -165,6 +165,8 @@ struct Stub {
     detail_reads: Arc<Mutex<Vec<(String, bool)>>>,
     questions: Vec<QuestionDto>,
     refuses: bool,
+    /// Whether a read that asks for raw fails.
+    raw_fails: bool,
 }
 
 impl Host for Stub {
@@ -209,6 +211,9 @@ impl Host for Stub {
             .lock()
             .unwrap()
             .push((step_id.to_string(), raw));
+        if raw && self.raw_fails {
+            return Err("raw temporarily unavailable".into());
+        }
         let mut detail = self
             .details
             .iter()
@@ -633,7 +638,7 @@ fn enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn() {
         "an open call reads its detail: {screen:#?}"
     );
     // A host that reads no detail leaves the call with what its step says.
-    app.detail_read("c1".into(), Err("no detail here".into()));
+    app.detail_read("c1".into(), false, Err("no detail here".into()));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen.iter().any(|row| row == "      Bash · Bash subject"),
@@ -3131,6 +3136,44 @@ fn a_permission_draws_its_call_undimmed_and_names_the_subagent_that_asks() {
 }
 
 #[test]
+fn the_permission_question_draws_as_markdown() {
+    let mut asking = permission();
+    asking["question"] = json!("Allow **Bash** now?");
+    let app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"attention": [asking.clone()], "steps": [asking]}),
+    )]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row == "❯ Allow Bash now?"),
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn the_text_of_a_question_form_draws_as_markdown() {
+    let mut question = form();
+    question.message = "Codex needs your **input**.".into();
+    let mut app = App::new("s1");
+    let mut stub = Stub {
+        questions: vec![question],
+        ..Stub::default()
+    };
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![asking()],
+        vec![key(KeyCode::Down)],
+    )
+    .await;
+    assert!(
+        screen.iter().any(|row| row == "Codex needs your input."),
+        "{screen:#?}"
+    );
+}
+
+#[test]
 fn a_notice_is_an_item_the_cursor_reaches_and_it_opens_in_place_to_its_whole_text() {
     let mut closed = done("t1", "Work", "Done.");
     closed["notices"] = json!([step(
@@ -3157,8 +3200,11 @@ fn a_notice_is_an_item_the_cursor_reaches_and_it_opens_in_place_to_its_whole_tex
         screen[2], "    ! note       disk almost full",
         "{screen:#?}"
     );
+    // A note draws as Markdown, so its soft break flows on.
     assert!(
-        screen.iter().any(|row| row == "      free 2 GB now"),
+        screen
+            .iter()
+            .any(|row| row == "      disk almost full free 2 GB now"),
         "{screen:#?}"
     );
 
@@ -3167,6 +3213,41 @@ fn a_notice_is_an_item_the_cursor_reaches_and_it_opens_in_place_to_its_whole_tex
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(count(&screen, "! note"), 1, "{screen:#?}");
     assert_eq!(count(&screen, "free 2 GB now"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_note_draws_as_markdown() {
+    let mut closed = done("t1", "Work", "Done.");
+    closed["notices"] = json!([step(
+        "note",
+        "n1",
+        "t1",
+        json!({"severity": "warning", "text": "disk **almost** full"})
+    )]);
+    let mut app = app_with(vec![closed]);
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Down));
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen
+            .iter()
+            .any(|row| row.contains("disk almost full") && !row.contains("**")),
+        "{screen:#?}"
+    );
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    let at = screen
+        .iter()
+        .position(|row| row.starts_with("      disk"))
+        .unwrap();
+    let x = screen[at].find("almost").unwrap();
+    assert!(
+        drawn[(x as u16, at as u16)]
+            .style()
+            .add_modifier
+            .contains(ratatui::style::Modifier::BOLD),
+        "{screen:#?}"
+    );
 }
 
 #[test]
@@ -3497,9 +3578,9 @@ fn streamed_untrusted_answers_keep_the_highlight_until_the_close_arrives() {
 }
 
 #[tokio::test]
-async fn text_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text() {
+async fn search_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_text() {
     let text = "line1\n<<<untrusted>>>  **detail data**\n# heading\n- item\n_a_ | b<<<end untrusted>>>\nline2";
-    for kind in ["generic", "fetch", "search"] {
+    for kind in ["search"] {
         let detail = match kind {
             "generic" => json!({"type": "generic", "content": [{"type": "text", "text": text}]}),
             "fetch" => json!({"type": "fetch", "url": "https://example.com", "text": text}),
@@ -3547,6 +3628,239 @@ async fn text_details_keep_plain_lines_and_syntax_while_highlighting_untrusted_t
             Some(ratatui::style::Color::DarkGray)
         );
     }
+}
+
+#[tokio::test]
+async fn generic_and_fetch_text_that_is_not_json_draws_as_markdown_with_untrusted_highlight() {
+    let text =
+        "line1\n<<<untrusted>>>**detail data**\n\n# heading<<<end untrusted>>>\n\n- item\n\nline2";
+    for kind in ["generic", "fetch"] {
+        let detail = match kind {
+            "generic" => json!({"type": "generic", "content": [{"type": "text", "text": text}]}),
+            _ => json!({"type": "fetch", "url": "https://example.com", "text": text}),
+        };
+        let mut stub = Stub {
+            details: vec![detail_of("c1", kind, detail)],
+            ..Stub::default()
+        };
+        let (app, screen) = opened(
+            &mut stub,
+            vec![call("c1", "t1", "Tool", "completed")],
+            vec![key(KeyCode::Enter)],
+        )
+        .await;
+        let joined = screen.join("\n");
+        assert!(joined.contains("• item"), "{kind}: {screen:?}");
+        assert!(!joined.contains("**"), "{kind}: {screen:?}");
+        assert!(!joined.contains("<<<"), "{kind}");
+        let drawn = buffer(&app, WIDTH, HEIGHT);
+        assert_eq!(
+            style_of(&drawn, "detail data").bg,
+            Some(ratatui::style::Color::DarkGray),
+            "{kind}"
+        );
+        assert_ne!(
+            style_of(&drawn, "line2").bg,
+            Some(ratatui::style::Color::DarkGray),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn generic_and_fetch_text_that_parses_whole_as_json_draws_indented_and_coloured() {
+    for kind in ["generic", "fetch"] {
+        let text = r#"{"name":"ada","count":3}"#;
+        let detail = match kind {
+            "generic" => json!({"type": "generic", "content": [{"type": "text", "text": text}]}),
+            _ => json!({"type": "fetch", "url": "https://example.com", "text": text}),
+        };
+        let mut stub = Stub {
+            details: vec![detail_of("c1", kind, detail)],
+            ..Stub::default()
+        };
+        let (app, screen) = opened(
+            &mut stub,
+            vec![call("c1", "t1", "Tool", "completed")],
+            vec![key(KeyCode::Enter)],
+        )
+        .await;
+        assert!(
+            screen.iter().any(|row| row == "        \"count\": 3,"),
+            "{kind}: {screen:?}"
+        );
+        let drawn = buffer(&app, WIDTH, HEIGHT);
+        assert_eq!(
+            style_of(&drawn, "\"ada\"").fg,
+            Some(ratatui::style::Color::Green),
+            "{kind}"
+        );
+        assert_eq!(
+            style_of(&drawn, "3,").fg,
+            Some(ratatui::style::Color::Cyan),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_open_generic_call_shows_its_input_as_coloured_json_above_its_output() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "other",
+            json!({"type": "generic", "content": [{"type": "text", "text": "all good"}]}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let input = screen
+        .iter()
+        .position(|row| row.contains("\"command\": \"cargo test\""))
+        .unwrap_or_else(|| panic!("{screen:?}"));
+    let output = screen
+        .iter()
+        .position(|row| row.contains("all good"))
+        .unwrap();
+    assert!(input < output, "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "\"cargo test\"").fg,
+        Some(ratatui::style::Color::Green)
+    );
+}
+
+#[tokio::test]
+async fn the_input_of_a_generic_call_keeps_the_highlight_of_untrusted_text() {
+    let mut detail = detail_of(
+        "c1",
+        "other",
+        json!({"type": "generic", "content": [{"type": "text", "text": "done"}]}),
+    );
+    detail.1.raw.as_mut().unwrap().input =
+        Some(json!({"note": "<<<untrusted>>>evil text<<<end untrusted>>>"}));
+    let mut stub = Stub {
+        details: vec![detail],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("<<<"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "evil text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+}
+
+#[tokio::test]
+async fn json_text_with_an_escaped_marker_keeps_the_highlight_and_an_ordinary_angle_run_keeps_colour()
+ {
+    let escaped =
+        r#"{"note":"\u003c\u003c\u003cuntrusted>>>evil text\u003c\u003c\u003cend untrusted>>>"}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": escaped}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("untrusted>>>"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "evil text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": r#"{"shift":"a <<< b"}"#}),
+        )],
+        ..Stub::default()
+    };
+    let (app, _) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "\"a <<< b\"").fg,
+        Some(ratatui::style::Color::Green)
+    );
+}
+
+#[tokio::test]
+async fn command_output_that_is_json_stays_plain_and_exact() {
+    let output = r#"{"a":1}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cat a.json", "output": output,
+                   "exit_code": 0, "truncated": false}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(
+        screen.iter().any(|row| row == "      {\"a\":1}"),
+        "{screen:?}"
+    );
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_ne!(style_of(&drawn, "1}").fg, Some(ratatui::style::Color::Cyan));
+}
+
+#[tokio::test]
+async fn the_raw_view_draws_its_json_coloured() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "ok",
+                   "exit_code": 0, "truncated": false}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter), key(KeyCode::Char('r'))],
+    )
+    .await;
+    assert!(
+        screen.iter().any(|row| row.contains("\"exit\": 0")),
+        "{screen:?}"
+    );
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        style_of(&drawn, "\"cargo test\"").fg,
+        Some(ratatui::style::Color::Green)
+    );
 }
 
 /// A turn the daemon opened with `prompt`, which ran two steps.
@@ -5002,4 +5316,74 @@ async fn a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
 #[tokio::test]
 async fn a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes() {
     a_cached_call_finishes_inside_its_closed_run("sub1", false).await;
+}
+
+#[tokio::test]
+async fn a_failed_raw_read_keeps_the_generic_output_already_read() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "generic",
+            json!({"type": "generic", "content": [{"type": "text", "text": "full output"}]}),
+        )],
+        raw_fails: true,
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("full output"), "{screen:?}");
+}
+
+#[tokio::test]
+async fn json_with_an_untrusted_marker_keeps_its_syntax_colours() {
+    let text = r#"{"count":42,"note":"<<<untrusted>>>external text<<<end untrusted>>>"}"#;
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com", "text": text}),
+        )],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert!(!screen.join("\n").contains("<<<"), "{screen:?}");
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert_eq!(style_of(&drawn, "42").fg, Some(ratatui::style::Color::Cyan));
+    assert_eq!(
+        style_of(&drawn, "external text").bg,
+        Some(ratatui::style::Color::DarkGray)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_raw_read_says_why_in_the_raw_view() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "output": "ok",
+                   "exit_code": 0, "truncated": false}),
+        )],
+        raw_fails: true,
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter), key(KeyCode::Char('r'))],
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("raw temporarily unavailable"), "{screen:?}");
+    assert!(!joined.contains("reading the raw"), "{screen:?}");
 }
