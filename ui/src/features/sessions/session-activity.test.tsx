@@ -100,6 +100,18 @@ it("opens and closes an event payload under its row", async () => {
   expect(screen.queryByRole("region", { name: "post_tool_use payload" })).toBeNull()
 })
 
+it("wraps a long line of an event payload inside its own block, which scrolls sideways beyond it", async () => {
+  const user = userEvent.setup()
+  renderActivity()
+  await screen.findByText(EVENT.summary)
+
+  await user.click(row(EVENT.summary))
+  const payload = screen.getByRole("region", { name: "post_tool_use payload" })
+  expect(payload.className).toContain("overflow-auto")
+  expect(payload.querySelector("pre")?.className).toContain("whitespace-pre-wrap")
+  expect(payload.querySelector("pre")?.className).toContain("break-words")
+})
+
 it("derives a summary from tool name and first argument when daemon sends empty", async () => {
   const emptyEvent = anAgentEvent({
     kind: "pre_tool_use",

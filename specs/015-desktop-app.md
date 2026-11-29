@@ -2105,11 +2105,34 @@ content blocks that are not text, and `trajectory/full-view.tsx` the full
 view.
 
 100. A step row is a button with a chevron and `aria-expanded`. A click, Enter or Space
-     opens the detail of the step under the row, to a set height, and the
-     same action closes it. A click in an open detail closes nothing
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes nothing on a click in an open body, and closes on a click of the head row`). The rows of an open fold, the last rows of a
-     running turn and the errors of a turn's `attention` all open this way
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens a step under its row on a click, Enter or Space, to a set height, and closes it the same way`).
+     opens the detail of the step under the row, and the same action closes
+     it. A click in an open detail closes nothing
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes nothing on a click in an open body, and closes on a click of the head row`). The rows of an open fold, the last rows of a running turn and the
+     errors of a turn's `attention` all open this way. The open detail has no
+     set height and no scroll of its own: it grows with its content, and only
+     the transcript scrolls
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens a step under its row on a click, Enter or Space, with no scroll of its own, and closes it the same way`).
+     A long text shows a part of its lines, as the terminal console does
+     (008, rule 51): an output keeps its last 12 lines, and any other text,
+     a diff, a file and the raw JSON included, keeps its first 24. A control
+     under the part (above it, for an output) names the lines it left out,
+     as `Show N lines more` or `Show N lines before`, and shows the text
+     whole in place. The full view (rule 107) shows every text whole. Copy
+     copies the whole text, shown or not. A long permission or question text
+     folds the same way. A one-time headless browser probe of the built app on
+     2026-11-29, at viewports of 1400 by 800 and 700 by 700 CSS pixels, opened
+     a command with 60 lines of output and a 300-character line, and a
+     permission with a 40-line question: each open detail had `overflow-y` of
+     `visible` and a content height equal to its box (404 and 388 pixels), had
+     no sideways overflow, and showed `Show 49 lines before` and
+     `Show 16 lines more`. The tests read the lines drawn, not the layout
+     (`::folds a long output to its last 12 lines and shows the whole of it in place`,
+     `::folds a long file to its first 24 lines, shows the rest in place, and keeps Copy whole`,
+     `::folds a long permission question to its first 24 lines and shows the rest in place`,
+     `::keeps Copy whole on a fenced block that a folded result cuts`,
+     `::keeps Copy whole on a fenced block in a blockquote that a folded result cuts`,
+     `::copies the selected block and preserves redirection in a folded result`).
+
 101. The detail of a tool call is read from
      `GET /v1/sessions/{id}/trajectory/items/{item_id}` and draws by its
      `type`. A `command` shows the command and its output, with the working
@@ -2123,11 +2146,15 @@ view.
      `::draws an edit as a diff with line numbers and language colours`,
      `::draws a read as the file with its language and its line numbers`,
      `::draws a search and a fetch as the query or the URL, and the result`).
-102. The content of a detail comes first and its controls second. Each code
+102. The controls of a detail, `Open` and `Raw`, come first and its content
+     second, so they are in reach with no scroll through its content. The
+     probe of rule 100 measured `Open` and `Raw` 4 pixels below the top of the
+     detail at both viewports, with 60 lines of output under them. Each code
      section is a `CodeBlock` under one frame of its own, never a frame in a
      frame, with its name and its language. `Copy` in a section copies the
      content of that section
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::copies the content of a section`).
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::copies the content of a section`,
+     `::puts Open and Raw before the content, and shows a long text whole in the full view`).
 103. `Raw` is a toggle with `aria-pressed`. It reads the detail again with
      `raw=true` and shows the raw input and the raw output as JSON. The
      detail reads without `raw` until then, and no raw output shows without
@@ -2176,6 +2203,44 @@ view.
      subagent shows its whole work: its steps
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens the whole step beside the conversation on a panel of 880 px or wider`,
      `::opens the whole step in a drawer on a panel narrower than 880 px`).
+107a. In the drawer of the narrow full view, the header with `Close` stays in
+     place while the body scrolls. The drawer has no scroll of its own: the
+     header and the body sit in one box that fills it
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens the whole step in a drawer on a panel narrower than 880 px`).
+     A one-time headless browser probe of the built app on 2026-11-29, at a
+     viewport of 700 by 700 CSS pixels, scrolled the body of the drawer to its
+     end: the body scrolled, the drawer's own overflow was 0 pixels and the
+     top of `Close` stayed at 6 pixels. The test reads the classes of the
+     drawer and the place of `Close`, not the drawn layout.
+107b. While the Console tab of a session shows, only the transcript scrolls:
+     the pane body does not. The session view clips what it holds, and the
+     transcript takes the height that is left. On the Agent activity tab the
+     pane body scrolls as before. A probe of the built app on 2026-11-29, with
+     the blocked banner and the open facts, at a window 330 pixels high,
+     measured the pane body at 170 pixels high with a content height of 220
+     pixels before the change (it scrolled), and 170 and 170 after. At 260
+     pixels high it measured 100 against 220 before, and 100 against 100
+     after. At 800 pixels high the pane body did not scroll in either build,
+     and the transcript scrolled alone. The test reads the classes of the
+     session view
+     (`ui/src/features/sessions/trajectory/console-state.test.tsx::lets only the transcript scroll while the Console tab shows, and the pane body scroll on the activity tab`).
+107c. A long line of text in an agent-activity payload or in a Markdown block
+     that has no fence wraps inside its block. An activity payload is one
+     block that scrolls sideways where a token has no break
+     (`ui/src/features/sessions/session-activity.test.tsx::wraps a long line of an event payload inside its own block, which scrolls sideways beyond it`,
+     `ui/src/features/sessions/trajectory/step-detail.test.tsx::wraps a long line of a Markdown fallback block`).
+     A probe of the built app on 2026-11-29 found the detail of a step 388
+     pixels high with no sideways overflow, beside an output line of 300
+     characters and no break. It opened a fetch result in Markdown with an
+     indented block of a 600-character token and a 60-phrase line, at 1400
+     and 700 pixels wide: the block's text had `white-space` of `pre-wrap`
+     and was 457 and 581 pixels wide with no sideways overflow, inside a
+     frame of 477 and 601 pixels. It also opened an activity payload holding a
+     600-character token with no break and a 120-word line, at 1400 and 700
+     pixels wide: the block had `overflow-x` of `auto` and its text
+     `white-space` of `pre-wrap`; its text was 525 and 649 pixels wide in a
+     block of 543 and 667, so no line left the block, and the block ended at
+     1384 and 684 pixels, inside the viewport.
 108. The full view takes the keyboard on its Close button, for each step it
      shows: an `Open` inside the view shows another step there, and the
      keyboard stays in the view. Escape in the full view closes it and does

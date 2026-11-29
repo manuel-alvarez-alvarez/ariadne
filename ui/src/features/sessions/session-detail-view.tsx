@@ -69,7 +69,7 @@ import { taskQueryOptions } from "@/features/tasks/queries"
 import { useSourceHost } from "@/features/tasks/source-host"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { sessionCopyEntries } from "@/lib/clipboard"
-import { SEAT_LABELS } from "@/lib/format"
+import { cn, SEAT_LABELS } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
 import { useSettingsStore } from "@/stores/settings"
@@ -278,7 +278,11 @@ export function SessionDetailView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    // While the Console tab shows, only the transcript scrolls: the pane body does not.
+    <div
+      data-session-detail
+      className={cn("flex h-full min-h-0 flex-col gap-4", tab === "terminal" && "overflow-hidden")}
+    >
       {/* Under the header rather than beside the badge: what to do about a
           blocked agent is a sentence, and the console it is about is below. */}
       <SessionBlockedBanner session={session} />

@@ -16,6 +16,7 @@ import { daemonFetch, renderScreen } from "@/test/harness"
 import {
   anErrorStep,
   anUpdate,
+  aPermissionStep,
   aSnapshot,
   aSubagentStep,
   aToolStep,
@@ -185,7 +186,7 @@ function itemReads(step: StepDto) {
   return requests.filter((one) => one.path.endsWith(`/trajectory/items/${step.id}`))
 }
 
-it("opens a step under its row on a click, Enter or Space, to a set height, and closes it the same way", async () => {
+it("opens a step under its row on a click, Enter or Space, with no scroll of its own, and closes it the same way", async () => {
   const user = userEvent.setup()
   let tool = {} as ToolStep
   renderTurn((turnId) => {
@@ -199,7 +200,8 @@ it("opens a step under its row on a click, Enter or Space, to a set height, and 
 
   await user.click(row(tool))
   expect(row(tool).getAttribute("aria-expanded")).toBe("true")
-  expect(detailOf(tool)?.className).toContain("max-h-80")
+  expect(detailOf(tool)?.className).not.toContain("max-h-")
+  expect(detailOf(tool)?.className).not.toContain("overflow")
   await user.click(row(tool))
   expect(detailOf(tool)).toBeNull()
 
@@ -553,6 +555,10 @@ it("opens the whole step in a drawer on a panel narrower than 880 px", async () 
   await within(drawer).findByText("the whole output")
   expect(within(drawer).queryByRole("button", { name: "Open" })).toBeNull()
   expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
+  // The drawer does not scroll: its header and Close sit outside the box that does.
+  expect(drawer.className).toContain("overflow-hidden")
+  const close = within(drawer).getByRole("button", { name: "Close the full view" })
+  expect(close.closest(".overflow-y-auto")).toBeNull()
 })
 
 it("closes the full view on Escape and does not cancel the running turn", async () => {
@@ -986,6 +992,185 @@ it("keeps the untrusted highlight in the input of a generic call, with the marke
   const input = await waitFor(() => section(detailOf(tool) as HTMLElement, "input"))
   expect(input.querySelector("mark")?.textContent).toBe("unsafe")
   expect(input.querySelector("code")?.textContent).not.toContain("<<<")
+})
+
+const lines = (count: number, word = "line") =>
+  Array.from({ length: count }, (_, index) => `${word} ${index + 1}`).join("\n")
+
+it("folds a long output to its last 12 lines and shows the whole of it in place", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: { type: "command", command: "make", output: lines(40, "out"), truncated: false },
+  }
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const output = await waitFor(() => section(detail, "output"))
+  expect(output.textContent).toContain("out 40")
+  expect(output.textContent).toContain("out 29")
+  expect(output.textContent).not.toContain("out 28\n")
+  await user.click(within(output).getByRole("button", { name: "Show 28 lines before" }))
+  expect(section(detail, "output").textContent).toContain("out 1\n")
+  expect(within(detail).queryByRole("button", { name: /Show \d+ lines/ })).toBeNull()
+})
+
+it("folds a long file to its first 24 lines, shows the rest in place, and keeps Copy whole", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: { type: "file", path: "a.txt", text: lines(30), language: null, line: 1 },
+  }
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const file = await waitFor(() => section(detail, "a.txt"))
+  expect(file.querySelectorAll("[data-line]")).toHaveLength(24)
+  await user.click(within(file).getByRole("button", { name: "Copy a.txt" }))
+  expect(await navigator.clipboard.readText()).toBe(lines(30))
+  await user.click(within(file).getByRole("button", { name: "Show 6 lines more" }))
+  expect(section(detail, "a.txt").querySelectorAll("[data-line]")).toHaveLength(30)
+})
+
+it("keeps Copy whole on a fenced block that a folded result cuts", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: {
+      type: "fetch",
+      url: "https://example.com/docs",
+      text: `Steps\n\n\`\`\`sh\n${lines(30)}\n\`\`\``,
+    },
+  }
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const result = await waitFor(() => section(detail, "result"))
+  await user.click(within(result).getByRole("button", { name: "Copy Shell code" }))
+  expect(await navigator.clipboard.readText()).toBe(lines(30))
+})
+
+it("keeps Copy whole on a fenced block in a blockquote that a folded result cuts", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
+    return [tool]
+  })
+  const quoted = lines(30)
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n")
+  details[tool.id] = {
+    detail: {
+      type: "fetch",
+      url: "https://example.com/docs",
+      text: `> \`\`\`sh\n${quoted}\n> \`\`\``,
+    },
+  }
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const result = await waitFor(() => section(detail, "result"))
+  await user.click(within(result).getByRole("button", { name: "Copy Shell code" }))
+  expect(await navigator.clipboard.readText()).toBe(lines(30))
+})
+
+it("copies the selected block and preserves redirection in a folded result", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: {
+      type: "fetch",
+      url: "https://example.com",
+      text: `    original\n\n\`\`\`sh\n> output.txt\n${lines(30)}\n\`\`\``,
+    },
+  }
+  await user.click(row(tool))
+  const result = await waitFor(() => section(detailOf(tool) as HTMLElement, "result"))
+  await user.click(within(result).getByRole("button", { name: "Copy code" }))
+  expect(await navigator.clipboard.readText()).toBe("original")
+  await user.click(within(result).getByRole("button", { name: "Copy Shell code" }))
+  expect(await navigator.clipboard.readText()).toBe(`> output.txt\n${lines(30)}`)
+})
+
+it("folds a long permission question to its first 24 lines and shows the rest in place", async () => {
+  const user = userEvent.setup()
+  let step = {} as StepDto
+  renderTurn((turnId) => {
+    step = aPermissionStep(turnId, { question: lines(30, "ask"), state: "answered" })
+    return [step]
+  })
+
+  await user.click(row(step))
+  const detail = detailOf(step) as HTMLElement
+  expect(detail.textContent).toContain("ask 24")
+  expect(detail.textContent).not.toContain("ask 25")
+  await user.click(within(detail).getByRole("button", { name: "Show 6 lines more" }))
+  expect(detail.textContent).toContain("ask 30")
+})
+
+it("puts Open and Raw before the content, and shows a long text whole in the full view", async () => {
+  stubPanelWidth()
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: { type: "command", command: "make", output: lines(40, "out"), truncated: false },
+  }
+  act(() => resize(1000))
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  await waitFor(() => section(detail, "output"))
+  const open = within(detail).getByRole("button", { name: "Open" })
+  const raw = within(detail).getByRole("button", { name: "Raw" })
+  const first = section(detail, "command")
+  for (const control of [open, raw])
+    expect(control.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await user.click(open)
+  const view = screen.getByRole("complementary", { name: "Full view" })
+  await waitFor(() => expect(section(view, "output").textContent).toContain("out 1\n"))
+  expect(within(view).queryByRole("button", { name: /Show \d+ lines/ })).toBeNull()
+})
+
+it("wraps a long line of a Markdown fallback block", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: { type: "fetch", url: "https://x.test", text: "    indented code with no fence" },
+  }
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const pre = await waitFor(() => {
+    const found = section(detail, "result").querySelector("pre")
+    if (!found) throw new Error("no pre")
+    return found
+  })
+  expect(pre.className).toContain("whitespace-pre-wrap")
 })
 
 it("closes nothing on a click in an open body, and closes on a click of the head row", async () => {
