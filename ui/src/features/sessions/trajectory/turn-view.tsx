@@ -3,18 +3,15 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { LegacyTurnView } from "./legacy-turn-view"
 /** Ordered whole messages and questions, separated by collapsible tool runs. */
 
-import { ChevronDownIcon, ChevronRightIcon, CircleHelpIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { memo, type ReactNode, useEffect, useRef, useState } from "react"
 
 import type { Host, QuestionDto, StepDto, TurnDto } from "@/api"
-import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
 import { describeError, formatClock } from "@/lib/format"
 
 import { MessageBox } from "../console/blocks"
 import { elapsed } from "../console/elapsed"
-import { FormCard } from "../console/form-card"
-import { formQuestions } from "../console/form-questions"
 import { MediaBlocks } from "./content-blocks"
 import {
   answeredPermissions,
@@ -24,17 +21,13 @@ import {
   permissionOf,
 } from "./notices"
 import { type Plan, PlanLine, planFoldId } from "./plan"
+import { QuestionMessage } from "./question-message"
 import { mergeInOrder, placeShown, runSteps } from "./run-order"
 import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
 import { StateIcon } from "./step-icons"
 import { GroupRow } from "./step-row"
 import { contentText, promptText, type StepPage } from "./store"
-
-type QuestionStep = Extract<StepDto, { type: "question" }>
-
-/** Recolours the marker of the shared question card with the app's token, in both themes. */
-const QUESTION_MARKER = "[&_.text-purple-500]:text-question-fg"
 
 /** Where the load of a turn's steps stands. */
 export type PageLoad =
@@ -58,7 +51,11 @@ interface TurnViewProps {
   /** Open or close the fold of a turn, or of a plan's checklist, by its id. */
   onToggle: (id: string) => void
   onEarlier: (turnId: string, before?: string) => void
+  /** Every form of a question the console has read, by question id. */
+  forms?: Readonly<Record<string, QuestionDto>>
 }
+
+const NO_FORMS: Readonly<Record<string, QuestionDto>> = {}
 
 export const TurnView = memo(function TurnView(props: TurnViewProps) {
   return props.turn.segments.length ? (
@@ -79,6 +76,7 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
   folds,
   onToggle,
   onEarlier,
+  forms = NO_FORMS,
 }: TurnViewProps) {
   const root = useRef<HTMLElement>(null)
   const [visible, setVisible] = useState(false)
@@ -154,7 +152,7 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
           )
         const step = byId.get(segment.id)
         return step ? (
-          <TranscriptStep key={segment.id} host={host} sessionId={sessionId} step={step} />
+          <TranscriptStep key={segment.id} host={host} step={step} forms={forms} />
         ) : null
       })}
       {missing ? <LoadLine load={load.state === "idle" ? { state: "loading" } : load} /> : null}
@@ -190,12 +188,12 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
 
 function TranscriptStep({
   host,
-  sessionId,
   step,
+  forms,
 }: {
   host: Host
-  sessionId: string
   step: StepDto
+  forms: Readonly<Record<string, QuestionDto>>
 }) {
   if (step.type === "message")
     return (
@@ -205,10 +203,7 @@ function TranscriptStep({
         </MessageBox>
       </div>
     )
-  if (step.type === "question")
-    return (
-      <QuestionCard host={host} sessionId={sessionId} step={step} live={false} questions={[]} />
-    )
+  if (step.type === "question") return <QuestionMessage step={step} form={forms[step.request_id]} />
   return null
 }
 
@@ -513,60 +508,4 @@ function LoadLine({ load }: { load: PageLoad }) {
       </p>
     )
   return null
-}
-
-/**
- * An open question of the turn. With its form from the session's open
- * questions it is the card of today, which answers on the question's own
- * route. Until the form is read it shows the question and its choices.
- */
-export function QuestionCard({
-  host,
-  sessionId,
-  step,
-  live,
-  questions,
-}: {
-  host: Host
-  sessionId: string
-  step: QuestionStep
-  live: boolean
-  questions: readonly QuestionDto[]
-}) {
-  const listed = questions.find((one) => one.id === step.request_id)
-  const form = listed ? formQuestions([], [listed])[0] : undefined
-  // The card is the console's of today, which draws its marker in a fixed
-  // colour: here the marker takes the app's question token instead.
-  if (form)
-    return (
-      <div className={QUESTION_MARKER}>
-        <FormCard host={host} sessionId={sessionId} question={form} live={live} />
-      </div>
-    )
-  return (
-    <section
-      aria-label="Question"
-      data-step-id={step.id}
-      className="rounded-md bg-muted/40 px-3 py-2 text-sm ring-1 ring-inset ring-border/60"
-    >
-      <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold">
-        <CircleHelpIcon aria-hidden className="size-3.5 shrink-0" />
-        {step.hint || "Question"}
-      </div>
-      <Markdown>{step.question}</Markdown>
-      {step.answer ? (
-        <div className="mt-2">
-          <span className="font-semibold">Answer</span>
-          <Markdown>{step.answer}</Markdown>
-        </div>
-      ) : null}
-      {step.options.length > 0 ? (
-        <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">
-          {step.options.map((option) => (
-            <li key={option.id}>{option.label}</li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
-  )
 }

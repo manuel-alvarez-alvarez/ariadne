@@ -82,6 +82,7 @@ import { TrajectoryFind } from "./find-slot"
 import { StepWorkspace } from "./full-view"
 import { PermissionCard } from "./permission-card"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
+import { AnswerBar } from "./question-message"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
 import {
   addStepPage,
@@ -103,7 +104,7 @@ import {
   TrajectoryStream,
   trajectoryStreamUrl,
 } from "./trajectory-stream"
-import { type PageLoad, QuestionCard, TurnView } from "./turn-view"
+import { type PageLoad, TurnView } from "./turn-view"
 
 /** Numbers the sends of every console, so a refused send never shares an id with a new one. */
 let sendCount = 0
@@ -200,6 +201,8 @@ function TrajectoryPane({
   const [streamStatus, setStreamStatus] = useState<ConsoleStreamStatus>("connecting")
   const [streamError, setStreamError] = useState<string | null>(null)
   const [questions, setQuestions] = useState<QuestionDto[]>([])
+  /** Every question any read listed, by id: its form stays in the transcript once it closes. */
+  const [forms, setForms] = useState<Readonly<Record<string, QuestionDto>>>({})
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [loads, setLoads] = useState<Record<string, PageLoad>>({})
   const [history, setHistory] = useState<History>({ state: "idle" })
@@ -261,6 +264,11 @@ function TrajectoryPane({
       (listed) => {
         if (read !== questionReads.current) return
         setQuestions(listed)
+        if (listed.length > 0)
+          setForms((kept) => ({
+            ...kept,
+            ...Object.fromEntries(listed.map((one) => [one.id, one])),
+          }))
         setQuestionsError(null)
       },
       (error) => {
@@ -282,6 +290,7 @@ function TrajectoryPane({
     restore.current = kept.following ? null : { scrollTop: kept.scrollTop, oldest: kept.oldest }
     setLoads({})
     setQuestions([])
+    setForms({})
     setQuestionsError(null)
     asked.current.clear()
     setHistory({ state: "idle" })
@@ -803,6 +812,7 @@ function TrajectoryPane({
         <TrajectoryFind
           turns={shown}
           pages={state.pages}
+          forms={forms}
           older={state.hasOlder}
           loading={history.state === "loading"}
           loadOlder={() => void loadOlder()}
@@ -851,7 +861,7 @@ function TrajectoryPane({
               />
             ) : null}
             {dockQuestions.map((step) => (
-              <QuestionCard
+              <AnswerBar
                 key={step.id}
                 host={host}
                 sessionId={sessionId}
@@ -900,6 +910,7 @@ function TrajectoryPane({
               folds={open}
               onToggle={toggleFold}
               onEarlier={earlierSteps}
+              forms={forms}
             />
           ))}
           {state.queued.map((prompt) => (

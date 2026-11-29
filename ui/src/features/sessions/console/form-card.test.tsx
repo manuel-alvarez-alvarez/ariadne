@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The card of a question an agent asks with its own tool, drawn in the
- * turn console from `GET .../questions`, and answered on the question's own
- * route.
+ * The answer bar of a question an agent asks with its own tool, drawn above
+ * the composer from `GET .../questions`, and answered on the question's own
+ * route. The question itself is a message of the transcript.
  */
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
@@ -95,8 +95,73 @@ function renderConsole(attention = true) {
   return source
 }
 
-const card = () => screen.getByRole("region", { name: "Agent question" })
-const opened = () => screen.findByRole("region", { name: "Agent question" })
+const card = () => screen.getByRole("region", { name: "Answer bar" })
+const opened = () => screen.findByRole("region", { name: "Answer bar" })
+
+it("draws an open question once in the transcript, and answers it from a bar above the composer", async () => {
+  renderConsole()
+  const bar = await opened()
+  const transcript = screen.getByRole("log", { name: "Console transcript" })
+
+  expect(within(transcript).getAllByRole("region", { name: "Question message" })).toHaveLength(1)
+  expect(screen.getAllByText("Which database?")).toHaveLength(1)
+  expect(within(bar).queryByText("Which database should I use?")).toBeNull()
+  expect(bar.querySelector("time")).toBeNull()
+  expect(
+    within(bar)
+      .getAllByRole("button")
+      .map((one) => one.textContent),
+  ).toEqual(["1Postgres The server one", "2SQLite ", "Skip", "Dismiss"])
+  const dock = screen.getByRole("region", { name: "Console dock" })
+  expect(dock.contains(bar)).toBe(true)
+  const composer = screen.getByRole("textbox", { name: "Message the agent" })
+  expect(dock.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it("shows the position and the short title of a question in a form of several", async () => {
+  renderConsole()
+  await opened()
+
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("1 of 3Database")
+  fireEvent.click(within(card()).getByRole("button", { name: /SQLite/ }))
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("2 of 3Extras")
+})
+
+it("marks the recommended choice apart from a selected one", async () => {
+  listed = [
+    {
+      id: "Q1",
+      session_id: SESSION_ID,
+      message: "Which extras?",
+      schema: {
+        type: "object",
+        properties: {
+          extras: {
+            type: "array",
+            title: "Extras",
+            items: {
+              anyOf: [
+                { const: "ci", title: "CI (Recommended)" },
+                { const: "docs", title: "Docs" },
+              ],
+            },
+          },
+        },
+      },
+      created_at: "2026-11-25T10:00:00Z",
+    },
+  ]
+  renderConsole()
+  await opened()
+  fireEvent.click(within(card()).getByRole("checkbox", { name: /Docs/ }))
+
+  const recommended = within(card()).getByRole("checkbox", { name: /CI/ })
+  const selected = within(card()).getByRole("checkbox", { name: /Docs/ })
+  within(recommended).getByText("Recommended")
+  expect(recommended.getAttribute("aria-checked")).toBe("false")
+  expect(selected.getAttribute("aria-checked")).toBe("true")
+  expect(recommended.className).not.toBe(selected.className)
+})
 
 it("draws one question at a time with large choice rows", async () => {
   renderConsole()
@@ -145,7 +210,8 @@ it("shows a failed answer on the card and lets the user try again", async () => 
   fireEvent.click(within(card()).getByRole("button", { name: "Skip" }))
   fireEvent.click(within(card()).getByRole("button", { name: "Skip" }))
 
-  await within(card()).findByRole("alert")
+  const alert = await within(card()).findByRole("alert")
+  expect(alert.className).toContain("text-status-danger-fg")
   expect((within(card()).getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(
     false,
   )
@@ -198,5 +264,107 @@ it("says the session waits for the user while a question is open", async () => {
 
   expect(screen.getByRole("region", { name: "Session status" }).textContent).toContain(
     "waiting for you",
+  )
+})
+
+// The shape claude-agent-acp sends: the question text is in each field's
+// description, the recommendation is a title suffix, and each choice field has
+// an own-answer companion. The daemon's step lists the first choice field alone.
+const CLAUDE = {
+  type: "object",
+  properties: {
+    question_0: {
+      type: "string",
+      title: "Database",
+      description: "Choose **storage**",
+      oneOf: [
+        { const: "Postgres (Recommended)", title: "Postgres (Recommended)", description: "Shared" },
+        { const: "SQLite", title: "SQLite" },
+      ],
+    },
+    question_0_custom: { type: "string", title: "Other" },
+    question_1: {
+      type: "array",
+      title: "Extras",
+      description: "Choose _extras_",
+      items: { anyOf: [{ const: "CI", title: "CI", description: "Runs the checks" }] },
+    },
+    question_1_custom: { type: "string", title: "Other" },
+  },
+}
+
+it("draws every question of a form in the transcript, and keeps it after its own answer", async () => {
+  listed = [
+    {
+      id: "Q1",
+      session_id: SESSION_ID,
+      message: "Please answer the following questions.",
+      schema: CLAUDE,
+      created_at: "2026-11-25T10:00:00Z",
+    },
+  ]
+  const turn = aTurn({ state: "running", ended_at: null })
+  const step = aQuestionStep(turn.id, {
+    request_id: "Q1",
+    hint: "Database",
+    question: "Please answer the following questions.",
+    options: [
+      { id: "Postgres (Recommended)", label: "Postgres (Recommended)", description: "Shared" },
+      { id: "SQLite", label: "SQLite" },
+    ],
+  })
+  const segmented = {
+    ...turn,
+    shown: [step],
+    segments: [{ type: "question" as const, id: step.id }],
+  }
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  const source = latestSource()
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", aSnapshot([{ ...segmented, attention: [step] }]))
+  })
+  await opened()
+  const message = () =>
+    within(screen.getByRole("log", { name: "Console transcript" })).getByRole("region", {
+      name: "Question message",
+    })
+  const drawn = () => {
+    const box = within(message())
+    expect(box.getByText("storage").tagName).toBe("STRONG")
+    expect(box.getByText("extras").tagName).toBe("EM")
+    expect(box.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
+      "PostgresRecommendedShared",
+      "SQLite",
+      "CIRuns the checks",
+    ])
+    expect(message().textContent).not.toContain("(Recommended)")
+  }
+  drawn()
+
+  const bar = within(card())
+  fireEvent.change(bar.getByRole("textbox"), { target: { value: "Redis" } })
+  fireEvent.keyDown(bar.getByRole("textbox"), { key: "Enter" })
+  fireEvent.click(bar.getByRole("checkbox", { name: /CI/ }))
+  fireEvent.click(bar.getByRole("button", { name: "Send" }))
+  await waitFor(() =>
+    expect(posts).toEqual([
+      {
+        path: ANSWER_PATH,
+        body: { action: "accept", content: { question_0_custom: "Redis", question_1: ["CI"] } },
+      },
+    ]),
+  )
+
+  // The daemon closes the question, and the list no longer holds it.
+  listed = []
+  const answered = { ...step, state: "answered" as const, answer: "question_0_custom: Redis" }
+  act(() => {
+    source.emit("snapshot", aSnapshot([{ ...segmented, shown: [answered] }], { rev: 2 }))
+  })
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Answer bar" })).toBeNull())
+  drawn()
+  within(screen.getByRole("log", { name: "Console transcript" })).getByText(
+    "question_0_custom: Redis",
   )
 })
