@@ -166,7 +166,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The label is `Tools`, or `Thinking` for a run that has no tool call. The handle draws at full contrast.
     An open detail has one blank line before it and one after it.
     Interrupted calls count as cancelled. Zero counts do not show.
-    Enter and a click toggle a run. Right opens it. Left closes it.
+    Enter and a click on the head toggle a run. Right opens it. Left closes it.
     Ctrl-O toggles the newest run in the active lane.
     An open run reads its steps through the steps route (040), starting at its `before` cursor.
     The read stops at the page that holds the run's first step. It shows step rows and read and search groups as in rule 59.
@@ -202,7 +202,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `ariadne-console::app::tests::a_cached_running_call_enters_its_closed_fold_when_the_turn_finishes`,
     `ariadne-console::app::tests::a_cached_lane_call_enters_its_closed_fold_when_the_turn_finishes`,
     `ariadne-console::app::tests::a_read_lane_call_enters_its_closed_fold_when_the_turn_finishes`,
-    `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
+    `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`,
+    `::a_body_click_keeps_the_daemon_terminal_step_open`.
 43. The screen has two zones: the transcript and the input. The input zone has the keys at the start.
     Tab gives the keys to the transcript, with the cursor on its newest selectable item.
     In the transcript, Tab, Escape or a typed character gives the keys back to the input.
@@ -211,14 +212,31 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     PgUp and PgDn scroll the transcript. Ctrl-O opens or closes the newest run (rule 42).
     Escape cancels the running turn.
     Tab completes the pick while the suggestion list is open, and moves between the questions of a form.
-45. In the transcript zone, Up, Down, `j` and `k` move the cursor between runs and the steps of open runs.
-    The line of the item at the cursor is reversed across the full width in one style, with no coloured block.
+45. In the transcript zone, Up, Down, `j` and `k` move the cursor between messages, questions, runs and open steps.
+    The cursor marks the whole block, head and body, with a background across the full width.
+    Text keeps its colours and untrusted highlights.
     Enter and Right open the item in place. An open step shows its detail under its row (rule 51).
     Left closes an open item, or moves the cursor from a step to its run. Left never puts the cursor on an item that is not drawn: with no run or turn drawn above the step, the cursor stays on the step.
     The cursor stays on its item when the stream changes the items. When its item is gone, the cursor goes to the nearest drawn item, first the item above it.
     Home and End move the cursor to the first and the newest selectable item.
     `y` copies the item at the cursor as `ariadne session logs` prints it. The CLI sends it to the clipboard with OSC 52.
-46. The wheel scrolls the transcript three lines in both zones. A click on an item opens or closes it, and moves the cursor to it.
+    A message or question copies its text.
+    Tests: `ariadne-console::app::tests::messages_select_by_click_and_keys_and_copy_their_text`,
+    `::question_clicks_and_cursor_keys_select_its_text_and_blank_rows_do_nothing`,
+    `::a_selected_message_marks_its_head_and_body_and_keeps_the_actor_colour`.
+46. The wheel scrolls the transcript three lines in both zones.
+    A click on a head opens or closes its block and moves the cursor to it.
+    A click in an open body selects its block and closes nothing.
+    A click on a message or question selects it. Blank lines and turn dividers do nothing.
+    Tests: `ariadne-console::app::tests::body_clicks_select_without_closing_and_more_lines_expand`,
+    `::messages_select_by_click_and_keys_and_copy_their_text`,
+    `::question_clicks_and_cursor_keys_select_its_text_and_blank_rows_do_nothing`,
+    `::a_selected_message_marks_its_head_and_body_and_keeps_the_actor_colour`,
+    `::a_selected_run_marks_its_open_steps_too`,
+    `::the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item`.
+    The daemon route follows these rules:
+    `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`,
+    `::a_body_click_keeps_the_daemon_terminal_step_open`.
     The transcript moves only when the reader moves it, or when the view follows the newest lines.
     A transcript scrolled to its end follows the new lines.
     A view that does not follow keeps the blocks on its screen at their rows. Lines that come or go above the view do not move it: a read of older steps, and a step that goes into a closed run.
@@ -255,7 +273,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Any other text of a generic call or a fetch, a note, an error, other open steps, the question of a permission and the text of a question form draw as Markdown.
     A command's output and a search's results stay plain and exact.
     An output keeps its last 12 lines. A diff, a file and raw JSON keep their first 24 lines.
-    Each fold shows a count of the lines it left out, JSON and Markdown included. A second Enter on the open step shows it whole.
+    Each fold shows a count of the lines it left out, JSON and Markdown included. A second Enter or a click on the `N more lines` row shows the step whole.
+    Test: `ariadne-console::app::tests::body_clicks_select_without_closing_and_more_lines_expand`.
     A change of `detail_rev` reads the detail again.
     A host that cannot read the detail shows the text of the step and the reason.
     Any other open step shows its whole text under its row.
@@ -359,7 +378,8 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::a_detail_read_of_an_older_revision_that_ends_last_changes_nothing`,
     `::question_reads_retry_after_failure_and_reconnect`,
     `::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`,
-    `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
+    `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`,
+    `::a_body_click_keeps_the_daemon_terminal_step_open`.
 
 ## Acceptance criteria
 
@@ -390,8 +410,9 @@ Number selection and question navigation use
 28. Rule 42: the tests named in rule 42 prove run controls, the labels, the open detail space, reads, pagination, live steps and subagent lanes.
 29. Rule 43: `ariadne-console::app::tests::tab_gives_the_keys_to_the_transcript_and_tab_escape_or_a_typed_character_gives_them_back`.
 30. Rule 44: `ariadne-console::app::tests::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::ctrl_o_opens_and_closes_the_newest_turn`, `::escape_cancels_the_running_turn`, `::a_slash_opens_the_session_commands_and_tab_completes_the_pick`.
-31. Rule 45: `ariadne-console::app::tests::the_cursor_walks_turns_and_steps_with_the_arrows_and_j_and_k`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `::home_and_end_go_to_the_first_and_the_newest_turn`, `::y_copies_the_item_at_the_cursor_to_the_clipboard`, `ariadne-cli::commands::console::app::tests::y_puts_the_text_on_the_clipboard_through_osc_52`, `::the_line_at_the_cursor_is_reversed_across_the_width_in_one_style`. The cursor on a changed stream and Left: `ariadne-console::app::tests::the_cursor_stays_on_its_item_as_the_stream_changes_and_goes_to_the_nearest_drawn_item`, `::left_on_a_step_with_no_run_above_it_keeps_the_cursor_on_a_drawn_item`.
-32. Rule 46: `ariadne-console::app::tests::the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::after_a_block_closes_the_next_wheel_notch_or_page_key_moves_the_view_at_once`, `::a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows`, `::a_read_of_older_steps_keeps_the_top_item_of_the_view_in_place`, `::a_step_that_moves_into_a_closed_run_above_the_view_keeps_the_view_in_place`, `::a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_them`, `::the_cursor_stays_above_the_new_lines_sign_as_down_moves_it`. The daemon terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
+31. Rule 45: `ariadne-console::app::tests::the_cursor_walks_turns_and_steps_with_the_arrows_and_j_and_k`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `::home_and_end_go_to_the_first_and_the_newest_turn`, `::y_copies_the_item_at_the_cursor_to_the_clipboard`, `ariadne-cli::commands::console::app::tests::y_puts_the_text_on_the_clipboard_through_osc_52`, `::the_cursor_marks_the_block_across_the_width_and_keeps_colour`. The cursor on a changed stream and Left: `ariadne-console::app::tests::the_cursor_stays_on_its_item_as_the_stream_changes_and_goes_to_the_nearest_drawn_item`, `::left_on_a_step_with_no_run_above_it_keeps_the_cursor_on_a_drawn_item`.
+32. Rule 46: `ariadne-console::app::tests::the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::after_a_block_closes_the_next_wheel_notch_or_page_key_moves_the_view_at_once`, `::a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows`, `::a_read_of_older_steps_keeps_the_top_item_of_the_view_in_place`, `::a_step_that_moves_into_a_closed_run_above_the_view_keeps_the_view_in_place`, `::a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_them`, `::the_cursor_stays_above_the_new_lines_sign_as_down_moves_it`. The daemon terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`,
+    `::a_body_click_keeps_the_daemon_terminal_step_open`.
 33. Rule 47: `ariadne-console::app::tests::a_resize_draws_the_whole_screen_again_and_loses_no_line`, `::the_screen_on_an_ansi_terminal_reads_back_as_the_test_backend_draws_it`, `::a_resize_keeps_the_top_item_of_the_view_at_the_top`, `::the_transcript_has_a_margin_of_one_column_on_each_side`.
 34. Rule 48: `ariadne-console::app::tests::a_pending_permission_shows_above_the_input_and_enter_sends_the_picked_option`, `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`, `::escape_declines_the_open_question`, `::question_reads_retry_after_failure_and_reconnect`, `::the_selected_permission_option_stays_visible_after_resize_and_answers`, `::the_active_question_and_choice_stay_visible_after_resize_and_answer`, `::a_short_screen_keeps_the_rule_of_the_bar_and_the_selected_choice`, `::a_form_of_several_questions_shows_the_position_and_the_title_in_the_rule_of_the_bar`, `::a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line`, `::a_field_that_takes_text_shows_where_to_type_under_the_rule_of_the_bar`.
 35. Rule 49: `ariadne-cli::commands::console::app::tests::prompt_history_reaches_past_the_trajectory_page`, `ariadne-console::app::history::tests::the_history_reaches_back_through_the_older_pages_oldest_first`, `::a_page_that_cannot_be_read_ends_the_reach_with_what_it_has`, `ariadne-console::app::tests::a_slash_opens_the_session_commands_and_tab_completes_the_pick`, `::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::a_refused_prompt_is_said_under_the_transcript_and_is_no_longer_queued`, `::one_ctrl_c_keeps_the_console_and_the_second_leaves_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`.

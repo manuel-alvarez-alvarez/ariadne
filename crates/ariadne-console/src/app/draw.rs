@@ -50,14 +50,14 @@ const PERMISSION_LABEL: &str = "permission";
 /// The sign over the last row of a held view when new lines are below it.
 const NEW_LINES: &str = "↓ new lines below · end or a click returns";
 
-/// One line of the transcript: what it draws, the item a click on it opens,
-/// whether it is the line the cursor marks for that item, and the block it
-/// starts, if any.
+/// One transcript row, its selectable item, its click action, and its parents.
 struct Row {
     line: Line<'static>,
     item: Option<Item>,
     head: bool,
+    toggle: bool,
     block: Option<Block>,
+    parents: Vec<Item>,
 }
 
 impl Row {
@@ -66,7 +66,9 @@ impl Row {
             line,
             item: item.cloned(),
             head: false,
+            toggle: false,
             block: None,
+            parents: Vec::new(),
         }
     }
 
@@ -75,7 +77,9 @@ impl Row {
             line,
             item: Some(item.clone()),
             head: true,
+            toggle: true,
             block: Some(Block::Item(item.clone())),
+            parents: Vec::new(),
         }
     }
 
@@ -258,9 +262,14 @@ impl App {
             .iter()
             .skip(top)
             .take(height)
-            .map(|row| match row.head && row.item.as_ref() == marked {
-                true => cursor_line(&row.line, usize::from(area.width)),
-                false => row.line.clone(),
+            .map(|row| {
+                match marked.is_some()
+                    && (row.item.as_ref() == marked
+                        || marked.is_some_and(|item| row.parents.contains(item)))
+                {
+                    true => selected_line(&row.line, usize::from(area.width)),
+                    false => row.line.clone(),
+                }
             })
             .collect();
         if sign.is_some() {
@@ -276,7 +285,31 @@ impl App {
         layout.area = area;
         layout.top = top;
         layout.total = total;
-        layout.items = rows.into_iter().map(|row| row.item).collect();
+        layout.heads = rows.iter().map(|row| row.toggle).collect();
+        layout.more = rows
+            .iter()
+            .map(|row| {
+                row.line.spans.iter().any(|span| {
+                    span.content.trim_start().starts_with("… ")
+                        && span.content.ends_with(" more lines")
+                })
+            })
+            .collect();
+        layout.items = rows
+            .into_iter()
+            .map(|row| {
+                if row
+                    .line
+                    .spans
+                    .iter()
+                    .all(|span| span.content.trim().is_empty())
+                {
+                    None
+                } else {
+                    row.item
+                }
+            })
+            .collect();
         layout.blocks = blocks;
         layout.sign = sign;
     }
@@ -468,11 +501,15 @@ impl App {
                 }
                 Entry::Group(group) => {
                     let group_item = Entry::Group(group.clone()).item(turn);
+                    let first = rows.len();
                     rows.push(Row::head(self.group_row(&group, width), &group_item));
                     if self.open.contains(&group_item) {
                         for step in group {
                             self.push_step_rows(turn, step, 1, width, false, answer_in_step, rows);
                         }
+                    }
+                    for row in &mut rows[first..] {
+                        row.parents.push(group_item.clone());
                     }
                 }
             }
@@ -816,7 +853,7 @@ impl App {
         if self.open.contains(&step_item) {
             *answer_in_step |= is_answer;
             let detail = self.open_step(step, &step_item, depth, width);
-            let blank = || Row::of(Line::default(), Some(&step_item));
+            let blank = || Row::of(Line::default(), None);
             if !detail.is_empty() {
                 rows.push(blank());
             }
@@ -1457,8 +1494,22 @@ fn prompt_line(said: &str) -> &str {
     &said[said.len()..]
 }
 
-/// The line at the cursor: its text in one reversed style across the whole
-/// width, with no colour of its own.
+/// Mark the whole row and preserve syntax and untrusted text colours.
+fn selected_line(line: &Line<'static>, width: usize) -> Line<'static> {
+    let mut selected = line.clone();
+    selected
+        .spans
+        .push(Span::raw(" ".repeat(width.saturating_sub(line.width()))));
+    let background = ratatui::style::Color::Rgb(40, 44, 52);
+    selected.style = selected.style.bg(background);
+    for span in &mut selected.spans {
+        if span.style.bg.is_none() {
+            span.style = span.style.bg(background);
+        }
+    }
+    selected
+}
+
 fn cursor_line(line: &Line<'static>, width: usize) -> Line<'static> {
     let mut said: String = line
         .spans
@@ -1725,7 +1776,19 @@ impl App {
         );
         if let Some(prompt) = &turn.prompt {
             if let Some(brief) = &prompt.brief {
+                let first = rows.len();
                 self.message_rows(&theme::SYSTEM_ACTOR, brief, width, rows);
+                for row in &mut rows[first..] {
+                    if !row.line.spans.is_empty() {
+                        row.item = Some(Item::Text {
+                            turn: turn.id.clone(),
+                            brief: true,
+                        });
+                    }
+                }
+                if let Some(row) = rows[first..].iter_mut().find(|row| row.item.is_some()) {
+                    row.head = true;
+                }
             }
             let actor = if super::from_console(turn) {
                 &theme::USER_ACTOR
@@ -1733,7 +1796,19 @@ impl App {
                 &theme::DEVELOPER_ACTOR
             };
             let said = prompt.text.clone().unwrap_or_else(|| text(&prompt.content));
+            let first = rows.len();
             self.message_rows(actor, &said, width, rows);
+            for row in &mut rows[first..] {
+                if !row.line.spans.is_empty() {
+                    row.item = Some(Item::Text {
+                        turn: turn.id.clone(),
+                        brief: false,
+                    });
+                }
+            }
+            if let Some(row) = rows[first..].iter_mut().find(|row| row.item.is_some()) {
+                row.head = true;
+            }
         }
         self.segment_entries(turn, width, rows, false);
     }
@@ -1754,7 +1829,7 @@ impl App {
                         })
                         .or_else(|| self.step(&turn.id, id))
                     {
-                        self.whole_step_rows(step, width, rows);
+                        self.whole_step_rows(&turn.id, step, width, rows);
                     }
                 }
                 TurnSegmentDto::Run(run) => {
@@ -1838,6 +1913,7 @@ impl App {
         let item = Self::run_item(turn, run);
         let open = self.open.contains(&item);
         gap(rows);
+        let first_row = rows.len();
         let tools = run.completed + run.failed + run.cancelled + run.interrupted + run.running;
         let mut label = format!(
             "  {}{}",
@@ -1918,13 +1994,26 @@ impl App {
                 rows,
             );
         }
+        for row in &mut rows[first_row..] {
+            row.parents.push(item.clone());
+        }
     }
 
-    fn whole_step_rows(&self, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+    fn whole_step_rows(&self, turn: &str, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
         gap(rows);
         let first = rows.len();
         self.whole_step_lines(step, width, rows);
+        let item = Item::Step {
+            turn: turn.to_string(),
+            step: crate::trajectory::step_id(step).to_string(),
+        };
+        for row in &mut rows[first..] {
+            if !row.line.spans.is_empty() {
+                row.item = Some(item.clone());
+            }
+        }
         if let Some(row) = rows.get_mut(first) {
+            row.head = true;
             row.block = Some(Block::Step(crate::trajectory::step_id(step).to_string()));
         }
     }
