@@ -14,7 +14,7 @@ use crate::wrap;
 
 use super::App;
 use super::draw::subagent_mark;
-use super::status::{context_style, model_of, usage_size};
+use super::status::{Shown, context_style, model_of, usage_size};
 
 /// The narrowest terminal that shows the sidebar: below it the transcript
 /// keeps every column, so its lines stay long enough to read.
@@ -36,10 +36,12 @@ impl Row {
     }
 }
 
-/// The rows of the sidebar, and whether they hold every entry of the plan.
+/// The rows of the sidebar, whether they hold every entry of the plan, and
+/// the facts of the status row that they show.
 pub(super) struct Sidebar {
     pub(super) rows: Vec<Row>,
     pub(super) plan_whole: bool,
+    pub(super) shown: Shown,
 }
 
 impl App {
@@ -52,30 +54,47 @@ impl App {
     /// The session and the context come first, then the subagents, which
     /// may need a person, then as much of the plan as the rest holds, round
     /// its current entry. A section that does not fit whole says how much
-    /// it left out.
+    /// it left out, and a section whose heading and first row do not fit
+    /// does not show.
     pub(super) fn sidebar_rows(&self, width: usize, height: usize) -> Sidebar {
         let Some(view) = self.view.as_ref() else {
             return Sidebar {
                 rows: Vec::new(),
                 plan_whole: true,
+                shown: Shown::default(),
             };
         };
         let mut rows = Vec::new();
-        session_rows(view.session(), self.model.as_deref(), width, &mut rows);
-        context_rows(view.session(), width, &mut rows);
+        let mut shown = Shown::default();
+        session_rows(
+            view.session(),
+            self.model.as_deref(),
+            width,
+            height,
+            &mut rows,
+            &mut shown,
+        );
+        let room = height.saturating_sub(rows.len());
+        shown.context = context_rows(view.session(), width, room, &mut rows);
         let plan = self.plan();
-        // Each subagent row is kept before the plan; the plan keeps its
-        // heading and one entry where it can.
-        let for_plan = match plan {
-            Some(_) => 3,
-            None => 0,
+        let subagents = self.subagents();
+        // The subagents take their heading and one row first. Then the plan
+        // keeps its heading and one entry where it can, and every other
+        // subagent row comes before the rest of the plan.
+        let left = height.saturating_sub(rows.len());
+        let for_agents = match subagents.is_empty() {
+            true => 0,
+            false => 2 + usize::from(!rows.is_empty()),
         };
-        let agents_room = height.saturating_sub(rows.len() + for_plan);
+        let for_plan = match plan {
+            Some(_) if left >= for_agents + 3 => 3,
+            _ => 0,
+        };
         agent_rows(
-            &self.subagents(),
+            &subagents,
             self.tab.as_deref(),
             width,
-            agents_room,
+            left - for_plan,
             &mut rows,
         );
         let plan_whole = match plan {
@@ -86,8 +105,27 @@ impl App {
             None => true,
         };
         rows.truncate(height);
-        Sidebar { rows, plan_whole }
+        Sidebar {
+            rows,
+            plan_whole,
+            shown,
+        }
     }
+}
+
+/// `body` under the heading `word` in at most `room` rows: as many of its
+/// rows as fit, and nothing where the heading and its first row do not.
+/// How many rows of `body` show.
+fn section(word: &str, body: Vec<Row>, room: usize, rows: &mut Vec<Row>) -> usize {
+    // The heading, with the blank row before it.
+    let head = 1 + usize::from(!rows.is_empty());
+    if body.is_empty() || room < head + 1 {
+        return 0;
+    }
+    heading(word, None, rows);
+    let shown = body.len().min(room - head);
+    rows.extend(body.into_iter().take(shown));
+    shown
 }
 
 /// A heading: a word in capitals, dim and bold, with what it counts after.
@@ -105,11 +143,15 @@ fn heading(word: &str, count: Option<String>, rows: &mut Vec<Row>) {
     rows.push(Row::of(Line::from(spans)));
 }
 
+/// The model, the mode and the reported cost, in at most `room` rows. Which
+/// of the model and the cost show goes in `shown`.
 fn session_rows(
     session: &SessionStateDto,
     stored_model: Option<&str>,
     width: usize,
+    room: usize,
     rows: &mut Vec<Row>,
+    shown: &mut Shown,
 ) {
     let model = model_of(session, stored_model);
     let mode = session.mode.as_ref().and_then(|mode| {
@@ -121,13 +163,11 @@ fn session_rows(
                 .map_or(current.to_string(), |held| held.name.clone()),
         )
     });
+    let named = model.is_some();
     let said: Vec<String> = model.into_iter().chain(mode).collect();
-    if said.is_empty() && session.cost.is_none() {
-        return;
-    }
-    heading("SESSION", None, rows);
+    let mut body = Vec::new();
     if !said.is_empty() {
-        rows.push(Row::of(Line::raw(wrap::clip(
+        body.push(Row::of(Line::raw(wrap::clip(
             &said.join(theme::SEPARATOR),
             width,
         ))));
@@ -138,20 +178,22 @@ fn session_rows(
             "USD" => format!("${:.2} reported", cost.amount),
             currency => format!("{:.2} {currency} reported", cost.amount),
         };
-        rows.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
+        body.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
     }
+    let whole = body.len();
+    let placed = section("SESSION", body, room, rows);
+    shown.model = named && placed > 0;
+    shown.cost = session.cost.is_some() && placed == whole;
 }
 
-/// The context the agent last reported: a bar, the share and the tokens. A
-/// session whose agent reports none has no section.
-fn context_rows(session: &SessionStateDto, width: usize, rows: &mut Vec<Row>) {
+/// The context the agent last reported: a bar, the share and the tokens, in
+/// at most `room` rows. A session whose agent reports none has no section.
+/// Whether the share of the context window shows.
+fn context_rows(session: &SessionStateDto, width: usize, room: usize, rows: &mut Vec<Row>) -> bool {
     let usage = &session.usage;
     let context = session.context.filter(|context| context.size > 0);
     let spent = usage.input_tokens + usage.output_tokens > 0;
-    if context.is_none() && !spent {
-        return;
-    }
-    heading("CONTEXT", None, rows);
+    let mut body = Vec::new();
     if let Some(context) = context {
         let percent = context.used.saturating_mul(100) / context.size;
         let style = context_style(percent);
@@ -159,11 +201,11 @@ fn context_rows(session: &SessionStateDto, width: usize, rows: &mut Vec<Row>) {
         let filled = usize::try_from(context.used.saturating_mul(cells as u64) / context.size)
             .unwrap_or(cells)
             .min(cells);
-        rows.push(Row::of(Line::from(vec![
+        body.push(Row::of(Line::from(vec![
             Span::styled("█".repeat(filled), style.remove_modifier(Modifier::DIM)),
             Span::styled("░".repeat(cells - filled), DIM),
         ])));
-        rows.push(Row::of(Line::styled(
+        body.push(Row::of(Line::styled(
             wrap::clip(
                 &format!(
                     "{percent}%{}{} of {}",
@@ -191,8 +233,11 @@ fn context_rows(session: &SessionStateDto, width: usize, rows: &mut Vec<Row>) {
                 usage_size(usage.cached_input_tokens)
             ));
         }
-        rows.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
+        body.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
     }
+    // The bar and then the share: the status row says the share where the
+    // sidebar does not.
+    context.is_some() && section("CONTEXT", body, room, rows) >= 2
 }
 
 /// The checklist of the plan in at most `room` rows, each entry on its own

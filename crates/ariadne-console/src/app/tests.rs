@@ -7890,3 +7890,160 @@ fn at_every_height_the_sidebar_counts_the_subagents_it_leaves_out_and_shows_the_
     }
     assert!(count_only && one_entry, "{count_only} {one_entry}");
 }
+
+#[tokio::test]
+async fn a_permission_whose_every_option_lasts_starts_with_no_pick_and_enter_sends_nothing() {
+    let mut asking = permission();
+    asking["options"] = json!([
+        {"id": "always", "name": "Always allow", "kind": "allow_always"}
+    ]);
+    let asked = turn(
+        "t1",
+        "running",
+        json!({"attention": [asking.clone()], "steps": [asking]}),
+    );
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![snap(1, vec![asked])],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    // Enter alone never gives a lasting allow: no option is picked yet.
+    assert!(stub.sent.lock().unwrap().is_empty());
+    assert_eq!(
+        count(&screen, "    1. Always allow · remembered"),
+        1,
+        "{screen:#?}"
+    );
+    assert_eq!(count(&screen, "❯ 1."), 0, "{screen:#?}");
+    // A pick key picks it, and then Enter sends it.
+    app.event(key(KeyCode::Down));
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "  ❯ 1. Always allow"), 1);
+    let action = press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(action, Action::Send(ref id) if id == "always"),
+        "{action:?}"
+    );
+}
+
+#[test]
+fn a_short_permission_bar_keeps_the_call_when_a_lasting_tag_wraps() {
+    let label = "Always allow every npm install in this repository";
+    for first in ["allow_always", "reject_once"] {
+        let mut asking = permission();
+        asking["options"] = json!([
+            {"id": "always", "name": label, "kind": first},
+            {"id": "once", "name": "Allow once", "kind": "allow_once"}
+        ]);
+        let app = app_with(vec![turn(
+            "t1",
+            "running",
+            json!({"attention": [asking.clone()], "steps": [asking]}),
+        )]);
+        let screen = draw(&app, WIDTH, 12);
+        // The call that Enter answers shows with the picked option.
+        for expected in ["─ ◇ permission ─", "    $ cargo test", "  ❯ 2. Allow once"] {
+            assert!(
+                screen.iter().any(|row| row.starts_with(expected)),
+                "{first}: {expected}: {screen:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_closed_run_keeps_a_failed_read_on_its_own_row_beside_a_running_read() {
+    let read = |id: &str, path: &str, status: &str| {
+        step(
+            "tool_call",
+            id,
+            "t1",
+            json!({"title": format!("Read {path}"), "kind": "read", "status": status,
+                   "subject": path, "started_at": "2026-11-27T10:00:00Z"}),
+        )
+    };
+    let run = json!({"type":"run","id":"r1","before":null,"steps":2,"messages":0,"questions":0,
+        "completed":0,"failed":1,"cancelled":0,"interrupted":0,"running":1,
+        "started_at":"2026-11-27T10:00:00Z","ended_at":null});
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments": [run],
+            "steps": [read("r1", "failed.txt", "failed"), read("r2", "running.txt", "running")]
+        }),
+    );
+    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
+    let failed: Vec<&String> = screen
+        .iter()
+        .filter(|row| row.contains("failed.txt"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{screen:#?}");
+    assert!(failed[0].contains('✗'), "{screen:#?}");
+    assert!(!failed[0].contains("running.txt"), "{screen:#?}");
+    assert_eq!(count(&screen, "running.txt"), 1, "{screen:#?}");
+}
+
+#[test]
+fn the_status_row_keeps_the_model_that_a_short_sidebar_cannot_show() {
+    let mut app = app_with(vec![done("t1", "Work", "Done.")]);
+    app.stored_model("claude-acp:Test model");
+    let wide = super::sidebar::FROM;
+    let narrow = bottom_row(&draw_whole(&app, wide - 1, 5));
+    assert!(narrow.contains("Test model"), "{narrow}");
+    let screen = draw_whole(&app, wide, 5);
+    let sidebar = sidebar_of(&screen);
+    let row = bottom_row(&screen);
+    assert!(
+        row.contains("Test model") || sidebar.iter().any(|side| side.contains("Test model")),
+        "{row}: {sidebar:#?}"
+    );
+    // A heading shows only with its first row under it.
+    if let Some(at) = sidebar.iter().position(|side| side == "SESSION") {
+        assert_eq!(sidebar.get(at + 1).map(String::as_str), Some("Test model"));
+    }
+    // A sidebar tall enough for the model holds it, and the row does not
+    // say it again.
+    let screen = draw_whole(&app, wide, HEIGHT);
+    assert!(sidebar_of(&screen).iter().any(|side| side == "Test model"));
+    assert!(!bottom_row(&screen).contains("Test model"));
+}
+
+#[test]
+fn a_short_sidebar_shows_the_agents_before_the_plan() {
+    let mut app = App::new("s1");
+    let mut snapshot = snapshot(1, vec![running("t1", "Work", vec![])]);
+    snapshot.subagents = vec![
+        serde_json::from_value(subagent(
+            "sub1",
+            "t1",
+            "Review",
+            "failed",
+            "2026-11-27T10:00:00Z",
+        ))
+        .unwrap(),
+    ];
+    snapshot.plans = vec![
+        serde_json::from_value(json!({
+            "plan_id": "p1", "variant": "entries", "markdown": null, "path": null,
+            "turn_id": "t1", "removed": false, "updated_at": "2026-11-27T10:00:00Z",
+            "entries": [{"content": "Write the test", "status": "in_progress", "priority": null}]
+        }))
+        .unwrap(),
+    ];
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, 9));
+    let agents = sidebar
+        .iter()
+        .position(|side| side.starts_with("AGENTS · 1 failed"))
+        .unwrap_or_else(|| panic!("{sidebar:#?}"));
+    assert!(
+        sidebar
+            .get(agents + 1)
+            .is_some_and(|side| side.starts_with("✗ Review")),
+        "{sidebar:#?}"
+    );
+}

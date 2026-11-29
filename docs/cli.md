@@ -300,8 +300,9 @@ as `… 2 more · ctrl-n opens each`, and Ctrl-N opens each one. Where the plan
 does not fit, the sidebar always shows the current entry, the entries round
 it where there is room, and a row such as `↑ 7 · ↓ 3 · ctrl-t lists all`. While the sidebar shows the whole plan, the plan line above the input
 does not show; while it shows a part, the plan line stays, and Ctrl-T opens
-the whole checklist. While the sidebar shows, the model, context and cost of
-the bottom row do not show: the sidebar holds them. Press Ctrl-B to hide the
+the whole checklist. While the sidebar shows the model, the context and the
+cost, the bottom row does not show them again. A fact that a short sidebar
+leaves out stays in the bottom row. Press Ctrl-B to hide the
 sidebar, and again to show it.
 
 ### The bottom row
@@ -475,8 +476,10 @@ permission request, the console shows it above the input: the question, the
 exact call it allows, whole and in bold, why the AI permission model had a
 part where it did, and then its choices. A choice whose answer lasts after
 this call ends with ` · remembered`. A new request starts on the choice that
-allows once, so Enter by reflex never gives a lasting allow. Pick one with
-the arrow keys or its number key, and press Enter. See [Permission
+allows once, so Enter by reflex never gives a lasting allow. Where every
+choice lasts, no choice is picked, and Enter does nothing until you pick one.
+Pick one with the arrow keys or its number key, and press Enter. On a short
+terminal, the exact call and the picked choice always stay in sight. See [Permission
 modes](permissions.md).
 When an agent asks you a question, it uses the question tool of its own
 client: the question, the options you can pick, the option it recommends

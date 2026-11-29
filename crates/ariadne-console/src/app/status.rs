@@ -358,12 +358,13 @@ pub(super) fn model_of(session: &SessionStateDto, stored: Option<&str>) -> Optio
 /// rank first: the cost, the model, the context, then `? keys`, then the
 /// clock, the word and the mark. The context shows in the warning colour from
 /// 80% and in the danger colour from 95%. `stored_model` is the model of the
-/// session row.
+/// session row. The row does not say again a fact that `shown` says the
+/// sidebar shows.
 pub(super) fn state_row(
     view: Option<&View>,
     stored_model: Option<&str>,
     said: Option<&str>,
-    sidebar: bool,
+    shown: Shown,
     width: usize,
 ) -> Line<'static> {
     if let Some(said) = said {
@@ -401,16 +402,14 @@ pub(super) fn state_row(
         };
         facts.push(Fact::new(4, said, ACTIVE));
     }
-    // The sidebar shows the model, the context and the cost, so the row
-    // does not say them again.
-    if sidebar {
-        return compose(facts, Some(4), width);
-    }
     let session = view.session();
-    if let Some(model) = model_of(session, stored_model) {
+    if let Some(model) = model_of(session, stored_model).filter(|_| !shown.model) {
         facts.push(Fact::new(2, model, DIM));
     }
-    if let Some(context) = session.context.filter(|context| context.size > 0) {
+    if let Some(context) = session
+        .context
+        .filter(|context| context.size > 0 && !shown.context)
+    {
         let percent = context.used.saturating_mul(100) / context.size;
         facts.push(Fact::new(
             3,
@@ -418,7 +417,7 @@ pub(super) fn state_row(
             context_style(percent),
         ));
     }
-    if let Some(cost) = &session.cost {
+    if let Some(cost) = session.cost.as_ref().filter(|_| !shown.cost) {
         let said = match cost.currency.as_str() {
             "USD" => format!("${:.2}", cost.amount),
             currency => format!("{:.2} {currency}", cost.amount),
@@ -426,6 +425,15 @@ pub(super) fn state_row(
         facts.push(Fact::new(1, said, DIM));
     }
     compose(facts, Some(4), width)
+}
+
+/// The facts of the status row that the sidebar shows, so the row does not
+/// say them again.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Shown {
+    pub(super) model: bool,
+    pub(super) context: bool,
+    pub(super) cost: bool,
 }
 
 /// The colour of a context `percent` full: the warning colour from 80% and

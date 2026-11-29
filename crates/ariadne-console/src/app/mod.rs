@@ -435,6 +435,8 @@ pub struct App {
     /// How many entry lines the open checklist showed at the last draw: the
     /// most one notch of the wheel moves it, so no entry is skipped.
     plan_shown: Cell<usize>,
+    /// The facts of the status row that the sidebar showed at the last draw.
+    side_shown: Cell<status::Shown>,
     /// The model the session was launched with, as the host read it: what
     /// the status row names where the agent reports no model option.
     model: Option<String>,
@@ -466,9 +468,9 @@ pub struct App {
     scrolled: Cell<usize>,
     /// Escape closed the suggestion list until the box is empty again.
     dismissed: bool,
-    /// The option of the pending permission that Enter sends, and the
-    /// permission it is for.
-    picked: (String, usize),
+    /// The option of the pending permission that Enter sends, if one is
+    /// picked, and the permission it is for.
+    picked: (String, Option<usize>),
     /// How far the person is through the open question.
     form: FormState,
     /// The forms of the open questions, by question id.
@@ -528,6 +530,7 @@ impl App {
             plan_open: false,
             plan_scroll: Cell::new(0),
             plan_shown: Cell::new(WHEEL),
+            side_shown: Cell::default(),
             model: None,
             sidebar: true,
             scroll: RefCell::new(None),
@@ -542,7 +545,7 @@ impl App {
             suggested: 0,
             scrolled: Cell::new(0),
             dismissed: false,
-            picked: (String::new(), 0),
+            picked: (String::new(), None),
             form: FormState::default(),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
@@ -1286,22 +1289,23 @@ impl App {
             let picked = self.picked.1;
             match key.code {
                 KeyCode::Up => {
-                    self.picked.1 = picked.saturating_sub(1);
+                    self.picked.1 = Some(picked.unwrap_or_default().saturating_sub(1));
                     return Action::None;
                 }
                 KeyCode::Down => {
-                    self.picked.1 = (picked + 1).min(count.saturating_sub(1));
+                    let next = picked.map_or(0, |at| at + 1);
+                    self.picked.1 = Some(next.min(count.saturating_sub(1)));
                     return Action::None;
                 }
                 KeyCode::Char(digit @ '1'..='9') => {
                     let index = digit as usize - '1' as usize;
                     if index < count {
-                        self.picked.1 = index;
+                        self.picked.1 = Some(index);
                     }
                     return Action::None;
                 }
                 KeyCode::Enter => {
-                    return match permission.options.get(picked) {
+                    return match picked.and_then(|at| permission.options.get(at)) {
                         Some(option) => Action::Send(option.id.clone()),
                         None => Action::None,
                     };
@@ -1685,16 +1689,15 @@ impl App {
 }
 
 /// The option a new permission starts on: the first that allows once, else
-/// the first that grants nothing for good. Enter on a new request never
-/// gives a lasting allow by itself.
-fn safe_pick(permission: &PermissionStepDto) -> usize {
+/// the first that grants nothing for good, else none. Enter on a new
+/// request never gives a lasting allow by itself.
+fn safe_pick(permission: &PermissionStepDto) -> Option<usize> {
     let kind = |at: &usize| permission.options[*at].kind.as_deref();
     let options = 0..permission.options.len();
     options
         .clone()
         .find(|at| kind(at) == Some("allow_once"))
         .or_else(|| options.clone().find(|at| kind(at) != Some("allow_always")))
-        .unwrap_or_default()
 }
 
 /// The lane a step is in: the session's own, or a subagent's id.

@@ -199,6 +199,7 @@ impl App {
             }
             false => {
                 self.layout.borrow_mut().side = (Rect::default(), Vec::new());
+                self.side_shown.set(status::Shown::default());
                 transcript_area
             }
         };
@@ -1119,7 +1120,7 @@ impl App {
             self.view.as_ref(),
             self.model.as_deref(),
             said.as_deref(),
-            self.sidebar_shows(u16::try_from(width).unwrap_or(u16::MAX)),
+            self.side_shown.get(),
             width,
         )]
     }
@@ -1127,12 +1128,12 @@ impl App {
     /// The sidebar in `area`: a dim rule down its left edge, a gap, and its
     /// rows.
     fn draw_sidebar(&self, frame: &mut Draw, area: Rect) {
-        let rows = self
-            .sidebar_rows(
-                usize::from(area.width.saturating_sub(2)),
-                usize::from(area.height),
-            )
-            .rows;
+        let sidebar = self.sidebar_rows(
+            usize::from(area.width.saturating_sub(2)),
+            usize::from(area.height),
+        );
+        self.side_shown.set(sidebar.shown);
+        let rows = sidebar.rows;
         let lines: Vec<Line<'static>> =
             (0..area.height)
                 .map(|at| {
@@ -1697,19 +1698,20 @@ fn step_body(memo: &markdown::Memo, step: &StepDto, width: usize) -> Vec<Line<'s
 fn permission_lines(
     memo: &markdown::Memo,
     permission: &PermissionStepDto,
-    picked: usize,
+    picked: Option<usize>,
     width: usize,
     most: usize,
 ) -> Vec<Line<'static>> {
     let width = width.max(8);
-    let mut lines = vec![bar_rule(PERMISSION_LABEL, width)];
+    let rule = bar_rule(PERMISSION_LABEL, width);
     let mut asked = permission.question.clone();
     if let Some(by) = &permission.subagent {
         asked.push_str(&format!(" · asked by subagent {}", by.title));
     }
+    let mut question = Vec::new();
     for mut line in memo.styled(&asked, width.saturating_sub(2), QUESTION) {
         line.spans.insert(0, Span::raw("  "));
-        lines.push(line);
+        question.push(line);
     }
     // The exact call that the answer allows, whole: a command is never cut
     // where a person decides on it.
@@ -1722,21 +1724,24 @@ fn permission_lines(
         }
         _ => permission.tool.title.clone(),
     };
+    let mut call_lines = Vec::new();
     for mut line in markdown::plain(&call, width.saturating_sub(4), FILE_STYLE) {
         line.spans.insert(0, Span::raw("    "));
-        lines.push(line);
+        call_lines.push(line);
     }
+    let mut reason = Vec::new();
     if let Some(ai) = &permission.ai {
         for mut line in markdown::plain(ai, width.saturating_sub(4), DIM) {
             line.spans.insert(0, Span::raw("    "));
-            lines.push(line);
+            reason.push(line);
         }
     }
+    let mut options = Vec::new();
     let mut selected = None;
     for (at, option) in permission.options.iter().enumerate() {
-        let chosen = at == picked;
+        let chosen = Some(at) == picked;
         if chosen {
-            selected = Some(lines.len());
+            selected = Some(options.len());
         }
         let (mark, style) = match chosen {
             true => (theme::OPTION_PICKED, PICKED),
@@ -1771,13 +1776,26 @@ fn permission_lines(
             let lead = if row == 0 { mark } else { "  " };
             line.spans.insert(0, Span::styled(lead, style));
             line.spans.insert(0, Span::raw("  "));
-            lines.push(line);
+            options.push(line);
         }
     }
-    lines.push(Line::styled(theme::RULE.repeat(width), FRAME));
-    let tail = lines.len().saturating_sub(most);
-    let start = selected.map_or(tail, |row| tail.min(row));
-    lines.into_iter().skip(start).take(most).collect()
+    // The top rule of the input box closes the bar. Where rows are short,
+    // the rule, the call and the picked option take them first: Enter
+    // never answers a call that the bar does not show.
+    let room = most.saturating_sub(1 + call_lines.len());
+    let shown = options.len().min(room);
+    let start = selected.map_or(0, |row| row.min(options.len() - shown));
+    let mut left = room - shown;
+    let question_rows = question.len().min(left);
+    left -= question_rows;
+    let reason_rows = reason.len().min(left);
+    std::iter::once(rule)
+        .chain(question.into_iter().take(question_rows))
+        .chain(call_lines)
+        .chain(reason.into_iter().take(reason_rows))
+        .chain(options.into_iter().skip(start).take(shown))
+        .take(most)
+        .collect()
 }
 
 /// The top rule of the bar above the input: the mark of what waits for a
@@ -2179,12 +2197,23 @@ impl App {
                 .filter(|step| !kept(step) && !noticed(step))
                 .collect(),
         );
-        let live = steps
+        // A failed call keeps a row of its own there, so a running read
+        // beside it never folds it into a group.
+        let mut live = Vec::new();
+        let mut reads = Vec::new();
+        for step in steps
             .into_iter()
             .filter(|step| kept(step) && !noticed(step))
-            .map(|step| (0, step))
-            .collect();
-        self.entry_rows(&turn.id, grouped(live), width, &|_| false, &mut false, rows);
+        {
+            if failed(&step) {
+                live.extend(grouped(std::mem::take(&mut reads)));
+                live.push(Entry::Step(0, step));
+            } else {
+                reads.push((0, step));
+            }
+        }
+        live.extend(grouped(reads));
+        self.entry_rows(&turn.id, live, width, &|_| false, &mut false, rows);
         if open {
             self.entry_rows(
                 &turn.id,
