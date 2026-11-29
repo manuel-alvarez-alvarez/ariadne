@@ -137,7 +137,7 @@ export const LegacyTurnView = memo(function LegacyTurnView({
   const read = open ? fold.steps.filter((step) => !held.has(step.id)) : []
   const notices = [...turn.notices, ...read]
     .filter(isNotice)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
   const earlier = fold.earlier
   return (
     <article

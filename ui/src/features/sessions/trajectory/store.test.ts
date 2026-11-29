@@ -376,3 +376,21 @@ it("keeps the prompt and answer the reader loaded when a partial header comes af
   expect(contentText(shown?.answer ?? [])).toBe("Old answer")
   expect(shown?.attention).toMatchObject([{ type: "error", diagnosis: "The disk is full" }])
 })
+
+it("keeps the steps of a subagent's lane in the order they arrived, not by id", () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  let state = applySnapshot(emptyTrajectory(), aSnapshot([turn]))
+  const late = aToolStep(turn.id, { lane: "01CHILD", id: "01ZZZ" })
+  const early = aToolStep(turn.id, { lane: "01CHILD", id: "01AAA:output:3" })
+  state = applyUpdate(
+    state,
+    anUpdate(2, [
+      { op: "item_upsert", step: late },
+      { op: "item_upsert", step: early },
+    ]),
+  )
+  expect(childSteps(state.children, turn.id, "01CHILD").map((step) => step.id)).toEqual([
+    "01ZZZ",
+    "01AAA:output:3",
+  ])
+})

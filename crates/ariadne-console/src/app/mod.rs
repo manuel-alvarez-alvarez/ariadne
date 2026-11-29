@@ -135,15 +135,20 @@ pub trait Host {
         };
         async move {
             let steps = read.await?;
+            // The daemon pages by place in the lane: the steps before the
+            // one `before` names, and none where it names no step.
             let mut steps: Vec<_> = steps
                 .into_iter()
                 .filter(|step| lane_of(step) == lane)
-                .filter(|step| {
-                    before
-                        .as_deref()
-                        .is_none_or(|before| step_id(step) < before)
-                })
                 .collect();
+            if let Some(before) = before.as_deref() {
+                steps.truncate(
+                    steps
+                        .iter()
+                        .position(|step| step_id(step) == before)
+                        .unwrap_or_default(),
+                );
+            }
             let earlier_steps = steps.len().saturating_sub(limit as usize);
             steps.drain(..earlier_steps);
             Ok(ariadne_api::trajectory::TrajectoryStepsDto {
@@ -1663,16 +1668,14 @@ where
                 match host.step_page(turn, before.clone(), lane, 200).await {
                     Ok(page) => {
                         let first = page.steps.first().map(|step| step_id(step).to_string());
-                        let reached = first
-                            .as_deref()
-                            .is_none_or(|first| first <= run.id.as_str());
-                        steps.splice(
-                            0..0,
-                            page.steps
-                                .into_iter()
-                                .filter(|step| step_id(step) >= run.id.as_str()),
-                        );
-                        if reached || page.earlier_steps == 0 {
+                        // The page ends at the step before `before`, so the
+                        // run opens in it where its first step is there.
+                        let opens = page.steps.iter().position(|step| step_id(step) == run.id);
+                        let reached = opens.is_some() || first.is_none();
+                        let earlier = page.earlier_steps;
+                        let mut page = page.steps;
+                        steps.splice(0..0, page.split_off(opens.unwrap_or(0)));
+                        if reached || earlier == 0 {
                             break Ok(steps);
                         }
                         if first == before {

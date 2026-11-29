@@ -284,9 +284,10 @@ export function childSteps(
   turnId: string,
   subagentId: string,
 ): StepDto[] {
-  return Object.values(children)
-    .filter((step) => step.turn_id === turnId && step.lane === subagentId)
-    .sort(byId)
+  // The record keeps the order the steps arrived in, the daemon's.
+  return Object.values(children).filter(
+    (step) => step.turn_id === turnId && step.lane === subagentId,
+  )
 }
 
 /** The permissions that wait for an answer, oldest first, from the attention of every turn. */
