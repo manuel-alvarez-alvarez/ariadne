@@ -135,7 +135,7 @@ export function StepWorkspace({
 
   const title = step ? viewTitle(step) : "Step"
   const header = (
-    <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5">
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
       {wide ? (
         <h3 className="min-w-0 truncate text-sm font-medium">{title}</h3>
       ) : (
@@ -207,23 +207,27 @@ export function StepWorkspace({
           >
             <SheetContent
               showCloseButton={false}
-              className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl"
+              // The drawer does not scroll: the header and Close stay, and the body scrolls.
+              className="flex w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
               initialFocus={() => close.current}
               finalFocus={() => returnTarget() ?? false}
               onKeyDown={(event) => {
                 if (event.key === "Escape") event.stopPropagation()
               }}
             >
-              {/* The dock and its strip sit behind the modal: `main` is also here. */}
-              {step?.type === "subagent" ? (
-                <div className="border-b px-3 py-1.5">
-                  <Button size="xs" variant="outline" onClick={dismiss}>
-                    main
-                  </Button>
-                </div>
-              ) : null}
-              {header}
-              {body}
+              {/* One box that fills the drawer: the popup's own children never shrink. */}
+              <div className="flex min-h-0 flex-1 flex-col">
+                {/* The dock and its strip sit behind the modal: `main` is also here. */}
+                {step?.type === "subagent" ? (
+                  <div className="shrink-0 border-b px-3 py-1.5">
+                    <Button size="xs" variant="outline" onClick={dismiss}>
+                      main
+                    </Button>
+                  </div>
+                ) : null}
+                {header}
+                {body}
+              </div>
             </SheetContent>
           </Sheet>
         )}

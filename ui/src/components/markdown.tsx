@@ -172,7 +172,7 @@ export function Markdown({ children, className }: { children: string; className?
             return block ? (
               <CodeBlock code={block.code} language={block.language} />
             ) : (
-              <pre>{content}</pre>
+              <pre className="whitespace-pre-wrap break-words">{content}</pre>
             )
           },
           // Anything an agent links to is outside the app; keep the webview on

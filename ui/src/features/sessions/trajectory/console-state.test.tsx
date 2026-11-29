@@ -899,3 +899,16 @@ it("marks only what a person or the AI allowed, or anything rejected, and says w
   const detail = article(turn).querySelector("[data-step-detail]") as HTMLElement
   expect(within(detail).getByText("Allow once · auto")).toBeTruthy()
 })
+
+it("lets only the transcript scroll while the Console tab shows, and the pane body scroll on the activity tab", async () => {
+  const user = userEvent.setup()
+  renderScreen(
+    <SessionDetailView host="local" session={aSession({ id: SESSION_ID, status: "idle" })} />,
+    { route: `/sessions?session=${SESSION_ID}` },
+  )
+  const view = document.querySelector("[data-session-detail]") as HTMLElement
+  expect(view.className).toContain("overflow-hidden")
+
+  await user.click(screen.getByRole("tab", { name: "Agent activity" }))
+  expect(view.className).not.toContain("overflow-hidden")
+})
