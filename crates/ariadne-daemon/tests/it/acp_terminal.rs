@@ -703,6 +703,59 @@ async fn a_click_message_opens_and_closes_the_run_under_it() {
         .await;
 }
 
+#[tokio::test]
+async fn a_body_click_keeps_the_daemon_terminal_step_open() {
+    let (_dir, _stub, _h, session, address) = idle_daemon().await;
+    let mut client = Client::open(address, &session.id, 100, 30).await;
+    client
+        .read_until("the turns", |screen| {
+            screen.contains("done") && screen.contains(READY)
+        })
+        .await;
+    let row = client
+        .screen()
+        .lines()
+        .position(|line| line.contains("▸ Tools"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, row).await;
+    client
+        .read_until("the run steps", |screen| {
+            screen
+                .lines()
+                .any(|line| line.trim_start().starts_with('✓') && line.contains("Read"))
+        })
+        .await;
+    let step_row = client
+        .screen()
+        .lines()
+        .position(|line| line.trim_start().starts_with('✓') && line.contains("Read"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, step_row).await;
+    client.key(TerminalKey::End).await;
+    client
+        .read_until("the open step", |screen| {
+            screen.contains("this console reads no step detail")
+        })
+        .await;
+    let step_row = client
+        .screen()
+        .lines()
+        .position(|line| line.trim_start().starts_with('✓') && line.contains("Read"))
+        .unwrap() as u16;
+    let body_row = client
+        .screen()
+        .lines()
+        .position(|line| line.contains("this console reads no step detail"))
+        .unwrap() as u16;
+    client.mouse(TerminalMouse::Click, 4, body_row).await;
+    client.mouse(TerminalMouse::Click, 4, step_row).await;
+    client
+        .read_until("the step closed after the body click", |screen| {
+            !screen.contains("this console reads no step detail")
+        })
+        .await;
+}
+
 /// A step of the wheel scrolls the transcript three lines, and a step down
 /// brings it back to its end.
 #[tokio::test]

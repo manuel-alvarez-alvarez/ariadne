@@ -650,11 +650,7 @@ fn the_cursor_walks_turns_and_steps_with_the_arrows_and_j_and_k() {
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     let buffer = terminal.backend().buffer();
-    assert!(
-        buffer[(4, 1)]
-            .modifier
-            .contains(ratatui::style::Modifier::REVERSED)
-    );
+    assert!(buffer[(4, 1)].bg == ratatui::style::Color::Rgb(40, 44, 52));
     assert!(
         !buffer[(4, 0)]
             .modifier
@@ -814,7 +810,12 @@ fn the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item() {
         );
     }
 
-    let row = end.iter().position(|row| row == "❯ prompt 20").unwrap() as u16;
+    let prompt = end.iter().position(|row| row == "❯ prompt 20").unwrap();
+    let row = (prompt
+        + end[prompt..]
+            .iter()
+            .position(|row| row.contains("▸"))
+            .unwrap()) as u16;
     app.zone = Zone::Input;
     app.event(click(row));
     assert!(app.open.contains(&Item::Turn("t20".into())));
@@ -959,7 +960,7 @@ fn an_older_run_and_ten_more() -> Vec<Value> {
 /// row under the head of the run of `t01` is at the top.
 fn up_to_the_older_run() -> Vec<TermEvent> {
     let mut events = vec![key(KeyCode::Tab)];
-    events.extend((0..9).map(|_| key(KeyCode::Up)));
+    events.extend((0..18).map(|_| key(KeyCode::Up)));
     events.extend((0..3).map(|_| wheel(MouseEventKind::ScrollUp)));
     events
 }
@@ -4470,8 +4471,9 @@ fn a_daemon_prompt_shows_its_first_line_with_text_and_opens_whole_as_markdown() 
 }
 
 #[test]
-fn the_line_at_the_cursor_is_reversed_across_the_width_in_one_style() {
+fn the_cursor_marks_the_block_across_the_width_and_keeps_colour() {
     let mut app = app_with(vec![done("t1", "Run it", "Ok.")]);
+    let baseline = buffer(&app, WIDTH, HEIGHT);
     app.event(key(KeyCode::Tab));
 
     let drawn = buffer(&app, WIDTH, HEIGHT);
@@ -4480,15 +4482,10 @@ fn the_line_at_the_cursor_is_reversed_across_the_width_in_one_style() {
     for x in 1..WIDTH - 1 {
         let style = drawn[(x, 1)].style();
         assert!(
-            style
-                .add_modifier
-                .contains(ratatui::style::Modifier::REVERSED),
+            style.bg == Some(ratatui::style::Color::Rgb(40, 44, 52)),
             "column {x}"
         );
-        assert!(
-            matches!(style.fg, None | Some(ratatui::style::Color::Reset)),
-            "column {x}"
-        );
+        assert!(style.fg == baseline[(x, 1)].style().fg, "column {x}");
     }
 }
 
@@ -5525,6 +5522,7 @@ fn a_run_before_a_message_opens_by_a_click_and_by_enter_from_the_live_steps() {
     );
     let mut app = app_with(vec![value]);
     app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Up));
     app.event(key(KeyCode::Enter));
     let screen = draw(&app, 90, 30).join("\n");
     assert!(screen.contains("First command"), "{screen}");
@@ -5812,6 +5810,7 @@ async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
     app.event(ctrl('o'));
     assert!(!draw(&app, 100, 35).join("\n").contains("Lane command"));
     app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Home));
     app.event(key(KeyCode::Right));
     assert!(draw(&app, 100, 35).join("\n").contains("Lane command"));
     app.event(key(KeyCode::Left));
@@ -6914,4 +6913,117 @@ async fn untrusted_text_draws_no_dim_and_reads_on_a_dark_terminal() {
     );
     // A foreground that is the background colour would not read.
     assert!(!matches!(risky.fg, Some(Color::DarkGray | Color::Black)));
+}
+
+#[test]
+fn messages_select_by_click_and_keys_and_copy_their_text() {
+    let value = turn(
+        "t1",
+        "completed",
+        json!({
+            "segments":[{"type":"message","id":"m1"}],
+            "steps":[message_step("m1", "Select this text")]
+        }),
+    );
+    let mut app = app_with(vec![value]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    app.event(click(row_of(&screen, "Select this text")));
+    assert!(
+        matches!(app.event(key(KeyCode::Char('y'))), Action::Copy(text) if text == "Select this text")
+    );
+    app.event(key(KeyCode::Home));
+    app.event(key(KeyCode::End));
+    assert!(
+        matches!(app.event(key(KeyCode::Char('y'))), Action::Copy(text) if text == "Select this text")
+    );
+}
+
+#[tokio::test]
+async fn body_clicks_select_without_closing_and_more_lines_expand() {
+    let output: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type":"command","command":"cargo test","output":output,"exit_code":0,"truncated":false}),
+        )],
+        ..Stub::default()
+    };
+    let (mut app, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Bash", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    app.event(click(row_of(&screen, "line 19")));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "more lines"), 1);
+    app.event(click(row_of(&screen, "more lines")));
+    assert_eq!(count(&draw(&app, WIDTH, 60), "more lines"), 0);
+}
+
+#[test]
+fn question_clicks_and_cursor_keys_select_its_text_and_blank_rows_do_nothing() {
+    let mut app = app_with(vec![a_question_then_a_message(json!({}))]);
+    let screen = draw(&app, 90, 35);
+    app.event(click(row_of(&screen, "Stable base")));
+    assert!(
+        matches!(app.event(key(KeyCode::Char('y'))), Action::Copy(text) if text == "**Pick** a base")
+    );
+    let cursor = app.cursor.clone();
+    app.event(click(row_of(&screen, "─")));
+    assert_eq!(app.cursor, cursor);
+    let screen = draw(&app, 90, 35);
+    let blank = screen.iter().position(String::is_empty).unwrap() as u16;
+    app.event(click(blank));
+    assert_eq!(app.cursor, cursor);
+    app.event(key(KeyCode::End));
+    app.event(key(KeyCode::Up));
+    assert!(
+        matches!(app.event(key(KeyCode::Char('y'))), Action::Copy(text) if text == "**Pick** a base")
+    );
+}
+
+#[test]
+fn a_selected_message_marks_its_head_and_body_and_keeps_the_actor_colour() {
+    let mut app = app_with(vec![turn(
+        "t1",
+        "completed",
+        json!({
+            "segments":[{"type":"message","id":"m1"}],
+            "steps":[message_step("m1", "Visible text")]
+        }),
+    )]);
+    let before = buffer(&app, WIDTH, HEIGHT);
+    let colour = style_of(&before, "● Assistant").fg;
+    app.event(click(row_of(&rows(&before), "Visible text")));
+    let selected = buffer(&app, WIDTH, HEIGHT);
+    for text in ["● Assistant", "Visible text"] {
+        assert_eq!(
+            style_of(&selected, text).bg,
+            Some(ratatui::style::Color::Rgb(40, 44, 52))
+        );
+    }
+    assert_eq!(style_of(&selected, "● Assistant").fg, colour);
+}
+
+#[test]
+fn a_selected_run_marks_its_open_steps_too() {
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[one_run()],
+            "steps":[call("c1","t1","Selected command","completed")]
+        }),
+    )]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    app.event(click(row_of(&screen, "Tools")));
+    let selected = buffer(&app, WIDTH, HEIGHT);
+    for text in ["Tools", "Selected command"] {
+        assert_eq!(
+            style_of(&selected, text).bg,
+            Some(ratatui::style::Color::Rgb(40, 44, 52))
+        );
+    }
 }
