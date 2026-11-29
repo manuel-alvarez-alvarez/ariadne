@@ -679,3 +679,60 @@ it("does not mark New output when the reader opens Raw again at a new detail_rev
 
   expect(screen.getByRole("button", { name: /Jump to latest/ }).textContent).toBe("")
 })
+
+it("marks New output when a visible raw result grows from a revision that came before its first read", async () => {
+  const resized = captureResizes()
+  const turn = aTurn({ state: "running", ended_at: null })
+  const tool = aToolStep(turn.id, { status: "running", ended_at: null })
+  turn.steps = [tool]
+  turn.segments = [run(tool, { steps: 1, completed: 0, running: 1, ended_at: null })]
+  let release: () => void = () => {}
+  const late = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let current = 1
+  const formatted: number[] = []
+  const rest = daemonFetch.getMockImplementation()
+  daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const url = new URL(request.url)
+    if (!url.pathname.endsWith(`/trajectory/items/${tool.id}`)) return rest?.(input, init) as never
+    const isRaw = url.searchParams.get("raw") === "true"
+    if (!isRaw) formatted.push(current)
+    // The first raw read never answers before the revision after it.
+    if (isRaw && current === 1) return new Promise<Response>(() => {})
+    if (isRaw) await late
+    return Response.json({
+      id: tool.id,
+      tool_call_id: tool.tool_call_id,
+      title: tool.title,
+      status: "running",
+      detail_rev: current,
+      detail: { type: "command", command: "npm test", truncated: false, output: "same" },
+      raw: { input: { command: "npm test" }, output: "r1\nr2\nr3" },
+    })
+  })
+  const { source } = renderConsole(aSnapshot([turn]), "running")
+  fireEvent.click(within(transcript()).getByRole("button", { name: /running execute/ }))
+  await within(transcript()).findByText(/same/)
+  fireEvent.click(within(transcript()).getByRole("button", { name: "Raw" }))
+  const lines = () => (transcript().textContent?.includes("r3") ? 200 : 0)
+  const box = layOut(
+    () => 1000 + lines(),
+    () => undefined,
+  )
+  box.scroll(300)
+
+  current = 2
+  act(() =>
+    source.emit("update", anUpdate(2, [{ op: "item_upsert", step: { ...tool, detail_rev: 2 } }])),
+  )
+  await waitFor(() => expect(formatted).toContain(2))
+  await act(async () => {})
+  resized()
+  await act(async () => release())
+  await within(transcript()).findByText(/r3/)
+  resized()
+
+  expect(screen.getByRole("button", { name: /Jump to latest/ }).textContent).toBe("New output")
+})

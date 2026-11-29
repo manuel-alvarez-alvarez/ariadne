@@ -12,14 +12,15 @@ export const StreamGrowthContext = createContext<() => void>(() => {})
 
 /**
  * Tell the transcript when `value` changes from one read to the next. The
- * first read is the reader's own, as when a detail opens, and is not output.
+ * first read is the reader's own, as when a detail opens, and is not output,
+ * unless `first` says the stream already moved on before it answered.
  */
-export function useStreamGrowth(value: unknown) {
+export function useStreamGrowth(value: unknown, first = false) {
   const note = useContext(StreamGrowthContext)
   const last = useRef<unknown>(undefined)
   useLayoutEffect(() => {
     if (value === undefined) return
-    if (last.current !== undefined && last.current !== value) note()
+    if ((first || last.current !== undefined) && last.current !== value) note()
     last.current = value
-  }, [value, note])
+  }, [value, first, note])
 }
