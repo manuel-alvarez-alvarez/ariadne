@@ -713,9 +713,11 @@ impl App {
             if let Some(StepDto::ToolCall(call)) = self.step(&turn, &step).cloned() {
                 // A generic call shows its input above its output, so it reads
                 // the raw input too once its kind is known.
+                // A call whose detail draws no lines shows its raw payload.
                 let generic = matches!(
                     self.details.get(&call.id),
                     Some(Detail::Read(detail)) if matches!(detail.detail, ToolDetailDto::Generic(_))
+                        || detail::is_empty(&self.markdown, detail)
                 );
                 let raw = self.raw.contains(&call.id) || generic;
                 let held = match self.details.get(&call.id) {
