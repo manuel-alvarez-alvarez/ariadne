@@ -307,12 +307,12 @@ mod tests {
         )
     }
 
-    /// The default warn levels: memory 80 %, load per core 1.0, disk free
+    /// The default warn levels: memory 85 %, load per core 2.0, disk free
     /// under 20 GB and swap over 1 GB. CPU % has none, so 99 % is `ok`.
     #[test]
-    fn the_default_warn_levels_are_memory_80_load_1_disk_20_gb_and_swap_1_gb() {
+    fn the_default_warn_levels_are_memory_85_load_2_disk_20_gb_and_swap_1_gb() {
         use PressureLevel::{Ok, Warn};
-        let calm = levels(&stats(79.0, 0.99, 21, 0));
+        let calm = levels(&stats(84.0, 1.99, 21, 0));
         assert_eq!(
             [
                 calm.level,
@@ -324,7 +324,7 @@ mod tests {
             ],
             [Ok; 6]
         );
-        let warned = levels(&stats(80.0, 1.0, 19, 2));
+        let warned = levels(&stats(85.0, 2.0, 19, 2));
         assert_eq!(
             [
                 warned.level,
@@ -348,17 +348,17 @@ mod tests {
         assert_eq!(levels(&at).swap, PressureLevel::Warn);
     }
 
-    /// The default hold levels: memory 90 %, load per core 1.5 and disk
+    /// The default hold levels: memory 95 %, load per core 3.0 and disk
     /// free under 5 GB. Swap has no hold level, so 64 GB of it warns only.
     #[test]
-    fn the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb() {
+    fn the_default_hold_levels_are_memory_95_load_3_and_disk_5_gb() {
         use PressureLevel::{Hold, Ok, Warn};
-        let memory = levels(&stats(90.0, 0.5, 100, 64));
+        let memory = levels(&stats(95.0, 0.5, 100, 64));
         assert_eq!(
             (memory.level, memory.memory, memory.swap, memory.cpu),
             (Hold, Hold, Warn, Ok)
         );
-        let load = levels(&stats(50.0, 1.5, 100, 0));
+        let load = levels(&stats(50.0, 3.0, 100, 0));
         assert_eq!((load.level, load.load), (Hold, Hold));
         let disk = levels(&stats(50.0, 0.5, 4, 0));
         assert_eq!((disk.level, disk.disk), (Hold, Hold));
@@ -367,8 +367,8 @@ mod tests {
             Some("disk 4.0 GB free")
         );
         assert_eq!(
-            memory.held_reason(&stats(92.0, 0.5, 100, 64)).as_deref(),
-            Some("memory 92 %")
+            memory.held_reason(&stats(96.0, 0.5, 100, 64)).as_deref(),
+            Some("memory 96 %")
         );
     }
 

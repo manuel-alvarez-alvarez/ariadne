@@ -89,8 +89,8 @@ command = ["my-agent", "acp"]      # program followed by its arguments
 
 [host_limits]                      # the warn and hold levels of each host
                                    # metric (defaults shown); see below
-memory_percent = { warn = 80, hold = 90 }
-load_per_core = { warn = 1.0, hold = 1.5 }
+memory_percent = { warn = 85, hold = 95 }
+load_per_core = { warn = 2.0, hold = 3.0 }
 disk_free_gb = { warn = 20, hold = 5 }
 swap_used_gb = { warn = 1 }
 cpu_percent = {}

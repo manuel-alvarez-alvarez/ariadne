@@ -795,8 +795,8 @@ picker, the Hosts screen and one stream per host — is spec
 
      | Metric | Reaches a level when | Warn | Hold |
      | --- | --- | --- | --- |
-     | `memory_percent` | at or over | 80 | 90 |
-     | `load_per_core` | at or over | 1.0 | 1.5 |
+     | `memory_percent` | at or over | 85 | 95 |
+     | `load_per_core` | at or over | 2.0 | 3.0 |
      | `disk_free_gb` | under | 20 | 5 |
      | `swap_used_gb` | over | 1 | none |
      | `cpu_percent` | at or over | none | none |
@@ -836,8 +836,8 @@ picker, the Hosts screen and one stream per host — is spec
   in `crates/ariadne-daemon/src/host_load.rs`.
 - Rule 114: `host_load::the_settings_file_holds_the_limits_and_their_defaults`,
   `host_load::tests::swap_warns_only_over_1_gb`, and
-  `host_load::tests::the_default_warn_levels_are_memory_80_load_1_disk_20_gb_and_swap_1_gb`
-  and `::the_default_hold_levels_are_memory_90_load_1_5_and_disk_5_gb`.
+  `host_load::tests::the_default_warn_levels_are_memory_85_load_2_disk_20_gb_and_swap_1_gb`
+  and `::the_default_hold_levels_are_memory_95_load_3_and_disk_5_gb`.
   The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`.
 - Rule 115: `host_load::tests::a_metric_leaves_hold_only_after_the_settle_time_below_its_level`.
 - Rule 116: `far_tasks::a_far_task_mirrors_the_wait_reason_its_host_reports`,

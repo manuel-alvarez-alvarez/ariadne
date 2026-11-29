@@ -4493,7 +4493,7 @@ export interface components {
              */
             disk_free_gb: components["schemas"]["HostLimitDto"];
             /**
-             * @description The 1-minute load per logical core, at or over. Warn 1.0, hold 1.5.
+             * @description The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.
              * @default {
              *       "warn": 1,
              *       "hold": 1.5
@@ -4501,7 +4501,7 @@ export interface components {
              */
             load_per_core: components["schemas"]["HostLimitDto"];
             /**
-             * @description Memory used in %, at or over. Warn 80, hold 90.
+             * @description Memory used in %, at or over. Warn 85, hold 95.
              * @default {
              *       "warn": 80,
              *       "hold": 90

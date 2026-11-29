@@ -175,9 +175,9 @@ impl HostLimitDto {
 pub struct HostLimitsDto {
     /// CPU use in %, at or over. No level by default.
     pub cpu_percent: HostLimitDto,
-    /// The 1-minute load per logical core, at or over. Warn 1.0, hold 1.5.
+    /// The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.
     pub load_per_core: HostLimitDto,
-    /// Memory used in %, at or over. Warn 80, hold 90.
+    /// Memory used in %, at or over. Warn 85, hold 95.
     pub memory_percent: HostLimitDto,
     /// Swap used in GB, over. Warn 1, no hold.
     pub swap_used_gb: HostLimitDto,
@@ -189,8 +189,8 @@ impl Default for HostLimitsDto {
     fn default() -> Self {
         Self {
             cpu_percent: HostLimitDto::levels(None, None),
-            load_per_core: HostLimitDto::levels(Some(1.0), Some(1.5)),
-            memory_percent: HostLimitDto::levels(Some(80.0), Some(90.0)),
+            load_per_core: HostLimitDto::levels(Some(2.0), Some(3.0)),
+            memory_percent: HostLimitDto::levels(Some(85.0), Some(95.0)),
             swap_used_gb: HostLimitDto::levels(Some(1.0), None),
             disk_free_gb: HostLimitDto::levels(Some(20.0), Some(5.0)),
         }
