@@ -316,8 +316,8 @@ async fn the_terminal_draws_the_full_screen_console_at_the_client_size() {
     let rows: Vec<&str> = screen.lines().collect();
     assert_eq!(rows.len(), 40, "the console fills the terminal:\n{screen}");
     assert!(
-        rows[38].ends_with(READY) && rows[39].starts_with(" agent · develop"),
-        "the two status rows are the last rows:\n{screen}"
+        rows[39].starts_with(" ● idle") && rows[39].ends_with(READY),
+        "the one status row is the last row:\n{screen}"
     );
     assert!(
         rows.iter().any(|row| row.contains("▸ tools · 1 done"))
@@ -329,11 +329,12 @@ async fn the_terminal_draws_the_full_screen_console_at_the_client_size() {
     assert_eq!(client.statuses, [SessionStatus::Idle]);
 }
 
-/// The bottom row names the session as `ariadne session ls` does, and the
-/// terminal window is titled with it while the console is open and given its
+/// The one status row under the input shows the state and `? keys`, and no
+/// seat, step or title. The window is titled with the session name, as
+/// `ariadne session ls` names it, while the console is open, and gets its
 /// title back when the console closes.
 #[tokio::test]
-async fn the_terminal_shows_the_title_in_row_2_and_names_the_window_with_the_session_name() {
+async fn the_terminal_shows_one_status_row_and_names_the_window_with_the_session_name() {
     let (_dir, _stub, h, session, address) = idle_daemon().await;
     let task = h
         .store
@@ -347,11 +348,14 @@ async fn the_terminal_shows_the_title_in_row_2_and_names_the_window_with_the_ses
         .read_until("the console", |screen| screen.contains(READY))
         .await;
     let screen = client.screen();
-    let facts = screen.lines().last().unwrap();
+    let row = screen.lines().last().unwrap();
     assert!(
-        facts.starts_with(" agent · develop · local · stub")
-            && facts.ends_with(&format!(" · {}", task.title)),
-        "row 2 has the seat, the step and, last, the title:\n{facts}"
+        row.starts_with(" ● idle") && row.ends_with("? keys"),
+        "the one row has the state, then the keys hint:\n{row}"
+    );
+    assert!(
+        !row.contains("agent · develop") && !row.contains(&task.title),
+        "the row names no seat, step or title:\n{row}"
     );
     let set = format!("\x1b]0;{name}\x07");
     assert!(
@@ -643,7 +647,7 @@ async fn a_resize_redraws_at_the_new_size() {
         .read_until("the console redrawn at 20 rows", |screen| {
             screen
                 .lines()
-                .nth(18)
+                .nth(19)
                 .is_some_and(|row| row.ends_with(READY))
         })
         .await;
