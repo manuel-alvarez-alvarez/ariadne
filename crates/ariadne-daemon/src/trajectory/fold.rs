@@ -2364,6 +2364,10 @@ impl Fold {
                 _ => QuestionState::Answered,
             };
             question.answer = payload.and_then(answer_of);
+            question.answers = payload
+                .filter(|_| question.state == QuestionState::Answered)
+                .and_then(|p| p.get("content"))
+                .cloned();
         }
         ops.push(TrajectoryOpDto::ItemUpsert { step: step.clone() });
     }
@@ -3127,6 +3131,8 @@ fn question_step(event: &AgentEventDto, turn_id: &str, key: &str) -> QuestionSte
         hint: String::new(),
         question: String::new(),
         options: Vec::new(),
+        form: None,
+        answers: None,
         recommended: None,
         recommendation_reason: None,
         state: QuestionState::Open,
@@ -3134,6 +3140,7 @@ fn question_step(event: &AgentEventDto, turn_id: &str, key: &str) -> QuestionSte
     };
     let question = payload.get("question").unwrap_or(&Value::Null);
     if event.kind == "question" {
+        step.form = question.get("schema").cloned();
         step.question = string_at(question, "/message").unwrap_or_default();
         // The first field that offers choices is the one the step lists.
         let choices = question
@@ -3437,6 +3444,76 @@ mod tests {
 
         assert_eq!(prompt.text.as_deref(), Some("Start"));
         assert_eq!(prompt.content, text("Brief\n\nStart"));
+    }
+
+    #[test]
+    fn a_closed_question_keeps_the_whole_form_and_each_answer() {
+        let mut s = Session::new();
+        s.prompt("Ask");
+        let schema = json!({"type":"object","properties":{
+            "color":{"type":"string","title":"Color","description":"Pick a color",
+                "enum":["red","blue"]},
+            "count":{"type":"integer","title":"Count"}}});
+        s.event(
+            "question",
+            json!({"question":{"id":"q","message":"Choose","schema":schema}}),
+        );
+        let content = json!({"color":"blue","count":3});
+        s.event(
+            "question.resolved",
+            json!({"question_id":"q","action":"accept","content":content}),
+        );
+        s.stop();
+        let snapshot = s.fold.snapshot(0, 20, None);
+        let steps = s.fold.held_steps(&snapshot.turns[0].id, MAIN_LANE);
+        let StepDto::Question(step) = &steps[0] else {
+            panic!("question")
+        };
+        assert_eq!(step.form.as_ref(), Some(&schema));
+        assert_eq!(step.answers.as_ref(), Some(&content));
+        let wire = serde_json::to_value(step).unwrap();
+        assert_eq!(wire["form"], schema);
+        assert_eq!(wire["answers"], content);
+    }
+
+    #[test]
+    fn declined_and_cancelled_forms_keep_their_schema_without_answers() {
+        for action in ["decline", "cancel"] {
+            let mut s = Session::new();
+            s.prompt("Ask");
+            let schema = json!({"properties":{"q":{"type":"array","items":{"enum":["a","b"]}},
+                "q_custom":{"type":"string"}}});
+            let (id, _) = s.event(
+                "question",
+                json!({"question":{
+                "id":"q", "message":"Choose", "schema":schema}}),
+            );
+            s.event(
+                "question.resolved",
+                json!({"question_id":"q",
+                "action":action,"content":{}}),
+            );
+            let snapshot = s.fold.snapshot(0, 20, None);
+            let steps = s.fold.held_steps(&snapshot.turns[0].id, MAIN_LANE);
+            let StepDto::Question(q) = steps
+                .iter()
+                .find(|step| step_id(step) == id)
+                .expect("question")
+            else {
+                panic!("question")
+            };
+            assert_eq!(q.lane, MAIN_LANE);
+            assert_eq!(q.form.as_ref(), Some(&schema));
+            assert_eq!(q.answers, None);
+            assert_eq!(
+                q.state,
+                if action == "decline" {
+                    QuestionState::Declined
+                } else {
+                    QuestionState::Cancelled
+                }
+            );
+        }
     }
 
     /// A running turn carries its last steps, and counts the ones before.

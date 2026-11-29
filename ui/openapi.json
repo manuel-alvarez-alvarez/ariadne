@@ -11214,7 +11214,7 @@
       },
       "QuestionStepDto": {
         "type": "object",
-        "description": "A question the agent asked through `wait_for_user` (031).",
+        "description": "A question the agent asked through an ACP form elicitation (021).",
         "required": [
           "id",
           "turn_id",
@@ -11234,8 +11234,14 @@
             ],
             "description": "The answer, once it was answered."
           },
+          "answers": {
+            "description": "The accepted values, keyed by field name."
+          },
           "created_at": {
             "type": "string"
+          },
+          "form": {
+            "description": "The complete requested form schema, when the host supplies it."
           },
           "hint": {
             "type": "string"

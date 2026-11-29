@@ -3282,6 +3282,74 @@ mod tests {
         assert_eq!(cold.shown, warm.shown);
     }
 
+    #[tokio::test]
+    async fn every_read_keeps_a_closed_form_whole() {
+        let (store, session, dir) = session().await;
+        let turn = prompt(&store, &session).await;
+        let schema = json!({"type":"object","properties":{
+            "color":{"type":"string","title":"Color","description":"Choose","enum":["red","blue"]},
+            "count":{"type":"integer","title":"Count"}}});
+        let id = commit(
+            &store,
+            &session,
+            "question",
+            json!({"question":{"id":"q","message":"Choose","schema":schema}}),
+        )
+        .await;
+        let answers = json!({"color":"blue","count":3});
+        commit(
+            &store,
+            &session,
+            "question.resolved",
+            json!({"question_id":"q","action":"accept","content":answers}),
+        )
+        .await;
+        stop(&store, &session).await;
+        let mut warm = scratch(&session);
+        let mut updated = None;
+        for event in store.list_session_events(&session).await.unwrap() {
+            for op in warm.apply(&crate::http::convert::event_dto(event), true) {
+                if let TrajectoryOpDto::ItemUpsert {
+                    step: StepDto::Question(q),
+                } = op
+                {
+                    updated = Some(q);
+                }
+            }
+        }
+        let cold = folded(
+            &session,
+            read_turns(&store, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        );
+        let page = read_steps(&store, &session, &turn, MAIN_LANE, None, 200, 10_000)
+            .await
+            .unwrap()
+            .unwrap();
+        let paged = folded(&session, page.read);
+        // Restart the persistent store and reconstruct all trajectory state.
+        store.close().await;
+        drop(store);
+        let reopened = Store::open(dir.path().join("test.db")).await.unwrap();
+        let restarted = folded(
+            &session,
+            read_turns(&reopened, &session, None, 20, None, 500)
+                .await
+                .unwrap(),
+        );
+        for fold in [&warm, &cold, &paged, &restarted] {
+            let steps = fold.held_steps(&turn, MAIN_LANE);
+            let step = steps.iter().find(|s| step_id(s) == id).unwrap();
+            let StepDto::Question(q) = step else {
+                panic!("question")
+            };
+            assert_eq!(q, updated.as_ref().unwrap());
+            assert_eq!(q.form.as_ref(), Some(&schema));
+            assert_eq!(q.answers.as_ref(), Some(&answers));
+        }
+    }
+
     /// Twenty closed turns of 25 messages and 20 warnings each, read with
     /// the budget of a read: each turn the read shows holds its whole
     /// `shown`, the plan and the subagent load, and a warm snapshot of the

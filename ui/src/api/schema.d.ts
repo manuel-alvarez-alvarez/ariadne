@@ -5129,11 +5129,15 @@ export interface components {
         };
         /** @enum {string} */
         QuestionState: "open" | "answered" | "declined" | "cancelled";
-        /** @description A question the agent asked through `wait_for_user` (031). */
+        /** @description A question the agent asked through an ACP form elicitation (021). */
         QuestionStepDto: {
             /** @description The answer, once it was answered. */
             answer?: string | null;
+            /** @description The accepted values, keyed by field name. */
+            answers?: unknown;
             created_at: string;
+            /** @description The complete requested form schema, when the host supplies it. */
+            form?: unknown;
             hint: string;
             id: string;
             lane: string;

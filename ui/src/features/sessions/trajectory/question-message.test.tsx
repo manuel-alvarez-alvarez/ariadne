@@ -232,3 +232,79 @@ it("shows the title of the only field when it adds text to the form message", ()
   const message = screen.getByRole("region", { name: "Question message" })
   within(message).getByText("Enable telemetry?")
 })
+
+it("draws every field of a closed form from the trajectory alone", () => {
+  const turn = aTurn()
+  const question = aQuestionStep(turn.id, {
+    state: "answered",
+    answer: "color: blue\ncount: 3",
+    form: {
+      type: "object",
+      properties: {
+        color: {
+          type: "string",
+          title: "Color",
+          description: "Pick a color",
+          enum: ["red", "blue"],
+        },
+        count: { type: "integer", title: "Count", description: "How many" },
+      },
+    },
+    answers: { color: "blue", count: 3 },
+  })
+  turn.shown = [question]
+  turn.segments = [{ type: "question", id: question.id }]
+  renderTurn(turn)
+  for (const text of ["Color", "Pick a color", "red", "blue", "Count", "How many"]) {
+    expect(screen.getByText(text)).toBeTruthy()
+  }
+  expect(screen.getAllByRole("region", { name: "User message" })[1]?.textContent).toContain(
+    "count: 3",
+  )
+})
+
+it.each(["answered", "declined", "cancelled"] as const)(
+  "reopens a %s form with multiple choices and its custom field",
+  (state) => {
+    const turn = aTurn()
+    const question = aQuestionStep(turn.id, {
+      state,
+      answer: state === "answered" ? "pick: red, blue\npick_custom: Green" : null,
+      form: {
+        properties: {
+          pick: { type: "array", title: "Colors", items: { enum: ["Red", "Blue"] } },
+          pick_custom: { type: "string", title: "Own color", description: "Add another color" },
+        },
+      },
+    })
+    turn.shown = [question]
+    turn.segments = [{ type: "question", id: question.id }]
+    for (let attempt = 0; attempt < 2; attempt++) {
+      renderTurn(JSON.parse(JSON.stringify(turn)))
+      for (const text of ["Colors", "Red", "Blue", "Own color", "Add another color"]) {
+        expect(screen.getByText(text)).toBeTruthy()
+      }
+      if (state === "answered") expect(screen.getByText(/Green/)).toBeTruthy()
+      else
+        expect(screen.getByRole("status").textContent).toBe(
+          state === "declined" ? "Dismissed" : "Cancelled",
+        )
+      cleanup()
+    }
+  },
+)
+
+it("names each field of a closed form that has no titles by its key", () => {
+  const turn = aTurn()
+  const question = aQuestionStep(turn.id, {
+    state: "declined",
+    question: "Configure limits",
+    options: [],
+    form: { properties: { cpu: { type: "integer" }, memory: { type: "integer" } } },
+  })
+  turn.shown = [question]
+  turn.segments = [{ type: "question", id: question.id }]
+  renderTurn(turn)
+  expect(screen.getByText("cpu")).toBeTruthy()
+  expect(screen.getByText("memory")).toBeTruthy()
+})

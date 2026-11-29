@@ -707,3 +707,59 @@ async fn a_call_its_turn_interrupts_has_one_revision_in_its_step_and_its_detail(
     );
     assert_eq!(detail["detail_rev"], step["detail_rev"]);
 }
+
+/// A fresh daemon HTTP state reconstructs a closed form from the store.
+#[tokio::test]
+async fn a_closed_form_survives_a_daemon_trajectory_restart() {
+    use tower::ServiceExt;
+    let h = harness().await;
+    let cast = h.cast().await;
+    let session = h.agent_session(&cast, "develop").await;
+    let schema = json!({"properties":{
+        "pick":{"type":"array","title":"Colors","items":{"enum":["red","blue"]}},
+        "pick_custom":{"type":"string","title":"Own color"}}});
+    let answers = json!({"pick":["red","blue"],"pick_custom":"green"});
+    for (kind, payload) in [
+        ("user_prompt_submit", json!({"text":"Ask"})),
+        (
+            "question",
+            json!({"question":{"id":"q","message":"Choose","schema":schema}}),
+        ),
+        (
+            "question.resolved",
+            json!({"question_id":"q","action":"accept","content":answers}),
+        ),
+    ] {
+        h.store
+            .create_event(ariadne_store::NewAgentEvent {
+                session_id: Some(session.id.clone()),
+                task_id: Some(cast.task.id.clone()),
+                kind: kind.into(),
+                payload,
+            })
+            .await
+            .unwrap();
+    }
+    let path = format!("/v1/sessions/{}/trajectory", session.id);
+    let before: Value = h.get(&path).await;
+    let mut restarted = h.state.clone();
+    restarted.trajectories = Default::default();
+    let response = ariadne_daemon::http::router(restarted)
+        .oneshot(get(&path))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let after: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(before["turns"], after["turns"]);
+    let q = after["turns"][0]["shown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["type"] == "question")
+        .unwrap();
+    assert_eq!(q["form"], schema);
+    assert_eq!(q["answers"], answers);
+}

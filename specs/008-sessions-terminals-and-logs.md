@@ -80,6 +80,10 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 36. `POST /v1/sessions/{id}/console/cancel` takes an optional body, `{"subagent_id"}`. Named, it cancels that subagent's turn (021 rule 16) instead of the session's own, which is left as it is; the body omitted, or `subagent_id` omitted, cancels the session's own turn as before. It refuses with `409` a subagent that is unknown, has already ended, or was never said to be cancellable.
 37. Ended with the inline attach pane. Rule 48 shows an open question above the input.
 38. An agent form uses one question per step above the input.
+    The transcript draws every field of the form in spec 040, rule 13.
+    It keeps field descriptions, choices and the answer after the console opens again.
+    This includes a question in a subagent transcript.
+    A host without the form retains the legacy question display.
     The question itself is a message of the transcript (rule 41). The area above the input holds only the answer bar.
     The bar has a top rule with the label "question", as the permission picker has.
     In a form of several questions, the label is the title, the position and the answer marks.
@@ -385,6 +389,21 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 
 ## Acceptance criteria
 
+- Complete forms and persisted reads: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`;
+  `ariadne_daemon::trajectory::fold::tests::declined_and_cancelled_forms_keep_their_schema_without_answers`;
+  `ariadne_daemon::trajectory::read::tests::every_read_keeps_a_closed_form_whole` closes and reopens the store before reconstruction.
+  `crates/ariadne-daemon/tests/it/trajectory.rs::a_closed_form_survives_a_daemon_trajectory_restart` checks fresh daemon HTTP state.
+- Terminal forms: `ariadne_console::app::tests::a_single_form_field_does_not_repeat_the_question_message`;
+  `::reopened_forms_keep_multi_select_custom_fields_and_closed_states`;
+  `::a_subagent_lane_uses_whole_messages_questions_and_run_folds`.
+- Desktop forms: `ui/src/features/sessions/trajectory/question-message.test.tsx`
+  ("draws every field of a closed form from the trajectory alone", "reopens a %s form with multiple choices and its custom field");
+  `ui/src/features/sessions/trajectory/step-detail.test.tsx`
+  ("opens the whole step beside the conversation on a panel of 880 px or wider") checks a subagent form.
+- Legacy hosts: `ariadne_console::app::tests::a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message`;
+  `ui/src/features/sessions/trajectory/question-message.test.tsx`
+  ("draws a question in turn order as a message with the header Question, its choices and the Recommended mark").
+
 1. Launch ids are unique (`crates/ariadne-daemon/tests/it/resume.rs::every_launch_of_a_session_reports_under_a_new_id`), and stale reports cannot change later work (`events.rs::an_event_from_a_launch_the_session_has_moved_past_changes_nothing`).
 2. Kill and resume keep the session row and conversation (`crates/ariadne-daemon/tests/it/acp_runtime.rs::killing_an_acp_session_kills_its_agent_process`, `::resuming_an_acp_author_replaces_the_agent_and_keeps_the_session`).
 3. Resume reuses its row and falls back from a missing worktree (`crates/ariadne-daemon/tests/it/resume.rs::reviving_a_session_revives_it_in_place`, `::a_session_with_a_deleted_worktree_revives_in_the_repository_checkout`).
@@ -456,12 +475,6 @@ Number selection and question navigation use
     `ariadne-console::app::tests::an_unread_old_run_keeps_a_late_tool_by_its_place`
     also proves that a new tool enters the newest run.
     Existing run tests prove compatibility with hosts that omit `place`.
-
-## Known gap
-
-A closed form of several questions shows only what its trajectory step holds: the message and the first choice field, with the answer. The later questions of the form do not show in the transcript of the terminal console. The console reads no event of the session to find them.
-
-
 
 Safe key acceptance: rules 44, 49 and 60 use `ariadne-console::app::tests::ctrl_d_keeps_typed_text_and_leaves_only_an_empty_box` and `::escape_dismisses_error_notices_and_keeps_typed_text`. Rules 45 and 61 use `::the_key_list_names_scroll_keys_selection_and_current_transcript_items`, `::every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal` and `::a_wide_overlay_shows_its_groups_whole_in_columns_with_no_scroll`. The question placeholder uses `::an_open_question_shows_its_form_above_the_input_and_the_keys_answer_it`.
 
