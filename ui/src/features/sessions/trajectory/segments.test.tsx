@@ -266,3 +266,51 @@ it("keeps errors, warnings and compactions visible when a run closes", async () 
   screen.getByText("Run warning")
   screen.getByText("Compacted the context")
 })
+
+// A message step id is `<id>:output:<n>`: it sorts by text against no other step id.
+const LATE_RUN = "01m8j2773fb0ft5khqytg9sa79"
+const EARLY_MESSAGE = "01m8j275d71p1zbxwyatjdch3h:output:79"
+
+async function openRunBefore(follower: "message" | "question" | "none") {
+  const turn = aTurn()
+  const first = aToolStep(turn.id, { id: LATE_RUN, kind: "execute", title: "Run first" })
+  const second = aToolStep(turn.id, { id: "01m8j2770aaaaaaaaaaaaaaaaa", title: "Run second" })
+  const third = aToolStep(turn.id, { id: "01m8j2775zzzzzzzzzzzzzzzzz", title: "Run third" })
+  const message = aMessageStep(turn.id, { id: EARLY_MESSAGE, content: text("After the run") })
+  const question = aQuestionStep(turn.id, { id: EARLY_MESSAGE, question: "After the run?" })
+  const steps = [first, second, third]
+  const after = follower === "message" ? message : question
+  turn.segments = [
+    { ...run(first.id, follower === "none" ? null : after.id), steps: 3 },
+    ...(follower === "none" ? [] : [{ type: follower, id: after.id } as const]),
+  ]
+  turn.shown = follower === "none" ? [] : [after]
+  const requests: (string | null)[] = []
+  daemonFetch.mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    requests.push(url.searchParams.get("before"))
+    return Response.json({ steps, earlier_steps: 0 })
+  })
+  renderTurn(turn, { folds: { [first.id]: true } })
+  return requests
+}
+
+const FOLLOWERS = {
+  message: "an assistant message follows it",
+  question: "a question follows it",
+  none: "it is the last run of the turn",
+} as const
+
+for (const follower of ["message", "question", "none"] as const) {
+  it(`opens a run to its steps in the daemon's order when ${FOLLOWERS[follower]}`, async () => {
+    const requests = await openRunBefore(follower)
+    await screen.findByRole("button", { name: /Run first/ })
+    const rows = screen.getAllByRole("button", { name: /Run (first|second|third)/ })
+    expect(rows.map((row) => /Run (first|second|third)/.exec(row.textContent ?? "")?.[0])).toEqual([
+      "Run first",
+      "Run second",
+      "Run third",
+    ])
+    expect(requests).toHaveLength(1)
+  })
+}
