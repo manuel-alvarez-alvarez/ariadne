@@ -1062,6 +1062,32 @@ it("keeps Copy whole on a fenced block that a folded result cuts", async () => {
   expect(await navigator.clipboard.readText()).toBe(lines(30))
 })
 
+it("keeps Copy whole on a fenced block in a blockquote that a folded result cuts", async () => {
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
+    return [tool]
+  })
+  const quoted = lines(30)
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n")
+  details[tool.id] = {
+    detail: {
+      type: "fetch",
+      url: "https://example.com/docs",
+      text: `> \`\`\`sh\n${quoted}\n> \`\`\``,
+    },
+  }
+
+  await user.click(row(tool))
+  const detail = detailOf(tool) as HTMLElement
+  const result = await waitFor(() => section(detail, "result"))
+  await user.click(within(result).getByRole("button", { name: "Copy Shell code" }))
+  expect(await navigator.clipboard.readText()).toBe(lines(30))
+})
+
 it("folds a long permission question to its first 24 lines and shows the rest in place", async () => {
   const user = userEvent.setup()
   let step = {} as StepDto

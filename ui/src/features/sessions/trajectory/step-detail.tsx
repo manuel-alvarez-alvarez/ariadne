@@ -354,23 +354,38 @@ function MarkdownSection({ name, text, fold }: { name: string; text: string; fol
   )
 }
 
-/** The text of each fenced code block of a Markdown text, in order, so Copy takes a block a fold cut. */
+/** Blockquote markers, then a list marker, before a fence or one of its lines. */
+const FENCE_PREFIX = /^((?:\s*>)*)(\s*)((?:[-*+]|\d+[.)])\s+)?/
+
+/**
+ * The text of each fenced code block of a Markdown text, in order, so Copy takes a block a fold
+ * cut. A fence inside a blockquote or a list item counts, without its markers or indent.
+ */
 function fencedBlocks(markdown: string): string[] {
   const blocks: string[] = []
-  let open: { mark: string; lines: string[] } | undefined
+  let open: { mark: string; indent: number; lines: string[] } | undefined
   for (const line of markdown.split("\n")) {
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    const prefix = FENCE_PREFIX.exec(line)
+    const rest = line.slice(prefix?.[0].length ?? 0)
+    const mark = /^(`{3,}|~{3,})/.exec(rest)?.[1]
     if (!open) {
-      if (mark) open = { mark, lines: [] }
+      if (mark && prefix) {
+        const indent = (prefix[2]?.length ?? 0) + (prefix[3]?.length ?? 0)
+        open = { mark, indent, lines: [] }
+      }
     } else if (
       mark &&
       mark[0] === open.mark[0] &&
       mark.length >= open.mark.length &&
-      line.trim() === mark
+      rest.trim() === mark
     ) {
       blocks.push(open.lines.join("\n"))
       open = undefined
-    } else open.lines.push(line)
+    } else {
+      const unquoted = line.replace(/^(?:\s*>\s?)*/, "")
+      const lead = /^ */.exec(unquoted)?.[0].length ?? 0
+      open.lines.push(unquoted.slice(Math.min(lead, open.indent)))
+    }
   }
   if (open) blocks.push(open.lines.join("\n"))
   return blocks
