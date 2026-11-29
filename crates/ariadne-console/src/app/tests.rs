@@ -4450,6 +4450,89 @@ async fn the_input_of_a_generic_call_and_the_raw_view_keep_the_key_order_of_the_
     }
 }
 
+/// The screen of a call opened with `detail`, whose raw payload is `input`
+/// and `output`.
+async fn opened_with_raw(
+    kind: &str,
+    detail: Value,
+    input: Option<Value>,
+    output: Option<Value>,
+) -> Vec<String> {
+    let mut one = detail_of("c1", kind, detail);
+    let raw = one.1.raw.as_mut().unwrap();
+    raw.input = input;
+    raw.output = output;
+    let mut stub = Stub {
+        details: vec![one],
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "Tool", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    screen
+}
+
+#[tokio::test]
+async fn a_call_whose_output_is_only_in_its_raw_output_shows_it_when_opened() {
+    let screen = opened_with_raw(
+        "other",
+        json!({"type": "generic", "content": []}),
+        Some(json!({"q": 1})),
+        Some(json!({"answer": "from mcp"})),
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("\"answer\": \"from mcp\""), "{screen:?}");
+    assert!(joined.contains("\"q\": 1"), "{screen:?}");
+}
+
+#[tokio::test]
+async fn a_read_search_or_fetch_with_no_fields_shows_its_raw_payload_not_a_blank() {
+    for (kind, typed) in [
+        ("read", json!({"type": "file"})),
+        ("search", json!({"type": "search"})),
+        ("fetch", json!({"type": "fetch"})),
+    ] {
+        let screen = opened_with_raw(
+            kind,
+            typed,
+            Some(json!({"path": "a.rs"})),
+            Some(json!({"lines": 3})),
+        )
+        .await;
+        let joined = screen.join("\n");
+        assert!(joined.contains("raw input"), "{kind}: {screen:?}");
+        assert!(joined.contains("\"path\": \"a.rs\""), "{kind}: {screen:?}");
+        assert!(joined.contains("\"lines\": 3"), "{kind}: {screen:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_typed_detail_with_content_keeps_the_raw_output_out() {
+    let screen = opened_with_raw(
+        "read",
+        json!({"type": "file", "path": "a.rs", "text": "fn main() {}"}),
+        Some(json!({"path": "a.rs"})),
+        Some(json!({"opaque": "payload"})),
+    )
+    .await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("fn main() {}"), "{screen:?}");
+    assert!(!joined.contains("opaque"), "{screen:?}");
+    assert!(!joined.contains("raw output"), "{screen:?}");
+}
+
+#[tokio::test]
+async fn an_open_call_with_no_raw_payload_either_says_it_has_no_detail() {
+    let screen = opened_with_raw("read", json!({"type": "file"}), None, None).await;
+    let joined = screen.join("\n");
+    assert!(joined.contains("this call has no detail"), "{screen:?}");
+    assert!(!joined.contains("reading the raw"), "{screen:?}");
+}
+
 /// A turn the daemon opened with `prompt`, which ran two steps.
 fn briefed(prompt: &str) -> Value {
     let mut turn = done("t1", "", "Done.");
