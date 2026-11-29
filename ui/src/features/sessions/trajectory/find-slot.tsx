@@ -2,7 +2,7 @@
  * The find control above the turns. It searches what the console has
  * loaded: the prompt and the answer of each turn shown, and every step it
  * holds for them, live, in a loaded page, in the turn's attention or among its notices. Find
- * leaves the folds, the place and the draft as they are. A search on the
+ * opens the matching block and moves the reading place. A search on the
  * daemon is not part of it: the line under the results says when older
  * turns are not loaded yet, and loads them on request.
  */
@@ -20,6 +20,7 @@ export function TrajectoryFind({
   older,
   loading,
   loadOlder,
+  onReveal,
 }: {
   turns: readonly TurnDto[]
   pages: Readonly<Record<string, StepPage>>
@@ -28,6 +29,7 @@ export function TrajectoryFind({
   older: boolean
   loading: boolean
   loadOlder: () => void
+  onReveal?: (id: string) => void
 }) {
   return (
     <TranscriptFind
@@ -35,6 +37,7 @@ export function TrajectoryFind({
       older={older}
       loading={loading}
       loadOlder={loadOlder}
+      onReveal={onReveal}
     />
   )
 }

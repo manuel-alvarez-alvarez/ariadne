@@ -89,7 +89,9 @@ import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan
 import { AnswerBar } from "./question-message"
 import { type KeptPlace, ReaderPlace } from "./reader-place"
 import { ViewKeyContext } from "./row-folds"
+import { runSteps } from "./run-order"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
+import { groupSteps } from "./step-groups"
 import {
   addStepPage,
   applySnapshot,
@@ -97,6 +99,7 @@ import {
   contentText,
   dequeuePrompt,
   emptyTrajectory,
+  foldSteps,
   openQuestions,
   pendingPermissions,
   prependTurns,
@@ -608,6 +611,77 @@ function TrajectoryPane({
     })
   }, [])
 
+  const findTarget = useRef<string | null>(null)
+  const revealMatch = useCallback((id: string) => {
+    const state = latest.current
+    const turn = state.turns.find(
+      (turn) =>
+        id.startsWith(`${turn.id}:`) ||
+        [
+          ...foldSteps(turn, state.pages[turn.id]).steps,
+          ...turn.shown,
+          ...turn.attention,
+          ...turn.notices,
+        ].some((step) => step.id === id),
+    )
+    if (!turn) return
+    const key = keyRef.current
+    const kept = readViewState(key)
+    const blocks = { ...kept.blockFolds, [turn.id]: false }
+    const rows = { ...kept.rowFolds }
+    const steps = foldSteps(turn, state.pages[turn.id]).steps
+    for (const segment of turn.segments) {
+      if (
+        segment.type === "run" &&
+        runSteps(steps, segment, turn.segments).some((step) => step.id === id)
+      )
+        blocks[segment.id] = false
+    }
+    // RunView groups its running steps apart from the others, so a group
+    // starts at a different step than in the whole list: open each.
+    const running = (step: (typeof steps)[number]) =>
+      (step.type === "tool_call" && step.status === "running") ||
+      (step.type === "subagent" && (!step.state || step.state === "running"))
+    for (const list of [steps, steps.filter((step) => !running(step)), steps.filter(running)]) {
+      for (const entry of groupSteps(list)) {
+        if (entry.type === "group" && entry.steps.some((step) => step.id === id))
+          rows[`group:${entry.steps[0]?.id}`] = true
+      }
+    }
+    rows[`step:${id}`] = true
+    findTarget.current = id.startsWith(`${turn.id}:`)
+      ? `data-turn-id=${turn.id}`
+      : `data-step-id=${id}`
+    updateViewState(key, { blockFolds: blocks, rowFolds: rows, following: false })
+    setOpen(openFolds(blocks))
+  }, [])
+  useLayoutEffect(() => {
+    const target = findTarget.current
+    if (!target || !log.current) return
+    const at = target.indexOf("=")
+    const node = log.current.querySelector<HTMLElement>(
+      `[${target.slice(0, at)}="${CSS.escape(target.slice(at + 1))}"]`,
+    )
+    if (!node) {
+      findTarget.current = null
+      return
+    }
+    for (const old of log.current.querySelectorAll("[data-find-match]")) {
+      old.removeAttribute("data-find-match")
+      old.classList.remove("ring-2", "ring-ring")
+    }
+    node.setAttribute("data-find-match", "true")
+    node.classList.add("ring-2", "ring-ring")
+    const reader = place.current
+    if (reader) {
+      reader.attach(log.current)
+      reader.restore({ scrollTop: log.current.scrollTop, anchor: { key: target, offset: 0 } })
+      keepPlace()
+      setAway(true)
+    }
+    findTarget.current = null
+  })
+
   const earlierSteps = useCallback(
     (turnId: string, before?: string) => {
       // The page before the first row shown, which may be a live step older
@@ -862,6 +936,7 @@ function TrajectoryPane({
           forms={forms}
           older={state.hasOlder}
           loading={history.state === "loading"}
+          onReveal={revealMatch}
           loadOlder={() => void loadOlder()}
         />
         {onExpand ? (
