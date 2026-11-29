@@ -258,14 +258,15 @@ impl Host for Stub {
         } else {
             self.subagent_steps(turn_id, lane).await?
         };
-        let mut steps: Vec<_> = steps
-            .into_iter()
-            .filter(|step| {
-                before
-                    .as_deref()
-                    .is_none_or(|before| crate::trajectory::step_id(step) < before)
-            })
-            .collect();
+        // The daemon pages by place in the lane: the steps before the one
+        // `before` names, and none where it names no step.
+        let end = before.as_deref().map_or(steps.len(), |before| {
+            steps
+                .iter()
+                .position(|step| crate::trajectory::step_id(step) == before)
+                .unwrap_or_default()
+        });
+        let mut steps: Vec<_> = steps.into_iter().take(end).collect();
         let size = self.page_size.unwrap_or(limit as usize);
         let earlier_steps = steps.len().saturating_sub(size);
         steps.drain(..earlier_steps);
@@ -4237,7 +4238,7 @@ async fn an_open_run_pages_from_its_cursor_and_stops_at_its_first_step() {
         call("c1", "t1", "First command", "completed"),
         call("c2", "t1", "Second command", "completed"),
         call("c3", "t1", "Third command", "completed"),
-        call("z9", "t1", "After this run", "completed"),
+        message_step("m9", "After this run"),
     ]
     .into_iter()
     .map(|step| serde_json::from_value(step).unwrap())
@@ -4266,6 +4267,251 @@ async fn an_open_run_pages_from_its_cursor_and_stops_at_its_first_step() {
     }
     assert!(!screen.join("\n").contains("Outside this run"));
     assert!(!screen.join("\n").contains("After this run"));
+}
+
+fn message_step(id: &str, text: &str) -> Value {
+    step(
+        "message",
+        id,
+        "t1",
+        json!({"content":[{"type":"text","text":text}],"streaming":false}),
+    )
+}
+
+fn run_between(id: &str, before: Option<&str>) -> Value {
+    let mut run = one_run();
+    run["id"] = json!(id);
+    run["before"] = json!(before);
+    run
+}
+
+/// The ids of a daemon turn: a message step id `<id>:output:<n>` sorts before
+/// the ids of the run it follows, and a later step can sort earlier.
+const MESSAGE_ID: &str = "01a:output:79";
+
+#[tokio::test]
+async fn an_open_run_shows_its_steps_whatever_step_follows_it_and_in_the_order_given() {
+    let segments = json!([
+        run_between("r5", Some(MESSAGE_ID)),
+        {"type":"message","id":MESSAGE_ID},
+        run_between("r7", Some("q1")),
+        {"type":"question","id":"q1"},
+        run_between("r8", None)
+    ]);
+    let value = turn("t1", "completed", json!({"segments": segments}));
+    let question = step(
+        "question",
+        "q1",
+        "t1",
+        json!({"question":"Which","hint":"","state":"answered","answer":"This"}),
+    );
+    let steps = [
+        call("r5", "t1", "Before the message", "completed"),
+        call("r2", "t1", "Later but sorts earlier", "completed"),
+        message_step(MESSAGE_ID, "Said"),
+        call("r7", "t1", "Before the question", "completed"),
+        question,
+        call("r8", "t1", "Last of the turn", "completed"),
+    ]
+    .into_iter()
+    .map(|step| serde_json::from_value(step).unwrap())
+    .collect();
+    let mut stub = Stub::default();
+    stub.steps.lock().unwrap().push(("t1".into(), steps));
+    let mut app = App::new("s1");
+    for first in ["r5", "r7", "r8"] {
+        app.open.insert(Item::Run {
+            turn: "t1".into(),
+            lane: "main".into(),
+            first: first.into(),
+        });
+    }
+    let screen = run(&mut app, &mut stub, vec![snap(1, vec![value])], vec![])
+        .await
+        .join("\n");
+    for command in [
+        "Before the message",
+        "Later but sorts earlier",
+        "Before the question",
+        "Last of the turn",
+    ] {
+        assert!(screen.contains(command), "{command}: {screen}");
+    }
+    let at = |text: &str| screen.find(text).unwrap();
+    assert!(
+        at("Before the message") < at("Later but sorts earlier"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn a_run_before_a_message_opens_by_a_click_and_by_enter_from_the_live_steps() {
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[run_between("r5", Some(MESSAGE_ID)), {"type":"message","id":MESSAGE_ID}],
+            "steps":[
+                call("r5", "t1", "First command", "completed"),
+                call("r2", "t1", "Second command", "completed"),
+                message_step(MESSAGE_ID, "Said")
+            ]
+        }),
+    );
+    let mut app = app_with(vec![value]);
+    app.event(key(KeyCode::Tab));
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, 90, 30).join("\n");
+    assert!(screen.contains("First command"), "{screen}");
+    assert!(
+        screen.find("First command") < screen.find("Second command"),
+        "{screen}"
+    );
+    assert!(screen.contains("Second command"), "{screen}");
+    app.event(key(KeyCode::Enter));
+    let screen = draw(&app, 90, 30);
+    assert!(!screen.join("\n").contains("First command"));
+    let row = screen.iter().position(|row| row.contains("tools")).unwrap() as u16;
+    app.event(click(row));
+    assert!(draw(&app, 90, 30).join("\n").contains("Second command"));
+}
+
+#[test]
+fn a_late_update_of_an_older_tool_stays_out_of_the_newest_run() {
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments":[
+                run_between("r1", Some(MESSAGE_ID)),
+                {"type":"message","id":MESSAGE_ID},
+                run_between("r5", None)
+            ],
+            "steps":[
+                message_step(MESSAGE_ID, "Said"),
+                call("r5", "t1", "Newest command", "completed"),
+                call("r1", "t1", "Older command", "completed")
+            ]
+        }),
+    );
+    let mut app = app_with(vec![value]);
+    let turn = app.turns()[0].clone();
+    let older = match &turn.segments[0] {
+        ariadne_api::trajectory::TurnSegmentDto::Run(run) => run.clone(),
+        _ => unreachable!(),
+    };
+    let newest = match &turn.segments[2] {
+        ariadne_api::trajectory::TurnSegmentDto::Run(run) => run.clone(),
+        _ => unreachable!(),
+    };
+    let read =
+        vec![serde_json::from_value(call("r1", "t1", "Older command", "completed")).unwrap()];
+    app.runs.insert(
+        App::run_item(&turn, &older),
+        runs::Read { result: Ok(read) },
+    );
+    let titles: Vec<String> = app
+        .run_steps(&turn, &newest)
+        .iter()
+        .map(|step| format!("{step:?}"))
+        .collect();
+    assert_eq!(titles.len(), 1, "{titles:?}");
+    assert!(titles[0].contains("Newest command"), "{titles:?}");
+}
+
+#[test]
+fn an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_order_read() {
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments":[{
+            "type":"run","id":"r5","before":null,"steps":5,"messages":1,"questions":1,
+            "completed":3,"failed":0,"cancelled":0,"interrupted":0,"running":0,
+            "started_at":"2026-11-27T10:00:00Z","ended_at":"2026-11-27T10:00:02Z"}]}),
+    );
+    let mut app = app_with(vec![value]);
+    draw(&app, 90, 35);
+    app.tick();
+    let (item, _) = app
+        .run_loads
+        .pop_front()
+        .expect("the older run is asked for");
+    let steps = [
+        call("r5", "t1", "Older first", "completed"),
+        message_step(MESSAGE_ID, "Older said"),
+        call("r2", "t1", "Older second", "completed"),
+        step(
+            "question",
+            "q1",
+            "t1",
+            json!({"question":"Older asks","hint":"","state":"answered","answer":"Yes"}),
+        ),
+        call("r3", "t1", "Older third", "completed"),
+    ]
+    .into_iter()
+    .map(|step| serde_json::from_value(step).unwrap())
+    .collect();
+    app.runs.insert(item, runs::Read { result: Ok(steps) });
+    for first in ["r5", "r2"] {
+        app.open.insert(Item::Run {
+            turn: "t1".into(),
+            lane: "main".into(),
+            first: first.into(),
+        });
+    }
+    app.event(ctrl('o'));
+    let screen = draw(&app, 90, 35).join("\n");
+    for expected in [
+        "Older first",
+        "Older said",
+        "Older second",
+        "Older asks",
+        "Older third",
+    ] {
+        assert!(screen.contains(expected), "{expected}: {screen}");
+    }
+    let at = |text: &str| screen.find(text).unwrap();
+    assert!(at("Older first") < at("Older said"), "{screen}");
+    assert!(at("Older said") < at("Older second"), "{screen}");
+    assert!(at("Older second") < at("Older asks"), "{screen}");
+    assert!(at("Older asks") < at("Older third"), "{screen}");
+}
+
+#[tokio::test]
+async fn a_subagent_run_before_a_message_opens_to_its_steps() {
+    let value = turn("t1", "completed", json!({"segments":[one_run()]}));
+    let lane = |mut value: Value| {
+        value["lane"] = json!("sub1");
+        serde_json::from_value(value).unwrap()
+    };
+    let mut stub = tabbed_stub();
+    stub.lanes = vec![(
+        ("t1".into(), "sub1".into()),
+        vec![
+            lane(call("r5", "t1", "Lane first", "completed")),
+            lane(call("r2", "t1", "Lane second", "completed")),
+            lane(message_step(MESSAGE_ID, "Lane said")),
+        ],
+    )];
+    let header = serde_json::from_value(turn(
+        "t1",
+        "completed",
+        json!({"lane":"main","segments":[run_between("r5", Some(MESSAGE_ID)), {"type":"message","id":MESSAGE_ID}]}),
+    ))
+    .unwrap();
+    stub.lane_headers
+        .push((("t1".into(), "sub1".into()), header));
+    let mut app = App::new("s1");
+    run(
+        &mut app,
+        &mut stub,
+        vec![with_subagents(1, vec![value], &explore_and_review())],
+        vec![ctrl('n'), ctrl('o')],
+    )
+    .await;
+    let screen = draw(&app, 100, 35).join("\n");
+    assert!(screen.contains("Lane first"), "{screen}");
+    assert!(screen.contains("Lane second"), "{screen}");
 }
 
 #[test]

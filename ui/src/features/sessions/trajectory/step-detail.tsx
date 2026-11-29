@@ -44,6 +44,7 @@ import { parseUnifiedDiff } from "../../tasks/diff-parse"
 import { MediaBlocks } from "./content-blocks"
 import { useChildSteps, useFullView } from "./full-view-context"
 import { type PermissionStep, permissionAnswer } from "./notices"
+import { mergeInOrder } from "./run-order"
 import { StepRow } from "./step-row"
 import { childSteps, contentText } from "./store"
 
@@ -453,10 +454,10 @@ function SubagentBody({
   // Each newest page read stays: a step that a newer page moves past stays a row.
   const [held, setHeld] = useState<StepDto[]>([])
   useEffect(() => {
-    if (newest.data) setHeld((now) => mergeById(now, newest.data.steps))
+    if (newest.data) setHeld((now) => mergeInOrder(now, newest.data.steps))
   }, [newest.data])
   const read = useMemo(
-    () => mergeById(older?.steps ?? [], mergeById(held, newest.data?.steps ?? [])),
+    () => mergeInOrder(older?.steps ?? [], held, newest.data?.steps ?? []),
     [older, held, newest.data],
   )
   const steps = useMemo(
@@ -472,7 +473,13 @@ function SubagentBody({
         earlier: newest.data?.earlier_steps ?? 0,
       }
   const before = base.first
-  const shownBefore = before === undefined ? 0 : steps.filter((one) => one.id < before).length
+  const shownBefore =
+    before === undefined
+      ? 0
+      : Math.max(
+          0,
+          steps.findIndex((one) => one.id === before),
+        )
   const earlier = Math.max(0, base.earlier - shownBefore)
 
   async function loadEarlier() {
@@ -532,25 +539,16 @@ function SubagentBody({
   )
 }
 
-/** The steps of both lists, each once, oldest first: the version in `newer` wins. */
-function mergeById(older: readonly StepDto[], newer: readonly StepDto[]): StepDto[] {
-  const byId = new Map<string, StepDto>()
-  for (const one of older) byId.set(one.id, one)
-  for (const one of newer) byId.set(one.id, one)
-  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-}
-
 /**
  * The steps read, at their live version where the stream has one. A live
  * step newer than the first row read joins them. An older one belongs to an
  * earlier page, which `Show N earlier` reads.
  */
 function withLive(read: StepDto[], live: StepDto[]): StepDto[] {
-  const first = read[0]?.id
-  return mergeById(
-    read,
-    live.filter((one) => first === undefined || one.id >= first),
-  )
+  const shared = live.findIndex((one) => read.some((step) => step.id === one.id))
+  // A live step before the first row read, which that row shares, is older than the page.
+  const newer = shared > 0 && read[0]?.id === live[shared]?.id ? live.slice(shared) : live
+  return mergeInOrder(read, newer)
 }
 
 function CancelSubagent({
