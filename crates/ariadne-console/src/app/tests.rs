@@ -4274,6 +4274,38 @@ async fn the_raw_view_draws_its_json_coloured() {
     );
 }
 
+#[tokio::test]
+async fn the_input_of_a_generic_call_and_the_raw_view_keep_the_key_order_of_the_source() {
+    for keys in [vec![], vec![key(KeyCode::Char('r'))]] {
+        let mut detail = detail_of(
+            "c1",
+            "other",
+            json!({"type": "generic", "content": [{"type": "text", "text": "done"}]}),
+        );
+        let raw = detail.1.raw.as_mut().unwrap();
+        raw.input = Some(serde_json::from_str(r#"{"zeta": 1, "alpha": 2}"#).unwrap());
+        let mut stub = Stub {
+            details: vec![detail],
+            ..Stub::default()
+        };
+        let mut events = vec![key(KeyCode::Enter)];
+        events.extend(keys);
+        let (_, screen) = opened(
+            &mut stub,
+            vec![call("c1", "t1", "Tool", "completed")],
+            events,
+        )
+        .await;
+        let row_of = |wanted: &str| screen.iter().position(|row| row.contains(wanted));
+        let zeta = row_of("\"zeta\": 1,");
+        let alpha = row_of("\"alpha\": 2");
+        assert!(
+            zeta.is_some() && alpha.is_some() && zeta < alpha,
+            "{screen:#?}"
+        );
+    }
+}
+
 /// A turn the daemon opened with `prompt`, which ran two steps.
 fn briefed(prompt: &str) -> Value {
     let mut turn = done("t1", "", "Done.");
