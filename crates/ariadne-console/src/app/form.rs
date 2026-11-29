@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 use unicode_width::UnicodeWidthStr;
 
 use crate::fields::{self, FieldKind, FormChoice, FormField};
+use crate::markdown::Memo;
 use crate::theme::{self, ASK, DIM, FAIL, FRAME, PICKED};
 
 use super::{Action, App};
@@ -132,6 +133,7 @@ pub(super) fn choice_count(field: &FormField) -> usize {
 /// it are the text of that question where it differs from the message, its
 /// choices and the own-answer entry: the transcript shows the agent's message (008, rule 41).
 fn draw(
+    memo: &Memo,
     message: &str,
     fields: &[FormField],
     state: &FormState,
@@ -170,7 +172,7 @@ fn draw(
         .as_deref()
         .filter(|text| !text.is_empty() && *text != message)
     {
-        lines.extend(hung(text, "", DIM, DIM, width));
+        lines.extend(hung(memo, text, "", DIM, DIM, width));
     }
     let mut selected = None;
     if let FieldKind::Single(choices) | FieldKind::Multi(choices) = &field.kind {
@@ -179,6 +181,7 @@ fn draw(
                 selected = Some(lines.len());
             }
             lines.extend(choice_lines(
+                memo,
                 index,
                 choice,
                 state.picked == index,
@@ -191,6 +194,7 @@ fn draw(
                 selected = Some(lines.len());
             }
             lines.extend(choice_lines(
+                memo,
                 choices.len(),
                 &FormChoice {
                     title: OWN_ANSWER.into(),
@@ -203,7 +207,7 @@ fn draw(
             ));
         }
     } else {
-        lines.extend(hung(TYPED_ANSWER, "  ", DIM, DIM, width));
+        lines.extend(hung(memo, TYPED_ANSWER, "  ", DIM, DIM, width));
     }
     if let Some(problem) = &state.problem {
         lines.extend(
@@ -255,6 +259,7 @@ pub(super) fn recommended(title: &str) -> (&str, bool) {
 /// One choice, numbered from one, with its box where the field takes several,
 /// and its description after it: the highlighted one marked.
 fn choice_lines(
+    memo: &Memo,
     at: usize,
     choice: &FormChoice,
     highlighted: bool,
@@ -274,18 +279,19 @@ fn choice_lines(
     }
     let (title, recommended) = recommended(&choice.title);
     let style = if highlighted { PICKED } else { Style::new() };
-    let mut lines = hung(title, &lead, style, style, width);
+    let mut lines = hung(memo, title, &lead, style, style, width);
     if recommended {
-        lines.extend(hung("recommended", "    ", ASK, ASK, width));
+        lines.extend(hung(memo, "recommended", "    ", ASK, ASK, width));
     }
     if let Some(description) = &choice.description {
-        lines.extend(hung(description, "    ", DIM, DIM, width));
+        lines.extend(hung(memo, description, "    ", DIM, DIM, width));
     }
     lines
 }
 
 /// `text` wrapped under `lead`, its later rows hung under the first.
 fn hung(
+    memo: &Memo,
     text: &str,
     lead: &str,
     lead_style: Style,
@@ -293,7 +299,7 @@ fn hung(
     width: usize,
 ) -> Vec<Line<'static>> {
     let hang = lead.width();
-    crate::markdown::styled_render(text, width.saturating_sub(hang), style)
+    memo.styled(text, width.saturating_sub(hang), style)
         .into_iter()
         .enumerate()
         .map(|(row, mut line)| {
@@ -330,8 +336,10 @@ impl App {
     /// The open question as the form draws it, above the input.
     pub(super) fn form_lines(&self, width: usize, most: usize) -> Option<Vec<Line<'static>>> {
         let (question, form) = self.question()?;
+        let memo = &self.markdown;
         Some(match form {
             Some((message, fields)) => draw(
+                memo,
                 &message,
                 &fields,
                 &self.form_state(&question.request_id),
@@ -340,7 +348,7 @@ impl App {
             ),
             None => {
                 let mut lines = vec![rule(QUESTION_LABEL, width.max(8))];
-                lines.extend(hung("reading the question…", "  ", DIM, DIM, width));
+                lines.extend(hung(memo, "reading the question…", "  ", DIM, DIM, width));
                 lines.truncate(most);
                 lines
             }

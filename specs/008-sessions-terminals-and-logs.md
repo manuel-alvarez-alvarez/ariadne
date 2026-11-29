@@ -316,6 +316,31 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Wrapping, shortened prompts and streamed redraws keep the highlight.
     The keys overlay includes a styled trust legend that identifies highlighted text as untrusted data.
     This changes presentation only; stored text, agent input, raw views, copying and exports keep their existing contracts.
+63. The console takes each key, click and frame at once, also during a read and on a long transcript.
+    A read of steps, a lane, a detail or the questions runs beside the loop. The loop does not wait for it.
+    A read that ends is one event of the loop. A read that has ended goes before a key or a frame.
+    The loop takes a frame and a terminal event in turn. A stream that sends with no pause leaves room for each key.
+    The loop draws the screen one time for each event.
+    The console keeps the rendered Markdown of each block by its text and its width.
+    This includes a pending permission and the form of an open question.
+    A draw renders the Markdown of a block again only where its text or its width changed. A new pick of an option is not a change of text.
+    A read changes the view only while it is the newest read of its place.
+    A detail read without raw and a raw read of the same call run side by side.
+    A detail read of an older revision changes nothing. A read without raw keeps the raw input and output of its revision.
+    After a reconnect, a read of a run, a lane or the questions that started before it changes nothing.
+    A failed read still shows its error. The daemon terminal route draws the same console.
+    Tests: `ariadne-console::app::tests::a_key_and_a_click_take_effect_while_a_read_is_under_way`,
+    `::keys_take_effect_while_the_stream_sends_updates_with_no_pause`,
+    `::a_draw_renders_the_markdown_of_a_changed_block_only`,
+    `::a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick`,
+    `::a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick`,
+    `::the_loop_draws_the_screen_one_time_for_each_event`,
+    `::a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is`,
+    `::a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view`,
+    `::a_detail_read_of_an_older_revision_that_ends_last_changes_nothing`,
+    `::question_reads_retry_after_failure_and_reconnect`,
+    `::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`,
+    `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`.
 
 ## Acceptance criteria
 
@@ -382,6 +407,8 @@ Number selection and question navigation use
     Original copying uses `::copying_untrusted_prose_keeps_its_original_delimiters`.
     Existing raw-view and overlay tests continue to pass.
 
+49. Rule 63: a key and a click take effect while a read is under way (`ariadne-console::app::tests::a_key_and_a_click_take_effect_while_a_read_is_under_way`) and while the stream sends with no pause (`::keys_take_effect_while_the_stream_sends_updates_with_no_pause`). A draw renders only the Markdown of a changed block (`::a_draw_renders_the_markdown_of_a_changed_block_only`), also for a permission and a question form and a new pick (`::a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick`, `::a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick`). The loop draws one time for each event (`::the_loop_draws_the_screen_one_time_for_each_event`). A read that ends after a reconnect leaves the new view as it is (`::a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is`). A detail read that ends after the raw read keeps the raw view (`::a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view`). A detail read of an older revision that ends last changes nothing (`::a_detail_read_of_an_older_revision_that_ends_last_changes_nothing`). A failed read shows its error (`::question_reads_retry_after_failure_and_reconnect`, `::a_host_that_reads_no_detail_shows_the_step_text_and_the_reason`), also a raw read that fails before the typed detail ends (`::a_raw_read_that_fails_before_the_detail_read_ends_still_shows_its_error`). The daemon terminal route behaves the same (`crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`).
+
 ## Known gap
 
 A closed form of several questions shows only what its trajectory step holds: the message and the first choice field, with the answer. The later questions of the form do not show in the transcript of the terminal console. The console reads no event of the session to find them.
@@ -393,6 +420,8 @@ A late tool of an older run that the reader has not opened shows in the newest r
 - crates/ariadne-console/src/app/mod.rs
 - crates/ariadne-console/src/app/draw.rs
 - crates/ariadne-console/src/app/runs.rs
+- crates/ariadne-console/src/app/reads.rs
+- crates/ariadne-console/src/markdown.rs
 - crates/ariadne-console/src/app/detail.rs
 - crates/ariadne-console/src/app/status.rs
 - crates/ariadne-console/src/diff.rs

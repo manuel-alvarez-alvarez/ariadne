@@ -170,7 +170,7 @@ struct Stub {
 }
 
 impl Host for Stub {
-    async fn send(&mut self, text: String) -> Result<(), String> {
+    async fn send(&self, text: String) -> Result<(), String> {
         self.sent.lock().unwrap().push(text);
         match self.refuses {
             true => Err("the session takes no more input".into()),
@@ -178,11 +178,7 @@ impl Host for Stub {
         }
     }
 
-    async fn answer(
-        &mut self,
-        question_id: &str,
-        answer: AnswerQuestionRequest,
-    ) -> Result<(), String> {
+    async fn answer(&self, question_id: &str, answer: AnswerQuestionRequest) -> Result<(), String> {
         self.answers
             .lock()
             .unwrap()
@@ -190,12 +186,12 @@ impl Host for Stub {
         Ok(())
     }
 
-    async fn cancel(&mut self) {
+    async fn cancel(&self) {
         *self.cancels.lock().unwrap() += 1;
     }
 
     async fn subagent_steps(
-        &mut self,
+        &self,
         turn_id: &str,
         subagent_id: &str,
     ) -> Result<Vec<StepDto>, String> {
@@ -206,7 +202,7 @@ impl Host for Stub {
             .ok_or_else(|| format!("no steps for {subagent_id}"))
     }
 
-    async fn detail(&mut self, step_id: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
+    async fn detail(&self, step_id: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
         self.detail_reads
             .lock()
             .unwrap()
@@ -226,7 +222,7 @@ impl Host for Stub {
         Ok(detail)
     }
 
-    async fn steps(&mut self, turn_id: &str) -> Result<Vec<StepDto>, String> {
+    async fn steps(&self, turn_id: &str) -> Result<Vec<StepDto>, String> {
         self.step_reads.lock().unwrap().push(turn_id.to_string());
         self.steps
             .lock()
@@ -237,7 +233,7 @@ impl Host for Stub {
             .ok_or_else(|| format!("no steps for {turn_id}"))
     }
 
-    async fn lane_turn(&mut self, turn_id: &str, lane: &str) -> Result<Option<TurnDto>, String> {
+    async fn lane_turn(&self, turn_id: &str, lane: &str) -> Result<Option<TurnDto>, String> {
         Ok(self
             .lane_headers
             .iter()
@@ -246,7 +242,7 @@ impl Host for Stub {
     }
 
     async fn step_page(
-        &mut self,
+        &self,
         turn_id: &str,
         before: Option<String>,
         lane: &str,
@@ -281,11 +277,11 @@ impl Host for Stub {
         })
     }
 
-    async fn questions(&mut self) -> Result<Vec<QuestionDto>, String> {
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
         Ok(self.questions.clone())
     }
 
-    fn copy(&mut self, text: String) {
+    fn copy(&self, text: String) {
         self.copies.lock().unwrap().push(text);
     }
 }
@@ -299,13 +295,37 @@ async fn run(
     events: Vec<TermEvent>,
 ) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    let source = stream::iter(frames.into_iter().map(Ok)).chain(stream::pending());
-    let events = stream::iter(events.into_iter().chain([ctrl('c'), ctrl('c')]).map(Ok))
-        .chain(stream::pending());
-    drive(&mut terminal, source, stub, Box::pin(events), app)
+    let (source, events) = after_frames(frames, events);
+    drive(&mut terminal, source, stub, events, app)
         .await
         .unwrap();
     rows(terminal.backend().buffer())
+}
+
+type Events = std::pin::Pin<Box<dyn futures_util::Stream<Item = std::io::Result<TermEvent>>>>;
+
+/// A source of `frames`, and a stream of `events` and then two Ctrl-C
+/// that starts once the console has taken the last frame. The console
+/// takes a key and a frame in turn, so the events wait for the frames.
+fn after_frames(
+    frames: Vec<Frame>,
+    events: Vec<TermEvent>,
+) -> (impl futures_util::Stream<Item = Result<Frame>>, Events) {
+    let (taken, all_taken) = tokio::sync::oneshot::channel::<()>();
+    let mut taken = Some(taken);
+    let source = stream::iter(frames.into_iter().map(Ok)).chain(stream::poll_fn(move |_| {
+        if let Some(taken) = taken.take() {
+            let _ = taken.send(());
+        }
+        std::task::Poll::Pending
+    }));
+    let events = stream::once(all_taken)
+        .filter_map(|_| async { None })
+        .chain(stream::iter(
+            events.into_iter().chain([ctrl('c'), ctrl('c')]).map(Ok),
+        ))
+        .chain(stream::pending());
+    (source, Box::pin(events))
 }
 
 #[test]
@@ -3783,25 +3803,25 @@ fn the_wheel_reaches_every_entry_of_a_plan_on_a_short_terminal() {
 struct Bare(Vec<StepDto>);
 
 impl Host for Bare {
-    async fn send(&mut self, _: String) -> Result<(), String> {
+    async fn send(&self, _: String) -> Result<(), String> {
         Ok(())
     }
 
-    async fn answer(&mut self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
+    async fn answer(&self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
         Ok(())
     }
 
-    async fn cancel(&mut self) {}
+    async fn cancel(&self) {}
 
-    async fn steps(&mut self, _: &str) -> Result<Vec<StepDto>, String> {
+    async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
         Ok(self.0.clone())
     }
 
-    async fn questions(&mut self) -> Result<Vec<QuestionDto>, String> {
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
         Ok(Vec::new())
     }
 
-    fn copy(&mut self, _: String) {}
+    fn copy(&self, _: String) {}
 }
 
 #[tokio::test]
@@ -6064,4 +6084,508 @@ async fn a_failed_raw_read_says_why_in_the_raw_view() {
     let joined = screen.join("\n");
     assert!(joined.contains("raw temporarily unavailable"), "{screen:?}");
     assert!(!joined.contains("reading the raw"), "{screen:?}");
+}
+
+/// A host whose reads of steps never end, and which keeps what was sent.
+#[derive(Default)]
+struct Held {
+    sent: Mutex<Vec<String>>,
+}
+
+impl Host for Held {
+    async fn send(&self, text: String) -> Result<(), String> {
+        self.sent.lock().unwrap().push(text);
+        Ok(())
+    }
+
+    async fn answer(&self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn cancel(&self) {}
+
+    async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
+        std::future::pending().await
+    }
+
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
+        Ok(Vec::new())
+    }
+
+    fn copy(&self, _: String) {}
+}
+
+#[tokio::test]
+async fn a_key_and_a_click_take_effect_while_a_read_is_under_way() {
+    let mut app = App::new("s1");
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    let frames = vec![snap(
+        1,
+        vec![done("t1", "One", "first"), done("t2", "Two", "second")],
+    )];
+    // Ctrl-O opens the newest turn, and its steps are read with no end.
+    // The click is on the activity row of the first turn.
+    let mut events = vec![ctrl('o'), click(1)];
+    events.extend("hi".chars().map(|character| key(KeyCode::Char(character))));
+    events.push(key(KeyCode::Enter));
+    let (source, events) = after_frames(frames, events);
+    let host = &mut Held::default();
+
+    drive(&mut terminal, source, host, events, &mut app)
+        .await
+        .unwrap();
+
+    assert!(app.open.contains(&Item::Turn("t2".into())));
+    assert!(app.open.contains(&Item::Turn("t1".into())));
+    assert_eq!(*host.sent.lock().unwrap(), vec!["hi".to_string()]);
+}
+
+#[tokio::test]
+async fn keys_take_effect_while_the_stream_sends_updates_with_no_pause() {
+    let mut app = App::new("s1");
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    let first = stream::iter([Ok(snap(1, vec![done("t1", "One", "first")]))]);
+    let updates = stream::iter(2..).map(|rev| {
+        Ok(Frame::Update(update(
+            rev,
+            json!([{"op": "turn_upsert", "turn": done("t1", "One", "first")}]),
+        )))
+    });
+    let keys = [
+        key(KeyCode::Char('h')),
+        key(KeyCode::Char('i')),
+        key(KeyCode::Enter),
+        ctrl('c'),
+        ctrl('c'),
+    ];
+    let events = stream::iter(keys.into_iter().map(Ok)).chain(stream::pending());
+    let stub = &mut Stub::default();
+
+    drive(
+        &mut terminal,
+        first.chain(updates),
+        stub,
+        Box::pin(events),
+        &mut app,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(*stub.sent.lock().unwrap(), vec!["hi".to_string()]);
+}
+
+#[test]
+fn a_draw_renders_the_markdown_of_a_changed_block_only() {
+    let mut app = App::new("s1");
+    let said = |text: &str| {
+        step(
+            "message",
+            "m1",
+            "t1",
+            json!({"content": [{"type":"text", "text": text}], "streaming": false}),
+        )
+    };
+    let mut value = done("t1", "**Typed**\n\nPrompt tail", "Last paragraph");
+    value["shown"] = json!([said("**First**\n\nLast paragraph")]);
+    value["segments"] = json!([{"type":"message","id":"m1"}]);
+    app.frame(Frame::Snapshot(Box::new(snapshot(1, vec![value])), None));
+    draw(&app, 80, 40);
+    let renders = || crate::markdown::RENDERS.with(std::cell::Cell::get);
+
+    let before = renders();
+    let screen = draw(&app, 80, 40);
+    assert_eq!(renders(), before, "an unchanged draw renders no markdown");
+    assert!(screen.iter().any(|row| row.contains("Last paragraph")));
+
+    let before = renders();
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "item_upsert", "step": said("**First**\n\nNew paragraph")}]),
+    )));
+    let screen = draw(&app, 80, 40);
+    assert_eq!(renders(), before + 1, "only the changed message renders");
+    assert!(
+        screen.iter().any(|row| row.contains("New paragraph")),
+        "{screen:#?}"
+    );
+
+    let before = renders();
+    draw(&app, 70, 40);
+    assert!(renders() > before, "a new width renders again");
+}
+
+/// A test backend that counts the frames drawn on it.
+struct Counted(TestBackend, Arc<Mutex<usize>>);
+
+impl ratatui::backend::Backend for Counted {
+    type Error = <TestBackend as ratatui::backend::Backend>::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+    {
+        self.0.draw(content)
+    }
+
+    fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+        self.0.hide_cursor()
+    }
+
+    fn show_cursor(&mut self) -> Result<(), Self::Error> {
+        self.0.show_cursor()
+    }
+
+    fn get_cursor_position(&mut self) -> Result<ratatui::layout::Position, Self::Error> {
+        self.0.get_cursor_position()
+    }
+
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+        &mut self,
+        position: P,
+    ) -> Result<(), Self::Error> {
+        self.0.set_cursor_position(position)
+    }
+
+    fn clear(&mut self) -> Result<(), Self::Error> {
+        self.0.clear()
+    }
+
+    fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> Result<(), Self::Error> {
+        self.0.clear_region(clear_type)
+    }
+
+    fn size(&self) -> Result<ratatui::layout::Size, Self::Error> {
+        self.0.size()
+    }
+
+    fn window_size(&mut self) -> Result<ratatui::backend::WindowSize, Self::Error> {
+        self.0.window_size()
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        // A draw ends with one flush.
+        *self.1.lock().unwrap() += 1;
+        self.0.flush()
+    }
+}
+
+#[tokio::test]
+async fn the_loop_draws_the_screen_one_time_for_each_event() {
+    let draws = Arc::new(Mutex::new(0));
+    let backend = Counted(TestBackend::new(WIDTH, HEIGHT), draws.clone());
+    let mut terminal = Terminal::new(backend).unwrap();
+    let mut app = App::new("s1");
+    let frames = vec![snap(1, vec![done("t1", "One", "first")])];
+    let (source, events) = after_frames(frames, vec![key(KeyCode::Tab), key(KeyCode::Down)]);
+
+    drive(
+        &mut terminal,
+        source,
+        &mut Stub::default(),
+        events,
+        &mut app,
+    )
+    .await
+    .unwrap();
+
+    // The first draw, then one for Tab, Down and the first Ctrl-C. The
+    // second Ctrl-C leaves.
+    assert_eq!(*draws.lock().unwrap(), 4);
+}
+
+/// A host whose first read of steps waits for `release` and gives the
+/// steps of the old view. Each read after it gives the steps of the new
+/// view at once.
+struct Late {
+    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+impl Host for Late {
+    async fn send(&self, _: String) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn answer(&self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn cancel(&self) {}
+
+    async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
+        let release = self.release.lock().unwrap().take();
+        let title = match release {
+            Some(release) => {
+                let _ = release.await;
+                "Old command"
+            }
+            None => "New command",
+        };
+        Ok(vec![
+            serde_json::from_value(call("c1", "t1", title, "completed")).unwrap(),
+        ])
+    }
+
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
+        Ok(Vec::new())
+    }
+
+    fn copy(&self, _: String) {}
+}
+
+#[tokio::test]
+async fn a_read_that_ends_after_a_reconnect_leaves_the_new_view_as_it_is() {
+    let mut app = App::new("s1");
+    let mut terminal = Terminal::new(TestBackend::new(90, 30)).unwrap();
+    let mut run = one_run();
+    // A run with a message in it is read once it is on the screen.
+    run["messages"] = json!(1);
+    let value = turn("t1", "completed", json!({"segments": [run]}));
+    let (release, released) = tokio::sync::oneshot::channel();
+    let host = &mut Late {
+        release: Mutex::new(Some(released)),
+    };
+    // The old read ends once the console has taken the reconnect and read
+    // the new view. The keys come after it.
+    let (taken, all_taken) = tokio::sync::oneshot::channel::<()>();
+    let mut ends = Some((release, taken));
+    let frames = [snap(1, vec![value.clone()]), snap(2, vec![value])];
+    let source = stream::iter(frames.map(Ok)).chain(stream::poll_fn(move |_| {
+        if let Some((release, taken)) = ends.take() {
+            let _ = release.send(());
+            let _ = taken.send(());
+        }
+        std::task::Poll::Pending
+    }));
+    let keys = [key(KeyCode::Tab), ctrl('c'), ctrl('c')];
+    let events = stream::once(all_taken)
+        .filter_map(|_| async { None })
+        .chain(stream::iter(keys.map(Ok)))
+        .chain(stream::pending());
+
+    drive(&mut terminal, source, host, Box::pin(events), &mut app)
+        .await
+        .unwrap();
+
+    app.event(key(KeyCode::Enter));
+    let opened = draw(&app, 90, 30).join("\n");
+    assert!(opened.contains("New command"), "{opened}");
+    assert!(!opened.contains("Old command"), "{opened}");
+}
+
+/// A host whose detail read without raw waits for `release` and gives
+/// revision 0, and whose raw read ends at once and gives `raw_rev`.
+struct Racing {
+    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    raw_rev: u64,
+    raw_fails: bool,
+    reads: Mutex<Vec<bool>>,
+}
+
+impl Host for Racing {
+    async fn send(&self, _: String) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn answer(&self, _: &str, _: AnswerQuestionRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn cancel(&self) {}
+
+    async fn steps(&self, _: &str) -> Result<Vec<StepDto>, String> {
+        Ok(vec![
+            serde_json::from_value(call("c1", "t1", "Bash", "completed")).unwrap(),
+        ])
+    }
+
+    async fn detail(&self, _: &str, raw: bool) -> Result<ToolCallDetailDto, String> {
+        self.reads.lock().unwrap().push(raw);
+        if raw && self.raw_fails {
+            return Err("the raw read failed".to_string());
+        }
+        let rev = if raw { self.raw_rev } else { 0 };
+        let (_, mut detail) = detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "cwd": null,
+                   "output": format!("output of revision {rev}"), "exit_code": 0,
+                   "truncated": false}),
+        );
+        detail.detail_rev = rev;
+        if let Some(raw) = detail.raw.as_mut() {
+            raw.output = Some(json!({"revision": rev}));
+        }
+        if !raw {
+            let release = self.release.lock().unwrap().take();
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+            detail.raw = None;
+        }
+        Ok(detail)
+    }
+
+    async fn questions(&self) -> Result<Vec<QuestionDto>, String> {
+        Ok(Vec::new())
+    }
+
+    fn copy(&self, _: String) {}
+}
+
+/// Open the call `c1` and press `r` on a [`Racing`] host. The read without
+/// raw ends after the raw read. Gives back the app, the last screen and
+/// the reads, `true` for each raw read.
+async fn race(raw_rev: u64) -> (App, Vec<String>, Vec<bool>) {
+    race_with(raw_rev, false).await
+}
+
+/// [`race`], where the raw read fails when `raw_fails`.
+async fn race_with(raw_rev: u64, raw_fails: bool) -> (App, Vec<String>, Vec<bool>) {
+    let mut app = App::new("s1");
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let host = &mut Racing {
+        release: Mutex::new(Some(released)),
+        raw_rev,
+        raw_fails,
+        reads: Mutex::new(Vec::new()),
+    };
+    let (taken, all_taken) = tokio::sync::oneshot::channel::<()>();
+    let mut taken = Some(taken);
+    let source = stream::iter([Ok(snap(1, vec![done("t1", "Fix it", "Fixed.")]))]).chain(
+        stream::poll_fn(move |_| {
+            if let Some(taken) = taken.take() {
+                let _ = taken.send(());
+            }
+            std::task::Poll::Pending
+        }),
+    );
+    // Enter opens the call, and its read without raw waits. `r` reads the
+    // raw input and output, and that read ends first. The read without raw
+    // ends after it.
+    let keys = [
+        ctrl('o'),
+        key(KeyCode::Tab),
+        key(KeyCode::Down),
+        key(KeyCode::Enter),
+        key(KeyCode::Char('r')),
+    ];
+    let mut release = Some(release);
+    let events = stream::once(all_taken)
+        .filter_map(|_| async { None })
+        .chain(stream::iter(keys.map(Ok)))
+        .chain(stream::once(async move {
+            let _ = release.take().unwrap().send(());
+            Ok(TermEvent::FocusGained)
+        }))
+        .chain(stream::iter([ctrl('c'), ctrl('c')].map(Ok)))
+        .chain(stream::pending());
+
+    drive(&mut terminal, source, host, Box::pin(events), &mut app)
+        .await
+        .unwrap();
+
+    let reads = host.reads.lock().unwrap().clone();
+    (app, rows(terminal.backend().buffer()), reads)
+}
+
+#[tokio::test]
+async fn a_detail_read_that_ends_after_the_raw_read_keeps_the_raw_view() {
+    let (_, screen, reads) = race(0).await;
+
+    assert_eq!(reads, vec![false, true]);
+    assert!(
+        screen.iter().any(|row| row == "      raw input"),
+        "{screen:#?}"
+    );
+    assert!(
+        !screen.iter().any(|row| row.contains("reading the raw")),
+        "{screen:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_detail_read_of_an_older_revision_that_ends_last_changes_nothing() {
+    let (mut app, screen, reads) = race(1).await;
+
+    assert_eq!(reads, vec![false, true]);
+    assert!(
+        screen.iter().any(|row| row == "        \"revision\": 1"),
+        "{screen:#?}"
+    );
+    assert!(
+        !screen.iter().any(|row| row.contains("reading the raw")),
+        "{screen:#?}"
+    );
+    // Out of the raw view, the call shows the detail of revision 1.
+    app.event(key(KeyCode::Char('r')));
+    let detail = draw(&app, WIDTH, HEIGHT).join("\n");
+    assert!(detail.contains("output of revision 1"), "{detail}");
+    assert!(!detail.contains("output of revision 0"), "{detail}");
+}
+
+#[tokio::test]
+async fn a_raw_read_that_fails_before_the_detail_read_ends_still_shows_its_error() {
+    let (_, screen, reads) = race_with(0, true).await;
+
+    assert_eq!(reads, vec![false, true]);
+    assert!(
+        screen.iter().any(|row| row.contains("the raw read failed")),
+        "{screen:#?}"
+    );
+    assert!(
+        !screen.iter().any(|row| row.contains("reading the raw")),
+        "{screen:#?}"
+    );
+}
+
+/// How many times this thread rendered markdown.
+fn renders() -> usize {
+    crate::markdown::RENDERS.with(std::cell::Cell::get)
+}
+
+#[test]
+fn a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick() {
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"attention": [permission()], "steps": [permission()]}),
+    )]);
+    draw(&app, WIDTH, HEIGHT);
+
+    let before = renders();
+    draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        renders(),
+        before,
+        "an unchanged permission renders no markdown"
+    );
+
+    app.event(key(KeyCode::Down));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row == "  ❯ 2. Reject"),
+        "{screen:#?}"
+    );
+    assert_eq!(renders(), before, "a new pick renders no markdown");
+}
+
+#[test]
+fn a_draw_renders_no_markdown_again_for_an_unchanged_form_or_a_new_pick() {
+    let mut app = App::new("s1");
+    app.frame(asking());
+    app.questions_read(vec![form()]);
+    draw(&app, WIDTH, HEIGHT);
+
+    let before = renders();
+    draw(&app, WIDTH, HEIGHT);
+    assert_eq!(renders(), before, "an unchanged form renders no markdown");
+
+    app.event(key(KeyCode::Down));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row.contains("❯ 2. Next")),
+        "{screen:#?}"
+    );
+    assert_eq!(renders(), before, "a new pick renders no markdown");
 }
