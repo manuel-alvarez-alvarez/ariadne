@@ -1,6 +1,7 @@
-//! The whole screen, drawn from the state: the strip of subagent links, the
-//! transcript of turns or the steps of a subagent, the plan, the permission or the question above the input, the suggestion
-//! list, the input box and the two status rows, and over them the list of keys.
+//! The whole screen, drawn from the state: the transcript of turns or the
+//! steps of a subagent, and above the input the strip of subagent links, the
+//! plan, the permission or the question, the suggestion list, the input box and
+//! the status row, and over them the list of keys.
 
 use ratatui::Frame as Draw;
 use ratatui::layout::Rect;
@@ -74,17 +75,15 @@ impl App {
     pub fn render(&self, frame: &mut Draw) {
         let whole = frame.area();
         let width = usize::from(whole.width);
-        let strip = self.strip(width).filter(|_| whole.height > 1);
-        let bar_rows = u16::from(strip.is_some());
-        let area = Rect::new(
-            whole.x,
-            whole.y + bar_rows,
-            whole.width,
-            whole.height - bar_rows,
-        );
+        let area = whole;
         let input = self.input.height(area.width).min(area.height);
         let bottom = area.height.saturating_sub(input).min(1);
         let below = input + bottom;
+        let strip = self
+            .strip(width)
+            .filter(|_| area.height.saturating_sub(below) > 1);
+        let strip_rows = u16::from(strip.is_some());
+        let below = below + strip_rows;
         let most = (area.height.saturating_sub(below) / 2) as usize;
         let attention = self.attention_lines(width, most);
         let attention_rows = attention.len() as u16;
@@ -125,6 +124,7 @@ impl App {
             rect
         };
         let transcript_area = next(transcript);
+        let strip_area = next(strip_rows);
         let plan_area = next(plan_rows);
         let attention_area = next(attention_rows);
         let suggestions_area = next(suggested);
@@ -132,13 +132,10 @@ impl App {
         let bottom_area = next(bottom);
 
         let links = strip.map(|(line, links)| {
-            frame.render_widget(
-                Paragraph::new(line),
-                Rect::new(whole.x, whole.y, whole.width, 1),
-            );
+            frame.render_widget(Paragraph::new(line), strip_area);
             links
         });
-        self.layout.borrow_mut().strip = (whole.y, links.unwrap_or_default());
+        self.layout.borrow_mut().strip = (strip_area.y, links.unwrap_or_default());
         self.draw_transcript(frame, transcript_area);
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);

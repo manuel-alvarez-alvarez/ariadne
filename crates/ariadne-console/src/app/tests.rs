@@ -1771,7 +1771,7 @@ async fn tabbed(stub: &mut Stub, events: Vec<TermEvent>) -> (App, Vec<String>) {
 }
 
 #[test]
-fn the_top_row_is_a_strip_of_the_subagents_in_start_order_and_main_joins_it_in_a_tab() {
+fn the_row_above_the_input_is_a_strip_of_the_subagents_in_start_order_and_main_joins_it_in_a_tab() {
     let mut app = App::new("s1");
     app.frame(with_subagents(
         1,
@@ -1781,25 +1781,77 @@ fn the_top_row_is_a_strip_of_the_subagents_in_start_order_and_main_joins_it_in_a
 
     let screen = draw(&app, WIDTH, HEIGHT);
 
-    assert_eq!(screen[0], " ✓ Explore  ✗ Review", "{screen:#?}");
-    assert_eq!(
-        screen[1], "❯ Fix it",
-        "the transcript starts under the strip"
-    );
+    assert_eq!(strip_row(&screen), " ✓ Explore  ✗ Review", "{screen:#?}");
+    assert_eq!(screen[0], "❯ Fix it", "the transcript takes the top row");
     app.event(ctrl('n'));
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(screen[0], " main [✓ Explore] ✗ Review", "{screen:#?}");
+    assert_eq!(
+        strip_row(&screen),
+        " main [✓ Explore] ✗ Review",
+        "{screen:#?}"
+    );
+    let strip = screen
+        .iter()
+        .position(|row| row.starts_with(" main ["))
+        .unwrap() as u16;
     let buffer = buffer(&app, WIDTH, HEIGHT);
     assert!(
-        buffer[(7, 0)]
+        buffer[(7, strip)]
             .modifier
             .contains(ratatui::style::Modifier::REVERSED),
         "the active tab is reversed as well as bracketed"
     );
     assert!(
-        !buffer[(2, 0)]
+        !buffer[(2, strip)]
             .modifier
             .contains(ratatui::style::Modifier::REVERSED)
+    );
+}
+
+#[test]
+fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_the_permission() {
+    let mut app = App::new("s1");
+    let asked = turn(
+        "t1",
+        "running",
+        json!({"attention": [permission()], "steps": [permission()]}),
+    );
+    let mut snapshot = snapshot(1, vec![asked]);
+    snapshot.subagents = explore_and_review()
+        .iter()
+        .map(|value| serde_json::from_value(value.clone()).unwrap())
+        .collect();
+    snapshot.plans = vec![
+        serde_json::from_value(json!({
+            "plan_id": "p1", "variant": "entries",
+            "entries": [{"content": "Write it", "status": "in_progress", "priority": null}],
+            "markdown": null, "path": null, "turn_id": "t1", "removed": false,
+            "updated_at": "2026-11-27T10:00:00Z"
+        }))
+        .unwrap(),
+    ];
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+
+    let screen = draw(&app, WIDTH, HEIGHT);
+
+    let at = |prefix: &str| {
+        screen
+            .iter()
+            .position(|row| row.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} in {screen:#?}"))
+    };
+    let strip = at(" ✓ Explore");
+    let plan = at("▸ plan 0/1");
+    let permission = at("─ permission ─");
+    let input = at("❯ Tell the agent");
+    assert!(
+        strip < plan && plan < permission && permission < input,
+        "{screen:#?}"
+    );
+    assert_eq!(plan, strip + 1, "the plan line follows the strip");
+    assert!(
+        !screen[0].contains("Explore"),
+        "the top row belongs to the transcript: {screen:#?}"
     );
 }
 
@@ -1821,7 +1873,7 @@ fn a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen() {
         vec![done("t1", "Fix it", "Fixed.")],
         &explore_and_review(),
     ));
-    assert_eq!(draw(&app, 16, HEIGHT)[0], " ✓ Exp…  ✗ Rev…");
+    assert_eq!(strip_row(&draw(&app, 16, HEIGHT)), " ✓ Exp…  ✗ Rev…");
 
     let four: Vec<Value> = ["Alpha", "Beta", "Gamma", "Delta"]
         .iter()
@@ -1843,7 +1895,7 @@ fn a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen() {
         &four,
     ));
     assert_eq!(
-        draw(&app, 20, HEIGHT)[0],
+        strip_row(&draw(&app, 20, HEIGHT)),
         "  ✓ Alp…  ✓ Beta ›",
         "the tabs past the right edge are marked"
     );
@@ -1851,7 +1903,7 @@ fn a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen() {
         app.event(ctrl('n'));
     }
     assert_eq!(
-        draw(&app, 20, HEIGHT)[0],
+        strip_row(&draw(&app, 20, HEIGHT)),
         "‹[✓ Gam…] ✓ Del…",
         "the tabs past the left edge are marked"
     );
@@ -1866,16 +1918,16 @@ fn from_five_columns_the_active_tab_its_mark_and_the_edge_marks_fit_whole() {
         &explore_and_review(),
     ));
     app.event(ctrl('n'));
-    assert_eq!(draw(&app, 8, HEIGHT)[0], "‹[✓ E…]›");
-    assert_eq!(draw(&app, 5, HEIGHT)[0], "‹[✓]›");
+    assert_eq!(strip_row(&draw(&app, 8, HEIGHT)), "‹[✓ E…]›");
+    assert_eq!(strip_row(&draw(&app, 5, HEIGHT)), "‹[✓]›");
     app.event(ctrl('p'));
     // In main no link is the active one: the strip starts at the first.
-    assert_eq!(draw(&app, 5, HEIGHT)[0], "  ✓ ›");
+    assert_eq!(strip_row(&draw(&app, 5, HEIGHT)), "  ✓ ›");
 
     app.event(ctrl('n'));
     for (active, mark) in [("Explore", Some("✓")), ("Review", Some("✗"))] {
         for width in 5..=30u16 {
-            let bar = draw(&app, width, HEIGHT)[0].clone();
+            let bar = strip_row(&draw(&app, width, HEIGHT)).clone();
             let (Some(open), Some(close)) = (bar.find('['), bar.find(']')) else {
                 panic!("{active} at {width}: no whole active tab in {bar:?}");
             };
@@ -1909,7 +1961,11 @@ async fn a_click_on_a_summary_row_opens_the_tab_of_its_subagent() {
     app.event(click(u16::try_from(row).unwrap()));
 
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(screen[0], " main  ✓ Explore [✗ Review]", "{screen:#?}");
+    assert_eq!(
+        strip_row(&screen),
+        " main  ✓ Explore [✗ Review]",
+        "{screen:#?}"
+    );
     assert_eq!(count(&screen, "Review task"), 1, "{screen:#?}");
 }
 
@@ -1934,7 +1990,7 @@ async fn a_subagent_in_main_is_one_summary_row_that_does_not_open_in_place() {
     );
     let mut stub = tabbed_stub();
     let (_, screen) = tabbed(&mut stub, vec![key(KeyCode::Enter), key(KeyCode::Esc)]).await;
-    assert_eq!(screen[0], " ✓ Explore  ✗ Review", "{screen:#?}");
+    assert_eq!(strip_row(&screen), " ✓ Explore  ✗ Review", "{screen:#?}");
     assert_eq!(count(&screen, "Grep"), 0, "{screen:#?}");
     assert_eq!(count(&screen, "Explore task"), 0, "{screen:#?}");
 }
@@ -1944,7 +2000,11 @@ async fn enter_on_a_summary_row_opens_the_tab_of_its_subagent_with_the_rows_of_m
     let mut stub = tabbed_stub();
     let (_, screen) = tabbed(&mut stub, vec![key(KeyCode::Enter)]).await;
 
-    assert_eq!(screen[0], " main [✓ Explore] ✗ Review", "{screen:#?}");
+    assert_eq!(
+        strip_row(&screen),
+        " main [✓ Explore] ✗ Review",
+        "{screen:#?}"
+    );
     assert!(
         screen
             .iter()
@@ -1963,7 +2023,7 @@ fn ctrl_n_and_ctrl_p_move_between_tabs_and_escape_returns_to_main() {
         vec![done("t1", "Fix it", "Fixed.")],
         &explore_and_review(),
     ));
-    let bar = |app: &App| draw(app, WIDTH, HEIGHT)[0].clone();
+    let bar = |app: &App| strip_row(&draw(app, WIDTH, HEIGHT));
 
     app.event(ctrl('n'));
     assert_eq!(bar(&app), " main [✓ Explore] ✗ Review");
@@ -2416,6 +2476,19 @@ fn bottom_row(screen: &[String]) -> String {
         .rposition(|row| row.starts_with("───"))
         .unwrap();
     screen[rule + 1].clone()
+}
+
+/// The strip of subagent links: the row above the upper rule of the input.
+fn strip_row(screen: &[String]) -> String {
+    let rule = screen
+        .iter()
+        .rposition(|row| row.starts_with("───"))
+        .unwrap();
+    let upper = screen[..rule]
+        .iter()
+        .rposition(|row| row.starts_with("───"))
+        .unwrap();
+    screen[upper - 1].clone()
 }
 
 /// A row of `width` columns: `left` at the start and `? keys` at the end.
@@ -3909,7 +3982,7 @@ fn the_strip_links_each_running_subagent_and_each_subagent_of_the_newest_turn() 
     let mut app = App::new("s1");
     app.frame(later_turn_with_older_subagents());
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(screen[0], " ◐ Still  ✓ Fresh", "{screen:#?}");
+    assert_eq!(strip_row(&screen), " ◐ Still  ✓ Fresh", "{screen:#?}");
     assert_eq!(
         count(&screen, "Finished"),
         0,
@@ -3933,6 +4006,7 @@ fn no_strip_shows_in_main_while_no_subagent_runs_or_belongs_to_the_newest_turn()
     ));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(screen[0], "❯ Old", "{screen:#?}");
+    assert_eq!(count(&screen, "Finished"), 0, "{screen:#?}");
 }
 
 #[test]
@@ -3950,19 +4024,23 @@ fn an_open_older_subagent_shows_in_the_strip_after_a_main_link() {
         )],
     ));
     app.show(Some("old".into()));
-    assert_eq!(draw(&app, WIDTH, HEIGHT)[0], " main [✓ Finished]");
+    assert_eq!(strip_row(&draw(&app, WIDTH, HEIGHT)), " main [✓ Finished]");
 }
 
 #[test]
 fn a_click_on_a_link_of_the_strip_changes_the_tab() {
     let mut app = App::new("s1");
     app.frame(later_turn_with_older_subagents());
-    draw(&app, WIDTH, HEIGHT);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let row = screen
+        .iter()
+        .position(|row| *row == strip_row(&screen))
+        .unwrap() as u16;
     let at = |column: u16| {
         TermEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column,
-            row: 0,
+            row,
             modifiers: KeyModifiers::NONE,
         })
     };
