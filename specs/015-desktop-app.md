@@ -1737,14 +1737,11 @@ the ops of each update by id.
     choice with its description. For a form elicitation (rule 22f), the
     message also shows each question of the form: its short title where the
     form has several, its field description as Markdown, and its choices.
-    The form is the one a read of `GET /v1/sessions/{id}/questions` listed,
-    which the console keeps while it is mounted. Else the message reads it
-    once from the question's own `question` event:
-    `GET /v1/events?session=<id>&after=<the id before the step's id>&limit=1`,
-    as the step's id is that event's id. So an answered, declined or
-    cancelled form shows whole after a reopen, and in a subagent's
-    transcript too. A question whose event holds no form shows the options
-    of its step. The recommended choice has a `Recommended` mark, with its
+    The console keeps each form that a read of
+    `GET /v1/sessions/{id}/questions` listed, so the message keeps it after
+    the question closes. A question with no form read shows the options of
+    its step: the message, the first choice field and the answer (Known
+    gap). The recommended choice has a `Recommended` mark, with its
     reason where the agent gave one. A choice title with the
     case-insensitive suffix "(Recommended)" has the mark and no suffix. The answer draws as a
     User message after its question. A declined question shows one status
@@ -1756,8 +1753,6 @@ the ops of each update by id.
     `::shows one status line in a declined or a cancelled question`,
     `::draws a question of a turn without segments the same way, before the answer`,
     `::marks a choice whose label ends with (Recommended) where the step names no recommendation`,
-    `::draws the whole form of a closed question after a reopen, read from the question's own event`,
-    `::draws the whole form of a question in a subagent's transcript`,
     `ui/src/features/sessions/console/form-card.test.tsx::draws every question of a form in the transcript, and keeps it after its own answer`).
 95. The composer is the one of rules 22, 22b, 22e and 23c. A sent
     prompt shows `queued` until a newer console turn holds its text: the
@@ -3313,6 +3308,15 @@ Stepper acceptance for rule 22f:
   `ui/src/features/goals/attention-forms.test.tsx::answers one Claude question with its companion and Recommended badge in place`.
 
 ## Known gap
+
+A closed form of several questions loses its later questions after the
+console opens again (rule 94a). The UI reads a session through the
+trajectory routes alone, and the trajectory step of an ACP form holds the
+form's message and its first choice field alone. The open-questions list
+holds open questions only. So such a message shows the message, the first
+choice field and the answer, and no field descriptions or later questions.
+The task "Trajectory: a question step holds its whole form, and both
+consoles draw it" adds the form to the step and removes this gap.
 
 The goal panel, the session panel, the session detail view, the sessions
 screen, the task card, the goal actions and the attention list

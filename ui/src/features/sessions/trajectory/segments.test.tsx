@@ -17,7 +17,7 @@ it("shows whole messages and answered questions between tool runs", () => {
     { type: "message", id: message.id },
     { type: "question", id: question.id },
   ]
-  renderScreen(
+  render(
     <TurnView
       host="local"
       sessionId="session"
@@ -30,7 +30,6 @@ it("shows whole messages and answered questions between tool runs", () => {
       onToggle={() => {}}
       onEarlier={() => {}}
     />,
-    { route: null },
   )
   expect(screen.getByRole("article").querySelector("time")?.getAttribute("datetime")).toBe(
     turn.started_at,
@@ -75,7 +74,7 @@ it("shows the seat brief above the whole prompt with actor labels and untrusted 
 import { fireEvent, waitFor } from "@testing-library/react"
 import { beforeEach, vi } from "vitest"
 import type { StepDto, TurnDto } from "@/api"
-import { daemonFetch, renderScreen } from "@/test/harness"
+import { daemonFetch } from "@/test/harness"
 import { anId, aToolStep } from "@/test/trajectory"
 
 beforeEach(() => {
@@ -95,9 +94,9 @@ function renderTurn(turn: TurnDto, overrides: Partial<React.ComponentProps<typeo
     onEarlier: vi.fn(),
     ...overrides,
   } as React.ComponentProps<typeof TurnView>
-  const view = renderScreen(<TurnView {...props} />, { route: null })
+  const view = render(<TurnView {...props} />)
   return {
-    container: document.body,
+    ...view,
     props,
     update: (next: Partial<typeof props>) => view.rerender(<TurnView {...props} {...next} />),
   }

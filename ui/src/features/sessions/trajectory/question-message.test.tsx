@@ -6,21 +6,18 @@
  * and the answer as a User message after it.
  */
 
-import { cleanup, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, render, screen, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 
 import type { TurnDto } from "@/api"
-import { anAgentEvent } from "@/test/fixtures"
-import { daemonFetch, renderScreen } from "@/test/harness"
-import { aMessageStep, aQuestionStep, aSnapshot, aTurn, text } from "@/test/trajectory"
+import { aMessageStep, aQuestionStep, aTurn, text } from "@/test/trajectory"
 
-import { LaneTranscript } from "./lane-transcript"
 import { TurnView } from "./turn-view"
 
 afterEach(cleanup)
 
 function renderTurn(turn: TurnDto) {
-  renderScreen(
+  return render(
     <TurnView
       host="local"
       sessionId="session"
@@ -33,9 +30,7 @@ function renderTurn(turn: TurnDto) {
       onToggle={vi.fn()}
       onEarlier={vi.fn()}
     />,
-    { route: null },
   )
-  return { container: document.body }
 }
 
 /** The messages of the transcript, in the order they are drawn: their actor labels. */
@@ -177,107 +172,3 @@ it("marks a choice whose label ends with (Recommended) where the step names no r
   )
   expect(choices.map((one) => one.textContent)).toEqual(["PostgresRecommended", "SQLite"])
 })
-
-it("draws the whole form of a closed question after a reopen, read from the question's own event", async () => {
-  for (const [state, answer] of [
-    ["answered", "question_0: SQLite"],
-    ["declined", null],
-    ["cancelled", null],
-  ] as const) {
-    const turn = aTurn()
-    // An ACP form as the daemon folds it: the message, and the first choice field alone.
-    const question = formStep(turn, { state, answer })
-    const asked: URL[] = []
-    daemonFetch.mockImplementation(async (input: Request) => {
-      const url = new URL(input.url)
-      asked.push(url)
-      return Response.json([formEvent(question.id)])
-    })
-    renderTurn(turn)
-
-    await wholeForm(screen.getByRole("region", { name: "Question message" }))
-    expect(asked.map((url) => url.pathname)).toEqual(["/v1/events"])
-    expect(Object.fromEntries(asked[0]?.searchParams ?? [])).toEqual({
-      session: "session",
-      after: "01QSTEP000000000000000000Z",
-      limit: "1",
-    })
-    cleanup()
-  }
-})
-
-it("draws the whole form of a question in a subagent's transcript", async () => {
-  const turn = aTurn({ lane: "sub1" })
-  const question = formStep(turn, { lane: "sub1", state: "answered", answer: "question_0: SQLite" })
-  daemonFetch.mockImplementation(async (input: Request) =>
-    new URL(input.url).pathname === "/v1/events"
-      ? Response.json([formEvent(question.id)])
-      : Response.json(aSnapshot([turn])),
-  )
-  renderScreen(
-    <LaneTranscript host="local" sessionId="session" lane="sub1" live={{}} now={turn.started_at} />,
-    { route: null },
-  )
-
-  await wholeForm(await screen.findByRole("region", { name: "Question message" }))
-})
-
-/** The question step of an ACP form as the daemon folds it, shown in its turn. */
-function formStep(turn: TurnDto, overrides: Partial<ReturnType<typeof aQuestionStep>>) {
-  const question = aQuestionStep(turn.id, {
-    id: "01QSTEP0000000000000000010",
-    request_id: "Q1",
-    question: "Please answer the following questions.",
-    options: [{ id: "SQLite", label: "SQLite" }],
-    ...overrides,
-  })
-  turn.shown = [question]
-  turn.segments = [{ type: "question", id: question.id }]
-  return question
-}
-
-/** The `question` event of an ACP form of two questions, as `GET /v1/events` gives it. */
-function formEvent(id: string) {
-  return anAgentEvent({
-    id,
-    session_id: "session",
-    kind: "question",
-    payload: {
-      question: {
-        id: "Q1",
-        session_id: "session",
-        message: "Please answer the following questions.",
-        created_at: "2026-11-25T10:00:00Z",
-        schema: {
-          type: "object",
-          properties: {
-            question_0: {
-              type: "string",
-              title: "Database",
-              description: "Choose **storage**",
-              oneOf: [{ const: "SQLite", title: "SQLite (Recommended)" }],
-            },
-            question_0_custom: { type: "string", title: "Other" },
-            question_1: {
-              type: "array",
-              title: "Extras",
-              description: "Choose _extras_",
-              items: { anyOf: [{ const: "CI", title: "CI", description: "Runs the checks" }] },
-            },
-          },
-        },
-      },
-    },
-  })
-}
-
-/** Each question of the form, its description and its choices, drawn in the message. */
-async function wholeForm(message: HTMLElement) {
-  await waitFor(() => expect(within(message).getByText("extras").tagName).toBe("EM"))
-  expect(within(message).getByText("storage").tagName).toBe("STRONG")
-  expect(
-    within(message)
-      .getAllByRole("listitem")
-      .map((one) => one.textContent),
-  ).toEqual(["SQLiteRecommended", "CIRuns the checks"])
-}
