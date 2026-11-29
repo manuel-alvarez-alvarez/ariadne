@@ -127,7 +127,7 @@ it("discards a stopped setup after a confirmation that says the remote files sta
   renderScreen(<HostsPage />)
 
   await waitFor(() => expect(row("builder")).toBeTruthy())
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(within(row("builder")).getByRole("button", { name: "Discard setup" }))
   const dialog = await screen.findByRole("dialog", { name: "Discard the setup of builder?" })
   expect(within(dialog).getByText(/Files on the remote machine stay/)).toBeTruthy()
@@ -148,7 +148,7 @@ it("updates a machine with no name or SSH input, the programs of this machine an
   renderScreen(<HostsPage />)
 
   await waitFor(() => expect(row("box")).toBeTruthy())
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(within(row("box")).getByRole("button", { name: "Update" }))
 
   const dialog = await screen.findByRole("dialog", { name: "Update box" })
@@ -200,7 +200,9 @@ it("sends tools alone when the programs are not selected, and says why it waits 
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "GitHub CLI" }))
   expect(within(dialog).getByText("Select the programs or a tool.")).toBeTruthy()
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "Claude" }))
-  await userEvent.setup().click(within(dialog).getByRole("button", { name: "Update" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(within(dialog).getByRole("button", { name: "Update" }))
 
   await waitFor(() =>
     expect(
@@ -227,7 +229,7 @@ it("lets a failed update change its selections and try again", async () => {
   renderScreen(<HostsPage />)
 
   await waitFor(() => expect(row("box")).toBeTruthy())
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(within(row("box")).getByRole("button", { name: "Update" }))
   const dialog = await screen.findByRole("dialog", { name: "Update box" })
   expect(await within(dialog).findByText("health check failed")).toBeTruthy()

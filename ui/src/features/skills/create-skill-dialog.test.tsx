@@ -65,7 +65,7 @@ describe("the document", () => {
   })
 
   it("follows the name until the document is touched, so nobody types it twice", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderDialog()
 
     await user.type(within(dialog()).getByLabelText("Name"), "api-design")
@@ -76,7 +76,7 @@ describe("the document", () => {
 
 describe("creating", () => {
   it("refuses a skill with no name, before the daemon is asked", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderDialog()
 
     await user.click(within(dialog()).getByRole("button", { name: "Create skill" }))
@@ -86,7 +86,7 @@ describe("creating", () => {
   })
 
   it("sends the name and the whole document, and hands the new skill back", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { onCreated, onOpenChange } = renderDialog()
 
     await user.type(within(dialog()).getByLabelText("Name"), "  api-design  ")
@@ -106,7 +106,7 @@ describe("creating", () => {
   })
 
   it("puts a name already taken on the name field", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => errorResponse(409, "conflict", "skill coding is taken"))
     const { onOpenChange } = renderDialog()
 
@@ -119,7 +119,7 @@ describe("creating", () => {
   })
 
   it("shows any other refusal on the dialog itself", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => errorResponse(400, "invalid", "The frontmatter names no skill."))
     renderDialog()
 

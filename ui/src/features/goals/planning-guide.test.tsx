@@ -38,7 +38,9 @@ it.each<[Partial<SessionDto>, string]>([
 ])("words a recorded %j session as %s", async (overrides, headline) => {
   const open = mount([orchestrator(overrides)])
   expect(await screen.findByText(headline)).toBeTruthy()
-  await userEvent.click(screen.getByRole("button", { name: "Open orchestrator conversation" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: "Open orchestrator conversation" }))
   expect(open).toHaveBeenCalledWith("orch")
 })
 

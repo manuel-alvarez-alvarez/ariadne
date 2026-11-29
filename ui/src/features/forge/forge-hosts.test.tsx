@@ -75,7 +75,7 @@ it("merges the pull requests of every host under All, and opens a panel on its r
       .filter(Boolean),
   ).toEqual(["Open #43 Box fix", "Open #42 Local fix"])
 
-  await userEvent.click(boxRow)
+  await userEvent.setup({ delay: null }).click(boxRow)
   expect(location.url).toContain("host=box")
   expect(await screen.findByText("Unanswered comments")).toBeTruthy()
 })
@@ -141,10 +141,14 @@ it("offers the hosts where the repository is registered in the model picker of S
     { route: "/forge/pull-requests?pr=pull-box&host=box" },
   )
 
-  await userEvent.click(await screen.findByRole("button", { name: "Start review" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("button", { name: "Start review" }))
   const dialog = await screen.findByRole("dialog", { name: "Start an Ariadne review" })
   expect(within(dialog).queryByRole("combobox", { name: "Host" })).toBeNull()
-  await userEvent.click(within(dialog).getByRole("button", { name: "Model" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(within(dialog).getByRole("button", { name: "Model" }))
   const hostsColumn = await screen.findByRole("listbox", { name: "Hosts" })
   const rows = within(hostsColumn).getAllByRole("option")
   expect(rows.map((option) => option.textContent)).toEqual(["box", "local"])
@@ -152,7 +156,7 @@ it("offers the hosts where the repository is registered in the model picker of S
   const modelReads = () =>
     seen.filter((request) => request.url.pathname === "/v1/models").map((request) => request.origin)
   expect(modelReads()).toEqual(["http://box.test:7676"])
-  await userEvent.click(within(hostsColumn).getByText("local"))
+  await userEvent.setup({ delay: null }).click(within(hostsColumn).getByText("local"))
   await waitFor(() => expect(modelReads()).toContain("http://127.0.0.1:7676"))
 })
 
@@ -363,20 +367,26 @@ it("offers the hosts of the repository in the model picker of Start babysit, and
     { route: "/forge/pull-requests?pr=pull-box&host=box" },
   )
 
-  await userEvent.click(await screen.findByRole("button", { name: "Start babysit" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("button", { name: "Start babysit" }))
   const dialog = await screen.findByRole("dialog", { name: "Start Ariadne babysitting" })
   expect(within(dialog).queryByRole("combobox", { name: "Host" })).toBeNull()
-  await userEvent.click(within(dialog).getByRole("button", { name: "Model" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(within(dialog).getByRole("button", { name: "Model" }))
   const hostsColumn = await screen.findByRole("listbox", { name: "Hosts" })
   expect(
     within(hostsColumn)
       .getAllByRole("option")
       .map((option) => option.textContent),
   ).toEqual(["box", "local"])
-  await userEvent.click(within(hostsColumn).getByText("local"))
-  await userEvent.click(await screen.findByText("stub:local-model"))
-  await userEvent.keyboard("{Escape}")
-  await userEvent.click(within(dialog).getByRole("button", { name: "Start babysit" }))
+  await userEvent.setup({ delay: null }).click(within(hostsColumn).getByText("local"))
+  await userEvent.setup({ delay: null }).click(await screen.findByText("stub:local-model"))
+  await userEvent.setup({ delay: null }).keyboard("{Escape}")
+  await userEvent
+    .setup({ delay: null })
+    .click(within(dialog).getByRole("button", { name: "Start babysit" }))
 
   await waitFor(() =>
     expect(
@@ -429,16 +439,22 @@ it("opens the new session on the host Start review picked, not on the panel's ho
     { route: "/forge/pull-requests?pr=pull-box&host=box" },
   )
 
-  await userEvent.click(await screen.findByRole("button", { name: "Start review" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("button", { name: "Start review" }))
   const dialog = await screen.findByRole("dialog", { name: "Start an Ariadne review" })
-  await userEvent.click(within(dialog).getByRole("button", { name: "Model" }))
-  await userEvent.click(
-    within(await screen.findByRole("listbox", { name: "Hosts" })).getByText("local"),
-  )
+  await userEvent
+    .setup({ delay: null })
+    .click(within(dialog).getByRole("button", { name: "Model" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(within(await screen.findByRole("listbox", { name: "Hosts" })).getByText("local"))
   const models = await screen.findByRole("listbox", { name: "Models" })
-  await userEvent.click(within(models).getByText("stub:review-model"))
-  await userEvent.keyboard("{Escape}")
-  await userEvent.click(within(dialog).getByRole("button", { name: "Start review" }))
+  await userEvent.setup({ delay: null }).click(within(models).getByText("stub:review-model"))
+  await userEvent.setup({ delay: null }).keyboard("{Escape}")
+  await userEvent
+    .setup({ delay: null })
+    .click(within(dialog).getByRole("button", { name: "Start review" }))
 
   await waitFor(() => expect(location.url).toContain("session=session-local"))
   expect(location.url).not.toContain("host=box")
@@ -538,7 +554,7 @@ it("opens the panel on the host that holds Ariadne work", async () => {
   const view = renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
   const row = await screen.findByRole("row", { name: "Open #42 New title" })
   await waitFor(() => expect(within(row).getByTitle("Host").textContent).toBe("box"))
-  await userEvent.click(row)
+  await userEvent.setup({ delay: null }).click(row)
   expect(view.location.url).toContain("pr=repo-box%3A42")
   expect(view.location.url).toContain("host=box")
 })
@@ -549,7 +565,9 @@ it("opens the panel on local when no host holds Ariadne work", async () => {
     box: { "/v1/repositories": [BOX_REPO], "/v1/pull-requests": page([onBox]) },
   })
   const again = renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
-  await userEvent.click(await screen.findByRole("row", { name: "Open #42 New title" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("row", { name: "Open #42 New title" }))
   expect(again.location.url).toContain("pr=repo-local%3A42")
   expect(again.location.url).not.toContain("host=")
 })
@@ -688,7 +706,9 @@ it.each([
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: "Create goal" })).toHaveLength(1),
     )
-    await userEvent.click(screen.getByRole("button", { name: "Create goal" }))
+    await userEvent
+      .setup({ delay: null })
+      .click(screen.getByRole("button", { name: "Create goal" }))
     const dialog = await screen.findByRole("dialog")
     expect(
       within(dialog).getByRole("button", { name: "Orchestrator runs on" }).textContent,

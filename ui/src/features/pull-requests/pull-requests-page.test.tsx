@@ -79,7 +79,9 @@ it("renders rows, updates from an event, and opens the floating panel", async ()
   )
   expect(await screen.findByText("Passing")).toBeTruthy()
   expect(screen.getByRole("button", { name: "Actions for #42" })).toBeTruthy()
-  await userEvent.click(screen.getByRole("row", { name: "Open #42 Fix widgets" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("row", { name: "Open #42 Fix widgets" }))
   expect(location.url).toBe("/forge/pull-requests?pr=repo%3A42")
   expect(await screen.findByText("Unanswered comments")).toBeTruthy()
 })
@@ -112,10 +114,12 @@ it("lists every open request by default, narrows to mine or to review requests, 
   expect(roles()).toContain(null)
   expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true")
 
-  await userEvent.click(screen.getByRole("button", { name: "Mine" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Mine" }))
   await waitFor(() => expect(roles()).toContain("author"))
   expect(location.url).toBe("/forge/pull-requests?role=author")
-  await userEvent.click(screen.getByRole("button", { name: "Review requests" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: "Review requests" }))
   await waitFor(() =>
     expect(lists().some((p) => p.get("role") === "reviewer" && p.get("requested") === "true")).toBe(
       true,
@@ -138,10 +142,14 @@ it("filters and refreshes through the same routes as the CLI", async () => {
   })
   renderScreen(<PullRequestsPage />)
   await screen.findByRole("link", { name: /^Pull request #42\b/ })
-  await userEvent.click(screen.getByRole("combobox", { name: "Filter by repository" }))
-  await userEvent.click(await screen.findByRole("option", { name: "acme/widgets" }))
-  await userEvent.click(screen.getByRole("button", { name: "Mine" }))
-  await userEvent.click(screen.getByRole("button", { name: "Refresh" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("combobox", { name: "Filter by repository" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("option", { name: "acme/widgets" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Mine" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Refresh" }))
   await waitFor(() => expect(requests.some((r) => r.method === "POST")).toBe(true))
   expect(
     requests.some(
@@ -174,7 +182,7 @@ it("opens a request's session panel from its row and shows its unanswered commen
   // A request with no session yet has nothing to open.
   expect(screen.queryByRole("link", { name: "Open the session of #7" })).toBeNull()
   expect(link.closest("tr")?.textContent).toContain(String(pull.unanswered_comments))
-  await userEvent.click(link)
+  await userEvent.setup({ delay: null }).click(link)
   expect(location.url).toBe(`/forge/pull-requests?session=${row.session_id}`)
 })
 
@@ -293,8 +301,12 @@ it("offers a refresh only while a repository in view polls or its webhook is dow
   // The live webhook brings every change on its own.
   await waitFor(() => expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull())
 
-  await userEvent.click(screen.getByRole("combobox", { name: "Filter by repository" }))
-  await userEvent.click(await screen.findByRole("option", { name: "acme/gadgets" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("combobox", { name: "Filter by repository" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("option", { name: "acme/gadgets" }))
   expect(await screen.findByRole("button", { name: "Refresh" })).toBeTruthy()
 })
 

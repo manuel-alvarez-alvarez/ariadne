@@ -41,7 +41,7 @@ it("shows the agent icon, the model and the effort on the trigger", () => {
 })
 
 it("puts a search box and a Show disabled switch above the agent, model and effort columns", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker()
 
   await openPicker(user)
@@ -61,7 +61,7 @@ it("puts a search box and a Show disabled switch above the agent, model and effo
 
 it("lists each agent with a shown model, with its icon, in catalog order", async () => {
   stubIcons({ "opencode-acp": "https://cdn.example/opencode-acp.svg" })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker()
 
   await openPicker(user)
@@ -79,7 +79,7 @@ it("lists each agent with a shown model, with its icon, in catalog order", async
 })
 
 it("fills the model column with the picked agent's models, each with its id and description", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker()
 
   await openPicker(user)
@@ -95,7 +95,7 @@ it("fills the model column with the picked agent's models, each with its id and 
 })
 
 it("fills the effort column from the picked model, and an effort pick completes the choice", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker()
 
   await openPicker(user)
@@ -115,7 +115,7 @@ it("fills the effort column from the picked model, and an effort pick completes 
 })
 
 it("picks the agent's own effort as auto", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker({ model: "claude-agent-acp:claude-sonnet-5", effort: "medium" })
 
   await openPicker(user)
@@ -125,7 +125,7 @@ it("picks the agent's own effort as auto", async () => {
 })
 
 it("opens on the current pin, with its agent, model and effort selected", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker({ model: "claude-agent-acp:claude-sonnet-5", effort: "xhigh" })
 
   await openPicker(user)
@@ -136,7 +136,7 @@ it("opens on the current pin, with its agent, model and effort selected", async 
 })
 
 it("shows turned-off models only with the switch on, muted and marked off", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker()
 
   await openPicker(user)
@@ -161,7 +161,7 @@ it("shows turned-off models only with the switch on, muted and marked off", asyn
 })
 
 it("opens a turned-off pin with the switch turned on, and hides it once the switch is off", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker({ model: "claude-agent-acp:claude-opus-3" })
 
   await openPicker(user)
@@ -183,7 +183,7 @@ it("opens a turned-off pin with the switch turned on, and hides it once the swit
 })
 
 it("keeps the switch across opens, pickers and restarts", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { rerender } = renderPicker()
 
   await openPicker(user)
@@ -218,7 +218,7 @@ it("keeps the switch across opens, pickers and restarts", async () => {
 })
 
 it("replaces the agent and model columns with one list of every matching model, on and off", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker()
 
   await openPicker(user)
@@ -240,7 +240,7 @@ it("replaces the agent and model columns with one list of every matching model, 
 })
 
 it("finds a model by what its agent said about it", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker()
 
   await openPicker(user)
@@ -250,7 +250,7 @@ it("finds a model by what its agent said about it", async () => {
 })
 
 it("clears the search on a pick and shows the columns on that agent and model", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const pin = renderPicker()
 
   await openPicker(user)
@@ -273,7 +273,7 @@ it("clears the search on a pick and shows the columns on that agent and model", 
 })
 
 it("keeps the catalog skeleton, not the empty message, while a search waits for the catalog", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPicker({ catalog: false })
   await openPicker(user)
   await search(user, "sonnet")

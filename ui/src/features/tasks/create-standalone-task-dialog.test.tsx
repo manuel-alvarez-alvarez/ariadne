@@ -39,7 +39,7 @@ function stubDaemon(hosts = [LOCAL, BOX]) {
 
 it("offers No workflow first, and one staffing row with no column under it", async () => {
   stubDaemon()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
 
   const workflow = await screen.findByRole("combobox", { name: "Workflow" })
@@ -56,7 +56,7 @@ it("offers No workflow first, and one staffing row with no column under it", asy
 
 it("staffs one row for each column of the picked workflow", async () => {
   stubDaemon()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
 
   await user.click(await screen.findByRole("combobox", { name: "Workflow" }))
@@ -76,7 +76,7 @@ it("has no dependency field", async () => {
 
 it("offers the ready hosts, starting on this machine", async () => {
   stubDaemon([LOCAL, BOX, { ...BOX, name: "cold", status: "down" }])
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
 
   const host = await screen.findByRole("combobox", { name: "Host" })
@@ -100,7 +100,7 @@ it("picks the repository by search in the field the goal dialog uses", async () 
     },
     [LOCAL, BOX],
   )
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
 
   const field = await screen.findByRole("combobox", { name: "Repository" })
@@ -132,7 +132,7 @@ it("creates the task in the repository with no workflow, on this machine", async
     [LOCAL, BOX],
   )
   const onCreated = vi.fn()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} onCreated={onCreated} />)
 
   await user.type(await screen.findByLabelText("Title"), "Fix the typo")
@@ -157,7 +157,7 @@ it("creates the task in the repository with no workflow, on this machine", async
 
 it("asks for a repository before it creates anything", async () => {
   const seen = stubDaemon()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
 
   await user.type(await screen.findByLabelText("Title"), "No repository")
@@ -191,7 +191,7 @@ it("shows the daemon's reason when it refuses the host", async () => {
     [LOCAL, BOX],
   )
   const onCreated = vi.fn()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} onCreated={onCreated} />)
 
   fireEvent.change(await screen.findByLabelText("Title"), { target: { value: "Far task" } })
@@ -232,14 +232,14 @@ function stubTwoHosts() {
 }
 
 async function pickWorkflow() {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(await screen.findByRole("combobox", { name: "Workflow" }))
   await user.click(await screen.findByRole("option", { name: "build-test" }))
   await screen.findByRole("button", { name: "Test runs on" })
 }
 
 async function pickHost(name: string) {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(screen.getByRole("combobox", { name: "Host" }))
   await user.click(await screen.findByRole("option", { name }))
 }
@@ -306,7 +306,7 @@ it("keeps Create task disabled while the hosts list loads, with the form filled"
       "/v1/acp-agents": [],
     },
   })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
 
   await user.type(await screen.findByLabelText("Title"), "Fix the typo")

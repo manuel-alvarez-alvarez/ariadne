@@ -64,7 +64,7 @@ it("defaults the goal dialog to the picked host, and reads that host only", asyn
 })
 
 it("reloads the lists of the new host when the goal dialog's host changes", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   useSettingsStore.setState({ hostFilter: "box" })
   const seen = stubHosts({
     local: { "/v1/repositories": [], "/v1/models": [], "/v1/workflows": [] },
@@ -102,7 +102,7 @@ async function pickModel(user: ReturnType<typeof userEvent.setup>, id: string) {
 const EFFORT_MODEL = aModel({ efforts: [anEffort({ id: "low" }), anEffort({ id: "high" })] })
 
 it("clears the model and the effort when the goal dialog's host changes", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const answers = {
     "/v1/repositories": [aRepository({ id: "r-box", path: "/src/box-repo" })],
     "/v1/models": [EFFORT_MODEL],
@@ -138,7 +138,7 @@ it("clears the model and the effort when the goal dialog's host changes", async 
 })
 
 it("sends no effort for a model picked again after the goal dialog's host changes", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const answers = {
     "/v1/repositories": [aRepository({ id: "r-box", path: "/src/box-repo" })],
     "/v1/models": [EFFORT_MODEL],
@@ -168,7 +168,7 @@ it("sends no effort for a model picked again after the goal dialog's host change
 })
 
 async function warnsAndCreates(state: "failed" | "pending", error: string | null) {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   useSettingsStore.setState({ hostFilter: "box" })
   const behind = { ...BOX, sync: { ...BOX.sync, state, error } }
   let created = false
@@ -210,7 +210,7 @@ it("warns in the goal dialog of a host whose sync is pending, and still creates"
   warnsAndCreates("pending", null))
 
 it("names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   toasted.mockClear()
   useSettingsStore.setState({ hostFilter: "local" })
   stubHosts({
@@ -243,7 +243,7 @@ it("names the host in the toast of a goal created on a named host, and offers al
 })
 
 it("clears the repositories and the workflow when the picker's host changes, and keeps the picker last", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const answers = {
     "/v1/repositories": [
       aRepository({ id: "r-one", path: "/src/one-repo", default_workflow: "wf-one" }),

@@ -49,7 +49,7 @@ function mountShell(screenElement: ReactNode = <div />) {
   // The tree brings its own router, so the harness only wraps it in the query
   // client and the tooltip provider the shell's own pieces need.
   renderScreen(<RouterProvider router={router} />, { route: null })
-  return { user: userEvent.setup(), aside: () => document.querySelector("aside") }
+  return { user: userEvent.setup({ delay: null }), aside: () => document.querySelector("aside") }
 }
 
 it("shows the navigation in full until it is folded away", () => {

@@ -336,7 +336,7 @@ it("marks cached remote task progress as stale", async () => {
 })
 
 it("keeps remote task progress while cancellation is pending", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const task = aTask({
     status: "in_progress",
     host: "worker",

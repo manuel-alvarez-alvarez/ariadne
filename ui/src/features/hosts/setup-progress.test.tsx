@@ -98,7 +98,7 @@ it("resumes the setup from Check again and shows the progress it answers with", 
   expect(document.getElementById(check.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
     "Start the Ariadne service",
   )
-  await userEvent.setup().click(check)
+  await userEvent.setup({ delay: null }).click(check)
 
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toBe(
@@ -190,7 +190,7 @@ it("offers Skip beside the manual work of a failed tool, shows it skipped, and c
     "Install GitHub CLI",
   )
   expect(screen.queryByRole("button", { name: "Continue setup" })).toBeNull()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(skip)
 
   const steps = await screen.findByRole("list", { name: "Setup steps" })

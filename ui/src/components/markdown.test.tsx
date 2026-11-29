@@ -38,6 +38,6 @@ it("offers the trust tooltip on keyboard focus", async () => {
   const { container } = render(<Markdown>{"<<<untrusted>>>unsafe<<<end untrusted>>>"}</Markdown>)
   const mark = container.querySelector("mark")
   expect(mark?.tabIndex).toBe(0)
-  await userEvent.tab()
+  await userEvent.setup({ delay: null }).tab()
   expect((await screen.findByText("Untrusted content")).textContent).toBe("Untrusted content")
 })

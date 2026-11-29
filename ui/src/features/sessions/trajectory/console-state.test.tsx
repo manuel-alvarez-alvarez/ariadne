@@ -168,7 +168,7 @@ function aCompaction(turnId: string): CompactionStep {
 }
 
 it("shows one plan line above the composer while a plan has an open entry, and a finished plan in its turn", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const plan = aPlan(turn.id, ["completed", "in_progress", "pending"])
   const { source } = renderConsole(aSnapshot([turn], { plans: [plan] }))
@@ -609,7 +609,7 @@ it("counts no running subagent in the status row, and draws no bar of views for 
 })
 
 it("always shows a warning, an error and a compaction in their turn, and an info notice in the fold alone", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const info = aNote(turn.id, "info", "Session started")
   const warning = aNote(turn.id, "warning", "Rate limited · retrying")
@@ -637,7 +637,7 @@ it("always shows a warning, an error and a compaction in their turn, and an info
 })
 
 it("marks an answered permission on the row of its call, with who decided", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const allowed = aPermissionStep(turn.id, {
     state: "answered",
@@ -692,7 +692,7 @@ it("shows the title that the agent gives as the subtitle of the console", () => 
 })
 
 it("finds the text of the loaded turns and the loaded steps", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const older = aTurn({ answer: text("Fixed it first") })
   const turn = aTurn()
   const tool = aToolStep(turn.id, { subject: "npm test -- login" })
@@ -737,7 +737,7 @@ it("counts a displayed final answer once", () => {
 })
 
 it("finds the shown prompt of a daemon turn, not its seat brief", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({
     prompt: {
       brief: null,
@@ -799,7 +799,7 @@ async function keptView(mount: "console" | "session view") {
 }
 
 it("keeps the draft, the scroll place and the open folds through expand and collapse", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const kept = await keptView("console")
 
   await user.click(screen.getByRole("button", { name: "Expand the console" }))
@@ -812,7 +812,7 @@ it("keeps the draft, the scroll place and the open folds through expand and coll
 })
 
 it("keeps the draft, the scroll place and the open folds through a change of tab", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const kept = await keptView("session view")
 
   await user.click(screen.getByRole("tab", { name: "Agent activity" }))
@@ -879,7 +879,7 @@ it("shows the warnings and the compaction of a closed turn from its notices, and
 })
 
 it("counts the notices of a turn that its notices do not hold in one row, which opens the steps of the turn", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const warning = aNote(turn.id, "warning", "Rate limited · retrying")
   const older = aNote(turn.id, "warning", "Pin fell back to sonnet")
@@ -973,7 +973,7 @@ it("puts the find icon in the header row and opens the find pane below it", () =
 })
 
 it("marks only what a person or the AI allowed, or anything rejected, and says who in the detail", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const answer = (option_id: string, label: string, decided_by: string) =>
     aPermissionStep(turn.id, { state: "answered", answer: { option_id, label, decided_by } })

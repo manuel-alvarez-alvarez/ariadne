@@ -124,7 +124,7 @@ function Selected() {
 }
 
 it("picks All, local or a named host with its status, and keeps the pick", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({}, [LOCAL, BOX, FAR])
   renderScreen(
     <>
@@ -174,7 +174,7 @@ it("shows the host picker for a named host that is down", async () => {
 })
 
 it("shows a host with a socket path as not reachable, never as ready", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({}, [LOCAL, { ...FAR, status: "ready", endpoint: "/run/ariadned.sock", error: null }])
   renderScreen(<HostPicker />)
 
@@ -253,7 +253,7 @@ it("shows the daemon version and uptime of each reachable host, from its stream'
 })
 
 it("shows the app's stream state of a named host's row while the stream is not connected", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({}, [LOCAL, BOX])
   renderScreen(<HostPicker />)
   await user.click(await screen.findByRole("button", { name: "Host" }))
@@ -269,7 +269,7 @@ it("shows the app's stream state of a named host's row while the stream is not c
 })
 
 it("shows a pending or failed sync of a named host's row, and the error of a failed one", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const sync = (state: "pending" | "failed", error: string | null) => ({
     state,
     error,
@@ -329,7 +329,7 @@ it("marks the trigger of All hosts while a listed host is not reachable or its s
 const RECONNECT = (name: string) => `/v1/hosts/${name}/reconnect`
 
 it("reconnects a named host from each picker row, in each status, and picks nothing", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const seen = stubHosts(
     {
       local: {
@@ -365,7 +365,7 @@ it("reconnects a named host from each picker row, in each status, and picks noth
 })
 
 it("reconnects a host from its Hosts row, disabled while it runs, and shows the new status", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const hosts = [LOCAL, BOX, FAR]
   const seen = stubHosts(
     {
@@ -394,7 +394,7 @@ it("reconnects a host from its Hosts row, disabled while it runs, and shows the 
 })
 
 it("shows the error of a reconnect that fails", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts(
     {
       local: {
@@ -430,7 +430,7 @@ it("shows no reconnect button while the daemon lists local alone", async () => {
 })
 
 it("titles the screen Hosts and opens the machine dialog from its Add machine action", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({}, [LOCAL, BOX])
   startAt("/hosts")
   const router = createBrowserRouter([

@@ -41,10 +41,10 @@ it("groups an agent of two hosts under one tab, with a chip per host, and writes
   expect(chips.textContent).toBe("localbox")
   expect(await screen.findByText("--on-local")).toBeTruthy()
 
-  await userEvent.click(screen.getByRole("button", { name: "box" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "box" }))
   expect(await screen.findByText("--on-box")).toBeTruthy()
 
-  await userEvent.click(screen.getByRole("switch"))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("switch"))
   await waitFor(() => {
     const write = seen.find((request) => request.method === "PUT")
     expect(write?.origin).toBe("http://box.test:7676")
@@ -100,7 +100,7 @@ it("says which host's agents failed to load beside the agents of the host that a
   expect(await screen.findByText("--on-local")).toBeTruthy()
 
   failing = false
-  await userEvent.click(screen.getByRole("button", { name: "Retry" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Retry" }))
   expect(await screen.findByRole("button", { name: "box" })).toBeTruthy()
   expect(screen.queryByText(byContent("Could not load the agents on box"))).toBeNull()
 })
@@ -158,7 +158,7 @@ it("shows a loading table, not 'No models', while the picked host's models load"
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.click(await screen.findByRole("button", { name: "box" }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
   expect(await screen.findByText("--on-box")).toBeTruthy()
   expect(skeletons()).toBeGreaterThan(0)
   expect(screen.queryByText(/No models/)).toBeNull()
@@ -171,7 +171,7 @@ it("says 'No models' once the picked host answered none", async () => {
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.click(await screen.findByRole("button", { name: "box" }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
   expect(await screen.findByText(/No models/)).toBeTruthy()
 })
 
@@ -186,14 +186,14 @@ it("shows the error of the picked host's models in the table, with its name and 
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.click(await screen.findByRole("button", { name: "box" }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
   expect(
     await screen.findByText(byContent("Could not load the models on box: it is broken (boom)")),
   ).toBeTruthy()
 
   failing = false
   const retries = screen.getAllByRole("button", { name: "Retry" })
-  await userEvent.click(retries[retries.length - 1] as HTMLElement)
+  await userEvent.setup({ delay: null }).click(retries[retries.length - 1] as HTMLElement)
   expect(await screen.findByRole("switch")).toBeTruthy()
   expect(screen.queryByText(/Could not load the models on box/)).toBeNull()
 })
@@ -212,11 +212,11 @@ it("counts the models of the picked chip's host, and the models turned off there
   renderScreen(<AgentsPage />)
 
   expect(await screen.findByLabelText("1 model")).toBeTruthy()
-  await userEvent.click(screen.getByRole("button", { name: "box" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "box" }))
   expect(await screen.findByLabelText("2 models")).toBeTruthy()
   expect(screen.queryByLabelText("1 model")).toBeNull()
 
-  await userEvent.hover(screen.getByRole("button", { name: "Refresh" }))
+  await userEvent.setup({ delay: null }).hover(screen.getByRole("button", { name: "Refresh" }))
   expect(await screen.findAllByText(byContent(/1 model turned off on box/))).not.toHaveLength(0)
 })
 
@@ -227,8 +227,8 @@ it("keeps the picked chip when the agent tab changes", async () => {
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.click(await screen.findByRole("button", { name: "box" }))
-  await userEvent.click(screen.getByRole("tab", { name: new RegExp(OTHER) }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: new RegExp(OTHER) }))
   expect(await screen.findByText(`--on-box-${OTHER}`)).toBeTruthy()
   expect(screen.getByRole("button", { name: "box", pressed: true })).toBeTruthy()
 })
@@ -238,12 +238,14 @@ it("names the host in the flags dialog and in the toasts of a model change", asy
   stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
   renderScreen(<AgentsPage />)
 
-  await userEvent.click(await screen.findByRole("button", { name: "box" }))
-  await userEvent.click(screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }))
   expect(await screen.findByRole("heading", { name: "claude-agent-acp flags on box" })).toBeTruthy()
-  await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Cancel" }))
 
-  await userEvent.click(screen.getByRole("switch"))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("switch"))
   await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Model turned off on box"))
 })
 
@@ -275,9 +277,13 @@ it("names the host in the toast of a saved flag list", async () => {
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.click(await screen.findByRole("button", { name: "box" }))
-  await userEvent.click(screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }))
-  await userEvent.click(await screen.findByRole("button", { name: "Save flags" }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("button", { name: "Save flags" }))
   await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Flags saved on box"))
 })
 
@@ -296,9 +302,11 @@ it("names the host in the toast of a refused rank change", async () => {
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.click(await screen.findByRole("button", { name: "box" }))
-  await userEvent.click(await screen.findByRole("combobox", { name: `${MODEL} rank` }))
-  await userEvent.click(await screen.findByRole("option", { name: /^Fast/ }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
+  await userEvent
+    .setup({ delay: null })
+    .click(await screen.findByRole("combobox", { name: `${MODEL} rank` }))
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("option", { name: /^Fast/ }))
   await waitFor(() =>
     expect(contentOf(error.mock.calls[0]?.[0])).toBe("Could not change the rank on box"),
   )

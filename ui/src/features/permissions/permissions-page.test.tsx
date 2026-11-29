@@ -129,7 +129,7 @@ it("joins Test a request and Refresh in one button group in the card header", as
 })
 
 it("opens the test dialog from the header's Test a request button", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
   await user.click(await screen.findByRole("button", { name: "Test a request" }))
@@ -223,7 +223,7 @@ it("shows the last error as an alert at the top of the card", async () => {
 
 describe("the enabled switch", () => {
   it("sends enabled: true the moment it is turned on", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
     await user.click(await screen.findByRole("switch", { name: "Enable the AI permission model" }))
@@ -252,7 +252,7 @@ describe("the enabled switch", () => {
 })
 
 it("sends the allow threshold typed, once the field is left", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
   const allowThreshold = await screen.findByRole("spinbutton", { name: "Allow threshold" })
@@ -264,7 +264,7 @@ it("sends the allow threshold typed, once the field is left", async () => {
 })
 
 it("sends the deny threshold typed, once the field is left", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
   const denyThreshold = await screen.findByRole("spinbutton", { name: "Deny threshold" })
@@ -276,7 +276,7 @@ it("sends the deny threshold typed, once the field is left", async () => {
 })
 
 it("sends default_thresholds alone from the reset button of a hand-set pair", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
   expect(await screen.findByText("Set by hand; a flavour change keeps it")).toBeDefined()
@@ -335,7 +335,7 @@ describe("the model pickers", () => {
   })
 
   it("disables an unsupported flavour and shows its reason", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
     await user.click(await screen.findByRole("combobox", { name: "Flavour" }))
@@ -348,7 +348,7 @@ describe("the model pickers", () => {
   })
 
   it("shows the resource reason before an unavailable platform reason", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const status = anAiPermissionsStatus()
     current = {
       ...status,
@@ -390,7 +390,7 @@ describe("the model pickers", () => {
   })
 
   it("disables an unavailable device and notes a slow one", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     current = anAiPermissionsStatus({ flavour: "0.8b", device: "mlx" })
     renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
@@ -405,7 +405,7 @@ describe("the model pickers", () => {
   })
 
   it("sends a flavour alone, then sends a device alone", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
     await user.click(await screen.findByRole("combobox", { name: "Flavour" }))
@@ -428,7 +428,7 @@ describe("the model pickers", () => {
   })
 
   it("shows the flavour refusal message", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon({ status: 422, code: "flavour_unsupported", message: "needs 24 GB VRAM" })
     renderScreen(
       <>
@@ -465,7 +465,7 @@ it("shows no GPU where the hardware probe found none", async () => {
 describe("Refresh", () => {
   it("posts to the refresh endpoint", async () => {
     current = anAiPermissionsStatus({ enabled: true, state: "ready" })
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
 
     await user.click(await screen.findByRole("button", { name: "Refresh" }))
@@ -494,7 +494,7 @@ describe("Refresh", () => {
 it("toasts the daemon's own message on a refusal", async () => {
   current = anAiPermissionsStatus({ enabled: true, state: "ready" })
   stubDaemon({ status: 409, code: "ai_busy", message: "an install is already running" })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(
     <>
       <Toaster />
@@ -522,7 +522,7 @@ describe("tabs", () => {
   })
 
   it("puts the picked tab on the URL", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { location } = renderScreen(<PermissionsPage />, { route: "/permissions" })
 
     await user.click(await screen.findByRole("tab", { name: "AI" }))

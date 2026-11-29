@@ -64,12 +64,28 @@ export default defineConfig({
     // posts over `http` and misses the stubbed `fetch`; inlined, Vite
     // resolves it with the client conditions `browserConditions` leaves, as
     // the shipped app does.
-    server: { deps: { inline: [/@opentelemetry\//] } },
+    // `sonner` keeps its toasts in a module-level store; loaded natively it
+    // would hand one file's last toast to the Toaster of the next
+    // (`isolate: false` keeps native modules), so it is inlined to be reloaded
+    // with the rest of the registry.
+    server: { deps: { inline: [/@opentelemetry\//, /\/sonner\//] } },
     // The daemon stub and the jsdom shims have to be in place before a test
     // module — and so `@/api` — is imported. Which environment a file runs in
     // is still the file's own `@vitest-environment` docblock: most of them are
     // pure and have no business paying for a DOM.
-    setupFiles: ["./src/test/setup.ts"],
+    setupFiles: ["./src/test/fresh-modules.ts", "./src/test/setup.ts"],
+    // A worker is reused for the next file instead of being started afresh:
+    // `react`, `lucide-react` and the DOM libraries are then loaded once per
+    // worker, not once per file. `fresh-modules.ts` empties the registry of
+    // the app's own modules between files, and `setup.ts` resets what a test
+    // leaves on `globalThis`.
+    isolate: false,
+    // A test or hook that has not settled by then is hung, not slow: it fails
+    // and names itself, instead of holding its worker for Vitest's default
+    // and then a busy machine's retry. A test runs in well under a second
+    // alone; the margin is for a shared machine, not for slow tests.
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
     // CI turns a failing test into a named annotation (see ci.yml); adding
     // the junit reporter only there keeps a local `npm test` writing nothing
     // extra to disk.

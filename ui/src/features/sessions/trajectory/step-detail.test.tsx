@@ -193,7 +193,7 @@ function itemReads(step: StepDto) {
 }
 
 it("opens a step under its row on a click, Enter or Space, with no scroll of its own, and closes it the same way", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -341,7 +341,7 @@ it("draws a search and a fetch as the query or the URL, and the result", async (
 })
 
 it("shows the raw input and the raw output only behind Raw", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -362,7 +362,7 @@ it("shows the raw input and the raw output only behind Raw", async () => {
   expect(raw.textContent).toBe("")
   await user.click(raw)
   expect(raw.getAttribute("aria-pressed")).toBe("true")
-  await within(section(detail, "raw input")).findByText(/secret-input/)
+  await waitFor(() => within(section(detail, "raw input")).getByText(/secret-input/))
   within(section(detail, "raw output")).getByText(/secret-output/)
   expect(itemReads(tool).at(-1)?.query.get("raw")).toBe("true")
 
@@ -371,7 +371,7 @@ it("shows the raw input and the raw output only behind Raw", async () => {
 })
 
 it("copies the content of a section", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -467,7 +467,7 @@ it("reads the detail of an open running call again at each new detail_rev", asyn
 })
 
 it("draws a subagent step with its title, task, state, time and step count, opens it to its steps, and cancels it", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   let inner = {} as ToolStep
   renderTurn((turnId) => {
@@ -519,7 +519,7 @@ it("offers no cancel on a subagent the agent does not let cancel", () => {
 
 it("opens the whole step beside the conversation on a panel of 880 px or wider", async () => {
   stubPanelWidth()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   renderTurn((turnId) => {
     subagent = aSubagentStep(turnId)
@@ -556,7 +556,7 @@ it("opens the whole step beside the conversation on a panel of 880 px or wider",
 
 it("opens the whole step in a drawer on a panel narrower than 880 px", async () => {
   stubPanelWidth()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -583,7 +583,7 @@ it("opens the whole step in a drawer on a panel narrower than 880 px", async () 
 
 it("closes the full view on Escape and does not cancel the running turn", async () => {
   stubPanelWidth()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn(
     (turnId) => {
@@ -619,7 +619,7 @@ it("closes the full view on Escape and does not cancel the running turn", async 
 
 it("shows the newest progress of a running call in the full view", async () => {
   stubPanelWidth()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   const { source } = renderTurn((turnId) => {
     tool = aToolStep(turnId, { status: "running", ended_at: null })
@@ -649,7 +649,7 @@ function rawToggle(root: HTMLElement): HTMLElement {
 
 it("starts each step the full view shows afresh, with Raw off", async () => {
   stubPanelWidth()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let first = {} as ToolStep
   let second = {} as ToolStep
   renderTurn((turnId) => {
@@ -683,7 +683,7 @@ it("starts each step the full view shows afresh, with Raw off", async () => {
 })
 
 it("shows the new progress of a subagent's running call while its step count holds", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   const { source } = renderTurn((turnId) => {
     subagent = aSubagentStep(turnId)
@@ -721,7 +721,7 @@ it("shows the new progress of a subagent's running call while its step count hol
 })
 
 it("reads the earlier steps of a subagent with Show N earlier", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   pageSize = 2
   let subagent = aSubagentStep("none")
   renderTurn((turnId) => {
@@ -751,7 +751,7 @@ it("reads the earlier steps of a subagent with Show N earlier", async () => {
 
 it("keeps the keyboard in the full view when an Open inside it shows another step, and gives it back to the first Open", async () => {
   stubPanelWidth()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   renderTurn(
     (turnId) => {
@@ -802,7 +802,7 @@ it("keeps the keyboard in the full view when an Open inside it shows another ste
 
 it("keeps showing child tool progress after its inline subagent collapses", async () => {
   stubPanelWidth()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   const { source } = renderTurn((turnId) => {
     subagent = aSubagentStep(turnId)
@@ -837,7 +837,7 @@ it("keeps showing child tool progress after its inline subagent collapses", asyn
 })
 
 it("returns focus to the step row when Escape closes a drawer whose opener disappeared", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn(
     (turnId) => {
@@ -863,7 +863,7 @@ it("returns focus to the step row when Escape closes a drawer whose opener disap
 })
 
 it("opens a subagent's steps in the scroll of the transcript, with no box of its own", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   renderTurn((turnId) => {
     subagent = aSubagentStep(turnId)

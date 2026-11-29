@@ -36,8 +36,8 @@ it("shows each host's own device and writes a device change to that host alone",
   // Settings stay local's: one flavour select, one switch.
   expect(screen.getAllByRole("combobox", { name: "Flavour" })).toHaveLength(1)
 
-  await userEvent.click(devices[1] as HTMLElement)
-  await userEvent.click(await screen.findByRole("option", { name: /^mlx/ }))
+  await userEvent.setup({ delay: null }).click(devices[1] as HTMLElement)
+  await userEvent.setup({ delay: null }).click(await screen.findByRole("option", { name: /^mlx/ }))
 
   await waitFor(() => {
     const write = seen.find((request) => request.method === "PUT")
@@ -77,6 +77,6 @@ it("counts the learned rows a host skipped on the Learned tab only", async () =>
   )
 
   view.rerender(<PermissionsPage />)
-  await userEvent.click(screen.getByRole("tab", { name: "AI" }))
+  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "AI" }))
   expect(screen.getByTestId("sync-box").textContent).not.toContain("skipped")
 })

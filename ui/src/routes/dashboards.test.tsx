@@ -134,7 +134,7 @@ describe("DashboardsPage", () => {
   })
 
   it("lists display names in the picker, falls back to metadata names, and keeps the id in the iframe", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await screen.findByTitle("Default dashboard")
 
@@ -150,7 +150,7 @@ describe("DashboardsPage", () => {
     await screen.findByTitle("Default dashboard")
     expect((screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement).disabled).toBe(true)
 
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     await user.click(screen.getByRole("combobox", { name: "Dashboard" }))
     await user.click(await screen.findByRole("option", { name: "custom" }))
     await screen.findByTitle("custom dashboard")
@@ -161,7 +161,7 @@ describe("DashboardsPage", () => {
   })
 
   it("asks before it resets a dashboard, then sends the reset", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("custom dashboard")
 
@@ -184,7 +184,7 @@ describe("DashboardsPage", () => {
         },
       },
     ]
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("On call dashboard")
 
@@ -232,7 +232,7 @@ describe("DashboardsPage", () => {
   })
 
   it("queries every host under All, the picked host otherwise, and the host the select names", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hostRows = [LOCAL, BOX]
     const hostOf = (iframe: HTMLElement) =>
       new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host")
@@ -248,7 +248,7 @@ describe("DashboardsPage", () => {
   })
 
   it("draws each host of the host select with its colour dot", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hostRows = [LOCAL, { ...BOX, color: "teal" }]
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await user.click(await screen.findByRole("combobox", { name: "Host" }))
@@ -283,7 +283,7 @@ describe("DashboardsPage", () => {
   })
 
   it("lists a host it cannot reach as a disabled option with its reason, and opens on All over such a pick", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hostRows = [LOCAL, { ...BOX, status: "down", endpoint: null, error: "ssh closed" }]
     useSettingsStore.setState({ hostFilter: "box" })
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
@@ -299,7 +299,7 @@ describe("DashboardsPage", () => {
   })
 
   it("keeps a chosen host when it drops and returns, says why, and neither switches the iframe nor reloads it", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hostRows = [LOCAL, BOX]
     const { queryClient } = renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await screen.findByTitle("Default dashboard")
@@ -358,7 +358,7 @@ describe("DashboardsPage", () => {
   })
 
   it("follows the header pick only until a host is picked on the screen", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hostRows = [LOCAL, BOX]
     const hostOf = (iframe: HTMLElement) =>
       new URL(iframe.getAttribute("src") ?? "", "http://localhost").searchParams.get("host")
@@ -385,7 +385,7 @@ describe("DashboardsPage", () => {
   })
 
   it("disables Rename and Delete on the built-in dashboard, and enables them on one of your own", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await screen.findByTitle("Default dashboard")
 
@@ -409,7 +409,7 @@ describe("DashboardsPage", () => {
   })
 
   it("creates a dashboard and opens the picker on it", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<DashboardsPage />, { route: "/dashboards" })
     await screen.findByTitle("Default dashboard")
 
@@ -422,7 +422,7 @@ describe("DashboardsPage", () => {
   })
 
   it("renames a dashboard and opens the picker on the new name", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("custom dashboard")
 
@@ -437,7 +437,7 @@ describe("DashboardsPage", () => {
   })
 
   it("asks before it deletes a dashboard, then opens the picker on a remaining one", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<DashboardsPage />, { route: "/dashboards?dashboard=custom" })
     await screen.findByTitle("custom dashboard")
 

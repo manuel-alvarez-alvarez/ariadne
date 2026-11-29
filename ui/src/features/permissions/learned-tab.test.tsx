@@ -205,7 +205,7 @@ describe("the table", () => {
   })
 
   it("narrows the list to the repository picked in the filter", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Bash")
 
@@ -218,7 +218,7 @@ describe("the table", () => {
 
   it("shows an empty state once the filter matches nothing, with a way to clear it", async () => {
     rows = [DENIED_ROW]
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Write")
 
@@ -251,7 +251,7 @@ describe("the table", () => {
   })
 
   it("opens a row's detail with the keyboard", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Bash")
 
@@ -265,7 +265,7 @@ describe("the table", () => {
 
 describe("the repository filter", () => {
   it("shows the folder name on the trigger and each option, with the full path underneath and on the trigger", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Bash")
 
@@ -294,7 +294,7 @@ describe("the repository filter", () => {
 
 describe("removing a row", () => {
   it("asks for confirmation, then sends the delete", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Bash")
 
@@ -307,7 +307,7 @@ describe("removing a row", () => {
   })
 
   it("names the repository folder and the request, not only the tool name", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await screen.findByText("Bash")
 
@@ -323,7 +323,7 @@ describe("removing a row", () => {
       code: "learned_permission_not_found",
       message: "already removed",
     }
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(
       <>
         <Toaster />
@@ -341,7 +341,7 @@ describe("removing a row", () => {
 
 describe("the detail view", () => {
   it("shows every field, with the tool call, the options and a null output as JSON", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await user.click(await screen.findByText("Bash"))
 
@@ -361,7 +361,7 @@ describe("the detail view", () => {
   })
 
   it("sends only scope when widening a row to all repositories", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await user.click(await screen.findByText("Bash"))
 
@@ -378,7 +378,7 @@ describe("the detail view", () => {
   })
 
   it("shows the output's label, both probabilities, danger, both thresholds, the cap and the tags where the model was called", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<LearnedPermissionsTab />)
     await user.click(await screen.findByText("Write"))
 
@@ -420,7 +420,7 @@ describe("the detail view", () => {
       code: "invalid_request",
       message: "scope must be all or repository",
     }
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(
       <>
         <Toaster />

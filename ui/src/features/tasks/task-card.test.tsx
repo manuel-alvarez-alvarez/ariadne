@@ -148,7 +148,7 @@ it.each(["finished", "cancelled"] as const)(
 
 it("puts a failed task's reason in its badge tooltip", async () => {
   card({ status: "failed", reason: "the build broke" })
-  await userEvent.hover(screen.getByText("Failed"))
+  await userEvent.setup({ delay: null }).hover(screen.getByText("Failed"))
   expect((await screen.findAllByText("the build broke")).length).toBeGreaterThan(0)
 })
 
@@ -186,9 +186,9 @@ it("tells the step, its agent and its session in a dot's tooltip", async () => {
       },
     ],
   })
-  await userEvent.hover(
-    within(screen.getAllByRole("listitem")[0] as HTMLElement).getByLabelText("Build"),
-  )
+  await userEvent
+    .setup({ delay: null })
+    .hover(within(screen.getAllByRole("listitem")[0] as HTMLElement).getByLabelText("Build"))
   expect(await screen.findByText("Build the change.")).toBeTruthy()
   expect(screen.getByText("codex-acp:o3 @ high")).toBeTruthy()
   expect(screen.getByText("coding, testing")).toBeTruthy()
@@ -197,9 +197,9 @@ it("tells the step, its agent and its session in a dot's tooltip", async () => {
 
 it("says none staffed for a step with no agent", async () => {
   card({ status: "in_progress", step: "build", agents: [] })
-  await userEvent.hover(
-    within(screen.getAllByRole("listitem")[2] as HTMLElement).getByLabelText("Ship"),
-  )
+  await userEvent
+    .setup({ delay: null })
+    .hover(within(screen.getAllByRole("listitem")[2] as HTMLElement).getByLabelText("Ship"))
   expect(await screen.findByText("none staffed")).toBeTruthy()
 })
 
@@ -285,7 +285,7 @@ it("lists the folded steps in the fold marker's tooltip", async () => {
   renderScreen(
     <TaskCard host="local" task={aTask({ status: "in_progress", step: "s7" })} steps={many} />,
   )
-  await userEvent.hover(screen.getByLabelText("6 more steps"))
+  await userEvent.setup({ delay: null }).hover(screen.getByLabelText("6 more steps"))
   expect(await screen.findByText("Does 0.")).toBeTruthy()
 })
 
@@ -308,7 +308,7 @@ it("hovers the token figure into Input, Output and a row per step, with no tab s
   })
   const link = screen.getByRole("link")
   expect(link.querySelectorAll("[tabindex]:not([tabindex='-1'])").length).toBe(0)
-  await userEvent.hover(screen.getByText("1.2k"))
+  await userEvent.setup({ delay: null }).hover(screen.getByText("1.2k"))
   expect((await screen.findAllByText("Input")).length).toBeGreaterThan(0)
   expect(screen.getAllByText("Output").length).toBeGreaterThan(0)
   expect(screen.getAllByText("Build").length).toBeGreaterThan(0)

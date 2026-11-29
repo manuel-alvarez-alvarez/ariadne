@@ -87,7 +87,7 @@ it("draws a HostLabel pill and a dot in the host colour, local in grey", async (
 })
 
 it("repaints every place a host name is drawn when host_updated changes its colour", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts(
     { local: { "/v1/host-setups": [], "/v1/forge/tunnel": { enabled: false, state: "off" } } },
     [LOCAL, { ...BOX, color: "red" }],

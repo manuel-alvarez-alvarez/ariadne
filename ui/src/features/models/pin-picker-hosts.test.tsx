@@ -59,7 +59,7 @@ function renderHostPicker({ reason = null as string | null, start = "local" } = 
 }
 
 it("shows a host column left of the agents, and the host on the trigger, while hosts are listed", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubIcons()
   renderHostPicker()
 
@@ -73,7 +73,7 @@ it("shows a host column left of the agents, and the host on the trigger, while h
 })
 
 it("disables a host the app cannot reach and shows its reason", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubIcons()
   const picks = renderHostPicker({ reason: "no url" })
 
@@ -88,7 +88,7 @@ it("disables a host the app cannot reach and shows its reason", async () => {
 })
 
 it("fills the agent and model columns with the models of the picked host, and yields the host", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubIcons()
   const picks = renderHostPicker()
 
@@ -104,7 +104,7 @@ it("fills the agent and model columns with the models of the picked host, and yi
 })
 
 it("searches only the models of the selected host", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubIcons()
   renderHostPicker({ start: "box" })
 
@@ -118,7 +118,7 @@ it("searches only the models of the selected host", async () => {
 })
 
 it("shows no host column and no host on the trigger without a host list", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubIcons()
   renderPicker()
 

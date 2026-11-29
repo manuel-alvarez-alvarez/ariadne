@@ -167,7 +167,7 @@ beforeEach(() => {
 
 describe("AgentsPage", () => {
   it("gives every agent a tab, and opens on the daemon's first", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     // The strip is the list of agents there are, whichever one is open.
@@ -199,7 +199,7 @@ describe("AgentsPage", () => {
   })
 
   it("says whether the open tab's list has been moved off the defaults", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     // claude-agent-acp has a flag added, opencode-acp has the default dropped; only
@@ -216,7 +216,7 @@ describe("AgentsPage", () => {
   })
 
   it("keeps Refresh beside the tabs and puts the turned-off count in its hint", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     const tabs = await screen.findByRole("tablist")
@@ -230,7 +230,7 @@ describe("AgentsPage", () => {
   })
 
   it("shows only concrete model ids in the agent tables", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     const claude = await screen.findByRole("tabpanel")
@@ -259,7 +259,7 @@ describe("AgentsPage", () => {
   })
 
   it("opens the dialog on the agent of the row it was clicked in", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await openFlags(user, "codex-acp")
@@ -273,7 +273,7 @@ describe("AgentsPage", () => {
 
 describe("editing an agent's flags", () => {
   it("sends the whole list, added row included, to that agent's endpoint", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await openFlags(user, "codex-acp")
@@ -292,7 +292,7 @@ describe("editing an agent's flags", () => {
   })
 
   it("sends the shorter list when a row is removed, and the empty one when all are", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await openFlags(user, "claude-agent-acp")
@@ -307,7 +307,7 @@ describe("editing an agent's flags", () => {
   })
 
   it("closes once the write lands, and shows the daemon's answer in the row", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await openFlags(user, "claude-agent-acp")
@@ -322,7 +322,7 @@ describe("editing an agent's flags", () => {
   })
 
   it("keeps a refused write on screen instead of closing on it", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init)
       // The catalog is a separate request and not what this is about; answering
@@ -347,7 +347,7 @@ describe("editing an agent's flags", () => {
 
 describe("restoring the defaults", () => {
   it("fills the rows with the daemon's own default_flags and sends those back", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     // opencode-acp's default was dropped, so it has no rows to start from.
@@ -366,7 +366,7 @@ describe("restoring the defaults", () => {
   })
 
   it("writes nothing on its own — the restore is a form edit like any other", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await openFlags(user, "claude-agent-acp")
@@ -377,7 +377,7 @@ describe("restoring the defaults", () => {
   })
 
   it("is not offered on a list that is already the default", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await openFlags(user, "codex-acp")
@@ -396,7 +396,7 @@ describe("restoring the defaults", () => {
  */
 describe("the models under each agent", () => {
   it("puts each model in the tab of the agent that runs it", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     // claude-agent-acp's tab holds the Claude model and not opencode-acp's.
@@ -426,7 +426,7 @@ describe("the models under each agent", () => {
   })
 
   it("shows whether each one can be staffed on", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("true")
@@ -435,7 +435,7 @@ describe("the models under each agent", () => {
   })
 
   it("sends the id in the body, so a model named with a slash still travels", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await selectAgent(user, "opencode-acp")
@@ -455,7 +455,7 @@ describe("the models under each agent", () => {
   })
 
   it("turns a model off", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await user.click(await toggle(OPUS.id))
@@ -475,7 +475,7 @@ describe("the models under each agent", () => {
   it("says why, where the daemon refuses to turn a model off", async () => {
     const refusal = "`claude-agent-acp:claude-opus-5` is the last model left enabled"
     stubDaemon([CLAUDE_CODE], [{ ...OPUS, enabled: true }], refusal)
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(
       <>
         <Toaster />
@@ -520,13 +520,13 @@ describe("ranking a model", () => {
 
     // OPUS is fixtured with rank "frontier", LOCAL with none.
     expect((await rankPicker(OPUS.id)).textContent).toContain("Frontier")
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     await selectAgent(user, "opencode-acp")
     expect((await rankPicker(LOCAL.id)).textContent).toContain("Unranked")
   })
 
   it("says what each rank means, in the picker's own list", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await user.click(await rankPicker(OPUS.id))
@@ -538,7 +538,7 @@ describe("ranking a model", () => {
   })
 
   it("sends each rank as its lowercase word, with the id in the body", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
     // LOCAL rather than OPUS: its id carries a `/`, the same reason the
     // enabled-switch tests pick it for their own round trip.
@@ -564,7 +564,7 @@ describe("ranking a model", () => {
   }, 15_000)
 
   it("sends null to clear a rank back to unranked", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<AgentsPage />)
 
     await pickRank(user, OPUS.id, "Unranked")
@@ -577,7 +577,7 @@ describe("ranking a model", () => {
 
   it("refreshes the catalog through the models query key after a change", async () => {
     const { queryClient } = renderScreen(<AgentsPage />)
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const invalidated = vi.spyOn(queryClient, "invalidateQueries")
 
     await pickRank(user, OPUS.id, "Fast")
@@ -596,7 +596,7 @@ describe("ranking a model", () => {
   it("says why, where the daemon refuses to rank a model", async () => {
     const refusal = "no such model in the catalog"
     stubDaemon([CLAUDE_CODE], [OPUS, LOCAL], undefined, refusal)
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(
       <>
         <Toaster />
@@ -619,7 +619,7 @@ describe("ranking a model", () => {
  */
 describe("refreshing the ACP agents", () => {
   it("posts to the refresh endpoint once, and reloads the configs, the ACP agents and the models", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { queryClient } = renderScreen(<AgentsPage />)
     await screen.findByRole("tab", { name: /^claude-agent-acp/ })
     requests = []
@@ -645,7 +645,7 @@ describe("refreshing the ACP agents", () => {
   })
 
   it("shows a pending state while the call is running", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     let resolveRefresh: (() => void) | undefined
     daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init)
@@ -671,7 +671,7 @@ describe("refreshing the ACP agents", () => {
   })
 
   it("shows an error on a failed call, and keeps the screen as it was", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init)
       const { pathname } = new URL(request.url)

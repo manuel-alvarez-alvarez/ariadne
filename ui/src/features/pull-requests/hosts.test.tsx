@@ -147,7 +147,7 @@ it.each([
   ["babysit", "Start Ariadne babysitting", "keeper"],
 ] as const)("opens the new %s console on box", async (action, title, seat) => {
   rememberHosts([BOX])
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let started = false
   const session = aSession({ id: "session-new", seat, pull_request_id: "pull-42", task_id: null })
   const repository = aRepository({ id: pull.repository_id, forge: aForge({ enabled: true }) })

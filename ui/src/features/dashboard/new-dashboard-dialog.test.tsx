@@ -78,7 +78,7 @@ describe("starting point", () => {
 
 describe("creating", () => {
   it("refuses a dashboard with no name, before the daemon is asked", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderDialog()
 
     await user.click(within(dialog()).getByRole("button", { name: "Create dashboard" }))
@@ -88,7 +88,7 @@ describe("creating", () => {
   })
 
   it("refuses a name of only spaces, before the daemon is asked", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderDialog()
 
     await user.type(within(dialog()).getByLabelText("Name"), "   ")
@@ -99,7 +99,7 @@ describe("creating", () => {
   })
 
   it("creates a valid, empty Perses dashboard when Empty is picked", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { onCreated, onOpenChange } = renderDialog()
 
     await user.type(within(dialog()).getByLabelText("Name"), "on-call")
@@ -116,7 +116,7 @@ describe("creating", () => {
   })
 
   it("replaces the copied dashboard's display name with its new name", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const current = aDashboard({
       name: "default",
       document: {
@@ -152,7 +152,7 @@ describe("creating", () => {
   })
 
   it("puts a name already taken on the name field, and keeps the dialog open", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => errorResponse(409, "conflict", "dashboard on-call is taken"))
     const { onOpenChange } = renderDialog()
 
@@ -164,7 +164,7 @@ describe("creating", () => {
   })
 
   it("shows any other refusal on the dialog itself", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => errorResponse(422, "invalid_request", "kind must be Dashboard"))
     renderDialog()
 

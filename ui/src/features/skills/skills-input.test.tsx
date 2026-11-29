@@ -53,7 +53,7 @@ describe("SkillsInput", () => {
   })
 
   it("says nothing while every name is one the catalog holds", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<Harness />)
 
     await user.type(input(), "coding, testing")
@@ -62,7 +62,7 @@ describe("SkillsInput", () => {
   })
 
   it("names the ones nothing answers to, without taking them away", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<Harness />)
 
     await user.type(input(), "coding, made-up, also-made-up")
@@ -73,7 +73,7 @@ describe("SkillsInput", () => {
   })
 
   it("says nothing while the catalog has not arrived", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderScreen(<Harness suggestions={[]} />)
 
     await user.type(input(), "made-up")

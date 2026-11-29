@@ -39,7 +39,7 @@ describe("WorkflowSelect", () => {
   })
 
   it("offers only named workflows by default, as a repository's own picker does", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init)
       const { pathname } = new URL(request.url)
@@ -56,7 +56,7 @@ describe("WorkflowSelect", () => {
   })
 
   it("offers the repository default beside the catalog where a goal's own pick allows it", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(String(input), init)
       const { pathname } = new URL(request.url)

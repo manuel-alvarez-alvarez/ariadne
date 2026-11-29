@@ -173,7 +173,7 @@ it("names no host in the goal panel with only local listed", async () => {
 })
 
 it("copies the attach command of a goal of a named host with its host", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubEventSource()
   stubHosts({ box: { ...EMPTY, [`/v1/goals/${THEIRS.id}`]: THEIRS } })
   renderScreen(
@@ -395,7 +395,7 @@ it("names the host in the title of a goal that failed to load there", async () =
 })
 
 it("names the host in the toast of a goal action on a named host", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubEventSource()
   stubHosts({
     box: {

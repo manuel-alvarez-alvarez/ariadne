@@ -71,7 +71,7 @@ beforeEach(() => {
 
 it("draws the marker and the label from a test result", async () => {
   const status = anAiPermissionsStatus({ enabled: true, allow_threshold: 0.2, deny_threshold: 0.8 })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderCard(status)
 
   expect(screen.queryByLabelText("Title")).toBeNull()
@@ -89,7 +89,7 @@ it("draws the marker and the label from a test result", async () => {
 
 it("relabels the same danger once a threshold moves, with no second call", async () => {
   const status = anAiPermissionsStatus({ enabled: true, allow_threshold: 0.2, deny_threshold: 0.8 })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { rerender } = renderCard(status)
 
   await user.click(screen.getByRole("button", { name: "Test a request" }))
@@ -123,7 +123,7 @@ it("puts Test a request and Refresh in one button group in the header", () => {
 
 it("renders the header buttons icon-only, with a tooltip naming each", async () => {
   const status = anAiPermissionsStatus({ enabled: true, state: "ready" })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderCard(status)
 
   const testButton = screen.getByRole("button", { name: "Test a request" })
@@ -182,7 +182,7 @@ it("draws no marker for an ai_error answer", async () => {
     ai_error: "unavailable",
   }
   const status = anAiPermissionsStatus({ enabled: true, allow_threshold: 0.2, deny_threshold: 0.8 })
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderCard(status)
 
   await user.click(screen.getByRole("button", { name: "Test a request" }))

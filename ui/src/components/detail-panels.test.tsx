@@ -107,7 +107,7 @@ it("replaces a goal's own session view with the task it names, and Escape emptie
     return new Promise(() => {})
   })
   mountPanels(`${paths.goals()}?goal=g1&tab=sessions&session=s1`)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.click(await screen.findByRole("link", { name: task.title }))
 
   // One panel in the DOM: the task's. The goal's session view is gone, not
@@ -150,7 +150,7 @@ it("floats a goal over the board, and a click on its scrim closes the goal", asy
   expect(screen.getByRole("main").contains(pane)).toBe(false)
   const scrim = document.querySelector('[data-slot="docked-pane-scrim"]')
   if (!scrim) throw new Error("no scrim over the board")
-  await userEvent.setup().click(scrim)
+  await userEvent.setup({ delay: null }).click(scrim)
   expect(location.url).toBe("/goals")
   expect(document.querySelectorAll('[data-slot="docked-pane"]')).toHaveLength(0)
 })

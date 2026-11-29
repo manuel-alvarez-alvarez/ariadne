@@ -146,6 +146,43 @@ time out.
   test's claim does not cover — clearing a field before picking a value, say;
   use `fireEvent` there and keep `userEvent` for the interaction under test.
 
+## Keeping the suite fast
+
+`vite.config.ts` sets `testTimeout` and `hookTimeout` to 15 s. A test or hook
+that has not settled by then is hung, and Vitest fails it under its own name;
+do not raise either for one slow test, make the test faster. A test takes
+well under a second alone.
+
+The suite runs with `isolate: false`, so a worker keeps `react`,
+`lucide-react` and the DOM libraries loaded from one file to the next. Three
+things make that safe, and a test must not undo them:
+
+- `src/test/fresh-modules.ts` empties the module registry before each file, so
+  the stores, the host registry and every other module under `src/` start new.
+  Do not keep state for a later file in a module of `src/test/` or on
+  `globalThis`.
+- `src/test/setup.ts` resets after each test what a test may leave: the
+  rendered tree, the `fetch` stub, `vi.stubGlobal` values, fake timers and the
+  `popstate` listeners of a router. Change `window`, `document` or a
+  prototype only through `vi.stubGlobal` or `vi.spyOn` and restore it in the
+  file; the next file runs in the same window.
+- Keep `jsdom`. Most test files name it in an `@vitest-environment` docblock,
+  and a switch to `happy-dom` would edit each of them.
+
+Rules a test follows to stay fast:
+
+- Make every `userEvent` call with `userEvent.setup({ delay: null })`, and call
+  `userEvent.setup({ delay: null }).click(…)` in place of the direct
+  `userEvent.click(…)`. The default waits one real timer tick between steps.
+- A step that has no delay between it and the next one gives the app no tick
+  to settle in. Wait for what the step causes — `findBy*` or `waitFor` on the
+  element or the state the next step needs — not for time.
+- Never wait on a real delay: no `setTimeout`, no sleep. Await the promise or
+  the element, or use fake timers for a timer that is under test and advance
+  them by hand.
+- Do not add an import that pulls in a large module tree for one value; see the
+  rule on `page-header-context.ts` above.
+
 Find where a slow file's time goes — module import, environment, or the tests
 themselves — in the `Duration` line `npx vitest run <file>` already prints
 (`transform`, `setup`, `import`, `tests`, `environment`), then break the
@@ -209,8 +246,8 @@ src/
                    or `ai` repository has kept, and one added by hand) and AI
                    (the model's settings behind the `ai` permission mode)
     system/        the daemon-logs drawer and the log stream behind it
-  test/            setup, render harness, DTO fixtures and the browser stand-ins
-                   the suite shares
+  test/            setup, fresh modules per file, render harness, DTO fixtures
+                   and the browser stand-ins the suite shares
 src-tauri/         the Tauri shell: no commands, only the per-OS webview setup
                    it needs before it opens (`lib.rs`)
 ```

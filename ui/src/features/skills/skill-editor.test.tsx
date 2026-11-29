@@ -105,7 +105,7 @@ describe("the document", () => {
   })
 
   it("saves nothing until the text differs, and sends the whole document", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderEditor(SHIPPED)
 
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true)
@@ -121,7 +121,7 @@ describe("the document", () => {
   })
 
   it("puts the edits back on Discard, without asking the daemon anything", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderEditor(SHIPPED)
 
     await user.type(box(), "One more line.")
@@ -132,7 +132,7 @@ describe("the document", () => {
   })
 
   it("shows what the daemon refused a save for", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => errorResponse(400, "invalid", "The frontmatter names no skill."))
     renderEditor(SHIPPED)
 
@@ -155,7 +155,7 @@ describe("the document", () => {
   })
 
   it("keeps a dirty draft when the row changes underneath it, and says so", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { rerender } = renderScreen(<SkillEditor skill={SHIPPED} onDeleted={vi.fn()} />)
 
     await user.type(box(), "mine")
@@ -169,7 +169,7 @@ describe("the document", () => {
   })
 
   it("loads the new version on request, replacing the draft", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { rerender } = renderScreen(<SkillEditor skill={SHIPPED} onDeleted={vi.fn()} />)
 
     await user.type(box(), "mine")
@@ -183,7 +183,7 @@ describe("the document", () => {
   })
 
   it("keeps text typed after a click on Save, once the saved document comes back", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const { rerender } = renderScreen(<SkillEditor skill={SHIPPED} onDeleted={vi.fn()} />)
 
     await user.type(box(), "saved")
@@ -199,7 +199,7 @@ describe("the document", () => {
   })
 
   it("tells its caller when the draft turns dirty, and when it turns clean again", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onDirtyChange = vi.fn()
     renderScreen(<SkillEditor skill={SHIPPED} onDeleted={vi.fn()} onDirtyChange={onDirtyChange} />)
     expect(onDirtyChange).toHaveBeenLastCalledWith(false)
@@ -226,7 +226,7 @@ describe("a skill Ariadne ships", () => {
   })
 
   it("asks before it throws the written text away", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderEditor(REWRITTEN)
 
     await user.click(screen.getByRole("button", { name: "Reset" }))
@@ -248,7 +248,7 @@ describe("a skill of your own", () => {
   })
 
   it("asks before it goes, and tells the screen once it has", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => new Response(null, { status: 204 }))
     const { onDeleted } = renderEditor(MINE)
 
@@ -261,7 +261,7 @@ describe("a skill of your own", () => {
   })
 
   it("stays where it is when the daemon refuses, and says why", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     stubDaemon(() => errorResponse(409, "conflict", "skill api-design is still loaded by 2 agents"))
     const { onDeleted } = renderEditor(MINE)
 

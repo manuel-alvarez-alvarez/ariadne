@@ -134,7 +134,7 @@ it("says nothing about attention when nothing is stuck", async () => {
 })
 
 it("drops the attention group as soon as the entities can answer instead", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPalette()
   await screen.findByText("Needs attention")
 
@@ -167,7 +167,7 @@ function PaletteOverPane() {
 }
 
 it("replaces the open goal with a task picked from the palette, and Escape empties the pane rather than reopening the goal", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<PaletteOverPane />, { route: `/goals?goal=${GOAL.id}` })
   await user.type(await screen.findByRole("combobox"), "sessions screen")
   // `screen.getByText("Tasks")` is ambiguous here: the goal panel underneath
@@ -198,7 +198,7 @@ it("replaces the open goal with a task picked from the palette, and Escape empti
 })
 
 it("offers a task with no goal over a screen with no goal open, and opens its dialog", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPalette()
 
   await user.click(await screen.findByText("New task"))
@@ -242,7 +242,7 @@ it("offers the banner's retry while the daemon is unreachable", async () => {
 })
 
 it("opens the daemon logs and the cheat sheet, which the shell owns", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderPalette()
 
   await user.click(await screen.findByText("Open daemon logs"))
@@ -267,7 +267,7 @@ it("leaves the popup's own height to what is inside it", async () => {
 })
 
 it("opens the repositories screen on a repository from the palette", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const location = renderPalette("/goals")
   await screen.findByText("Actions")
 

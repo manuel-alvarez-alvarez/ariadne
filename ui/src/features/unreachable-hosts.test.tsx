@@ -47,7 +47,7 @@ it("opens the goal dialog on local when the picked host cannot be reached", asyn
 })
 
 it("lists an unreachable host in the goal dialog's model picker as a disabled row with its reason", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({ local: dialogAnswers }, [LOCAL, DOWN])
   renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
 
@@ -109,7 +109,7 @@ it("shows an error state for each host when every host fails to list sessions", 
 })
 
 it("lists the agents of each selected host in the sessions Agent filter", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const agent = (id: string) => ({ id })
   stubHosts({
     local: {

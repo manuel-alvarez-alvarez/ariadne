@@ -42,7 +42,7 @@ afterEach(() => {
 })
 
 it("opens an external link directly, whatever its text says", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { getByText } = mount()
 
   await user.click(getByText("Pull request"))
@@ -52,7 +52,7 @@ it("opens an external link directly, whatever its text says", async () => {
 })
 
 it("opens a mailto link directly", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { getByText } = mount()
 
   await user.click(getByText("Report a problem"))
@@ -72,7 +72,7 @@ it("blocks unsafe link schemes before the webview follows them", () => {
 })
 
 it("ignores an internal link", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { getByText } = mount()
 
   await user.click(getByText("Goals"))
@@ -100,7 +100,7 @@ it("leaves a same-origin Tauri fragment link alone", () => {
 
 it("leaves a plain browser's link behavior alone", async () => {
   isTauri.mockReturnValue(false)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { getByText } = render(<Screen />)
 
   await user.click(getByText("Pull request"))

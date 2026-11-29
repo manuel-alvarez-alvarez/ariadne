@@ -54,7 +54,7 @@ async function switchToSuccessor(user: ReturnType<typeof userEvent.setup>) {
 it("opens the switch dialog, posts its pin, and follows a successor", async () => {
   stubDaemon(() => jsonResponse(SUCCESSOR))
   const onSwitched = vi.fn()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<SessionActions host="local" session={SESSION} onSwitched={onSwitched} />)
 
   await switchToSuccessor(user)
@@ -67,7 +67,7 @@ it("shows the daemon refusal in the switch dialog", async () => {
   stubDaemon(() =>
     errorResponse(409, "illegal_transition", "cannot switch a session of a cancelled goal"),
   )
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(
     <>
       <SessionActions host="local" session={SESSION} />
@@ -87,7 +87,7 @@ it("shows the daemon refusal in the switch dialog", async () => {
 it("keeps the selected session when the daemon returns its id", async () => {
   stubDaemon(() => jsonResponse({ ...SESSION, model: SUCCESSOR.model, effort: "high" }))
   const onSwitched = vi.fn()
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<SessionActions host="local" session={SESSION} onSwitched={onSwitched} />)
 
   await switchToSuccessor(user)
@@ -98,7 +98,7 @@ it("keeps the selected session when the daemon returns its id", async () => {
 
 it("draws Switch and Kill session as icon-only buttons, and Kill session still asks first", async () => {
   stubDaemon(() => jsonResponse(SESSION))
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(<SessionActions host="local" session={aSession({ status: "running" })} />)
 
   expect(screen.getByRole("button", { name: "Switch" }).textContent).toBe("")

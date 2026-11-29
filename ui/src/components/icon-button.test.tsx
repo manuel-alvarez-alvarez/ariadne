@@ -24,7 +24,7 @@ it("names the button by its label and draws no text", () => {
 })
 
 it("shows the label as the tooltip when the button takes focus", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount()
 
   await user.tab()
@@ -35,7 +35,7 @@ it("shows the label as the tooltip when the button takes focus", async () => {
 })
 
 it("shows a tooltip of its own without changing the accessible name", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   mount({ label: "Search", tooltip: "Search ⌘K" })
 
   await user.tab()
@@ -57,7 +57,7 @@ it("shows a mark only when it has one", () => {
 })
 
 it("keeps its pressed state and click", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const onClick = vi.fn()
   mount({ "aria-pressed": true, onClick })
 

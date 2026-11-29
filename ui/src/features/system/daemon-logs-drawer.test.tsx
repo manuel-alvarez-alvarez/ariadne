@@ -66,7 +66,7 @@ function mountShell() {
 }
 
 it("opens from the footer, tails the stream, and lets go of it on close", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const footerButton = mountShell()
 
   // Closed drawer, no connection: the stream must not outlive the view.
@@ -107,7 +107,7 @@ it("opens from the footer, tails the stream, and lets go of it on close", async 
 })
 
 it("reconnects with a service and level filter when one is picked", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const footerButton = mountShell()
 
   await user.click(footerButton)
@@ -128,7 +128,7 @@ it("reconnects with a service and level filter when one is picked", async () => 
 })
 
 it("says when it has nothing to show yet", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const footerButton = mountShell()
 
   await user.click(footerButton)
@@ -140,7 +140,7 @@ it("says when it has nothing to show yet", async () => {
 })
 
 it("says out loud when the stream drops", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const footerButton = mountShell()
 
   await user.click(footerButton)
@@ -152,7 +152,7 @@ it("says out loud when the stream drops", async () => {
 })
 
 it("opens the log of the picked host, and of local under All, and follows the drawer's own host select", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({})
   useSettingsStore.setState({ hostFilter: "box" })
   const footerButton = mountShell()
@@ -167,7 +167,7 @@ it("opens the log of the picked host, and of local under All, and follows the dr
 })
 
 it("draws each host of the drawer's host select with its colour dot", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({}, [LOCAL, { ...BOX, color: "violet" }])
   useSettingsStore.setState({ hostFilter: "box" })
   const footerButton = mountShell()
@@ -187,7 +187,7 @@ it("draws each host of the drawer's host select with its colour dot", async () =
 })
 
 it("defaults to local under All hosts", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({})
   const footerButton = mountShell()
 
@@ -198,7 +198,7 @@ it("defaults to local under All hosts", async () => {
 const BOX_DOWN = { ...BOX, status: "down" as const, endpoint: null, error: "ssh closed" }
 
 it("shows no host select while the daemon lists local alone", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({}, [LOCAL])
   const footerButton = mountShell()
 
@@ -208,7 +208,7 @@ it("shows no host select while the daemon lists local alone", async () => {
 })
 
 it("lists a host it cannot reach as a disabled option with its reason, and defaults to local over such a pick", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubHosts({}, [LOCAL, BOX_DOWN])
   useSettingsStore.setState({ hostFilter: "box" })
   const footerButton = mountShell()
@@ -222,7 +222,7 @@ it("lists a host it cannot reach as a disabled option with its reason, and defau
 })
 
 it("keeps the host it opened on when that host goes down, and says why", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   // The daemon's own row moves first, as in production: a list read that lands
   // after the event answers the same row, so the event cannot be overwritten.
   const hosts = [LOCAL, BOX]

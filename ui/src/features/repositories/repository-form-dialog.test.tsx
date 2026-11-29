@@ -29,7 +29,7 @@ function stubDaemon(
 
 /** Registering with no workflow picked is refused before it reaches the daemon. */
 it("refuses to register without a workflow picked", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const post = vi.fn(async () => new Response("not found", { status: 404 }))
   stubDaemon(null, (pathname, request) => {
     if (pathname === "/v1/repositories" && request.method === "POST") return post()
@@ -46,7 +46,7 @@ it("refuses to register without a workflow picked", async () => {
 
 /** The create form probes `POST /v1/forge/detect` once the path loses focus. */
 it("shows the forge switch, off, once a path with a forge is entered", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubDaemon({
     kind: "github",
     host: "github.com",
@@ -66,7 +66,7 @@ it("shows the forge switch, off, once a path with a forge is entered", async () 
 
 /** A checkout with no forge remote Ariadne supports shows no switch at all. */
 it("shows no forge switch for a path with no forge", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubDaemon(null)
   renderScreen(<RepositoryFormDialog open onOpenChange={vi.fn()} repository={null} />)
 
@@ -79,7 +79,7 @@ it("shows no forge switch for a path with no forge", async () => {
 
 /** Turning the detected switch on sends `forge: {enabled: true}` on register. */
 it("sends forge enabled in the create request once the switch is turned on", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const post = vi.fn(async () =>
     jsonResponse(aRepository({ forge: aForge({ enabled: true }) }), 201),
   )
@@ -113,7 +113,7 @@ it("sends forge enabled in the create request once the switch is turned on", asy
  * which this path no longer has one for.
  */
 it("resets the switch once a re-probed path has no forge", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const detected = {
     kind: "github",
     host: "github.com",
@@ -153,7 +153,7 @@ it("resets the switch once a re-probed path has no forge", async () => {
  * path that cannot be a checkout — so the stale switch must still clear.
  */
 it("resets the switch once the path turns relative after a forge was detected", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubDaemon({
     kind: "github",
     host: "github.com",
@@ -182,7 +182,7 @@ it("resets the switch once the path turns relative after a forge was detected", 
  * the click turns the switch on. That redundant answer must not undo it.
  */
 it("keeps the switch on through a redundant probe of the same path, and sends it enabled", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let detectCalls = 0
   const post = vi.fn(async () =>
     jsonResponse(aRepository({ forge: aForge({ enabled: true }) }), 201),
@@ -236,7 +236,7 @@ it("keeps the switch on through a redundant probe of the same path, and sends it
  * never chose, nor failing to register over a stale selection.
  */
 it("drops the stale forge choice from a changed path submitted before its next probe returns", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const post = vi.fn(async () => jsonResponse(aRepository({ forge: null }), 201))
   let sentBody: unknown
   let detectCalls = 0
@@ -291,7 +291,7 @@ it("drops the stale forge choice from a changed path submitted before its next p
 
 /** An enabled integration shows the webhook switch and the interval, and a save sends what moved. */
 it("shows the webhook switch and interval of an enabled integration, and sends what changed", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const repository = aRepository({
     id: "repo-1",
     default_workflow: "build-test",
@@ -322,7 +322,7 @@ it("shows the webhook switch and interval of an enabled integration, and sends w
 })
 
 it("refuses an interval outside 1 to 60", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const enabled = aRepository({
     id: "repo-1",
     forge: aForge({ enabled: true }),

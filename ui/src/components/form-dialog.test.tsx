@@ -49,7 +49,7 @@ function Harness({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
 
 describe("dismissing a pristine form", () => {
   it("closes on Escape, with nothing to ask about", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     render(<Harness onOpenChange={onOpenChange} />)
 
@@ -60,7 +60,7 @@ describe("dismissing a pristine form", () => {
   })
 
   it("closes on the form's own Cancel just the same", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     render(<Harness onOpenChange={onOpenChange} />)
 
@@ -73,7 +73,7 @@ describe("dismissing a pristine form", () => {
 
 describe("dismissing a form with unsaved input", () => {
   it("asks instead of closing, and keeps everything typed when the answer is no", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     render(<Harness onOpenChange={onOpenChange} />)
 
@@ -94,7 +94,7 @@ describe("dismissing a form with unsaved input", () => {
   })
 
   it("closes once the discard is confirmed", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     render(<Harness onOpenChange={onOpenChange} />)
 
@@ -107,7 +107,7 @@ describe("dismissing a form with unsaved input", () => {
   })
 
   it("asks on an outside press too, which is the click that started all this", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     render(<Harness onOpenChange={onOpenChange} />)
 
@@ -121,7 +121,7 @@ describe("dismissing a form with unsaved input", () => {
 
 describe("saving a form with unsaved input", () => {
   it("closes on the spot, with no draft left to ask about", async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const onOpenChange = vi.fn()
     render(<Harness onOpenChange={onOpenChange} />)
 

@@ -87,7 +87,7 @@ it("shows raw name for unknown event kind", async () => {
 })
 
 it("opens and closes an event payload under its row", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderActivity()
   await screen.findByText(EVENT.summary)
 
@@ -161,7 +161,7 @@ it("attaches a late diagnosis to its original error and keeps both once the sess
 })
 
 it("folds seven consecutive Read calls to one row with ×7", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const readEvents = Array.from({ length: 7 }, (_, i) =>
     anAgentEvent({
       id: `01JEVENT${i.toString().padStart(20, "0")}`,

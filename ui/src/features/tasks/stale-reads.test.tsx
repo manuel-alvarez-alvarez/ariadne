@@ -36,7 +36,7 @@ function answerEveryRead(body: unknown): void {
 }
 
 it("keeps an empty goal task list under the warning, and clears it on a successful retry", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={[]} />, {
     seed: (client) =>
       client.setQueryData(taskListQueryOptions("local", { goal: GOAL_ID }).queryKey, []),
@@ -56,7 +56,7 @@ it("keeps an empty goal task list under the warning, and clears it on a successf
 
 it("keeps the cached task and its empty history under warnings, and a retry clears them", async () => {
   const empty = "The task has not moved yet"
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const goal = aGoal({ id: GOAL_ID })
   const { queryClient } = renderScreen(
     <TaskPanel host="local" taskId={TASK.id} onClose={() => {}} />,

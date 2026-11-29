@@ -36,7 +36,7 @@ function mount(at: string) {
 }
 
 it("shows the tab its URL names, and a tab click moves to the other", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const router = mount("/forge/pull-requests")
 
   expect(screen.getByText("pull requests tab")).toBeDefined()
