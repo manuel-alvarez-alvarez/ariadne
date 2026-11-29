@@ -13,7 +13,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ariadne_api::hosts::{ConfigSyncDto, MissingRepositoryDto, PortableConfigDto, SyncState};
+use ariadne_api::hosts::{
+    ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncState,
+};
 use ariadne_api::permissions::{
     AiPermissionsStatusDto, Flavour, LearnedPermissionDto, LearnedPermissionLevel,
     LearnedPermissionsResponse, RecordLearnedPermissionRequest, UpdateAiPermissionsRequest,
@@ -884,10 +886,11 @@ impl Pusher<'_> {
     }
 
     /// `PUT /v1/config/sync` with the host limits. A worker of an older
-    /// version refuses the field, so it gets the settings without them.
+    /// version refuses the field. It gets the settings without the default
+    /// limits, and the push fails for limits it cannot apply.
     async fn put_config(&self, desired: &PortableConfigDto) -> Result<ConfigSyncDto, ClientError> {
         match self.client.put_json("/v1/config/sync", desired).await {
-            Err(error) if refuses_host_limits(&error) => {
+            Err(error) if sent_again_without_limits(&error, &desired.host_limits) => {
                 let mut older = serde_json::to_value(desired)?;
                 if let Some(fields) = older.as_object_mut() {
                     fields.remove("host_limits");
@@ -919,10 +922,12 @@ impl Pusher<'_> {
     }
 }
 
-/// Whether a host refused a body because it does not know `host_limits`.
-fn refuses_host_limits(error: &ClientError) -> bool {
-    matches!(error, ClientError::Api { code, message, .. }
-        if code == "invalid_request" && message.contains("unknown field `host_limits`"))
+/// Whether a host refused a body because it does not know `host_limits`,
+/// and the limits are the defaults, so the push can leave them out.
+fn sent_again_without_limits(error: &ClientError, limits: &HostLimitsDto) -> bool {
+    *limits == HostLimitsDto::default()
+        && matches!(error, ClientError::Api { code, message, .. }
+            if code == "invalid_request" && message.contains("unknown field `host_limits`"))
 }
 
 fn not_found(error: &ClientError) -> bool {
@@ -1090,26 +1095,37 @@ mod tests {
     }
 
     /// Only the refusal of an older worker that does not know `host_limits`
-    /// sends the settings again without them.
+    /// sends the default limits again without them. Custom limits fail.
     #[test]
-    fn only_an_unknown_host_limits_field_is_sent_again() {
+    fn only_the_default_limits_are_sent_again_without_the_field() {
         let refusal = |code: &str, message: &str| ClientError::Api {
             status: StatusCode::UNPROCESSABLE_ENTITY,
             code: code.into(),
             message: message.into(),
             details: None,
         };
-        assert!(refuses_host_limits(&refusal(
+        let unknown = refusal(
             "invalid_request",
             "unknown field `host_limits`, expected one of `auto_switch`, `log_filter` at line 1 column 20",
-        )));
-        assert!(!refuses_host_limits(&refusal(
-            "invalid_request",
-            "unknown field `log_level`, expected one of `host_limits`",
-        )));
-        assert!(!refuses_host_limits(&refusal(
-            "bad_request",
-            "host_limits.load_per_core.hold must be a number of zero or more",
-        )));
+        );
+        let defaults = HostLimitsDto::default();
+        assert!(sent_again_without_limits(&unknown, &defaults));
+        let mut custom = defaults;
+        custom.memory_percent.hold = Some(50.0);
+        assert!(!sent_again_without_limits(&unknown, &custom));
+        assert!(!sent_again_without_limits(
+            &refusal(
+                "invalid_request",
+                "unknown field `log_level`, expected one of `host_limits`",
+            ),
+            &defaults,
+        ));
+        assert!(!sent_again_without_limits(
+            &refusal(
+                "bad_request",
+                "host_limits.load_per_core.hold must be a number of zero or more",
+            ),
+            &defaults,
+        ));
     }
 }
