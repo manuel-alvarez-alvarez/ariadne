@@ -1192,3 +1192,22 @@ it("closes nothing on a click in an open body, and closes on a click of the head
   await user.click(row(tool))
   expect(detailOf(tool)).toBeNull()
 })
+
+it("closes a step full view when a subagent row replaces main", async () => {
+  stubPanelWidth()
+  const user = userEvent.setup()
+  let tool = {} as ToolStep
+  let child = aSubagentStep("none")
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId)
+    child = aSubagentStep(turnId)
+    return [tool, child]
+  })
+  act(() => resize(1000))
+  await user.click(row(tool))
+  await user.click(within(detailOf(tool) as HTMLElement).getByRole("button", { name: "Open" }))
+  expect(screen.getByRole("complementary", { name: "Full view" })).toBeTruthy()
+  await user.click(row(child))
+  expect(screen.getByRole("log", { name: "Subagent transcript" })).toBeTruthy()
+  expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
+})

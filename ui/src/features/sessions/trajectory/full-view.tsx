@@ -66,6 +66,7 @@ export function StepWorkspace({
     setLanes((current) =>
       current.some((one) => one.subagent_id === next.subagent_id) ? current : [...current, next],
     )
+    setSelected(undefined)
     setLane(next)
   }, [])
   const closeLane = useCallback(() => setLane(undefined), [])

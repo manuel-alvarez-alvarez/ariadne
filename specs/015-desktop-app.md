@@ -2182,6 +2182,8 @@ view.
      `::keeps showing child tool progress after its inline subagent collapses`,
      `ui/src/features/sessions/trajectory/store.test.ts::keeps the live version of each step of a subagent's lane, and a snapshot drops them`).
 106. A subagent step row opens its lane in the transcript region (rule 99i).
+     Lane navigation closes any open step full view
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes a step full view when a subagent row replaces main`).
      Main and each lane keep their own scroll place.
      The composer, dock and status row stay in place, and input still targets the session.
      A new step keeps the lane content visible while the next read loads.
