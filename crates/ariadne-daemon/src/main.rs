@@ -278,6 +278,7 @@ async fn main() -> Result<()> {
     )
     .await;
     hosts.start();
+    hosts.start_load();
     let sched_tx = ariadne_daemon::scheduler::start(
         store.clone(),
         launcher.clone(),

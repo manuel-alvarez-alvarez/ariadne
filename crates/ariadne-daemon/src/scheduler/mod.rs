@@ -231,6 +231,7 @@ pub fn start(
     // The ACP runtime reports agent events itself; give it the waker the
     // HTTP handlers poke after a write.
     launcher.acp.connect_scheduler(tx.clone());
+    let mut held = launcher.cfg.load.subscribe();
     let mut scheduler = Scheduler {
         store,
         launcher,
@@ -283,6 +284,9 @@ pub fn start(
                     scheduler.settle_due(&mut wakes).await;
                 }
                 _ = window_end(wakes.next_window_end()) => scheduler.settle_due(&mut wakes).await,
+                // The host's hold started or lifted (037): what it holds
+                // says why at once, and what it held starts at once.
+                Ok(()) = held.changed() => scheduler.reconcile_all().await,
                 _ = tick.tick() => {
                     let started = Instant::now();
                     scheduler.reconcile_all().await;

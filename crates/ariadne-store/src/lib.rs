@@ -196,6 +196,10 @@ pub struct Store {
     /// reads the half of a start the route has not finished (029). Shared by
     /// every clone.
     pr_locks: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<pr_operations::PrLock>>>>,
+    /// Why each task the scheduler holds back waits, by task id: in memory,
+    /// since the scheduler sets it again on its first pass after a restart.
+    /// Shared by every clone.
+    task_waits: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
 }
 
 impl Store {
@@ -271,6 +275,7 @@ impl Store {
             event_order: Arc::default(),
             attention_order: Arc::default(),
             pr_locks: Arc::default(),
+            task_waits: Arc::default(),
         };
         // The facts migration 0031 added are filled for the rows before it
         // once, here, before any read leans on them (040).
@@ -303,6 +308,7 @@ impl Store {
             event_order: Arc::default(),
             attention_order: Arc::default(),
             pr_locks: Arc::default(),
+            task_waits: Arc::default(),
         })
     }
 

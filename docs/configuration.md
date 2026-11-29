@@ -87,7 +87,47 @@ tunnel_channel = "Tl13s4JZbHs6Ww60eXq7Ab"
 id = "my-agent"                    # names under another command (default: [])
 command = ["my-agent", "acp"]      # program followed by its arguments
 
+[host_limits]                      # the warn and hold levels of each host
+                                   # metric (defaults shown); see below
+memory_percent = { warn = 80, hold = 90 }
+load_per_core = { warn = 1.0, hold = 1.5 }
+disk_free_gb = { warn = 20, hold = 5 }
+swap_used_gb = { warn = 1 }
+cpu_percent = {}
+
 ```
+
+### Host limits
+
+Each daemon samples its own machine at each host check, every 5 seconds.
+The sample has these metrics:
+
+- `memory_percent`: the memory in use, from the available memory.
+- `load_per_core`: the 1-minute load average, divided by the logical cores.
+- `disk_free_gb`: the free space of the volume that holds the Ariadne home.
+- `swap_used_gb`: the swap in use.
+- `cpu_percent`: the CPU use of all cores.
+
+`[host_limits]` gives each metric a `warn` level and a `hold` level. A metric
+reaches a level at or over it. `disk_free_gb` reaches a level under it. A
+metric that you leave out keeps its defaults. A level that you leave out of a
+metric's table is not checked. Thus `swap_used_gb = { warn = 1 }` has no hold
+level, and `cpu_percent = {}` has no level at all. A negative level stops the
+daemon at startup and names the key.
+
+While a metric is at its hold level, the host is held:
+
+- The host starts no new task and no next column of a task.
+- The agents that already run on it continue their work.
+- A task that waits shows why, for example "Waiting: host malvarez is over
+  capacity (memory 92 %)".
+
+A metric leaves `hold` only after it stays below its hold level for 60
+seconds. The waiting work then starts by itself.
+
+The local daemon pushes its limits to each host with the other settings
+below. So one set of limits applies to every machine, and each machine holds
+the work that it starts. See [Sending tasks to other hosts](hosts.md).
 
 Omit `session_place` to select herdr, then tmux, then a direct child.
 Herdr is found when `herdr` is on the daemon's `PATH` and its server answers on its socket.
@@ -242,6 +282,7 @@ under `sync.missing_repositories`, and the host stays `in_sync`.
   it keeps a skill that one of its own workflows still names.
 
 The daemon also sends portable configuration from its `config.toml` and explicit agent flags.
+This includes `[host_limits]`.
 Host checks detect later changes automatically.
 Cleanup policies, model switching, logging, and telemetry retention update on the worker immediately.
 An existing retention job uses the new cutoff on its next pass.

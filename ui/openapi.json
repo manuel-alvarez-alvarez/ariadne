@@ -9191,6 +9191,28 @@
             "description": "The process that answered. A daemon from before this field sends\nnone: a worker update tells by it whether the service's own process\nanswers (037).",
             "minimum": 0
           },
+          "pressure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostPressureDto",
+                "description": "The level of each metric of `stats` against the host limits, with\nthe settle time applied. Null where `stats` is null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostStatsDto",
+                "description": "The latest sample of the daemon's machine (037). Null before the\nfirst sample, and from a daemon from before this field."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "type": "string",
             "description": "Always \"ok\" when the daemon is able to answer.",
@@ -9270,11 +9292,33 @@
             ],
             "description": "Why the host is down, when it is."
           },
+          "held": {
+            "type": "boolean",
+            "description": "True while `pressure.level` is `hold`: the host starts no new task\nand no next column."
+          },
+          "held_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The metrics that hold the host, with their values, for example\n\"memory 92 %\". Null while the host is not held."
+          },
           "kind": {
             "$ref": "#/components/schemas/HostKind"
           },
           "name": {
             "type": "string"
+          },
+          "pressure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostPressureDto",
+                "description": "The level of each metric of `stats` against the host limits. Null\nwhere `stats` is null."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "remote": {
             "type": [
@@ -9282,6 +9326,17 @@
               "null"
             ],
             "description": "The far daemon's address, for an `ssh` host with one configured."
+          },
+          "stats": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostStatsDto",
+                "description": "The latest sample of the host's machine. Null while the host is not\n`ready`, and for a host whose daemon sends no stats."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/HostStatus"
@@ -9300,6 +9355,109 @@
           "direct",
           "ssh"
         ]
+      },
+      "HostLimitDto": {
+        "type": "object",
+        "description": "The warn and hold levels of one metric. A level that is null, or not\ngiven, is not checked.",
+        "properties": {
+          "hold": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          },
+          "warn": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "HostLimitsDto": {
+        "type": "object",
+        "description": "The one global set of host limits (037), in the `host_limits` section of\nthe settings file. A metric that is not given keeps its default levels.",
+        "properties": {
+          "cpu_percent": {
+            "$ref": "#/components/schemas/HostLimitDto",
+            "description": "CPU use in %, at or over. No level by default.",
+            "default": {
+              "warn": null,
+              "hold": null
+            }
+          },
+          "disk_free_gb": {
+            "$ref": "#/components/schemas/HostLimitDto",
+            "description": "Free disk in GB, under. Warn 20, hold 5.",
+            "default": {
+              "warn": 20,
+              "hold": 5
+            }
+          },
+          "load_per_core": {
+            "$ref": "#/components/schemas/HostLimitDto",
+            "description": "The 1-minute load per logical core, at or over. Warn 1.0, hold 1.5.",
+            "default": {
+              "warn": 1,
+              "hold": 1.5
+            }
+          },
+          "memory_percent": {
+            "$ref": "#/components/schemas/HostLimitDto",
+            "description": "Memory used in %, at or over. Warn 80, hold 90.",
+            "default": {
+              "warn": 80,
+              "hold": 90
+            }
+          },
+          "swap_used_gb": {
+            "$ref": "#/components/schemas/HostLimitDto",
+            "description": "Swap used in GB, over. Warn 1, no hold.",
+            "default": {
+              "warn": 1,
+              "hold": null
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "HostPressureDto": {
+        "type": "object",
+        "description": "The level of each metric of a host's stats, and the worst of them (037).",
+        "required": [
+          "level",
+          "cpu",
+          "load",
+          "memory",
+          "swap",
+          "disk"
+        ],
+        "properties": {
+          "cpu": {
+            "$ref": "#/components/schemas/PressureLevel"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/PressureLevel"
+          },
+          "level": {
+            "$ref": "#/components/schemas/PressureLevel",
+            "description": "The worst level of the five metrics."
+          },
+          "load": {
+            "$ref": "#/components/schemas/PressureLevel"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/PressureLevel"
+          },
+          "swap": {
+            "$ref": "#/components/schemas/PressureLevel"
+          }
+        }
       },
       "HostSetupDto": {
         "type": "object",
@@ -9339,6 +9497,75 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "HostStatsDto": {
+        "type": "object",
+        "description": "One sample of a host's machine (037).",
+        "required": [
+          "sampled_at",
+          "cpu_percent",
+          "load_per_core",
+          "cores",
+          "memory_used_percent",
+          "memory_total_bytes",
+          "memory_available_bytes",
+          "swap_used_bytes",
+          "disk_free_bytes",
+          "disk_total_bytes"
+        ],
+        "properties": {
+          "cores": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The logical cores of the machine.",
+            "minimum": 0
+          },
+          "cpu_percent": {
+            "type": "number",
+            "format": "double",
+            "description": "The CPU use of all cores since the sample before, from 0 to 100."
+          },
+          "disk_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The free space of the volume that holds the Ariadne home, for an\nunprivileged user.",
+            "minimum": 0
+          },
+          "disk_total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "load_per_core": {
+            "type": "number",
+            "format": "double",
+            "description": "The 1-minute load average divided by `cores`."
+          },
+          "memory_available_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "memory_used_percent": {
+            "type": "number",
+            "format": "double",
+            "description": "The memory in use, from the available memory: `100 × (total −\navailable) / total`."
+          },
+          "sampled_at": {
+            "type": "string",
+            "description": "When the sample was taken, as RFC 3339."
+          },
+          "swap_used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -10676,6 +10903,10 @@
               "type": "string"
             }
           },
+          "host_limits": {
+            "$ref": "#/components/schemas/HostLimitsDto",
+            "description": "The host limits. Left out where they are the defaults, and the\ndefaults where left out."
+          },
           "log_filter": {
             "type": "string"
           },
@@ -10718,6 +10949,15 @@
         "enum": [
           "review",
           "babysit"
+        ]
+      },
+      "PressureLevel": {
+        "type": "string",
+        "description": "The level of one metric against its limits.",
+        "enum": [
+          "ok",
+          "warn",
+          "hold"
         ]
       },
       "PromptDto": {
@@ -13128,7 +13368,7 @@
               "string",
               "null"
             ],
-            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled goal. Null for\nevery other status, and for an ending nobody gave a reason for."
+            "description": "Why a `failed` or `cancelled` task ended — an agent's own `fail_task`\nreason, a dependency that never landed, a cancelled goal. For a task\nthat has not ended, why it waits to start or to start its next\ncolumn, for example \"Waiting: host malvarez is over capacity (memory\n92 %)\" (037). Null otherwise, and for an ending nobody gave a reason\nfor."
           },
           "repo_id": {
             "type": "string",

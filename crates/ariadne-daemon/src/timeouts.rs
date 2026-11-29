@@ -55,6 +55,9 @@ pub struct Timeouts {
     /// a `ready` host since its last good answer, and a `connecting` host
     /// since it started to connect (037).
     pub host_unanswered: Duration,
+    /// How long a host metric at `hold` must stay below its hold level
+    /// before it leaves `hold` (037).
+    pub host_hold_settle: Duration,
     /// The first wait before a failed push to a host is tried again (037).
     /// Each failure doubles it, up to 60 seconds; a push that succeeds
     /// resets it.
@@ -219,6 +222,7 @@ impl Default for Timeouts {
             ssh_probe_interval: Duration::from_millis(200),
             host_check: Duration::from_secs(5),
             host_unanswered: Duration::from_secs(15),
+            host_hold_settle: Duration::from_secs(60),
             host_sync_retry: Duration::from_secs(1),
             far_retry: Duration::from_secs(1),
             far_call: Duration::from_secs(30),

@@ -20,7 +20,8 @@ retry feedback follows the status returned by the daemon.
 While it plans, the orchestrator does these steps:
 
 1. It calls `list_hosts`. Each host has a `name`, a `status`, a `sync.state`
-   and the `sync.missing_repositories` of the host.
+   and the `sync.missing_repositories` of the host. Each host also has its
+   `stats`, its worst `pressure` level, `held` and `held_reason`.
 2. It calls `list_models` with no `host`. It staffs each task only on models
    of this machine.
 
@@ -39,6 +40,21 @@ You can read the same list yourself. The daemon serves it at
 - `local` answers the models of this daemon.
 - An unknown host answers `404`.
 - A host that is not `ready` answers `503`. The message names its status.
+
+## The load of a host
+
+Each host samples its own machine: CPU, load per core, memory, swap and free
+disk. `ariadne host ls` shows the latest sample.
+
+A host whose sample is over a hold level is held. A held host starts no new
+task and no next column. The agents that already run on it continue. A task
+that waits on a held host says so in its reason, for example "Waiting: host
+malvarez is over capacity (memory 92 %)". The task starts by itself when the
+load drops. No action from you is necessary.
+
+The levels are in the `[host_limits]` section of the local daemon's
+`config.toml`. The local daemon pushes them to each host. See
+[Host limits](configuration.md#host-limits).
 
 ## What you do
 

@@ -4388,6 +4388,8 @@ export interface components {
              *     answers (037).
              */
             pid?: number | null;
+            pressure?: components["schemas"]["HostPressureDto"] | null;
+            stats?: components["schemas"]["HostStatsDto"] | null;
             /**
              * @description Always "ok" when the daemon is able to answer.
              * @example ok
@@ -4428,10 +4430,22 @@ export interface components {
             endpoint?: string | null;
             /** @description Why the host is down, when it is. */
             error?: string | null;
+            /**
+             * @description True while `pressure.level` is `hold`: the host starts no new task
+             *     and no next column.
+             */
+            held?: boolean;
+            /**
+             * @description The metrics that hold the host, with their values, for example
+             *     "memory 92 %". Null while the host is not held.
+             */
+            held_reason?: string | null;
             kind: components["schemas"]["HostKind"];
             name: string;
+            pressure?: components["schemas"]["HostPressureDto"] | null;
             /** @description The far daemon's address, for an `ssh` host with one configured. */
             remote?: string | null;
+            stats?: components["schemas"]["HostStatsDto"] | null;
             status: components["schemas"]["HostStatus"];
             /** @description How far the host has taken this daemon's catalogs and settings. */
             sync: components["schemas"]["HostSyncDto"];
@@ -4441,6 +4455,78 @@ export interface components {
          * @enum {string}
          */
         HostKind: "local" | "direct" | "ssh";
+        /**
+         * @description The warn and hold levels of one metric. A level that is null, or not
+         *     given, is not checked.
+         */
+        HostLimitDto: {
+            /**
+             * Format: double
+             * @default null
+             */
+            hold: number | null;
+            /**
+             * Format: double
+             * @default null
+             */
+            warn: number | null;
+        };
+        /**
+         * @description The one global set of host limits (037), in the `host_limits` section of
+         *     the settings file. A metric that is not given keeps its default levels.
+         */
+        HostLimitsDto: {
+            /**
+             * @description CPU use in %, at or over. No level by default.
+             * @default {
+             *       "warn": null,
+             *       "hold": null
+             *     }
+             */
+            cpu_percent: components["schemas"]["HostLimitDto"];
+            /**
+             * @description Free disk in GB, under. Warn 20, hold 5.
+             * @default {
+             *       "warn": 20,
+             *       "hold": 5
+             *     }
+             */
+            disk_free_gb: components["schemas"]["HostLimitDto"];
+            /**
+             * @description The 1-minute load per logical core, at or over. Warn 1.0, hold 1.5.
+             * @default {
+             *       "warn": 1,
+             *       "hold": 1.5
+             *     }
+             */
+            load_per_core: components["schemas"]["HostLimitDto"];
+            /**
+             * @description Memory used in %, at or over. Warn 80, hold 90.
+             * @default {
+             *       "warn": 80,
+             *       "hold": 90
+             *     }
+             */
+            memory_percent: components["schemas"]["HostLimitDto"];
+            /**
+             * @description Swap used in GB, over. Warn 1, no hold.
+             * @default {
+             *       "warn": 1,
+             *       "hold": null
+             *     }
+             */
+            swap_used_gb: components["schemas"]["HostLimitDto"];
+        };
+        /** @description The level of each metric of a host's stats, and the worst of them (037). */
+        HostPressureDto: {
+            cpu: components["schemas"]["PressureLevel"];
+            disk: components["schemas"]["PressureLevel"];
+            /** @description The worst level of the five metrics. */
+            level: components["schemas"]["PressureLevel"];
+            load: components["schemas"]["PressureLevel"];
+            memory: components["schemas"]["PressureLevel"];
+            swap: components["schemas"]["PressureLevel"];
+        };
         /** @description One saved setup or update. Credential references and values never appear. */
         HostSetupDto: {
             name: string;
@@ -4449,6 +4535,46 @@ export interface components {
             state: components["schemas"]["SetupState"];
             steps: components["schemas"]["SetupStep"][];
             tools?: components["schemas"]["SetupTools"] | null;
+        };
+        /** @description One sample of a host's machine (037). */
+        HostStatsDto: {
+            /**
+             * Format: int32
+             * @description The logical cores of the machine.
+             */
+            cores: number;
+            /**
+             * Format: double
+             * @description The CPU use of all cores since the sample before, from 0 to 100.
+             */
+            cpu_percent: number;
+            /**
+             * Format: int64
+             * @description The free space of the volume that holds the Ariadne home, for an
+             *     unprivileged user.
+             */
+            disk_free_bytes: number;
+            /** Format: int64 */
+            disk_total_bytes: number;
+            /**
+             * Format: double
+             * @description The 1-minute load average divided by `cores`.
+             */
+            load_per_core: number;
+            /** Format: int64 */
+            memory_available_bytes: number;
+            /** Format: int64 */
+            memory_total_bytes: number;
+            /**
+             * Format: double
+             * @description The memory in use, from the available memory: `100 × (total −
+             *     available) / total`.
+             */
+            memory_used_percent: number;
+            /** @description When the sample was taken, as RFC 3339. */
+            sampled_at: string;
+            /** Format: int64 */
+            swap_used_bytes: number;
         };
         /**
          * @description Whether a client can use a host's endpoint now.
@@ -4900,6 +5026,11 @@ export interface components {
             delete_merged_branches: boolean;
             delete_merged_worktrees: boolean;
             exhausted_patterns: string[];
+            /**
+             * @description The host limits. Left out where they are the defaults, and the
+             *     defaults where left out.
+             */
+            host_limits?: components["schemas"]["HostLimitsDto"];
             log_filter: string;
             /** Format: int64 */
             telemetry_logs_days: number;
@@ -4924,6 +5055,11 @@ export interface components {
          * @enum {string}
          */
         PrOperation: "review" | "babysit";
+        /**
+         * @description The level of one metric against its limits.
+         * @enum {string}
+         */
+        PressureLevel: "ok" | "warn" | "hold";
         PromptDto: {
             /**
              * @description The seat brief that `content` carries ahead of `text`, for a prompt
@@ -5828,8 +5964,11 @@ export interface components {
             pr_url?: string | null;
             /**
              * @description Why a `failed` or `cancelled` task ended — an agent's own `fail_task`
-             *     reason, a dependency that never landed, a cancelled goal. Null for
-             *     every other status, and for an ending nobody gave a reason for.
+             *     reason, a dependency that never landed, a cancelled goal. For a task
+             *     that has not ended, why it waits to start or to start its next
+             *     column, for example "Waiting: host malvarez is over capacity (memory
+             *     92 %)" (037). Null otherwise, and for an ending nobody gave a reason
+             *     for.
              */
             reason?: string | null;
             /** @description Id of the repository the task works in, one of its goal's. */

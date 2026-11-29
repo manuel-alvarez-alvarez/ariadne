@@ -22,6 +22,7 @@ pub mod failure_diagnosis;
 pub mod far;
 pub mod forge;
 pub mod gitwt;
+pub mod host_load;
 pub mod hosts;
 pub mod http;
 pub mod launcher;

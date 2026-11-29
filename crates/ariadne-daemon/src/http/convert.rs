@@ -281,7 +281,10 @@ pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<Task
         .await?;
     let depends_on = store.list_task_dependencies(&task.id).await?;
     let usage = task_usage(store, &task.id, &agents).await?;
-    let reason = store.ended_reason(&task).await?;
+    let reason = match store.task_wait(&task) {
+        Some(wait) => Some(wait),
+        None => store.ended_reason(&task).await?,
+    };
     let link = store.task_pull_request(&task.id).await?;
     let operation = link.as_ref().and_then(|link| link.operation());
     // A review or babysit task works on a request without opening one, so

@@ -66,6 +66,10 @@ async fn stored_hosts_follow_local_in_insertion_order() {
             error: None,
             remote: None,
             sync: pending(),
+            stats: None,
+            pressure: None,
+            held: false,
+            held_reason: None,
         }
     );
     assert_eq!(
@@ -79,6 +83,10 @@ async fn stored_hosts_follow_local_in_insertion_order() {
             error: Some("ssh forward not started".into()),
             remote: Some("/run/ariadne.sock".into()),
             sync: pending(),
+            stats: None,
+            pressure: None,
+            held: false,
+            held_reason: None,
         }
     );
     assert_eq!(hosts[3].kind, HostKind::Direct);

@@ -14,7 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ariadne_api::hosts::{HostDto, HostKind, HostStatus, HostSyncDto, SyncState};
+use ariadne_api::HealthResponse;
+use ariadne_api::hosts::{
+    HostDto, HostKind, HostPressureDto, HostStatsDto, HostStatus, HostSyncDto, SyncState,
+};
 use ariadne_client::Client;
 use ariadne_client::endpoint::HostConfig;
 use ariadne_store::Store;
@@ -273,9 +276,10 @@ impl Hosts {
         }
     }
 
-    /// `local` first, then the configured hosts in database insertion order.
-    pub fn list(&self) -> Vec<HostDto> {
-        let local = HostDto {
+    /// This daemon as a host, with the latest sample of its machine.
+    fn local(&self) -> HostDto {
+        let (stats, pressure) = self.0.cfg.load.latest();
+        let mut local = HostDto {
             color: None,
             name: "local".into(),
             kind: HostKind::Local,
@@ -287,7 +291,53 @@ impl Hosts {
             error: None,
             remote: None,
             sync: HostSyncDto::in_sync(),
+            stats: None,
+            pressure: None,
+            held: false,
+            held_reason: None,
         };
+        with_load(&mut local, stats, pressure);
+        local
+    }
+
+    /// Sample this daemon's machine at each `host_check`, until
+    /// [`Hosts::shutdown`], and publish `local` where its stats, pressure
+    /// or hold changed. The scheduler reads the hold (009). The sample
+    /// blocks, so it runs off the async runtime.
+    pub fn start_load(&self) {
+        let hosts = self.clone();
+        let task = tokio::spawn(async move {
+            let cfg = &hosts.0.cfg;
+            let mut sampler = crate::host_load::Sampler::new(&cfg.root);
+            loop {
+                let sampled = tokio::task::spawn_blocking(move || {
+                    let stats = sampler.sample();
+                    (sampler, stats)
+                })
+                .await;
+                let Ok((back, stats)) = sampled else {
+                    warn!("the machine sample failed");
+                    return;
+                };
+                sampler = back;
+                let limits = cfg.live_settings().host_limits;
+                if cfg.load.record(
+                    stats,
+                    &limits,
+                    hosts.0.timeouts.host_hold_settle,
+                    Instant::now(),
+                ) {
+                    hosts.0.events.host_updated(hosts.local());
+                }
+                sleep(hosts.0.timeouts.host_check).await;
+            }
+        });
+        self.0.tasks.lock().unwrap().push(task);
+    }
+
+    /// `local` first, then the configured hosts in database insertion order.
+    pub fn list(&self) -> Vec<HostDto> {
+        let local = self.local();
         let configured = self.0.hosts.lock().unwrap().clone();
         let extra = self.0.extra.lock().unwrap().clone();
         let colors = self.0.colors.lock().unwrap();
@@ -362,6 +412,10 @@ fn initial(name: &str, host: &HostConfig) -> HostDto {
             error: Some("ssh forward not started".into()),
             remote: host.remote.clone(),
             sync,
+            stats: None,
+            pressure: None,
+            held: false,
+            held_reason: None,
         }
     } else {
         HostDto {
@@ -373,8 +427,25 @@ fn initial(name: &str, host: &HostConfig) -> HostDto {
             error: None,
             remote: None,
             sync,
+            stats: None,
+            pressure: None,
+            held: false,
+            held_reason: None,
         }
     }
+}
+
+/// Put the stats and pressure a host reported on `host`, with the hold they
+/// give. A host that sends no stats has none of the four.
+fn with_load(host: &mut HostDto, stats: Option<HostStatsDto>, pressure: Option<HostPressureDto>) {
+    let (stats, pressure) = match (stats, pressure) {
+        (Some(stats), Some(pressure)) => (Some(stats), Some(pressure)),
+        _ => (None, None),
+    };
+    host.held_reason = crate::host_load::held_reason(stats.as_ref(), pressure.as_ref());
+    host.held = host.held_reason.is_some();
+    host.stats = stats;
+    host.pressure = pressure;
 }
 
 /// The endpoint a sync pushes to, where the host is `ready`.
@@ -410,12 +481,12 @@ pub(crate) fn client_for(endpoint: &str) -> Client {
 }
 
 /// One health check of a host: `GET /v1/health` through `client`, bounded
-/// by `bound`. Answers why the check failed.
-pub(crate) async fn check(client: &Client, bound: Duration) -> Result<(), String> {
+/// by `bound`. Answers the health, or why the check failed.
+pub(crate) async fn check(client: &Client, bound: Duration) -> Result<HealthResponse, String> {
     match timeout(bound, client.health()).await {
         Err(_) => Err(format!("no answer in {bound:?}")),
         Ok(Err(error)) => Err(error.to_string()),
-        Ok(Ok(health)) if health.status == "ok" => Ok(()),
+        Ok(Ok(health)) if health.status == "ok" => Ok(health),
         Ok(Ok(health)) => Err(format!("health status {:?}", health.status)),
     }
 }
@@ -542,6 +613,10 @@ impl Inner {
             host.status = status;
             host.endpoint = endpoint;
             host.error = error;
+            // A host that is not `ready` reports nothing about its machine.
+            if status != HostStatus::Ready {
+                with_load(host, None, None);
+            }
             self.ready[index].send_if_modified(|ready| {
                 let now = ready_endpoint(host);
                 let moved = *ready != now;
@@ -549,6 +624,21 @@ impl Inner {
                 moved
             });
             changed.then(|| host.clone())
+        };
+        if let Some(host) = changed {
+            self.events.host_updated(host);
+        }
+    }
+
+    /// Keep what host `index` reported about its machine in `health`, and
+    /// publish the host where its stats, pressure or hold changed.
+    fn set_load(&self, index: usize, health: HealthResponse) {
+        let changed = {
+            let mut hosts = self.hosts.lock().unwrap();
+            let host = &mut hosts[index];
+            let before = (host.stats.clone(), host.pressure);
+            with_load(host, health.stats, health.pressure);
+            ((host.stats.clone(), host.pressure) != before).then(|| host.clone())
         };
         if let Some(host) = changed {
             self.events.host_updated(host);
@@ -583,7 +673,7 @@ impl Inner {
             answered = self.answer_within(&client) => answered,
             Some(reply) = requests.recv() => {
                 asked = Some(reply);
-                check(&client, probe).await
+                check(&client, probe).await.map(|_| ())
             }
         };
         let mut answered = match first {
@@ -613,9 +703,9 @@ impl Inner {
             acted(&mut asked);
             let error = loop {
                 tokio::select! {
-                    error = self.until_silent(&client, endpoint) => break error,
+                    error = self.until_silent(index, &client, endpoint) => break error,
                     Some(reply) = requests.recv() => match check(&client, probe).await {
-                        Ok(()) => {
+                        Ok(_) => {
                             let _ = reply.send(());
                         }
                         Err(why) => {
@@ -764,13 +854,13 @@ impl Inner {
                 loop {
                     tokio::select! {
                         status = child.wait() => break status,
-                        error = self.until_silent(&client, &local) => {
+                        error = self.until_silent(index, &client, &local) => {
                             self.finish_forward(index, &mut child, group).await;
                             return Ended::Down(error);
                         }
                         Some(reply) = requests.recv() => {
                             match check(&client, self.timeouts.ssh_probe).await {
-                                Ok(()) => {
+                                Ok(_) => {
                                     let _ = reply.send(());
                                 }
                                 Err(why) => {
@@ -903,7 +993,7 @@ impl Inner {
         let checks = async {
             loop {
                 match check(client, self.timeouts.ssh_probe).await {
-                    Ok(()) => return,
+                    Ok(_) => return,
                     Err(error) => why = error,
                 }
                 sleep(self.timeouts.ssh_probe_interval).await;
@@ -923,8 +1013,9 @@ impl Inner {
     }
 
     /// Check a `ready` host every `host_check` until it has given no good
-    /// answer for `host_unanswered`. Answers why it is `down`.
-    async fn until_silent(&self, client: &Client, endpoint: &str) -> String {
+    /// answer for `host_unanswered`, and keep what each good answer says
+    /// about the machine of host `index`. Answers why it is `down`.
+    async fn until_silent(&self, index: usize, client: &Client, endpoint: &str) -> String {
         let unanswered = self.timeouts.host_unanswered;
         let mut answered = Instant::now();
         let mut why = String::from("no answer");
@@ -935,7 +1026,10 @@ impl Inner {
             };
             tokio::select! {
                 checked = next => match checked {
-                    Ok(()) => answered = Instant::now(),
+                    Ok(health) => {
+                        answered = Instant::now();
+                        self.set_load(index, health);
+                    }
                     Err(error) => why = error,
                 },
                 () = sleep_until(answered + unanswered) => {

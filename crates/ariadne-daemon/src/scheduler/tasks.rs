@@ -2,7 +2,7 @@
 //! agent of its current column from `ready` to the last column, and the
 //! cleanup its ending owes.
 
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
@@ -49,6 +49,9 @@ impl super::Scheduler {
     /// it is in and the one agent of that column, and the cleanup its ending
     /// owes.
     async fn reconcile_steps(&mut self, mut task: Task) -> anyhow::Result<()> {
+        if task.status().is_terminal() {
+            self.store.set_task_wait(&task.id, None).await?;
+        }
         match task.status() {
             TaskStatus::Finished => {
                 // Post-merge cleanup (idempotent), then wake dependents.
@@ -120,6 +123,9 @@ impl super::Scheduler {
         if task.status() == TaskStatus::Ready {
             let _admission = self.launcher.cfg.portable.admission.read().await;
             if !self.launcher.cfg.portable.allows_task(&task.id) {
+                return Ok(());
+            }
+            if self.held_back(&task, true).await? {
                 return Ok(());
             }
             // A task starts on its first column and walks every one of them,
@@ -202,6 +208,13 @@ impl super::Scheduler {
         let live = sessions.iter().rev().find(|s| {
             s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_running(&s.id)
         });
+        // A column that has no agent up, or whose agent has not had its
+        // briefing yet, starts here: a held host starts it once the hold
+        // lifts. An agent at work on its column goes on.
+        let starts = live.is_none() || !self.store.step_briefed(&entry.id).await?;
+        if self.held_back(&task, starts).await? {
+            return Ok(());
+        }
         let launched = live.is_none();
         let session = match live {
             Some(session) => {
@@ -383,6 +396,10 @@ impl super::Scheduler {
         let live = sessions.iter().rev().find(|s| {
             s.task_agent_id.as_ref() == Some(&agent.id) && self.launcher.acp.is_running(&s.id)
         });
+        let starts = live.is_none() || !self.store.step_briefed(&entry.id).await?;
+        if self.held_back(task, starts).await? {
+            return Ok(());
+        }
         let launched = live.is_none();
         let session = match live {
             Some(session) => {
@@ -454,6 +471,27 @@ impl super::Scheduler {
             .await?;
         }
         Ok(())
+    }
+
+    /// Hold back a task that `starts` work while this host is over a hold
+    /// limit (037): keep why it waits, and answer true. Nothing is spent of
+    /// its launch budget and no watchdog runs for it, since nothing of it is
+    /// at work. Otherwise clear the wait and answer false.
+    async fn held_back(&self, task: &Task, starts: bool) -> anyhow::Result<bool> {
+        let reason = self
+            .launcher
+            .cfg
+            .load
+            .held_reason()
+            .filter(|_| starts)
+            .map(|held| crate::host_load::waiting_reason(&held));
+        self.store
+            .set_task_wait(&task.id, reason.as_deref())
+            .await?;
+        if let Some(reason) = &reason {
+            debug!(task = %task.id, %reason, "the host holds new work, the task waits");
+        }
+        Ok(reason.is_some())
     }
 
     /// Count an attempt at giving this task an agent that came to nothing, and

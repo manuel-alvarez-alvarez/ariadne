@@ -19,6 +19,9 @@ use crate::ai_permissions::hardware::HardwareOverride;
 #[derive(Debug, Clone)]
 pub struct Config {
     pub portable: std::sync::Arc<crate::portable::PortableRuntime>,
+    /// The latest sample of this machine and the hold it puts on new work
+    /// (037). Shared by every clone.
+    pub load: std::sync::Arc<crate::host_load::HostLoad>,
     pub root: PathBuf,
     pub socket_path: PathBuf,
     pub db_path: PathBuf,
@@ -56,6 +59,8 @@ pub struct Config {
     pub session_place: Option<ariadne_client::endpoint::SessionPlace>,
     pub auto_switch: bool,
     pub exhausted_patterns: Vec<String>,
+    /// The warn and hold levels of each host metric (037).
+    pub host_limits: ariadne_api::hosts::HostLimitsDto,
     /// Classify a failed ACP session's error with the AI permission model's
     /// local Kev service, as an advisory `session.diagnosis` event (024).
     pub ai_failure_diagnosis: bool,
@@ -134,9 +139,11 @@ impl Config {
         let file = endpoint::parse_daemon_config(&root)?.unwrap_or_default();
         validate_telemetry_retention_days(&file)?;
         validate_hosts(&file)?;
+        crate::portable::validate_host_limits(&file.host_limits.unwrap_or_default())?;
 
         let mut config = Config {
             portable: Default::default(),
+            load: Default::default(),
             socket_path: file
                 .socket_path
                 .unwrap_or_else(|| endpoint::default_socket_path(&root)),
@@ -168,6 +175,7 @@ impl Config {
             exhausted_patterns: file
                 .exhausted_patterns
                 .unwrap_or_else(default_exhausted_patterns),
+            host_limits: file.host_limits.unwrap_or_default(),
             ai_failure_diagnosis: file.ai_failure_diagnosis.unwrap_or(false),
             acp_agents: file.acp_agents,
             hosts: file.hosts.0,
@@ -221,6 +229,7 @@ impl Config {
         validate_tcp_file_config(&file)?;
         validate_telemetry_retention_days(&file)?;
         validate_hosts(&file)?;
+        crate::portable::validate_host_limits(&file.host_limits.unwrap_or_default())?;
         let skills_dir = file
             .skills_dir
             .as_ref()
