@@ -234,6 +234,10 @@ pub enum Zone {
 /// open turn. A group is named by the id of its first step.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Item {
+    Text {
+        turn: String,
+        brief: bool,
+    },
     Turn(String),
     Run {
         turn: String,
@@ -259,7 +263,8 @@ impl Item {
             | Item::Prompt(turn)
             | Item::Run { turn, .. }
             | Item::Step { turn, .. }
-            | Item::Group { turn, .. } => turn,
+            | Item::Group { turn, .. }
+            | Item::Text { turn, .. } => turn,
         }
     }
 }
@@ -330,6 +335,10 @@ struct Layout {
     total: usize,
     /// The item of each line of the whole transcript.
     items: Vec<Option<Item>>,
+    /// Whether a click toggles the block on each row.
+    heads: Vec<bool>,
+    /// Whether a click shows the whole detail.
+    more: Vec<bool>,
     /// The blocks of the whole transcript, with their first lines.
     blocks: Blocks,
     /// The row of the sign of new lines below the view, while it shows.
@@ -663,7 +672,9 @@ impl App {
             .filter_map(|item| match item {
                 Item::Turn(id) => Some(id.clone()),
                 Item::Run { .. } => None,
-                Item::Prompt(_) | Item::Step { .. } | Item::Group { .. } => None,
+                Item::Text { .. } | Item::Prompt(_) | Item::Step { .. } | Item::Group { .. } => {
+                    None
+                }
             })
             .filter(|id| self.wants_steps(id))
             .collect();
@@ -677,7 +688,11 @@ impl App {
             .iter()
             .filter_map(|item| match item {
                 Item::Step { turn, step } => Some((turn.clone(), step.clone())),
-                Item::Run { .. } | Item::Turn(_) | Item::Prompt(_) | Item::Group { .. } => None,
+                Item::Text { .. }
+                | Item::Run { .. }
+                | Item::Turn(_)
+                | Item::Prompt(_)
+                | Item::Group { .. } => None,
             })
             .collect();
         for (turn, step) in open_steps {
@@ -1478,6 +1493,19 @@ impl App {
     fn copied(&self, item: &Item) -> Option<String> {
         let printer = Printer::new(chrono::Local);
         match item {
+            Item::Text { turn, brief } => {
+                let prompt = self.view.as_ref()?.turn(turn)?.prompt.as_ref()?;
+                if *brief {
+                    prompt.brief.clone()
+                } else {
+                    Some(
+                        prompt
+                            .text
+                            .clone()
+                            .unwrap_or_else(|| crate::trajectory::text(&prompt.content)),
+                    )
+                }
+            }
             Item::Run { turn, .. } => Some(printer.turn(
                 self.view.as_ref()?.turn(turn)?,
                 self.loaded.get(turn).map(Vec::as_slice),
@@ -1500,7 +1528,11 @@ impl App {
                         .unwrap_or_else(|| crate::trajectory::text(&prompt.content)),
                 )
             }
-            Item::Step { turn, step } => Some(printer.step(self.step(turn, step)?)),
+            Item::Step { turn, step } => Some(match self.step(turn, step)? {
+                StepDto::Message(message) => crate::trajectory::text(&message.content),
+                StepDto::Question(question) => question.question.clone(),
+                step => printer.step(step),
+            }),
             Item::Group { turn, first } => {
                 let entries = match self.shown_subagent() {
                     Some(subagent) => self.tab_entries(subagent),
@@ -1567,16 +1599,24 @@ impl App {
                     let area = layout.area;
                     (mouse.row >= area.y && mouse.row < area.y + area.height).then(|| {
                         let line = layout.top + usize::from(mouse.row - area.y);
-                        layout.items.get(line).cloned().flatten()
+                        layout
+                            .items
+                            .get(line)
+                            .cloned()
+                            .flatten()
+                            .map(|item| (item, layout.heads[line], layout.more[line]))
                     })
                 };
                 match item {
-                    // A click on the transcript opens or closes the item
-                    // under it, and puts the cursor there.
-                    Some(Some(item)) => {
+                    // Select the block. Only its head toggles it.
+                    Some(Some((item, head, more))) => {
                         self.zone = Zone::Transcript;
                         self.cursor = Some(item.clone());
-                        self.toggle(item);
+                        if more {
+                            self.whole.insert(item);
+                        } else if head {
+                            self.toggle(item);
+                        }
                     }
                     Some(None) => {}
                     // A click under the transcript is a click on the input.

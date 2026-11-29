@@ -1,7 +1,7 @@
 /**
  * The strip of subagent links above the composer: each subagent that runs
  * now and each subagent of the newest turn, with its state icon and its
- * title. A link opens the subagent in the full view. While the full view
+ * title. A link opens the subagent in the transcript. While the transcript
  * shows a subagent, a `main` link comes first and closes it. An older
  * subagent is reached from its row in the transcript.
  */
@@ -31,16 +31,18 @@ const LINK =
 
 export function SubagentStrip({ subagents }: { subagents: Subagent[] }) {
   const view = useFullView()
-  if (!view || subagents.length === 0) return null
-  const shown = view.shown?.type === "subagent" ? view.shown : undefined
+  if (!view || (subagents.length === 0 && !view.lane)) return null
+  const shown = view.lane
+  const listed =
+    shown && !subagents.some((one) => one.id === shown.id) ? [...subagents, shown] : subagents
   return (
     <nav aria-label="Subagents" className="flex flex-wrap items-center gap-1.5">
       {shown ? (
-        <button type="button" className={cn(LINK, "shrink-0")} onClick={view.close}>
+        <button type="button" className={cn(LINK, "shrink-0")} onClick={view.closeLane}>
           main
         </button>
       ) : null}
-      {subagents.map((one) => {
+      {listed.map((one) => {
         const current = shown?.id === one.id
         return (
           <button
@@ -49,9 +51,7 @@ export function SubagentStrip({ subagents }: { subagents: Subagent[] }) {
             aria-label={`Open subagent ${one.title}`}
             aria-current={current}
             className={LINK}
-            onClick={(event) =>
-              view.show({ ...one, type: "subagent" } satisfies StepDto, event.currentTarget)
-            }
+            onClick={() => view.showLane?.({ ...one, type: "subagent" } satisfies StepDto)}
           >
             <StateIcon state={one.state ?? (runs(one) ? "running" : "completed")} />
             <span className="min-w-0 truncate">{one.title}</span>

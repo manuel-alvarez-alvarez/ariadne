@@ -418,7 +418,7 @@ it("words the state as starting, idle, thinking, running with the tool, failed o
   expect(row.querySelector("[data-row=state]")?.textContent).toMatch(/^running npm test\d/)
 })
 
-it("links each running subagent and each subagent of the newest turn above the composer, and opens one in the full view", async () => {
+it("links each running subagent and each subagent of the newest turn above the composer, and opens one in the transcript", async () => {
   const user = userEvent.setup()
   const older = aTurn()
   const newest = aTurn({ state: "running", ended_at: null, answer: [] })
@@ -454,22 +454,134 @@ it("links each running subagent and each subagent of the newest turn above the c
   expect(within(strip).queryByRole("button", { name: "main" })).toBeNull()
 
   await user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
-  const view = await screen.findByRole("dialog")
-  within(view).getByText("Explore the tests")
-  // The dock sits behind the modal drawer: `main` is in the drawer too, and reachable.
-  const back = within(view).getByRole("button", { name: "main" })
-  expect(within(strip).getByRole("button", { name: "main", hidden: true })).toBe(
-    strip.firstElementChild,
-  )
+  expect(screen.queryByRole("dialog")).toBeNull()
+  expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
+  expect(screen.getByRole("log", { name: "Subagent transcript" })).toBeTruthy()
+  const back = within(strip).getByRole("button", { name: "main" })
+  expect(back).toBe(strip.firstElementChild)
   expect(
     within(strip)
-      .getByRole("button", { name: "Open subagent Explore the tests", hidden: true })
+      .getByRole("button", { name: "Open subagent Explore the tests" })
       .getAttribute("aria-current"),
   ).toBe("true")
-
-  await user.click(back)
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(screen.queryByRole("log", { name: "Console transcript" })).toBeNull()
+  fireEvent.keyDown(input(), { key: "Escape" })
+  expect(screen.getByRole("log", { name: "Console transcript" })).toBeTruthy()
+  expect(requests.filter((request) => request.path.endsWith("/cancel"))).toHaveLength(0)
+  await user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
+  await user.click(within(strip).getByRole("button", { name: "main" }))
   expect(within(strip).queryByRole("button", { name: "main" })).toBeNull()
+})
+
+it("opens a subagent row in the transcript and keeps its content during a live read", async () => {
+  const user = userEvent.setup()
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const child = aSubagentStep(turn.id)
+  const laneTurn = aTurn({
+    lane: child.subagent_id,
+    prompt: { id: anId(), content: text("Child prompt"), brief: null, source: "console" },
+  })
+  reply("/trajectory", Response.json(aSnapshot([laneTurn])))
+  const { source } = renderConsole(
+    aSnapshot([{ ...turn, steps: [child] }], { subagents: [child] }),
+    "running",
+  )
+  const composer = input()
+  const status = screen.getByRole("region", { name: "Session status" })
+  await user.click(
+    within(article(turn)).getByRole("button", { name: /Explore the tests.*Find the flaky test/ }),
+  )
+  const lane = screen.getByRole("log", { name: "Subagent transcript" })
+  await within(lane).findByText("Child prompt")
+  let finish!: (value: Response) => void
+  reply(
+    "/trajectory",
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: aToolStep(laneTurn.id, { lane: child.subagent_id }) },
+      ]),
+    ),
+  )
+  await waitFor(() => expect(finish).toBeTypeOf("function"))
+  expect(within(lane).getByText("Child prompt")).toBeTruthy()
+  fireEvent.change(composer, { target: { value: "Continue the session" } })
+  fireEvent.keyDown(composer, { key: "Enter" })
+  await waitFor(() =>
+    expect(
+      requests.some(
+        (request) =>
+          request.method === "POST" && request.path === `/v1/sessions/${SESSION_ID}/console/input`,
+      ),
+    ).toBe(true),
+  )
+  expect(input()).toBe(composer)
+  expect(screen.getByRole("region", { name: "Session status" })).toBe(status)
+  await act(async () => finish(Response.json(aSnapshot([laneTurn]))))
+  const strip = screen.getByRole("navigation", { name: "Subagents" })
+  await user.click(within(strip).getByRole("button", { name: "main" }))
+  await user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
+  expect(screen.getByRole("log", { name: "Subagent transcript" })).toBe(lane)
+  expect(within(lane).getByText("Child prompt")).toBeTruthy()
+})
+
+it("keeps a separate scroll place for main and each subagent lane", async () => {
+  const user = userEvent.setup()
+  const turn = aTurn()
+  const first = aSubagentStep(turn.id)
+  const second = aSubagentStep(turn.id, {
+    id: anId(),
+    subagent_id: anId(),
+    title: "Check the build",
+  })
+  reply(
+    "/trajectory",
+    Response.json(aSnapshot([aTurn({ lane: first.subagent_id })])),
+    Response.json(aSnapshot([aTurn({ lane: second.subagent_id })])),
+  )
+  const { source } = renderConsole(aSnapshot([turn], { subagents: [first, second] }))
+  const main = transcript()
+  // Hidden browser boxes have no scroll range. Model that range without claiming layout proof.
+  sizeLog(main, { height: () => (main.closest("[hidden]") ? 0 : 1000), top: 0 })
+  main.scrollTop = 200
+  fireEvent.scroll(main)
+  const strip = screen.getByRole("navigation", { name: "Subagents" })
+  const openFirst = () =>
+    user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
+  const openSecond = () =>
+    user.click(within(strip).getByRole("button", { name: "Open subagent Check the build" }))
+  const back = () => user.click(within(strip).getByRole("button", { name: "main" }))
+  await openFirst()
+  const firstLog = screen.getByRole("log", { name: "Subagent transcript" })
+  await within(firstLog).findByText("Fixed it")
+  sizeLog(firstLog, { height: () => (firstLog.hidden ? 0 : 1000), top: 0 })
+  firstLog.scrollTop = 180
+  fireEvent.scroll(firstLog)
+  act(() => source.emit("update", anUpdate(2, [{ op: "item_upsert", step: aToolStep(turn.id) }])))
+  await back()
+  expect(transcript().scrollTop).toBe(200)
+  await openSecond()
+  const secondLog = screen.getByRole("log", { name: "Subagent transcript" })
+  await within(secondLog).findByText("Fixed it")
+  sizeLog(secondLog, { height: () => (secondLog.hidden ? 0 : 1000), top: 0 })
+  secondLog.scrollTop = 320
+  fireEvent.scroll(secondLog)
+  await back()
+  expect(transcript().scrollTop).toBe(200)
+  await openFirst()
+  expect(screen.getByRole("log", { name: "Subagent transcript" }).scrollTop).toBe(180)
+  await back()
+  expect(transcript().scrollTop).toBe(200)
+  await openSecond()
+  expect(screen.getByRole("log", { name: "Subagent transcript" }).scrollTop).toBe(320)
+  await back()
+  expect(transcript().scrollTop).toBe(200)
 })
 
 it("shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row", async () => {
