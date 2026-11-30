@@ -5,26 +5,29 @@
  * (`@/test/browser-console`).
  */
 
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 import { userEvent } from "vitest/browser"
 
 import type { TurnDto } from "@/api"
 import {
   article,
   expectNear,
+  filler,
   frames,
   fromEnd,
   jump,
   lines,
+  mountConsole,
   offset,
   runningSession,
   scrollBy,
   stream,
   streamStep,
+  stubDaemon,
   transcript,
   turnAtTop,
 } from "@/test/browser-console"
-import { text } from "@/test/trajectory"
+import { aSnapshot, aTurn, text } from "@/test/trajectory"
 
 import { ScrollEngine } from "./scroll-engine"
 
@@ -56,6 +59,30 @@ it("holds the block at the top while output arrives under it and a turn above it
   expectNear(offset(article(held.turn)), held.at)
 })
 
+it("holds the block at the top while a block above it shrinks and one under it grows by as much", async () => {
+  stubDaemon()
+  // Made in order: each id sorts after the ones made before it.
+  const first = filler(3)
+  const above = aTurn({ answer: text(lines(12)) })
+  const held = aTurn({ answer: text(`Held\n\n${lines(6)}`) })
+  const below = aTurn({ answer: text(lines(4)) })
+  mountConsole(aSnapshot([...first, above, held, below, ...filler(3, 10)]))
+  await frames()
+  // The reader puts the top of the held turn just above the top edge.
+  await scrollBy(offset(article(held)) + 25)
+  const at = offset(article(held))
+  const height = transcript().scrollHeight
+
+  // One update: the turn above loses eight lines, and the turn under gains eight.
+  await stream([
+    { op: "turn_upsert", turn: { ...above, answer: text(lines(4)) } },
+    { op: "turn_upsert", turn: { ...below, answer: text(lines(12)) } },
+  ])
+
+  expect(transcript().scrollHeight).toBe(height)
+  expectNear(offset(article(held)), at)
+})
+
 it("leaves follow when the reader scrolls up by two pixels", async () => {
   const { running } = await runningSession()
   await scrollBy(-2)
@@ -72,17 +99,47 @@ it("leaves follow when the wheel turns up", async () => {
   await expect.poll(() => jump()).not.toBeNull()
 })
 
-it("keeps following at a fractional scroll position at the end", async () => {
+it("leaves follow when the reader scrolls up by one whole pixel", async () => {
   const { running } = await runningSession()
   const box = transcript()
-  box.scrollTop = box.scrollHeight - box.clientHeight - 0.5
+  const end = box.scrollTop
+  box.scrollTop = end - 1
   await frames()
-  expect(jump()).toBeNull()
+  expect(box.scrollTop).toBe(end - 1)
+  expect(jump()).not.toBeNull()
 
   await streamStep(running)
-  expect(fromEnd()).toBeLessThan(1)
+  expect(box.scrollTop).toBe(end - 1)
 })
 
+it("keeps following where a zoom rounds the end of the box", async () => {
+  // At 90% zoom, the end of the box falls between whole pixels of its offset.
+  document.documentElement.style.zoom = "0.9"
+  onTestFinished(() => {
+    document.documentElement.style.zoom = ""
+  })
+  const { running } = await runningSession()
+  const frame = transcript().closest("[data-console]")?.parentElement as HTMLElement
+  for (let height = 480; height < 490 && Math.abs(fromEnd()) < 0.01; height += 0.5) {
+    frame.style.height = `${height}px`
+    await frames()
+  }
+  // The box is at its end, and that end is not a whole pixel from the top.
+  expect(Math.abs(fromEnd())).toBeGreaterThan(0.01)
+  expect(jump()).toBeNull()
+
+  for (let index = 0; index < 3; index += 1) {
+    await streamStep(running)
+    expect(jump()).toBeNull()
+    expect(Math.abs(fromEnd())).toBeLessThan(2)
+  }
+
+  await scrollBy(-100)
+  expect(jump()).not.toBeNull()
+  transcript().scrollTop = transcript().scrollHeight
+  await frames()
+  expect(jump()).toBeNull()
+})
 it("follows again once the reader scrolls back to the end", async () => {
   const { running } = await runningSession()
   await scrollBy(-300)

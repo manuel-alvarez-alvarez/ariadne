@@ -17,6 +17,7 @@ import {
   frames,
   fromEnd,
   holdBack,
+  jump,
   lines,
   mountConsole,
   offset,
@@ -58,6 +59,33 @@ it("keeps the head of a run in place as it opens, loads and closes at the end", 
 
   await userEvent.click(head)
   await frames()
+  expect(head.getAttribute("aria-expanded")).toBe("false")
+  expectNear(offset(head), at)
+})
+
+it("keeps the head of an open run in place when the reader closes it while the view follows", async () => {
+  const replies = stubDaemon()
+  const earlier = filler()
+  const last = aTurn()
+  const tools = Array.from({ length: 8 }, () => aToolStep(last.id))
+  const turn = { ...last, segments: [aRun(tools[0] as StepDto, tools.length)] }
+  replies.steps[turn.id] = tools
+  mountConsole(aSnapshot([...earlier, turn]))
+  await frames()
+  const head = within(article(turn)).getByRole("button", { name: /^Tools/ })
+  await userEvent.click(head)
+  await expect.poll(() => article(turn).querySelectorAll("[data-step-id]").length).toBe(8)
+  // The reader goes back to the end: the view follows, with the run open.
+  transcript().scrollTop = transcript().scrollHeight
+  await frames()
+  expect(jump()).toBeNull()
+  const at = offset(head)
+
+  await userEvent.click(head)
+  await frames()
+
+  expect(head.getAttribute("aria-expanded")).toBe("false")
+  expect(article(turn).querySelectorAll("[data-step-id]")).toHaveLength(0)
   expectNear(offset(head), at)
 })
 

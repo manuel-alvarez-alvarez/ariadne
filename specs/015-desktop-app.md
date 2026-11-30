@@ -1840,24 +1840,32 @@ the ops of each update by id.
     engine does it in script, and the box sets `overflow-anchor: none` so that
     a browser with scroll anchoring does not move it a second time
     (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::follows the end while output streams`).
-96b. A scroll up by the reader leaves follow, by any distance, by the
-    scroll bar or by the wheel. A scroll that the box has not reported yet when
-    output arrives leaves follow too. A position less than 2 CSS pixels from
-    the end counts as the end, so a fractional scroll position at the end does
-    not leave follow. The view follows again when the reader scrolls to the
-    end, or when the rows fit the box
-    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by two pixels`,
+96b. A scroll up by the reader leaves follow, by any whole pixel, by the
+    scroll bar or by the wheel. A change of the offset under 1 CSS pixel is the
+    box rounding its offset, and is not a scroll. A move up that comes with
+    rows that shrank is the box clamping its offset, and is not a scroll
+    either. The end of a box can round to a whole pixel on either side of it,
+    as at a zoom of 90%: the engine follows wherever the box stops when it
+    asks for the end. A scroll that the box has not reported yet when output
+    arrives leaves follow too, where it is 2 CSS pixels or more from the end.
+    The view follows again when the reader scrolls down to less than 2 CSS
+    pixels from the end, or when the rows fit the box
+    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
+    `::leaves follow when the reader scrolls up by two pixels`,
     `::leaves follow when the wheel turns up`,
     `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
-    `::keeps following at a fractional scroll position at the end`,
+    `::keeps following where a zoom rounds the end of the box`,
     `::follows again once the reader scrolls back to the end`).
 96c. In hold, the anchor is the deepest block or part of a turn that crosses
     the top edge of the box when the reader scrolls. A block is a row with a
     `data-step-detail`, `data-step-group`, `data-step-id`, `data-run-id` or
     `data-turn-id` attribute, or a child of a turn. The anchor keeps its
     offset while content above or below it changes: output under it, a turn
-    above it that grows, and older turns that load above the view
+    above it that grows, older turns that load above the view, and a block
+    above it that shrinks in the frame where a block under it grows by as much,
+    which leaves the rows as tall as they were
     (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::holds the block at the top while output arrives under it and a turn above it grows`,
+    `::holds the block at the top while a block above it shrinks and one under it grows by as much`,
     `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`).
 96d. A block that the reader opens or closes keeps its head row at the same
     place on the screen, in each state. A click on a control with
@@ -1871,6 +1879,7 @@ the ops of each update by id.
     so it cannot loop with the observer. It goes once it is out of view. The
     view follows again only when the reader goes back to the end
     (`ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens, loads and closes at the end`,
+    `::keeps the head of an open run in place when the reader closes it while the view follows`,
     `::keeps the head of a turn's activity in place as it opens and closes in a held view`,
     `::keeps the head of a folded output in place when the reader shows its lines, at the end and held`,
     `::keeps the head of a run in place while its steps load and fill a box they did not fill`).
@@ -1896,9 +1905,14 @@ the ops of each update by id.
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::keeps a step detail the reader opened open when its step ends`,
     `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps a step detail the reader opened open and in place when its step ends`).
 96g. The engine measures only when a block resizes, as its `ResizeObserver`
-    on the box and on the rows reports, and on the reader's scroll. A render
-    alone reads no row. A scroll reads one point under the top edge of the box
-    (`document.elementFromPoint`), not each row. The browser reports no
+    reports, and on the reader's scroll. The observer watches the box, the
+    rows as a whole, and each block; a `MutationObserver` adds the blocks that
+    are drawn and drops the ones that go, and reads no layout. A render alone
+    reads no row. A scroll finds its anchor with a bounded search, never by a
+    read of each row: up to six points under the top edge of the box, 8 CSS
+    pixels apart (`document.elementFromPoint`), until one hits a block. Where
+    none does, as for a box outside the window, it finds the top-level block
+    that crosses the top edge by halves. The browser reports no
     `ResizeObserver` loop error: each browser test fails on one
     (`ui/src/test/browser-setup.ts`). The engine also moves by one view height
     on request, and a move that reaches the end follows
@@ -3165,9 +3179,12 @@ view.
   and on a scroll, never on a render (rules 96a to 96g). A pane mounted again
   brings back each open run, group and step detail, and the block at the top
   (rules 99g and 99h). Each is proven in Chromium and WebKit
-  (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by two pixels`,
+  (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
+  `::keeps following where a zoom rounds the end of the box`,
   `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
+  `::holds the block at the top while a block above it shrinks and one under it grows by as much`,
   `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens, loads and closes at the end`,
+  `::keeps the head of an open run in place when the reader closes it while the view follows`,
   `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`,
   `ui/src/features/sessions/trajectory/scroll-output.browser.test.tsx::shows New output under a held view, and a click on it follows again`,
   `ui/src/features/sessions/trajectory/console-state.test.tsx::brings back each open run, group and step detail through expand and collapse`,

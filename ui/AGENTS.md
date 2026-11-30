@@ -591,8 +591,10 @@ shares in `src/features/sessions/console/`:
   and the composer. `scroll-engine.ts` keeps the reader's place in the scroll
   box, in one of two states: it follows the end, or it holds one block at its
   offset (spec 015, rules 96a to 96g). It measures only when its
-  `ResizeObserver` reports a resize and on the reader's scroll, and a scroll
-  reads one point of the box, not each row. Call its operations, not the
+  `ResizeObserver` reports a resize of the box, the rows or one block, and on
+  the reader's scroll. A scroll finds its anchor with a bounded search of up
+  to six points under the top edge, else by halves over the turns, never by a
+  read of each row. Any whole pixel up by the reader leaves follow. Call its operations, not the
   box's `scrollTop`: `follow`, `hold` a block, `reveal` a block, `page` by one
   view height, `state` and `subscribe`. It keeps the place of each transcript
   key in `console-view-state.ts`. WKWebView has no CSS scroll anchoring, so do
