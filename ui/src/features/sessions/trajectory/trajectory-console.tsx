@@ -1293,6 +1293,9 @@ function TrajectoryPane({
       if (event.key !== "Escape") return
       // A composition's own Escape ends the composition, and nothing else.
       if (event.isComposing || event.keyCode === 229) return
+      // An open dialog takes Escape. Focus can stay in the console for a frame
+      // after the dialog opens; stopping the event then would keep it open.
+      if (el.ownerDocument.querySelector('[role="dialog"][data-open]')) return
       event.preventDefault()
       event.stopPropagation()
       // ⌘Escape leaves the console for the pane's Close button, and closes nothing.

@@ -264,6 +264,19 @@ it("opens the key overlay with ? from the transcript zone and from an empty inpu
   expect(await screen.findByRole("dialog", { name: "Console keys" })).toBeTruthy()
 })
 
+it("closes the key overlay on an Escape that reaches the console before the overlay takes focus", async () => {
+  const { first, second } = aConversation()
+  renderConsole(aSnapshot([first, second]))
+  const box = input()
+
+  fireEvent.click(screen.getByRole("button", { name: "? keys" }))
+  await screen.findByRole("dialog", { name: "Console keys" })
+  // The overlay moves focus in a later frame; an Escape before then has the input as its target.
+  fireEvent.keyDown(box, { key: "Escape" })
+
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Console keys" })).toBeNull())
+})
+
 it("shows `? keys` in status row 1 and opens the overlay on a click", async () => {
   const { first, second } = aConversation()
   renderConsole(aSnapshot([first, second]))
