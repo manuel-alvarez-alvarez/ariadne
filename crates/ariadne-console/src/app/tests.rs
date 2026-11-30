@@ -184,21 +184,22 @@ fn rows(buffer: &Buffer) -> Vec<String> {
         .collect()
 }
 
-/// The text a cell draws, without the OSC 8 link it may be wrapped in.
+/// The text a cell draws, without the OSC 8 link that opens or closes in it.
 fn unlinked(symbol: &str) -> &str {
-    match link_of(symbol) {
+    let text = match link_of(symbol) {
         Some((_, _, text)) => text,
         None => symbol,
-    }
+    };
+    text.strip_suffix("\x1b]8;;\x1b\\").unwrap_or(text)
 }
 
-/// The OSC 8 link a cell's symbol is wrapped in: its parameters, its target
-/// and the text it draws.
+/// The OSC 8 link that opens in a cell's symbol: its parameters, its target
+/// and the text it draws. A run writes its target once, in its first cell.
 fn link_of(symbol: &str) -> Option<(&str, &str, &str)> {
     let rest = symbol.strip_prefix("\x1b]8;")?;
     let (head, rest) = rest.split_once("\x1b\\")?;
     let (params, url) = head.split_once(';')?;
-    let text = rest.strip_suffix("\x1b]8;;\x1b\\")?;
+    let text = rest.strip_suffix("\x1b]8;;\x1b\\").unwrap_or(rest);
     Some((params, url, text))
 }
 
@@ -9093,11 +9094,7 @@ async fn a_url_in_command_output_is_a_link() {
         .iter()
         .filter_map(|cell| link_of(cell.symbol()).map(|(_, url, _)| url.to_string()))
         .collect();
-    assert_eq!(
-        targets.len(),
-        "https://example.com/log".len(),
-        "{targets:?}"
-    );
+    assert_eq!(targets.len(), 1, "{targets:?}");
     assert!(targets.iter().all(|url| url == "https://example.com/log"));
 }
 
@@ -9408,4 +9405,82 @@ fn permission_call_selection_and_offscreen_keys_use_the_shared_live_item() {
     let screen = draw(&app, 90, 40);
     assert_eq!(count(&screen, "◇ permission waiting"), 0);
     assert_eq!(count(&screen, "❯ 1. Allow"), 1);
+}
+
+#[test]
+fn the_strip_stays_where_the_sidebar_has_no_room_for_the_agents() {
+    let app = a_planned_session_with_subagents();
+    let wide = super::sidebar::FROM;
+    let screen = draw_whole(&app, wide, 40);
+    assert_eq!(
+        count(&screen, "[main]"),
+        0,
+        "the sidebar lists them: {screen:#?}"
+    );
+    // A screen so short that the sidebar holds no `AGENTS` row.
+    let short = draw_whole(&app, wide, 7);
+    assert!(
+        !sidebar_of(&short).iter().any(|row| row == "AGENTS"),
+        "{short:#?}"
+    );
+    assert_eq!(count(&short, "[main]"), 1, "the strip shows: {short:#?}");
+}
+
+#[test]
+fn a_drag_over_a_transcript_that_wrapped_anew_copies_nothing() {
+    let mut app = app_with(vec![done("t1", "Fix it", SELECTED)]);
+    let screen = draw_whole(&app, 60, HEIGHT);
+    let first = row_of(&screen, "The tests pass");
+    let column = u16::try_from(screen[usize::from(first)].find("The").unwrap()).unwrap();
+    app.event(left(MouseEventKind::Down, column, first));
+    app.event(left(MouseEventKind::Drag, 50, first + 1));
+    draw_whole(&app, 120, HEIGHT);
+    assert_eq!(
+        app.event(left(MouseEventKind::Up, 50, first + 1)),
+        Action::None
+    );
+    assert!(!reversed(&buffer(&app, 120, HEIGHT), column, first));
+}
+
+#[test]
+fn a_selection_that_starts_inside_a_wide_character_holds_the_whole_character() {
+    let mut app = app_with(vec![done("t1", "Fix it", "界abc")]);
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    let row = row_of(&screen, "abc");
+    let wide = u16::try_from(screen[usize::from(row)].find('界').unwrap()).unwrap();
+    // The character takes two cells: start on its second, end on the `a`.
+    let start = wide + 1;
+    let end = wide + 2;
+    app.event(left(MouseEventKind::Down, start, row));
+    app.event(left(MouseEventKind::Drag, end, row));
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert!(reversed(&drawn, wide, row), "the first cell is selected");
+    assert_eq!(
+        app.event(left(MouseEventKind::Up, end, row)),
+        Action::Copy("界a".into())
+    );
+}
+
+#[test]
+fn a_long_url_writes_its_target_once_per_row_on_both_backends() {
+    let url = format!("https://example.com/?q={}", "a".repeat(80));
+    let app = app_with(vec![done("t1", "Fix it", &format!("Go {url} now"))]);
+    let rows = {
+        let drawn = buffer(&app, WIDTH, HEIGHT);
+        (0..drawn.area.height)
+            .filter(|y| (0..drawn.area.width).any(|x| link_of(drawn[(x, *y)].symbol()).is_some()))
+            .count()
+    };
+    assert!(rows >= 2);
+    for (backend, bytes) in [
+        ("crossterm", crossterm_bytes(&app, WIDTH, HEIGHT)),
+        ("ansi", ansi_bytes(&app, WIDTH, HEIGHT)),
+    ] {
+        let text = String::from_utf8_lossy(&bytes);
+        assert_eq!(
+            text.matches(&format!(";{url}\x1b\\")).count(),
+            rows,
+            "{backend}"
+        );
+    }
 }

@@ -30,6 +30,9 @@ pub(super) struct Selection {
     head: Place,
     dragged: bool,
     click: Option<Click>,
+    /// The width of the transcript when the press came. A transcript of
+    /// another width wraps its lines anew, so the places mean nothing.
+    width: u16,
 }
 
 impl Selection {
@@ -43,6 +46,20 @@ impl Selection {
 }
 
 impl App {
+    /// The ends of `selection`, moved out to whole characters: a wide
+    /// character that the selection overlaps by one cell is in it whole.
+    fn ends(&self, selection: &Selection) -> (Place, Place) {
+        let (mut from, mut to) = selection.ends();
+        let layout = self.layout.borrow();
+        if let Some(line) = layout.lines.get(from.0) {
+            from.1 = cell_of(line, from.1).0;
+        }
+        if let Some(line) = layout.lines.get(to.0) {
+            to.1 = cell_of(line, to.1).1;
+        }
+        (from, to)
+    }
+
     /// The place of the cell `column`, `row` where it is in the transcript.
     fn place(&self, column: u16, row: u16) -> Option<Place> {
         let layout = self.layout.borrow();
@@ -65,6 +82,7 @@ impl App {
             head: at,
             dragged: false,
             click,
+            width: self.layout.borrow().area.width,
         });
     }
 
@@ -100,8 +118,11 @@ impl App {
     /// with no drag is a click on the item it was on, and selects no text.
     pub(super) fn release(&mut self) -> Action {
         match self.selection.take() {
+            // The transcript wrapped anew since the press: the selection
+            // cancels, and nothing is copied from the wrong rows.
+            Some(selection) if selection.width != self.layout.borrow().area.width => Action::None,
             Some(selection) if selection.dragged => {
-                let (from, to) = selection.ends();
+                let (from, to) = self.ends(&selection);
                 let text = copied(&self.layout.borrow().lines, from, to);
                 self.selection = Some(selection);
                 Action::Copy(text)
@@ -119,14 +140,12 @@ impl App {
     /// Draw the selection reversed on the rows of `area` that show the lines
     /// from `top` on.
     pub(super) fn draw_selection(&self, buffer: &mut Buffer, area: Rect, top: usize) {
-        let Some(selection) = self
-            .selection
-            .as_ref()
-            .filter(|selection| selection.dragged)
-        else {
+        let Some(selection) = self.selection.as_ref().filter(|selection| {
+            selection.dragged && selection.width == self.layout.borrow().area.width
+        }) else {
             return;
         };
-        let (from, to) = selection.ends();
+        let (from, to) = self.ends(selection);
         let width = usize::from(area.width);
         for row in 0..area.height {
             let line = top + usize::from(row);
@@ -223,6 +242,25 @@ fn copied(lines: &[Line<'static>], from: Place, to: Place) -> String {
         }
     }
     out
+}
+
+/// The first and the last column of the character of `line` at `column`.
+/// A column past the text is its own character.
+fn cell_of(line: &Line<'static>, column: usize) -> (usize, usize) {
+    let mut at = 0;
+    for span in &line.spans {
+        for grapheme in span.content.graphemes(true) {
+            if grapheme.contains(char::is_control) {
+                continue;
+            }
+            let width = grapheme.width();
+            if width > 0 && (at..at + width).contains(&column) {
+                return (at, at + width - 1);
+            }
+            at += width;
+        }
+    }
+    (column, column)
 }
 
 /// Whether `line` is a row that goes on from the row above it.

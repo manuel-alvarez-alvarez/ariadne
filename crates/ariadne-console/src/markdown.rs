@@ -422,7 +422,32 @@ impl Writer {
     fn run_prose(mut self, text: &str, regions: &[std::ops::Range<usize>]) -> Vec<Line<'static>> {
         let options =
             Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+        let inside = |range: &std::ops::Range<usize>| {
+            regions.iter().any(|region| {
+                range.start < region.start && region.start < range.end
+                    || range.start < region.end && region.end < range.end
+            })
+        };
+        let trusted = |at: usize| regions.iter().any(|region| region.contains(&at));
+        // The parser splits one run of text at an entity, as `&amp;` in a
+        // URL. Text events that touch, in one state of trust, are one, so a
+        // bare URL keeps its whole target.
+        let mut events: Vec<(Event<'_>, std::ops::Range<usize>)> = Vec::new();
         for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+            if let (Event::Text(next), Some((Event::Text(held), last))) =
+                (&event, events.last_mut())
+                && last.end == range.start
+                && !inside(last)
+                && !inside(&range)
+                && trusted(last.start) == trusted(range.start)
+            {
+                *held = format!("{held}{next}").into();
+                last.end = range.end;
+                continue;
+            }
+            events.push((event, range));
+        }
+        for (event, range) in events {
             self.untrusted = regions.iter().any(|region| region.contains(&range.start));
             if let Event::Text(value) | Event::Html(value) | Event::InlineHtml(value) = &event
                 && value.as_ref() == &text[range.clone()]
@@ -1532,6 +1557,29 @@ mod tests {
         assert!(rendered[2].starts_with(CODE_CONTINUATION));
         assert!(rendered[3].starts_with(CODE_CONTINUATION));
         assert_eq!(body, source);
+    }
+
+    #[test]
+    fn a_bare_url_with_an_entity_keeps_its_whole_target() {
+        let lines = render("see https://example.com/?a=1&amp;b=2 now", 80);
+        let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 80, 3));
+        ratatui::widgets::Widget::render(
+            ratatui::widgets::Paragraph::new(lines),
+            buffer.area,
+            &mut buffer,
+        );
+        let targets: Vec<String> = buffer
+            .content()
+            .iter()
+            .filter_map(|cell| crate::link::target(cell.underline_color))
+            .collect();
+        assert!(!targets.is_empty());
+        assert!(
+            targets
+                .iter()
+                .all(|url| url == "https://example.com/?a=1&b=2"),
+            "{targets:?}"
+        );
     }
 
     #[test]

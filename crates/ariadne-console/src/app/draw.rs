@@ -147,9 +147,22 @@ impl App {
         let input = self.input.height(area.width).min(area.height);
         let bottom = area.height.saturating_sub(input).min(1);
         let below = input + bottom;
-        // The sidebar lists every tab, so the strip shows only without it.
+        // The sidebar lists every tab, so the strip shows only where the
+        // sidebar is hidden or has no room for the `AGENTS` rows.
         let side = self.sidebar_shows(whole.width);
-        let strip = self.strip(width).filter(|_| area.height > below && !side);
+        let tabs_in_side = side && {
+            let room = area.height.saturating_sub(below).saturating_sub(1);
+            let height = area
+                .height
+                .saturating_sub(below + self.suggestion_rows(room));
+            self.sidebar_rows(side_text(whole.width), usize::from(height))
+                .rows
+                .iter()
+                .any(|row| row.tab.is_some())
+        };
+        let strip = self
+            .strip(width)
+            .filter(|_| area.height > below && !tabs_in_side);
         let strip_rows = u16::from(strip.is_some());
         let below = below + strip_rows;
         let most = (area.height.saturating_sub(below) / 2) as usize;

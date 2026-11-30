@@ -70,7 +70,7 @@ pub(crate) fn style(url: &str) -> Style {
 }
 
 /// The target that the underline colour `colour` carries.
-fn target(colour: Color) -> Option<String> {
+pub(crate) fn target(colour: Color) -> Option<String> {
     let Color::Rgb(r, g, b) = colour else {
         return None;
     };
@@ -124,37 +124,68 @@ pub(crate) fn find(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Write each cell of `area` whose underline carries a target as an OSC 8
-/// link to it. The cells of one run on a row are one link, with an id of
-/// their own, so a URL that wraps is one link on each row.
+/// Write each run of cells of `area` whose underline carries one target as
+/// one OSC 8 link: the target opens before the first cell and closes after
+/// the last, so a long URL is written once and not once per cell. A run is
+/// on one row, so a URL that wraps is one link on each row. A change of the
+/// style of the cells starts a run of its own, so the cells that a terminal
+/// redraws together carry their own link.
 pub(crate) fn mark(buffer: &mut Buffer, area: Rect) {
     let area = area.intersection(buffer.area);
     for y in area.top()..area.bottom() {
-        let mut run: Option<(String, u16)> = None;
+        // The run: its target, its first column, its last column with a
+        // symbol and the modifier of its cells.
+        let mut run: Option<(String, u16, u16, ratatui::style::Modifier)> = None;
+        let mut runs = Vec::new();
         for x in area.left()..area.right() {
-            let cell = &mut buffer[(x, y)];
+            let cell = &buffer[(x, y)];
             let Some(url) = target(cell.underline_color) else {
                 // The trailing column of a wide symbol stays in its run.
                 if cell.symbol() != "" {
-                    run = None;
+                    runs.extend(run.take());
                 }
                 continue;
             };
-            let start = match &run {
-                Some((held, start)) if *held == url => *start,
-                _ => {
-                    run = Some((url.clone(), x));
-                    x
+            let modifier = cell.modifier;
+            match run.as_mut() {
+                Some((held, _, last, held_modifier))
+                    if *held == url && *held_modifier == modifier =>
+                {
+                    *last = x;
                 }
-            };
-            let symbol = cell.symbol().to_string();
-            let width = NonZeroU16::new(u16::try_from(symbol.width()).unwrap_or(1))
-                .unwrap_or(NonZeroU16::MIN);
-            cell.set_symbol(&format!(
-                "\x1b]8;id={y}-{start};{url}\x1b\\{symbol}\x1b]8;;\x1b\\"
-            ));
-            cell.set_diff_option(CellDiffOption::ForcedWidth(width));
-            cell.underline_color = Color::Reset;
+                _ => {
+                    runs.extend(run.take());
+                    run = Some((url, x, x, modifier));
+                }
+            }
+        }
+        runs.extend(run);
+        for (url, first, last, _) in runs {
+            for x in first..=last {
+                let cell = &mut buffer[(x, y)];
+                let symbol = cell.symbol().to_string();
+                if symbol.is_empty() {
+                    continue;
+                }
+                let open = if x == first {
+                    format!("\x1b]8;id={y}-{first};{url}\x1b\\")
+                } else {
+                    String::new()
+                };
+                // The close goes after the last cell with a symbol.
+                let tail = (x + 1..=last).all(|at| buffer[(at, y)].symbol().is_empty());
+                let close = if tail { "\x1b]8;;\x1b\\" } else { "" };
+                let width = NonZeroU16::new(u16::try_from(symbol.width()).unwrap_or(1))
+                    .unwrap_or(NonZeroU16::MIN);
+                let cell = &mut buffer[(x, y)];
+                if !open.is_empty() || !close.is_empty() {
+                    cell.set_symbol(&format!("{open}{symbol}{close}"));
+                    cell.set_diff_option(CellDiffOption::ForcedWidth(width));
+                }
+            }
+            for x in first..=last {
+                buffer[(x, y)].underline_color = Color::Reset;
+            }
         }
     }
 }
