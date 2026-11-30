@@ -27,6 +27,7 @@
  */
 
 import { readViewState, updateViewState } from "../console/console-view-state"
+import { READER_GROWTH } from "./stream-growth"
 
 /** The blocks that can hold the place, and the attribute that names each. */
 const KEYED_ATTRIBUTES = [
@@ -146,9 +147,13 @@ export class ScrollEngine {
   private under = 0
   /** The next resize comes from the stream, and can be new output. */
   private streamed = false
-  /** A read the reader asked for drew within the last frames (`noteReader`). */
-  private readerDrew = false
+  /** The parts a read of the reader drew in within the last frames, by note (`noteReader`). */
+  private readers = new Map<Element, number>()
   private readerNotes = 0
+  /** The last size the observer reported for each watched element. */
+  private sizes = new WeakMap<Element, number>()
+  /** The growth of the reader's parts that the observer reported since the last measure. */
+  private readerGrowth = 0
   /** Counts the stream's notes, so that only the newest one expires its flag. */
   private notes = 0
   /** A held head waits for the rows its block loads: a box that fits does not follow. */
@@ -198,7 +203,10 @@ export class ScrollEngine {
     // The box, the rows as a whole, and each block: a block above the anchor
     // that shrinks while one under it grows leaves the rows as tall as they
     // were, and still moves the anchor.
-    this.observer = new ResizeObserver(() => this.measure())
+    this.observer = new ResizeObserver((entries) => {
+      this.noteSizes(entries)
+      this.measure()
+    })
     this.observer.observe(box)
     this.observer.observe(content)
     this.watchBlocks(content)
@@ -237,8 +245,6 @@ export class ScrollEngine {
    * reader's own change after it is not new output.
    */
   noteStream() {
-    // The reader's own read drew in this moment: the growth is the reader's.
-    if (this.readerDrew) return
     this.streamed = true
     const note = ++this.notes
     if (typeof requestAnimationFrame === "undefined") return
@@ -250,24 +256,38 @@ export class ScrollEngine {
   }
 
   /**
-   * A read the reader asked for, as Raw that opens, drew now: the growth that
-   * the next frame lays out is the reader's, even where a read of the stream
-   * answers in the same moment. A stream note in those frames counts for
-   * nothing, so the `New output` mark never follows the reader's own action.
+   * A read the reader asked for drew now in `part`, an element marked with
+   * `READER_GROWTH`, as Raw that opens. For the next frames the growth of
+   * that part is the reader's: it is taken off the growth under the view, so
+   * it adds no `New output` mark. Growth of the stream in any other part in
+   * the same frames still marks it.
    */
-  noteReader = () => {
-    this.streamed = false
-    this.readerDrew = true
+  noteReader = (part: Element | null) => {
+    if (!part) return
     const note = ++this.readerNotes
-    if (typeof requestAnimationFrame === "undefined") {
-      this.readerDrew = false
-      return
-    }
+    this.readers.set(part, note)
+    if (typeof requestAnimationFrame === "undefined") return
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        if (note === this.readerNotes) this.readerDrew = false
+        if (this.readers.get(part) === note) this.readers.delete(part)
       }),
     )
+  }
+
+  /**
+   * Keep the size of each watched element that the observer reports, and add
+   * up the growth of a reader's part in or under the view.
+   */
+  private noteSizes(entries: readonly ResizeObserverEntry[]) {
+    for (const entry of entries) {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height
+      const was = this.sizes.get(entry.target)
+      this.sizes.set(entry.target, height)
+      if (was === undefined || !this.readers.has(entry.target)) continue
+      // A part above the view grows above it, not under it.
+      if (this.offsetOf(entry.target) + height <= 0) continue
+      this.readerGrowth += height - was
+    }
   }
 
   subscribe = (listener: () => void) => {
@@ -486,10 +506,13 @@ export class ScrollEngine {
       }
     }
     const under = this.measureUnder()
+    // The reader's own growth is not output of the stream.
+    const own = this.readerGrowth
+    this.readerGrowth = 0
     if (
       !this.current.following &&
       streamed &&
-      under > this.under + NEW_OUTPUT_PX &&
+      under - own > this.under + NEW_OUTPUT_PX &&
       !this.current.newOutput
     )
       this.set({ ...this.current, newOutput: true })
@@ -656,8 +679,9 @@ export class ScrollEngine {
   private watchBlocks(node: Node) {
     const observer = this.observer
     if (!observer || !(node instanceof Element)) return
-    const blocks = Array.from(node.querySelectorAll(BLOCKS))
-    if (node.matches(BLOCKS)) blocks.push(node)
+    const watch = `${BLOCKS},[${READER_GROWTH}]`
+    const blocks = Array.from(node.querySelectorAll(watch))
+    if (node.matches(watch)) blocks.push(node)
     for (const block of blocks) {
       if (this.watched.has(block)) continue
       this.watched.add(block)

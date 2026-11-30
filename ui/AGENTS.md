@@ -627,9 +627,11 @@ no switch and no URL parameter. It lives in
   keeps them. `stream-growth.ts` lets a block that the stream grows late,
   such as a step detail read again at a new `detail_rev`, count as new
   output. Its `useReaderGrowth` marks a read the reader asked for, as Raw
-  that opens: for two frames after it draws, a stream note counts for
-  nothing, so a read of the stream that answers in the same moment adds no
-  `New output` mark.
+  that opens, in a part marked `data-reader-growth`. The engine keeps the
+  size its `ResizeObserver` reports for each such part. For two frames after
+  the read draws, it takes that part's growth off the growth under the view,
+  so the reader's growth adds no `New output` mark and the stream's growth
+  elsewhere still does.
 
 The parts in `console/` are:
 

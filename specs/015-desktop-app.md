@@ -2079,15 +2079,18 @@ history and the `?` overlay (rules 120 to 124).
     stream update that grows nothing in the frame after it is drawn marks
     nothing later. A change above the view, a change that adds nothing under
     it, a page of older turns, the reader's own read and the reader's own
-    scroll add no mark. A read the reader asked for, as Raw that opens,
-    adds no mark also when a read of the stream answers in the same frames
-    (`ScrollEngine.noteReader`). A click on `Jump to latest` returns to
-    follow, and clears the mark
+    scroll add no mark. The growth of a read the reader asked for, as Raw
+    that opens, adds no mark also when a read of the stream answers in the
+    same frames: the engine takes the growth of that part alone off the
+    growth under the view (`ScrollEngine.noteReader`). Growth of the stream
+    in any other part in those frames still marks. A click on `Jump to
+    latest` returns to follow, and clears the mark
     (`ui/src/features/sessions/trajectory/scroll-output.browser.test.tsx::shows New output under a held view, and a click on it follows again`,
     `::marks New output when an open step detail under the view grows from a late read`,
     `::marks New output when a raw result open under the view grows from a new revision`,
     `::does not mark New output when the reader opens Raw again at a new revision`,
     `::does not mark New output when the stream's read of a step and the reader's Raw read answer together`,
+    `::marks New output when the stream grows the rows under the view in the frames the reader's Raw read draws`,
     `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`).
 96f. A step detail that the reader opened stays open, and in place, when its
     step ends. Its open state is the console's, not the row's
