@@ -83,7 +83,7 @@ export function MessageBox({
           ) : null}
         </div>
       ) : null}
-      <div className="min-w-0 max-w-[100ch]">
+      <div data-message-body className="min-w-0 max-w-[100ch]">
         <Markdown>{shown}</Markdown>
         {long ? (
           <button

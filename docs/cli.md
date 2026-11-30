@@ -568,6 +568,26 @@ stays with Retry and Edit. If the daemon goes away mid-session, the console
 says it is reconnecting, and shows the session afresh once it is back. The
 agent receives the same input whichever console you use.
 
+The browser and desktop console have the keys of the terminal console. Escape
+from an idle, empty input moves the keys to the transcript. There ↑ and ↓
+(or `j` and `k`) move a cursor through the prompts, messages, questions,
+runs and steps, and each item it reaches shows in view. Enter or → opens
+the item, ← closes it, `r` shows the raw data of a call, and `y` copies the
+item. Escape or any letter goes back to the input. In the input, ↑ and ↓
+move through its lines, then through your earlier prompts, and your draft
+comes back at the end. PgUp and PgDn scroll by one screen from either zone,
+and End in an empty input follows the live output again. Press `?`, or
+click `? keys` at the right of the first status row, to list every key.
+
+The prompt of the turn you read stays at the top of the transcript; click
+it to go to the start of its turn. The arrows beside Find, or Alt+PgUp and
+Alt+PgDn, go to the previous and the next prompt. A wide console shows an
+edit with its old and new lines side by side. Click an image to see it at
+full size, and press Escape to close it. Your place in the transcript stays
+where it was. See the keys in
+[Ariadne Desktop](../ui/README.md#keyboard) and the rules in
+[spec 015](../specs/015-desktop-app.md).
+
 A plan with an open entry shows as one line above the input; click it to open
 its checklist. A long checklist shows a part of its entries, with a row that
 counts the entries above and below; click a count row, or turn the wheel over

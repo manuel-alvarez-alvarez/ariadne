@@ -27,6 +27,7 @@
 
 import { useEffect, useRef } from "react"
 
+import { CONSOLE_KEYS } from "@/features/sessions/trajectory/console-keys"
 import {
   isTypingTarget,
   type KeySequence,
@@ -90,10 +91,14 @@ const TYPED_SHORTCUTS: readonly KeySequence[] = [
   ...SCREEN_SHORTCUTS.map((screen) => screen.chord),
 ]
 
-/** One line of the cheat sheet: the chord as it is typed, and what it does. */
+/**
+ * One line of the cheat sheet: the chord as it is typed, and what it does.
+ * A key of a session's console names its zone of the console.
+ */
 interface ShortcutHelp {
   keys: string
   what: string
+  zone?: string
 }
 
 /**
@@ -124,6 +129,9 @@ export const SHORTCUT_HELP: readonly ShortcutHelp[] = [
     keys: shortcutLabel({ key: "Esc" }),
     what: "Leave a focused console for the pane or the modal around it",
   },
+  { keys: "? in a console", what: "The console's keys, by zone" },
+  // The keys of a session's console, zone by zone, as its `?` overlay lists them.
+  ...CONSOLE_KEYS.flatMap((group) => group.keys.map((key) => ({ ...key, zone: group.zone }))),
 ]
 
 /**

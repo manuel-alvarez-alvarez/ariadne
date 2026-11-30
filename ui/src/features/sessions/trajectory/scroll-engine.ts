@@ -20,9 +20,14 @@
  * the box clamping it. A spacer under the rows, outside what the observer
  * watches, gives a held block the room it needs where the rows under it are
  * too short, so the padding never loops with the observer.
+ *
+ * Something can cover the top of the box, as the sticky prompt does: the
+ * box's `inset` is the height it covers. The engine finds its anchor and
+ * shows a block under the inset, so a covered block never holds the place.
  */
 
 import { readViewState, updateViewState } from "../console/console-view-state"
+import { READER_GROWTH } from "./stream-growth"
 
 /** The blocks that can hold the place, and the attribute that names each. */
 const KEYED_ATTRIBUTES = [
@@ -98,6 +103,8 @@ type Anchor = {
   keyOffset: number
   /** The share of the block above the box, put back while a restored box lays out. */
   share?: number
+  /** A reveal showed the block: a cover that comes moves it under itself. */
+  revealed?: boolean
 }
 
 /** The key of a block, by the first attribute that names it. */
@@ -140,6 +147,13 @@ export class ScrollEngine {
   private under = 0
   /** The next resize comes from the stream, and can be new output. */
   private streamed = false
+  /** The parts a read of the reader drew in within the last frames, by note (`noteReader`). */
+  private readers = new Map<Element, number>()
+  private readerNotes = 0
+  /** The last size the observer reported for each watched element. */
+  private sizes = new WeakMap<Element, number>()
+  /** The growth of the reader's parts that the observer reported since the last measure. */
+  private readerGrowth = 0
   /** Counts the stream's notes, so that only the newest one expires its flag. */
   private notes = 0
   /** A held head waits for the rows its block loads: a box that fits does not follow. */
@@ -150,9 +164,15 @@ export class ScrollEngine {
    */
   private waiting: boolean
   /** A block to show once it is drawn, and what to do then. */
-  private revealing: { key: string; shown?: (node: Element) => void } | null = null
+  private revealing: {
+    key: string
+    shown?: (node: Element) => void
+    near?: boolean
+  } | null = null
   /** Called after each measure, with whether the rows fit the box. */
   onMeasure: ((fits: boolean) => void) | null = null
+  /** The height that something covers at the top of the box: the anchor and a shown block sit under it. */
+  inset: () => number = () => 0
 
   constructor(key: string) {
     this.key = key
@@ -183,7 +203,10 @@ export class ScrollEngine {
     // The box, the rows as a whole, and each block: a block above the anchor
     // that shrinks while one under it grows leaves the rows as tall as they
     // were, and still moves the anchor.
-    this.observer = new ResizeObserver(() => this.measure())
+    this.observer = new ResizeObserver((entries) => {
+      this.noteSizes(entries)
+      this.measure()
+    })
     this.observer.observe(box)
     this.observer.observe(content)
     this.watchBlocks(content)
@@ -232,6 +255,41 @@ export class ScrollEngine {
     )
   }
 
+  /**
+   * A read the reader asked for drew now in `part`, an element marked with
+   * `READER_GROWTH`, as Raw that opens. For the next frames the growth of
+   * that part is the reader's: it is taken off the growth under the view, so
+   * it adds no `New output` mark. Growth of the stream in any other part in
+   * the same frames still marks it.
+   */
+  noteReader = (part: Element | null) => {
+    if (!part) return
+    const note = ++this.readerNotes
+    this.readers.set(part, note)
+    if (typeof requestAnimationFrame === "undefined") return
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (this.readers.get(part) === note) this.readers.delete(part)
+      }),
+    )
+  }
+
+  /**
+   * Keep the size of each watched element that the observer reports, and add
+   * up the growth of a reader's part in or under the view.
+   */
+  private noteSizes(entries: readonly ResizeObserverEntry[]) {
+    for (const entry of entries) {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height
+      const was = this.sizes.get(entry.target)
+      this.sizes.set(entry.target, height)
+      if (was === undefined || !this.readers.has(entry.target)) continue
+      // A part above the view grows above it, not under it.
+      if (this.offsetOf(entry.target) + height <= 0) continue
+      this.readerGrowth += height - was
+    }
+  }
+
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -276,15 +334,38 @@ export class ScrollEngine {
   }
 
   /**
-   * Show a block in view, by its key, near the top of the box. A block not
-   * drawn yet, as a row whose fold opens and loads, shows once it is drawn;
-   * `shown` is then called with it.
+   * Show a block in view, by its key, near the top of the box, under its
+   * inset. With `near`, a block already in view stays, and one out of view
+   * moves the least that shows it: to the top edge from above, to the bottom
+   * edge from under. A block not drawn yet, as a row whose fold opens and
+   * loads, shows once it is drawn; `shown` is then called with it.
    */
-  reveal(key: string, shown?: (node: Element) => void) {
+  reveal(key: string, shown?: (node: Element) => void, near = false) {
     this.waiting = false
-    this.revealing = { key, shown }
+    this.revealing = { key, shown, near }
     this.set({ ...this.current, following: false })
     this.measure()
+  }
+
+  /**
+   * What covers the top of the box now has `height`. A block that a reveal
+   * showed, and that the cover now hides in part, moves to just under it. A
+   * place the reader scrolled to stays where it is.
+   */
+  covered(height: number) {
+    const anchor = this.anchor
+    if (this.current.following || !anchor?.revealed || !anchor.node) return
+    this.top0 = null
+    if (this.offsetOf(anchor.node) >= height) return
+    anchor.offset = height + SHOWN_AT_PX
+    anchor.keyOffset = anchor.offset
+    anchor.share = undefined
+    this.measure()
+  }
+
+  /** Where `reveal` puts a block, from the top of the box. */
+  landing(): number {
+    return this.inset() + SHOWN_AT_PX
   }
 
   /** Move by one view height, up or down. A move to the end follows. */
@@ -425,10 +506,13 @@ export class ScrollEngine {
       }
     }
     const under = this.measureUnder()
+    // The reader's own growth is not output of the stream.
+    const own = this.readerGrowth
+    this.readerGrowth = 0
     if (
       !this.current.following &&
       streamed &&
-      under > this.under + NEW_OUTPUT_PX &&
+      under - own > this.under + NEW_OUTPUT_PX &&
       !this.current.newOutput
     )
       this.set({ ...this.current, newOutput: true })
@@ -473,10 +557,12 @@ export class ScrollEngine {
     if (!box || !content) return
     const rect = box.getBoundingClientRect()
     this.top0 = rect.top
+    // The block under what covers the top of the box holds the place.
+    const line = rect.top + this.inset()
     const x = rect.left + rect.width / 2
     const probes = typeof document.elementFromPoint === "function" ? PROBES : 0
     for (let probe = 0; probe < probes; probe += 1) {
-      const y = rect.top + 1 + probe * PROBE_STEP_PX
+      const y = line + 1 + probe * PROBE_STEP_PX
       const hit = document.elementFromPoint(x, y)
       const block = hit && content.contains(hit) ? hit.closest(BLOCKS) : null
       if (block && content.contains(block)) {
@@ -485,22 +571,8 @@ export class ScrollEngine {
       }
     }
     // The box is out of the window, or the point hit no block: keep the one
-    // block of the top level that crosses the top edge, found by halves.
-    const blocks = content.children
-    let low = 0
-    let high = blocks.length - 1
-    let found: Element | null = null
-    while (low <= high) {
-      const middle = (low + high) >> 1
-      const block = blocks[middle]
-      if (!block) break
-      const at = block.getBoundingClientRect()
-      if (at.bottom <= rect.top) low = middle + 1
-      else {
-        found = block
-        high = middle - 1
-      }
-    }
+    // block of the top level that crosses the line, found by halves.
+    const found = this.crossing(line)
     this.anchor = found ? this.anchorAt(found) : null
   }
 
@@ -530,16 +602,86 @@ export class ScrollEngine {
     if (!node) return
     this.revealing = null
     this.headHeld = true
-    this.anchor = { node, key: revealing.key, offset: SHOWN_AT_PX, keyOffset: SHOWN_AT_PX }
+    const offset = revealing.near ? this.nearOffset(node) : this.inset() + SHOWN_AT_PX
+    this.anchor = { node, key: revealing.key, offset, keyOffset: offset, revealed: true }
     revealing.shown?.(node)
+  }
+
+  /** Where a block shows with the least move: where it is, or at the edge it is out of view past. */
+  private nearOffset(node: Element): number {
+    const box = this.box
+    if (!box) return SHOWN_AT_PX
+    this.top0 = null
+    const inset = this.inset()
+    const rect = node.getBoundingClientRect()
+    const top = rect.top - this.boxTop()
+    const view = box.clientHeight
+    const tall = rect.height > view - inset - 2 * SHOWN_AT_PX
+    if (top >= inset && top < view && (top + rect.height <= view || tall)) return top
+    if (top < inset || tall) return inset + SHOWN_AT_PX
+    return view - rect.height - SHOWN_AT_PX
+  }
+
+  /**
+   * The deepest block that matches `selector` at the top of the view, under
+   * the inset: found with the bounded search of a scroll, never by a read of
+   * each row.
+   */
+  blockAtTop(selector: string): Element | null {
+    const box = this.box
+    const content = this.content
+    if (!box || !content) return null
+    const rect = box.getBoundingClientRect()
+    // `topOf` reads from this top, so a caller measures no box again.
+    this.top0 = rect.top
+    const line = rect.top + this.inset()
+    const x = rect.left + rect.width / 2
+    if (typeof document.elementFromPoint === "function") {
+      for (let probe = 0; probe < PROBES; probe += 1) {
+        const hit = document.elementFromPoint(x, line + 1 + probe * PROBE_STEP_PX)
+        const found = hit && content.contains(hit) ? hit.closest(selector) : null
+        if (found && content.contains(found)) return found
+      }
+    }
+    return this.crossing(line, selector)
+  }
+
+  /** The top of `node`, from the top of the box as `blockAtTop` last read it. */
+  topOf(node: Element): number {
+    return this.offsetOf(node)
+  }
+
+  /** The top-level block that crosses `line` by halves, and the block of `selector` around or in it. */
+  private crossing(line: number, selector?: string): Element | null {
+    const content = this.content
+    if (!content) return null
+    const blocks = content.children
+    let low = 0
+    let high = blocks.length - 1
+    let found: Element | null = null
+    while (low <= high) {
+      const middle = (low + high) >> 1
+      const block = blocks[middle]
+      if (!block) break
+      if (block.getBoundingClientRect().bottom <= line) low = middle + 1
+      else {
+        found = block
+        high = middle - 1
+      }
+    }
+    if (!found || !selector) return found
+    return found.matches(selector)
+      ? found
+      : (found.closest(selector) ?? found.querySelector(selector))
   }
 
   /** Watch the size of `node` where it is a block, and of each block in it. */
   private watchBlocks(node: Node) {
     const observer = this.observer
     if (!observer || !(node instanceof Element)) return
-    const blocks = Array.from(node.querySelectorAll(BLOCKS))
-    if (node.matches(BLOCKS)) blocks.push(node)
+    const watch = `${BLOCKS},[${READER_GROWTH}]`
+    const blocks = Array.from(node.querySelectorAll(watch))
+    if (node.matches(watch)) blocks.push(node)
     for (const block of blocks) {
       if (this.watched.has(block)) continue
       this.watched.add(block)
