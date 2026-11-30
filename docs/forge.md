@@ -241,8 +241,8 @@ playbook, always on; any other skill can join it. Starting it closes the
 dialog and, once the daemon has the keeper session up, opens that
 session's console in the panel, the same way starting a review does. An
 **Ariadne babysitting** pill marks the panel while one runs, beside
-Ariadne reviewing, and the row shows a **Babysitting** link to the keeper
-session. **Stop babysit** takes it down. Starting makes one
+Ariadne reviewing, and the row shows a **Babysit** row whose pill links to
+the keeper session. **Stop babysit** takes it down. Starting makes one
 task with no goal, on one fixed `babysit` column, and that task's agent is
 the keeper session: the panel links it as **Babysit task**, and it shows on
 the board like any other task without a goal. A merge finishes it. A close
@@ -453,13 +453,14 @@ every filter stays in the address. A row shows "by you" on a request of
 yours. Its Status column shows three pills, one row each: **CI**, the
 checks (Pending, Passing, Failing or No checks), **Forge**, the forge review
 decision (Approved, Changes requested, Review required or No decision), and
-**State**, the request state (Draft, Active, Merged or Closed). Its Session
-column shows a pill on its own row for each session that works on the
-request, and the pill opens that session: **Reviewing** while Ariadne
-reviews it, with a pill of Ariadne's result for the current head,
-**Babysitting** while a keeper session
-babysits it by hand, and **Open** for the session of the task that opened
-it. A row holds no button: a
+**State**, the request state (Draft, Active, Merged or Closed). The
+Session column comes right after it, with a labelled row for each session
+that works on the request, and the row's pill opens that session:
+**Review** while Ariadne reviews it, Approved once Ariadne approves the
+current head and Ongoing before, **Babysit** while a keeper session
+babysits it by hand, Approved once the forge approves the request and
+Ongoing before, and **Task**, an **Open** pill, for the session of the task
+that opened it. A row holds no button: a
 click on it opens the request's panel — its state and checks, its facts with
 links to the forge and to each failed check, its description rendered, and
 its sessions — where **Start review** and **Stop review** are, and, on a

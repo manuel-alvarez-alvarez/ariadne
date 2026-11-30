@@ -1416,8 +1416,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
-    “names the host of each Reviewing and Babysitting row in the Session
-    column” proves the work labels;
+    “names the host of each Review and Babysit row in the Session column”
+    proves the work labels;
     “links the task session of each host that has one, each on its host” proves
     the session links;
     “opens the panel on the host that holds Ariadne work” and

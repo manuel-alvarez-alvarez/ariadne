@@ -87,7 +87,7 @@ it("shows one row for the same request on two hosts, with the session link of ea
             ...kept,
             review_asked: true,
             review_session_id: "review-42",
-            ariadne_review_result: "findings",
+            ariadne_review_result: "no_changes_required",
           },
         ],
         next_cursor: null,
@@ -106,7 +106,7 @@ it("shows one row for the same request on two hosts, with the session link of ea
   expect(box.getAttribute("href")).toContain("session=session-42")
   expect(box.getAttribute("href")).toContain("host=box")
   const review = within(row).getByRole("link", { name: "Open the review session of #42 on box" })
-  expect(within(review.parentElement as HTMLElement).getByText("Findings")).toBeTruthy()
+  expect(review.textContent).toBe("Approved")
   const local = within(row).getByRole("link", { name: "Open the session of #42 on local" })
   expect(local.getAttribute("href")).not.toContain("host=")
   expect(screen.getAllByRole("row", { name: "Open #42 Fix widgets" })).toHaveLength(1)

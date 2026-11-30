@@ -500,7 +500,7 @@ it("shows one row for a request two hosts list, with the newest forge facts", as
   expect(within(row).queryByTitle("Host")).toBeNull()
 })
 
-it("names the host of each Reviewing and Babysitting row in the Session column", async () => {
+it("names the host of each Review and Babysit row in the Session column", async () => {
   stubHosts({
     local: {
       "/v1/repositories": [LOCAL_REPO],
@@ -522,8 +522,8 @@ it("names the host of each Reviewing and Babysitting row in the Session column",
     name: "Open the review session of #42 on local",
   })
   const keeper = within(row).getByRole("link", { name: "Open the babysit session of #42 on box" })
-  expect(review.textContent).toBe("Reviewing")
-  expect(keeper.textContent).toBe("Babysitting")
+  expect(review.textContent).toBe("Ongoing")
+  expect(keeper.textContent).toBe("Ongoing")
   expect(within(review.parentElement as HTMLElement).getByTitle("Host").textContent).toBe("local")
   expect(within(keeper.parentElement as HTMLElement).getByTitle("Host").textContent).toBe("box")
   expect(keeper.getAttribute("href")).toContain("session=keeper-box")

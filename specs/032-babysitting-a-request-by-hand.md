@@ -199,7 +199,7 @@ reads behind them ([026](026-pull-requests.md)).
     closes the dialog and, once the daemon has the keeper session up, opens
     its console in the panel, the same way starting a review does (029); an
     "Ariadne babysitting" pill marks the panel header while one is asked,
-    beside "Ariadne reviewing". The table row shows a Babysitting line in its
+    beside "Ariadne reviewing". The table row shows a Babysit row in its
     Session column instead (026). The panel links the babysit's task as
     **Babysit task**. The panel's Sessions tab lists the
     keeper session beside a review's, since both carry the request's id.
@@ -319,9 +319,9 @@ reads behind them ([026](026-pull-requests.md)).
   `::offers no Start babysit on a request of mine a task already keeps`.
 - The panel links the babysit's task:
   `pull-request-panel.test.tsx::links the task of a babysit`.
-- A row shows a Babysitting line, linked to the keeper session, while
+- A row shows a Babysit row, its pill linked to the keeper session, while
   Ariadne babysits the request by hand:
-  `pull-requests-page.test.tsx::shows a Babysitting row linked to the babysit session while Ariadne babysits`.
+  `pull-requests-page.test.tsx::shows a Babysit row whose pill links to the babysit session while Ariadne babysits`.
 
 - A draft kept by hand is marked ready:
   `pull_request_babysit.rs::a_draft_kept_by_hand_is_marked_ready`.
