@@ -278,7 +278,8 @@ say:
 
 ```
 ┊ SESSION
-┊ agent · develop on local
+┊ agent · develop
+┊ on local
 ┊ Opus 5.5 · Code
 ┊ $1.42 reported
 ┊
@@ -296,7 +297,7 @@ say:
 ┊ ◐ Add regression tests
 ```
 
-The first row of `SESSION` is the seat of the session and the host it runs
+The first rows of `SESSION` are the seat of the session and the host it runs
 on: the host of its task, or `local` for this daemon. The cost and the tokens
 are what the agent reported. The tokens read as the desktop app and the tables
 of the CLI show them: what went in, the share of it that the prompt cache
@@ -353,7 +354,10 @@ Drag with the left button in the transcript to select its text. The
 selection is reversed, and when you let go the console copies the text to
 the clipboard of the terminal (OSC 52). Rows that a wrap split join into one
 line, and the copy has no trailing spaces. A drag to the top or the bottom
-row scrolls the transcript. A new click or a key clears the selection. Links
+row scrolls the transcript. A click acts when you let go of the button, so a
+drag that starts on a turn, a step or a subagent row opens nothing. A new
+click or a key clears the selection. The console in the desktop app selects
+no text this way: its terminal selects text itself. Links
 and URLs in the transcript are underlined, and a terminal that knows OSC 8
 links opens them, often with Ctrl or Cmd and a click.
 

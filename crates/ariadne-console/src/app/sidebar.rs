@@ -182,15 +182,16 @@ fn session_rows(
     let said: Vec<String> = model.into_iter().chain(mode).collect();
     let mut body = Vec::new();
     // Where the session sits and where it runs, which the status row does
-    // not say (rule 57).
+    // not say (rule 57), each on a row of its own, so a long step does not
+    // hide the host.
     let at: Vec<String> = place
         .seat
         .map(str::to_string)
         .into_iter()
         .chain(place.host.map(|host| format!("on {host}")))
         .collect();
-    if !at.is_empty() {
-        body.push(Row::of(Line::raw(wrap::clip(&at.join(" "), width))));
+    for said in &at {
+        body.push(Row::of(Line::raw(wrap::clip(said, width))));
     }
     if !said.is_empty() {
         body.push(Row::of(Line::raw(wrap::clip(
@@ -207,7 +208,7 @@ fn session_rows(
         body.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
     }
     let whole = body.len();
-    let model_at = usize::from(!at.is_empty());
+    let model_at = at.len();
     let placed = section("SESSION", body, room, rows);
     shown.model = named && placed > model_at;
     shown.cost = session.cost.is_some() && placed == whole;

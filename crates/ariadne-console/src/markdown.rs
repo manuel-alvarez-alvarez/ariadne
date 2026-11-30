@@ -728,41 +728,48 @@ impl Writer {
         let mut spans = Vec::new();
         let mut used = 0;
         let mut first_line = true;
-        for span in std::mem::take(&mut self.pending) {
-            for word in words(&span.content) {
-                if word.trim().is_empty() {
-                    let prefix = if first_line { &first } else { &rest };
-                    if used > 0 && word.width() <= self.room(prefix, used) {
-                        used += word.width();
-                        spans.push(Span::styled(word, span.style));
-                    }
-                    continue;
+        // A word is the text between spaces, whatever spans it crosses: a
+        // link and the stop after it wrap as one word.
+        for mut word in tokens(std::mem::take(&mut self.pending)) {
+            if word.iter().all(|(text, _)| text.trim().is_empty()) {
+                let prefix = if first_line { &first } else { &rest };
+                let width = parts_width(&word);
+                if used > 0 && width <= self.room(prefix, used) {
+                    used += width;
+                    spans.extend(
+                        word.into_iter()
+                            .map(|(text, style)| Span::styled(text, style)),
+                    );
                 }
-                let mut word = word.as_str();
-                loop {
-                    let prefix = if first_line { &first } else { &rest };
-                    let room = self.room(prefix, used);
-                    if used > 0 && (word.width() > room || used + prefix.width() >= self.width) {
-                        trim_space(&mut spans);
-                        self.emit(&mut spans, prefix);
-                        self.join = Some(true);
-                        used = 0;
-                        first_line = false;
-                        continue;
-                    }
-                    if word.width() <= room {
-                        used += word.width();
-                        spans.push(Span::styled(word.to_string(), span.style));
-                        break;
-                    }
-                    let (part, next) = cut(word, room);
-                    spans.push(Span::styled(part, span.style));
+                continue;
+            }
+            loop {
+                let prefix = if first_line { &first } else { &rest };
+                let room = self.room(prefix, used);
+                let width = parts_width(&word);
+                if used > 0 && (width > room || used + prefix.width() >= self.width) {
+                    trim_space(&mut spans);
                     self.emit(&mut spans, prefix);
-                    self.join = Some(false);
+                    self.join = Some(true);
                     used = 0;
                     first_line = false;
-                    word = next.expect("a full line leaves text");
+                    continue;
                 }
+                if width <= room {
+                    used += width;
+                    spans.extend(
+                        word.into_iter()
+                            .map(|(text, style)| Span::styled(text, style)),
+                    );
+                    break;
+                }
+                let (head, tail) = cut_parts(word, room);
+                spans.extend(head);
+                self.emit(&mut spans, prefix);
+                self.join = Some(false);
+                used = 0;
+                first_line = false;
+                word = tail;
             }
         }
         trim_space(&mut spans);
@@ -1269,6 +1276,62 @@ fn trim_space(spans: &mut Vec<Span<'static>>) {
     }
 }
 
+/// The words of `spans`, each with the styled parts it is made of: a run of
+/// text with no space, or a run of spaces, across the edges of the spans.
+fn tokens(spans: Vec<Span<'static>>) -> Vec<Vec<(String, Style)>> {
+    let mut tokens: Vec<Vec<(String, Style)>> = Vec::new();
+    let mut last_space = None;
+    for span in spans {
+        for word in words(&span.content) {
+            let space = word.starts_with(char::is_whitespace);
+            match tokens.last_mut() {
+                Some(token) if last_space == Some(space) => token.push((word, span.style)),
+                _ => tokens.push(vec![(word, span.style)]),
+            }
+            last_space = Some(space);
+        }
+    }
+    tokens
+}
+
+/// The columns the parts of a word draw.
+fn parts_width(parts: &[(String, Style)]) -> usize {
+    parts.iter().map(|(text, _)| text.width()).sum()
+}
+
+/// The parts of a word wider than `room`, cut between graphemes: the spans
+/// that fit `room`, and the parts left. A first grapheme wider than `room`
+/// is kept, so each cut makes progress.
+fn cut_parts(
+    parts: Vec<(String, Style)>,
+    room: usize,
+) -> (Vec<Span<'static>>, Vec<(String, Style)>) {
+    let mut head = Vec::new();
+    let mut used = 0;
+    let mut parts = parts.into_iter();
+    while let Some((text, style)) = parts.next() {
+        if used + text.width() <= room {
+            used += text.width();
+            head.push(Span::styled(text, style));
+            continue;
+        }
+        let mut tail = Vec::new();
+        if room > used || head.is_empty() {
+            let (part, rest) = cut(&text, room.saturating_sub(used));
+            let rest = rest.map(str::to_string);
+            if !part.is_empty() {
+                head.push(Span::styled(part, style));
+            }
+            tail.extend(rest.map(|rest| (rest, style)));
+        } else {
+            tail.push((text, style));
+        }
+        tail.extend(parts);
+        return (head, tail);
+    }
+    (head, Vec::new())
+}
+
 fn words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -1453,6 +1516,28 @@ mod tests {
             )),
             ["docs (https://example.com) https://example.com"]
         );
+    }
+
+    /// A link and the stop after it are one word: where the stop does not
+    /// fit the row, the link goes to the next row with it, whole.
+    #[test]
+    fn a_url_that_ends_a_sentence_wraps_with_its_stop() {
+        for source in [
+            "aaaa https://x.test/y.",
+            "aaaa [https://x.test/y](https://x.test/y).",
+        ] {
+            let lines = render(source, 20);
+            assert_eq!(text(&lines), ["aaaa", "https://x.test/y."], "{source}");
+            let url = lines[1]
+                .spans
+                .iter()
+                .find(|span| span.content.contains("https"))
+                .unwrap();
+            assert!(
+                url.style.add_modifier.contains(Modifier::UNDERLINED),
+                "{source}"
+            );
+        }
     }
 
     #[test]

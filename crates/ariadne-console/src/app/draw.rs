@@ -856,8 +856,13 @@ impl App {
             };
             permission_detail(permission)
                 .iter()
-                .flat_map(|said| wrap::wrap(said, room_of_body))
-                .map(|part| body(&part))
+                .flat_map(|said| wrap::wrap_joined(said, room_of_body))
+                .map(|(part, join)| {
+                    let mut spans = vec![Span::raw(BODY_INDENT)];
+                    spans.extend(join.map(wrap::joined));
+                    spans.push(Span::raw(part));
+                    indent(Line::from(spans).style(DIM))
+                })
                 .collect()
         };
         match step {

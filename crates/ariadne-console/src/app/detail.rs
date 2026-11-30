@@ -18,7 +18,7 @@ use ariadne_api::trajectory::{ContentBlockDto, ToolCallDetailDto, ToolDetailDto}
 use crate::diff::{folded, folded_diff, folded_top};
 use crate::markdown;
 use crate::theme::{DIM, FAIL, FILE, OUTPUT};
-use crate::wrap::{self, wrap};
+use crate::wrap;
 
 /// How many of its last lines a command's output keeps while folded.
 const OUTPUT_FOLD: usize = 12;
@@ -100,9 +100,9 @@ fn typed(
     match &detail.detail {
         ToolDetailDto::Command(command) => {
             let mut input: Vec<Line<'static>> = match cut {
-                true => wrap(&format!("$ {}", command.command), room)
+                true => markdown::plain(&format!("$ {}", command.command), room, FILE)
                     .into_iter()
-                    .map(|part| said(&part, FILE))
+                    .map(indent)
                     .collect(),
                 false => Vec::new(),
             };

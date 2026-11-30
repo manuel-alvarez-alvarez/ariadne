@@ -11,19 +11,25 @@ use ratatui::text::Line;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::{Action, App};
+use super::{Action, App, Item};
 
 /// A place in the transcript: a line of the whole transcript and a column
 /// of the transcript area.
 type Place = (usize, usize);
 
-/// Where a press started a selection, where the drag is now, and whether it
-/// moved at all.
-#[derive(Debug, Clone, Copy)]
+/// The item a press in the transcript was on: the item, whether the row is
+/// its head, and whether the row shows the rest of it. The release acts on
+/// it where no drag came between.
+pub(super) type Click = (Item, bool, bool);
+
+/// Where a press started a selection, where the drag is now, whether it
+/// moved at all, and the item the press was on.
+#[derive(Debug, Clone)]
 pub(super) struct Selection {
     anchor: Place,
     head: Place,
     dragged: bool,
+    click: Option<Click>,
 }
 
 impl Selection {
@@ -50,27 +56,25 @@ impl App {
         })
     }
 
-    /// A press on the cell `column`, `row`: a selection starts there where it
-    /// is in the transcript.
-    pub(super) fn press(&mut self, column: u16, row: u16) {
+    /// A press on the cell `column`, `row` of the transcript, on `click`: a
+    /// selection starts there. The click acts at the release, so a drag that
+    /// starts on a head opens and closes nothing.
+    pub(super) fn press(&mut self, column: u16, row: u16, click: Option<Click>) {
         self.selection = self.place(column, row).map(|at| Selection {
             anchor: at,
             head: at,
             dragged: false,
+            click,
         });
     }
 
     /// A drag to the cell `column`, `row`. At the top or the bottom row of
-    /// the transcript it scrolls one line, and the selection takes it.
+    /// the transcript it scrolls one line, and the selection takes it. A
+    /// drag is not a click.
     pub(super) fn drag(&mut self, column: u16, row: u16) {
-        let Some(mut selection) = self.selection else {
-            return;
-        };
-        let (area, total) = {
-            let layout = self.layout.borrow();
-            (layout.area, layout.total)
-        };
-        if area.height == 0 {
+        let area = self.layout.borrow().area;
+        let total = self.layout.borrow().total;
+        if self.selection.is_none() || area.height == 0 {
             return;
         }
         let row = row.clamp(area.y, area.y + area.height - 1);
@@ -84,31 +88,42 @@ impl App {
             self.scroll_by(1, true);
             line = (line + 1).min(total.saturating_sub(1));
         }
-        selection.head = (line, column);
-        selection.dragged = true;
-        self.selection = Some(selection);
+        if let Some(selection) = self.selection.as_mut() {
+            selection.head = (line, column);
+            selection.dragged = true;
+            selection.click = None;
+        }
     }
 
     /// The release of the button: the text of a drag goes to the clipboard,
     /// and the selection stays drawn until a new click or a key. A press
-    /// with no drag selects nothing.
+    /// with no drag is a click on the item it was on, and selects no text.
     pub(super) fn release(&mut self) -> Action {
-        match self.selection {
+        match self.selection.take() {
             Some(selection) if selection.dragged => {
                 let (from, to) = selection.ends();
-                Action::Copy(copied(&self.layout.borrow().lines, from, to))
+                let text = copied(&self.layout.borrow().lines, from, to);
+                self.selection = Some(selection);
+                Action::Copy(text)
             }
-            _ => {
-                self.selection = None;
+            Some(Selection {
+                click: Some(click), ..
+            }) => {
+                self.click(click);
                 Action::None
             }
+            _ => Action::None,
         }
     }
 
     /// Draw the selection reversed on the rows of `area` that show the lines
     /// from `top` on.
     pub(super) fn draw_selection(&self, buffer: &mut Buffer, area: Rect, top: usize) {
-        let Some(selection) = self.selection.filter(|selection| selection.dragged) else {
+        let Some(selection) = self
+            .selection
+            .as_ref()
+            .filter(|selection| selection.dragged)
+        else {
             return;
         };
         let (from, to) = selection.ends();
@@ -141,13 +156,22 @@ fn copied(lines: &[Line<'static>], from: Place, to: Place) -> String {
         let mut cells = Vec::new();
         let mut join = None;
         let mut column = 0;
+        let mut escape = Escape::None;
         for span in &line.spans {
             if let Some(gap) = crate::wrap::join_of(span) {
                 join = Some((column, gap));
             }
             for grapheme in span.content.graphemes(true) {
-                cells.push((column, grapheme));
-                column += grapheme.width();
+                // The screen draws no control character, and the copy holds
+                // no part of an escape sequence of the source text.
+                let control = grapheme.contains(char::is_control);
+                let copied = escape.next(grapheme) && !control;
+                if copied {
+                    cells.push((column, grapheme));
+                }
+                if !control {
+                    column += grapheme.width();
+                }
             }
         }
         let mut first = if at == from.0 { from.1 } else { 0 };
@@ -184,4 +208,38 @@ fn copied(lines: &[Line<'static>], from: Place, to: Place) -> String {
         }
     }
     out
+}
+
+/// Where the text is in an escape sequence of the source: a CSI sequence,
+/// `ESC [` to its final byte, an OSC sequence, `ESC ]` to BEL or `ESC \`,
+/// and any other one, `ESC` and the character after it.
+#[derive(Clone, Copy, PartialEq)]
+enum Escape {
+    None,
+    Started,
+    Csi,
+    Osc,
+    OscEnding,
+}
+
+impl Escape {
+    /// Take `grapheme`, and say whether it is text outside every sequence.
+    fn next(&mut self, grapheme: &str) -> bool {
+        let first = grapheme.chars().next().unwrap_or(' ');
+        let (next, text) = match (*self, first) {
+            (Self::None, '\x1b') => (Self::Started, false),
+            (Self::None, _) => (Self::None, true),
+            (Self::Started, '[') => (Self::Csi, false),
+            (Self::Started, ']') => (Self::Osc, false),
+            (Self::Started, _) => (Self::None, false),
+            (Self::Csi, '\x40'..='\x7e') => (Self::None, false),
+            (Self::Csi, _) => (Self::Csi, false),
+            (Self::Osc, '\x07') => (Self::None, false),
+            (Self::Osc, '\x1b') => (Self::OscEnding, false),
+            (Self::Osc, _) => (Self::Osc, false),
+            (Self::OscEnding, _) => (Self::None, false),
+        };
+        *self = next;
+        text
+    }
 }

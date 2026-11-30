@@ -1742,22 +1742,9 @@ impl App {
                             .map(|item| (item, layout.heads[line], layout.more[line]))
                     })
                 };
-                if item.is_some() {
-                    self.press(mouse.column, mouse.row);
-                }
                 match item {
-                    // Select the block. Only its head toggles it.
-                    Some(Some((item, head, more))) => {
-                        self.zone = Zone::Transcript;
-                        self.cursor = Some(item.clone());
-                        self.activate_question();
-                        if more {
-                            self.whole.insert(item);
-                        } else if head {
-                            self.toggle(item);
-                        }
-                    }
-                    Some(None) => {}
+                    // The press starts a selection, and the release clicks.
+                    Some(click) => self.press(mouse.column, mouse.row, click),
                     // A click under the transcript is a click on the input.
                     None => self.zone = Zone::Input,
                 }
@@ -1765,6 +1752,19 @@ impl App {
             _ => {}
         }
         Action::None
+    }
+
+    /// A click on an item of the transcript: it selects the block, and only
+    /// a click on its head toggles it.
+    fn click(&mut self, (item, head, more): select::Click) {
+        self.zone = Zone::Transcript;
+        self.cursor = Some(item.clone());
+        self.activate_question();
+        if more {
+            self.whole.insert(item);
+        } else if head {
+            self.toggle(item);
+        }
     }
 
     /// What the console prints as it closes: the turns this attach showed,
