@@ -35,6 +35,54 @@ pub(crate) fn join_of(span: &Span<'_>) -> Option<&'static str> {
     }
 }
 
+/// Where the text is in an escape sequence of the source: a CSI sequence,
+/// `ESC [` to its final byte, an OSC sequence, `ESC ]` to BEL or `ESC \`,
+/// and any other one, `ESC` and the character after it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Escape {
+    None,
+    Started,
+    Csi,
+    Osc,
+    OscEnding,
+}
+
+impl Escape {
+    /// Take `grapheme`, and say whether it is text outside every sequence.
+    pub(crate) fn next(&mut self, grapheme: &str) -> bool {
+        let first = grapheme.chars().next().unwrap_or(' ');
+        let (next, text) = match (*self, first) {
+            (Self::None, '\x1b') => (Self::Started, false),
+            (Self::None, _) => (Self::None, true),
+            (Self::Started, '[') => (Self::Csi, false),
+            (Self::Started, ']') => (Self::Osc, false),
+            (Self::Started, _) => (Self::None, false),
+            (Self::Csi, '\x40'..='\x7e') => (Self::None, false),
+            (Self::Csi, _) => (Self::Csi, false),
+            (Self::Osc, '\x07') => (Self::None, false),
+            (Self::Osc, '\x1b') => (Self::OscEnding, false),
+            (Self::Osc, _) => (Self::Osc, false),
+            (Self::OscEnding, _) => (Self::None, false),
+        };
+        *self = next;
+        text
+    }
+}
+
+/// `text` without the escape sequences of its source and without the
+/// control characters the screen does not draw, but for its line breaks and
+/// tabs.
+pub(crate) fn strip_escapes(text: &str) -> String {
+    let mut escape = Escape::None;
+    text.graphemes(true)
+        .filter(|grapheme| {
+            let text = escape.next(grapheme);
+            text && (!grapheme.contains(char::is_control)
+                || matches!(*grapheme, "\n" | "\r\n" | "\t"))
+        })
+        .collect()
+}
+
 /// The columns `text` draws.
 pub(crate) fn width(text: &str) -> usize {
     text.width()
@@ -211,23 +259,26 @@ pub(crate) fn wrap_joined(text: &str, width: usize) -> Vec<(String, Option<bool>
         let mut line = String::new();
         let mut used = 0usize;
         let mut join = None;
+        // A space that a full row had no room for still stands at the cut.
+        let mut dropped = false;
         // The row so far ends, and the next one goes on from it.
-        let mut cut = |line: &mut String, join: &mut Option<bool>| {
-            let space = line.ends_with(char::is_whitespace);
+        let mut cut = |line: &mut String, join: &mut Option<bool>, dropped: &mut bool| {
+            let space = line.ends_with(char::is_whitespace) || std::mem::take(dropped);
             out.push((std::mem::take(line).trim_end().to_string(), join.take()));
             *join = Some(space);
         };
         for word in source.split_inclusive(char::is_whitespace) {
             let body = word.trim_end();
             if body.width() <= width && used > 0 && used + body.width() > width {
-                cut(&mut line, &mut join);
+                cut(&mut line, &mut join, &mut dropped);
                 used = 0;
             }
+            dropped = false;
             if body.width() > width {
                 for grapheme in body.graphemes(true) {
                     let columns = grapheme.width();
                     if used > 0 && used + columns > width {
-                        cut(&mut line, &mut join);
+                        cut(&mut line, &mut join, &mut dropped);
                         used = 0;
                     }
                     used += columns;
@@ -237,6 +288,8 @@ pub(crate) fn wrap_joined(text: &str, width: usize) -> Vec<(String, Option<bool>
                 if used + space.width() <= width {
                     used += space.width();
                     line.push_str(space);
+                } else {
+                    dropped = !space.is_empty();
                 }
                 continue;
             }
@@ -284,6 +337,24 @@ mod tests {
         assert_eq!(
             wrap("one abcdefgh two", 3),
             ["one", "abc", "def", "gh", "two"]
+        );
+    }
+
+    /// A long word whose last part fills its row keeps the space after it
+    /// in the mark of the next row, so a copy keeps the two words apart.
+    #[test]
+    fn a_space_that_a_full_row_drops_still_joins_the_next_row() {
+        assert_eq!(
+            wrap_joined("abcdef gh", 3),
+            [
+                ("abc".to_string(), None),
+                ("def".to_string(), Some(false)),
+                ("gh".to_string(), Some(true)),
+            ]
+        );
+        assert_eq!(
+            wrap_joined("ab cd", 2),
+            [("ab".to_string(), None), ("cd".to_string(), Some(true))]
         );
     }
 

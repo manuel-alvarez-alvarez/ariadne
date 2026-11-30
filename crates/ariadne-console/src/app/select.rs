@@ -157,7 +157,7 @@ fn copied(lines: &[Line<'static>], from: Place, to: Place) -> String {
     while start > 0 && lines.get(start).is_some_and(joined) {
         start -= 1;
     }
-    let mut escape = Escape::None;
+    let mut escape = crate::wrap::Escape::None;
     let shown = lines.iter().enumerate().take(to.0 + 1).skip(start);
     for (at, line) in shown {
         let mut cells = Vec::new();
@@ -165,7 +165,7 @@ fn copied(lines: &[Line<'static>], from: Place, to: Place) -> String {
         let mut column = 0;
         let continues = joined(line);
         if !continues {
-            escape = Escape::None;
+            escape = crate::wrap::Escape::None;
         }
         for span in &line.spans {
             if let Some(gap) = crate::wrap::join_of(span) {
@@ -223,40 +223,6 @@ fn copied(lines: &[Line<'static>], from: Place, to: Place) -> String {
         }
     }
     out
-}
-
-/// Where the text is in an escape sequence of the source: a CSI sequence,
-/// `ESC [` to its final byte, an OSC sequence, `ESC ]` to BEL or `ESC \`,
-/// and any other one, `ESC` and the character after it.
-#[derive(Clone, Copy, PartialEq)]
-enum Escape {
-    None,
-    Started,
-    Csi,
-    Osc,
-    OscEnding,
-}
-
-impl Escape {
-    /// Take `grapheme`, and say whether it is text outside every sequence.
-    fn next(&mut self, grapheme: &str) -> bool {
-        let first = grapheme.chars().next().unwrap_or(' ');
-        let (next, text) = match (*self, first) {
-            (Self::None, '\x1b') => (Self::Started, false),
-            (Self::None, _) => (Self::None, true),
-            (Self::Started, '[') => (Self::Csi, false),
-            (Self::Started, ']') => (Self::Osc, false),
-            (Self::Started, _) => (Self::None, false),
-            (Self::Csi, '\x40'..='\x7e') => (Self::None, false),
-            (Self::Csi, _) => (Self::Csi, false),
-            (Self::Osc, '\x07') => (Self::None, false),
-            (Self::Osc, '\x1b') => (Self::OscEnding, false),
-            (Self::Osc, _) => (Self::Osc, false),
-            (Self::OscEnding, _) => (Self::None, false),
-        };
-        *self = next;
-        text
-    }
 }
 
 /// Whether `line` is a row that goes on from the row above it.

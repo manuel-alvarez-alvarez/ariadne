@@ -9111,7 +9111,12 @@ async fn a_selection_across_wrapped_command_output_joins_its_rows_and_drops_esca
     let mut app = command_output(&format!("\x1b[31mERROR\x1b[0m {long}")).await;
     let screen = draw_whole(&app, WIDTH, HEIGHT);
     let first = row_of(&screen, "ERROR");
-    let column = u16::try_from(screen[usize::from(first)].find("[31m").unwrap()).unwrap();
+    assert_eq!(
+        count(&screen, "[31m"),
+        0,
+        "the output draws no escape: {screen:#?}"
+    );
+    let column = u16::try_from(screen[usize::from(first)].find("ERROR").unwrap()).unwrap();
     let last = u16::try_from(screen.iter().rposition(|row| row.contains("xxxx")).unwrap()).unwrap();
     assert!(last > first, "the output wraps: {screen:#?}");
     app.event(left(MouseEventKind::Down, column, first));
@@ -9190,7 +9195,11 @@ fn a_link_whose_target_has_a_control_character_writes_no_osc_8_target() {
 #[tokio::test]
 async fn a_copy_reads_an_escape_sequence_of_the_source_over_the_rows_it_wraps() {
     let payload = "p".repeat(140);
-    let mut app = command_output(&format!("\x1b]0;{payload}\x07done")).await;
+    let mut app = app_with(vec![done(
+        "t1",
+        &format!("\x1b]0;{payload}\x07done"),
+        "Fixed.",
+    )]);
     let screen = draw_whole(&app, WIDTH, HEIGHT);
     let first = row_of(&screen, "]0;");
     let last = row_of(&screen, "done");
@@ -9218,4 +9227,55 @@ async fn a_copy_from_the_count_of_a_folded_output_does_not_join_the_count_to_it(
     let (count, output) = text.split_once('\n').unwrap_or_else(|| panic!("{text:?}"));
     assert!(count.trim_end().ends_with("more lines"), "{text:?}");
     assert!(output.trim_start().starts_with("yyy"), "{text:?}");
+}
+
+#[tokio::test]
+async fn a_fold_of_command_output_keeps_no_part_of_an_escape_sequence_it_cut() {
+    // Without the fix, the last twelve rows start inside the sequence.
+    let before = "line\n".repeat(15);
+    let payload = "p\n".repeat(30);
+    let after = "end\n".repeat(5);
+    let mut app = command_output(&format!("{before}\x1b]0;{payload}\x07{after}")).await;
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().all(|row| !row.trim().starts_with('p')),
+        "{screen:#?}"
+    );
+    let count_row = row_of(&screen, "more lines");
+    let last = u16::try_from(screen.iter().rposition(|row| row.contains("end")).unwrap()).unwrap();
+    app.event(left(MouseEventKind::Down, 5, count_row));
+    app.event(left(MouseEventKind::Drag, WIDTH - 2, last));
+    let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, last));
+    let Action::Copy(text) = copied else {
+        panic!("{copied:?}");
+    };
+    assert!(!text.contains('p') && !text.contains("]0;"), "{text:?}");
+    assert!(text.trim_end().ends_with("end"), "{text:?}");
+}
+
+#[test]
+fn a_copy_keeps_the_space_after_a_long_word_that_fills_its_row() {
+    // The columns a row of a prompt holds.
+    let probe = draw_whole(
+        &app_with(vec![done("t1", &"x".repeat(200), "Fixed.")]),
+        WIDTH,
+        HEIGHT,
+    );
+    let room = probe
+        .iter()
+        .map(|row| row.matches('x').count())
+        .max()
+        .unwrap();
+    let word = "x".repeat(2 * room);
+    let mut app = app_with(vec![done("t1", &format!("{word} tail"), "Fixed.")]);
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    let first = row_of(&screen, "xxx");
+    let last = row_of(&screen, "tail");
+    assert_eq!(last, first + 2, "the word fills two rows: {screen:#?}");
+    let column = screen[usize::from(first)].chars().position(|c| c == 'x');
+    let column = u16::try_from(column.unwrap()).unwrap();
+    app.event(left(MouseEventKind::Down, column, first));
+    app.event(left(MouseEventKind::Drag, WIDTH - 2, last));
+    let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, last));
+    assert_eq!(copied, Action::Copy(format!("{word} tail")));
 }

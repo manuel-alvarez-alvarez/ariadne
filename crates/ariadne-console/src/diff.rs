@@ -11,13 +11,16 @@ use crate::wrap::{self, clip};
 /// A tool's output: indented, and folded to the last few lines, which is
 /// where a command says how it went, unless `fold` is `None`. Trailing blank
 /// lines are not output. It wraps as plain text does, with its links and the
-/// marks that join a wrapped row to the row above it.
+/// marks that join a wrapped row to the row above it. The escape sequences
+/// of the output go before it wraps, so no row that the fold keeps starts
+/// inside one.
 pub(crate) fn folded(
     text: &str,
     width: usize,
     style: Style,
     fold: Option<usize>,
 ) -> Vec<Line<'static>> {
+    let text = wrap::strip_escapes(text);
     let all = crate::markdown::plain(text.trim_end(), width.saturating_sub(4), style);
     let hidden = fold.map_or(0, |fold| all.len().saturating_sub(fold));
     let mut lines = Vec::new();
