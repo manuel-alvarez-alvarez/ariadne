@@ -271,7 +271,7 @@ async fn maintenance_keeps_admitted_tasks_running_and_holds_new_tasks() {
         !h.launcher
             .cfg
             .portable
-            .restart_ready(&h.store)
+            .restart_ready(&h.store, &h.launcher.acp)
             .await
             .unwrap()
     );
@@ -294,7 +294,7 @@ async fn maintenance_keeps_admitted_tasks_running_and_holds_new_tasks() {
         !h.launcher
             .cfg
             .portable
-            .restart_ready(&h.store)
+            .restart_ready(&h.store, &h.launcher.acp)
             .await
             .unwrap()
     );
@@ -601,7 +601,13 @@ async fn explicit_maintenance_survives_restart_and_restores_admission() {
     assert_eq!(result["ready"], true);
     let restored = ariadne_daemon::config::Config::load(Some(h.launcher.cfg.root.clone())).unwrap();
     assert!(restored.root.join("worker-maintenance.json").exists());
-    assert!(restored.portable.restart_ready(&h.store).await.unwrap());
+    assert!(
+        restored
+            .portable
+            .restart_ready(&h.store, &h.launcher.acp)
+            .await
+            .unwrap()
+    );
     let _: Value = h
         .json(
             post_json("/v1/maintenance", json!({"active":false})),
@@ -645,7 +651,7 @@ async fn explicit_updates_hold_new_tasks_until_maintenance_ends() {
         !h.launcher
             .cfg
             .portable
-            .restart_ready(&h.store)
+            .restart_ready(&h.store, &h.launcher.acp)
             .await
             .unwrap()
     );
@@ -668,7 +674,7 @@ async fn explicit_updates_hold_new_tasks_until_maintenance_ends() {
         !h.launcher
             .cfg
             .portable
-            .restart_ready(&h.store)
+            .restart_ready(&h.store, &h.launcher.acp)
             .await
             .unwrap()
     );
@@ -714,11 +720,42 @@ async fn releasing_update_maintenance_preserves_a_pending_configuration_drain() 
         !h.launcher
             .cfg
             .portable
-            .restart_ready(&h.store)
+            .restart_ready(&h.store, &h.launcher.acp)
             .await
             .unwrap()
     );
     let result: Value = h.get("/v1/maintenance").await;
     assert_eq!(result["active"], false);
     assert_eq!(result["ready"], false);
+}
+
+/// An agent resumed by hand with no prompt sits between turns, while its row
+/// reads `running` from its start on (009, rule 11). Maintenance waits on
+/// active turns, not on that row: the hold is ready while the agent is up.
+#[tokio::test]
+async fn an_agent_resumed_by_hand_between_turns_does_not_hold_maintenance() {
+    use super::common::{TIMEOUT, eventually, post_json};
+    use ariadne_core::SessionStatus;
+    let h = harness().await;
+    let (_cast, session) = h.resumable_agent().await;
+    let revived = h.launcher.revive_session(&session.id, None).await.unwrap();
+    assert_eq!(revived.status(), SessionStatus::Running);
+    assert!(h.launcher.acp.is_running(&session.id));
+
+    let _: Value = h
+        .json(
+            post_json("/v1/maintenance", json!({"active":true})),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the hold to drain", || async {
+        let status: Value = h.get("/v1/maintenance").await;
+        status["ready"] == true
+    })
+    .await;
+    assert!(h.launcher.acp.is_running(&session.id));
+    assert_eq!(
+        h.store.get_session(&session.id).await.unwrap().status(),
+        SessionStatus::Running
+    );
 }

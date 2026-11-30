@@ -2317,3 +2317,108 @@ async fn a_lagged_trajectory_client_gets_a_resync_and_the_stream_ends() {
     );
     sse_is_closed(&mut body).await;
 }
+
+/// Maintenance waits on a turn in flight, whatever the task it works for:
+/// the hold is not ready while the agent's turn runs, and is once it ends.
+#[tokio::test]
+async fn a_turn_in_flight_holds_maintenance_until_it_ends() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let release = agent_dir.path().join("release");
+    let stub = stub_acp_agent(
+        agent_dir.path(),
+        held_turn_script(
+            &release,
+            json!({"inputTokens": 1, "cachedReadTokens": 0, "outputTokens": 1}),
+        ),
+    );
+    let h = harness().home(registry_home(&stub)).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_mid_turn(&h, &cast, &release).await;
+    // The task no longer holds the drain: only the turn is left to.
+    h.store
+        .transition_task(
+            &cast.task.id,
+            TaskStatus::Failed,
+            Actor::Agent,
+            Some("left to its agent"),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let held: serde_json::Value = h
+        .json(
+            post_json("/v1/maintenance", json!({"active": true})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(held["ready"], false);
+
+    std::fs::write(&release, "").unwrap();
+    eventually(TIMEOUT, "the turn to end", || async {
+        h.session_status(&session).await == SessionStatus::Idle
+    })
+    .await;
+    let status: serde_json::Value = h.get("/v1/maintenance").await;
+    assert_eq!(status["ready"], true);
+}
+
+/// Maintenance waits on a startup prompt the launch took: the row reads
+/// `running` while the agent still reopens its conversation, before the
+/// prompt goes out, and the hold is ready only once that turn ends.
+#[tokio::test]
+async fn a_startup_prompt_holds_maintenance_until_its_turn_ends() {
+    let agent_dir = tempfile::tempdir().unwrap();
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    let stub = stub_acp_agent(agent_dir.path(), scripted);
+    let h = harness().home(registry_home(&stub)).discover_agents().await;
+    discovery_settled(&h, &stub).await;
+    let cast = acp_cast(&h).await;
+    let session = spawned_idle(&h, &cast).await;
+    h.launcher.kill_session(&session.id).await.unwrap();
+    // The task no longer holds the drain: only the prompt is left to.
+    h.store
+        .transition_task(
+            &cast.task.id,
+            TaskStatus::Failed,
+            Actor::Agent,
+            Some("left to its agent"),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let held = agent_dir.path().join("load");
+    let mut resumed = script();
+    resumed["stored_sessions"] = json!(["stub-session"]);
+    resumed["load_wait_for"] = json!(held.display().to_string());
+    stub.reprogram(resumed);
+    h.launcher
+        .revive_session(&session.id, Some("carry on"))
+        .await
+        .unwrap();
+    let reached = held.with_extension("reached");
+    eventually(TIMEOUT, "the reopen to be held", || async {
+        reached.exists()
+    })
+    .await;
+    assert_eq!(h.session_status(&session).await, SessionStatus::Running);
+
+    let status: serde_json::Value = h
+        .json(
+            post_json("/v1/maintenance", json!({"active": true})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(status["ready"], false);
+
+    std::fs::write(&held, "").unwrap();
+    eventually(TIMEOUT, "the startup turn to end", || async {
+        stub.prompts_for(&session.id).len() == 2
+            && h.session_status(&session).await == SessionStatus::Idle
+    })
+    .await;
+    let status: serde_json::Value = h.get("/v1/maintenance").await;
+    assert_eq!(status["ready"], true);
+}
