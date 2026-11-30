@@ -1,5 +1,5 @@
 //! A spend of tokens as a person reads it, the one way every terminal of
-//! Ariadne writes it: the CLI's tables and blocks and the console's sidebar.
+//! Ariadne writes it: the CLI's tables and blocks and the console's status rows.
 //! The same rule as the desktop app's `formatTokens` and `cachedShare` in
 //! `ui/src/lib/format.ts`, so a figure reads the same on every screen.
 

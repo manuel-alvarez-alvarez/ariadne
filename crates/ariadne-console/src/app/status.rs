@@ -1,7 +1,7 @@
 //! The live state of the session around the input: the plan line above it,
-//! which opens to the checklist, and the status row under the input.
+//! which opens to the checklist, and the two status rows under the input.
 
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use ariadne_api::trajectory::{
@@ -355,22 +355,23 @@ pub(super) fn model_of(session: &SessionStateDto, stored: Option<&str>) -> Optio
         .or_else(|| stored.map(str::to_string))
 }
 
-/// The row under the input, the one status row: the mark of the session's
-/// state, the state word with the title of the running tool, the clock of
-/// the running turn, the model, the context and the cost, with `? keys` on
-/// the right. `said` replaces the left side while it applies.
+/// Row 1, directly under the input: the mark of the session's state, the
+/// state word with the title of the running tool, the clock of the running
+/// turn and the count of the running subagents, with `? keys` on the right.
+/// `said` replaces the left side while it applies.
 ///
-/// A narrow row cuts the tool title first. Then it drops whole facts, lowest
-/// rank first: the cost, the model, the context, then `? keys`, then the
-/// clock, the word and the mark. The context shows in the warning colour from
-/// 80% and in the danger colour from 95%. `stored_model` is the model of the
-/// session row. The row does not say again a fact that `shown` says the
-/// sidebar shows.
+/// Where row 2 does not show, `alone` holds, and row 1 also shows the model,
+/// the context share and the cost. A narrow row cuts the tool title first.
+/// Then it drops whole facts, lowest rank first: the cost, the model, the
+/// context, then `? keys`, then the count of the subagents, the clock, the
+/// word and the mark. The context shows in the warning colour from 80% and
+/// in the danger colour from 95%. `stored_model` is the model of the session
+/// row.
 pub(super) fn state_row(
     view: Option<&View>,
     stored_model: Option<&str>,
     said: Option<&str>,
-    shown: Shown,
+    alone: bool,
     width: usize,
 ) -> Line<'static> {
     if let Some(said) = said {
@@ -409,37 +410,231 @@ pub(super) fn state_row(
         facts.push(Fact::new(4, said, ACTIVE));
     }
     let session = view.session();
-    if let Some(model) = model_of(session, stored_model).filter(|_| !shown.model) {
-        facts.push(Fact::new(2, model, DIM));
-    }
-    if let Some(context) = session
-        .context
-        .filter(|context| context.size > 0 && !shown.context)
-    {
-        let percent = context.used.saturating_mul(100) / context.size;
-        facts.push(Fact::new(
-            3,
-            format!("context {percent}%"),
-            context_style(percent),
-        ));
-    }
-    if let Some(cost) = session.cost.as_ref().filter(|_| !shown.cost) {
-        let said = match cost.currency.as_str() {
-            "USD" => format!("${:.2}", cost.amount),
-            currency => format!("{:.2} {currency}", cost.amount),
-        };
-        facts.push(Fact::new(1, said, DIM));
+    if alone {
+        if let Some(model) = model_of(session, stored_model) {
+            facts.push(Fact::new(2, model, DIM));
+        }
+        if let Some(percent) = context_share(session) {
+            facts.push(Fact::new(
+                3,
+                format!("context {percent}%"),
+                context_style(percent),
+            ));
+        }
+        if let Some(cost) = cost_of(session) {
+            facts.push(Fact::new(1, cost, DIM));
+        }
     }
     compose(facts, Some(4), width)
 }
 
-/// The facts of the status row that the sidebar shows, so the row does not
-/// say them again.
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Shown {
-    pub(super) model: bool,
-    pub(super) context: bool,
-    pub(super) cost: bool,
+/// The share of the context window that the agent last reported in use, in
+/// percent. A session with no context size has none.
+fn context_share(session: &SessionStateDto) -> Option<u64> {
+    session
+        .context
+        .filter(|context| context.size > 0)
+        .map(|context| context.used.saturating_mul(100) / context.size)
+}
+
+/// The cost the agent reported, never a sum the console makes: `$1.42`, or
+/// `1.42 EUR` in another currency.
+fn cost_of(session: &SessionStateDto) -> Option<String> {
+    session
+        .cost
+        .as_ref()
+        .map(|cost| match cost.currency.as_str() {
+            "USD" => format!("${:.2}", cost.amount),
+            currency => format!("{:.2} {currency}", cost.amount),
+        })
+}
+
+/// The name of the current mode of the session, else its id.
+fn mode_of(session: &SessionStateDto) -> Option<String> {
+    let mode = session.mode.as_ref()?;
+    let current = mode.current_id.as_deref()?;
+    Some(
+        mode.available
+            .iter()
+            .find(|held| held.id == current)
+            .map_or(current.to_string(), |held| held.name.clone()),
+    )
+}
+
+/// The cells of the meter of the context.
+const METER: usize = 8;
+
+/// The rank of each fact of row 2: the lowest drops first.
+const TOKENS: u8 = 1;
+const MODE: u8 = 2;
+const SIZE: u8 = 3;
+const BAR: u8 = 4;
+const SEAT: u8 = 5;
+const HOST: u8 = 6;
+const COST: u8 = 7;
+const MODEL: u8 = 8;
+const SHARE: u8 = 9;
+
+/// One fact of row 2: its rank, what stands before it where another fact of
+/// its side stands before it, and its spans.
+struct Piece {
+    rank: u8,
+    gap: &'static str,
+    spans: Vec<Span<'static>>,
+}
+
+impl Piece {
+    fn new(rank: u8, gap: &'static str, text: String, style: Style) -> Self {
+        Self {
+            rank,
+            gap,
+            spans: vec![Span::styled(text, style)],
+        }
+    }
+}
+
+/// The columns of one side of row 2, with the gaps between its facts.
+fn side_width(side: &[Piece]) -> usize {
+    side.iter()
+        .enumerate()
+        .map(|(at, piece)| {
+            let gap = if at > 0 { wrap::width(piece.gap) } else { 0 };
+            gap + piece
+                .spans
+                .iter()
+                .map(|span| wrap::width(&span.content))
+                .sum::<usize>()
+        })
+        .sum()
+}
+
+/// What the host read of the session for row 2: its seat with the step, the
+/// host it runs on and the model of its row.
+pub(super) struct Place<'a> {
+    pub(super) seat: Option<&'a str>,
+    pub(super) host: Option<&'a str>,
+    pub(super) model: Option<&'a str>,
+}
+
+/// Row 2, under row 1. Its left side shows the seat with its step, `on
+/// <host>`, the model and the mode. Its right side touches the right edge and
+/// shows the meter of the context, `▰▰▰▱▱▱▱▱ 42% 84k/200k`, the tokens of the
+/// session, `↑1.2M 89.1% ↓45k`, and the cost. Two blank columns at least
+/// stand between the sides.
+///
+/// Where the row does not fit, it drops whole facts in this order: the
+/// tokens, the mode, the size of the context, the bar, the seat, the host,
+/// the cost, the model and the share. Without the bar, the share reads `ctx
+/// 42%`. A row with no fact that fits is `None`.
+pub(super) fn session_row(
+    session: &SessionStateDto,
+    place: Place<'_>,
+    width: usize,
+) -> Option<Line<'static>> {
+    let sep = theme::SEPARATOR;
+    let mut left = Vec::new();
+    if let Some(seat) = place.seat {
+        left.push(Piece::new(SEAT, sep, seat.to_string(), DIM));
+    }
+    if let Some(host) = place.host {
+        left.push(Piece::new(HOST, sep, format!("on {host}"), DIM));
+    }
+    if let Some(model) = model_of(session, place.model) {
+        left.push(Piece::new(MODEL, sep, model, DIM));
+    }
+    if let Some(mode) = mode_of(session) {
+        left.push(Piece::new(MODE, sep, mode, DIM));
+    }
+    let mut right = Vec::new();
+    let context = session.context.filter(|context| context.size > 0);
+    if let Some(context) = context {
+        let percent = context.used.saturating_mul(100) / context.size;
+        let style = context_style(percent);
+        let used = usize::try_from(context.used.saturating_mul(METER as u64) / context.size)
+            .unwrap_or(METER)
+            .min(METER);
+        right.push(Piece {
+            rank: BAR,
+            gap: "",
+            spans: vec![
+                Span::styled(
+                    theme::CONTEXT_USED.repeat(used),
+                    style.remove_modifier(Modifier::DIM),
+                ),
+                Span::styled(theme::CONTEXT_FREE.repeat(METER - used), DIM),
+            ],
+        });
+        right.push(Piece::new(SHARE, " ", format!("{percent}%"), style));
+        right.push(Piece::new(
+            SIZE,
+            " ",
+            format!("{}/{}", usage_size(context.used), usage_size(context.size)),
+            style,
+        ));
+    }
+    let usage = &session.usage;
+    if usage.input_tokens + usage.output_tokens > 0 {
+        right.push(Piece::new(
+            TOKENS,
+            sep,
+            crate::usage::usage_cell(usage),
+            DIM,
+        ));
+    }
+    if let Some(cost) = cost_of(session) {
+        right.push(Piece::new(COST, sep, cost, DIM));
+    }
+    let used = |left: &[Piece], right: &[Piece]| {
+        let (l, r) = (side_width(left), side_width(right));
+        match (l, r) {
+            (0, r) => r,
+            (l, 0) => 1 + l,
+            (l, r) => 1 + l + 2 + r,
+        }
+    };
+    while used(&left, &right) > width {
+        let lowest = left
+            .iter()
+            .chain(right.iter())
+            .map(|piece| piece.rank)
+            .min()?;
+        left.retain(|piece| piece.rank != lowest);
+        right.retain(|piece| piece.rank != lowest);
+        // Without the bar, the share says what it is.
+        if lowest == BAR
+            && let Some(share) = right.iter_mut().find(|piece| piece.rank == SHARE)
+        {
+            let text = format!("ctx {}", share.spans[0].content);
+            share.spans[0].content = text.into();
+        }
+    }
+    if left.is_empty() && right.is_empty() {
+        return None;
+    }
+    let join = |side: Vec<Piece>| {
+        let mut spans = Vec::new();
+        for (at, piece) in side.into_iter().enumerate() {
+            if at > 0 {
+                spans.push(Span::styled(piece.gap, DIM));
+            }
+            spans.extend(piece.spans);
+        }
+        spans
+    };
+    let pad = width - used(&left, &right)
+        + if left.is_empty() || right.is_empty() {
+            0
+        } else {
+            2
+        };
+    let mut spans = Vec::new();
+    if !left.is_empty() {
+        spans.push(Span::raw(" "));
+        spans.extend(join(left));
+    }
+    spans.push(Span::raw(" ".repeat(pad)));
+    spans.extend(join(right));
+    Some(Line::from(spans))
 }
 
 /// The colour of a context `percent` full: the warning colour from 80% and

@@ -3271,7 +3271,6 @@ fn every_key_of_the_overlay_is_reached_by_scrolling_in_a_60_by_24_terminal() {
         "pgdn",
         "ctrl-o",
         "ctrl-t",
-        "ctrl-b",
         "ctrl-c",
         "ctrl-d",
         "tab",
@@ -3613,13 +3612,13 @@ fn every_entry_of_a_checklist_taller_than_its_room_is_reached_with_the_wheel() {
 fn the_status_row_names_the_stored_model_where_the_agent_sends_no_model_option() {
     let mut app = app_with(vec![done("t1", "Work", "Done.")]);
     app.stored_model("claude-acp:opus-5");
-    let row = bottom_row(&draw(&app, 80, HEIGHT));
+    let row = bottom_row(&draw(&app, 80, ALONE));
     assert!(row.contains(" · opus-5 "), "{row}");
 
     // The agent's model option wins over the stored model.
     let mut app = with_state();
     app.stored_model("claude-acp:opus-5");
-    let row = bottom_row(&draw(&app, 120, HEIGHT));
+    let row = bottom_row(&draw(&app, 120, ALONE));
     assert!(row.contains(" · Opus 5.5 · "), "{row}");
     assert!(!row.contains("opus-5"), "{row}");
 }
@@ -4916,7 +4915,7 @@ const SESSION_FACTS: &str = " · Opus 5.5 · context 45% · $0.42";
 
 #[test]
 fn the_status_row_says_the_state_of_the_session_in_one_word() {
-    let word = |status: &str| bottom_row(&draw(&in_state(status, None, vec![]), 80, HEIGHT));
+    let word = |status: &str| bottom_row(&draw(&in_state(status, None, vec![]), 80, ALONE));
     assert_eq!(
         word("starting"),
         keyed(&format!(" ◐ starting{SESSION_FACTS}"), 80)
@@ -4936,7 +4935,7 @@ fn the_status_row_says_the_state_of_the_session_in_one_word() {
 fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() {
     let row = |steps: Vec<Value>| {
         let turns = vec![running("t1", "Work", steps)];
-        bottom_row(&draw(&in_state("running", Some("t1"), turns), 80, HEIGHT))
+        bottom_row(&draw(&in_state("running", Some("t1"), turns), 80, ALONE))
     };
     let after = |row: &str, lead: &str| {
         row.strip_prefix(lead)
@@ -4956,7 +4955,7 @@ fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_runnin
     let named_none = bottom_row(&draw(
         &in_state("idle", None, vec![running("t1", "Work", vec![])]),
         80,
-        HEIGHT,
+        ALONE,
     ));
     assert_eq!(named_none, keyed(&format!(" ◉ idle{SESSION_FACTS}"), 80));
 }
@@ -4971,16 +4970,11 @@ fn a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_t
         vec![call("c1", "t1", title, "running")],
     )];
     let app = in_state("running", Some("t1"), turns);
-    let at = |width: u16| bottom_row(&draw(&app, width, HEIGHT));
-    // The widest width at which each fact is no longer whole, below the
-    // width that shows the sidebar, which holds the model, the context and
-    // the cost in place of the row.
-    let lost = |whole: &dyn Fn(&str) -> bool| {
-        (12..super::sidebar::FROM)
-            .rev()
-            .find(|width| !whole(&at(*width)))
-            .unwrap()
-    };
+    // A short screen, where row 1 holds the model, the context and the cost.
+    let at = |width: u16| bottom_row(&draw(&app, width, ALONE));
+    // The widest width at which each fact is no longer whole.
+    let lost =
+        |whole: &dyn Fn(&str) -> bool| (12..200).rev().find(|width| !whole(&at(*width))).unwrap();
     let title_cut = lost(&|row| row.contains(title));
     let cost = lost(&|row| row.contains("$0.42"));
     let model = lost(&|row| row.contains("Opus 5.5"));
@@ -5045,7 +5039,7 @@ fn the_status_row_shows_the_context_in_the_warning_colour_from_80_percent_and_da
         }))
         .unwrap();
         app.frame(Frame::Snapshot(Box::new(snapshot), None));
-        let buffer = buffer(&app, 60, HEIGHT);
+        let buffer = buffer(&app, 60, ALONE);
         let screen = rows(&buffer);
         let row = screen.len() - 1;
         let column = screen[row].find("context").unwrap();
@@ -5174,36 +5168,31 @@ fn a_click_on_a_link_of_the_strip_changes_the_tab() {
 }
 
 #[test]
-fn the_status_row_is_the_only_row_under_the_input_and_shows_no_other_fact() {
+fn the_two_status_rows_are_the_only_rows_under_the_input_and_show_no_other_fact() {
     let screen = draw(&with_state(), 120, HEIGHT);
-    assert_eq!(
-        bottom_row(&screen),
-        keyed(&format!(" ◐ thinking{SESSION_FACTS}"), 120)
-    );
-    // The row ends the screen, under the lower rule of the input box.
-    assert_eq!(screen.last().unwrap(), &bottom_row(&screen), "{screen:#?}");
-    let rule = screen.len() - 2;
+    assert_eq!(bottom_row(&screen), keyed(" ◐ thinking", 120));
+    // Row 2 ends the screen, and row 1 is between it and the lower rule of
+    // the input box.
+    let second = second_row(&screen).unwrap();
+    assert_eq!(screen.last().unwrap(), &second, "{screen:#?}");
+    let rule = screen.len() - 3;
     assert!(screen[rule].starts_with("───"), "{screen:#?}");
-    for fact in [
-        "agent",
-        "develop",
-        "local",
-        "claude-acp",
-        "high",
-        "Code",
-        "in 3.1k out",
-    ] {
+    for fact in ["agent", "develop", "local", "Code", "Opus", "↑"] {
         assert!(!bottom_row(&screen).contains(fact), "{fact}");
     }
-    for word in ["↑", "tab", "enter", "pgup"] {
+    for fact in ["local", "claude-acp", "high", "in 3.1k out"] {
+        assert!(!second.contains(fact), "{fact}: {second}");
+    }
+    for word in ["tab", "enter", "pgup"] {
         assert!(!bottom_row(&screen).contains(word), "{word}");
+        assert!(!second.contains(word), "{word}");
     }
 }
 
 #[test]
 fn a_narrow_status_row_drops_whole_facts_in_rank_order_and_the_keys_hint_after_the_context() {
     let app = with_state();
-    let at = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), HEIGHT));
+    let at = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), ALONE));
     // The keys hint takes 9 columns beside the left side.
     let mut left = format!(" ◐ thinking{SESSION_FACTS}");
     assert_eq!(
@@ -7573,99 +7562,19 @@ fn a_planned_session_with_subagents() -> App {
 }
 
 #[test]
-fn a_wide_terminal_shows_the_sidebar_and_the_row_and_plan_line_do_not_repeat_it() {
-    let mut app = a_planned_session_with_subagents();
-    let wide = super::sidebar::FROM;
-    let screen = draw_whole(&app, wide, 40);
-    let side = |row: &String| {
-        row.split_once(crate::theme::SIDE_RULE)
-            .map(|(_, side)| side.trim().to_string())
-    };
-    let sidebar: Vec<String> = screen.iter().filter_map(side).collect();
-    for expected in [
-        "SESSION",
-        "Opus 5.5 · Code",
-        "$0.42 reported",
-        "CONTEXT",
-        "45% · 90k of 200k",
-        "↑12k 0.0% ↓3.1k",
-        "PLAN · 1/3",
-        "AGENTS · 1 running · 1 failed",
-    ] {
-        assert!(
-            sidebar.iter().any(|row| row == expected),
-            "{expected}: {sidebar:#?}"
-        );
-    }
-    let bar = sidebar.iter().find(|row| row.contains('█')).unwrap();
-    assert_eq!(bar, &format!("{}{}", "█".repeat(9), "░".repeat(11)));
-    for entry in ["☑ Read the code", "◐ Write the test", "☐ Review"] {
-        assert!(
-            sidebar.iter().any(|row| row == entry),
-            "{entry}: {sidebar:#?}"
-        );
-    }
-    assert!(
-        sidebar
-            .iter()
-            .any(|row| row.starts_with("◐ Explore") && row.ends_with("3 steps"))
-    );
-    assert!(sidebar.iter().any(|row| row.starts_with("✗ Review")));
-    // The plan line and the model, context and cost of the row are in the
-    // sidebar, so they show once.
-    assert_eq!(count(&screen, "plan 1/3"), 0, "{screen:#?}");
-    let row = bottom_row(&screen);
-    for absent in ["Opus 5.5", "context", "$0.42"] {
-        assert!(!row.contains(absent), "{row}");
-    }
-    assert!(row.contains("1 agent running"), "{row}");
-
-    // A click on a subagent of the sidebar opens its tab.
-    let at = screen
-        .iter()
-        .position(|row| side(row).is_some_and(|side| side.starts_with("✗ Review")))
-        .unwrap();
-    app.event(TermEvent::Mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: wide - 10,
-        row: u16::try_from(at).unwrap(),
-        modifiers: KeyModifiers::NONE,
-    }));
-    assert_eq!(app.tab.as_deref(), Some("sub2"));
-
-    // Ctrl-B hides it; one column narrower it does not show at all.
-    app.event(ctrl('b'));
-    let hidden = draw_whole(&app, wide, 40);
-    assert!(
-        hidden
-            .iter()
-            .all(|row| !row.contains(crate::theme::SIDE_RULE))
-    );
-    assert!(bottom_row(&hidden).contains("Opus 5.5"));
-    app.event(ctrl('b'));
-    let narrow = draw_whole(&app, wide - 1, 40);
-    assert!(
-        narrow
-            .iter()
-            .all(|row| !row.contains(crate::theme::SIDE_RULE))
-    );
-    assert_eq!(count(&narrow, "plan 1/3"), 1, "{narrow:#?}");
-}
-
-#[test]
 fn the_status_row_counts_the_subagents_that_run_and_drops_them_after_the_hint() {
     let app = a_planned_session_with_subagents();
-    let row = bottom_row(&draw(&app, 100, HEIGHT));
+    let row = bottom_row(&draw(&app, 100, ALONE));
     assert!(row.contains(" · 1 agent running · "), "{row}");
     // Narrow, the keys hint goes before the count of agents.
     let narrow = (20..100u16)
         .rev()
-        .find(|width| !bottom_row(&draw(&app, *width, HEIGHT)).contains("? keys"))
+        .find(|width| !bottom_row(&draw(&app, *width, ALONE)).contains("? keys"))
         .unwrap();
     assert!(
-        bottom_row(&draw(&app, narrow, HEIGHT)).contains("1 agent running"),
+        bottom_row(&draw(&app, narrow, ALONE)).contains("1 agent running"),
         "{}",
-        bottom_row(&draw(&app, narrow, HEIGHT))
+        bottom_row(&draw(&app, narrow, ALONE))
     );
 }
 
@@ -7773,82 +7682,6 @@ fn left_folds_a_long_prompt_that_a_click_on_its_more_lines_row_showed_whole() {
     let screen = draw(&app, WIDTH, 60);
     assert_eq!(count(&screen, "▎ Line 20"), 0, "{screen:#?}");
     assert_eq!(count(&screen, "▎ … 31 more lines"), 1, "{screen:#?}");
-}
-
-/// [`a_planned_session_with_subagents`] with a plan of twelve entries, the
-/// ninth in progress.
-fn a_long_plan_with_subagents() -> App {
-    let mut app = a_planned_session_with_subagents();
-    let mut snapshot = snapshot(3, vec![running("t1", "Work", vec![])]);
-    let view = app.view.as_ref().unwrap();
-    snapshot.session = view.session().clone();
-    snapshot.subagents = view.subagents().to_vec();
-    let entries: Vec<Value> = (1..=12)
-        .map(|n| {
-            let status = match n {
-                ..9 => "completed",
-                9 => "in_progress",
-                _ => "pending",
-            };
-            json!({"content": format!("Entry {n}"), "status": status, "priority": null})
-        })
-        .collect();
-    snapshot.plans = vec![
-        serde_json::from_value(json!({
-            "plan_id": "p1", "variant": "entries", "markdown": null, "path": null,
-            "turn_id": "t1", "removed": false, "updated_at": "2026-11-27T10:00:00Z",
-            "entries": entries
-        }))
-        .unwrap(),
-    ];
-    app.frame(Frame::Snapshot(Box::new(snapshot), None));
-    app
-}
-
-/// The text of each row of the sidebar of `screen`.
-fn sidebar_of(screen: &[String]) -> Vec<String> {
-    screen
-        .iter()
-        .filter_map(|row| {
-            row.split_once(crate::theme::SIDE_RULE)
-                .map(|(_, side)| side.trim().to_string())
-        })
-        .collect()
-}
-
-#[test]
-fn a_short_sidebar_keeps_every_subagent_and_the_current_plan_entry_and_the_plan_line_stays() {
-    let mut app = a_long_plan_with_subagents();
-    let wide = super::sidebar::FROM;
-    let screen = draw_whole(&app, wide, 24);
-    let sidebar: Vec<String> = screen
-        .iter()
-        .filter_map(|row| {
-            row.split_once(crate::theme::SIDE_RULE)
-                .map(|(_, side)| side.trim().to_string())
-        })
-        .collect();
-    // Both subagents show, ahead of the plan.
-    assert!(
-        sidebar.iter().any(|row| row.starts_with("◐ Explore")),
-        "{sidebar:#?}"
-    );
-    assert!(
-        sidebar.iter().any(|row| row.starts_with("✗ Review")),
-        "{sidebar:#?}"
-    );
-    // The plan shows the entry in progress and counts what it left out.
-    assert!(sidebar.iter().any(|row| row == "◐ Entry 9"), "{sidebar:#?}");
-    let counted = sidebar
-        .iter()
-        .find(|row| row.contains("ctrl-t lists all"))
-        .unwrap_or_else(|| panic!("{sidebar:#?}"));
-    assert!(counted.starts_with("↑ 7 · ↓ "), "{counted}");
-    // The plan line stays, and Ctrl-T opens the whole checklist.
-    assert_eq!(count(&screen, "plan 8/12 · Entry 9"), 1, "{screen:#?}");
-    app.event(ctrl('t'));
-    let open = draw_whole(&app, wide, 24);
-    assert_eq!(count(&open, "▾ plan 8/12"), 1, "{open:#?}");
 }
 
 #[tokio::test]
@@ -8003,47 +7836,6 @@ async fn an_open_run_with_a_failure_shows_each_of_its_steps_once() {
     assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
 }
 
-#[test]
-fn at_every_height_the_sidebar_counts_the_subagents_it_leaves_out_and_shows_the_current_plan_entry()
-{
-    let app = a_long_plan_with_subagents();
-    // The heights where the agents get one row and the plan one entry.
-    let (mut count_only, mut one_entry) = (false, false);
-    for height in 8..=40 {
-        let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, height));
-        let section = |heading: &str| -> Vec<String> {
-            sidebar
-                .iter()
-                .skip_while(|row| !row.starts_with(heading))
-                .skip(1)
-                .take_while(|row| !row.is_empty())
-                .cloned()
-                .collect()
-        };
-        let agents = section("AGENTS");
-        let shown = agents
-            .iter()
-            .filter(|row| row.starts_with('◐') || row.starts_with('✗'))
-            .count();
-        if !agents.is_empty() && shown < 2 {
-            assert!(
-                agents.iter().any(|row| row.contains("ctrl-n opens each")),
-                "{height}: {sidebar:#?}"
-            );
-        }
-        count_only |= agents == ["main", "2 subagents · ctrl-n opens each"];
-        let plan = section("PLAN");
-        if plan.iter().any(|row| row.contains("Entry")) {
-            assert!(
-                plan.iter().any(|row| row == "◐ Entry 9"),
-                "{height}: {sidebar:#?}"
-            );
-        }
-        one_entry |= plan == ["◐ Entry 9"];
-    }
-    assert!(count_only && one_entry, "{count_only} {one_entry}");
-}
-
 #[tokio::test]
 async fn a_permission_whose_every_option_lasts_starts_with_no_pick_and_enter_sends_nothing() {
     let mut asking = permission();
@@ -8141,68 +7933,6 @@ fn a_closed_run_keeps_a_failed_read_on_its_own_row_beside_a_running_read() {
 }
 
 #[test]
-fn the_status_row_keeps_the_model_that_a_short_sidebar_cannot_show() {
-    let mut app = app_with(vec![done("t1", "Work", "Done.")]);
-    app.stored_model("claude-acp:Test model");
-    let wide = super::sidebar::FROM;
-    let narrow = bottom_row(&draw_whole(&app, wide - 1, 5));
-    assert!(narrow.contains("Test model"), "{narrow}");
-    let screen = draw_whole(&app, wide, 5);
-    let sidebar = sidebar_of(&screen);
-    let row = bottom_row(&screen);
-    assert!(
-        row.contains("Test model") || sidebar.iter().any(|side| side.contains("Test model")),
-        "{row}: {sidebar:#?}"
-    );
-    // A heading shows only with its first row under it.
-    if let Some(at) = sidebar.iter().position(|side| side == "SESSION") {
-        assert_eq!(sidebar.get(at + 1).map(String::as_str), Some("Test model"));
-    }
-    // A sidebar tall enough for the model holds it, and the row does not
-    // say it again.
-    let screen = draw_whole(&app, wide, HEIGHT);
-    assert!(sidebar_of(&screen).iter().any(|side| side == "Test model"));
-    assert!(!bottom_row(&screen).contains("Test model"));
-}
-
-#[test]
-fn a_short_sidebar_shows_the_agents_before_the_plan() {
-    let mut app = App::new("s1");
-    let mut snapshot = snapshot(1, vec![running("t1", "Work", vec![])]);
-    snapshot.subagents = vec![
-        serde_json::from_value(subagent(
-            "sub1",
-            "t1",
-            "Review",
-            "failed",
-            "2026-11-27T10:00:00Z",
-        ))
-        .unwrap(),
-    ];
-    snapshot.plans = vec![
-        serde_json::from_value(json!({
-            "plan_id": "p1", "variant": "entries", "markdown": null, "path": null,
-            "turn_id": "t1", "removed": false, "updated_at": "2026-11-27T10:00:00Z",
-            "entries": [{"content": "Write the test", "status": "in_progress", "priority": null}]
-        }))
-        .unwrap(),
-    ];
-    app.frame(Frame::Snapshot(Box::new(snapshot), None));
-    let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, 9));
-    let agents = sidebar
-        .iter()
-        .position(|side| side.starts_with("AGENTS · 1 failed"))
-        .unwrap_or_else(|| panic!("{sidebar:#?}"));
-    assert_eq!(sidebar.get(agents + 1).map(String::as_str), Some("main"));
-    assert!(
-        sidebar
-            .get(agents + 2)
-            .is_some_and(|side| side.starts_with("✗ Review")),
-        "{sidebar:#?}"
-    );
-}
-
-#[test]
 fn enter_answers_no_permission_whose_call_and_pick_the_bar_cannot_show() {
     let args: Vec<String> = (0..30).map(|n| format!("arg{n:05}")).collect();
     let command = format!("printf '%s' {}", args.join(" "));
@@ -8233,24 +7963,6 @@ fn enter_answers_no_permission_whose_call_and_pick_the_bar_cannot_show() {
         matches!(action, Action::Send(ref id) if id == "yes"),
         "{action:?}"
     );
-}
-
-#[test]
-fn the_sidebar_shows_the_reported_tokens_of_a_session_with_no_context_size() {
-    let mut app = App::new("s1");
-    let mut snapshot = snapshot(1, vec![done("t1", "Work", "Done.")]);
-    snapshot.session.usage = serde_json::from_value(
-        json!({"input_tokens": 840, "cached_input_tokens": 0, "output_tokens": 23}),
-    )
-    .unwrap();
-    snapshot.session.context = None;
-    app.frame(Frame::Snapshot(Box::new(snapshot), None));
-    let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, HEIGHT));
-    let at = sidebar
-        .iter()
-        .position(|side| side == "CONTEXT")
-        .unwrap_or_else(|| panic!("{sidebar:#?}"));
-    assert_eq!(sidebar[at + 1], "↑840 0.0% ↓23", "{sidebar:#?}");
 }
 
 #[test]
@@ -8592,140 +8304,6 @@ fn click_at(column: u16, row: u16) -> TermEvent {
         row,
         modifiers: KeyModifiers::NONE,
     })
-}
-
-/// Whether the sidebar row that starts with `text` is drawn reversed.
-fn side_reversed(buffer: &Buffer, text: &str) -> bool {
-    let screen = rows(buffer);
-    let y = screen
-        .iter()
-        .position(|row| {
-            row.split_once(crate::theme::SIDE_RULE)
-                .is_some_and(|(_, side)| side.trim().starts_with(text))
-        })
-        .unwrap_or_else(|| panic!("no sidebar row {text}: {screen:#?}"));
-    let x = buffer.area.width - super::sidebar::WIDTH + 2;
-    buffer[(x, u16::try_from(y).unwrap())]
-        .modifier
-        .contains(ratatui::style::Modifier::REVERSED)
-}
-
-#[test]
-fn the_sidebar_lists_main_first_and_a_click_on_main_returns_to_the_main_transcript() {
-    let mut app = a_planned_session_with_subagents();
-    let wide = super::sidebar::FROM;
-    let sidebar = sidebar_of(&draw_whole(&app, wide, 40));
-    let at = sidebar
-        .iter()
-        .position(|row| row.starts_with("AGENTS"))
-        .unwrap();
-    assert_eq!(sidebar[at + 1], "main", "{sidebar:#?}");
-    assert!(sidebar[at + 2].starts_with("◐ Explore"), "{sidebar:#?}");
-    assert!(side_reversed(&buffer(&app, wide, 40), "main"));
-    assert!(!side_reversed(&buffer(&app, wide, 40), "◐ Explore"));
-
-    let screen = draw_whole(&app, wide, 40);
-    clicked(&mut app, click_at(wide - 10, row_of(&screen, "◐ Explore")));
-    assert_eq!(app.tab.as_deref(), Some("sub1"));
-    let drawn = buffer(&app, wide, 40);
-    assert!(!side_reversed(&drawn, "main"));
-    assert!(side_reversed(&drawn, "◐ Explore"));
-
-    let screen = draw_whole(&app, wide, 40);
-    let main = screen
-        .iter()
-        .position(|row| row.ends_with(&format!("{} main", crate::theme::SIDE_RULE)))
-        .unwrap();
-    clicked(&mut app, click_at(wide - 10, u16::try_from(main).unwrap()));
-    assert_eq!(app.tab, None);
-    assert!(side_reversed(&buffer(&app, wide, 40), "main"));
-}
-
-#[test]
-fn the_strip_shows_only_without_the_sidebar_and_lists_main_first() {
-    let mut app = a_planned_session_with_subagents();
-    let wide = super::sidebar::FROM;
-    let screen = draw_whole(&app, wide, 40);
-    assert_eq!(count(&screen, "[main]"), 0, "{screen:#?}");
-    assert_eq!(
-        count(&screen, "main"),
-        1,
-        "only the sidebar row: {screen:#?}"
-    );
-
-    let narrow = draw_whole(&app, wide - 1, 40);
-    assert_eq!(
-        count(&narrow, "[main] ◐ Explore  ✗ Review"),
-        1,
-        "{narrow:#?}"
-    );
-    app.event(ctrl('b'));
-    let hidden = draw_whole(&app, wide, 40);
-    assert_eq!(
-        count(&hidden, "[main] ◐ Explore  ✗ Review"),
-        1,
-        "{hidden:#?}"
-    );
-}
-
-#[tokio::test]
-async fn the_summary_rows_of_subagents_stay_in_main_beside_the_sidebar() {
-    let mut stub = tabbed_stub();
-    let (app, _) = tabbed(&mut stub, vec![]).await;
-    let screen = draw_whole(&app, super::sidebar::FROM, HEIGHT);
-    assert_eq!(count(&screen, "✓ ↳ Explore"), 1, "{screen:#?}");
-    assert_eq!(count(&screen, "✗ ↳ Review"), 1, "{screen:#?}");
-    let sidebar = sidebar_of(&screen);
-    assert!(sidebar.iter().any(|row| row == "main"), "{sidebar:#?}");
-}
-
-#[test]
-fn the_sidebar_names_the_seat_and_the_host_and_the_status_row_names_neither() {
-    let mut app = a_planned_session_with_subagents();
-    app.seat(Some(Seat::Agent), Some("develop"));
-    app.host("build");
-    let screen = draw_whole(&app, super::sidebar::FROM, 40);
-    let sidebar = sidebar_of(&screen);
-    assert_eq!(
-        sidebar[..5],
-        [
-            "SESSION",
-            "agent · develop",
-            "on build",
-            "Opus 5.5 · Code",
-            "$0.42 reported"
-        ],
-        "{sidebar:#?}"
-    );
-    // A long step keeps the host in sight.
-    app.seat(Some(Seat::Agent), Some("architecture-review"));
-    let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, 40));
-    assert_eq!(
-        sidebar[1..3],
-        ["agent · architecture-review", "on build"],
-        "{sidebar:#?}"
-    );
-    app.event(ctrl('b'));
-    let row = bottom_row(&draw_whole(&app, super::sidebar::FROM, 40));
-    for absent in ["agent ·", "develop", "build"] {
-        assert!(!row.contains(absent), "{row}");
-    }
-    assert!(row.contains("Opus 5.5"), "{row}");
-}
-
-#[test]
-fn the_sidebar_shows_the_session_tokens_as_the_desktop_figure() {
-    let mut app = App::new("s1");
-    let mut snapshot = snapshot(1, vec![done("t1", "Work", "Done.")]);
-    snapshot.session.usage = serde_json::from_value(
-        json!({"input_tokens": 1_234_567, "cached_input_tokens": 1_100_000, "output_tokens": 45_300}),
-    )
-    .unwrap();
-    snapshot.session.context = None;
-    app.frame(Frame::Snapshot(Box::new(snapshot), None));
-    let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, HEIGHT));
-    let at = sidebar.iter().position(|side| side == "CONTEXT").unwrap();
-    assert_eq!(sidebar[at + 1], "↑1.2M 89.1% ↓45k", "{sidebar:#?}");
 }
 
 /// The open detail of one call `c1` of `kind` with `detail`, whose row cut
@@ -9411,25 +8989,6 @@ fn permission_call_selection_and_offscreen_keys_use_the_shared_live_item() {
 }
 
 #[test]
-fn the_strip_stays_where_the_sidebar_has_no_room_for_the_agents() {
-    let app = a_planned_session_with_subagents();
-    let wide = super::sidebar::FROM;
-    let screen = draw_whole(&app, wide, 40);
-    assert_eq!(
-        count(&screen, "[main]"),
-        0,
-        "the sidebar lists them: {screen:#?}"
-    );
-    // A screen so short that the sidebar holds no `AGENTS` row.
-    let short = draw_whole(&app, wide, 7);
-    assert!(
-        !sidebar_of(&short).iter().any(|row| row == "AGENTS"),
-        "{short:#?}"
-    );
-    assert_eq!(count(&short, "[main]"), 1, "the strip shows: {short:#?}");
-}
-
-#[test]
 fn a_drag_over_a_transcript_that_wrapped_anew_copies_nothing() {
     let mut app = app_with(vec![done("t1", "Fix it", SELECTED)]);
     let screen = draw_whole(&app, 60, HEIGHT);
@@ -9486,4 +9045,331 @@ fn a_long_url_writes_its_target_once_per_row_on_both_backends() {
             "{backend}"
         );
     }
+}
+
+/// A screen height that leaves the transcript fewer than 7 rows, so row 2
+/// does not show and row 1 shows the model, the context and the cost.
+const ALONE: u16 = 10;
+
+/// The lower rule of the input box: the last row of the screen that is
+/// a rule and nothing else, at any width.
+fn lower_rule(screen: &[String]) -> usize {
+    screen
+        .iter()
+        .rposition(|row| !row.is_empty() && row.chars().all(|c| c == '─'))
+        .unwrap_or_else(|| panic!("no input box: {screen:#?}"))
+}
+
+/// Row 1: the row directly under the input box.
+fn first_row(screen: &[String]) -> String {
+    screen
+        .get(lower_rule(screen) + 1)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Row 2: the row under row 1, where it shows.
+fn second_row(screen: &[String]) -> Option<String> {
+    screen.get(lower_rule(screen) + 2).cloned()
+}
+
+/// The columns `text` takes on a terminal.
+fn columns(text: &str) -> usize {
+    unicode_width::UnicodeWidthStr::width(text)
+}
+
+/// [`a_planned_session_with_subagents`] of a developer seat on the host
+/// `build`.
+fn a_placed_session() -> App {
+    let mut app = a_planned_session_with_subagents();
+    app.seat(Some(Seat::Agent), Some("develop"));
+    app.host("build");
+    app
+}
+
+#[test]
+fn two_status_rows_under_the_input_show_the_state_then_the_session_and_no_sidebar() {
+    let app = a_placed_session();
+    let screen = draw_whole(&app, 160, 40);
+    let first = bottom_row(&screen);
+    assert!(first.starts_with(" ◐ thinking · "), "{first}");
+    assert!(first.contains(" · 1 agent running"), "{first}");
+    assert!(first.ends_with("? keys"), "{first}");
+    for absent in ["Opus 5.5", "context", "$0.42", "45%"] {
+        assert!(!first.contains(absent), "{absent}: {first}");
+    }
+    let left = " agent · develop · on build · Opus 5.5 · Code";
+    let right = "▰▰▰▱▱▱▱▱ 45% 90k/200k · ↑12k 0.0% ↓3.1k · $0.42";
+    let pad = 160 - columns(left) - columns(right);
+    assert_eq!(
+        second_row(&screen).as_deref(),
+        Some(format!("{left}{}{right}", " ".repeat(pad)).as_str()),
+        "{screen:#?}"
+    );
+    // Row 2 ends the screen, and no sidebar or rule shows beside the
+    // transcript at any width.
+    assert_eq!(screen.last(), second_row(&screen).as_ref());
+    for width in [60, 139, 140, 160, 200] {
+        let screen = draw_whole(&app, width, 40);
+        assert!(screen.iter().all(|row| !row.contains('┊')), "{screen:#?}");
+        assert!(screen.iter().all(|row| !row.contains("SESSION")));
+    }
+}
+
+#[test]
+fn row_2_drops_its_facts_in_order_and_the_context_share_goes_last() {
+    let app = a_placed_session();
+    let rows: Vec<(usize, Option<String>)> = (1..=200u16)
+        .map(|width| (usize::from(width), second_row(&draw_whole(&app, width, 40))))
+        .collect();
+    let facts = [
+        "↑12k 0.0% ↓3.1k",
+        "Code",
+        "90k/200k",
+        "▰▰▰▱▱▱▱▱",
+        "agent · develop",
+        "on build",
+        "$0.42",
+        "Opus 5.5",
+    ];
+    // The widest width at which each fact no longer shows.
+    let lost = |fact: &str| {
+        rows.iter()
+            .rev()
+            .find(|(_, row)| !row.as_deref().is_some_and(|row| row.contains(fact)))
+            .map(|(width, _)| *width)
+            .unwrap()
+    };
+    let widths: Vec<usize> = facts.iter().map(|fact| lost(fact)).collect();
+    assert!(
+        widths.windows(2).all(|pair| pair[0] > pair[1]),
+        "{facts:?} {widths:?}"
+    );
+    // The share goes last, and without the bar it says what it is.
+    let share = rows
+        .iter()
+        .rev()
+        .find(|(_, row)| !row.as_deref().is_some_and(|row| row.contains("45%")))
+        .unwrap()
+        .0;
+    assert!(share < widths[widths.len() - 1], "{share} {widths:?}");
+    for (width, row) in &rows {
+        let Some(row) = row else { continue };
+        let bar = row.contains('▰');
+        assert_eq!(
+            row.contains("ctx 45%"),
+            !bar && row.contains("45%"),
+            "{width}: {row}"
+        );
+    }
+    assert_eq!(
+        rows[share].1.as_deref().map(str::trim),
+        Some("ctx 45%"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn at_every_width_the_two_rows_keep_each_fact_whole_inside_the_edge_and_apart() {
+    let title = "Bash 界面 with a long title";
+    let mut app = in_state(
+        "running",
+        Some("t1"),
+        vec![running(
+            "t1",
+            "Work",
+            vec![call("c1", "t1", title, "running")],
+        )],
+    );
+    app.seat(Some(Seat::Agent), Some("develop"));
+    app.host("界面build");
+    let left = ["agent · develop", "on 界面build", "Opus 5.5", "Code"];
+    let right = ["▰▰▰▱▱▱▱▱", "90k/200k", "↑12k 0.0% ↓3.1k", "$0.42"];
+    for width in 1..=200u16 {
+        let drawn = buffer(&app, width, 40);
+        let screen = rows(&drawn);
+        let first = first_row(&screen);
+        assert!(columns(&first) <= usize::from(width), "{width}: {first}");
+        // The title of the tool shows whole, or cut to a part of it with an
+        // ellipsis, never with half of a wide glyph.
+        if let Some(at) = first.find("running ") {
+            let rest = &first[at + "running".len()..];
+            if !rest.starts_with(" · ") {
+                let shown = rest[1..]
+                    .split(" · ")
+                    .next()
+                    .unwrap()
+                    .trim_end_matches("? keys")
+                    .trim_end();
+                let cut = shown.strip_suffix('…').unwrap_or(shown);
+                assert!(
+                    !cut.is_empty() && title.starts_with(cut),
+                    "{width}: {first}"
+                );
+            }
+        }
+        if first.contains('?') {
+            assert!(first.ends_with("? keys"), "{width}: {first}");
+        }
+        let Some(second) = second_row(&screen) else {
+            continue;
+        };
+        assert!(columns(&second) <= usize::from(width), "{width}: {second}");
+        // Each fact shows whole or not at all.
+        let words: Vec<&str> = second.split_whitespace().collect();
+        for fact in left.iter().chain(right.iter()) {
+            let whole = second.contains(fact);
+            let part = fact
+                .split_whitespace()
+                .filter(|word| *word != "·")
+                .any(|word| words.contains(&word));
+            assert!(whole || !part, "{width}: {fact}: {second}");
+        }
+        // The right side touches the right edge, and two blank columns at
+        // least stand between the sides.
+        let has_left = left.iter().any(|fact| second.contains(fact));
+        let has_right = right.iter().any(|fact| second.contains(fact)) || second.contains("45%");
+        if has_right {
+            assert_eq!(columns(&second), usize::from(width), "{width}: {second}");
+        }
+        if has_left && has_right {
+            let last_left = left
+                .iter()
+                .filter_map(|fact| second.find(fact).map(|at| at + fact.len()))
+                .max()
+                .unwrap();
+            assert!(second[last_left..].starts_with("  "), "{width}: {second}");
+        }
+        // No wide glyph lies across the right edge.
+        let edge = drawn[(width - 1, drawn.area.height - 1)]
+            .symbol()
+            .to_string();
+        assert!(columns(&edge) <= 1, "{width}: {second}");
+    }
+}
+
+#[test]
+fn row_2_shows_only_where_the_transcript_keeps_six_rows_and_row_1_then_shows_the_session() {
+    let app = a_placed_session();
+    let (mut with, mut without) = (false, false);
+    for height in 1..=30u16 {
+        let screen = draw_whole(&app, 160, height);
+        let transcript = usize::from(app.layout.borrow().area.height);
+        let first = first_row(&screen);
+        match second_row(&screen) {
+            Some(second) => {
+                with = true;
+                assert!(transcript >= 6, "{height}: {screen:#?}");
+                assert!(second.contains("Opus 5.5"), "{height}: {second}");
+                for absent in ["Opus 5.5", "context", "$0.42"] {
+                    assert!(!first.contains(absent), "{height}: {first}");
+                }
+            }
+            None if !first.is_empty() => {
+                without = true;
+                // Row 2 would leave the transcript fewer than 6 rows.
+                assert!(transcript < 7, "{height}: {screen:#?}");
+                assert!(
+                    first.contains(" · Opus 5.5 · context 45% · $0.42"),
+                    "{height}: {first}"
+                );
+            }
+            None => {}
+        }
+    }
+    assert!(with && without, "{with} {without}");
+}
+
+#[test]
+fn row_1_alone_drops_the_cost_the_model_and_the_context_in_the_order_of_rule_57() {
+    let app = a_placed_session();
+    let at = |width: u16| bottom_row(&draw(&app, width, ALONE));
+    let lost = |fact: &str| {
+        (1..=200u16)
+            .rev()
+            .find(|width| !at(*width).contains(fact))
+            .unwrap()
+    };
+    let (cost, model, context, keys) = (
+        lost("$0.42"),
+        lost("Opus 5.5"),
+        lost("context 45%"),
+        lost("? keys"),
+    );
+    assert!(
+        cost > model && model > context && context > keys,
+        "{cost} {model} {context} {keys}"
+    );
+    assert!(at(keys).contains("1 agent running"), "{}", at(keys));
+}
+
+#[test]
+fn row_2_of_a_session_with_no_context_size_shows_its_tokens_and_no_share() {
+    let mut app = App::new("s1");
+    let mut snapshot = snapshot(1, vec![done("t1", "Work", "Done.")]);
+    snapshot.session.usage = serde_json::from_value(
+        json!({"input_tokens": 1_234_567, "cached_input_tokens": 1_100_000, "output_tokens": 45_300}),
+    )
+    .unwrap();
+    snapshot.session.context = None;
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    let second = second_row(&draw_whole(&app, 100, HEIGHT)).unwrap();
+    assert_eq!(second.trim_start(), "↑1.2M 89.1% ↓45k", "{second}");
+    assert_eq!(columns(&second), 100);
+    for absent in ['▰', '▱'] {
+        assert!(!second.contains(absent), "{second}");
+    }
+    assert!(!second.contains("ctx"), "{second}");
+}
+
+#[test]
+fn the_share_and_the_bar_of_row_2_show_the_warning_colour_from_80_percent_and_danger_from_95() {
+    use ratatui::style::Color;
+    let colours = |used: u64| {
+        let mut app = with_state();
+        let mut snapshot = snapshot(2, vec![done("t1", "Work", "Done.")]);
+        snapshot.session = serde_json::from_value(json!({
+            "status": "idle", "attention_reason": null, "running_turn_id": null,
+            "title": null, "mode": null, "config_options": [],
+            "context": {"used": used, "size": 100},
+            "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0},
+            "cost": null, "commands": []
+        }))
+        .unwrap();
+        app.frame(Frame::Snapshot(Box::new(snapshot), None));
+        let drawn = buffer(&app, 60, HEIGHT);
+        let screen = rows(&drawn);
+        let y = u16::try_from(screen.len() - 1).unwrap();
+        let row = &screen[usize::from(y)];
+        let share = format!("{used}%");
+        let x = |text: &str| u16::try_from(row[..row.find(text).unwrap()].chars().count()).unwrap();
+        (drawn[(x("▰"), y)].fg, drawn[(x(&share), y)].fg)
+    };
+    assert_eq!(colours(79), (Color::Reset, Color::Reset));
+    assert_eq!(colours(80), (Color::Yellow, Color::Yellow));
+    assert_eq!(colours(94), (Color::Yellow, Color::Yellow));
+    assert_eq!(colours(95), (Color::Red, Color::Red));
+}
+
+#[test]
+fn the_strip_and_the_plan_line_show_at_every_width() {
+    let app = a_placed_session();
+    for width in 12..=200u16 {
+        let screen = draw(&app, width, 40);
+        assert_eq!(count(&screen, "[main]"), 1, "{width}: {screen:#?}");
+        assert_eq!(count(&screen, "plan 1/3"), 1, "{width}: {screen:#?}");
+    }
+}
+
+#[test]
+fn ctrl_b_does_nothing_and_the_key_list_does_not_name_it() {
+    let mut app = a_placed_session();
+    let before = draw_whole(&app, 160, 40);
+    assert_eq!(app.event(ctrl('b')), Action::None);
+    assert_eq!(draw_whole(&app, 160, 40), before);
+    assert!(
+        KEYS.iter()
+            .flat_map(|(_, keys)| keys.iter())
+            .all(|(key, what)| !key.contains("ctrl-b") && !what.contains("sidebar"))
+    );
 }
