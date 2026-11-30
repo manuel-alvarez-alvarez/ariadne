@@ -56,6 +56,8 @@ beforeEach(() => {
       blockFolds: {},
       rowFolds: {},
       runReads: {},
+      answering: null,
+      permissions: {},
     })
   }
   stubEventSource()
@@ -1363,4 +1365,59 @@ it("sends one answer for a permission until it closes, also across a switch to a
     { text: "reject" },
     { text: "allow" },
   ])
+})
+
+it("sends no second answer for a permission from a pane that Expand or Collapse mounts while its answer is on its way", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  const { turn, calls } = renderPermissions(permission)
+  let release = () => {}
+  reply(
+    "POST",
+    "/console/input",
+    () =>
+      new Promise<Response>((resolve) => {
+        release = () => resolve(new Response(null, { status: 204 }))
+      }),
+  )
+  const snapshot = aSnapshot([{ ...turn, steps: calls, attention: [permission] }])
+  const reject = () => within(picker(permission)).getByRole("option", { name: /Reject/ })
+
+  await user.click(reject())
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+
+  // Each mounts a new pane, whose stream still lists the permission as pending.
+  await user.click(screen.getByRole("button", { name: "Expand the console" }))
+  await screen.findByRole("dialog", { name: "Session console" })
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", snapshot)
+  })
+  await user.click(reject())
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  await user.click(screen.getByRole("button", { name: "Collapse the console back into the panel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", snapshot)
+  })
+  await user.click(reject())
+  await act(async () => release())
+
+  // The permission closes: a new one answers on its first click, the second post of all.
+  const next = aPermissionStep(turn.id, { tool: { title: "Bash", subject: "rm -rf next" } })
+  const nextCall = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: next.tool_call_id,
+  })
+  act(() =>
+    latestSource().emit(
+      "snapshot",
+      aSnapshot([{ ...turn, steps: [...calls, nextCall], attention: [next] }], { rev: 3 }),
+    ),
+  )
+  await user.click(within(picker(next)).getByRole("option", { name: /Reject/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(2))
 })

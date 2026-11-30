@@ -25,6 +25,7 @@ import {
   text,
 } from "@/test/trajectory"
 
+import { consoleViewKey, updateViewState } from "../console/console-view-state"
 import { TrajectoryConsole } from "./trajectory-console"
 
 const SESSION_ID = "01JSESSDETAIL0000000000001"
@@ -50,6 +51,13 @@ beforeEach(() => {
   subagentSteps = {}
   pageSize = 200
   laneTurns = {}
+  // The console keeps an answer on its way and the permissions it saw per session.
+  updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
+    answering: null,
+    permissions: {},
+    rowFolds: {},
+    blockFolds: {},
+  })
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
@@ -995,4 +1003,61 @@ it("draws the picker of a subagent's permission under its call in the subagent's
         .map((one) => JSON.parse(one.body)),
     ).toEqual([{ text: "reject" }]),
   )
+})
+
+it("marks the answer of a subagent's permission on its call in the tab, after the update and after a later snapshot", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null })
+  const subagent = aSubagentStep(turn.id)
+  const lane = subagent.subagent_id
+  const permission = aPermissionStep(turn.id, {
+    subagent: { id: lane, title: subagent.title },
+    tool: { title: "Bash", subject: "rm -rf lane", kind: "execute" },
+  })
+  const call = aToolStep(turn.id, {
+    lane,
+    title: "Bash",
+    subject: "rm -rf lane",
+    status: "running",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+    permission: permission.id,
+  })
+  subagentSteps[lane] = [call]
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  const source = latestSource()
+  const main = (attention: StepDto[], steps: StepDto[] = [subagent]) =>
+    aSnapshot([{ ...turn, steps, attention }], { subagents: [subagent] })
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", main([permission]))
+  })
+  await user.click(row(subagent))
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  await waitFor(() => expect(box.querySelector(`[data-request="${permission.id}"]`)).not.toBeNull())
+  const callRow = () => box.querySelector<HTMLElement>(`button[data-step-id="${call.id}"]`)
+
+  // The daemon keeps the permission in main, answered; the lane's route sends no permission.
+  const answered = {
+    ...permission,
+    state: "answered" as const,
+    answer: { option_id: "reject", label: "Reject", decided_by: "console" },
+  }
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: answered },
+        { op: "turn_upsert", turn: { ...turn, steps: [subagent, answered], attention: [] } },
+      ]),
+    ),
+  )
+  await waitFor(() => expect(box.querySelector(`[data-request="${permission.id}"]`)).toBeNull())
+  expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
+
+  // A later snapshot, as a reconnect sends, holds no step of the permission any more.
+  act(() => {
+    source.emit("snapshot", main([], [subagent]))
+  })
+  expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
 })

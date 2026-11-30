@@ -144,6 +144,8 @@ const IDLE: PageLoad = { state: "idle" }
 
 const NO_PLANS: readonly Plan[] = []
 
+const NO_STEPS: Readonly<Record<string, StepDto>> = {}
+
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
 
 type ConsoleProps = {
@@ -253,8 +255,14 @@ function TrajectoryPane({
   }
   // A send that fails after this pane replaced another lands in the retained
   // state, and this pane follows it.
+  // So does an answer on its way, and each permission the session showed.
   useEffect(() => {
-    const read = () => setFailed(readViewState(key).failed)
+    const read = () => {
+      const kept = readViewState(key)
+      setFailed(kept.failed)
+      setAnswering(kept.answering ?? null)
+      setSeen(kept.permissions ?? NO_STEPS)
+    }
     read()
     return watchViewState(key, read)
   }, [key])
@@ -269,7 +277,13 @@ function TrajectoryPane({
    * every other answer back until that permission closes or the post fails:
    * the daemon has one receiver, so a second post would answer something else.
    */
-  const [answering, setAnswering] = useState<{ permission: string; option: string } | null>(null)
+  const [answering, setAnswering] = useState<{ permission: string; option: string } | null>(
+    () => readViewState(key).answering ?? null,
+  )
+  /** Each permission step the session showed, by id: a subagent's call finds its answer here. */
+  const [seen, setSeen] = useState<Readonly<Record<string, StepDto>>>(
+    () => readViewState(key).permissions ?? NO_STEPS,
+  )
   /** The request a click made live, while it is open. */
   const [chosen, setChosen] = useState<RequestKey>()
   /** The subagents opened as tabs, and the one that shows: none for main. */
@@ -347,7 +361,6 @@ function TrajectoryPane({
     setTab(null)
     setChosen(undefined)
     setPicks({})
-    setAnswering(null)
     drafts.current.clear()
     generation.current += 1
     if (baseUrl === null) {
@@ -435,10 +448,25 @@ function TrajectoryPane({
   const pickOf = (step: PermissionStep) => picks[step.id] ?? firstPick(step.options)
   const pick = livePermission ? pickOf(livePermission) : -1
   // An answer on its way holds until its permission closes, whatever is live.
-  const answered = answering !== null && !permissions.some((one) => one.id === answering.permission)
+  // It ends once a snapshot came and no longer lists its permission as pending.
+  const answered =
+    answering !== null &&
+    sessionState !== undefined &&
+    !permissions.some((one) => one.id === answering.permission)
   useEffect(() => {
-    if (answered) setAnswering(null)
+    if (answered) updateViewState(keyRef.current, { answering: null })
   }, [answered])
+
+  // Each permission the session shows is kept, at its newest version.
+  useEffect(() => {
+    const found: Record<string, StepDto> = {}
+    for (const turn of state.turns)
+      for (const step of [...turn.steps, ...turn.attention, ...(state.pages[turn.id]?.steps ?? [])])
+        if (step.type === "permission") found[step.id] = step
+    const kept = readViewState(keyRef.current).permissions ?? NO_STEPS
+    const changed = Object.entries(found).some(([id, step]) => kept[id] !== step)
+    if (changed) updateViewState(keyRef.current, { permissions: { ...kept, ...found } })
+  }, [state.turns, state.pages])
 
   const commands = (sessionState?.commands ?? []).map((command) => ({
     name: command.name,
@@ -816,9 +844,12 @@ function TrajectoryPane({
   }, [host, sessionId])
 
   function answer(permission: string, optionId: string) {
-    setAnswering({ permission, option: optionId })
+    // Kept with the session, so a pane mounted again holds it too.
+    const owner = keyRef.current
+    updateViewState(owner, { answering: { permission, option: optionId } })
     post(optionId).catch((error) => {
-      setAnswering(null)
+      if (readViewState(owner).answering?.permission === permission)
+        updateViewState(owner, { answering: null })
       toast.error("Could not answer the permission", { description: describeError(error) })
     })
   }
@@ -1094,6 +1125,13 @@ function TrajectoryPane({
     [lane],
   )
 
+  const answers = useMemo(
+    () =>
+      Object.values(seen).filter(
+        (step): step is PermissionStep => step.type === "permission" && step.state === "answered",
+      ),
+    [seen],
+  )
   const requests: Requests = {
     host,
     sessionId,
@@ -1102,6 +1140,7 @@ function TrajectoryPane({
     pending: permissions,
     pick,
     answering,
+    answers: answers,
     blocked,
     drafts: drafts.current,
     questions,

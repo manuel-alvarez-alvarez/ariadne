@@ -633,7 +633,8 @@ The parts in `console/` are:
   also per daemon address), what a console keeps while it is off screen: the
   draft, the scroll position and the row at the top, whether it follows,
   the folds of turns, runs, briefs, prompts, plans, groups and step details,
-  the steps each open run read, and the refused prompts. Write to it through
+  the steps each open run read, the refused prompts, the answer of a
+  permission on its way, and each permission the session showed. Write to it through
   `updateViewState`; a pane mounted again reads it back, so expand, collapse
   and a change of tab, which each mount a new pane, keep them.
 - `composer.tsx` is the composer row (the input box, suggestions, Send and

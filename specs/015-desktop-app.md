@@ -1795,8 +1795,12 @@ it: the web console keeps its own keys.
       `::sends nothing on Enter where the box cannot show the call with its picked option, and says so`).
     - One answer goes out for a permission until it closes or its post
       fails: the daemon has one receiver, so a second post would answer
-      something else. A switch of the live request does not end the wait
-      (`::sends one answer for a permission until it closes, also across a switch to a question, and answers again after a failed post`).
+      something else. A switch of the live request does not end the wait,
+      and nor does a new pane: the console keeps the answer on its way with
+      the session (`console/console-view-state.ts`), so a pane that Expand,
+      Collapse or a change of tab mounts sends no second answer
+      (`::sends one answer for a permission until it closes, also across a switch to a question, and answers again after a failed post`,
+      `::sends no second answer for a permission from a pane that Expand or Collapse mounts while its answer is on its way`).
     - While a permission is pending, the input sends no text and Retry sends
       no refused text: the daemon takes any input then as the answer of the
       permission, and text that names no option cancels it. The console says
@@ -2211,6 +2215,13 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     the call shows the answer and who decided, for each decider
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::marks an answered permission on the row of its call, with who decided`,
     `::marks only what a person or the AI allowed, or anything rejected, and says who in the detail`).
+    The daemon keeps a permission in the main lane, and the route of a
+    subagent's lane sends no permission (040). So the console keeps each
+    permission the session showed, at its newest version, with the session
+    (`console/console-view-state.ts`), and the call of a subagent's lane
+    finds its answer there, also after a later snapshot holds no step of the
+    permission
+    (`ui/src/features/sessions/trajectory/step-detail.test.tsx::marks the answer of a subagent's permission on its call in the tab, after the update and after a later snapshot`).
 99e. The title that the agent gives the session shows as the subtitle of the
     console, under its stream line, and a `session_patch` changes it. A session
     with no title has no subtitle: the console never repeats the heading of the

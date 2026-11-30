@@ -13,7 +13,10 @@
  * `rowFolds` the open groups and step details. `scrollTop`, `anchor` and
  * `following` hold the reader's place, and `runReads` the steps each opened
  * run read, so a pane mounted again draws them at once. Write them with
- * `updateViewState`; a fold with no preference starts closed.
+ * `updateViewState`; a fold with no preference starts closed. `answering`
+ * holds the answer of a permission on its way, and `permissions` each
+ * permission the session showed, so a new pane sends no second answer and a
+ * subagent's call finds the mark of its answer.
  */
 
 import type { Host, StepDto } from "@/api"
@@ -51,6 +54,17 @@ type ConsoleViewState = {
   runReads: Record<string, StepDto[]>
   /** The sends the daemon refused, each with its Retry and Edit. */
   failed: FailedSend[]
+  /**
+   * The answer of a permission on its way, until the permission closes or the
+   * post fails: a pane mounted again sends no second answer for it.
+   */
+  answering?: { permission: string; option: string } | null
+  /**
+   * Each permission step the console has seen, by id, at its newest version:
+   * a call of a subagent's lane, which the lane's route sends without its
+   * permission, finds its answer here for its mark.
+   */
+  permissions?: Record<string, StepDto>
 }
 
 const initial: ConsoleViewState = {

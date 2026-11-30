@@ -514,6 +514,7 @@ function RunView({
   const [attempt, setAttempt] = useState(0)
   const [root, seen] = useSeen<HTMLDivElement>()
   const openRows = useOpenRows()
+  const requests = useRequests()
   // A run with a failed call is read once it comes into view, so a closed run
   // shows the call that failed.
   const wanted = open || (run.failed > 0 && seen)
@@ -623,7 +624,8 @@ function RunView({
     [run.running, "running", "text-status-active-fg"],
   ] as const
   const diff = runDiff(merged)
-  const answered = answeredPermissions([...read, ...steps])
+  // A call of a subagent's lane finds its answer in the permissions of main.
+  const answered = answeredPermissions([...(requests?.answers ?? []), ...read, ...steps])
   return (
     <div ref={root} data-run-id={run.id} data-item={`run:${run.id}`} className="space-y-2">
       <Collapsible open={open} onOpenChange={onToggle}>

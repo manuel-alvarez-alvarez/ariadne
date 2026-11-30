@@ -75,6 +75,8 @@ export interface Requests {
   pick: number
   /** The answer on its way, by its permission and its option: it holds every other answer back. */
   answering: { permission: string; option: string } | null
+  /** Every answered permission the session showed: the mark of a call in any lane. */
+  answers: readonly PermissionStep[]
   /** The permission whose Enter was refused: the box cannot show its call with its pick. */
   blocked?: string | null
   /** The open questions the console read, with their forms. */
