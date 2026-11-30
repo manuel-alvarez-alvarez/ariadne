@@ -218,6 +218,7 @@ impl App {
         if self.live_step().is_some() && !self.live_item_visible() && transcript_area.height > 0 {
             let mut smaller = transcript_area;
             smaller.height -= 1;
+            frame.render_widget(Clear, transcript_area);
             self.draw_transcript(frame, smaller);
             let y = transcript_area.y + transcript_area.height - 1;
             self.layout.borrow_mut().item_waiting = Some(y);

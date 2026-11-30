@@ -1465,9 +1465,10 @@ async fn the_active_question_and_choice_stay_visible_after_resize_and_answer() {
         .await
         .unwrap();
 
+    // The answer was sent from the picker at the new size, so the picker
+    // was whole in view. Once sent, the question waits no more.
     let screen = rows(terminal.backend().buffer());
-    assert_eq!(count(&screen, "─ ◇ question"), 1, "{screen:#?}");
-    assert_eq!(count(&screen, "❯ 1. Main"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "─ ◇ question"), 0, "{screen:#?}");
     let answers = stub.answers.lock().unwrap();
     assert_eq!(answers.len(), 1);
     assert_eq!(
@@ -9530,5 +9531,66 @@ fn a_click_on_the_live_question_answers_it_while_a_permission_waits() {
     assert!(
         matches!(&action, Action::Answer { question_id, .. } if question_id == "q1"),
         "{action:?}"
+    );
+}
+
+#[test]
+fn a_waiting_question_draws_each_transcript_line_one_time() {
+    // The lines differ in length, so a line drawn over a longer one shows
+    // the tail of the longer one if the cells under it were not erased.
+    let filler = |at: usize| "x".repeat(40 - at % 7 * 5);
+    let text = (1..=60)
+        .map(|at| format!("Later line {at:02} {}", filler(at)))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    for height in 10..=30 {
+        let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
+        value["shown"][1]["content"] = json!([{"type":"text", "text":text}]);
+        let mut app = app_with(vec![value]);
+        app.questions_read(vec![form()]);
+        let screen = draw(&app, WIDTH, height);
+        let waiting = row_of(&screen, "◇ question waiting");
+        assert_eq!(
+            screen[usize::from(waiting)],
+            "◇ question waiting",
+            "{height}: {screen:#?}"
+        );
+        let mut seen = Vec::new();
+        for row in screen.iter().filter(|row| row.contains("Later line")) {
+            let (_, rest) = row.split_once("Later line ").unwrap();
+            let (number, tail) = rest.split_once(' ').unwrap();
+            let at = number.parse::<usize>().unwrap();
+            assert_eq!(tail, filler(at), "{height}: {screen:#?}");
+            assert!(!seen.contains(&at), "{height}: {screen:#?}");
+            seen.push(at);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_is_sent_ends_the_waiting_line_and_the_input_hint() {
+    let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
+    value["shown"][1]["content"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
+    let mut app = app_with(vec![value.clone()]);
+    app.questions_read(vec![form()]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "◇ question waiting"), 1, "{screen:#?}");
+    let mut stub = Stub::default();
+    // The first key scrolls the question into view, the second answers it.
+    // The snapshot still holds the question open, as it does until the
+    // daemon has taken the answer.
+    let screen = run(
+        &mut app,
+        &mut stub,
+        vec![snap(2, vec![value])],
+        vec![key(KeyCode::Char('1')), key(KeyCode::Char('1'))],
+    )
+    .await;
+    assert_eq!(stub.answers.lock().unwrap().len(), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "◇ question waiting"), 0, "{screen:#?}");
+    assert_eq!(
+        count(&screen, "Enter answers the question"),
+        0,
+        "{screen:#?}"
     );
 }

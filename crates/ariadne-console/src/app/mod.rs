@@ -503,6 +503,9 @@ pub struct App {
     forms: HashMap<String, QuestionDto>,
     /// The questions the host was asked about once already.
     asked_questions: HashSet<String>,
+    /// The questions whose answer the console sent. They stay open in the
+    /// trajectory until the daemon has taken the answer, and wait no more.
+    answered_questions: HashSet<String>,
     question_failures: u8,
     /// The prompts sent that no turn holds yet, oldest first.
     pending: VecDeque<String>,
@@ -582,6 +585,7 @@ impl App {
             reveal_item: Cell::new(false),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
+            answered_questions: HashSet::new(),
             question_failures: 0,
             pending: VecDeque::new(),
             known: HashSet::new(),
@@ -902,6 +906,17 @@ impl App {
         for question in questions {
             self.forms.insert(question.id.clone(), question);
         }
+    }
+
+    /// The answer of an open question is on its way: it waits no more.
+    fn answer_sent(&mut self, request_id: &str) {
+        self.answered_questions.insert(request_id.to_string());
+        self.layout.borrow_mut().item_waiting = None;
+    }
+
+    /// The answer of a question did not arrive: it waits again.
+    fn answer_refused(&mut self, request_id: &str) {
+        self.answered_questions.remove(request_id);
     }
 
     /// Something the console sent did not arrive, or something it read did
@@ -1250,7 +1265,10 @@ impl App {
             .iter()
             .flat_map(|turn| self.held_steps(&turn.id))
             .filter_map(|step| match step {
-                StepDto::Question(question) if question.state == QuestionState::Open => {
+                StepDto::Question(question)
+                    if question.state == QuestionState::Open
+                        && !self.answered_questions.contains(&question.request_id) =>
+                {
                     Some(question)
                 }
                 _ => None,
@@ -2093,7 +2111,9 @@ where
                     question_id,
                     answer,
                 } => {
+                    app.answer_sent(&question_id);
                     if let Err(reason) = host.answer(&question_id, answer).await {
+                        app.answer_refused(&question_id);
                         app.failed(&reason);
                     }
                 }
