@@ -192,8 +192,9 @@ jobs:
   ui:
     name: UI
     runs-on: ubuntu-latest
-    # About twice the baseline of 3 minutes.
-    timeout-minutes: 6
+    # About twice the baseline of 3 minutes, and 4 for the browsers and
+    # their tests.
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: ui
@@ -229,6 +230,14 @@ jobs:
       - name: Test
         run: npm test
 
+      # The browser tests run in Chromium and WebKit, which need their
+      # system libraries on the runner.
+      - name: Install the test browsers
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Browser tests
+        run: npm run test:browser
+
       # Name the failed test in the run summary and as an annotation, rather
       # than leaving it to a dig through the raw log. Runs even when a test
       # above failed.
@@ -236,7 +245,7 @@ jobs:
         uses: mikepenz/action-junit-report@v6
         if: always()
         with:
-          report_paths: 'ui/junit.xml'
+          report_paths: 'ui/junit*.xml'
           check_name: UI tests
           annotate_only: true
 

@@ -8,6 +8,7 @@ On a task branch, run the checks of what you changed, and only those:
 
 ```sh
 npx vitest run <path>          # the test files of the change
+npm run test:browser           # the browser tests, for a change they cover
 npx biome check <paths>        # the files of the change
 npm run typecheck              # the project's types, always whole
 npm run check:unused           # dependency, export and source reachability
@@ -49,7 +50,7 @@ For task branches, the pre-push hook runs checks without the test
 suite, for a push that touches `ui/` (outside `ui/dashboard`): `npm run
 check:audit`, `npm run lint`, `npm run typecheck` and `npm run check:unused`,
 each in `ui/` (`npm ci` first when `ui/node_modules` is missing). `npm test`
-runs automatically for main pushes. Run it manually for task branches when the change warrants it. For a push that touches `ui/src-tauri`:
+and `npm run test:browser` run automatically for main pushes. Run them manually for task branches when the change warrants it. For a push that touches `ui/src-tauri`:
 `cargo fmt --all -- --check` and `cargo check`, both from inside
 `ui/src-tauri`. For a push that touches `ui/dashboard`: the same four `npm
 run` commands as `ui/`'s own, from inside `ui/dashboard` instead.
@@ -127,6 +128,33 @@ stubbed `EventSource` (`src/test/`), and a session's console is fed the
 trajectory snapshots and updates a test emits on that stand-in. Do not put a heavy mock in
 `src/test/setup.ts`: a mock there slows every file, and the dialog tests then
 time out.
+
+## Browser tests
+
+jsdom lays nothing out, so a claim about layout, such as the transcript's
+scroll place, is proven in real browsers. `npm run test:browser` runs the
+`src/**/*.browser.test.{ts,tsx}` files under `vitest.browser.config.ts`:
+Vitest's browser mode with Playwright, in headless Chromium and headless
+WebKit, the engine of the macOS webview. `npm test` leaves them out.
+
+Install the two browsers once, with the system libraries they load:
+
+```sh
+npx playwright install --with-deps chromium webkit
+```
+
+`--with-deps` installs the libraries with `sudo`. Without it, `npx
+playwright install chromium webkit` installs the browsers alone, and a
+browser that misses a library names it when it starts.
+
+`src/test/browser-setup.ts` is the setup of the browser tests, in place of
+`src/test/setup.ts`: it loads the app's CSS and stubs the daemon's `fetch`,
+and keeps the browser's own `ResizeObserver` and web storage. It fails a test
+on a `ResizeObserver` loop error. `src/test/browser-console.tsx` mounts the
+turn console in a box of 560 by 480 CSS pixels, answers it as the daemon, and
+waits for drawn frames. The rules of the next section apply, with one
+addition: a browser test waits for `frames()` or for `expect.poll`, never for
+a timer. WebKit keeps a whole-pixel scroll offset, so compare places to 1 px.
 
 ## Review UI tests
 
@@ -560,10 +588,17 @@ shares in `src/features/sessions/console/`:
 - `plan.tsx` draws a plan line and its checklist, and `notices.tsx` the
   warning and compaction lines and the mark of an answered permission.
 - `trajectory-console.tsx` holds the pane: the stream, the scroll, the keys
-  and the composer. `reader-place.ts` keeps the reader's place in the scroll
-  box: it follows the newest output at the end, else it keeps one row at its
-  offset after each change (spec 015, rules 96a to 96f). WKWebView has no CSS
-  scroll anchoring, so do not rely on `overflow-anchor`.
+  and the composer. `scroll-engine.ts` keeps the reader's place in the scroll
+  box, in one of two states: it follows the end, or it holds one block at its
+  offset (spec 015, rules 96a to 96g). It measures only when its
+  `ResizeObserver` reports a resize of the box, the rows or one block, and on
+  the reader's scroll. A scroll finds its anchor with a bounded search of up
+  to six points under the top edge, else by halves over the turns, never by a
+  read of each row. Any whole pixel up by the reader leaves follow. Call its operations, not the
+  box's `scrollTop`: `follow`, `hold` a block, `reveal` a block, `page` by one
+  view height, `state` and `subscribe`. It keeps the place of each transcript
+  key in `console-view-state.ts`. WKWebView has no CSS scroll anchoring, so do
+  not rely on `overflow-anchor`.
 - `row-folds.ts` keeps the open groups and step details in the view state,
   so a row that moves between lists, or a pane mounted again, keeps them.
   `stream-growth.ts` lets a block that the stream grows late, such as a step
@@ -929,7 +964,7 @@ It prints removed paths and keeps ignored artifacts.
 If untracked nested repositories remain, it names each directory and refuses the push.
 Move or remove each directory by hand. The hook never forces their deletion.
 It refuses the push if HEAD or tracked files change during checks.
-This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, and `npm run build`.
+This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard.
 Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.

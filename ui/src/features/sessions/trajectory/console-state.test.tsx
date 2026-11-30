@@ -1076,3 +1076,92 @@ it("opens the group that the run draws when a running call splits it", async () 
     expect(log.querySelector(`[data-step-id="${match.id}"][data-find-match]`)).not.toBeNull(),
   )
 })
+
+/** A run segment that starts at `first`, ended unless `overrides` says otherwise. */
+function aRun(
+  first: StepDto,
+  overrides: Partial<Extract<TurnDto["segments"][number], { type: "run" }>> = {},
+): Extract<TurnDto["segments"][number], { type: "run" }> {
+  return {
+    type: "run",
+    id: first.id,
+    before: null,
+    steps: 3,
+    completed: 3,
+    failed: 0,
+    cancelled: 0,
+    interrupted: 0,
+    running: 0,
+    messages: 0,
+    questions: 0,
+    started_at: "2026-11-14T10:00:00Z",
+    ended_at: "2026-11-14T10:00:17Z",
+    ...overrides,
+  }
+}
+
+function runHead(): HTMLElement {
+  return within(transcript()).getByRole("button", { name: /^Tools/ })
+}
+
+it("brings back each open run, group and step detail through expand and collapse", async () => {
+  const turn = aTurn()
+  const read = aToolStep(turn.id, { kind: "read", title: "Read a" })
+  const search = aToolStep(turn.id, { kind: "search", title: "Search b" })
+  const execute = aToolStep(turn.id, { title: "Run the suite" })
+  turn.segments = [aRun(read)]
+  reply(
+    `/trajectory/turns/${turn.id}/steps`,
+    Response.json({ steps: [read, search, execute], earlier_steps: 0 }),
+  )
+  renderConsole(aSnapshot([turn]))
+  fireEvent.click(runHead())
+  fireEvent.click(await within(transcript()).findByRole("button", { name: /read and search/ }))
+  fireEvent.click(within(transcript()).getByRole("button", { name: /execute Run the suite/ }))
+  const opened = () => ({
+    run: runHead().getAttribute("aria-expanded"),
+    group: within(transcript())
+      .getByRole("button", { name: /read and search/ })
+      .getAttribute("aria-expanded"),
+    detail: transcript().querySelector(`[data-step-detail="${execute.id}"]`) !== null,
+  })
+  expect(opened()).toEqual({ run: "true", group: "true", detail: true })
+
+  // Each pane opens its own stream, which starts with a snapshot.
+  const snapshot = () =>
+    act(() => {
+      latestSource().succeed()
+      latestSource().emit("snapshot", aSnapshot([turn]))
+    })
+  fireEvent.click(screen.getByRole("button", { name: "Expand the console" }))
+  await screen.findByRole("dialog", { name: "Session console" })
+  snapshot()
+  expect(opened()).toEqual({ run: "true", group: "true", detail: true })
+
+  fireEvent.click(screen.getByRole("button", { name: "Collapse the console back into the panel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  snapshot()
+  expect(opened()).toEqual({ run: "true", group: "true", detail: true })
+})
+
+it("keeps a step detail the reader opened open when its step ends", () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const tool = aToolStep(turn.id, { status: "running", ended_at: null })
+  turn.steps = [tool]
+  turn.segments = [aRun(tool, { steps: 1, completed: 0, running: 1, ended_at: null })]
+  const { source } = renderConsole(aSnapshot([turn]), "running")
+  fireEvent.click(within(transcript()).getByRole("button", { name: /running execute/ }))
+  expect(transcript().querySelector(`[data-step-detail="${tool.id}"]`)).not.toBeNull()
+
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [{ op: "item_upsert", step: { ...tool, status: "completed" } }]),
+    ),
+  )
+
+  expect(runHead().getAttribute("aria-expanded")).toBe("false")
+  const row = within(transcript()).getByRole("button", { name: /completed execute/ })
+  expect(row.getAttribute("aria-expanded")).toBe("true")
+  expect(transcript().querySelector(`[data-step-detail="${tool.id}"]`)).not.toBeNull()
+})

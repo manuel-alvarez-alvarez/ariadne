@@ -2,7 +2,7 @@
  * Output that the stream brings later than its update: a step detail that the
  * console reads again at a new `detail_rev` grows only once the read answers.
  * The block tells the transcript, so the growth counts as new output for the
- * `New output` mark (spec 015, rule 96d).
+ * `New output` mark (spec 015, rule 96e).
  */
 
 import { createContext, useContext, useLayoutEffect, useRef } from "react"

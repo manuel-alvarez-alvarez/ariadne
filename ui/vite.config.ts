@@ -2,7 +2,7 @@ import { fileURLToPath, URL } from "node:url"
 
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig, type Plugin } from "vitest/config"
+import { configDefaults, defineConfig, type Plugin } from "vitest/config"
 
 // Vitest puts `node` first in the `client` conditions its jsdom tests resolve
 // with. The shipped app runs in a webview, so drop it there.
@@ -59,6 +59,8 @@ export default defineConfig({
     // package's own (React 18, v4) — silently, since nothing here excludes
     // a sibling directory by default the way `node_modules` is.
     include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
+    // The browser tests run in real browsers, under `vitest.browser.config.ts`.
+    exclude: [...configDefaults.exclude, "src/**/*.browser.test.{ts,tsx}"],
     // OpenTelemetry picks its browser or Node.js exporter through a
     // `#platform` import. Node.js itself would load the Node.js one, which
     // posts over `http` and misses the stubbed `fetch`; inlined, Vite

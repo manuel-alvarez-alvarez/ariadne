@@ -185,7 +185,8 @@ case "$test_case" in
             'cargo clippy --workspace --all-targets -- -D warnings' \
             'cargo fmt --all -- --check' 'check-unused-rust' 'check-migrations.sh' \
             'npm ci' 'npm run check:audit' 'npm run lint' 'npm run typecheck' \
-            'npm run check:unused' 'npm test' 'npm ci' 'npm run build' 'npm ci' \
+            'npm run check:unused' 'npm test' 'npm run test:browser' 'npm ci' \
+            'npm run build' 'npm ci' \
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm test' \
             'cargo fmt --all -- --check' 'cargo check'
@@ -430,6 +431,7 @@ case "$test_case" in
         "$TEST_ROOT/repo/.githooks/pre-push" --full > "$TEST_ROOT/output" 2>&1
         grep -Fx 'cargo nextest run --workspace --profile ci' "$TEST_ROOT/commands"
         [ "$(grep -c '^npm test$' "$TEST_ROOT/commands")" = 2 ]
+        grep -Fx 'npm run test:browser' "$TEST_ROOT/commands"
         grep -Fx 'npm run build' "$TEST_ROOT/commands"
         [ -f "$TEST_ROOT/repo/untracked" ]
         grep -F 'keep change' "$TEST_ROOT/repo/docs/seeded.md"
