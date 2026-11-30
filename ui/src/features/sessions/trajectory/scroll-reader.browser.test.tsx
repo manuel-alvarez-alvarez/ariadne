@@ -61,7 +61,7 @@ it("moves the view only with the wheel in the docked panel while output streams"
   await streaming(running)
 
   const up = watchScroll()
-  await turnWheel(-8, 3)
+  await turnWheel(-8, 3, 2)
   const upward = up()
   expect(largestMoveBack(upward, true)).toBe(0)
   // The first turn can move the box before the first frame the watch reads.
@@ -70,7 +70,7 @@ it("moves the view only with the wheel in the docked panel while output streams"
   expect(jump()).not.toBeNull()
 
   const down = watchScroll()
-  await turnWheel(6, 2)
+  await turnWheel(6, 2, 2)
   const downward = down()
   expect(largestMoveBack(downward, false)).toBe(0)
   expect(moved(downward)).toBeGreaterThanOrEqual(5)

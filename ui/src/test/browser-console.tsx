@@ -429,10 +429,22 @@ export function moved(offsets: number[]): number {
   return (offsets.at(-1) ?? 0) - (offsets[0] ?? 0)
 }
 
-/** The reader turns the wheel over the transcript `times` times, by `by` CSS pixels each. */
-export async function turnWheel(by: number, times: number) {
+/**
+ * The reader turns the wheel over the transcript `times` times, by `by` CSS
+ * pixels each. It returns once the offset has rested for `rest` frames.
+ */
+export async function turnWheel(by: number, times: number, rest = 5) {
   await userEvent.wheel(transcript(), { delta: { y: by }, times })
   await frames(2)
+  // WebKit applies a wheel turn some frames late on a slow runner: wait until the offset rests.
+  let rested = 0
+  let last = transcript().scrollTop
+  for (let frame = 0; frame < 90 && rested < rest; frame += 1) {
+    await frames(1)
+    const now = transcript().scrollTop
+    rested = now === last ? rested + 1 : 0
+    last = now
+  }
 }
 
 /**
