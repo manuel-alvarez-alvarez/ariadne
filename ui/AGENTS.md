@@ -616,11 +616,17 @@ no switch and no URL parameter. It lives in
   rows or one block, and on the reader's scroll. A scroll finds its anchor
   with a bounded search of up to six points under the top edge, else by
   halves over the turns, never by a read of each row. Any whole pixel up by
-  the reader leaves follow. Call its operations, not the box's `scrollTop`:
-  `follow`, `hold` a block, `reveal` a block, `page` by one view height,
+  the reader leaves follow, and so does a wheel turn or a scroll key up
+  before the box moves. It writes the offset only where it is 1 px or more
+  from where it must be. Call its operations, not the box's `scrollTop`:
+  `follow`, `hold` a block that closes, `open` a block, `input` for the
+  reader's wheel and keys, `reveal` a block, `page` by one view height,
   `state` and `subscribe`. It keeps the place of each transcript key in
   `console-view-state.ts`. WKWebView has no CSS scroll anchoring, so do not
-  rely on `overflow-anchor`.
+  rely on `overflow-anchor`. The browser tests drive the scroll with real
+  wheel input (`turnWheel` in `src/test/browser-console.tsx`), and
+  `mountDocked` mounts the console in the real height chain of the session
+  panel.
 - `row-folds.ts` keeps the open groups, step details and folded questions in
   the view state, so a row that moves between lists, or a pane mounted again,
   keeps them. `stream-growth.ts` lets a block that the stream grows late,

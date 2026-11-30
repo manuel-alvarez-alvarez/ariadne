@@ -10,13 +10,17 @@ import { act, render, screen } from "@testing-library/react"
 import { useState } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { expect } from "vitest"
+import { userEvent } from "vitest/browser"
 import type { StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
+import { DockedPane, PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { consoleViewKey, updateViewState } from "@/features/sessions/console/console-view-state"
+import { SessionDetailView } from "@/features/sessions/session-detail-view"
 import { TrajectoryConsole } from "@/features/sessions/trajectory/trajectory-console"
 
 import { daemonFetch } from "./browser-setup"
 import { latestSource, stubEventSource } from "./event-source"
+import { aSession } from "./fixtures"
 import { anId, anUpdate, aSnapshot, aSubagentStep, aToolStep, aTurn, text } from "./trajectory"
 
 const DAEMON = "http://127.0.0.1:7676"
@@ -152,6 +156,47 @@ export function mountConsole(snapshot: TrajectorySnapshotDto, status: "running" 
       <TooltipProvider delay={0}>
         <MemoryRouter>
           <Frame status={status} />
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  return open(snapshot)
+}
+
+/**
+ * Mount the console in the real height chain of the session panel: the
+ * docked pane, its body, the session view, its tabs and the console. The
+ * window is the viewport of the browser tests.
+ */
+export function mountDocked(snapshot: TrajectorySnapshotDto, status: "running" | "idle" = "idle") {
+  updateViewState(consoleViewKey("local", DAEMON, SESSION_ID), {
+    draft: "",
+    failed: [],
+    scrollTop: 0,
+    following: true,
+    oldest: undefined,
+    anchor: undefined,
+    blockFolds: {},
+    rowFolds: {},
+    runReads: {},
+    turnEarlier: {},
+  })
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+  })
+  const session = aSession({ id: SESSION_ID, status, goal_id: null, task_id: null })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider delay={0}>
+        <MemoryRouter initialEntries={[`/sessions?session=${SESSION_ID}`]}>
+          <DockedPane onClose={() => {}}>
+            <PaneHeader>
+              <PaneTitle>Session</PaneTitle>
+            </PaneHeader>
+            <PaneBody>
+              <SessionDetailView host="local" session={session} />
+            </PaneBody>
+          </DockedPane>
         </MemoryRouter>
       </TooltipProvider>
     </QueryClientProvider>,
@@ -319,6 +364,88 @@ export async function stream(ops: Parameters<typeof anUpdate>[1]) {
 /** The stream adds one tool call step to `turn`. */
 export function streamStep(turn: TurnDto) {
   return stream([{ op: "item_upsert", step: aToolStep(turn.id) }])
+}
+
+/**
+ * The agent writes output into `turn` on each drawn frame, one paragraph of
+ * its answer at a time, until the returned stop is called.
+ */
+export function streamEachFrame(turn: TurnDto): () => void {
+  let on = true
+  let paragraphs = 0
+  const tick = () => {
+    if (!on) return
+    paragraphs += 1
+    rev += 1
+    const answer = text(
+      Array.from({ length: paragraphs }, (_, at) => `Part ${at + 1}`).join("\n\n"),
+    )
+    act(() =>
+      latestSource().emit(
+        "update",
+        anUpdate(rev, [{ op: "turn_upsert", turn: { ...turn, answer } }]),
+      ),
+    )
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  return () => {
+    on = false
+  }
+}
+
+/**
+ * The scroll offset of the transcript box on each drawn frame from the first
+ * frame after the reader's first wheel turn or key, until the returned stop
+ * is called; the stop gives the offsets. Before that input, a view that
+ * follows moves with the output.
+ */
+export function watchScroll(): () => number[] {
+  const box = transcript()
+  const seen: number[] = []
+  let input = false
+  const onInput = () => {
+    input = true
+  }
+  box.addEventListener("wheel", onInput, { capture: true, passive: true })
+  box.addEventListener("keydown", onInput, { capture: true })
+  let on = true
+  const tick = () => {
+    if (!on) return
+    if (input) seen.push(box.scrollTop)
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  return () => {
+    on = false
+    box.removeEventListener("wheel", onInput, { capture: true })
+    box.removeEventListener("keydown", onInput, { capture: true })
+    return seen
+  }
+}
+
+/** How far the view moved from the first offset to the last one. */
+export function moved(offsets: number[]): number {
+  return (offsets.at(-1) ?? 0) - (offsets[0] ?? 0)
+}
+
+/** The reader turns the wheel over the transcript `times` times, by `by` CSS pixels each. */
+export async function turnWheel(by: number, times: number) {
+  await userEvent.wheel(transcript(), { delta: { y: by }, times })
+  await frames(2)
+}
+
+/**
+ * The largest move of the view against the direction `up` from one frame to
+ * the next: zero where the view moved only the reader's way, or stood.
+ */
+export function largestMoveBack(offsets: number[], up: boolean): number {
+  let back = 0
+  for (let at = 1; at < offsets.length; at += 1) {
+    const move = (offsets[at] as number) - (offsets[at - 1] as number)
+    back = Math.max(back, up ? move : -move)
+  }
+  return back
 }
 
 /** A running session: turns that fill the box, and the running turn at the end. */

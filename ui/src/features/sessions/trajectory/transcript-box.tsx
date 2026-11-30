@@ -8,10 +8,12 @@
  * When it shows again, the engine puts back the place it kept for its key.
  *
  * A drag in the box is no click (`drag-guard.ts`). A click on a control that
- * opens or closes a block holds that block's head
- * in place, and so does a click on the control that shows the folded lines
- * of a text. `Jump to latest` shows while the view holds, marked `New
- * output` once new content arrives under it.
+ * closes a block holds that block's head in place. A click on a control that
+ * opens one, or that shows the folded lines of a text, holds the head and
+ * shows as much of the body as the view can (`ScrollEngine.open`). A wheel
+ * turn and a scroll key tell the engine before the box moves.
+ * `Jump to latest` shows while the view holds, marked `New output` once new
+ * content arrives under it.
  */
 
 import { ArrowDownIcon } from "lucide-react"
@@ -24,6 +26,16 @@ import { readViewState } from "../console/console-view-state"
 import { useDragGuard } from "./drag-guard"
 import { ViewKeyContext } from "./row-folds"
 import type { ScrollEngine } from "./scroll-engine"
+
+/** The keys that scroll a box that has the focus, and whether each moves it up. */
+const SCROLL_KEYS: Record<string, boolean> = {
+  ArrowUp: true,
+  PageUp: true,
+  Home: true,
+  ArrowDown: false,
+  PageDown: false,
+  End: false,
+}
 
 export function TranscriptBox({
   engine,
@@ -93,6 +105,17 @@ export function TranscriptBox({
           engine.scrolled()
           onScroll?.(event.currentTarget)
         }}
+        onWheel={(event) => {
+          // A pinch is a zoom, not a scroll.
+          if (event.deltaY !== 0 && !event.ctrlKey) engine.input(event.deltaY < 0)
+        }}
+        onKeyDown={(event) => {
+          const up = event.key === " " ? event.shiftKey : SCROLL_KEYS[event.key]
+          const target = event.target as Element
+          if (up === undefined || target.closest("input, textarea, select, [contenteditable]"))
+            return
+          engine.input(up)
+        }}
         onPointerDownCapture={guard.onPointerDown}
         onPointerMoveCapture={guard.onPointerMove}
         onClickCapture={(event) => {
@@ -103,10 +126,13 @@ export function TranscriptBox({
             return
           }
           const target = event.target as Element
-          const head =
-            target.closest("[aria-expanded]") ??
-            target.closest("[data-fold-control]")?.closest("[data-section]")
-          if (head && event.currentTarget.contains(head)) engine.hold(head)
+          // The control that shows the folded lines of a text: its section is the head.
+          const fold = target.closest("[data-fold-control]")
+          const head = fold?.closest("[data-section]") ?? target.closest("[aria-expanded]")
+          if (!head || !event.currentTarget.contains(head)) return
+          const control = fold ?? head
+          if (control.getAttribute("aria-expanded") === "true") engine.hold(head)
+          else engine.open(head)
         }}
       >
         <div ref={rows} className="space-y-3">
