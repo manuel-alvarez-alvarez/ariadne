@@ -724,8 +724,12 @@ async fn source_trajectory_stream_and_terminal_connections_reach_the_worker_sess
                 && contents.contains("Forwarded command")
                 && contents
                     .lines()
+                    .nth(18)
+                    .is_some_and(|row| row.ends_with("? keys"))
+                && contents
+                    .lines()
                     .nth(19)
-                    .is_some_and(|row| row.contains("test-model") && row.ends_with("? keys"))
+                    .is_some_and(|row| row.contains("test-model"))
         },
     )
     .await;

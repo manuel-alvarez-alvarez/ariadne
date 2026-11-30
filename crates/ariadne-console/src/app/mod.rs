@@ -61,7 +61,6 @@ mod reads;
 mod runs;
 mod scroll;
 mod select;
-mod sidebar;
 mod status;
 mod tabs;
 
@@ -371,9 +370,6 @@ struct Layout {
     /// The line of each row of the whole transcript, which a selection
     /// copies from.
     lines: Vec<Line<'static>>,
-    /// The sidebar, and the tab a click on each of its rows opens:
-    /// `Some(None)` is `main`.
-    side: (Rect, Vec<Option<Option<String>>>),
 }
 
 impl Layout {
@@ -458,19 +454,14 @@ pub struct App {
     /// How many entry lines the open checklist showed at the last draw: the
     /// most one notch of the wheel moves it, so no entry is skipped.
     plan_shown: Cell<usize>,
-    /// The facts of the status row that the sidebar showed at the last draw.
-    side_shown: Cell<status::Shown>,
     /// The model the session was launched with, as the host read it: what
     /// the status row names where the agent reports no model option.
     model: Option<String>,
     /// The seat of the session as the listing names it, `agent · develop`,
-    /// and the host it runs on, as the host read them: the sidebar shows
-    /// both (rule 64).
+    /// and the host it runs on, as the host read them: row 2 under the input
+    /// shows both (rule 57).
     seat: Option<String>,
     host: Option<String>,
-    /// Whether the sidebar shows on a terminal wide enough for it. Ctrl-B
-    /// hides it and shows it again.
-    sidebar: bool,
     /// The blocks that hold the view of the transcript. `None` follows the
     /// end of the transcript.
     scroll: RefCell<Option<Anchor>>,
@@ -568,11 +559,9 @@ impl App {
             plan_open: false,
             plan_scroll: Cell::new(0),
             plan_shown: Cell::new(WHEEL),
-            side_shown: Cell::default(),
             model: None,
             seat: None,
             host: None,
-            sidebar: true,
             scroll: RefCell::new(None),
             pin: RefCell::new(None),
             left_at: RefCell::new(None),
@@ -615,13 +604,12 @@ impl App {
         self.model = (!model.is_empty()).then(|| model.to_string());
     }
 
-    /// The seat of the session and its workflow column, which the sidebar
-    /// names as the listing does: `agent · develop`.
+    /// The seat of the session and its workflow column, which row 2 names as the listing does: `agent · develop`.
     pub fn seat(&mut self, seat: Option<Seat>, step: Option<&str>) {
         self.seat = status::seat_label(seat, step);
     }
 
-    /// The host the session runs on, which the sidebar names: `local` for
+    /// The host the session runs on, which row 2 names: `local` for
     /// the daemon itself, else the name of a host (037).
     pub fn host(&mut self, host: &str) {
         self.host = (!host.is_empty()).then(|| host.to_string());
@@ -1371,10 +1359,6 @@ impl App {
                 Action::None
             };
         }
-        if ctrl && key.code == KeyCode::Char('b') {
-            self.sidebar = !self.sidebar;
-            return Action::None;
-        }
         if ctrl && key.code == KeyCode::Char('t') {
             self.plan_open = !self.plan_open && self.plan().is_some();
             return Action::None;
@@ -1813,20 +1797,6 @@ impl App {
                 };
                 if let Some(tab) = link {
                     self.show(tab);
-                    return Action::None;
-                }
-                // A click on `main` or a subagent of the sidebar opens its
-                // tab.
-                let side = {
-                    let layout = self.layout.borrow();
-                    let (area, tabs) = &layout.side;
-                    (area.contains(ratatui::layout::Position::new(mouse.column, mouse.row)))
-                        .then(|| tabs.get(usize::from(mouse.row - area.y)).cloned().flatten())
-                };
-                if let Some(tab) = side {
-                    if let Some(tab) = tab {
-                        self.show(tab);
-                    }
                     return Action::None;
                 }
                 if self.layout.borrow().item_waiting == Some(mouse.row) {

@@ -157,8 +157,9 @@ pub const CANCELLED: &str = "⊘";
 /// The marks of a closed and an open item.
 pub const FOLDED: &str = "▸ ";
 pub const UNFOLDED: &str = "▾ ";
-/// The rule down the left edge of the sidebar.
-pub const SIDE_RULE: &str = "┊";
+/// A used and a free cell of the meter of the context window.
+pub const CONTEXT_USED: &str = "▰";
+pub const CONTEXT_FREE: &str = "▱";
 /// A boundary between turns in the transcript.
 pub const TURN_DIVIDER: &str = "─";
 
@@ -260,7 +261,8 @@ mod tests {
         marks.push((PROMPT_BAR, "a prompt"));
         marks.push((USER_ACTOR.glyph, "a prompt"));
         marks.push((DEVELOPER_ACTOR.glyph, "a prompt"));
-        marks.push((SIDE_RULE, "a boundary"));
+        marks.push((CONTEXT_USED, "a share of the context"));
+        marks.push((CONTEXT_FREE, "a share of the context"));
         // A brief has no glyph: it is a folded row.
         assert!(SYSTEM_ACTOR.glyph.is_empty());
         // A typed prompt and a prompt of the daemon share the bar, and their

@@ -38,9 +38,11 @@ const BODY_INDENT: &str = "      ";
 /// The indent that every message body shares, under the glyph of its head.
 const MESSAGE_INDENT: &str = "  ";
 /// The widest a line of prose wraps at: a longer line is hard to read, and
-/// a wide terminal gives its columns to the sidebar and to the tails of the
-/// rows of tools (DESIGN.md, "Width").
+/// a wide terminal gives its columns to the tails of the rows of tools (DESIGN.md, "Width").
 const PROSE: usize = 100;
+/// The fewest rows that row 2 leaves the transcript: on a shorter screen,
+/// row 2 does not show and row 1 takes its model, context and cost.
+const TRANSCRIPT_LEAST: u16 = 6;
 /// The columns of margin on each side of the transcript.
 const MARGIN: u16 = 1;
 const DEPTH_INDENT: &str = "  ";
@@ -151,22 +153,7 @@ impl App {
         let input = self.input.height(area.width).min(area.height);
         let bottom = area.height.saturating_sub(input).min(1);
         let below = input + bottom;
-        // The sidebar lists every tab, so the strip shows only where the
-        // sidebar is hidden or has no room for the `AGENTS` rows.
-        let side = self.sidebar_shows(whole.width);
-        let tabs_in_side = side && {
-            let room = area.height.saturating_sub(below).saturating_sub(1);
-            let height = area
-                .height
-                .saturating_sub(below + self.suggestion_rows(room));
-            self.sidebar_rows(side_text(whole.width), usize::from(height))
-                .rows
-                .iter()
-                .any(|row| row.tab.is_some())
-        };
-        let strip = self
-            .strip(width)
-            .filter(|_| area.height > below && !tabs_in_side);
+        let strip = self.strip(width).filter(|_| area.height > below);
         let strip_rows = u16::from(strip.is_some());
         let below = below + strip_rows;
         let most = (area.height.saturating_sub(below) / 2) as usize;
@@ -190,20 +177,6 @@ impl App {
             }
             None => Vec::new(),
         };
-        // Where the sidebar holds the whole checklist of the plan, the plan
-        // line does not show beside it. Where it holds a part, the plan line
-        // stays, and Ctrl-T opens the whole checklist above the input.
-        let plan = match side && {
-            let room = area.height.saturating_sub(below).saturating_sub(1);
-            let height = area
-                .height
-                .saturating_sub(below + self.suggestion_rows(room));
-            self.sidebar_rows(side_text(whole.width), usize::from(height))
-                .plan_whole
-        } {
-            true => Vec::new(),
-            false => plan,
-        };
         let plan_rows = plan.len() as u16;
         let room = area
             .height
@@ -211,6 +184,13 @@ impl App {
             .saturating_sub(1);
         let suggested = self.suggestion_rows(room);
         let transcript = area.height.saturating_sub(below + plan_rows + suggested);
+        // Row 2 takes a row of the transcript only where at least
+        // [`TRANSCRIPT_LEAST`] rows of it stay.
+        let second = self
+            .session_row(width)
+            .filter(|_| bottom > 0 && transcript > TRANSCRIPT_LEAST);
+        let second_rows = u16::from(second.is_some());
+        let transcript = transcript - second_rows;
 
         let mut y = area.y;
         let mut next = |rows: u16| {
@@ -226,24 +206,13 @@ impl App {
         let suggestions_area = next(suggested);
         let input_area = next(input);
         let bottom_area = next(bottom);
+        let second_area = next(second_rows);
 
         let links = strip.map(|(line, links)| {
             frame.render_widget(Paragraph::new(line), strip_area);
             links
         });
         self.layout.borrow_mut().strip = (strip_area.y, links.unwrap_or_default());
-        let transcript_area = match side {
-            true => {
-                let (text, bar) = split_side(transcript_area);
-                self.draw_sidebar(frame, bar);
-                text
-            }
-            false => {
-                self.layout.borrow_mut().side = (Rect::default(), Vec::new());
-                self.side_shown.set(status::Shown::default());
-                transcript_area
-            }
-        };
         self.draw_transcript(frame, transcript_area);
         self.layout.borrow_mut().item_waiting = None;
         if self.live_step().is_some() && !self.live_item_visible() && transcript_area.height > 0 {
@@ -275,9 +244,12 @@ impl App {
             self.question_has_keys() && self.question().is_some_and(|(_, fields)| fields.is_some()),
         );
         frame.render_widget(
-            Paragraph::new(Text::from(self.status_row(width))),
+            Paragraph::new(self.status_row(width, second.is_none())),
             bottom_area,
         );
+        if let Some(second) = second {
+            frame.render_widget(Paragraph::new(second), second_area);
+        }
         if self.keys_open {
             self.draw_keys(frame, whole);
         }
@@ -1215,10 +1187,11 @@ impl App {
         }));
     }
 
-    /// The row under the input box: the state of the session, its model, its
-    /// context and its cost, and the hint for the keys, or the state of the
-    /// link while it needs saying.
-    fn status_row(&self, width: usize) -> Vec<Line<'static>> {
+    /// Row 1, directly under the input box: the state of the session, and
+    /// the hint for the keys, or the state of the link while it needs saying.
+    /// Where row 2 does not show, `alone` holds, and row 1 also shows the
+    /// model, the context share and the cost.
+    fn status_row(&self, width: usize, alone: bool) -> Line<'static> {
         let mut said = Vec::new();
         if !self.live {
             said.push("reconnecting");
@@ -1227,38 +1200,29 @@ impl App {
             said.push("ctrl-c again to leave");
         }
         let said = (!said.is_empty()).then(|| said.join(theme::SEPARATOR));
-        vec![status::state_row(
+        status::state_row(
             self.view.as_ref(),
             self.model.as_deref(),
             said.as_deref(),
-            self.side_shown.get(),
+            alone,
             width,
-        )]
+        )
     }
 
-    /// The sidebar in `area`: a dim rule down its left edge, a gap, and its
-    /// rows.
-    fn draw_sidebar(&self, frame: &mut Draw, area: Rect) {
-        let sidebar = self.sidebar_rows(
-            usize::from(area.width.saturating_sub(2)),
-            usize::from(area.height),
-        );
-        self.side_shown.set(sidebar.shown);
-        let rows = sidebar.rows;
-        let lines: Vec<Line<'static>> =
-            (0..area.height)
-                .map(|at| {
-                    let mut spans = vec![Span::styled(format!("{} ", theme::SIDE_RULE), FRAME)];
-                    if let Some(row) = rows.get(usize::from(at)) {
-                        spans.extend(row.line.spans.iter().cloned().map(|span| {
-                            Span::styled(span.content, row.line.style.patch(span.style))
-                        }));
-                    }
-                    Line::from(spans)
-                })
-                .collect();
-        frame.render_widget(Paragraph::new(Text::from(lines)), area);
-        self.layout.borrow_mut().side = (area, rows.into_iter().map(|row| row.tab).collect());
+    /// Row 2, under row 1: where the session sits and runs, its model and
+    /// mode, and its context, tokens and cost. `None` where the session is
+    /// not read yet or no fact fits.
+    fn session_row(&self, width: usize) -> Option<Line<'static>> {
+        let view = self.view.as_ref()?;
+        status::session_row(
+            view.session(),
+            status::Place {
+                seat: self.seat.as_deref(),
+                host: self.host.as_deref(),
+                model: self.model.as_deref(),
+            },
+            width,
+        )
     }
 
     /// The list of every key, over the screen, in a group for each zone. The
@@ -1477,7 +1441,6 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-o", "open or close the newest run"),
             ("ctrl-t", "open or close the plan"),
             ("click plan", "open or close the plan"),
-            ("ctrl-b", "hide or show the sidebar"),
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),
             ("esc", "dismiss error notices first"),
@@ -1946,22 +1909,6 @@ pub(super) fn bar_rule(label: &str, width: usize) -> Line<'static> {
         Span::styled(label, WARNING),
         Span::styled(format!(" {}", theme::RULE.repeat(rest)), FRAME),
     ])
-}
-
-/// The columns of text of the sidebar of a screen `width` wide: its width
-/// less its rule and the gap after it.
-fn side_text(width: u16) -> usize {
-    usize::from(super::sidebar::WIDTH.min(width).saturating_sub(2))
-}
-
-/// `area` split into the transcript on the left and the sidebar on the
-/// right.
-fn split_side(area: Rect) -> (Rect, Rect) {
-    let side = super::sidebar::WIDTH.min(area.width);
-    (
-        Rect::new(area.x, area.y, area.width - side, area.height),
-        Rect::new(area.x + area.width - side, area.y, side, area.height),
-    )
 }
 
 /// A line in the dim style, except the text on the untrusted highlight,

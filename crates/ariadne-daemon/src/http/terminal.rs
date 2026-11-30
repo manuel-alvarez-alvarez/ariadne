@@ -165,12 +165,12 @@ struct Names {
     /// The name of the session, which titles the window: as `ariadne session
     /// ls` shows it, the title behind it, its seat and its step.
     name: String,
-    /// The model the session row stores, which the status row names where
+    /// The model the session row stores, which row 2 of the console names where
     /// the agent reports none.
     model: String,
     seat: Option<Seat>,
     step: Option<String>,
-    /// The host the session runs on, which the sidebar names: the host of
+    /// The host the session runs on, which row 2 of the console names: the host of
     /// its task, `local` for a task on this daemon and for a session with no
     /// task.
     host: String,

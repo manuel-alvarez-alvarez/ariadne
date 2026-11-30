@@ -107,10 +107,8 @@ scrollback stay as they were. The screen has these parts, from the top:
 - The plan line, while the agent has a plan with an open entry.
 - A permission or a question that waits for you.
 - The input box.
-- The bottom row, with the state of the session and `? keys`.
-
-On a terminal of 140 columns or more, a sidebar shows to the right of the
-transcript (see [The sidebar](#the-sidebar)).
+- Two status rows: the state of the session and `? keys`, then the facts of
+  the session (see [The status rows](#the-status-rows)).
 
 ```
 ─ 10:42 · 12s
@@ -129,7 +127,8 @@ transcript (see [The sidebar](#the-sidebar)).
 ──────────────────────────────────────────────────────────────
 ❯ Tell the agent what to do
 ──────────────────────────────────────────────────────────────
- ◐ running cargo clippy · 4s · Opus 5.5 · context 42%  ? keys
+ ◐ running cargo clippy · 4s                            ? keys
+ agent · develop · on local · Opus 5.5    ▰▰▰▱▱▱▱▱ 42% · $1.42
 ```
 
 The design of the console, the research behind it, and its known gaps are
@@ -230,8 +229,8 @@ them; OpenCode does not.
 While a subagent runs or belongs to the newest turn, a strip of tabs shows
 above the input: `main` first, then one tab for each such subagent, in the
 order they started. Each subagent tab has the state mark of the subagent and
-its name. The active tab is in brackets and reversed. The strip does not show
-while the sidebar shows, because the sidebar lists every tab:
+its name. The active tab is in brackets and reversed. The strip shows at
+every width:
 
 ```
 [main] ✓ Explore  ◐ Review
@@ -270,65 +269,50 @@ scrolls the plan`. Turn the wheel over the checklist to see the other
 entries. One notch moves no more lines than the checklist shows, so no
 entry is skipped.
 
-### The sidebar
+### The status rows
 
-On a terminal of 140 columns or more, a sidebar of 34 columns shows to the
-right of the transcript. It has only the sections that have something to
-say:
+Two rows sit under the input box, at every width.
 
-```
-┊ SESSION
-┊ agent · develop
-┊ on local
-┊ Opus 5.5 · Code
-┊ $1.42 reported
-┊
-┊ CONTEXT
-┊ ████████░░░░░░░░░░░░
-┊ 42% · 84k of 200k
-┊ ↑412k 92.2% ↓18k
-┊
-┊ AGENTS · 1 running
-┊ main
-┊ ◐ Test engineer           8 steps
-┊
-┊ PLAN · 2/4
-┊ ☑ Inspect frame merging
-┊ ◐ Add regression tests
-```
-
-The first rows of `SESSION` are the seat of the session and the host it runs
-on: the host of its task, or `local` for this daemon. The cost and the tokens
-are what the agent reported. The tokens read as the desktop app and the tables
-of the CLI show them: what went in, the share of it that the prompt cache
-served, and what came out. `AGENTS` lists `main` first. Click `main` to go
-back to the main transcript, and click a subagent to open its tab. The open
-tab is reversed. The subagents come before the plan, so they stay in sight on
-a short terminal; where they do not all fit, a last row counts the rest, such
-as `… 2 more · ctrl-n opens each`, and Ctrl-N opens each one. Where the plan
-does not fit, the sidebar always shows the current entry, the entries round
-it where there is room, and a row such as `↑ 7 · ↓ 3 · ctrl-t lists all`. While the sidebar shows the whole plan, the plan line above the input
-does not show; while it shows a part, the plan line stays, and Ctrl-T opens
-the whole checklist. While the sidebar shows the model, the context and the
-cost, the bottom row does not show them again. A fact that a short sidebar
-leaves out stays in the bottom row. Press Ctrl-B to hide the
-sidebar, and again to show it.
-
-### The bottom row
-
-One row sits under the input box. On the left it shows the mark of the
+Row 1 is directly under the input box. On the left it shows the mark of the
 session state (`◐` running, `◉` idle, `◇` waiting for you, `✗` failed, `■`
-ended), the state word, the clock of the running turn, the count of the
-subagents that run now, the model, how much of the context window it uses,
-and the cost. An item that the agent does not report is not shown. On a narrow terminal the row drops whole
-items, the least important first: the name, the cost, the context, the mode,
-the model and the mark. The name is the title and the seat that `ariadne
-session ls` shows, with the step where the session has one; a name that is too
-long is cut with an ellipsis. While the console is open it sets the title of
-the terminal window to the name, and it sets the title back when you leave. While the link is down the left side reads `reconnecting`, and
-after one Ctrl-C it reads `ctrl-c again to leave`.
+ended), the state word or `running <tool>`, the clock of the running turn,
+and the count of the subagents that run now. While the link is down the left
+side reads `reconnecting`, and after one Ctrl-C it reads `ctrl-c again to
+leave`.
 
-On the right the row shows `? keys`, which drops last. Press `?` with an empty
+Row 2 is under row 1:
+
+```
+ agent · develop · on build · Opus 5.5 · Code   ▰▰▰▱▱▱▱▱ 42% 84k/200k · ↑1.2M 89.1% ↓45k · $1.42
+```
+
+The left side shows the seat with its step, the host the session runs on,
+the model and the mode. The host is the host of the task, or `local` for this
+daemon. The right side touches the right edge. It shows the context window
+that the agent uses, the tokens of the session and the cost. The tokens read
+as the desktop app and the tables of the CLI show them: what went in, the
+share of it that the prompt cache served, and what came out. The cost and the
+tokens are what the agent reported. The share of the context and its bar show
+in yellow from 80% and in red from 95%. A session whose agent reports no
+context size shows no bar and no share, but still shows its tokens. A fact
+that the agent does not report does not show.
+
+A narrow row 2 removes whole facts in this order: the tokens, the mode, the
+size of the context, the bar, the seat and step, the host, the cost and the
+model. Without the bar, the share reads `ctx 42%`. The share of the context
+goes last.
+
+On a short terminal, where row 2 leaves the transcript fewer than 6 rows,
+row 2 does not show. Then row 1 also shows the model, the context share and
+the cost, and a narrow row 1 removes the cost first, then the model, then the
+context, then `? keys`.
+
+While the console is open it sets the title of the terminal window to the
+name of the session, and it sets the title back when you leave. The name is
+the title and the seat that `ariadne session ls` shows, with the step where
+the session has one.
+
+On the right row 1 shows `? keys`. Press `?` with an empty
 input box, or in the transcript zone, to open a list of every key, in a group
 for each zone. On a short terminal, scroll the list with the arrows, PgUp, PgDn, Home and End. `?` or Escape closes it, and the transcript and the input stay
 as they were. A `?` in a box that holds text is a typed character.
@@ -394,7 +378,6 @@ cursor.
 | PgUp, PgDn | Scrolls the transcript a screen, in both zones |
 | Ctrl-O | Opens or closes the newest turn |
 | Ctrl-T | Opens or closes the checklist of the plan |
-| Ctrl-B | Hides or shows the sidebar, on a terminal of 140 columns or more |
 | Ctrl-N, Ctrl-P | Moves to the next tab or to the tab before, in both zones |
 | Tab | Gives the keys to the transcript; while the slash-command list is open, completes the pick; in a form, goes to the next question |
 | Escape | Cancels the running turn; in a form, declines the question; in a subagent tab, goes back to `main` |

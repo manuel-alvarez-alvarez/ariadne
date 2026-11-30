@@ -147,7 +147,8 @@ thing (`✓`, `✗`, `◇`, `failed`, `running`, `remembered`).
 | `↳` | a subagent |
 | `$` `≡` `✎` `⌕` `⇣` `⌫` `→` `∴` `⇄` `⋄` `☰` | the kinds of calls, and a group |
 | `☐` `◐` `☑` | a plan entry |
-| `─` `┊` | a boundary: a turn, a bar, the input, the sidebar |
+| `─` | a boundary: a turn, a bar, the input |
+| `▰` `▱` | a share of the context window |
 
 The test `one_glyph_has_one_meaning_over_the_whole_transcript` holds this
 table.
@@ -172,11 +173,14 @@ table.
 
 | Width | Layout |
 | --- | --- |
-| 60 to 139 columns | transcript, then the strip of subagents, the plan line, the bar, the input and the status row |
-| 140 columns and more | the same, with a sidebar of 34 columns beside the transcript and no strip, since the sidebar lists every tab; the plan line and the model, context and cost of the status row move into it where it has room for them |
+| Every width | transcript, then the strip of subagents, the plan line, the bar, the input, row 1 and row 2 |
 
-Ctrl-B hides the sidebar. The layout keeps every rule of the console at 60
-by 24.
+The console has no sidebar. Row 1 holds the state and `? keys`. Row 2
+holds the seat, the host, the model and the mode on the left, and the
+context, the tokens and the cost against the right edge. Where row 2 leaves
+the transcript fewer than 6 rows, it does not show, and row 1 holds the
+model, the context share and the cost. The layout keeps every rule of the
+console at 60 by 24.
 
 ### Density
 
@@ -359,27 +363,24 @@ The strip and plan line stay above the input. They contain no permission text or
 A lasting tag follows the question picker's recommendation-tag rule (spec 008, rule 41).
 Only a tag wider than its own row wraps. An answered permission remains a mark on its call.
 
-### Plan (rules 54 and 64)
+### Plan (rule 54)
 
 | State | Appearance |
 | --- | --- |
 | Collapsed | `▸ plan 2/4 · Add regression tests` above the input |
 | Expanded | the checklist, `☑` done, `◐` in progress, `☐` to do |
-| In the sidebar | `PLAN · 2/4` and the entries; where they do not fit, the current entry always, the entries round it where there is room, and `↑ N · ↓ N · ctrl-t lists all` |
 | Keys | Ctrl-T, a click on the line, the wheel over it |
 
 Plan approval: ACP has no step that asks a person to approve a plan, so the
 console has none. A plan that waits for a person comes as a question.
 
-### Subagent and agent selector (rules 53 and 64)
+### Subagent and agent selector (rule 53)
 
 | State | Appearance |
 | --- | --- |
 | In main | `◐ ↳ Test engineer   8 steps · 18s`, Enter opens its tab |
 | In the strip | `main [✓ Explore] ✗ Review`; the open tab in brackets and reversed |
-| In the sidebar | `◐ Test engineer   8 steps`, a click opens its tab |
-| Sidebar too short | `… 2 more · ctrl-n opens each` as the last row, or `3 subagents · ctrl-n opens each` where it is the only row |
-| Failed | `✗` and, in the sidebar, the name in red |
+| Failed | `✗` |
 | Waiting for you | its permission under the call, `asked by subagent <name>` |
 | Keys | Ctrl-N, Ctrl-P, Esc back to main |
 
@@ -392,12 +393,12 @@ and the inline permission picker. The terminal title names the session. The
 console sends no desktop notification; the daemon's needs-attention list
 does that (031).
 
-### Context usage and compaction (rules 55, 57 and 64)
+### Context usage and compaction (rules 55 and 57)
 
 | State | Appearance |
 | --- | --- |
-| Compact | `context 42%` in the status row; yellow from 80%, red from 95% |
-| Detailed | the sidebar: a bar of 20 cells, `42% · 84k of 200k`, tokens in, out and cached |
+| Compact | `context 42%` in row 1 where row 2 does not show; yellow from 80%, red from 95% |
+| Detailed | row 2: a bar of 8 cells, `42% 84k/200k`, then `↑1.2M 89.1% ↓45k`; without the bar, `ctx 42%` |
 | Unknown | not shown; never `0%` |
 | Compaction | a notice row of its turn, whatever the fold; Enter opens its summary |
 

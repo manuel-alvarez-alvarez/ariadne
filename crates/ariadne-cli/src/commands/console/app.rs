@@ -903,7 +903,7 @@ mod tests {
         assert_eq!(name, "task t1 · agent · develop");
     }
 
-    /// The host the sidebar names is the host of the session's task, and a
+    /// The host that row 2 names is the host of the session's task, and a
     /// session with no task runs on this daemon.
     #[tokio::test]
     async fn the_host_of_the_session_is_the_host_of_its_task() {
