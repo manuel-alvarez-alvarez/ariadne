@@ -1264,7 +1264,7 @@ fn permission() -> Value {
 }
 
 #[tokio::test]
-async fn a_pending_permission_shows_above_the_input_and_enter_sends_the_picked_option() {
+async fn a_pending_permission_shows_under_its_call_and_enter_sends_the_picked_option() {
     let mut app = App::new("s1");
     let mut stub = Stub::default();
     let asked = turn(
@@ -2400,7 +2400,7 @@ fn a_short_screen_keeps_the_strip_with_the_input_and_the_status_row() {
 }
 
 #[test]
-fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_the_permission() {
+fn the_strip_and_plan_stay_below_the_permission_and_above_the_input() {
     let mut app = App::new("s1");
     let asked = turn(
         "t1",
@@ -2436,7 +2436,7 @@ fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_th
     let permission = at("─ ◇ permission ─");
     let input = at("❯ Tell the agent");
     assert!(
-        strip < plan && plan < permission && permission < input,
+        permission < strip && strip < plan && plan < input,
         "{screen:#?}"
     );
     assert_eq!(plan, strip + 1, "the plan line follows the strip");
@@ -7723,7 +7723,7 @@ fn prose_wraps_at_a_hundred_columns_on_a_wide_terminal() {
 
 #[test]
 fn a_lasting_option_whose_label_fills_its_row_keeps_its_whole_tag_inside_the_width() {
-    // At 60 columns an option has 56 after "    1. ": this label fills it.
+    // This label leaves no room for its lasting tag in the transcript.
     let label = "Always allow every npm install in this repository";
     let mut asking = permission();
     asking["options"] = json!([
@@ -7749,7 +7749,7 @@ fn a_lasting_option_whose_label_fills_its_row_keeps_its_whole_tag_inside_the_wid
         screen[at..at + 2],
         [
             "    1. Always allow every npm install in this repository",
-            "       · remembered",
+            "  · remembered",
         ],
         "{screen:#?}"
     );
@@ -8250,7 +8250,7 @@ fn the_sidebar_shows_the_reported_tokens_of_a_session_with_no_context_size() {
 }
 
 #[test]
-fn a_narrow_bar_keeps_the_whole_lasting_tag_of_the_picked_option_inside_the_width() {
+fn a_narrow_permission_picker_keeps_the_lasting_tag_inside_the_width() {
     let mut asking = permission();
     asking["options"] = json!([
         {"id": "no", "name": "Reject", "kind": "reject_once"},
@@ -8517,11 +8517,7 @@ fn a_pending_permission_keeps_its_keys_until_a_question_is_selected() {
                 app.frame(snap(2, vec![value]));
             }
             let screen = draw(&app, 90, 40);
-            assert_eq!(
-                count(&screen, "◇ question waiting"),
-                usize::from(offscreen),
-                "{screen:#?}"
-            );
+            assert_eq!(count(&screen, "◇ question waiting"), 0, "{screen:#?}");
             assert_eq!(
                 count(&screen, "Enter answers the question"),
                 0,
@@ -9315,4 +9311,101 @@ fn a_copy_keeps_the_space_between_two_words_that_each_fill_more_than_a_row() {
     app.event(left(MouseEventKind::Drag, WIDTH - 2, last));
     let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, last));
     assert_eq!(copied, Action::Copy(format!("{one} {two}")));
+}
+
+#[test]
+fn the_permission_picker_stays_under_its_call_before_later_transcript_text() {
+    let app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({
+            "steps": [permission()], "attention": [permission()],
+            "answer": [{"type":"text", "text":"Later transcript text"}]
+        }),
+    )]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let picker = screen
+        .iter()
+        .position(|r| r.contains("❯ 1. Allow"))
+        .unwrap();
+    let later = screen
+        .iter()
+        .position(|r| r.contains("Later transcript text"))
+        .unwrap();
+    assert!(picker < later, "{screen:#?}");
+    assert_eq!(count(&screen, "1. Allow"), 1);
+}
+
+fn two_permission_calls() -> App {
+    let mut first = permission();
+    let mut second = permission();
+    second["id"] = json!("p2");
+    first["created_at"] = json!("2026-11-27T10:00:00Z");
+    second["created_at"] = json!("2026-11-27T10:01:00Z");
+    let mut one = call("c1", "t1", "First call", "running");
+    one["permission"] = json!("p1");
+    let mut two = call("c2", "t1", "Second call", "running");
+    two["permission"] = json!("p2");
+    app_with(vec![turn(
+        "t1",
+        "running",
+        json!({
+            "steps": [one, first.clone(), two, second.clone()], "attention": [first, second]
+        }),
+    )])
+}
+
+#[test]
+fn the_live_permission_reveals_in_the_lane_of_its_call() {
+    let pending = permission();
+    let mut linked = call("c1", "t1", "Child call", "running");
+    linked["permission"] = json!("p1");
+    linked["lane"] = json!("sub1");
+    let app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"steps": [linked, pending.clone()], "attention": [pending]}),
+    )]);
+    let (_, lane, id) = app.live_step().expect("the permission is live");
+    assert_eq!((lane.as_str(), id.as_str()), ("sub1", "c1"));
+}
+
+#[test]
+fn permission_call_selection_and_offscreen_keys_use_the_shared_live_item() {
+    let mut app = two_permission_calls();
+    let screen = draw(&app, 90, 40);
+    let first = row_of(&screen, "First call subject");
+    let second = row_of(&screen, "Second call subject");
+    let picker = row_of(&screen, "❯ 1. Allow");
+    assert!(first < picker && picker < second, "{screen:#?}");
+    assert_eq!(count(&screen, "❯ 1. Allow"), 1);
+    clicked(&mut app, click(second));
+    app.event(key(KeyCode::Esc));
+    let screen = draw(&app, 90, 40);
+    assert!(row_of(&screen, "Second call subject") < row_of(&screen, "❯ 1. Allow"));
+    clicked(&mut app, click(row_of(&screen, "Second call subject")));
+    app.event(key(KeyCode::Up));
+    app.event(key(KeyCode::Esc));
+    let mut value = serde_json::to_value(app.turns()[0].clone()).unwrap();
+    value["answer"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
+    app.frame(snap(2, vec![value]));
+    draw(&app, 90, 40);
+    app.event(key(KeyCode::End));
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "◇ permission waiting"), 1, "{screen:#?}");
+    assert_eq!(press(&mut app, KeyCode::Down), Action::None);
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "◇ permission waiting"), 0);
+    assert_eq!(count(&screen, "❯ 1. Allow"), 1);
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Action::None,
+        "the daemon cannot tell which of two pending permissions an answer is for"
+    );
+    app.event(key(KeyCode::End));
+    let screen = draw(&app, 90, 40);
+    clicked(&mut app, click(row_of(&screen, "◇ permission waiting")));
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "◇ permission waiting"), 0);
+    assert_eq!(count(&screen, "❯ 1. Allow"), 1);
 }

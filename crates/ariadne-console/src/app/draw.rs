@@ -24,9 +24,7 @@ use crate::trajectory::{kind, text};
 use crate::wrap;
 
 use super::scroll::{Block, Blocks};
-use super::{
-    App, Detail, Entry, Item, LIVE_STEPS, Zone, detail, grouped, is_live, lane_of, status,
-};
+use super::{App, Detail, Entry, Item, LIVE_STEPS, Zone, detail, is_live, lane_of, status};
 
 /// The mark of a question.
 pub(super) use crate::theme::WAITS;
@@ -112,19 +110,32 @@ impl Row {
 }
 
 impl App {
-    fn live_question_visible(&self) -> bool {
-        let Some((question, _)) = self.question() else {
+    fn live_item_visible(&self) -> bool {
+        let Some((_, _, id)) = self.live_step() else {
             return true;
         };
         let layout = self.layout.borrow();
+        let height =
+            usize::from(layout.area.height).saturating_sub(usize::from(layout.sign.is_some()));
+        let matches =
+            |item: &Option<Item>| matches!(item, Some(Item::Step { step, .. }) if step == &id);
+        if !self.question_has_keys() {
+            let mut positions = layout
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| matches(item));
+            return positions.next().is_some_and(|(first, _)| {
+                let last = positions.next_back().map_or(first, |(at, _)| at);
+                first >= layout.top && last < layout.top + height
+            });
+        }
         layout
             .items
             .iter()
             .skip(layout.top)
-            .take(
-                usize::from(layout.area.height).saturating_sub(usize::from(layout.sign.is_some())),
-            )
-            .any(|item| matches!(item, Some(Item::Step { step, .. }) if step == &question.id))
+            .take(height)
+            .any(matches)
     }
 
     /// Draw the whole screen.
@@ -142,15 +153,13 @@ impl App {
         let strip_rows = u16::from(strip.is_some());
         let below = below + strip_rows;
         let most = (area.height.saturating_sub(below) / 2) as usize;
-        let attention = self.attention_lines(width, most);
-        let attention_rows = attention.len() as u16;
         let plan = match self.plan() {
             Some(plan) => {
                 let most = match self.plan_open {
-                    true => most.saturating_sub(attention.len()).max(1),
+                    true => most.max(1),
                     false => 1,
                 };
-                let room = usize::from(area.height.saturating_sub(below + attention_rows + 1));
+                let room = usize::from(area.height.saturating_sub(below + 1));
                 let (lines, scroll, shown) = status::plan_lines(
                     plan,
                     self.plan_open,
@@ -168,13 +177,10 @@ impl App {
         // line does not show beside it. Where it holds a part, the plan line
         // stays, and Ctrl-T opens the whole checklist above the input.
         let plan = match side && {
-            let room = area
-                .height
-                .saturating_sub(below + attention_rows)
-                .saturating_sub(1);
+            let room = area.height.saturating_sub(below).saturating_sub(1);
             let height = area
                 .height
-                .saturating_sub(below + attention_rows + self.suggestion_rows(room));
+                .saturating_sub(below + self.suggestion_rows(room));
             self.sidebar_rows(side_text(whole.width), usize::from(height))
                 .plan_whole
         } {
@@ -184,12 +190,10 @@ impl App {
         let plan_rows = plan.len() as u16;
         let room = area
             .height
-            .saturating_sub(below + attention_rows + plan_rows)
+            .saturating_sub(below + plan_rows)
             .saturating_sub(1);
         let suggested = self.suggestion_rows(room);
-        let transcript = area
-            .height
-            .saturating_sub(below + attention_rows + plan_rows + suggested);
+        let transcript = area.height.saturating_sub(below + plan_rows + suggested);
 
         let mut y = area.y;
         let mut next = |rows: u16| {
@@ -198,9 +202,10 @@ impl App {
             rect
         };
         let transcript_area = next(transcript);
+        self.permission_budget
+            .set(usize::from(transcript.saturating_sub(2)));
         let strip_area = next(strip_rows);
         let plan_area = next(plan_rows);
-        let attention_area = next(attention_rows);
         let suggestions_area = next(suggested);
         let input_area = next(input);
         let bottom_area = next(bottom);
@@ -223,22 +228,27 @@ impl App {
             }
         };
         self.draw_transcript(frame, transcript_area);
-        self.layout.borrow_mut().question_waiting = None;
-        if self.question().is_some() && !self.live_question_visible() && transcript_area.height > 0
-        {
+        self.layout.borrow_mut().item_waiting = None;
+        if self.live_step().is_some() && !self.live_item_visible() && transcript_area.height > 0 {
             let mut smaller = transcript_area;
             smaller.height -= 1;
             self.draw_transcript(frame, smaller);
             let y = transcript_area.y + transcript_area.height - 1;
-            self.layout.borrow_mut().question_waiting = Some(y);
+            self.layout.borrow_mut().item_waiting = Some(y);
             frame.render_widget(
-                Paragraph::new(Line::styled("◇ question waiting", WARNING)),
+                Paragraph::new(Line::styled(
+                    if self.question_has_keys() {
+                        "◇ question waiting"
+                    } else {
+                        "◇ permission waiting"
+                    },
+                    WARNING,
+                )),
                 Rect::new(transcript_area.x, y, transcript_area.width, 1),
             );
         }
         self.layout.borrow_mut().plan = plan_area;
         frame.render_widget(Paragraph::new(Text::from(plan)), plan_area);
-        frame.render_widget(Paragraph::new(Text::from(attention)), attention_area);
         self.draw_suggestions(frame, suggestions_area);
         self.input.draw(
             frame,
@@ -268,6 +278,7 @@ impl App {
             ),
             false => area,
         };
+        self.answerable.set(false);
         let rows = self.rows(usize::from(area.width));
         let height = usize::from(area.height);
         let total = rows.len();
@@ -297,11 +308,11 @@ impl App {
         {
             top = head.saturating_sub(row);
         }
-        if self.reveal_question.replace(false)
-            && let Some((question, _)) = self.question()
+        if self.reveal_item.replace(false)
+            && let Some((_, _, id)) = self.live_step()
             && let Some(at) = rows.iter().position(|row| {
                 matches!(&row.item,
-                Some(Item::Step { step, .. }) if step == &question.id)
+                Some(Item::Step { step, .. }) if step == &id)
             })
         {
             top = at.saturating_sub(1);
@@ -763,19 +774,26 @@ impl App {
                     .iter()
                     .filter(|step| !noticed.contains(&crate::trajectory::step_id(step)))
                     .filter(|step| lane_of(step) == MAIN_LANE || !self.has_tab(lane_of(step)))
-                    .filter(|step| !answered_on_its_call(step, &turn.steps))
+                    .filter(|step| !on_its_call(step, &turn.steps))
                     .collect();
                 let skip = live.len().saturating_sub(LIVE_STEPS);
-                let entries = grouped(live[skip..].iter().map(|step| (0, *step)).collect());
-                for entry in &entries {
-                    let line = match entry {
-                        Entry::Step(_, step) => {
-                            self.step_row(&turn.id, step, 0, width, is_answer_step(step))
-                        }
-                        Entry::Group(group) => self.group_row(group, width),
-                    };
-                    rows.push(Row::of(line, Some(&item)));
-                }
+                let entries = self.grouped(
+                    live.iter()
+                        .enumerate()
+                        .filter(|(at, step)| {
+                            *at >= skip || self.pending_for_step(&turn.id, step).is_some()
+                        })
+                        .map(|(_, step)| (0, *step))
+                        .collect(),
+                );
+                self.entry_rows(
+                    &turn.id,
+                    entries,
+                    width,
+                    &is_answer_step,
+                    &mut answer_in_step,
+                    rows,
+                );
             } else {
                 for step in &turn.attention {
                     if matches!(step, StepDto::Error(_)) {
@@ -944,10 +962,19 @@ impl App {
             turn: turn.to_string(),
             step: crate::trajectory::step_id(step).to_string(),
         };
+        if matches!(step, StepDto::Permission(p) if self.held_steps(turn).any(|held| matches!(held, StepDto::ToolCall(call) if call.permission.as_deref() == Some(&p.id))))
+        {
+            return;
+        }
         rows.push(Row::head(
-            self.step_row(turn, step, depth, width, is_answer),
+            if matches!(step, StepDto::Permission(p) if p.state == PermissionState::Pending) {
+                Line::styled("    ◇ awaiting answer", WARNING)
+            } else {
+                self.step_row(turn, step, depth, width, is_answer)
+            },
             &step_item,
         ));
+        self.permission_rows(turn, step, width, rows);
         if self.open.contains(&step_item) {
             *answer_in_step |= is_answer;
             let detail = self.open_step(step, &step_item, depth, width);
@@ -1131,30 +1158,42 @@ impl App {
         (Line::from(spans), shown)
     }
 
-    /// The pending permission above the input.
-    fn attention_lines(&self, width: usize, most: usize) -> Vec<Line<'static>> {
-        let mut lines = match self.permission() {
-            Some(permission) => {
-                let (lines, whole) =
-                    permission_lines(&self.markdown, permission, self.picked.1, width, most);
-                self.answerable.set(whole);
-                lines
+    fn permission_rows(&self, turn: &str, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+        let permission = match step {
+            StepDto::Permission(p)
+                if !self.held_steps(turn).any(|held| {
+                    matches!(held,
+                StepDto::ToolCall(call) if call.permission.as_deref() == Some(&p.id))
+                }) =>
+            {
+                Some(p)
             }
-            None => Vec::new(),
+            StepDto::ToolCall(call) => call
+                .permission
+                .as_deref()
+                .and_then(|id| self.permission_of(turn, id)),
+            _ => None,
         };
-        // The top rule of the input box closes the bar, so the bar draws no
-        // rule of its own under it.
-        let rule = |line: &Line<'_>| {
-            line.width() > 0
-                && line
-                    .spans
-                    .iter()
-                    .all(|span| span.content.chars().all(|c| c.to_string() == theme::RULE))
+        let Some(p) = permission.filter(|p| p.state == PermissionState::Pending) else {
+            return;
         };
-        if lines.len() > 1 && lines.last().is_some_and(rule) {
-            lines.pop();
+        let live =
+            !self.question_has_keys() && self.permission().is_some_and(|live| live.id == p.id);
+        let item = Item::Step {
+            turn: turn.into(),
+            step: crate::trajectory::step_id(step).into(),
+        };
+        let (lines, whole) = permission_lines(
+            &self.markdown,
+            p,
+            if live { self.picked.1 } else { None },
+            width,
+            self.permission_budget.get(),
+        );
+        if live {
+            self.answerable.set(whole);
         }
-        lines
+        rows.extend(lines.into_iter().map(|line| Row::of(line, Some(&item))));
     }
 
     /// The row under the input box: the state of the session, its model, its
@@ -1666,14 +1705,12 @@ fn cursor_line(line: &Line<'static>, width: usize) -> Line<'static> {
     Line::styled(said, Style::new().add_modifier(Modifier::REVERSED))
 }
 
-/// Whether a step is a permission that was answered and whose call is in
-/// `steps`: the call's row carries it.
-fn answered_on_its_call(step: &StepDto, steps: &[StepDto]) -> bool {
+/// Whether the call's row carries this permission.
+fn on_its_call(step: &StepDto, steps: &[StepDto]) -> bool {
     let StepDto::Permission(permission) = step else {
         return false;
     };
-    permission.state != PermissionState::Pending
-        && steps.iter().any(|other| {
+    steps.iter().any(|other| {
             matches!(other, StepDto::ToolCall(call) if call.permission.as_deref() == Some(permission.id.as_str()))
         })
 }
@@ -1756,7 +1793,7 @@ fn permission_lines(
     width: usize,
     most: usize,
 ) -> (Vec<Line<'static>>, bool) {
-    let width = width.max(8);
+    let width = width.max(1);
     let rule = bar_rule(PERMISSION_LABEL, width);
     let mut asked = permission.question.clone();
     if let Some(by) = &permission.subagent {
@@ -1810,33 +1847,26 @@ fn permission_lines(
         );
         let room = width.saturating_sub(4);
         let mut option_lines = markdown::plain(&said, room, style);
+        let mut tag_lines = Vec::new();
         if lasting {
-            // The tag follows the label where its last row has room, else
-            // it takes a row of its own under the label text.
             let tag = format!("{}{LASTING}", theme::SEPARATOR);
             match option_lines.last_mut() {
                 Some(last) if last.width() + wrap::width(&tag) <= room => {
                     last.spans.push(Span::styled(tag, WARNING));
                 }
                 _ => {
-                    // Under the label text where it fits there, else from
-                    // the edge, and wrapped where even that is too narrow.
-                    let tag = tag.trim_start();
-                    let hang = wrap::width(&format!("{}. ", at + 1));
-                    let hang = match hang + wrap::width(tag) <= room {
-                        true => hang,
-                        false => 0,
-                    };
-                    for line in markdown::plain(tag, room - hang, WARNING) {
-                        let mut spans = vec![Span::raw(" ".repeat(hang))];
-                        spans.extend(line.spans);
-                        option_lines.push(Line::from(spans));
+                    // Keep the tag whole on its own row wherever the transcript allows it.
+                    for mut line in
+                        markdown::plain(tag.trim_start(), width.saturating_sub(2), WARNING)
+                    {
+                        line.spans.insert(0, Span::raw("  "));
+                        tag_lines.push(line);
                     }
                 }
             }
         }
         if chosen {
-            picked_rows = option_lines.len();
+            picked_rows = option_lines.len() + tag_lines.len();
         }
         for (row, mut line) in option_lines.into_iter().enumerate() {
             let lead = if row == 0 { mark } else { "  " };
@@ -1844,6 +1874,7 @@ fn permission_lines(
             line.spans.insert(0, Span::raw("  "));
             options.push(line);
         }
+        options.extend(tag_lines);
     }
     // The top rule of the input box closes the bar. Where rows are short,
     // the rule, the call and the picked option take them first: Enter
@@ -2187,7 +2218,7 @@ impl App {
         for step in turn.notices.iter().rev().chain(
             turn.attention
                 .iter()
-                .filter(|step| matches!(step, StepDto::Error(_))),
+                .filter(|step| matches!(step, StepDto::Error(_) | StepDto::Permission(_))),
         ) {
             let item = Item::Step {
                 turn: turn.id.clone(),
@@ -2271,7 +2302,9 @@ impl App {
         };
         // Live calls and failed calls always sit directly below the handle,
         // outside the fold: a quiet summary never hides a failure.
-        let kept = |step: &&StepDto| is_live(step) || failed(step);
+        let kept = |step: &&StepDto| {
+            is_live(step) || failed(step) || self.pending_for_step(&turn.id, step).is_some()
+        };
         let ended = super::unmarked(
             steps
                 .iter()
@@ -2287,19 +2320,19 @@ impl App {
             .into_iter()
             .filter(|step| kept(step) && !noticed(step))
         {
-            if failed(&step) {
-                live.extend(grouped(std::mem::take(&mut reads)));
+            if failed(&step) || self.pending_for_step(&turn.id, step).is_some() {
+                live.extend(self.grouped(std::mem::take(&mut reads)));
                 live.push(Entry::Step(0, step));
             } else {
                 reads.push((0, step));
             }
         }
-        live.extend(grouped(reads));
+        live.extend(self.grouped(reads));
         self.entry_rows(&turn.id, live, width, &|_| false, &mut false, rows);
         if open {
             self.entry_rows(
                 &turn.id,
-                grouped(ended.into_iter().map(|step| (0, step)).collect()),
+                self.grouped(ended.into_iter().map(|step| (0, step)).collect()),
                 width,
                 &|_| false,
                 &mut false,

@@ -28,8 +28,8 @@ changed the design:
    (**V**, [o2]). The run handle of this console does the same from the
    kinds of its calls.
 3. Pop-up permission dialogs hide the context, and users approve blind
-   (**V**, [r10], [c17]). This console already docks the request above the
-   input, where the transcript stays visible and scrolls. That stays.
+   (**V**, [r10], [c17]). This console puts the picker under its call in the transcript.
+   The call and the decision stay together.
 4. Crush starts a dangerous request on Deny, and Codex labels each option
    with its scope (**V**, [r2], [c3]). This console now starts on the option
    that allows once and tags each lasting option `remembered`.
@@ -58,8 +58,8 @@ and a running subagent, a plan, and a running command.
 - A transcript that moves only when the reader moves it, a sign for new
   lines below a held view, and a view that keeps its top item on a resize
   (rules 46 and 47).
-- Requests that dock above the input, with the selected choice kept in sight
-  on a short screen (rule 48).
+- Requests that keep the call and selected choice in sight on a short screen (rule 48).
+  Permissions now draw under their call in the transcript.
 - Folded runs with live steps under the handle, and read and search groups
   (rules 42 and 59).
 - One meaning for each glyph, held by a test (`theme.rs`).
@@ -156,7 +156,7 @@ table.
 
 | Content | How it shows |
 | --- | --- |
-| A pending permission | the bar above the input, `◇` in yellow, and `◇ waiting for you` in the status row |
+| A pending permission | its transcript picker, or `◇ permission waiting` above the input while off screen |
 | An open question | the live transcript picker, or `◇ question waiting` above the input while off screen |
 | An error of a turn | always shown, also in a closed turn |
 | Your prompt | the accent bar, full text |
@@ -247,7 +247,7 @@ brief row is the place they would take.
 | State | Appearance |
 | --- | --- |
 | Pending | `○ $ cargo test`, dim mark |
-| Awaiting approval | the permission bar, and `◇ permission Bash` as a step row |
+| Awaiting approval | the call row and its permission picker, outside the folded step cap |
 | Running | `◐ $ cargo test   3s` in cyan, under its run handle, outside the fold |
 | Completed | `✓ $ cargo test   5s`, green mark |
 | Failed | `✗ $ cargo test   5s`, red mark, under its run handle even while the run is closed |
@@ -325,7 +325,7 @@ counts from output that does not say them (section 7).
 | Open, not live | `◇ Question` in yellow, the text, plain numbered choices and dim descriptions |
 | Live, in its transcript message | `◇ Question`, text, then `─ ◇ question ─` or the title, position and answer marks; `❯` marks the pick |
 | Off screen | `◇ question waiting` above the input; the first answer key or a click scrolls back |
-| Selection | The oldest open question starts live; the cursor or a click selects another; input focus keeps it live |
+| Selection | The oldest pending permission starts live, else the oldest open question; the cursor or a click selects another |
 | Permission pending | The permission keeps its keys until the cursor or a click selects an open question |
 | Reading | `reading the question…` under the rule |
 | Text field | `Type your answer in the box.` |
@@ -340,12 +340,23 @@ counts from output that does not say them (section 7).
 
 | State | Appearance |
 | --- | --- |
-| Pending | `─ ◇ permission ─`, the question, the exact call in bold, the reason of the AI, the options |
+| Pending | Under its call row: `─ ◇ permission ─`, the question, exact call in bold, AI reason and options |
+| Folded running turn | Pending calls keep their own blocks in turn order; the step cap never hides them |
+| Auto-approved | An ordinary tool step that folds with the run |
+| Selection | The oldest pending permission is live by default; cursor or click selects a call; input focus keeps it live |
+| Off screen | `◇ permission waiting` above the input; the first answer key or a click scrolls to the call |
+| Other pending permissions | Plain options under their call, without a picked mark |
 | Focused | `❯` on the option that allows once |
-| Lasting option | `· remembered` in yellow, on its row or the next |
+| Lasting option | `· remembered` in yellow; keep the whole tag on its own row when it cannot follow the label |
 | From a subagent | `· asked by subagent <name>` after the question |
 | Resolved | a mark in the tail of the row of its call: none for `auto` or a learned rule, a dim `✓` for the AI or you, a red `✗` for a rejection |
 | Keys | Up, Down, 1 to 9, Enter |
+
+The permission picker uses the question picker's shared live-item focus and waiting row.
+The first offscreen answer key only reveals the call. The next key changes or sends the answer.
+The strip and plan line stay above the input. They contain no permission text or options.
+A lasting tag follows the question picker's recommendation-tag rule (spec 008, rule 41).
+Only a tag wider than its own row wraps. An answered permission remains a mark on its call.
 
 ### Plan (rules 54 and 64)
 
@@ -368,7 +379,7 @@ console has none. A plan that waits for a person comes as a question.
 | In the sidebar | `◐ Test engineer   8 steps`, a click opens its tab |
 | Sidebar too short | `… 2 more · ctrl-n opens each` as the last row, or `3 subagents · ctrl-n opens each` where it is the only row |
 | Failed | `✗` and, in the sidebar, the name in red |
-| Waiting for you | its permission in the bar, `asked by subagent <name>` |
+| Waiting for you | its permission under the call, `asked by subagent <name>` |
 | Keys | Ctrl-N, Ctrl-P, Esc back to main |
 
 ### Background task, attention indicator and notification
@@ -376,7 +387,7 @@ console has none. A plan that waits for a person comes as a question.
 The console has no background task of its own. A subagent that runs is the
 background work: the status row counts it (`2 agents running`). A pending
 decision is the attention indicator: `◇ waiting for you` in the status row,
-and the bar above the input. The terminal title names the session. The
+and the inline permission picker. The terminal title names the session. The
 console sends no desktop notification; the daemon's needs-attention list
 does that (031).
 
