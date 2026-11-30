@@ -61,6 +61,7 @@ import {
   type SessionStatus,
   type StepDto,
   type TrajectorySnapshotDto,
+  type TurnDto,
   unwrap,
 } from "@/api"
 import { IconButton } from "@/components/icon-button"
@@ -121,6 +122,7 @@ import {
   pendingPermissions,
   prependTurns,
   queuePrompt,
+  type StepPage,
   shownTurns,
   type TrajectoryState,
 } from "./store"
@@ -665,8 +667,33 @@ function TrajectoryPane({
     return found
   }, [])
 
+  const [laneData, setLaneData] = useState<{
+    turns: TurnDto[]
+    pages: Record<string, StepPage>
+  } | null>(null)
+  const onLaneLoaded = useCallback(
+    (turns: TurnDto[], pages: Record<string, StepPage>) => setLaneData({ turns, pages }),
+    [],
+  )
+  const laneReveal = useRef<((id: string) => void) | null>(null)
+  useEffect(() => {
+    if (tab === null) setLaneData(null)
+  }, [tab])
+
   const revealMatch = useCallback(
     (id: string) => {
+      const laneId = tabRef.current
+      if (laneId !== null) {
+        laneReveal.current?.(id)
+        requestAnimationFrame(() =>
+          laneEngine(laneId).reveal(
+            laneData?.turns.some((turn) => id.startsWith(`${turn.id}:`))
+              ? `data-turn-id=${id.slice(0, id.indexOf(":"))}`
+              : `data-step-id=${id}`,
+          ),
+        )
+        return
+      }
       const state = latest.current
       const turn = state.turns.find(
         (turn) =>
@@ -727,7 +754,7 @@ function TrajectoryPane({
         ),
       )
     },
-    [engine, showMain],
+    [engine, showMain, laneEngine, laneData],
   )
 
   const earlierSteps = useCallback(
@@ -1206,8 +1233,8 @@ function TrajectoryPane({
           <ConsoleSubtitle title={sessionState?.title} />
         </div>
         <TrajectoryFind
-          turns={shown}
-          pages={state.pages}
+          turns={tab !== null && laneData ? laneData.turns : shown}
+          pages={tab !== null && laneData ? laneData.pages : state.pages}
           forms={forms}
           older={state.hasOlder}
           loading={history.state === "loading"}
@@ -1303,6 +1330,8 @@ function TrajectoryPane({
                   subagent={one}
                   live={state.children}
                   active={tab === one.subagent_id}
+                  onLoaded={tab === one.subagent_id ? onLaneLoaded : undefined}
+                  revealRef={tab === one.subagent_id ? laneReveal : undefined}
                 />
               ))}
               {away && liveKey ? (

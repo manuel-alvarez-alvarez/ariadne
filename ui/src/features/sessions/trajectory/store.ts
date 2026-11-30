@@ -305,10 +305,12 @@ export function pendingPermissions(state: TrajectoryState) {
 /** The open questions of every turn, oldest first: the cards above the composer. */
 export function openQuestions(state: TrajectoryState) {
   return state.turns.flatMap((turn) =>
-    turn.attention.filter(
-      (step): step is Extract<StepDto, { type: "question" }> =>
-        step.type === "question" && step.state === "open",
-    ),
+    turn.attention
+      .filter(
+        (step): step is Extract<StepDto, { type: "question" }> =>
+          step.type === "question" && step.state === "open",
+      )
+      .reverse(),
   )
 }
 

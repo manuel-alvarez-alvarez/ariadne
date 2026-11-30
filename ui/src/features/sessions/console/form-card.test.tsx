@@ -391,7 +391,7 @@ it("keeps the step and the answers of each form when another question is live, a
   renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
   act(() => {
     latestSource().succeed()
-    latestSource().emit("snapshot", aSnapshot([{ ...turn, attention: [first, second] }]))
+    latestSource().emit("snapshot", aSnapshot([{ ...turn, attention: [second, first] }]))
   })
   const transcript = () => screen.getByRole("log", { name: "Console transcript" })
   const message = (text: string) =>

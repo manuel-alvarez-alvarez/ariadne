@@ -14,8 +14,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { describeError } from "@/lib/format"
 import { MessageBox } from "../console/blocks"
 import { isNotice } from "./notices"
+import { runSteps } from "./run-order"
+import { segmentsOf } from "./run-summary"
 import { ScrollEngine } from "./scroll-engine"
-import { childSteps, type StepPage } from "./store"
+import { groupSteps } from "./step-groups"
+import { childSteps, foldSteps, type StepPage } from "./store"
 import { StreamGrowthContext } from "./stream-growth"
 import { TranscriptBox } from "./transcript-box"
 import { type PageLoad, TurnView } from "./turn-view"
@@ -36,6 +39,8 @@ export function LaneTab({
   live,
   active,
   engine: given,
+  onLoaded,
+  revealRef,
 }: {
   host: Host
   sessionId: string
@@ -46,6 +51,10 @@ export function LaneTab({
   active: boolean
   /** The engine of the tab, where the console keeps one to show a request in it. */
   engine?: ScrollEngine
+  /** Told with the turns and pages the lane holds, for Find. */
+  onLoaded?: (turns: TurnDto[], pages: Record<string, StepPage>) => void
+  /** Set to a function that opens the folds around a step of the lane. */
+  revealRef?: { current: ((id: string) => void) | null }
 }) {
   const key = laneViewKey(viewKey, subagent.subagent_id)
   const own = useRef<ScrollEngine | null>(null)
@@ -72,6 +81,8 @@ export function LaneTab({
           now={new Date().toISOString()}
           onGrow={noteStream}
           onReady={() => setReady(true)}
+          onLoaded={onLoaded}
+          revealRef={revealRef}
         />
       </StreamGrowthContext.Provider>
     </TranscriptBox>
@@ -87,6 +98,8 @@ function LaneTranscript({
   now,
   onGrow,
   onReady,
+  onLoaded,
+  revealRef,
 }: {
   host: Host
   sessionId: string
@@ -97,6 +110,8 @@ function LaneTranscript({
   onGrow: () => void
   /** Told once the turns of the lane are drawn. */
   onReady: () => void
+  onLoaded?: (turns: TurnDto[], pages: Record<string, StepPage>) => void
+  revealRef?: { current: ((id: string) => void) | null }
 }) {
   const laneLive = useMemo(
     () => Object.values(live).filter((step) => step.lane === lane),
@@ -159,6 +174,43 @@ function LaneTranscript({
   useLayoutEffect(() => {
     if (shownData) onReady()
   }, [shownData])
+  const laneTurns = useMemo(
+    () => shownData?.turns.map((turn) => laneTurn(turn, lane, childSteps(live, turn.id, lane))),
+    [shownData, live, lane],
+  )
+  useEffect(() => {
+    if (laneTurns) onLoaded?.(laneTurns, pages)
+  }, [laneTurns, pages, onLoaded])
+  useEffect(() => {
+    if (!revealRef) return
+    revealRef.current = (id: string) => {
+      const turn = laneTurns?.find(
+        (one) =>
+          id.startsWith(`${one.id}:`) ||
+          [...foldSteps(one, pages[one.id]).steps, ...one.notices].some((step) => step.id === id),
+      )
+      if (!turn) return
+      const steps = foldSteps(turn, pages[turn.id]).steps
+      const segments = turn.segments.length
+        ? turn.segments
+        : segmentsOf(steps, turn.state === "running")
+      setFolds((current) => {
+        const next = { ...current, [turn.id]: true, [`step:${id}`]: true }
+        for (const segment of segments) {
+          if (segment.type === "run" && runSteps(steps, segment, segments).some((s) => s.id === id))
+            next[segment.id] = true
+        }
+        for (const entry of groupSteps(steps)) {
+          if (entry.type === "group" && entry.steps.some((step) => step.id === id))
+            next[`group:${entry.steps[0]?.id}`] = true
+        }
+        return next
+      })
+    }
+    return () => {
+      revealRef.current = null
+    }
+  }, [revealRef, laneTurns, pages])
   // An open turn with no page reads its newest steps.
   useEffect(() => {
     for (const turn of shownData?.turns ?? []) {
