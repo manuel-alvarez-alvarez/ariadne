@@ -588,6 +588,28 @@ pub(crate) async fn pull_request_dto_of(
             _ => true,
         })
         .map(|session| session.id);
+    // The review and keeper sessions are the row's own, whoever keeps the
+    // request; each is named only while its ask stands (029, 032).
+    let (review_session_id, babysit_session_id) = if row.review_asked || row.babysit_asked {
+        let seated = store
+            .list_sessions(SessionFilter {
+                pull_request_id: Some(row.id.clone()),
+                ..Default::default()
+            })
+            .await?;
+        let newest = |asked: bool, seat: Seat| {
+            asked
+                .then(|| seated.iter().rfind(|session| session.seat() == Some(seat)))
+                .flatten()
+                .map(|session| session.id.clone())
+        };
+        (
+            newest(row.review_asked, Seat::Reviewer),
+            newest(row.babysit_asked, Seat::Keeper),
+        )
+    } else {
+        (None, None)
+    };
     let mut operations = Vec::new();
     for operation in ariadne_core::workflow::PrOperation::ALL {
         if let Some(task) = store
@@ -605,6 +627,8 @@ pub(crate) async fn pull_request_dto_of(
         .await?;
     let mut dto = pull_request_dto(row, session_id);
     dto.ariadne_review_result = result;
+    dto.review_session_id = review_session_id;
+    dto.babysit_session_id = babysit_session_id;
     dto.operations = operations;
     Ok(dto)
 }
@@ -629,6 +653,8 @@ pub(crate) fn pull_request_dto(
         review_requested: pull.review_requested,
         body: pull.body,
         session_id,
+        review_session_id: None,
+        babysit_session_id: None,
         id: Some(pull.id),
         repository_id: pull.repository_id,
         number: pull.number,
@@ -698,6 +724,8 @@ pub(crate) fn forge_pull_dto(
         babysit_effort: None,
         babysit_skills: Vec::new(),
         session_id: None,
+        review_session_id: None,
+        babysit_session_id: None,
 
         operations: Vec::new(),
     }

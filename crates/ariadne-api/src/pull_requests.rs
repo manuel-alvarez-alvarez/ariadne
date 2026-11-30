@@ -87,6 +87,14 @@ pub struct PullRequestDto {
     /// session (029, 032), or the author of the task that opened it (005).
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The newest review session on this request while the user asks
+    /// Ariadne to review it (029); null otherwise.
+    #[serde(default)]
+    pub review_session_id: Option<String>,
+    /// The newest keeper session on this request while the user asks
+    /// Ariadne to babysit it (032); null otherwise.
+    #[serde(default)]
+    pub babysit_session_id: Option<String>,
     /// The open tasks of Ariadne's operations on this request, one per
     /// operation (029, 032): what Forge reads to link the task.
     #[serde(default)]

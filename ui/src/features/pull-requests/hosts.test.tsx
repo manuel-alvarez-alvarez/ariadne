@@ -72,19 +72,24 @@ it("shows one row for the same request on two hosts, with the session link of ea
   useSettingsStore.setState({ hostFilter: "" })
   const errors = vi.spyOn(console, "error")
   const repository = aRepository({ id: pull.repository_id, forge: aForge({ enabled: true }) })
+  const kept = { ...pull, role: "author", origin_task_id: "task-1", session_id: "session-42" }
   const answers = {
     "/v1/repositories": [repository],
-    "/v1/pull-requests": {
-      pull_requests: [{ ...pull, session_id: "session-42" }],
-      next_cursor: null,
-    },
+    "/v1/pull-requests": { pull_requests: [kept], next_cursor: null },
   }
   stubHosts({
     local: answers,
     box: {
       ...answers,
       "/v1/pull-requests": {
-        pull_requests: [{ ...pull, session_id: "session-42", ariadne_review_result: "findings" }],
+        pull_requests: [
+          {
+            ...kept,
+            review_asked: true,
+            review_session_id: "review-42",
+            ariadne_review_result: "findings",
+          },
+        ],
         next_cursor: null,
       },
     },
@@ -100,7 +105,8 @@ it("shows one row for the same request on two hosts, with the session link of ea
   const box = await within(row).findByRole("link", { name: "Open the session of #42 on box" })
   expect(box.getAttribute("href")).toContain("session=session-42")
   expect(box.getAttribute("href")).toContain("host=box")
-  expect(await within(row).findByText("Ariadne: findings")).toBeTruthy()
+  const review = within(row).getByRole("link", { name: "Open the review session of #42 on box" })
+  expect(within(review.parentElement as HTMLElement).getByText("Findings")).toBeTruthy()
   const local = within(row).getByRole("link", { name: "Open the session of #42 on local" })
   expect(local.getAttribute("href")).not.toContain("host=")
   expect(screen.getAllByRole("row", { name: "Open #42 Fix widgets" })).toHaveLength(1)

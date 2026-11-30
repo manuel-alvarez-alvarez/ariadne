@@ -638,6 +638,39 @@ async fn stopping_babysitting_keeps_a_dependabot_reviewer() {
     .await;
 }
 
+/// A request row names its review session and its keeper session, each
+/// only while its ask stands (026 rule 11).
+#[tokio::test]
+async fn a_request_row_names_its_review_and_keeper_sessions_while_each_is_asked() {
+    let BothSeats {
+        h,
+        repo,
+        keeper,
+        reviewer,
+        review_route,
+        _stub,
+        ..
+    } = both_seats().await;
+    let row = || async {
+        h.pull_requests(&format!("/v1/pull-requests?repo={repo}"))
+            .await
+            .remove(0)
+    };
+    let both = row().await;
+    assert_eq!(both["review_session_id"], reviewer.id.as_str());
+    assert_eq!(both["babysit_session_id"], keeper.id.as_str());
+
+    let _: Value = h
+        .json(
+            put_json(&review_route, json!({"asked": false})),
+            StatusCode::OK,
+        )
+        .await;
+    let keeper_only = row().await;
+    assert!(keeper_only["review_session_id"].is_null(), "{keeper_only}");
+    assert_eq!(keeper_only["babysit_session_id"], keeper.id.as_str());
+}
+
 /// Stopping before the keeper ever pushes leaves its worktree and its
 /// branch on disk: teardown must not throw away the only copy of a commit
 /// nobody has (032).

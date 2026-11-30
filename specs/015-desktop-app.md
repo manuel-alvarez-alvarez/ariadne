@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-11-29
+updated: 2026-11-30
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -1401,10 +1401,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its error apart, and the rows of the other hosts stay.
     - A request that many hosts list is one row, matched by its forge
       repository and its number. The row shows the newest forge facts among
-      those hosts. Under rule 74 it names the host of each Ariadne review and
-      each keeper, and no host for a request with no Ariadne work. Its Session
-      column has one link per host with a session on the request, each to the
-      session panel on that host. A click opens the panel on a host that lists
+      those hosts. Its Session column has one line per host for each review,
+      keeper and task session on the request (026), each a link to the session
+      panel on that host. Under rule 74 each line names its host, and a
+      request with no Ariadne work names no host. A click opens the panel on a host that lists
       the request: one that holds Ariadne work first, then `local`.
     - An issue that many hosts list is one row, with the newest facts among
       them. Under rule 74 it names each host that lists it. Create goal opens
@@ -1415,9 +1415,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
-    “names the host of each Ariadne review and each keeper on the one row”
-    proves the work labels;
-    “links the session of each host that has one, each on its host” proves
+    “names the host of each Reviewing and Babysitting row in the Session
+    column” proves the work labels;
+    “links the task session of each host that has one, each on its host” proves
     the session links;
     “opens the panel on the host that holds Ariadne work” and
     “opens the panel on local when no host holds Ariadne work” prove the click;
