@@ -9816,19 +9816,6 @@ fn a_click_on_the_more_lines_row_moves_the_view_up_to_show_the_whole_detail() {
 }
 
 #[test]
-fn zz_scratch() {
-    let mut app = a_step_selected();
-    let height = 40;
-    let before = draw(&app, WIDTH, height);
-    clicked(&mut app, click(row_of(&before, "Cmd 1 subject")));
-    app.took(the_detail(false));
-    let open = draw(&app, WIDTH, height);
-    println!("{open:#?}");
-    clicked(&mut app, click(row_of(&open, "more lines")));
-    println!("{:#?}", draw(&app, WIDTH, height));
-}
-
-#[test]
 fn a_fitting_body_that_arrives_after_the_open_keeps_the_head_row() {
     for way in ["Enter", "Right", "a click", "Ctrl-O"] {
         let mut app = app_with(a_run_and_turns_after(2, 1));
