@@ -8596,7 +8596,11 @@ fn permission_call_selection_and_offscreen_keys_use_the_shared_live_item() {
     let screen = draw(&app, 90, 40);
     assert_eq!(count(&screen, "◇ permission waiting"), 0);
     assert_eq!(count(&screen, "❯ 1. Allow"), 1);
-    assert_eq!(press(&mut app, KeyCode::Enter), Action::Send("yes".into()));
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        Action::None,
+        "the daemon cannot tell which of two pending permissions an answer is for"
+    );
     app.event(key(KeyCode::End));
     let screen = draw(&app, 90, 40);
     app.event(click(row_of(&screen, "◇ permission waiting")));

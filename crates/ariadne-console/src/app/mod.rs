@@ -1457,7 +1457,9 @@ impl App {
                     return Action::None;
                 }
                 KeyCode::Enter => {
-                    if !self.answerable.get() {
+                    // The daemon holds one receiver for the session and an answer
+                    // names no request, so two pending permissions cannot be told apart.
+                    if !self.answerable.get() || self.pending_permissions().len() > 1 {
                         return Action::None;
                     }
                     return match picked.and_then(|at| permission.options.get(at)) {

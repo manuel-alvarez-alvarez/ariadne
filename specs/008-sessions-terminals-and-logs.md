@@ -295,6 +295,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     While the live permission is off screen, the shared waiting row shows `◇ permission waiting`.
     Its first answer key scrolls the block into view without changing or sending the answer.
     A click on the waiting row also scrolls to that block.
+    With two or more pending permissions Enter sends no answer: the daemon holds one receiver per session and an answer names no request.
     A call in a subagent lane reveals in that lane, not in the lane of its permission.
     Tests: `ariadne-console::app::tests::permission_call_selection_and_offscreen_keys_use_the_shared_live_item`,
     `::the_live_permission_reveals_in_the_lane_of_its_call`.
