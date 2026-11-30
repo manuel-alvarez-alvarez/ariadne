@@ -1,5 +1,5 @@
 //! A question the agent asked with its own tool (021), as the form that
-//! answers it: one field at a time, above the input.
+//! answers it: one field at a time, inside its transcript message.
 //!
 //! Its fields are read off the question the host lists ([`crate::fields`]),
 //! since the question step of the trajectory names its first choice field
@@ -31,7 +31,7 @@ use crate::wrap;
 const QUESTION_LABEL: &str = "question";
 /// The last choice of a choice field with an Other companion.
 const OWN_ANSWER: &str = "Type your own answer…";
-/// What the bar holds for a field that takes text.
+/// What the picker holds for a field that takes text.
 const TYPED_ANSWER: &str = "Type your answer in the box.";
 /// A multi-select choice that is in the answer, and one that is not.
 const CHECKED: &str = "[x] ";
@@ -165,7 +165,7 @@ fn draw(
         }
     }
     let mut lines = vec![rule(&label, width)];
-    // The step holds no later question of a form, so the bar says the text of
+    // The step holds no later question of a form, so the picker says the text of
     // the one being answered when it is not the message.
     if let Some(text) = field
         .description
@@ -227,7 +227,7 @@ fn draw(
     lines
 }
 
-/// The top rule of the bar, with its label where the pane has room.
+/// The top rule of the picker, with its label where the pane has room.
 fn rule(label: &str, width: usize) -> Line<'static> {
     let lead = format!("{} ", theme::RULE);
     let room = width.saturating_sub(lead.width());
@@ -335,25 +335,82 @@ impl App {
     /// The form's state for the question `question_id`: fresh for a
     /// question it has not seen.
     fn form_state(&self, question_id: &str) -> FormState {
-        match self.form.question_id == question_id {
-            true => self.form.clone(),
-            false => FormState::new(question_id),
-        }
+        self.form
+            .get(question_id)
+            .cloned()
+            .unwrap_or_else(|| FormState::new(question_id))
     }
 
-    /// The open question as the form draws it, above the input.
+    /// The live question as the form draws it inside the transcript.
     pub(super) fn form_lines(&self, width: usize, most: usize) -> Option<Vec<Line<'static>>> {
         let (question, form) = self.question()?;
+        let form = form.or_else(|| {
+            question.form.as_ref().map(|schema| {
+                (
+                    question.question.clone(),
+                    fields::form_fields(schema, &question.question),
+                )
+            })
+        });
+        let form = form.or_else(|| {
+            (!question.options.is_empty()).then(|| {
+                (
+                    question.question.clone(),
+                    vec![FormField {
+                        key: "answer".into(),
+                        title: question.hint.clone(),
+                        description: (!question.hint.is_empty()).then(|| question.hint.clone()),
+                        required: true,
+                        kind: FieldKind::Single(
+                            question
+                                .options
+                                .iter()
+                                .map(|option| FormChoice {
+                                    title: option.label.clone(),
+                                    description: option.description.clone(),
+                                    value: Value::String(option.id.clone()),
+                                })
+                                .collect(),
+                        ),
+                    }],
+                )
+            })
+        });
         let memo = &self.markdown;
         Some(match form {
-            Some((message, fields)) => draw(
-                memo,
-                &message,
-                &fields,
-                &self.form_state(&question.request_id),
-                width,
-                most,
-            ),
+            Some((message, mut fields)) => {
+                for field in &mut fields {
+                    if let FieldKind::Single(choices) | FieldKind::Multi(choices) = &mut field.kind
+                    {
+                        for choice in choices {
+                            let tagged = recommended(&choice.title).1
+                                || question
+                                    .recommended
+                                    .as_ref()
+                                    .is_some_and(|id| choice.value.as_str() == Some(id));
+                            if tagged {
+                                if !recommended(&choice.title).1 {
+                                    choice.title.push_str(" (Recommended)");
+                                }
+                                if let Some(reason) = &question.recommendation_reason {
+                                    choice.description = Some(match choice.description.take() {
+                                        Some(description) => format!("{description}\n\n{reason}"),
+                                        None => reason.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                draw(
+                    memo,
+                    &message,
+                    &fields,
+                    &self.form_state(&question.request_id),
+                    width,
+                    most,
+                )
+            }
             None => {
                 let mut lines = vec![rule(QUESTION_LABEL, width.max(8))];
                 lines.extend(hung(memo, "reading the question…", "  ", DIM, DIM, width));
@@ -363,9 +420,43 @@ impl App {
         })
     }
 
+    /// Whether the current field of the open question takes the typed text
+    /// as its answer, rather than the text being a prompt.
+    fn field_takes_text(&self) -> bool {
+        let Some((question, Some((_, all_fields)))) = self.question() else {
+            return false;
+        };
+        let fields = fields::questions(&all_fields);
+        let state = self.form_state(&question.request_id);
+        fields.get(state.field).is_some_and(|field| {
+            choice_count(field) == 0 || fields::companion(&all_fields, field).is_some()
+        })
+    }
+
     /// One key on the open question, or `None` where the key is the input
     /// box's: text typed on a choice field is a prompt.
     pub(super) fn form_key(&mut self, key: KeyEvent) -> Option<Action> {
+        if !self.question_has_keys() {
+            return None;
+        }
+        let answer_key = match key.code {
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Char('1'..='9')
+            | KeyCode::Char(' ')
+            | KeyCode::Tab
+            | KeyCode::Left
+            | KeyCode::Right => self.input.is_empty(),
+            KeyCode::Esc => key.modifiers.is_empty(),
+            KeyCode::Enter => {
+                key.modifiers.is_empty() && (self.input.is_empty() || self.field_takes_text())
+            }
+            _ => false,
+        };
+        if answer_key && self.layout.borrow().question_waiting.is_some() {
+            self.reveal_live_question();
+            return Some(Action::None);
+        }
         let (question_id, all_fields) = match self.question()? {
             (question, Some((_, fields))) => (question.request_id.clone(), fields),
             // The form is still being read: Esc declines all the same.
@@ -377,7 +468,7 @@ impl App {
         let fields = fields::questions(&all_fields);
         let mut state = self.form_state(&question_id);
         if key.code == KeyCode::Esc {
-            self.form = FormState::default();
+            self.form.remove(&question_id);
             return Some(Action::Answer {
                 question_id,
                 answer: AnswerQuestionRequest {
@@ -389,7 +480,7 @@ impl App {
         if fields.is_empty() {
             // A form with no fields has nothing to take: Enter accepts it.
             if key.code == KeyCode::Enter && key.modifiers.is_empty() && self.input.is_empty() {
-                self.form = FormState::default();
+                self.form.remove(&question_id);
                 return Some(Action::Answer {
                     question_id,
                     answer: AnswerQuestionRequest {
@@ -431,7 +522,7 @@ impl App {
                     _ => {}
                 }
             }
-            self.form = state;
+            self.form.insert(state.question_id.clone(), state);
             return Some(Action::None);
         }
         let custom = fields::companion(&all_fields, field);
@@ -452,7 +543,7 @@ impl App {
                     if matches!(field.kind, fields::FieldKind::Single(_))
                         && index < choice_count(field)
                     {
-                        self.form = state;
+                        self.form.insert(state.question_id.clone(), state);
                         return self.form_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
                     }
                 }
@@ -512,7 +603,7 @@ impl App {
                     state.problem = Some(format!("{} needs an answer.", missing.title));
                 }
                 if state.field >= fields.len() {
-                    self.form = FormState::default();
+                    self.form.remove(&question_id);
                     return Some(Action::Answer {
                         question_id,
                         answer: AnswerQuestionRequest {
@@ -524,7 +615,7 @@ impl App {
             }
             _ => return None,
         }
-        self.form = state;
+        self.form.insert(state.question_id.clone(), state);
         Some(Action::None)
     }
 }
