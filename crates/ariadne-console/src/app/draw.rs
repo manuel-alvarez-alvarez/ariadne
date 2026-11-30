@@ -2501,52 +2501,113 @@ fn failed(step: &&StepDto) -> bool {
 }
 
 /// What the row of an answered question says: each field's header with its
-/// answer, else the question's text with its answer. A field id never shows.
+/// answer. Without a header, the question's first line stands for it. A
+/// field id never shows.
 fn answered_said(question: &QuestionStepDto) -> String {
-    let answered = question.answers.as_ref().and_then(Value::as_object);
+    let title = question_title(question);
     let form = question
         .form
         .as_ref()
-        .map(|schema| fields::form_fields(schema, &question.question))
+        .map(|schema| fields::form_fields(schema, &title))
         .unwrap_or_default();
-    let lines: Vec<String> = match answered {
-        Some(answers) if !answers.is_empty() => {
-            let headed: Vec<String> = fields::questions(&form)
-                .iter()
-                .filter_map(|field| {
-                    let custom = fields::companion(&form, field);
-                    let value = custom
-                        .and_then(|custom| answers.get(&custom.key))
-                        .or_else(|| answers.get(&field.key))
-                        .filter(|value| !value.is_null())?;
-                    Some(match field.title.is_empty() {
-                        true => answer_text(value),
-                        false => format!("{}: {}", field.title, answer_text(value)),
-                    })
-                })
-                .collect();
-            match headed.is_empty() {
-                true => answers
-                    .values()
-                    .map(|value| format!("{}: {}", question.question, answer_text(value)))
-                    .collect(),
-                false => headed,
-            }
-        }
-        _ => question
-            .answer
-            .as_deref()
-            .unwrap_or_default()
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect(),
+    let lines = match question.answers.as_ref().and_then(Value::as_object) {
+        Some(answers) if !answers.is_empty() => structured_lines(&form, answers, &title),
+        _ => legacy_lines(
+            question.answer.as_deref().unwrap_or_default(),
+            &form,
+            &title,
+        ),
     };
     std::iter::once("Answered".to_string())
         .chain(lines)
         .collect::<Vec<_>>()
         .join(theme::SEPARATOR)
+}
+
+/// The first line of a question's text, without its bold marks.
+fn question_title(question: &QuestionStepDto) -> String {
+    question
+        .question
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .replace("**", "")
+}
+
+/// Each answered field with its header. A form that gives no answer for any
+/// field falls back to the question's title.
+fn structured_lines(
+    form: &[fields::FormField],
+    answers: &serde_json::Map<String, Value>,
+    title: &str,
+) -> Vec<String> {
+    let headed: Vec<String> = fields::questions(form)
+        .iter()
+        .filter_map(|field| {
+            let custom = fields::companion(form, field);
+            let value = custom
+                .and_then(|custom| answers.get(&custom.key))
+                .or_else(|| answers.get(&field.key))
+                .filter(|value| !value.is_null())?;
+            Some(labelled(&field.title, &answer_text(value)))
+        })
+        .collect();
+    match headed.is_empty() {
+        true => answers
+            .values()
+            .map(|value| labelled(title, &answer_text(value)))
+            .collect(),
+        false => headed,
+    }
+}
+
+/// The answer text of a legacy answer, one line each. A line that starts with
+/// a field's key, or with a field id, takes that field's header in place of
+/// the key. Any other line takes the one field's header, else the title.
+fn legacy_lines(answer: &str, form: &[fields::FormField], title: &str) -> Vec<String> {
+    let owner = |key: &str| {
+        let owner = key.strip_suffix("_custom").unwrap_or(key);
+        form.iter().find(|field| field.key == owner)
+    };
+    let header_of = |key: &str| {
+        owner(key)
+            .map(|field| field.title.as_str())
+            .filter(|header| !header.is_empty())
+            .unwrap_or(title)
+            .to_string()
+    };
+    let lone = match form {
+        [only] if !only.title.is_empty() => only.title.clone(),
+        _ => title.to_string(),
+    };
+    answer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.split_once(": ") {
+            Some((key, rest)) if owner(key).is_some() || is_field_id(key) => {
+                labelled(&header_of(key), rest)
+            }
+            _ => labelled(&lone, line),
+        })
+        .collect()
+}
+
+/// Whether `key` is an id the agent gives a field: `question_` and a number,
+/// with or without the `_custom` companion's suffix.
+fn is_field_id(key: &str) -> bool {
+    key.strip_prefix("question_")
+        .map(|rest| rest.strip_suffix("_custom").unwrap_or(rest))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `text` after its header, or `text` alone where there is no header.
+fn labelled(header: &str, text: &str) -> String {
+    match header.is_empty() {
+        true => text.to_string(),
+        false => format!("{header}: {text}"),
+    }
 }
 
 /// An accepted value in words: text as it is, a list joined by commas.

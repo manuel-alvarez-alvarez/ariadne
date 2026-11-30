@@ -5346,7 +5346,7 @@ fn an_answered_segment_question_keeps_its_options_and_answer() {
     );
     let screen = draw(&questions_opened(app_with(vec![value])), 90, 30).join("\n");
     for expected in [
-        "▾ ✓ Answered · Use main",
+        "▾ ✓ Answered · Pick: Use main",
         "Question tail",
         "Main branch",
         "Stable base",
@@ -5439,6 +5439,69 @@ fn each_field_of_an_answered_question_row_shows_its_header_with_its_answer() {
     );
 }
 
+#[test]
+fn a_legacy_answer_text_row_shows_the_header_before_the_answer() {
+    let folded = answered_row(
+        "Pick a base",
+        json!({"type": "object", "properties": {
+            "question_0": {"type": "string", "title": "Task size",
+                "oneOf": [{"const": "two", "title": "Two tasks"}]}
+        }}),
+        Value::Null,
+        "two",
+    );
+
+    assert_eq!(
+        rows_from(&folded, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Task size: two"],
+        "{folded:#?}"
+    );
+}
+
+#[test]
+fn a_legacy_answer_text_row_without_a_header_shows_the_question_text_before_the_answer() {
+    let folded = answered_row("Pick a base", Value::Null, Value::Null, "main");
+
+    assert_eq!(
+        rows_from(&folded, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Pick a base: main"],
+        "{folded:#?}"
+    );
+}
+
+#[test]
+fn a_legacy_answer_text_row_never_shows_a_field_id() {
+    let headed = answered_row(
+        "Pick a base",
+        json!({"type": "object", "properties": {
+            "question_0": {"type": "string", "title": "Task size",
+                "oneOf": [{"const": "two", "title": "Two tasks"}]}
+        }}),
+        Value::Null,
+        "question_0: two",
+    );
+    let headless = answered_row("Pick a base", Value::Null, Value::Null, "question_0: main");
+
+    assert_eq!(
+        rows_from(&headed, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Task size: two"],
+        "{headed:#?}"
+    );
+    assert_eq!(
+        rows_from(&headless, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Pick a base: main"],
+        "{headless:#?}"
+    );
+    assert!(
+        !headed.iter().any(|row| row.contains("question_")),
+        "{headed:#?}"
+    );
+    assert!(
+        !headless.iter().any(|row| row.contains("question_")),
+        "{headless:#?}"
+    );
+}
+
 /// A turn whose question `q1` has `fields`, followed by the message `m1`.
 fn a_question_then_a_message(fields: Value) -> Value {
     let mut extra = json!({
@@ -5506,14 +5569,18 @@ fn a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_a
     let folded = draw(&app, 90, 30);
     assert_eq!(
         rows_from(&folded, "▸ ✓ Answered", 3),
-        ["▸ ✓ Answered · Which base branch?: next", "", "  Thanks.",],
+        [
+            "▸ ✓ Answered · Pick a base: Which base branch?: next",
+            "",
+            "  Thanks.",
+        ],
         "{folded:#?}"
     );
     let screen = draw(&questions_opened(app), 90, 30);
     assert_eq!(
         rows_from(&screen, "▾ ✓ Answered", 13),
         [
-            "▾ ✓ Answered · Which base branch?: next",
+            "▾ ✓ Answered · Pick a base: Which base branch?: next",
             "  Pick a base",
             "  Which base branch?",
             "  1. Main",
@@ -5897,7 +5964,7 @@ fn an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_ord
         "Older first",
         "Older said",
         "Older second",
-        "Answered · Yes",
+        "Answered · Older asks: Yes",
         "Older third",
     ] {
         assert!(screen.contains(expected), "{expected}: {screen}");
@@ -5905,8 +5972,14 @@ fn an_older_part_of_a_long_turn_shows_its_messages_questions_and_runs_in_the_ord
     let at = |text: &str| screen.find(text).unwrap();
     assert!(at("Older first") < at("Older said"), "{screen}");
     assert!(at("Older said") < at("Older second"), "{screen}");
-    assert!(at("Older second") < at("Answered · Yes"), "{screen}");
-    assert!(at("Answered · Yes") < at("Older third"), "{screen}");
+    assert!(
+        at("Older second") < at("Answered · Older asks: Yes"),
+        "{screen}"
+    );
+    assert!(
+        at("Answered · Older asks: Yes") < at("Older third"),
+        "{screen}"
+    );
 }
 
 #[tokio::test]
@@ -6049,7 +6122,11 @@ async fn a_subagent_lane_uses_whole_messages_questions_and_run_folds() {
     let mut app = App::new("s1");
     run(&mut app, &mut stub, frames, vec![ctrl('n')]).await;
     let closed = draw(&app, 100, 35).join("\n");
-    for expected in ["Message tail", "✓ Answered · Lane answer", "1 tool"] {
+    for expected in [
+        "Message tail",
+        "✓ Answered · Lane pick: Lane answer",
+        "1 tool",
+    ] {
         assert!(closed.contains(expected), "{closed}");
     }
     // The answered question opens to its whole form, as it does in main.
@@ -6993,7 +7070,12 @@ fn one_blank_line_separates_each_two_blocks_of_the_transcript() {
     // A question and its answer are blocks too, and no two blanks follow.
     let value = a_question_then_a_message(json!({"state": "answered", "answer": "next"}));
     let screen = draw(&questions_opened(app_with(vec![value])), 90, 40);
-    for head in ["▎ prompt t1", "▾ ✓ Answered · next", "▎ next", "  Thanks."] {
+    for head in [
+        "▎ prompt t1",
+        "▾ ✓ Answered · Pick a base: next",
+        "▎ next",
+        "  Thanks.",
+    ] {
         let at = screen.iter().rposition(|row| row == head).unwrap();
         assert_eq!(screen[at - 1], "", "{head}: {screen:#?}");
         assert_ne!(screen[at - 2], "", "{head}: {screen:#?}");
