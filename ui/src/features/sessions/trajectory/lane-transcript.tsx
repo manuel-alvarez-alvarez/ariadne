@@ -13,6 +13,7 @@ import { api, type Host, qk, type StepDto, type TurnDto, unwrap } from "@/api"
 import { Skeleton } from "@/components/ui/skeleton"
 import { describeError } from "@/lib/format"
 import { MessageBox } from "../console/blocks"
+import { readViewState, updateViewState } from "../console/console-view-state"
 import { isNotice } from "./notices"
 import { runSteps } from "./run-order"
 import { segmentsOf } from "./run-summary"
@@ -77,6 +78,7 @@ export function LaneTab({
           host={host}
           sessionId={sessionId}
           lane={subagent.subagent_id}
+          viewKey={key}
           live={live}
           now={new Date().toISOString()}
           onGrow={noteStream}
@@ -94,6 +96,7 @@ function LaneTranscript({
   host,
   sessionId,
   lane,
+  viewKey,
   live,
   now,
   onGrow,
@@ -104,6 +107,8 @@ function LaneTranscript({
   host: Host
   sessionId: string
   lane: string
+  /** The transcript key of the lane: its group and detail folds are kept under it. */
+  viewKey: string
   live: Record<string, StepDto>
   now: string
   /** Told when the stream changed the lane, once the change is drawn. */
@@ -194,15 +199,22 @@ function LaneTranscript({
       const segments = turn.segments.length
         ? turn.segments
         : segmentsOf(steps, turn.state === "running")
+      const rows = { ...readViewState(viewKey).rowFolds, [`step:${id}`]: true }
+      const running = (step: (typeof steps)[number]) =>
+        (step.type === "tool_call" && step.status === "running") ||
+        (step.type === "subagent" && (!step.state || step.state === "running"))
+      for (const list of [steps, steps.filter((s) => !running(s)), steps.filter(running)]) {
+        for (const entry of groupSteps(list)) {
+          if (entry.type === "group" && entry.steps.some((step) => step.id === id))
+            rows[`group:${entry.steps[0]?.id}`] = true
+        }
+      }
+      updateViewState(viewKey, { rowFolds: rows })
       setFolds((current) => {
-        const next = { ...current, [turn.id]: true, [`step:${id}`]: true }
+        const next = { ...current, [turn.id]: true }
         for (const segment of segments) {
           if (segment.type === "run" && runSteps(steps, segment, segments).some((s) => s.id === id))
             next[segment.id] = true
-        }
-        for (const entry of groupSteps(steps)) {
-          if (entry.type === "group" && entry.steps.some((step) => step.id === id))
-            next[`group:${entry.steps[0]?.id}`] = true
         }
         return next
       })
@@ -210,7 +222,7 @@ function LaneTranscript({
     return () => {
       revealRef.current = null
     }
-  }, [revealRef, laneTurns, pages])
+  }, [revealRef, laneTurns, pages, viewKey])
   // An open turn with no page reads its newest steps.
   useEffect(() => {
     for (const turn of shownData?.turns ?? []) {
