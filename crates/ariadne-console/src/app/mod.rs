@@ -1179,16 +1179,16 @@ impl App {
         if !self.question_has_keys()
             && let Some(p) = self.permission()
         {
-            let id = self
+            let (lane, id) = self
                 .held_steps(&p.turn_id)
                 .find_map(|step| match step {
                     StepDto::ToolCall(call) if call.permission.as_deref() == Some(&p.id) => {
-                        Some(call.id.clone())
+                        Some((call.lane.clone(), call.id.clone()))
                     }
                     _ => None,
                 })
-                .unwrap_or_else(|| p.id.clone());
-            return Some((p.turn_id.clone(), p.lane.clone(), id));
+                .unwrap_or_else(|| (p.lane.clone(), p.id.clone()));
+            return Some((p.turn_id.clone(), lane, id));
         }
         let (q, _) = self.question()?;
         Some((q.turn_id.clone(), q.lane.clone(), q.id.clone()))

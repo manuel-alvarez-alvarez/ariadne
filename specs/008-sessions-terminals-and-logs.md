@@ -295,7 +295,9 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     While the live permission is off screen, the shared waiting row shows `◇ permission waiting`.
     Its first answer key scrolls the block into view without changing or sending the answer.
     A click on the waiting row also scrolls to that block.
-    Test: `ariadne-console::app::tests::permission_call_selection_and_offscreen_keys_use_the_shared_live_item`.
+    A call in a subagent lane reveals in that lane, not in the lane of its permission.
+    Tests: `ariadne-console::app::tests::permission_call_selection_and_offscreen_keys_use_the_shared_live_item`,
+    `::the_live_permission_reveals_in_the_lane_of_its_call`.
     An open question takes answers in its transcript message (rule 38).
     While the live question is off screen, a row above the input shows `◇ question waiting`.
     For a question that owns the keys (rule 38), the first answer key scrolls it into view.

@@ -8555,6 +8555,21 @@ fn two_permission_calls() -> App {
 }
 
 #[test]
+fn the_live_permission_reveals_in_the_lane_of_its_call() {
+    let pending = permission();
+    let mut linked = call("c1", "t1", "Child call", "running");
+    linked["permission"] = json!("p1");
+    linked["lane"] = json!("sub1");
+    let app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"steps": [linked, pending.clone()], "attention": [pending]}),
+    )]);
+    let (_, lane, id) = app.live_step().expect("the permission is live");
+    assert_eq!((lane.as_str(), id.as_str()), ("sub1", "c1"));
+}
+
+#[test]
 fn permission_call_selection_and_offscreen_keys_use_the_shared_live_item() {
     let mut app = two_permission_calls();
     let screen = draw(&app, 90, 40);
