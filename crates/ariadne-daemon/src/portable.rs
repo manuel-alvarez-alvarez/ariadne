@@ -10,6 +10,7 @@ use ariadne_core::{SessionStatus, TaskStatus};
 use ariadne_store::{AgentSession, SessionFilter, Store, TaskFilter};
 use tokio::sync::RwLock as AsyncRwLock;
 
+use crate::acp::AcpRuntime;
 use crate::config::Config;
 
 const FILE: &str = "portable-config.json";
@@ -32,7 +33,7 @@ impl std::fmt::Debug for PortableRuntime {
     }
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Drain {
     tasks: HashSet<String>,
     goals: HashSet<String>,
@@ -273,7 +274,13 @@ impl PortableRuntime {
         *self.external.lock().unwrap()
     }
 
-    pub(crate) async fn hold(&self, cfg: &Config, store: &Store, active: bool) -> Result<bool> {
+    pub(crate) async fn hold(
+        &self,
+        cfg: &Config,
+        store: &Store,
+        acp: &AcpRuntime,
+        active: bool,
+    ) -> Result<bool> {
         let _admission = self.admission.write().await;
         let path = cfg.root.join("worker-maintenance.json");
         if active {
@@ -288,7 +295,7 @@ impl PortableRuntime {
                 *self.maintenance.lock().unwrap() = Some(drain);
                 *self.external.lock().unwrap() = true;
             }
-            self.restart_ready(store).await
+            self.restart_ready(store, acp).await
         } else {
             let live = cfg.live_settings();
             let startup = cfg.startup_settings();
@@ -310,7 +317,12 @@ impl PortableRuntime {
     }
 
     /// True only after admitted tasks and their active turns have ended.
-    pub async fn restart_ready(&self, store: &Store) -> Result<bool> {
+    ///
+    /// A session's row is no answer to whether a turn is in flight: it reads
+    /// `running` from the agent's start on (009, rule 11), and an agent
+    /// resumed by hand with no prompt never ends a turn to read `idle`. The
+    /// runtime that drives the agent answers instead.
+    pub async fn restart_ready(&self, store: &Store, acp: &AcpRuntime) -> Result<bool> {
         if self.maintenance.lock().unwrap().is_none() || self.error.lock().unwrap().is_some() {
             return Ok(false);
         }
@@ -322,41 +334,51 @@ impl PortableRuntime {
             })
             .await?;
         let pulls = store.list_pull_requests(Default::default()).await?;
-        let guard = self.maintenance.lock().unwrap();
-        let Some(drain) = guard.as_ref() else {
+        let Some(drain) = self.maintenance.lock().unwrap().clone() else {
             return Ok(false);
         };
+        for session in &sessions {
+            if drained(&drain, session) && working(acp, session).await {
+                return Ok(false);
+            }
+        }
         Ok(!tasks
             .iter()
             .any(|task| drain.tasks.contains(&task.id) && task.status() == TaskStatus::InProgress)
-            && !sessions
-                .iter()
-                .any(|session| self.session_blocks(drain, session))
             && !pulls.iter().any(|pull| {
                 drain.pulls.contains(&pull.id) && (pull.review_asked || pull.babysit_asked)
             }))
-    }
-
-    fn session_blocks(&self, drain: &Drain, session: &AgentSession) -> bool {
-        (drain.sessions.contains(&session.id)
-            || session
-                .task_id
-                .as_ref()
-                .is_some_and(|id| drain.tasks.contains(id))
-            || session
-                .goal_id
-                .as_ref()
-                .is_some_and(|id| drain.goals.contains(id)))
-            && matches!(
-                session.status(),
-                SessionStatus::Running | SessionStatus::Starting
-            )
     }
 
     /// Restore admission after a failed restart and retain the failure for clients.
     pub fn restart_failed(&self, error: String) {
         *self.error.lock().unwrap() = Some(error);
         *self.maintenance.lock().unwrap() = None;
+    }
+}
+
+/// Whether the drain waits on `session`: it was live when the drain began,
+/// or it works for a task or a goal the drain holds.
+fn drained(drain: &Drain, session: &AgentSession) -> bool {
+    drain.sessions.contains(&session.id)
+        || session
+            .task_id
+            .as_ref()
+            .is_some_and(|id| drain.tasks.contains(id))
+        || session
+            .goal_id
+            .as_ref()
+            .is_some_and(|id| drain.goals.contains(id))
+}
+
+/// Whether `session` is starting, or its agent is inside a turn. A `running`
+/// row whose agent is between turns waits on nobody, and neither does one
+/// whose agent is gone: the liveness sweep retires that row (009).
+async fn working(acp: &AcpRuntime, session: &AgentSession) -> bool {
+    match session.status() {
+        SessionStatus::Starting => true,
+        SessionStatus::Running => acp.in_turn(&session.id).await == Some(true),
+        _ => false,
     }
 }
 
@@ -497,7 +519,11 @@ pub fn start_restart(
             if *cfg.portable.external.lock().unwrap() {
                 continue;
             }
-            match cfg.portable.restart_ready(&launcher.store).await {
+            match cfg
+                .portable
+                .restart_ready(&launcher.store, &launcher.acp)
+                .await
+            {
                 Ok(false) => continue,
                 Err(error) => {
                     cfg.portable

@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-11-29
+updated: 2026-11-30
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -14,6 +14,7 @@ tests:
   - crates/ariadne-daemon/src/hosts/setup/repositories.rs
   - crates/ariadne-daemon/tests/it/ssh_forward.rs
   - crates/ariadne-daemon/tests/it/portable_config.rs
+  - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/host_health.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
@@ -514,6 +515,9 @@ picker, the Hosts screen and one stream per host — is spec
     New tasks remain queued. New review and babysit operations receive a maintenance conflict.
     Existing operations and their coordinating sessions can continue.
     The worker waits for admitted tasks and active turns before replacing its process.
+    A session holds the drain while it is starting, or while its runtime says a turn is in flight.
+    The session row is no answer: it reads `running` from the agent's start on (009 rule 11).
+    An agent resumed by hand with no prompt is between turns, and does not hold the drain.
     Process replacement supports directly launched macOS and Linux workers.
     It preserves the PID, inherited environment, and service supervision for installed workers.
     Open event streams do not delay replacement.
@@ -1208,6 +1212,9 @@ on, and shorten `host_unanswered` and `host_check` through `Timeouts`.
   `::invalid_retention_fails_before_any_setting_changes`).
 - Maintenance lets admitted tasks continue and holds new work
   (`portable_config.rs::maintenance_keeps_admitted_tasks_running_and_holds_new_tasks`).
+- Maintenance waits on a turn in flight, and not on an agent between turns whose row reads `running`
+  (`acp_console.rs::a_turn_in_flight_holds_maintenance_until_it_ends`,
+  `portable_config.rs::an_agent_resumed_by_hand_between_turns_does_not_hold_maintenance`).
 - Process replacement keeps the worker PID and works with an open event stream
   (`portable_config.rs::an_idle_worker_restarts_with_an_open_event_stream`).
 - A failed replacement retains service availability and permits retry
