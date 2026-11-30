@@ -9654,8 +9654,16 @@ fn an_opened_block_moves_up_to_show_its_body_and_stops_with_its_head_row_first()
                     "{way}: {screen:#?}"
                 ),
                 false => {
-                    assert!(
-                        screen.iter().any(|row| row.contains("Cmd 6 subject")),
+                    // The last of the six steps is on the last row of the
+                    // view, and the head row is six rows above it.
+                    assert_eq!(
+                        row_of(&screen, "Cmd 6 subject"),
+                        ZONE_ROWS as u16 - 1,
+                        "{way}: {screen:#?}"
+                    );
+                    assert_eq!(
+                        row_of(&screen, "▾ "),
+                        ZONE_ROWS as u16 - 7,
                         "{way}: {screen:#?}"
                     );
                     assert!(row_of(&screen, "▾ ") < at, "{way}: {screen:#?}");
@@ -9764,21 +9772,14 @@ fn an_opened_step_shows_its_detail_by_each_way_to_open_it() {
         );
         app.took(the_detail(way == "r"));
         let screen = draw(&app, WIDTH, HEIGHT);
-        let tail = if way == "r" { "\"exit\": 0" } else { "exit 0" };
-        assert!(
-            screen.iter().any(|row| row.contains(tail)),
-            "{way}: {screen:#?}"
-        );
-        assert!(
-            screen.iter().any(|row| row.contains("Cmd 1 subject")),
-            "{way}: {screen:#?}"
-        );
-        // Twelve lines of detail and more do not fit: the head is first.
-        assert_eq!(
-            screen[0].contains("Cmd 1 subject"),
-            way != "r",
-            "{way}: {screen:#?}"
-        );
+        // The detail takes the rows under the head to the last row of the
+        // view: twenty rows with the output, ten with the raw view.
+        let (head, last, tail) = match way {
+            "r" => (9, 17, "\"exit\": 0"),
+            _ => (0, 18, "exit 0"),
+        };
+        assert_eq!(row_of(&screen, "Cmd 1 subject"), head, "{way}: {screen:#?}");
+        assert_eq!(row_of(&screen, tail), last, "{way}: {screen:#?}");
     }
 }
 
@@ -9795,9 +9796,74 @@ fn a_click_on_the_more_lines_row_moves_the_view_up_to_show_the_whole_detail() {
     clicked(&mut app, click(row_of(&open, "more lines")));
     let whole = draw(&app, WIDTH, height);
     assert_eq!(count(&whole, "more lines"), 0, "{whole:#?}");
-    assert!(whole.iter().any(|row| row.contains("exit 0")), "{whole:#?}");
-    assert!(
-        row_of(&whole, "Cmd 1 subject") <= row_of(&open, "Cmd 1 subject"),
-        "{whole:#?}"
-    );
+    // Thirty-six rows of detail do not fit under the head in thirty-six
+    // rows: the head is first, and the last shown row is `exit 0`.
+    assert_eq!(row_of(&whole, "Cmd 1 subject"), 0, "{whole:#?}");
+    assert_eq!(row_of(&whole, "exit 0"), 35, "{whole:#?}");
+
+    // A screen of fifty-six rows holds them: the blank row that ends the
+    // detail is the last row, and the head is thirty-six rows above it.
+    let mut app = a_step_selected();
+    let tall = 60;
+    let before = draw(&app, WIDTH, tall);
+    clicked(&mut app, click(row_of(&before, "Cmd 1 subject")));
+    app.took(the_detail(false));
+    let open = draw(&app, WIDTH, tall);
+    clicked(&mut app, click(row_of(&open, "more lines")));
+    let whole = draw(&app, WIDTH, tall);
+    assert_eq!(row_of(&whole, "exit 0"), 54, "{whole:#?}");
+    assert_eq!(row_of(&whole, "Cmd 1 subject"), 19, "{whole:#?}");
+}
+
+#[test]
+fn zz_scratch() {
+    let mut app = a_step_selected();
+    let height = 40;
+    let before = draw(&app, WIDTH, height);
+    clicked(&mut app, click(row_of(&before, "Cmd 1 subject")));
+    app.took(the_detail(false));
+    let open = draw(&app, WIDTH, height);
+    println!("{open:#?}");
+    clicked(&mut app, click(row_of(&open, "more lines")));
+    println!("{:#?}", draw(&app, WIDTH, height));
+}
+
+#[test]
+fn a_fitting_body_that_arrives_after_the_open_keeps_the_head_row() {
+    for way in ["Enter", "Right", "a click", "Ctrl-O"] {
+        let mut app = app_with(a_run_and_turns_after(2, 1));
+        let before = draw(&app, WIDTH, HEIGHT);
+        let at = row_of(&before, "▸ 2 tools");
+        match way {
+            "a click" => pressed(&mut app, vec![click(at)]),
+            "Ctrl-O" => pressed(&mut app, vec![ctrl('o')]),
+            _ => {
+                pressed(&mut app, vec![key(KeyCode::Tab)]);
+                while app.cursor != Some(the_run()) {
+                    app.event(key(KeyCode::Up));
+                    draw(&app, WIDTH, HEIGHT);
+                }
+                let code = if way == "Enter" {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Right
+                };
+                app.event(key(code));
+            }
+        }
+        let reading = draw(&app, WIDTH, HEIGHT);
+        assert_eq!(row_of(&reading, "▾ "), at, "{way}: {reading:#?}");
+        assert!(
+            reading.iter().any(|row| row.contains("reading the steps…")),
+            "{way}"
+        );
+        app.took(run_steps(2));
+        let screen = draw(&app, WIDTH, HEIGHT);
+        assert_eq!(row_of(&screen, "▾ "), at, "{way}: {screen:#?}");
+        assert_eq!(
+            row_of(&screen, "Cmd 2 subject"),
+            at + 2,
+            "{way}: {screen:#?}"
+        );
+    }
 }
