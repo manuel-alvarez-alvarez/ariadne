@@ -6,8 +6,95 @@
 //! wide character draws the two columns it takes and a multi-code-point
 //! emoji sequence is always kept or dropped whole.
 
+use ratatui::style::{Color, Style};
+use ratatui::text::Span;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+/// The mark a row that a wrap split carries where its text goes on, so a
+/// copy of a selection joins it to the row above (008, rule 68): `space`
+/// where a space stood at the cut. It draws no cell. It is the colour of the
+/// underline of an empty span, which no text has.
+pub(crate) fn joined(space: bool) -> Span<'static> {
+    Span::styled(
+        "",
+        Style::new().underline_color(Color::Indexed(u8::from(space))),
+    )
+}
+
+/// What joins the row of `span` to the row above, where `span` is the mark
+/// of [`joined`]: a space or nothing.
+pub(crate) fn join_of(span: &Span<'_>) -> Option<&'static str> {
+    if !span.content.is_empty() {
+        return None;
+    }
+    match span.style.underline_color {
+        Some(Color::Indexed(0)) => Some(""),
+        Some(Color::Indexed(1)) => Some(" "),
+        _ => None,
+    }
+}
+
+/// Where the text is in an escape sequence of the source (ECMA-48): a CSI
+/// sequence, `ESC [` or C1 `CSI` to its final byte; a control string, `ESC`
+/// with `P` (DCS), `]` (OSC), `X` (SOS), `^` (PM) or `_` (APC), or its C1
+/// form, to BEL, `ESC \` or C1 `ST`; and any other one, `ESC` and the
+/// character after it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Escape {
+    None,
+    Started,
+    Csi,
+    /// In a control string, to its terminator.
+    String,
+    /// In a control string, after an `ESC` that may start its terminator.
+    StringEnding,
+}
+
+impl Escape {
+    /// Take `grapheme`, and say whether it is text outside every sequence.
+    pub(crate) fn next(&mut self, grapheme: &str) -> bool {
+        let first = grapheme.chars().next().unwrap_or(' ');
+        let (next, text) = match (*self, first) {
+            (Self::None, '\x1b') => (Self::Started, false),
+            (Self::None, '\u{9b}') => (Self::Csi, false),
+            (Self::None, '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}') => {
+                (Self::String, false)
+            }
+            (Self::None, _) => (Self::None, true),
+            (Self::Started, '[') => (Self::Csi, false),
+            (Self::Started, 'P' | ']' | 'X' | '^' | '_') => (Self::String, false),
+            (Self::Started, _) => (Self::None, false),
+            (Self::Csi, '\x40'..='\x7e') => (Self::None, false),
+            (Self::Csi, _) => (Self::Csi, false),
+            (Self::String, '\x07' | '\u{9c}') => (Self::None, false),
+            (Self::String, '\x1b') => (Self::StringEnding, false),
+            (Self::String, _) => (Self::String, false),
+            (Self::StringEnding, '\\') => (Self::None, false),
+            // An `ESC` that is not the terminator starts a new sequence.
+            (Self::StringEnding, _) => {
+                *self = Self::Started;
+                return self.next(grapheme);
+            }
+        };
+        *self = next;
+        text
+    }
+}
+
+/// `text` without the escape sequences of its source and without the
+/// control characters the screen does not draw, but for its line breaks and
+/// tabs.
+pub(crate) fn strip_escapes(text: &str) -> String {
+    let mut escape = Escape::None;
+    text.graphemes(true)
+        .filter(|grapheme| {
+            let text = escape.next(grapheme);
+            text && (!grapheme.contains(char::is_control)
+                || matches!(*grapheme, "\n" | "\r\n" | "\t"))
+        })
+        .collect()
+}
 
 /// The columns `text` draws.
 pub(crate) fn width(text: &str) -> usize {
@@ -169,23 +256,41 @@ fn detab(line: &str) -> String {
 /// rows, so no character of it is lost past the edge. The space after a word
 /// takes no room at the end of a row, where it is not drawn.
 pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
+    wrap_joined(text, width)
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect()
+}
+
+/// [`wrap`], with how each row joins the row above it: `None` where a line
+/// of `text` starts it, else whether a space stood at the cut.
+pub(crate) fn wrap_joined(text: &str, width: usize) -> Vec<(String, Option<bool>)> {
     let width = width.max(1);
     let mut out = Vec::new();
     for source in text.split('\n') {
         let source = detab(source);
         let mut line = String::new();
         let mut used = 0usize;
+        let mut join = None;
+        // A space that a full row had no room for still stands at the cut.
+        let mut dropped = false;
+        // The row so far ends, and the next one goes on from it.
+        let mut cut = |line: &mut String, join: &mut Option<bool>, dropped: &mut bool| {
+            let space = line.ends_with(char::is_whitespace) || std::mem::take(dropped);
+            out.push((std::mem::take(line).trim_end().to_string(), join.take()));
+            *join = Some(space);
+        };
         for word in source.split_inclusive(char::is_whitespace) {
             let body = word.trim_end();
             if body.width() <= width && used > 0 && used + body.width() > width {
-                out.push(std::mem::take(&mut line).trim_end().to_string());
+                cut(&mut line, &mut join, &mut dropped);
                 used = 0;
             }
             if body.width() > width {
                 for grapheme in body.graphemes(true) {
                     let columns = grapheme.width();
                     if used > 0 && used + columns > width {
-                        out.push(std::mem::take(&mut line).trim_end().to_string());
+                        cut(&mut line, &mut join, &mut dropped);
                         used = 0;
                     }
                     used += columns;
@@ -195,13 +300,15 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
                 if used + space.width() <= width {
                     used += space.width();
                     line.push_str(space);
+                } else {
+                    dropped = !space.is_empty();
                 }
                 continue;
             }
             used += word.width();
             line.push_str(word);
         }
-        out.push(line.trim_end().to_string());
+        out.push((line.trim_end().to_string(), join));
     }
     out
 }
@@ -243,6 +350,71 @@ mod tests {
             wrap("one abcdefgh two", 3),
             ["one", "abc", "def", "gh", "two"]
         );
+    }
+
+    /// A long word whose last part fills its row keeps the space after it
+    /// in the mark of the next row, so a copy keeps the two words apart.
+    #[test]
+    fn a_space_that_a_full_row_drops_still_joins_the_next_row() {
+        assert_eq!(
+            wrap_joined("abcdef gh", 3),
+            [
+                ("abc".to_string(), None),
+                ("def".to_string(), Some(false)),
+                ("gh".to_string(), Some(true)),
+            ]
+        );
+        assert_eq!(
+            wrap_joined("ab cd", 2),
+            [("ab".to_string(), None), ("cd".to_string(), Some(true))]
+        );
+    }
+
+    /// The space stays pending until a cut takes it, also where the next
+    /// word is too long for a row on its own.
+    #[test]
+    fn a_dropped_space_waits_for_the_cut_of_a_long_next_word() {
+        let rows = wrap_joined("abcdef ghijkl", 3);
+        assert_eq!(
+            rows,
+            [
+                ("abc".to_string(), None),
+                ("def".to_string(), Some(false)),
+                ("ghi".to_string(), Some(true)),
+                ("jkl".to_string(), Some(false)),
+            ]
+        );
+    }
+
+    /// Each control string goes whole, to its terminator, in its 7-bit and
+    /// its 8-bit form, and the text after it stays.
+    #[test]
+    fn every_control_string_goes_to_its_terminator() {
+        for sequence in [
+            "\x1bP1$r0m\x1b\\",
+            "\x1b]0;title\x07",
+            "\x1b]8;;https://a.test\x1b\\",
+            "\x1bXsos\x1b\\",
+            "\x1b^pm\x1b\\",
+            "\x1b_apc\x1b\\",
+            "\u{90}dcs\u{9c}",
+            "\u{9d}osc\u{9c}",
+            "\x1b[1;31m",
+            "\u{9b}2J",
+            "\x1b7",
+        ] {
+            assert_eq!(
+                strip_escapes(&format!("a{sequence}b")),
+                "ab",
+                "{sequence:?}"
+            );
+        }
+        assert_eq!(
+            strip_escapes("a\x1bPq\x1b[31mb"),
+            "ab",
+            "an ESC ends a string"
+        );
+        assert_eq!(strip_escapes("one\ttwo\nthree"), "one\ttwo\nthree");
     }
 
     /// An empty string wraps and clips to nothing, never a lone ellipsis or

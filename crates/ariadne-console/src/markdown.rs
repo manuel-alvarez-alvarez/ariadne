@@ -94,10 +94,10 @@ impl Memo {
 /// Wrap prose without interpreting its Markdown. Delimiters affect only style.
 pub(crate) fn plain(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     let (text, regions) = trust_regions(text);
-    if regions.is_empty() {
-        return crate::wrap::wrap(&text, width)
+    if regions.is_empty() && crate::link::find(&text).is_empty() {
+        return crate::wrap::wrap_joined(&text, width)
             .into_iter()
-            .map(|line| Line::styled(line, style))
+            .map(|(line, join)| joined(Line::styled(line, style), join))
             .collect();
     }
     // Expand tabs before wrapping, as wrap::wrap does. Keep source trust
@@ -133,10 +133,12 @@ pub(crate) fn plain(text: &str, width: usize, style: Style) -> Vec<Line<'static>
             }
         }
     }
+    // A bare URL is a link to itself, also where a wrap cuts it.
+    let urls = crate::link::find(&expanded);
     let mut offset = 0;
-    crate::wrap::wrap(&expanded, width)
+    crate::wrap::wrap_joined(&expanded, width)
         .into_iter()
-        .map(|part| {
+        .map(|(part, join)| {
             // Wrapped rows are contiguous slices; only trailing whitespace is
             // omitted. Search from the previous row to skip that whitespace.
             let start = offset
@@ -146,7 +148,7 @@ pub(crate) fn plain(text: &str, width: usize, style: Style) -> Vec<Line<'static>
             let end = start + part.len();
             offset = end;
             let mut cuts = vec![start, end];
-            for region in &expanded_regions {
+            for region in expanded_regions.iter().chain(&urls) {
                 cuts.extend(
                     [region.start, region.end]
                         .into_iter()
@@ -158,7 +160,7 @@ pub(crate) fn plain(text: &str, width: usize, style: Style) -> Vec<Line<'static>
             let spans: Vec<_> = cuts
                 .windows(2)
                 .map(|pair| {
-                    let style = if expanded_regions
+                    let mut style = if expanded_regions
                         .iter()
                         .any(|region| region.contains(&pair[0]))
                     {
@@ -166,12 +168,24 @@ pub(crate) fn plain(text: &str, width: usize, style: Style) -> Vec<Line<'static>
                     } else {
                         style
                     };
+                    if let Some(url) = urls.iter().find(|url| url.contains(&pair[0])) {
+                        style = style.patch(crate::link::style(&expanded[url.clone()]));
+                    }
                     Span::styled(expanded[pair[0]..pair[1]].to_string(), style)
                 })
                 .collect();
-            Line::from(spans)
+            joined(Line::from(spans), join)
         })
         .collect()
+}
+
+/// `line`, with the mark of the row above it that it goes on from, where
+/// it does.
+fn joined(mut line: Line<'static>, join: Option<bool>) -> Line<'static> {
+    if let Some(space) = join {
+        line.spans.insert(0, crate::wrap::joined(space));
+    }
+    line
 }
 
 /// The first line of prose, clipped after removing presentation delimiters.
@@ -303,6 +317,9 @@ struct Writer {
     highlight: Option<Highlight>,
     table: Option<Table>,
     links: Vec<Link>,
+    /// How the next row of a paragraph joins the row above it: whether a
+    /// space stood at the cut. `None` where it starts its paragraph.
+    join: Option<bool>,
 }
 
 struct Item {
@@ -328,14 +345,26 @@ struct Table {
 struct Cell {
     text: String,
     regions: Vec<std::ops::Range<usize>>,
+    /// The text of each link of the cell, and its target.
+    links: Vec<(std::ops::Range<usize>, String)>,
 }
 
 impl Cell {
-    fn append(&mut self, text: &str, untrusted: bool) {
+    /// Add `text` to the cell: the text of a link to `link` where it has
+    /// one, else text whose bare URLs link to themselves.
+    fn append(&mut self, text: &str, untrusted: bool, link: Option<&str>) {
         let start = self.text.len();
         self.text.push_str(text);
         if untrusted {
             self.regions.push(start..self.text.len());
+        }
+        match link {
+            Some(link) => self.links.push((start..self.text.len(), link.to_string())),
+            None => self.links.extend(
+                crate::link::find(text)
+                    .into_iter()
+                    .map(|url| (start + url.start..start + url.end, text[url].to_string())),
+            ),
         }
     }
 
@@ -349,11 +378,16 @@ impl Cell {
                     if ch != ' ' {
                         offset += self.text[offset..].find(ch).unwrap_or(0);
                     }
-                    let style = if self.regions.iter().any(|range| range.contains(&offset)) {
+                    let mut style = if self.regions.iter().any(|range| range.contains(&offset)) {
                         base.patch(crate::theme::UNTRUSTED)
                     } else {
                         base
                     };
+                    if let Some((_, url)) =
+                        self.links.iter().find(|(range, _)| range.contains(&offset))
+                    {
+                        style = style.patch(crate::link::style(url));
+                    }
                     if spans.last().is_some_and(|span| span.style == style) {
                         spans.last_mut().unwrap().content.to_mut().push(ch);
                     } else {
@@ -388,7 +422,32 @@ impl Writer {
     fn run_prose(mut self, text: &str, regions: &[std::ops::Range<usize>]) -> Vec<Line<'static>> {
         let options =
             Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+        let inside = |range: &std::ops::Range<usize>| {
+            regions.iter().any(|region| {
+                range.start < region.start && region.start < range.end
+                    || range.start < region.end && region.end < range.end
+            })
+        };
+        let trusted = |at: usize| regions.iter().any(|region| region.contains(&at));
+        // The parser splits one run of text at an entity, as `&amp;` in a
+        // URL. Text events that touch, in one state of trust, are one, so a
+        // bare URL keeps its whole target.
+        let mut events: Vec<(Event<'_>, std::ops::Range<usize>)> = Vec::new();
         for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+            if let (Event::Text(next), Some((Event::Text(held), last))) =
+                (&event, events.last_mut())
+                && last.end == range.start
+                && !inside(last)
+                && !inside(&range)
+                && trusted(last.start) == trusted(range.start)
+            {
+                *held = format!("{held}{next}").into();
+                last.end = range.end;
+                continue;
+            }
+            events.push((event, range));
+        }
+        for (event, range) in events {
             self.untrusted = regions.iter().any(|region| region.contains(&range.start));
             if let Event::Text(value) | Event::Html(value) | Event::InlineHtml(value) = &event
                 && value.as_ref() == &text[range.clone()]
@@ -429,27 +488,37 @@ impl Writer {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
             Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                if self.in_table_cell(&text) {
-                    return;
-                }
                 if let Some(link) = self.links.last_mut() {
                     link.text.push_str(&text);
+                }
+                if self.in_table_cell(&text) {
+                    return;
                 }
                 if self.code {
                     for line in text.lines() {
                         self.verbatim(line);
                     }
+                } else if self.links.is_empty() {
+                    // A bare URL is a link to itself.
+                    let mut at = 0;
+                    for url in crate::link::find(&text) {
+                        self.push(&text[at..url.start], self.style);
+                        let linked = self.style.patch(crate::link::style(&text[url.clone()]));
+                        self.push(&text[url.clone()], linked);
+                        at = url.end;
+                    }
+                    self.push(&text[at..], self.style);
                 } else {
                     self.push(&text, self.style);
                 }
             }
             Event::Code(code) => {
+                if let Some(link) = self.links.last_mut() {
+                    link.text.push_str(&code);
+                }
                 // A code span keeps its backticks in a table cell as in text.
                 if self.in_table_cell(&format!("`{code}`")) {
                     return;
-                }
-                if let Some(link) = self.links.last_mut() {
-                    link.text.push_str(&code);
                 }
                 self.push(&format!("`{code}`"), CODE);
             }
@@ -597,10 +666,21 @@ impl Writer {
             TagEnd::Strong => self.style = self.style.remove_modifier(Modifier::BOLD),
             TagEnd::Strikethrough => self.style = self.style.remove_modifier(Modifier::CROSSED_OUT),
             TagEnd::Link | TagEnd::Image => {
-                if let Some(link) = self.links.pop()
-                    && link.text != link.destination
-                {
-                    self.push(&format!(" ({})", link.destination), MARK);
+                let Some(link) = self.links.pop() else {
+                    return;
+                };
+                if link.text == link.destination {
+                    return;
+                }
+                // In a table the destination goes in the cell, as a link.
+                if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
+                    cell.append(" ", self.untrusted, None);
+                    let shown = format!("({})", link.destination);
+                    cell.append(&shown, self.untrusted, Some(&link.destination));
+                } else {
+                    self.push(" ", MARK);
+                    let linked = MARK.patch(crate::link::style(&link.destination));
+                    self.push(&format!("({})", link.destination), linked);
                 }
             }
             _ => {}
@@ -614,11 +694,17 @@ impl Writer {
         let Some(cell) = &mut table.cell else {
             return false;
         };
-        cell.append(text, self.untrusted);
+        let link = self.links.last().map(|link| link.destination.as_str());
+        cell.append(text, self.untrusted, link);
         true
     }
 
     fn push(&mut self, text: &str, style: Style) {
+        // The text of a link draws as a link to its target.
+        let style = match self.links.last() {
+            Some(link) => style.patch(crate::link::style(&link.destination)),
+            None => style,
+        };
         if !text.is_empty() {
             self.pending.push(Span::styled(
                 text.to_string(),
@@ -662,6 +748,9 @@ impl Writer {
             let start = text.len() - rest.len();
             let (part, next) = cut(rest, self.width.saturating_sub(prefix.width()).max(1));
             let mut spans = vec![Span::styled(prefix.clone(), MARK)];
+            if !first_line {
+                spans.push(crate::wrap::joined(false));
+            }
             spans.extend(
                 styled(text, start..start + part.len(), &runs)
                     .into_iter()
@@ -683,6 +772,7 @@ impl Writer {
     }
 
     fn flush(&mut self) {
+        self.join = None;
         if self.pending.is_empty() {
             return;
         }
@@ -690,45 +780,55 @@ impl Writer {
         let mut spans = Vec::new();
         let mut used = 0;
         let mut first_line = true;
-        for span in std::mem::take(&mut self.pending) {
-            for word in words(&span.content) {
-                if word.trim().is_empty() {
-                    let prefix = if first_line { &first } else { &rest };
-                    if used > 0 && word.width() <= self.room(prefix, used) {
-                        used += word.width();
-                        spans.push(Span::styled(word, span.style));
-                    }
-                    continue;
+        // A word is the text between spaces, whatever spans it crosses: a
+        // link and the stop after it wrap as one word.
+        for mut word in tokens(std::mem::take(&mut self.pending)) {
+            if word.iter().all(|(text, _)| text.trim().is_empty()) {
+                let prefix = if first_line { &first } else { &rest };
+                let width = parts_width(&word);
+                if used > 0 && width <= self.room(prefix, used) {
+                    used += width;
+                    spans.extend(
+                        word.into_iter()
+                            .map(|(text, style)| Span::styled(text, style)),
+                    );
                 }
-                let mut word = word.as_str();
-                loop {
-                    let prefix = if first_line { &first } else { &rest };
-                    let room = self.room(prefix, used);
-                    if used > 0 && (word.width() > room || used + prefix.width() >= self.width) {
-                        trim_space(&mut spans);
-                        self.emit(&mut spans, prefix);
-                        used = 0;
-                        first_line = false;
-                        continue;
-                    }
-                    if word.width() <= room {
-                        used += word.width();
-                        spans.push(Span::styled(word.to_string(), span.style));
-                        break;
-                    }
-                    let (part, next) = cut(word, room);
-                    spans.push(Span::styled(part, span.style));
+                continue;
+            }
+            loop {
+                let prefix = if first_line { &first } else { &rest };
+                let room = self.room(prefix, used);
+                let width = parts_width(&word);
+                if used > 0 && (width > room || used + prefix.width() >= self.width) {
+                    trim_space(&mut spans);
                     self.emit(&mut spans, prefix);
+                    self.join = Some(true);
                     used = 0;
                     first_line = false;
-                    word = next.expect("a full line leaves text");
+                    continue;
                 }
+                if width <= room {
+                    used += width;
+                    spans.extend(
+                        word.into_iter()
+                            .map(|(text, style)| Span::styled(text, style)),
+                    );
+                    break;
+                }
+                let (head, tail) = cut_parts(word, room);
+                spans.extend(head);
+                self.emit(&mut spans, prefix);
+                self.join = Some(false);
+                used = 0;
+                first_line = false;
+                word = tail;
             }
         }
         trim_space(&mut spans);
         if !spans.is_empty() {
             self.emit(&mut spans, if first_line { &first } else { &rest });
         }
+        self.join = None;
     }
 
     fn blank(&mut self) {
@@ -776,6 +876,9 @@ impl Writer {
         let mut line = Vec::new();
         if !prefix.is_empty() {
             line.push(Span::styled(prefix.to_string(), MARK));
+        }
+        if let Some(space) = self.join.take() {
+            line.push(crate::wrap::joined(space));
         }
         line.append(spans);
         self.lines.push(Line::from(line));
@@ -1225,6 +1328,62 @@ fn trim_space(spans: &mut Vec<Span<'static>>) {
     }
 }
 
+/// The words of `spans`, each with the styled parts it is made of: a run of
+/// text with no space, or a run of spaces, across the edges of the spans.
+fn tokens(spans: Vec<Span<'static>>) -> Vec<Vec<(String, Style)>> {
+    let mut tokens: Vec<Vec<(String, Style)>> = Vec::new();
+    let mut last_space = None;
+    for span in spans {
+        for word in words(&span.content) {
+            let space = word.starts_with(char::is_whitespace);
+            match tokens.last_mut() {
+                Some(token) if last_space == Some(space) => token.push((word, span.style)),
+                _ => tokens.push(vec![(word, span.style)]),
+            }
+            last_space = Some(space);
+        }
+    }
+    tokens
+}
+
+/// The columns the parts of a word draw.
+fn parts_width(parts: &[(String, Style)]) -> usize {
+    parts.iter().map(|(text, _)| text.width()).sum()
+}
+
+/// The parts of a word wider than `room`, cut between graphemes: the spans
+/// that fit `room`, and the parts left. A first grapheme wider than `room`
+/// is kept, so each cut makes progress.
+fn cut_parts(
+    parts: Vec<(String, Style)>,
+    room: usize,
+) -> (Vec<Span<'static>>, Vec<(String, Style)>) {
+    let mut head = Vec::new();
+    let mut used = 0;
+    let mut parts = parts.into_iter();
+    while let Some((text, style)) = parts.next() {
+        if used + text.width() <= room {
+            used += text.width();
+            head.push(Span::styled(text, style));
+            continue;
+        }
+        let mut tail = Vec::new();
+        if room > used || head.is_empty() {
+            let (part, rest) = cut(&text, room.saturating_sub(used));
+            let rest = rest.map(str::to_string);
+            if !part.is_empty() {
+                head.push(Span::styled(part, style));
+            }
+            tail.extend(rest.map(|rest| (rest, style)));
+        } else {
+            tail.push((text, style));
+        }
+        tail.extend(parts);
+        return (head, tail);
+    }
+    (head, Vec::new())
+}
+
 fn words(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -1401,6 +1560,29 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_url_with_an_entity_keeps_its_whole_target() {
+        let lines = render("see https://example.com/?a=1&amp;b=2 now", 80);
+        let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 80, 3));
+        ratatui::widgets::Widget::render(
+            ratatui::widgets::Paragraph::new(lines),
+            buffer.area,
+            &mut buffer,
+        );
+        let targets: Vec<String> = buffer
+            .content()
+            .iter()
+            .filter_map(|cell| crate::link::target(cell.underline_color))
+            .collect();
+        assert!(!targets.is_empty());
+        assert!(
+            targets
+                .iter()
+                .all(|url| url == "https://example.com/?a=1&b=2"),
+            "{targets:?}"
+        );
+    }
+
+    #[test]
     fn links_keep_their_destination_once() {
         assert_eq!(
             text(&render(
@@ -1409,6 +1591,59 @@ mod tests {
             )),
             ["docs (https://example.com) https://example.com"]
         );
+    }
+
+    /// A link and the stop after it are one word: where the stop does not
+    /// fit the row, the link goes to the next row with it, whole.
+    #[test]
+    fn a_url_that_ends_a_sentence_wraps_with_its_stop() {
+        for source in [
+            "aaaa https://x.test/y.",
+            "aaaa [https://x.test/y](https://x.test/y).",
+        ] {
+            let lines = render(source, 20);
+            assert_eq!(text(&lines), ["aaaa", "https://x.test/y."], "{source}");
+            let url = lines[1]
+                .spans
+                .iter()
+                .find(|span| span.content.contains("https"))
+                .unwrap();
+            assert!(
+                url.style.add_modifier.contains(Modifier::UNDERLINED),
+                "{source}"
+            );
+        }
+    }
+
+    /// A link and a bare URL in a table cell keep their underline and their
+    /// target, and an autolink shows its URL once.
+    #[test]
+    fn a_link_in_a_table_cell_keeps_its_target() {
+        let lines = render(
+            "| a | b |\n|---|---|\n| [docs](https://a.test/d) | see https://b.test/x |\n| <https://c.test/> | x |",
+            80,
+        );
+        let joined = text(&lines).join("\n");
+        assert!(joined.contains("docs (https://a.test/d)"), "{joined}");
+        assert_eq!(joined.matches("https://c.test/").count(), 1, "{joined}");
+        for (shown, url) in [
+            ("docs", "https://a.test/d"),
+            ("(https://a.test/d)", "https://a.test/d"),
+            ("https://b.test/x", "https://b.test/x"),
+            ("https://c.test/", "https://c.test/"),
+        ] {
+            let span = lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .find(|span| span.content.contains(shown))
+                .unwrap_or_else(|| panic!("{shown}: {lines:#?}"));
+            assert_eq!(
+                span.style.underline_color,
+                crate::link::style(url).underline_color,
+                "{shown}"
+            );
+            assert!(span.style.underline_color.is_some(), "{shown}");
+        }
     }
 
     #[test]
@@ -1705,7 +1940,8 @@ mod tests {
             ["head", "        tab", "", "  one two", "three", "tail"]
         );
         assert_eq!(lines[1].spans[0].style.bg, Some(Color::DarkGray));
-        assert_eq!(lines[4].spans[0].style.bg, Some(Color::DarkGray));
+        // The row a wrap cut goes on after the mark that joins it.
+        assert_eq!(lines[4].spans[1].style.bg, Some(Color::DarkGray));
         assert_eq!(lines[5].spans[0].style.bg, None);
     }
 

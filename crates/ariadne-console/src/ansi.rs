@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use ratatui::Terminal;
 use ratatui::backend::{Backend, ClearType, WindowSize};
-use ratatui::buffer::Cell;
+use ratatui::buffer::{Cell, CellDiffOption};
 use ratatui::layout::{Position, Size};
 use ratatui::style::{Color, Modifier};
 use unicode_width::UnicodeWidthStr;
@@ -111,7 +111,9 @@ impl<W: Write> Backend for AnsiBackend<W> {
         let mut bg = Color::Reset;
         let mut modifier = Modifier::empty();
         let mut last: Option<Position> = None;
-        for (x, y, cell) in content {
+        // The links of the cells it draws, as OSC 8 links.
+        let cells = crate::link::mark_cells(content);
+        for (x, y, cell) in cells.iter().map(|(x, y, cell)| (*x, *y, cell)) {
             let at = Position { x, y };
             // The cursor is where the last symbol left it only when this
             // cell is the very next one on the same row.
@@ -134,8 +136,12 @@ impl<W: Write> Backend for AnsiBackend<W> {
             let symbol = cell.symbol();
             self.out.write_all(symbol.as_bytes())?;
             // A wide symbol moves the cursor two columns; the cells it
-            // covers are not in `content`, so the next one is a move.
-            let advanced = u16::try_from(symbol.width()).unwrap_or(u16::MAX);
+            // covers are not in `content`, so the next one is a move. A
+            // symbol in a link says the width it draws.
+            let advanced = match cell.diff_option {
+                CellDiffOption::ForcedWidth(width) => width.get(),
+                _ => u16::try_from(symbol.width()).unwrap_or(u16::MAX),
+            };
             self.cursor = Position {
                 x: x.saturating_add(advanced).min(width),
                 y,

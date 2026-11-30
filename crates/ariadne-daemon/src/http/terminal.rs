@@ -47,7 +47,7 @@ use ariadne_console::ansi::{FULL_SCREEN_OFF, FULL_SCREEN_ON, TITLE_RESTORE, titl
 use ariadne_console::app::{App, Frame, HISTORY_PAGE, Host, drive, reach_back, session_name};
 use ariadne_console::trajectory::Printer;
 use ariadne_console::{AnsiBackend, Window};
-use ariadne_core::SessionStatus;
+use ariadne_core::{Seat, SessionStatus};
 
 use super::AppState;
 use super::console;
@@ -117,14 +117,17 @@ async fn run(state: AppState, id: String, socket: WebSocket) -> Result<()> {
     let forwarder = tokio::spawn(forward(drain, outbound));
     let _ = bytes.send(status_frame(&state, &id).await);
     let _ = bytes.send(Message::binary(FULL_SCREEN_ON.to_vec()));
-    let (name, model) = names_of(&state, &id).await;
+    let names = names_of(&state, &id).await;
+    let name = names.name;
     if !name.is_empty() {
         let _ = bytes.send(Message::binary(title(&name)));
     }
 
     let mut terminal = AnsiBackend::full_screen(Pipe::new(bytes.clone()), window.clone())?;
     let mut app = App::new(&id);
-    app.stored_model(&model);
+    app.stored_model(&names.model);
+    app.seat(names.seat, names.step.as_deref());
+    app.host(&names.host);
     let mut posts = Posts {
         state: state.clone(),
         id: id.clone(),
@@ -155,22 +158,48 @@ async fn run(state: AppState, id: String, socket: WebSocket) -> Result<()> {
     outcome
 }
 
-/// The name of the session, which titles the window: as `ariadne session ls`
-/// shows it and the console of `ariadne attach` names it, the title behind
-/// it, its seat and its step, and the model the session row stores, which the
-/// status row names where the agent reports none. A session the store does
-/// not know has neither.
-async fn names_of(state: &AppState, id: &str) -> (String, String) {
+/// What the console names of the session, as the console of `ariadne
+/// attach` names it.
+#[derive(Default)]
+struct Names {
+    /// The name of the session, which titles the window: as `ariadne session
+    /// ls` shows it, the title behind it, its seat and its step.
+    name: String,
+    /// The model the session row stores, which the status row names where
+    /// the agent reports none.
+    model: String,
+    seat: Option<Seat>,
+    step: Option<String>,
+    /// The host the session runs on, which the sidebar names: the host of
+    /// its task, `local` for a task on this daemon and for a session with no
+    /// task.
+    host: String,
+}
+
+/// The names of the session. A session the store does not know has none.
+async fn names_of(state: &AppState, id: &str) -> Names {
     let Ok(session) = state.store.get_session(id).await else {
-        return Default::default();
+        return Names::default();
     };
     let title = crate::acp_sessions::title_of(state, &session).await;
+    let host = match &session.task_id {
+        Some(task) => state
+            .store
+            .get_task(task)
+            .await
+            .ok()
+            .and_then(|task| task.host),
+        None => None,
+    };
     match session_dto_of(&state.store, session).await {
-        Ok(row) => (
-            session_name(title.as_deref(), row.seat, row.step.as_deref()),
-            row.model,
-        ),
-        Err(_) => Default::default(),
+        Ok(row) => Names {
+            name: session_name(title.as_deref(), row.seat, row.step.as_deref()),
+            model: row.model,
+            seat: row.seat,
+            step: row.step,
+            host: host.unwrap_or_else(|| ariadne_api::tasks::LOCAL_HOST.to_string()),
+        },
+        Err(_) => Names::default(),
     }
 }
 
@@ -239,54 +268,66 @@ impl Drop for Pipe {
 
 /// The client's messages as the events the console loop reads: a key, a
 /// paste, a mouse event, a resize. The size is set on the window before the resize event
-/// goes out, so the redraw it causes is at the new size. The socket closing,
+/// goes out, so the redraw it causes is at the new size. A click is a press
+/// and a release of the left button: the console acts on a click at the
+/// release, so a press alone is the start of a drag. The socket closing,
 /// or a frame that is not a message of the protocol, ends the stream — which
 /// ends the console.
 fn events(
     inbound: SplitStream<WebSocket>,
     window: Window,
 ) -> impl Stream<Item = io::Result<TermEvent>> {
-    inbound.filter_map(move |message| {
-        let window = window.clone();
-        async move {
-            let text = match message {
-                Ok(Message::Text(text)) => text,
-                Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_)) => return None,
-                Ok(Message::Close(_)) => {
-                    return Some(Err(io::Error::other("the client closed the socket")));
-                }
-                Err(error) => return Some(Err(io::Error::other(error))),
-            };
-            let message: TerminalClientMessage = match serde_json::from_str(&text) {
-                Ok(message) => message,
-                Err(error) => return Some(Err(io::Error::other(error))),
-            };
-            Some(Ok(match message {
-                TerminalClientMessage::Resize { cols, rows } => {
-                    // An emulator not yet laid out reports no rows at all,
-                    // and ratatui makes room under a viewport on a terminal
-                    // of no rows for ever: the smallest terminal is one cell.
-                    let (cols, rows) = (cols.max(1), rows.max(1));
-                    window.set(cols, rows);
-                    TermEvent::Resize(cols, rows)
-                }
-                TerminalClientMessage::Key { code, modifiers } => {
-                    TermEvent::Key(KeyEvent::new(key_code(code), key_modifiers(&modifiers)))
-                }
-                TerminalClientMessage::Paste { text } => TermEvent::Paste(text),
-                TerminalClientMessage::Mouse { kind, col, row } => TermEvent::Mouse(MouseEvent {
-                    kind: match kind {
-                        TerminalMouse::WheelUp => MouseEventKind::ScrollUp,
-                        TerminalMouse::WheelDown => MouseEventKind::ScrollDown,
-                        TerminalMouse::Click => MouseEventKind::Down(MouseButton::Left),
+    inbound
+        .filter_map(move |message| {
+            let window = window.clone();
+            async move {
+                let text = match message {
+                    Ok(Message::Text(text)) => text,
+                    Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_)) => return None,
+                    Ok(Message::Close(_)) => {
+                        return Some(vec![Err(io::Error::other("the client closed the socket"))]);
+                    }
+                    Err(error) => return Some(vec![Err(io::Error::other(error))]),
+                };
+                let message: TerminalClientMessage = match serde_json::from_str(&text) {
+                    Ok(message) => message,
+                    Err(error) => return Some(vec![Err(io::Error::other(error))]),
+                };
+                let mouse = |kind, column, row| {
+                    TermEvent::Mouse(MouseEvent {
+                        kind,
+                        column,
+                        row,
+                        modifiers: KeyModifiers::NONE,
+                    })
+                };
+                Some(vec![Ok(match message {
+                    TerminalClientMessage::Resize { cols, rows } => {
+                        // An emulator not yet laid out reports no rows at all,
+                        // and ratatui makes room under a viewport on a terminal
+                        // of no rows for ever: the smallest terminal is one cell.
+                        let (cols, rows) = (cols.max(1), rows.max(1));
+                        window.set(cols, rows);
+                        TermEvent::Resize(cols, rows)
+                    }
+                    TerminalClientMessage::Key { code, modifiers } => {
+                        TermEvent::Key(KeyEvent::new(key_code(code), key_modifiers(&modifiers)))
+                    }
+                    TerminalClientMessage::Paste { text } => TermEvent::Paste(text),
+                    TerminalClientMessage::Mouse { kind, col, row } => match kind {
+                        TerminalMouse::WheelUp => mouse(MouseEventKind::ScrollUp, col, row),
+                        TerminalMouse::WheelDown => mouse(MouseEventKind::ScrollDown, col, row),
+                        TerminalMouse::Click => {
+                            return Some(vec![
+                                Ok(mouse(MouseEventKind::Down(MouseButton::Left), col, row)),
+                                Ok(mouse(MouseEventKind::Up(MouseButton::Left), col, row)),
+                            ]);
+                        }
                     },
-                    column: col,
-                    row,
-                    modifiers: KeyModifiers::NONE,
-                }),
-            }))
-        }
-    })
+                })])
+            }
+        })
+        .flat_map(futures_util::stream::iter)
 }
 
 fn key_code(key: TerminalKey) -> KeyCode {

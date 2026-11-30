@@ -13,7 +13,7 @@ use crate::wrap;
 use super::{App, Item, StepDto, draw::subagent_mark};
 
 /// What the bar calls the session's own transcript.
-const MAIN: &str = "main";
+pub(super) const MAIN: &str = "main";
 /// The fewest columns a cut name keeps. Where the tabs do not fit with
 /// their names cut to it, the bar shows the tabs round the active one.
 const LEAST_NAME: usize = 4;
@@ -187,10 +187,10 @@ impl App {
     }
 
     /// The strip of links at `width`, with the columns of each link and the
-    /// tab it opens. It links each subagent that runs now and each subagent
-    /// of the newest turn, and the subagent on the screen, after `main` while
-    /// a subagent tab is open. No subagent that qualifies and `main` on the
-    /// screen: no strip.
+    /// tab it opens. It links `main` first, then each subagent that runs now
+    /// and each subagent of the newest turn, and the subagent on the screen.
+    /// Where no subagent qualifies, it links the newest subagent. A session
+    /// with no subagent has no strip.
     /// Names are cut before a link leaves the strip, and the state marks
     /// stay. From five columns, the active tab, its mark and the marks of
     /// the links past the edges fit whole.
@@ -200,15 +200,12 @@ impl App {
             .as_ref()
             .and_then(|view| view.turns().last())
             .map(|turn| turn.id.as_str());
-        let mut tabs = Vec::new();
-        if self.tab.is_some() {
-            tabs.push(Tab {
-                target: None,
-                mark: None,
-                name: MAIN.to_string(),
-                active: false,
-            });
-        }
+        let mut tabs = vec![Tab {
+            target: None,
+            mark: None,
+            name: MAIN.to_string(),
+            active: self.tab.is_none(),
+        }];
         tabs.extend(
             self.subagents()
                 .into_iter()
@@ -228,8 +225,16 @@ impl App {
                     active: self.tab.as_deref() == Some(subagent.subagent_id.as_str()),
                 }),
         );
-        if tabs.is_empty() {
-            return None;
+        // While no subagent qualifies, the newest one keeps a subagent in
+        // reach. A session with no subagent has no strip.
+        if tabs.len() == 1 {
+            let newest = self.subagents().into_iter().next_back()?;
+            tabs.push(Tab {
+                target: Some(newest.subagent_id.clone()),
+                mark: Some(subagent_mark(newest)),
+                name: newest.title.lines().next().unwrap_or_default().to_string(),
+                active: false,
+            });
         }
         let longest = tabs
             .iter()

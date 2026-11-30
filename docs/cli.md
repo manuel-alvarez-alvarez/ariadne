@@ -227,10 +227,11 @@ Some agents start subagents: child agents that do part of the turn, such as
 an explorer that reads the repository. Codex ACP and Claude ACP announce
 them; OpenCode does not.
 
-While the session has a subagent, the top row of the screen is a bar of
-tabs: `main`, then one tab for each subagent, in the order they started.
-Each subagent tab has the state mark of the subagent and its name. The
-active tab is in brackets and reversed:
+While a subagent runs or belongs to the newest turn, a strip of tabs shows
+above the input: `main` first, then one tab for each such subagent, in the
+order they started. Each subagent tab has the state mark of the subagent and
+its name. The active tab is in brackets and reversed. The strip does not show
+while the sidebar shows, because the sidebar lists every tab:
 
 ```
 [main] ✓ Explore  ◐ Review
@@ -277,15 +278,18 @@ say:
 
 ```
 ┊ SESSION
+┊ agent · develop
+┊ on local
 ┊ Opus 5.5 · Code
 ┊ $1.42 reported
 ┊
 ┊ CONTEXT
 ┊ ████████░░░░░░░░░░░░
 ┊ 42% · 84k of 200k
-┊ 412k in · 18k out · 380k cached
+┊ ↑412k 92.2% ↓18k
 ┊
 ┊ AGENTS · 1 running
+┊ main
 ┊ ◐ Test engineer           8 steps
 ┊
 ┊ PLAN · 2/4
@@ -293,8 +297,13 @@ say:
 ┊ ◐ Add regression tests
 ```
 
-The cost and the tokens are what the agent reported. Click a subagent to
-open its tab. The subagents come before the plan, so they stay in sight on
+The first rows of `SESSION` are the seat of the session and the host it runs
+on: the host of its task, or `local` for this daemon. The cost and the tokens
+are what the agent reported. The tokens read as the desktop app and the tables
+of the CLI show them: what went in, the share of it that the prompt cache
+served, and what came out. `AGENTS` lists `main` first. Click `main` to go
+back to the main transcript, and click a subagent to open its tab. The open
+tab is reversed. The subagents come before the plan, so they stay in sight on
 a short terminal; where they do not all fit, a last row counts the rest, such
 as `… 2 more · ctrl-n opens each`, and Ctrl-N opens each one. Where the plan
 does not fit, the sidebar always shows the current entry, the entries round
@@ -340,6 +349,17 @@ the item at the cursor is reversed. `?` lists the keys of each zone.
 | `y` | Copies the item at the cursor as `ariadne session logs` prints it, to the clipboard of the terminal (OSC 52) |
 | Home, End | Moves the cursor to the first or the newest turn. End also returns the transcript to its newest line |
 | Enter, on a subagent row | Opens the tab of the subagent |
+
+Drag with the left button in the transcript to select its text. The
+selection is reversed, and when you let go the console copies the text to
+the clipboard of the terminal (OSC 52). Rows that a wrap split join into one
+line, and the copy has no trailing spaces. A drag to the top or the bottom
+row scrolls the transcript. A click acts when you let go of the button, so a
+drag that starts on a turn, a step or a subagent row opens nothing. A new
+click or a key clears the selection. The console in the desktop app selects
+no text this way: its terminal selects text itself. Links
+and URLs in the transcript are underlined, and a terminal that knows OSC 8
+links opens them, often with Ctrl or Cmd and a click.
 
 The wheel scrolls the transcript three lines, in both zones. Over an open
 checklist of the plan, it scrolls the checklist instead. A click on a

@@ -34,6 +34,7 @@ use ariadne_api::trajectory::{
     TrajectoryStreamQuery,
 };
 use ariadne_client::{Client, SseStream};
+use ariadne_console::LinkBackend;
 use ariadne_console::ansi::{TITLE_RESTORE, title};
 use ariadne_console::app::{App, Frame, HISTORY_PAGE, Host, drive, reach_back, session_name};
 use ariadne_console::trajectory::Printer;
@@ -46,8 +47,10 @@ use crate::output::note;
 pub(super) async fn attach(client: &Client, id: &str) -> Result<()> {
     let mut app = App::new(id);
     let row = session_row(client, id).await;
-    if let Some(model) = row.as_ref().map(|row| row.model.as_str()) {
-        app.stored_model(model);
+    if let Some(row) = &row {
+        app.stored_model(&row.model);
+        app.seat(row.seat, row.step.as_deref());
+        app.host(&session_host(client, row).await);
     }
     let name = match &row {
         Some(row) => session_name_of(client, row).await,
@@ -56,7 +59,7 @@ pub(super) async fn attach(client: &Client, id: &str) -> Result<()> {
     // The terminal is held before the screen is drawn, so a terminal that
     // cannot be drawn on at all is still given back.
     let held = Held::take(Screen::default().titled(&name))?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
+    let mut terminal = Terminal::new(LinkBackend(CrosstermBackend::new(std::io::stdout())))?;
     let outcome = drive(
         &mut terminal,
         frames(client, id),
@@ -92,6 +95,16 @@ async fn session_row(client: &Client, id: &str) -> Option<SessionDto> {
 async fn session_name_of(client: &Client, row: &SessionDto) -> String {
     let title = session_title(client, row).await;
     session_name(title.as_deref(), row.seat, row.step.as_deref())
+}
+
+/// The host the session runs on: the host of its task, `local` for a task on
+/// this daemon and for a session with no task.
+async fn session_host(client: &Client, row: &SessionDto) -> String {
+    let host = match &row.task_id {
+        Some(id) => titled::<TaskDto>(client, "tasks", id, |task| task.host).await,
+        None => None,
+    };
+    host.unwrap_or_else(|| ariadne_api::tasks::LOCAL_HOST.to_string())
 }
 
 /// The title `ariadne session ls` shows, found as the daemon finds it: the
@@ -888,6 +901,29 @@ mod tests {
         server.abort();
 
         assert_eq!(name, "task t1 · agent · develop");
+    }
+
+    /// The host the sidebar names is the host of the session's task, and a
+    /// session with no task runs on this daemon.
+    #[tokio::test]
+    async fn the_host_of_the_session_is_the_host_of_its_task() {
+        let mut task = serde_json::to_value(crate::commands::fixtures::task("t1", "g1")).unwrap();
+        task["host"] = json!("build");
+        let router =
+            Router::new().route("/v1/tasks/t1", get(move || async move { axum::Json(task) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = Client::tcp(format!("http://{address}"));
+        let tasked = crate::commands::fixtures::session("s1", "g1", Some("t1"));
+        let untasked = crate::commands::fixtures::session("s2", "g1", None);
+
+        let tasked = session_host(&client, &tasked).await;
+        let untasked = session_host(&client, &untasked).await;
+        server.abort();
+
+        assert_eq!(tasked, "build");
+        assert_eq!(untasked, "local");
     }
 
     /// A pull request session reads as `ariadne session ls` titles it: the

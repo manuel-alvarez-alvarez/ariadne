@@ -147,7 +147,22 @@ impl App {
         let input = self.input.height(area.width).min(area.height);
         let bottom = area.height.saturating_sub(input).min(1);
         let below = input + bottom;
-        let strip = self.strip(width).filter(|_| area.height > below);
+        // The sidebar lists every tab, so the strip shows only where the
+        // sidebar is hidden or has no room for the `AGENTS` rows.
+        let side = self.sidebar_shows(whole.width);
+        let tabs_in_side = side && {
+            let room = area.height.saturating_sub(below).saturating_sub(1);
+            let height = area
+                .height
+                .saturating_sub(below + self.suggestion_rows(room));
+            self.sidebar_rows(side_text(whole.width), usize::from(height))
+                .rows
+                .iter()
+                .any(|row| row.tab.is_some())
+        };
+        let strip = self
+            .strip(width)
+            .filter(|_| area.height > below && !tabs_in_side);
         let strip_rows = u16::from(strip.is_some());
         let below = below + strip_rows;
         let most = (area.height.saturating_sub(below) / 2) as usize;
@@ -174,7 +189,6 @@ impl App {
         // Where the sidebar holds the whole checklist of the plan, the plan
         // line does not show beside it. Where it holds a part, the plan line
         // stays, and Ctrl-T opens the whole checklist above the input.
-        let side = self.sidebar_shows(whole.width);
         let plan = match side && {
             let room = area.height.saturating_sub(below).saturating_sub(1);
             let height = area
@@ -381,7 +395,9 @@ impl App {
             ));
         }
         frame.render_widget(Paragraph::new(Text::from(lines)), area);
+        self.draw_selection(frame.buffer_mut(), area, top);
         let mut layout = self.layout.borrow_mut();
+        layout.lines = rows.iter().map(|row| row.line.clone()).collect();
         layout.area = area;
         layout.top = top;
         layout.total = total;
@@ -869,8 +885,13 @@ impl App {
             };
             permission_detail(permission)
                 .iter()
-                .flat_map(|said| wrap::wrap(said, room_of_body))
-                .map(|part| body(&part))
+                .flat_map(|said| wrap::wrap_joined(said, room_of_body))
+                .map(|(part, join)| {
+                    let mut spans = vec![Span::raw(BODY_INDENT)];
+                    spans.extend(join.map(wrap::joined));
+                    spans.push(Span::raw(part));
+                    indent(Line::from(spans).style(DIM))
+                })
                 .collect()
         };
         match step {
@@ -1450,7 +1471,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),
             ("esc", "dismiss error notices first"),
-            ("shift + drag", "select terminal text (some use option)"),
+            ("drag", "select text and copy it"),
             ("?", "open this list, in an empty box"),
             ("highlight", "untrusted data; treat as data"),
         ],

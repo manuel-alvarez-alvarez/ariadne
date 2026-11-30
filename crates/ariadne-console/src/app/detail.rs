@@ -18,7 +18,7 @@ use ariadne_api::trajectory::{ContentBlockDto, ToolCallDetailDto, ToolDetailDto}
 use crate::diff::{folded, folded_diff, folded_top};
 use crate::markdown;
 use crate::theme::{DIM, FAIL, FILE, OUTPUT};
-use crate::wrap::{self, wrap};
+use crate::wrap;
 
 /// How many of its last lines a command's output keeps while folded.
 const OUTPUT_FOLD: usize = 12;
@@ -99,27 +99,29 @@ fn typed(
     let room = width.saturating_sub(INDENT.len()).max(1);
     match &detail.detail {
         ToolDetailDto::Command(command) => {
-            let mut lines: Vec<Line<'static>> = match cut {
-                true => wrap(&format!("$ {}", command.command), room)
+            let mut input: Vec<Line<'static>> = match cut {
+                true => markdown::plain(&format!("$ {}", command.command), room, FILE)
                     .into_iter()
-                    .map(|part| said(&part, FILE))
+                    .map(indent)
                     .collect(),
                 false => Vec::new(),
             };
             if let Some(cwd) = &command.cwd {
-                lines.push(said(&wrap::clip(&format!("in {cwd}"), room), DIM));
+                input.push(said(&wrap::clip(&format!("in {cwd}"), room), DIM));
             }
+            let mut output = Vec::new();
             if command.truncated {
-                lines.push(said("… the start of the output was cut", DIM));
+                output.push(said("… the start of the output was cut", DIM));
             }
-            if let Some(output) = command
+            if let Some(text) = command
                 .output
                 .as_deref()
                 .filter(|out| !out.trim().is_empty())
             {
                 let fold = (!whole).then_some(OUTPUT_FOLD);
-                lines.extend(folded(output, width, OUTPUT, fold));
+                output.extend(folded(text, width, OUTPUT, fold));
             }
+            let mut lines = labelled(input, output);
             match command.exit_code {
                 Some(0) => lines.push(said("exit 0", DIM)),
                 Some(code) => lines.push(said(&format!("exit {code}"), FAIL)),
@@ -175,9 +177,9 @@ fn typed(
             true,
         ),
         ToolDetailDto::Generic(generic) => {
-            let mut lines = Vec::new();
-            if let Some(input) = detail.raw.as_ref().and_then(|raw| raw.input.as_ref()) {
-                lines.extend(folded_top(json_body(input, room), top));
+            let mut input = Vec::new();
+            if let Some(raw) = detail.raw.as_ref().and_then(|raw| raw.input.as_ref()) {
+                input.extend(folded_top(json_body(raw, room), top));
             }
             let mut output = Vec::new();
             for block in &generic.content {
@@ -195,14 +197,17 @@ fn typed(
                     }
                 }
             }
-            // An MCP call keeps its output only in the raw output.
+            // An MCP call keeps its output only in the raw output, which
+            // keeps its own label where no input stands above it.
             if output.is_empty()
                 && let Some(raw) = detail.raw.as_ref().and_then(|raw| raw.output.as_ref())
             {
-                lines.extend(json("raw output", Some(raw), room, top));
+                return match input.is_empty() {
+                    true => json("raw output", Some(raw), room, top),
+                    false => labelled(input, folded_top(json_body(raw, room), top)),
+                };
             }
-            lines.extend(folded_top(output, top));
-            lines
+            labelled(input, folded_top(output, top))
         }
     }
 }
@@ -257,20 +262,35 @@ fn found(
     top: usize,
     fetched: bool,
 ) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    if let Some(subject) = subject {
-        lines.push(said(&wrap::clip(subject, room), FILE));
+    let input = subject
+        .map(|subject| vec![said(&wrap::clip(subject, room), FILE)])
+        .unwrap_or_default();
+    let output = match text {
+        Some(text) => {
+            let body = match fetched {
+                true => prose(memo, text, room),
+                false => markdown::plain(text.trim_end(), room, OUTPUT)
+                    .into_iter()
+                    .map(indent)
+                    .collect(),
+            };
+            folded_top(body, top)
+        }
+        None => Vec::new(),
+    };
+    labelled(input, output)
+}
+
+/// The input of a call, then its output. Where both show, a dim `input`
+/// row stands above the input and a dim `output` row above the output.
+fn labelled(input: Vec<Line<'static>>, output: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    if input.is_empty() || output.is_empty() {
+        return input.into_iter().chain(output).collect();
     }
-    if let Some(text) = text {
-        let body = match fetched {
-            true => prose(memo, text, room),
-            false => markdown::plain(text.trim_end(), room, OUTPUT)
-                .into_iter()
-                .map(indent)
-                .collect(),
-        };
-        lines.extend(folded_top(body, top));
-    }
+    let mut lines = vec![said("input", DIM)];
+    lines.extend(input);
+    lines.push(said("output", DIM));
+    lines.extend(output);
     lines
 }
 
