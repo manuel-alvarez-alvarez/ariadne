@@ -277,8 +277,6 @@ impl App {
         if self.keys_open {
             self.draw_keys(frame, whole);
         }
-        // The links of the transcript, as OSC 8 links each terminal opens.
-        crate::link::mark(frame.buffer_mut(), whole);
     }
 
     fn draw_transcript(&self, frame: &mut Draw, area: Rect) {

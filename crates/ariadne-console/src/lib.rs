@@ -27,4 +27,5 @@ pub mod usage;
 mod wrap;
 
 pub use ansi::{AnsiBackend, Window};
+pub use link::LinkBackend;
 pub use since::Since;

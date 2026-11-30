@@ -4,19 +4,23 @@
 //! A ratatui cell has no field for a link, and a span none either. So the
 //! text of a link carries its target in the colour of its underline, which
 //! nothing else in the console sets: each target has its own colour, from a
-//! table that keeps them for the life of the process. After a draw,
-//! [`mark`] writes each cell of that colour as an OSC 8 link around its
-//! symbol, with the width the symbol has, and gives the underline its own
-//! colour back. So the wrap and the layout do not move, and a backend
-//! writes the link as it writes any symbol.
+//! table that keeps them for the life of the process. When a backend draws,
+//! [`mark_cells`] writes each contiguous set of the cells it draws, of that
+//! colour, as one OSC 8 link around their symbols, with the width the
+//! symbol has, and gives the underline its own colour back. So the wrap and
+//! the layout do not move, and a cell that the diff redraws alone is a whole
+//! link.
 
 use std::collections::HashMap;
 use std::num::NonZeroU16;
 use std::ops::Range;
 use std::sync::{Mutex, OnceLock};
 
-use ratatui::buffer::{Buffer, CellDiffOption};
-use ratatui::layout::Rect;
+use ratatui::backend::{Backend, ClearType, WindowSize};
+#[cfg(test)]
+use ratatui::buffer::Buffer;
+use ratatui::buffer::{Cell, CellDiffOption};
+use ratatui::layout::{Position, Size};
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::UnicodeWidthStr;
 
@@ -124,69 +128,121 @@ pub(crate) fn find(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Write each run of cells of `area` whose underline carries one target as
-/// one OSC 8 link: the target opens before the first cell and closes after
-/// the last, so a long URL is written once and not once per cell. A run is
-/// on one row, so a URL that wraps is one link on each row. A change of the
-/// style of the cells starts a run of its own, so the cells that a terminal
-/// redraws together carry their own link.
-pub(crate) fn mark(buffer: &mut Buffer, area: Rect) {
-    let area = area.intersection(buffer.area);
-    for y in area.top()..area.bottom() {
-        // The run: its target, its first column, its last column with a
-        // symbol and the modifier of its cells.
-        let mut run: Option<(String, u16, u16, ratatui::style::Modifier)> = None;
-        let mut runs = Vec::new();
-        for x in area.left()..area.right() {
-            let cell = &buffer[(x, y)];
-            let Some(url) = target(cell.underline_color) else {
-                // The trailing column of a wide symbol stays in its run.
-                if cell.symbol() != "" {
-                    runs.extend(run.take());
-                }
-                continue;
+/// The cells a backend is about to draw, with each contiguous set of cells
+/// of one link written as one OSC 8 link: the target opens before the first
+/// cell and closes after the last, so a long URL is written once and not
+/// once per cell. Only the cells that are drawn count, so a cell redrawn
+/// alone is a whole link of its own, and a skipped cell leaves no link open.
+/// Each cell keeps the width of its text, and the underline gets its own
+/// colour back.
+pub(crate) fn mark_cells<'a>(
+    content: impl Iterator<Item = (u16, u16, &'a Cell)>,
+) -> Vec<(u16, u16, Cell)> {
+    let mut cells: Vec<(u16, u16, Cell, Option<String>)> = content
+        .map(|(x, y, cell)| (x, y, cell.clone(), target(cell.underline_color)))
+        .collect();
+    let mut at = 0;
+    while at < cells.len() {
+        let Some(url) = cells[at].3.clone() else {
+            at += 1;
+            continue;
+        };
+        let mut end = at;
+        while let Some(next) = cells.get(end + 1) {
+            let (x, y, cell, _) = &cells[end];
+            let width = u16::try_from(cell.symbol().width()).unwrap_or(1).max(1);
+            if next.1 == *y && next.0 == x.saturating_add(width) && next.3.as_ref() == Some(&url) {
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        let (x, y) = (cells[at].0, cells[at].1);
+        for (index, (_, _, cell, _)) in cells.iter_mut().enumerate().take(end + 1).skip(at) {
+            let symbol = cell.symbol().to_string();
+            let width = NonZeroU16::new(u16::try_from(symbol.width()).unwrap_or(1))
+                .unwrap_or(NonZeroU16::MIN);
+            let open = if index == at {
+                format!("\x1b]8;id={y}-{x};{url}\x1b\\")
+            } else {
+                String::new()
             };
-            let modifier = cell.modifier;
-            match run.as_mut() {
-                Some((held, _, last, held_modifier))
-                    if *held == url && *held_modifier == modifier =>
-                {
-                    *last = x;
-                }
-                _ => {
-                    runs.extend(run.take());
-                    run = Some((url, x, x, modifier));
-                }
+            let close = if index == end { "\x1b]8;;\x1b\\" } else { "" };
+            if !open.is_empty() || !close.is_empty() {
+                cell.set_symbol(&format!("{open}{symbol}{close}"));
+                cell.set_diff_option(CellDiffOption::ForcedWidth(width));
             }
+            cell.underline_color = Color::Reset;
         }
-        runs.extend(run);
-        for (url, first, last, _) in runs {
-            for x in first..=last {
-                let cell = &mut buffer[(x, y)];
-                let symbol = cell.symbol().to_string();
-                if symbol.is_empty() {
-                    continue;
-                }
-                let open = if x == first {
-                    format!("\x1b]8;id={y}-{first};{url}\x1b\\")
-                } else {
-                    String::new()
-                };
-                // The close goes after the last cell with a symbol.
-                let tail = (x + 1..=last).all(|at| buffer[(at, y)].symbol().is_empty());
-                let close = if tail { "\x1b]8;;\x1b\\" } else { "" };
-                let width = NonZeroU16::new(u16::try_from(symbol.width()).unwrap_or(1))
-                    .unwrap_or(NonZeroU16::MIN);
-                let cell = &mut buffer[(x, y)];
-                if !open.is_empty() || !close.is_empty() {
-                    cell.set_symbol(&format!("{open}{symbol}{close}"));
-                    cell.set_diff_option(CellDiffOption::ForcedWidth(width));
-                }
-            }
-            for x in first..=last {
-                buffer[(x, y)].underline_color = Color::Reset;
-            }
-        }
+        at = end + 1;
+    }
+    cells
+        .into_iter()
+        .map(|(x, y, cell, _)| (x, y, cell))
+        .collect()
+}
+
+/// `buffer` as a backend draws it whole.
+#[cfg(test)]
+pub(crate) fn mark(buffer: &mut Buffer) {
+    let cells = mark_cells(buffer.content().iter().enumerate().map(|(index, cell)| {
+        let (x, y) = buffer.pos_of(index);
+        (x, y, cell)
+    }));
+    for (x, y, cell) in cells {
+        buffer[(x, y)] = cell;
+    }
+}
+
+/// A backend that writes the links of its cells: the backend `inner`, with
+/// every draw going through [`mark_cells`].
+pub struct LinkBackend<B>(pub B);
+
+impl<B: Backend> Backend for LinkBackend<B> {
+    type Error = B::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = (u16, u16, &'a Cell)>,
+    {
+        let cells = mark_cells(content);
+        self.0.draw(cells.iter().map(|(x, y, cell)| (*x, *y, cell)))
+    }
+
+    fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+        self.0.hide_cursor()
+    }
+
+    fn show_cursor(&mut self) -> Result<(), Self::Error> {
+        self.0.show_cursor()
+    }
+
+    fn get_cursor_position(&mut self) -> Result<Position, Self::Error> {
+        self.0.get_cursor_position()
+    }
+
+    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> Result<(), Self::Error> {
+        self.0.set_cursor_position(position)
+    }
+
+    fn clear(&mut self) -> Result<(), Self::Error> {
+        self.0.clear()
+    }
+
+    fn clear_region(&mut self, clear_type: ClearType) -> Result<(), Self::Error> {
+        self.0.clear_region(clear_type)
+    }
+
+    fn size(&self) -> Result<Size, Self::Error> {
+        self.0.size()
+    }
+
+    fn window_size(&mut self) -> Result<WindowSize, Self::Error> {
+        self.0.window_size()
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        self.0.flush()
     }
 }
 
@@ -214,6 +270,35 @@ mod tests {
 
     /// A target with a control character could end the OSC 8 sequence and
     /// start another, so it is no target: the text stays underlined.
+    #[test]
+    fn a_cell_redrawn_alone_or_after_a_gap_is_a_whole_link() {
+        let mut cell = Cell::new("a");
+        cell.underline_color = match style("https://a.test/x").underline_color {
+            Some(colour) => colour,
+            None => unreachable!("a safe target has a colour"),
+        };
+        let plain = Cell::new("b");
+        let open = "\x1b]8;id=0-";
+        let close = "\x1b]8;;\x1b\\";
+        let alone = mark_cells([(3, 0, &cell)].into_iter());
+        assert!(alone[0].2.symbol().starts_with(open), "{:?}", alone[0].2);
+        assert!(alone[0].2.symbol().ends_with(close));
+        // Two cells with a skipped one between them: two links.
+        let gap = mark_cells([(3, 0, &cell), (5, 0, &cell)].into_iter());
+        for (_, _, linked) in &gap {
+            assert!(linked.symbol().starts_with("\x1b]8;id=0-"));
+            assert!(linked.symbol().ends_with(close));
+        }
+        // Three touching cells: one link, opened once and closed once.
+        let run = mark_cells([(3, 0, &cell), (4, 0, &cell), (5, 0, &cell)].into_iter());
+        let symbols: Vec<&str> = run.iter().map(|(_, _, cell)| cell.symbol()).collect();
+        assert!(symbols[0].starts_with(open) && !symbols[0].ends_with(close));
+        assert_eq!(symbols[1], "a");
+        assert!(symbols[2].ends_with(close) && !symbols[2].starts_with(open));
+        let unlinked = mark_cells([(0, 0, &plain)].into_iter());
+        assert_eq!(unlinked[0].2.symbol(), "b");
+    }
+
     #[test]
     fn a_target_with_a_control_character_or_a_space_is_no_link() {
         for url in [

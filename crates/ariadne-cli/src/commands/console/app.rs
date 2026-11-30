@@ -34,6 +34,7 @@ use ariadne_api::trajectory::{
     TrajectoryStreamQuery,
 };
 use ariadne_client::{Client, SseStream};
+use ariadne_console::LinkBackend;
 use ariadne_console::ansi::{TITLE_RESTORE, title};
 use ariadne_console::app::{App, Frame, HISTORY_PAGE, Host, drive, reach_back, session_name};
 use ariadne_console::trajectory::Printer;
@@ -58,7 +59,7 @@ pub(super) async fn attach(client: &Client, id: &str) -> Result<()> {
     // The terminal is held before the screen is drawn, so a terminal that
     // cannot be drawn on at all is still given back.
     let held = Held::take(Screen::default().titled(&name))?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
+    let mut terminal = Terminal::new(LinkBackend(CrosstermBackend::new(std::io::stdout())))?;
     let outcome = drive(
         &mut terminal,
         frames(client, id),

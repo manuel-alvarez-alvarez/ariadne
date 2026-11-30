@@ -2067,7 +2067,10 @@ fn detail_of(id: &str, kind: &str, detail: Value) -> (String, ToolCallDetailDto)
 fn buffer(app: &App, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
-    terminal.backend().buffer().clone()
+    // As a backend draws the whole of it.
+    let mut drawn = terminal.backend().buffer().clone();
+    crate::link::mark(&mut drawn);
+    drawn
 }
 
 /// `left`, then `tail` against the right edge of a transcript of a screen
@@ -8828,7 +8831,7 @@ async fn a_detail_with_only_an_output_has_no_label() {
 /// What one draw of `app` writes on the crossterm backend.
 fn crossterm_bytes(app: &App, width: u16, height: u16) -> Vec<u8> {
     let tap = Tap::default();
-    let backend = ratatui::backend::CrosstermBackend::new(tap.clone());
+    let backend = crate::LinkBackend(ratatui::backend::CrosstermBackend::new(tap.clone()));
     let viewport = ratatui::Viewport::Fixed(Rect::new(0, 0, width, height));
     let mut terminal =
         Terminal::with_options(backend, ratatui::TerminalOptions { viewport }).unwrap();

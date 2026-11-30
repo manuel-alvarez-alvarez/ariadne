@@ -111,7 +111,9 @@ impl<W: Write> Backend for AnsiBackend<W> {
         let mut bg = Color::Reset;
         let mut modifier = Modifier::empty();
         let mut last: Option<Position> = None;
-        for (x, y, cell) in content {
+        // The links of the cells it draws, as OSC 8 links.
+        let cells = crate::link::mark_cells(content);
+        for (x, y, cell) in cells.iter().map(|(x, y, cell)| (*x, *y, cell)) {
             let at = Position { x, y };
             // The cursor is where the last symbol left it only when this
             // cell is the very next one on the same row.
