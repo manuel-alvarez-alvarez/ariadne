@@ -2223,12 +2223,16 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     permission. The newest version is the stream's over a page read, and an
     answered or closed permission is never replaced by a pending one, as a
     page that answers late can hold the permission from before its answer.
-    A call finds a kept answer by its exact `permission` id, or by its tool
-    call id only in its own turn and lane: a tool call id can come again in a
-    later turn
+    A call finds an answer by its exact `permission` id from any source:
+    the kept answers, the steps its run read and the live steps. It finds
+    one by its tool call id only where the permission is of its own turn
+    and its own lane, the subagent's for a permission a subagent asked: a
+    tool call id can come again in a later turn, and main and a subagent can
+    share one in the same turn
     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::marks the answer of a subagent's permission on its call in the tab, after the update and after a later snapshot`,
     `::keeps the answer of a subagent's permission when a page read before the answer lands after it`,
-    `::matches an answer to a call of a later turn only by its permission id, where the tool call id comes again`).
+    `::matches an answer to a call of a later turn only by its permission id, where the tool call id comes again`,
+    `::keeps a subagent's answer off a call of main that shares its tool call id in the same turn`).
 99e. The title that the agent gives the session shows as the subtitle of the
     console, under its stream line, and a `session_patch` changes it. A session
     with no title has no subtitle: the console never repeats the heading of the

@@ -624,18 +624,19 @@ function RunView({
     [run.running, "running", "text-status-active-fg"],
   ] as const
   const diff = runDiff(merged)
-  // A call of a subagent's lane finds its answer in the permissions of main:
-  // by its exact permission id, else by its tool call id in its own turn and
-  // lane, as a tool call id can come again in a later turn.
-  const answered = answeredPermissions([
-    ...(requests?.answers ?? []).filter(
-      (one) => one.turn_id === turn.id && permissionLane(one) === turn.lane,
-    ),
-    ...read,
-    ...steps,
-  ])
-  for (const one of requests?.answers ?? [])
-    if (!answered.has(`permission:${one.id}`)) answered.set(`permission:${one.id}`, one)
+  // A call finds the answer of its permission by its exact permission id,
+  // from any source; by its tool call id only where the permission is of its
+  // own turn and lane. The daemon keeps a subagent's permission in main, so
+  // a tool call id that main and a subagent share, or that a later turn takes
+  // again, finds no other call's answer.
+  const permissions = [...(requests?.answers ?? []), ...read, ...steps].filter(
+    (step): step is PermissionStep => step.type === "permission",
+  )
+  const answered = answeredPermissions(
+    permissions.filter((one) => one.turn_id === turn.id && permissionLane(one) === turn.lane),
+  )
+  for (const [key, one] of answeredPermissions(permissions))
+    if (key.startsWith("permission:") && !answered.has(key)) answered.set(key, one)
   return (
     <div ref={root} data-run-id={run.id} data-item={`run:${run.id}`} className="space-y-2">
       <Collapsible open={open} onOpenChange={onToggle}>

@@ -1225,3 +1225,47 @@ function aRunOf(step: StepDto): Extract<TurnDto["segments"][number], { type: "ru
     ended_at: "2026-11-14T10:00:17Z",
   }
 }
+
+it("keeps a subagent's answer off a call of main that shares its tool call id in the same turn", async () => {
+  const user = userEvent.setup({ delay: null })
+  const asks = subagentAsks()
+  // Main runs a call of the same tool call id, which asked nothing itself.
+  const mainCall = aToolStep(asks.turn.id, {
+    title: "Run in main",
+    subject: "rm -rf main",
+    status: "running",
+    ended_at: null,
+    tool_call_id: asks.call.tool_call_id,
+  })
+  subagentSteps[asks.lane] = [asks.call]
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit(
+      "snapshot",
+      aSnapshot(
+        [
+          {
+            ...asks.turn,
+            // The daemon keeps the subagent's answered permission in main's steps.
+            steps: [mainCall, asks.subagent, asks.answered],
+            attention: [],
+          },
+        ],
+        { subagents: [asks.subagent] },
+      ),
+    )
+  })
+  const mark = (root: HTMLElement, step: StepDto) => {
+    const found = root.querySelector(`button[data-step-id="${step.id}"]`)
+    if (!found) throw new Error(`step ${step.id} has no row`)
+    return found.querySelector("[data-permission-mark]")?.textContent ?? null
+  }
+
+  expect(mark(transcript(), mainCall)).toBeNull()
+  await user.click(row(asks.subagent))
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  await waitFor(() => expect(mark(box, asks.call)).toBe("✗ Reject · you"))
+  await user.click(screen.getByRole("button", { name: "main" }))
+  expect(mark(transcript(), mainCall)).toBeNull()
+})
