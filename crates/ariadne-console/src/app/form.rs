@@ -132,6 +132,7 @@ pub(super) fn choice_count(field: &FormField) -> usize {
 /// the position and the answer marks of the question being answered. Under
 /// it are the text of that question where it differs from the message, its
 /// choices and the own-answer entry: the transcript shows the agent's message (008, rule 41).
+/// Each line comes with the index of the choice it draws, which a click on it picks.
 fn draw(
     memo: &Memo,
     message: &str,
@@ -139,7 +140,7 @@ fn draw(
     state: &FormState,
     width: usize,
     most: usize,
-) -> Vec<Line<'static>> {
+) -> Vec<(Line<'static>, Option<usize>)> {
     if most == 0 {
         return Vec::new();
     }
@@ -147,7 +148,7 @@ fn draw(
     let all_fields = fields;
     let fields = crate::fields::questions(fields);
     let Some(field) = fields.get(state.field) else {
-        return vec![rule(QUESTION_LABEL, width)];
+        return vec![(rule(QUESTION_LABEL, width), None)];
     };
     let mut label = QUESTION_LABEL.to_string();
     if fields.len() > 1 {
@@ -164,7 +165,7 @@ fn draw(
             label.push_str(if answered { " ✓" } else { " ○" });
         }
     }
-    let mut lines = vec![rule(&label, width)];
+    let mut lines = vec![(rule(&label, width), None)];
     // The step holds no later question of a form, so the picker says the text of
     // the one being answered when it is not the message.
     if let Some(text) = field
@@ -172,7 +173,11 @@ fn draw(
         .as_deref()
         .filter(|text| !text.is_empty() && *text != message)
     {
-        lines.extend(hung(memo, text, "", DIM, DIM, width));
+        lines.extend(
+            hung(memo, text, "", DIM, DIM, width)
+                .into_iter()
+                .map(|line| (line, None)),
+        );
     }
     let mut selected = None;
     if let FieldKind::Single(choices) | FieldKind::Multi(choices) = &field.kind {
@@ -180,43 +185,59 @@ fn draw(
             if index == state.picked {
                 selected = Some(lines.len());
             }
-            lines.extend(choice_lines(
-                memo,
-                index,
-                choice,
-                state.picked == index,
-                matches!(field.kind, FieldKind::Multi(_)).then(|| state.chosen.contains(&index)),
-                width,
-            ));
+            lines.extend(
+                choice_lines(
+                    memo,
+                    index,
+                    choice,
+                    state.picked == index,
+                    matches!(field.kind, FieldKind::Multi(_))
+                        .then(|| state.chosen.contains(&index)),
+                    width,
+                )
+                .into_iter()
+                .map(|line| (line, Some(index))),
+            );
         }
         if crate::fields::companion(all_fields, field).is_some() {
             if choices.len() == state.picked {
                 selected = Some(lines.len());
             }
-            lines.extend(choice_lines(
-                memo,
-                choices.len(),
-                &FormChoice {
-                    title: OWN_ANSWER.into(),
-                    description: None,
-                    value: Value::Null,
-                },
-                state.picked == choices.len(),
-                None,
-                width,
-            ));
+            lines.extend(
+                choice_lines(
+                    memo,
+                    choices.len(),
+                    &FormChoice {
+                        title: OWN_ANSWER.into(),
+                        description: None,
+                        value: Value::Null,
+                    },
+                    state.picked == choices.len(),
+                    None,
+                    width,
+                )
+                .into_iter()
+                .map(|line| (line, Some(choices.len()))),
+            );
         }
     } else {
-        lines.extend(hung(memo, TYPED_ANSWER, "  ", DIM, DIM, width));
+        lines.extend(
+            hung(memo, TYPED_ANSWER, "  ", DIM, DIM, width)
+                .into_iter()
+                .map(|line| (line, None)),
+        );
     }
     if let Some(problem) = &state.problem {
         lines.extend(
             fit(problem, width)
                 .into_iter()
-                .map(|row| Line::from(Span::styled(row, FAIL))),
+                .map(|row| (Line::from(Span::styled(row, FAIL)), None)),
         );
     }
-    lines.push(Line::from(Span::styled(theme::RULE.repeat(width), FRAME)));
+    lines.push((
+        Line::from(Span::styled(theme::RULE.repeat(width), FRAME)),
+        None,
+    ));
     if lines.len() > most {
         // Keep the top rule and leave enough room for the highlighted choice.
         let tail = lines.len() - most + 1;
@@ -341,8 +362,13 @@ impl App {
             .unwrap_or_else(|| FormState::new(question_id))
     }
 
-    /// The live question as the form draws it inside the transcript.
-    pub(super) fn form_lines(&self, width: usize, most: usize) -> Option<Vec<Line<'static>>> {
+    /// The live question as the form draws it inside the transcript, each
+    /// line with the index of the choice it draws.
+    pub(super) fn form_lines(
+        &self,
+        width: usize,
+        most: usize,
+    ) -> Option<Vec<(Line<'static>, Option<usize>)>> {
         let (question, form) = self.question()?;
         let form = form.or_else(|| {
             question.form.as_ref().map(|schema| {
@@ -415,7 +441,7 @@ impl App {
                 let mut lines = vec![rule(QUESTION_LABEL, width.max(8))];
                 lines.extend(hung(memo, "reading the question…", "  ", DIM, DIM, width));
                 lines.truncate(most);
-                lines
+                lines.into_iter().map(|line| (line, None)).collect()
             }
         })
     }
@@ -431,6 +457,31 @@ impl App {
         fields.get(state.field).is_some_and(|field| {
             choice_count(field) == 0 || fields::companion(&all_fields, field).is_some()
         })
+    }
+
+    /// A click on the choice `at` of the open question `question_id`: it
+    /// picks the choice, answers a single one and checks a multi-select one,
+    /// as its number and Space do. With text in the box, it only picks.
+    pub(super) fn form_click(&mut self, question_id: String, at: usize) -> Action {
+        self.live_item = Some(question_id.clone());
+        let mut state = self.form_state(&question_id);
+        state.picked = at;
+        state.problem = None;
+        let key = self
+            .question()
+            .filter(|(question, _)| question.request_id == question_id)
+            .and_then(|(_, form)| {
+                let (_, all_fields) = form?;
+                match &fields::questions(&all_fields).get(state.field)?.kind {
+                    FieldKind::Single(choices) if at < choices.len() => Some(KeyCode::Enter),
+                    FieldKind::Multi(choices) if at < choices.len() => Some(KeyCode::Char(' ')),
+                    _ => None,
+                }
+            })
+            .filter(|_| self.input.is_empty());
+        self.form.insert(question_id, state);
+        key.and_then(|code| self.form_key(KeyEvent::new(code, KeyModifiers::NONE)))
+            .unwrap_or(Action::None)
     }
 
     /// One key on the open question, or `None` where the key is the input

@@ -48,7 +48,7 @@ remove it.
 For `ask` and a new `learn` request, `ariadne attention` marks the session as
 waiting. Open it with `ariadne attach <session-id>`. The console shows the
 choices as a picker: move with ↑ and ↓ or press a number key, and Enter
-answers. With stdin or stdout redirected the choices are a numbered list
+answers. A click on a choice answers with it. With stdin or stdout redirected the choices are a numbered list
 instead, and the number typed on a line answers it. The desktop app's console
 shows the same choices as a picker: ↑, ↓ or a number key selects, and Enter
 or a click answers. All of them send the selected answer to the same session.

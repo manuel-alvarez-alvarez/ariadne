@@ -22,7 +22,8 @@
 //! its marker file — an update that names `as_session` goes out under that
 //! session id, a subagent's, `updates_first` goes out before the turn's
 //! permission request, and `permission_session` names the session that asks — and the stored sessions a load or resume finds, which
-//! the script names, and how long the agent
+//! the script names, a file a load or resume waits on (`load_wait_for`),
+//! and how long the agent
 //! takes to come up at all (`start_delay`, in seconds). With `writer_child`
 //! it is codex-acp's shape: the conversation is written by a child process
 //! the agent starts, which outlives the agent by [`WRITER_LINGER_SECS`]
@@ -630,6 +631,12 @@ def respond(request):
         if wanted in script.get("stored_sessions", []):
             claim_writer(wanted, resumed=True)
             send_updates(wanted, script.get("load_updates", []))
+            # Stand-in poll: hold the reopen until the test creates the file.
+            held = script.get("load_wait_for")
+            if held:
+                open(held + ".reached", "w").close()
+                while not os.path.exists(held):
+                    time.sleep(0.01)
             reopened = {"configOptions": options}
             if "modes" in script:
                 reopened["modes"] = script["modes"]

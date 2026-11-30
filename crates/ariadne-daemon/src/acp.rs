@@ -536,6 +536,10 @@ struct Turn {
     /// A load replay: keep the first transcript, skip later copies.
     replay: Option<bool>,
     running: bool,
+    /// A prompt the launch took that has not finished: set from the launch's
+    /// startup prompt or a turn's start, cleared once the turn's `stop` and
+    /// usage are written. `running` ends before those writes do.
+    owed: bool,
     /// The agent's own session id, as the turn's events name it.
     agent_session: Option<String>,
     /// The run of chunks being written. The next thing the agent reports
@@ -1182,6 +1186,22 @@ impl AcpRuntime {
             .turn
             .clone();
         Some(turn.lock().await.running)
+    }
+
+    /// Whether this session's agent owes a turn: a startup prompt not yet
+    /// sent, or a turn whose `stop` and usage are not yet written. A failed
+    /// prompt ends the driver, which takes the answer to `None`.
+    pub(crate) async fn owes_turn(&self, session_id: &str) -> Option<bool> {
+        let turn = self
+            .inner
+            .running
+            .lock()
+            .expect("acp registry lock")
+            .get(session_id)?
+            .turn
+            .clone();
+        let turn = turn.lock().await;
+        Some(turn.running || turn.owed)
     }
 
     /// What resolves once the session's running turn stops, or once
@@ -1875,7 +1895,19 @@ impl AcpRuntime {
         let reports: Followers = Arc::default();
         let permission = Arc::new(Mutex::new(None));
         let questions = Questions::default();
-        let turn = Arc::new(tokio::sync::Mutex::new(Turn::default()));
+        // A startup prompt is owed from here: the row reads `running` while
+        // the agent still loads, before its `session/prompt` goes out.
+        let turn = Arc::new(tokio::sync::Mutex::new(Turn {
+            owed: launch.config.initial_prompt.is_some()
+                || relay.as_ref().is_some_and(|relay| {
+                    relay.active_turn.is_some()
+                        || relay
+                            .recovery
+                            .as_ref()
+                            .is_some_and(|history| history.pending_prompt().is_some())
+                }),
+            ..Turn::default()
+        }));
         let session = self.inner.store.get_session(&launch.session_id).await?;
         let task_id = session.task_id;
         let outbound = Outbound::default();
@@ -2433,6 +2465,7 @@ impl AcpRuntime {
                             }
                         }
                     }
+                    turn.lock().await.owed = config.initial_prompt.is_some();
                     protocol_outcome =
                         Some(run_protocol(&mut rpc, &launch.cwd, &config, prompts, switches).await);
                     Ok(())
@@ -5010,6 +5043,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     {
         let mut turn = rpc.turn.lock().await;
         turn.running = true;
+        turn.owed = true;
         turn.agent_session = Some(session_id.to_string());
         turn.text = None;
         // A call the last turn left open is not this turn's to finish: one
@@ -5198,6 +5232,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         );
     }
 
+    rpc.turn.lock().await.owed = false;
     rpc.turn_ended.notify_waiters();
     report(&rpc.reports, TurnReport::TurnEnded);
     Ok(())

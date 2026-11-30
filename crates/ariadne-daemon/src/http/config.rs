@@ -42,7 +42,7 @@ pub(super) async fn maintenance_status(
 ) -> ApiResult<Json<MaintenanceDto>> {
     let runtime = &s.launcher.cfg.portable;
     let ready = runtime
-        .restart_ready(&s.store)
+        .restart_ready(&s.store, &s.launcher.acp)
         .await
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
     Ok(Json(MaintenanceDto {
@@ -60,7 +60,7 @@ pub(super) async fn maintenance(
     s.launcher
         .cfg
         .portable
-        .hold(&s.launcher.cfg, &s.store, request.active)
+        .hold(&s.launcher.cfg, &s.store, &s.launcher.acp, request.active)
         .await
         .map(|ready| {
             Json(MaintenanceDto {

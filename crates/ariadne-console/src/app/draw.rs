@@ -24,7 +24,7 @@ use crate::trajectory::{kind, text};
 use crate::wrap;
 
 use super::scroll::{Block, Blocks};
-use super::{App, Detail, Entry, Item, LIVE_STEPS, Zone, detail, is_live, lane_of, status};
+use super::{App, Choice, Detail, Entry, Item, LIVE_STEPS, Zone, detail, is_live, lane_of, status};
 
 /// The mark of a question.
 pub(super) use crate::theme::WAITS;
@@ -79,6 +79,8 @@ struct Row {
     toggle: bool,
     block: Option<Block>,
     parents: Vec<Item>,
+    /// The option of a picker that the row draws.
+    choice: Option<Choice>,
 }
 
 impl Row {
@@ -90,6 +92,7 @@ impl Row {
             toggle: false,
             block: None,
             parents: Vec::new(),
+            choice: None,
         }
     }
 
@@ -101,6 +104,7 @@ impl Row {
             toggle: true,
             block: Some(Block::Item(item.clone())),
             parents: Vec::new(),
+            choice: None,
         }
     }
 
@@ -112,7 +116,7 @@ impl Row {
 }
 
 impl App {
-    fn live_item_visible(&self) -> bool {
+    pub(super) fn live_item_visible(&self) -> bool {
         let Some((_, _, id)) = self.live_step() else {
             return true;
         };
@@ -374,6 +378,7 @@ impl App {
         layout.top = top;
         layout.total = total;
         layout.heads = rows.iter().map(|row| row.toggle).collect();
+        layout.choices = rows.iter().map(|row| row.choice.clone()).collect();
         layout.more = rows
             .iter()
             .map(|row| {
@@ -1176,7 +1181,10 @@ impl App {
         if live {
             self.answerable.set(whole);
         }
-        rows.extend(lines.into_iter().map(|line| Row::of(line, Some(&item))));
+        rows.extend(lines.into_iter().map(|(line, at)| Row {
+            choice: at.map(|at| Choice::Permission(p.id.clone(), at, whole)),
+            ..Row::of(line, Some(&item))
+        }));
     }
 
     /// Row 1, directly under the input box: the state of the session, and
@@ -1388,6 +1396,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("↑ ↓", "pick an option"),
             ("1-9", "pick the option of that number"),
             ("enter", "answer with the picked option"),
+            ("click", "answer with that option"),
         ],
     ),
     (
@@ -1399,6 +1408,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("enter", "answer and advance"),
             ("tab ← →", "move between questions, empty box"),
             ("esc", "decline the question"),
+            ("click", "pick a choice; answer a single one"),
         ],
     ),
     (
@@ -1758,15 +1768,16 @@ fn step_body(memo: &markdown::Memo, step: &StepDto, width: usize) -> Vec<Line<'s
 
 /// A pending permission between two rules: the question, the call it
 /// asks about, why the AI permission model had a part, and the options,
-/// numbered, the pick marked. Whether the lines hold the whole call and the
-/// picked option.
+/// numbered, the pick marked. Each line comes with the index of the option
+/// it draws, which a click on it answers with. Whether the lines hold the
+/// whole call and the picked option.
 fn permission_lines(
     memo: &markdown::Memo,
     permission: &PermissionStepDto,
     picked: Option<usize>,
     width: usize,
     most: usize,
-) -> (Vec<Line<'static>>, bool) {
+) -> (Vec<(Line<'static>, Option<usize>)>, bool) {
     let width = width.max(1);
     let rule = bar_rule(PERMISSION_LABEL, width);
     let mut asked = permission.question.clone();
@@ -1846,9 +1857,9 @@ fn permission_lines(
             let lead = if row == 0 { mark } else { "  " };
             line.spans.insert(0, Span::styled(lead, style));
             line.spans.insert(0, Span::raw("  "));
-            options.push(line);
+            options.push((line, Some(at)));
         }
-        options.extend(tag_lines);
+        options.extend(tag_lines.into_iter().map(|line| (line, Some(at))));
     }
     // The top rule of the input box closes the bar. Where rows are short,
     // the rule, the call and the picked option take them first: Enter
@@ -1865,6 +1876,7 @@ fn permission_lines(
                     }),
             )
             .take(most)
+            .map(|line| (line, None))
             .collect();
         return (lines, false);
     }
@@ -1879,6 +1891,7 @@ fn permission_lines(
         .chain(question.into_iter().take(question_rows))
         .chain(call_lines)
         .chain(reason.into_iter().take(reason_rows))
+        .map(|line| (line, None))
         .chain(options.into_iter().skip(start).take(shown))
         .take(most)
         .collect();
@@ -2380,9 +2393,16 @@ impl App {
                         .is_some_and(|(live, _)| live.id == question.id)
                     && let Some(lines) = self.form_lines(width.saturating_sub(2), usize::MAX)
                 {
-                    for mut line in lines {
+                    // A click answers only a form the host read, as the keys do.
+                    let read = self.forms.contains_key(&question.request_id);
+                    for (mut line, at) in lines {
                         line.spans.insert(0, Span::raw("  "));
-                        rows.push(Row::of(line, None));
+                        rows.push(Row {
+                            choice: at
+                                .filter(|_| read)
+                                .map(|at| Choice::Question(question.request_id.clone(), at)),
+                            ..Row::of(line, None)
+                        });
                     }
                     return;
                 }
