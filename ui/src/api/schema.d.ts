@@ -5129,8 +5129,9 @@ export interface components {
             /** @description The pin the user picked for that keeper session. */
             babysit_model?: string | null;
             /**
-             * @description The newest keeper session on this request while the user asks
-             *     Ariadne to babysit it (032); null otherwise.
+             * @description The session of the babysit that runs now on this request, while the
+             *     user asks Ariadne to babysit it (032); null otherwise, and null while
+             *     a new babysit waits for its session.
              */
             babysit_session_id?: string | null;
             /** @description The skills that keeper session loads beside `pr-babysit`. */
@@ -5181,8 +5182,9 @@ export interface components {
             /** @description Whether the request asks for the user's review (029). */
             review_requested?: boolean;
             /**
-             * @description The newest review session on this request while the user asks
-             *     Ariadne to review it (029); null otherwise.
+             * @description The session of the review that runs now on this request, while the
+             *     user asks Ariadne to review it (029); null otherwise, and null while
+             *     a new review waits for its session.
              */
             review_session_id?: string | null;
             /** @description The skills that review loads beside `pr-reviewer`. */

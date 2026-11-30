@@ -588,28 +588,6 @@ pub(crate) async fn pull_request_dto_of(
             _ => true,
         })
         .map(|session| session.id);
-    // The review and keeper sessions are the row's own, whoever keeps the
-    // request; each is named only while its ask stands (029, 032).
-    let (review_session_id, babysit_session_id) = if row.review_asked || row.babysit_asked {
-        let seated = store
-            .list_sessions(SessionFilter {
-                pull_request_id: Some(row.id.clone()),
-                ..Default::default()
-            })
-            .await?;
-        let newest = |asked: bool, seat: Seat| {
-            asked
-                .then(|| seated.iter().rfind(|session| session.seat() == Some(seat)))
-                .flatten()
-                .map(|session| session.id.clone())
-        };
-        (
-            newest(row.review_asked, Seat::Reviewer),
-            newest(row.babysit_asked, Seat::Keeper),
-        )
-    } else {
-        (None, None)
-    };
     let mut operations = Vec::new();
     for operation in ariadne_core::workflow::PrOperation::ALL {
         if let Some(task) = store
@@ -622,6 +600,40 @@ pub(crate) async fn pull_request_dto_of(
             });
         }
     }
+    // The review and keeper sessions are the row's own, whoever keeps the
+    // request. Each is named only while its ask stands, and only as the
+    // session of the operation that runs now: a session belongs to the
+    // operation that started it (029, 032), so one of a stopped operation
+    // is never the one a new ask runs.
+    let (review_session_id, babysit_session_id) = if row.review_asked || row.babysit_asked {
+        let seated = store
+            .list_sessions(SessionFilter {
+                pull_request_id: Some(row.id.clone()),
+                ..Default::default()
+            })
+            .await?;
+        use ariadne_core::workflow::PrOperation;
+        let current = |asked: bool, seat: Seat, operation: PrOperation| {
+            let task = operations
+                .iter()
+                .find(|each| each.operation == operation)
+                .map(|each| each.task_id.as_str());
+            asked
+                .then(|| {
+                    seated.iter().rfind(|session| {
+                        session.seat() == Some(seat) && session.task_id.as_deref() == task
+                    })
+                })
+                .flatten()
+                .map(|session| session.id.clone())
+        };
+        (
+            current(row.review_asked, Seat::Reviewer, PrOperation::Review),
+            current(row.babysit_asked, Seat::Keeper, PrOperation::Babysit),
+        )
+    } else {
+        (None, None)
+    };
     let result = store
         .pull_request_review_result(&row.id, &row.head_sha)
         .await?;

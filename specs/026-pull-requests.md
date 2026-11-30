@@ -162,8 +162,9 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     It includes the request's fields, `failed_checks`, `behind_base`, `id`, `origin_task_id`, review ask, and `session_id`.
     For an origin task, `session_id` names the current column agent's newest session.
     Otherwise it names the newest review session on the request.
-    `review_session_id` names the newest review session on the row while the review is asked (029), and is null otherwise.
-    `babysit_session_id` names the newest keeper session on the row while the babysit is asked (032), and is null otherwise.
+    `review_session_id` names the session of the review operation that runs now, while the review is asked (029), and is null otherwise.
+    `babysit_session_id` names the session of the babysit operation that runs now, while the babysit is asked (032), and is null otherwise.
+    A session belongs to the operation that started it, so a stopped operation's session is never named: a new ask names none until its own session starts.
     A request nobody works on has a null `id`.
 
 ## The news
@@ -557,8 +558,9 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `pull-requests-page.test.tsx::shows an Open link only for the session of the task that opened the request`.
 - With many hosts, each Reviewing and Babysitting line names its host:
   `forge-hosts.test.tsx::names the host of each Reviewing and Babysitting row in the Session column`.
-- A request row names its review session and its keeper session, each only while its ask stands:
-  `pull_request_babysit.rs::a_request_row_names_its_review_and_keeper_sessions_while_each_is_asked`.
+- A request row names no session with no ask, one with one ask and both with both. Stopped and asked again, a seat's field names no session until the new operation's session starts, and then that one:
+  `pull_request_babysit.rs::a_row_names_only_the_review_session_of_the_current_review`,
+  `::a_row_names_only_the_keeper_session_of_the_current_babysit`.
 - Opening a task or session replaces the request panel and preserves list filters:
   `paths.test.ts::pull request panel navigation`.
 - A new comment by another login is told once by id to the `pr` agent of the task that opened the request; a failed check is told by name; the request has no session of its own:

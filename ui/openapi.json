@@ -11143,7 +11143,7 @@
               "string",
               "null"
             ],
-            "description": "The newest keeper session on this request while the user asks\nAriadne to babysit it (032); null otherwise."
+            "description": "The session of the babysit that runs now on this request, while the\nuser asks Ariadne to babysit it (032); null otherwise, and null while\na new babysit waits for its session."
           },
           "babysit_skills": {
             "type": "array",
@@ -11253,7 +11253,7 @@
               "string",
               "null"
             ],
-            "description": "The newest review session on this request while the user asks\nAriadne to review it (029); null otherwise."
+            "description": "The session of the review that runs now on this request, while the\nuser asks Ariadne to review it (029); null otherwise, and null while\na new review waits for its session."
           },
           "review_skills": {
             "type": "array",
