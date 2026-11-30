@@ -5440,6 +5440,25 @@ fn each_field_of_an_answered_question_row_shows_its_header_with_its_answer() {
 }
 
 #[test]
+fn a_structured_field_with_an_empty_title_shows_the_question_text_before_its_answer() {
+    let folded = answered_row(
+        "Pick a base",
+        json!({"type": "object", "properties": {
+            "question_0": {"type": "string", "title": "",
+                "oneOf": [{"const": "main", "title": "Main"}]}
+        }}),
+        json!({"question_0": "main"}),
+        "question_0: main",
+    );
+
+    assert_eq!(
+        rows_from(&folded, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Pick a base: main"],
+        "{folded:#?}"
+    );
+}
+
+#[test]
 fn a_legacy_answer_text_row_shows_the_header_before_the_answer() {
     let folded = answered_row(
         "Pick a base",

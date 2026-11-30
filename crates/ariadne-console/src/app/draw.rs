@@ -2550,7 +2550,11 @@ fn structured_lines(
                 .and_then(|custom| answers.get(&custom.key))
                 .or_else(|| answers.get(&field.key))
                 .filter(|value| !value.is_null())?;
-            Some(labelled(&field.title, &answer_text(value)))
+            let header = match field.title.is_empty() {
+                true => title,
+                false => &field.title,
+            };
+            Some(labelled(header, &answer_text(value)))
         })
         .collect();
     match headed.is_empty() {
