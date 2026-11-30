@@ -83,6 +83,29 @@ it("holds the block at the top while a block above it shrinks and one under it g
   expectNear(offset(article(held)), at)
 })
 
+it("leaves follow when the reader scrolls up as the rows under the view shrink", async () => {
+  stubDaemon()
+  const earlier = filler()
+  const last = aTurn({ answer: text(`Last\n\n${lines(10)}`) })
+  mountConsole(aSnapshot([...earlier, last]))
+  await frames()
+  expect(fromEnd()).toBeLessThan(1)
+  const box = transcript()
+  const height = box.scrollHeight
+  box.scrollTop -= 100
+  const top = box.scrollTop
+  const held = turnAtTop([...earlier, last])
+
+  // The stream shortens the last turn before the box tells of the scroll.
+  await stream([{ op: "turn_upsert", turn: { ...last, answer: text(`Last\n\n${lines(8)}`) } }])
+
+  expect(box.scrollHeight).toBeLessThan(height - 20)
+  expect(jump()).not.toBeNull()
+  expectNear(box.scrollTop, top)
+  expectNear(offset(article(held.turn)), held.at)
+  expect(fromEnd()).toBeGreaterThan(20)
+})
+
 it("leaves follow when the reader scrolls up by two pixels", async () => {
   const { running } = await runningSession()
   await scrollBy(-2)

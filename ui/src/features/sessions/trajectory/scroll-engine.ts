@@ -16,7 +16,8 @@
  * on a render. A scroll reads at most six points under the top edge of the
  * box, else it finds the top-level block there by halves; never each row. Any
  * move up by the reader leaves follow; a move under one pixel is the box
- * rounding its offset. A spacer under the rows, outside what the observer
+ * rounding its offset, and a move up to the new end of rows that shrank is
+ * the box clamping it. A spacer under the rows, outside what the observer
  * watches, gives a held block the room it needs where the rows under it are
  * too short, so the padding never loops with the observer.
  */
@@ -356,7 +357,7 @@ export class ScrollEngine {
     if (Math.abs(top - this.top) < SAME_PX) return
     // A box whose rows shrank under its offset was clamped: the reader did
     // not move, and the observer puts the place back.
-    if (top < this.top && box.scrollHeight < this.height) {
+    if (this.clamped(top)) {
       this.top = top
       this.height = box.scrollHeight
       return
@@ -382,8 +383,7 @@ export class ScrollEngine {
     // A move up as the rows resize can be the box that rounds its end again:
     // it leaves follow only away from the end.
     const top = box.scrollTop
-    const shrank = top < this.top && box.scrollHeight < this.height
-    if (Math.abs(top - this.top) >= SAME_PX && !shrank)
+    if (Math.abs(top - this.top) >= SAME_PX && !this.clamped(top))
       this.readerMoved(top < this.top && this.gap() >= END_SLACK_PX)
     const streamed = this.streamed
     this.streamed = false
@@ -556,6 +556,17 @@ export class ScrollEngine {
   private boxTop(): number {
     if (this.top0 === null) this.top0 = this.box?.getBoundingClientRect().top ?? 0
     return this.top0
+  }
+
+  /**
+   * True where the box moved its offset up to its new end because its rows
+   * shrank. An offset above that end is the reader's own, rows that shrank or
+   * not.
+   */
+  private clamped(top: number): boolean {
+    const box = this.box
+    if (!box || top >= this.top || box.scrollHeight >= this.height) return false
+    return this.gap() < SAME_PX
   }
 
   /** The distance from the end of the box, which rounding can make negative. */

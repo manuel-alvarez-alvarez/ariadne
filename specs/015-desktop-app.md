@@ -1842,15 +1842,17 @@ the ops of each update by id.
     (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::follows the end while output streams`).
 96b. A scroll up by the reader leaves follow, by any whole pixel, by the
     scroll bar or by the wheel. A change of the offset under 1 CSS pixel is the
-    box rounding its offset, and is not a scroll. A move up that comes with
+    box rounding its offset, and is not a scroll. A move up to the new end of
     rows that shrank is the box clamping its offset, and is not a scroll
-    either. The end of a box can round to a whole pixel on either side of it,
+    either. A move up to a place above that end is the reader's scroll, also
+    where the rows shrank in the same frame. The end of a box can round to a whole pixel on either side of it,
     as at a zoom of 90%: the engine follows wherever the box stops when it
     asks for the end. A scroll that the box has not reported yet when output
     arrives leaves follow too, where it is 2 CSS pixels or more from the end.
     The view follows again when the reader scrolls down to less than 2 CSS
     pixels from the end, or when the rows fit the box
     (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
+    `::leaves follow when the reader scrolls up as the rows under the view shrink`,
     `::leaves follow when the reader scrolls up by two pixels`,
     `::leaves follow when the wheel turns up`,
     `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
@@ -3182,6 +3184,7 @@ view.
   (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
   `::keeps following where a zoom rounds the end of the box`,
   `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
+  `::leaves follow when the reader scrolls up as the rows under the view shrink`,
   `::holds the block at the top while a block above it shrinks and one under it grows by as much`,
   `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens, loads and closes at the end`,
   `::keeps the head of an open run in place when the reader closes it while the view follows`,
