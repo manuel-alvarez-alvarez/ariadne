@@ -16,12 +16,14 @@ pub mod ansi;
 pub mod app;
 mod diff;
 mod fields;
+mod link;
 pub mod markdown;
 mod since;
 #[cfg(test)]
 mod testing;
 pub mod theme;
 pub mod trajectory;
+pub mod usage;
 mod wrap;
 
 pub use ansi::{AnsiBackend, Window};

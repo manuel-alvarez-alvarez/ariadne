@@ -15,6 +15,7 @@ use crate::wrap;
 use super::App;
 use super::draw::subagent_mark;
 use super::status::{Shown, context_style, model_of, usage_size};
+use super::tabs::MAIN;
 
 /// The narrowest terminal that shows the sidebar: below it the transcript
 /// keeps every column, so its lines stay long enough to read.
@@ -24,10 +25,11 @@ pub(super) const WIDTH: u16 = 34;
 /// The cells of the bar of the context.
 const BAR: usize = 20;
 
-/// One row of the sidebar, and the tab a click on it opens.
+/// One row of the sidebar, and the tab a click on it opens: `Some(None)` is
+/// `main`, and `None` opens nothing.
 pub(super) struct Row {
     pub(super) line: Line<'static>,
-    pub(super) tab: Option<String>,
+    pub(super) tab: Option<Option<String>>,
 }
 
 impl Row {
@@ -68,7 +70,11 @@ impl App {
         let mut shown = Shown::default();
         session_rows(
             view.session(),
-            self.model.as_deref(),
+            Place {
+                model: self.model.as_deref(),
+                seat: self.seat.as_deref(),
+                host: self.host.as_deref(),
+            },
             width,
             height,
             &mut rows,
@@ -84,7 +90,7 @@ impl App {
         let left = height.saturating_sub(rows.len());
         let for_agents = match subagents.is_empty() {
             true => 0,
-            false => 2 + usize::from(!rows.is_empty()),
+            false => 3 + usize::from(!rows.is_empty()),
         };
         let for_plan = match plan {
             Some(_) if left >= for_agents + 3 => 3,
@@ -143,17 +149,26 @@ fn heading(word: &str, count: Option<String>, rows: &mut Vec<Row>) {
     rows.push(Row::of(Line::from(spans)));
 }
 
-/// The model, the mode and the reported cost, in at most `room` rows. Which
-/// of the model and the cost show goes in `shown`.
+/// What the host read of the session: the model its row stores, its seat
+/// and the host it runs on.
+struct Place<'a> {
+    model: Option<&'a str>,
+    seat: Option<&'a str>,
+    host: Option<&'a str>,
+}
+
+/// The seat and the host, the model and the mode, and the reported cost, in
+/// at most `room` rows. Which of the model and the cost show goes in
+/// `shown`.
 fn session_rows(
     session: &SessionStateDto,
-    stored_model: Option<&str>,
+    place: Place<'_>,
     width: usize,
     room: usize,
     rows: &mut Vec<Row>,
     shown: &mut Shown,
 ) {
-    let model = model_of(session, stored_model);
+    let model = model_of(session, place.model);
     let mode = session.mode.as_ref().and_then(|mode| {
         let current = mode.current_id.as_deref()?;
         Some(
@@ -166,6 +181,17 @@ fn session_rows(
     let named = model.is_some();
     let said: Vec<String> = model.into_iter().chain(mode).collect();
     let mut body = Vec::new();
+    // Where the session sits and where it runs, which the status row does
+    // not say (rule 57).
+    let at: Vec<String> = place
+        .seat
+        .map(str::to_string)
+        .into_iter()
+        .chain(place.host.map(|host| format!("on {host}")))
+        .collect();
+    if !at.is_empty() {
+        body.push(Row::of(Line::raw(wrap::clip(&at.join(" "), width))));
+    }
     if !said.is_empty() {
         body.push(Row::of(Line::raw(wrap::clip(
             &said.join(theme::SEPARATOR),
@@ -181,8 +207,9 @@ fn session_rows(
         body.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
     }
     let whole = body.len();
+    let model_at = usize::from(!at.is_empty());
     let placed = section("SESSION", body, room, rows);
-    shown.model = named && placed > 0;
+    shown.model = named && placed > model_at;
     shown.cost = session.cost.is_some() && placed == whole;
 }
 
@@ -218,22 +245,13 @@ fn context_rows(session: &SessionStateDto, width: usize, room: usize, rows: &mut
             style,
         )));
     }
-    // The tokens of the whole session, as the agent reported them.
+    // The tokens of the whole session, as the agent reported them, in the
+    // figure the desktop app and the CLI show: `↑1.2M 89.1% ↓45k`.
     if spent {
-        let mut said = format!(
-            "{} in{}{} out",
-            usage_size(usage.input_tokens),
-            theme::SEPARATOR,
-            usage_size(usage.output_tokens)
-        );
-        if usage.cached_input_tokens > 0 {
-            said.push_str(&format!(
-                "{}{} cached",
-                theme::SEPARATOR,
-                usage_size(usage.cached_input_tokens)
-            ));
-        }
-        body.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
+        body.push(Row::of(Line::styled(
+            wrap::clip(&crate::usage::usage_cell(usage), width),
+            DIM,
+        )));
     }
     // The bar and then the share: the status row says the share where the
     // sidebar does not.
@@ -305,8 +323,9 @@ fn plan_rows(plan: &PlanDto, width: usize, room: usize, rows: &mut Vec<Row>) -> 
     fits
 }
 
-/// Each subagent of the session: its state mark and its name, with its step
-/// count at the right. A click opens its tab, and the open tab is reversed.
+/// `main` first, then each subagent of the session: its state mark and its
+/// name, with its step count at the right. A click opens its tab, and the
+/// open tab is reversed.
 fn agent_rows(
     subagents: &[&SubagentStepDto],
     open: Option<&str>,
@@ -314,9 +333,9 @@ fn agent_rows(
     room: usize,
     rows: &mut Vec<Row>,
 ) {
-    // The heading, with the blank row before it, and one subagent.
+    // The heading, with the blank row before it, `main` and one subagent.
     let head = 1 + usize::from(!rows.is_empty());
-    if subagents.is_empty() || room < head + 1 {
+    if subagents.is_empty() || room < head + 2 {
         return;
     }
     let running = subagents
@@ -343,6 +362,12 @@ fn agent_rows(
     // the strip and Ctrl-N still reach each one (rule 53).
     // Where they do not all fit, the last row is the count, also where it is
     // the only row: a lone name would hide that others run.
+    // `main` takes the first row, so a click returns to it.
+    rows.push(Row {
+        line: reversed_if(Line::raw(wrap::clip(MAIN, width)), open.is_none()),
+        tab: Some(None),
+    });
+    let room = room - 1;
     let fits = room - head >= subagents.len();
     let shown = match fits {
         true => subagents.len(),
@@ -363,18 +388,15 @@ fn agent_rows(
             Some("failed") => FAIL,
             _ => Style::new(),
         };
-        let mut line = Line::from(vec![
+        let line = Line::from(vec![
             Span::styled(format!("{mark} "), style),
             Span::styled(name, style_of_name),
             Span::raw(" ".repeat(pad)),
             Span::styled(steps, DIM),
         ]);
-        if open == Some(subagent.subagent_id.as_str()) {
-            line = line.style(Style::new().add_modifier(Modifier::REVERSED));
-        }
         rows.push(Row {
-            line,
-            tab: Some(subagent.subagent_id.clone()),
+            line: reversed_if(line, open == Some(subagent.subagent_id.as_str())),
+            tab: Some(Some(subagent.subagent_id.clone())),
         });
     }
     if !fits {
@@ -383,5 +405,13 @@ fn agent_rows(
             shown => format!("… {} more · ctrl-n opens each", subagents.len() - shown),
         };
         rows.push(Row::of(Line::styled(wrap::clip(&said, width), DIM)));
+    }
+}
+
+/// `line`, reversed where it is the open tab.
+fn reversed_if(line: Line<'static>, open: bool) -> Line<'static> {
+    match open {
+        true => line.style(Style::new().add_modifier(Modifier::REVERSED)),
+        false => line,
     }
 }

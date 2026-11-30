@@ -6,8 +6,34 @@
 //! wide character draws the two columns it takes and a multi-code-point
 //! emoji sequence is always kept or dropped whole.
 
+use ratatui::style::{Color, Style};
+use ratatui::text::Span;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+/// The mark a row that a wrap split carries where its text goes on, so a
+/// copy of a selection joins it to the row above (008, rule 68): `space`
+/// where a space stood at the cut. It draws no cell. It is the colour of the
+/// underline of an empty span, which no text has.
+pub(crate) fn joined(space: bool) -> Span<'static> {
+    Span::styled(
+        "",
+        Style::new().underline_color(Color::Indexed(u8::from(space))),
+    )
+}
+
+/// What joins the row of `span` to the row above, where `span` is the mark
+/// of [`joined`]: a space or nothing.
+pub(crate) fn join_of(span: &Span<'_>) -> Option<&'static str> {
+    if !span.content.is_empty() {
+        return None;
+    }
+    match span.style.underline_color {
+        Some(Color::Indexed(0)) => Some(""),
+        Some(Color::Indexed(1)) => Some(" "),
+        _ => None,
+    }
+}
 
 /// The columns `text` draws.
 pub(crate) fn width(text: &str) -> usize {
@@ -169,23 +195,39 @@ fn detab(line: &str) -> String {
 /// rows, so no character of it is lost past the edge. The space after a word
 /// takes no room at the end of a row, where it is not drawn.
 pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
+    wrap_joined(text, width)
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect()
+}
+
+/// [`wrap`], with how each row joins the row above it: `None` where a line
+/// of `text` starts it, else whether a space stood at the cut.
+pub(crate) fn wrap_joined(text: &str, width: usize) -> Vec<(String, Option<bool>)> {
     let width = width.max(1);
     let mut out = Vec::new();
     for source in text.split('\n') {
         let source = detab(source);
         let mut line = String::new();
         let mut used = 0usize;
+        let mut join = None;
+        // The row so far ends, and the next one goes on from it.
+        let mut cut = |line: &mut String, join: &mut Option<bool>| {
+            let space = line.ends_with(char::is_whitespace);
+            out.push((std::mem::take(line).trim_end().to_string(), join.take()));
+            *join = Some(space);
+        };
         for word in source.split_inclusive(char::is_whitespace) {
             let body = word.trim_end();
             if body.width() <= width && used > 0 && used + body.width() > width {
-                out.push(std::mem::take(&mut line).trim_end().to_string());
+                cut(&mut line, &mut join);
                 used = 0;
             }
             if body.width() > width {
                 for grapheme in body.graphemes(true) {
                     let columns = grapheme.width();
                     if used > 0 && used + columns > width {
-                        out.push(std::mem::take(&mut line).trim_end().to_string());
+                        cut(&mut line, &mut join);
                         used = 0;
                     }
                     used += columns;
@@ -201,7 +243,7 @@ pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
             used += word.width();
             line.push_str(word);
         }
-        out.push(line.trim_end().to_string());
+        out.push((line.trim_end().to_string(), join));
     }
     out
 }

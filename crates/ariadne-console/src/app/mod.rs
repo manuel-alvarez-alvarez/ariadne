@@ -46,6 +46,8 @@ use ariadne_api::trajectory::{
     TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnState,
 };
 
+use ariadne_core::Seat;
+
 use crate::fields::{self, FormField};
 use crate::trajectory::{Printer, Touched, View, step_id};
 
@@ -58,6 +60,7 @@ mod input;
 mod reads;
 mod runs;
 mod scroll;
+mod select;
 mod sidebar;
 mod status;
 mod tabs;
@@ -350,8 +353,12 @@ struct Layout {
     /// The row of the strip of subagent links, and the columns of each link
     /// with the tab it opens: `None` is `main`.
     strip: (u16, Vec<(u16, u16, Option<String>)>),
-    /// The sidebar, and the tab a click on each of its rows opens.
-    side: (Rect, Vec<Option<String>>),
+    /// The line of each row of the whole transcript, which a selection
+    /// copies from.
+    lines: Vec<Line<'static>>,
+    /// The sidebar, and the tab a click on each of its rows opens:
+    /// `Some(None)` is `main`.
+    side: (Rect, Vec<Option<Option<String>>>),
 }
 
 impl Layout {
@@ -441,6 +448,11 @@ pub struct App {
     /// The model the session was launched with, as the host read it: what
     /// the status row names where the agent reports no model option.
     model: Option<String>,
+    /// The seat of the session as the listing names it, `agent · develop`,
+    /// and the host it runs on, as the host read them: the sidebar shows
+    /// both (rule 64).
+    seat: Option<String>,
+    host: Option<String>,
     /// Whether the sidebar shows on a terminal wide enough for it. Ctrl-B
     /// hides it and shows it again.
     sidebar: bool,
@@ -500,6 +512,9 @@ pub struct App {
     keys_open: bool,
     /// The first line of the list of keys on the screen.
     keys_scroll: Cell<usize>,
+    /// The text a left drag selected in the transcript, drawn reversed
+    /// until a new click or a key.
+    selection: Option<select::Selection>,
     /// The subagent whose tab is on the screen. `None` is `main`.
     tab: Option<String>,
     /// Where each tab not on the screen was left.
@@ -539,6 +554,8 @@ impl App {
             plan_shown: Cell::new(WHEEL),
             side_shown: Cell::default(),
             model: None,
+            seat: None,
+            host: None,
             sidebar: true,
             scroll: RefCell::new(None),
             pin: RefCell::new(None),
@@ -567,6 +584,7 @@ impl App {
             armed: false,
             keys_open: false,
             keys_scroll: Cell::new(0),
+            selection: None,
             tab: None,
             places: HashMap::new(),
             tick: 0,
@@ -578,6 +596,18 @@ impl App {
     pub fn stored_model(&mut self, model: &str) {
         let model = model.split_once(':').map_or(model, |(_, model)| model);
         self.model = (!model.is_empty()).then(|| model.to_string());
+    }
+
+    /// The seat of the session and its workflow column, which the sidebar
+    /// names as the listing does: `agent · develop`.
+    pub fn seat(&mut self, seat: Option<Seat>, step: Option<&str>) {
+        self.seat = status::seat_label(seat, step);
+    }
+
+    /// The host the session runs on, which the sidebar names: `local` for
+    /// the daemon itself, else the name of a host (037).
+    pub fn host(&mut self, host: &str) {
+        self.host = (!host.is_empty()).then(|| host.to_string());
     }
 
     /// The zone that has the keys.
@@ -1221,6 +1251,7 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return Action::None;
         }
+        self.selection = None;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // Ctrl-C twice, so that one of them cannot throw away a half-typed
         // prompt. Ctrl-D leaves only when the input box is empty.
@@ -1651,7 +1682,12 @@ impl App {
             }
             MouseEventKind::ScrollUp => self.scroll_by(WHEEL, false),
             MouseEventKind::ScrollDown => self.scroll_by(WHEEL, true),
+            MouseEventKind::Drag(MouseButton::Left) => self.drag(mouse.column, mouse.row),
+            MouseEventKind::Up(MouseButton::Left) => return self.release(),
             MouseEventKind::Down(MouseButton::Left) => {
+                // A new click clears the selection, and one in the
+                // transcript starts the next.
+                self.selection = None;
                 let link = {
                     let layout = self.layout.borrow();
                     let (row, links) = &layout.strip;
@@ -1665,7 +1701,8 @@ impl App {
                     self.show(tab);
                     return Action::None;
                 }
-                // A click on a subagent of the sidebar opens its tab.
+                // A click on `main` or a subagent of the sidebar opens its
+                // tab.
                 let side = {
                     let layout = self.layout.borrow();
                     let (area, tabs) = &layout.side;
@@ -1674,7 +1711,7 @@ impl App {
                 };
                 if let Some(tab) = side {
                     if let Some(tab) = tab {
-                        self.show(Some(tab));
+                        self.show(tab);
                     }
                     return Action::None;
                 }
@@ -1705,6 +1742,9 @@ impl App {
                             .map(|item| (item, layout.heads[line], layout.more[line]))
                     })
                 };
+                if item.is_some() {
+                    self.press(mouse.column, mouse.row);
+                }
                 match item {
                     // Select the block. Only its head toggles it.
                     Some(Some((item, head, more))) => {

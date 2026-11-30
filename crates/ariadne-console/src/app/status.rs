@@ -210,16 +210,22 @@ fn state_of(view: &View) -> State {
 /// one, e.g. `Add the frobnicator · agent · develop`. Both hosts name a
 /// session by it.
 pub fn session_name(title: Option<&str>, seat: Option<Seat>, step: Option<&str>) -> String {
-    let seat = match (seat, step) {
-        (Some(Seat::Agent), Some(step)) => Some(format!("agent · {step}")),
-        (seat, _) => seat.map(|seat| seat.as_str().to_string()),
-    };
+    let seat = seat_label(seat, step);
     let title = title.filter(|title| !title.is_empty());
     [title.map(str::to_string), seat]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(theme::SEPARATOR)
+}
+
+/// The seat as the listing names it, with the workflow column of an agent
+/// seat that has one: `agent · develop`, `orchestrator`.
+pub(super) fn seat_label(seat: Option<Seat>, step: Option<&str>) -> Option<String> {
+    match (seat, step) {
+        (Some(Seat::Agent), Some(step)) => Some(format!("agent · {step}")),
+        (seat, _) => seat.map(|seat| seat.as_str().to_string()),
+    }
 }
 
 /// One fact of a row, with its rank: the lowest rank drops first.

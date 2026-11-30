@@ -249,7 +249,7 @@ and the ACP runtime that reports the agent events (021).
     The cached share that the web and the CLI show is cached input over
     input, to one decimal place, and the two spell it alike
     (`ui/src/lib/format.test.ts`,
-    `output.rs::the_cached_share_is_a_percent_to_one_decimal_between_zero_and_a_hundred`).
+    `ariadne-console/src/usage.rs::the_cached_share_is_a_percent_to_one_decimal_between_zero_and_a_hundred`).
 17. `GET /v1/agents` lists every registry agent's flags, in registry order,
     as `AgentConfigDto{agent_id, extra_flags, default_flags}`. `PUT
     /v1/agents/{id}` replaces one agent's list whole, an empty one included,

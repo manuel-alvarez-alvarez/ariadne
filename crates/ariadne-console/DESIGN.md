@@ -173,7 +173,7 @@ table.
 | Width | Layout |
 | --- | --- |
 | 60 to 139 columns | transcript, then the strip of subagents, the plan line, the bar, the input and the status row |
-| 140 columns and more | the same, with a sidebar of 34 columns beside the transcript; the plan line and the model, context and cost of the status row move into it where it has room for them |
+| 140 columns and more | the same, with a sidebar of 34 columns beside the transcript and no strip, since the sidebar lists every tab; the plan line and the model, context and cost of the status row move into it where it has room for them |
 
 Ctrl-B hides the sidebar. The layout keeps every rule of the console at 60
 by 24.

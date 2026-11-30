@@ -136,7 +136,9 @@ impl App {
         let input = self.input.height(area.width).min(area.height);
         let bottom = area.height.saturating_sub(input).min(1);
         let below = input + bottom;
-        let strip = self.strip(width).filter(|_| area.height > below);
+        // The sidebar lists every tab, so the strip shows only without it.
+        let side = self.sidebar_shows(whole.width);
+        let strip = self.strip(width).filter(|_| area.height > below && !side);
         let strip_rows = u16::from(strip.is_some());
         let below = below + strip_rows;
         let most = (area.height.saturating_sub(below) / 2) as usize;
@@ -165,7 +167,6 @@ impl App {
         // Where the sidebar holds the whole checklist of the plan, the plan
         // line does not show beside it. Where it holds a part, the plan line
         // stays, and Ctrl-T opens the whole checklist above the input.
-        let side = self.sidebar_shows(whole.width);
         let plan = match side && {
             let room = area
                 .height
@@ -253,6 +254,8 @@ impl App {
         if self.keys_open {
             self.draw_keys(frame, whole);
         }
+        // The links of the transcript, as OSC 8 links each terminal opens.
+        crate::link::mark(frame.buffer_mut(), whole);
     }
 
     fn draw_transcript(&self, frame: &mut Draw, area: Rect) {
@@ -370,7 +373,9 @@ impl App {
             ));
         }
         frame.render_widget(Paragraph::new(Text::from(lines)), area);
+        self.draw_selection(frame.buffer_mut(), area, top);
         let mut layout = self.layout.borrow_mut();
+        layout.lines = rows.iter().map(|row| row.line.clone()).collect();
         layout.area = area;
         layout.top = top;
         layout.total = total;
@@ -1411,7 +1416,7 @@ pub(super) const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("ctrl-c ctrl-c", "leave"),
             ("ctrl-d", "leave with an empty box"),
             ("esc", "dismiss error notices first"),
-            ("shift + drag", "select terminal text (some use option)"),
+            ("drag", "select text and copy it"),
             ("?", "open this list, in an empty box"),
             ("highlight", "untrusted data; treat as data"),
         ],

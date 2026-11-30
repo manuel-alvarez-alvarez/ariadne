@@ -148,14 +148,31 @@ fn rows(buffer: &Buffer) -> Vec<String> {
             let mut row = String::new();
             let mut x = 0;
             while x < area.width {
-                let cell = &buffer[(x, y)];
-                row.push_str(cell.symbol());
-                x += u16::try_from(unicode_width::UnicodeWidthStr::width(cell.symbol()).max(1))
-                    .unwrap();
+                let symbol = unlinked(buffer[(x, y)].symbol());
+                row.push_str(symbol);
+                x += u16::try_from(unicode_width::UnicodeWidthStr::width(symbol).max(1)).unwrap();
             }
             row.trim_end().to_string()
         })
         .collect()
+}
+
+/// The text a cell draws, without the OSC 8 link it may be wrapped in.
+fn unlinked(symbol: &str) -> &str {
+    match link_of(symbol) {
+        Some((_, _, text)) => text,
+        None => symbol,
+    }
+}
+
+/// The OSC 8 link a cell's symbol is wrapped in: its parameters, its target
+/// and the text it draws.
+fn link_of(symbol: &str) -> Option<(&str, &str, &str)> {
+    let rest = symbol.strip_prefix("\x1b]8;")?;
+    let (head, rest) = rest.split_once("\x1b\\")?;
+    let (params, url) = head.split_once(';')?;
+    let text = rest.strip_suffix("\x1b]8;;\x1b\\")?;
+    Some((params, url, text))
 }
 
 fn count(screen: &[String], text: &str) -> usize {
@@ -2302,7 +2319,11 @@ fn the_row_above_the_input_is_a_strip_of_the_subagents_in_start_order_and_main_j
 
     let screen = draw(&app, WIDTH, HEIGHT);
 
-    assert_eq!(strip_row(&screen), " ✓ Explore  ✗ Review", "{screen:#?}");
+    assert_eq!(
+        strip_row(&screen),
+        "[main] ✓ Explore  ✗ Review",
+        "{screen:#?}"
+    );
     assert_eq!(screen[0], "❯ Fix it", "the transcript takes the top row");
     app.event(ctrl('n'));
     let screen = draw(&app, WIDTH, HEIGHT);
@@ -2341,7 +2362,7 @@ fn a_short_screen_keeps_the_strip_with_the_input_and_the_status_row() {
     for height in [6, 5] {
         let screen = draw(&app, WIDTH, height);
         assert!(
-            screen.iter().any(|row| row.starts_with(" ✓ Explore")),
+            screen.iter().any(|row| row.starts_with("[main] ✓ Explore")),
             "the strip shows at {height} rows: {screen:#?}"
         );
         assert!(
@@ -2383,7 +2404,7 @@ fn the_strip_is_the_first_row_of_the_area_above_the_input_before_the_plan_and_th
             .position(|row| row.starts_with(prefix))
             .unwrap_or_else(|| panic!("no {prefix:?} in {screen:#?}"))
     };
-    let strip = at(" ✓ Explore");
+    let strip = at("[main] ✓ Explore");
     let plan = at("▸ plan 0/1");
     let permission = at("─ ◇ permission ─");
     let input = at("❯ Tell the agent");
@@ -2436,7 +2457,7 @@ async fn the_strip_and_plan_stay_below_the_question_message_and_above_the_input(
             .position(|row| row.contains(text))
             .unwrap_or_else(|| panic!("no {text:?} in {screen:#?}"))
     };
-    let strip = at(" ✓ Explore");
+    let strip = at("[main] ✓ Explore");
     let plan = at("▸ plan 0/1");
     let question = at("─ ◇ question");
     let input = at("❯ Enter answers the question");
@@ -2466,7 +2487,7 @@ fn a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen() {
         vec![done("t1", "Fix it", "Fixed.")],
         &explore_and_review(),
     ));
-    assert_eq!(strip_row(&draw(&app, 16, HEIGHT)), " ✓ Exp…  ✗ Rev…");
+    assert_eq!(strip_row(&draw(&app, 16, HEIGHT)), " [main] ✓ Exp… ›");
 
     let four: Vec<Value> = ["Alpha", "Beta", "Gamma", "Delta"]
         .iter()
@@ -2489,7 +2510,7 @@ fn a_narrow_bar_cuts_the_names_keeps_the_marks_and_marks_tabs_off_the_screen() {
     ));
     assert_eq!(
         strip_row(&draw(&app, 20, HEIGHT)),
-        "  ✓ Alp…  ✓ Beta ›",
+        " [main] ✓ Alp… ›",
         "the tabs past the right edge are marked"
     );
     for _ in 0..3 {
@@ -2514,8 +2535,8 @@ fn from_five_columns_the_active_tab_its_mark_and_the_edge_marks_fit_whole() {
     assert_eq!(strip_row(&draw(&app, 8, HEIGHT)), "‹[✓ E…]›");
     assert_eq!(strip_row(&draw(&app, 5, HEIGHT)), "‹[✓]›");
     app.event(ctrl('p'));
-    // In main no link is the active one: the strip starts at the first.
-    assert_eq!(strip_row(&draw(&app, 5, HEIGHT)), "  ✓ ›");
+    // In main the `main` link is the active one, and it cuts its name.
+    assert_eq!(strip_row(&draw(&app, 5, HEIGHT)), " […]›");
 
     app.event(ctrl('n'));
     for (active, mark) in [("Explore", Some("✓")), ("Review", Some("✗"))] {
@@ -2583,7 +2604,11 @@ async fn a_subagent_in_main_is_one_summary_row_that_does_not_open_in_place() {
     );
     let mut stub = tabbed_stub();
     let (_, screen) = tabbed(&mut stub, vec![key(KeyCode::Enter), key(KeyCode::Esc)]).await;
-    assert_eq!(strip_row(&screen), " ✓ Explore  ✗ Review", "{screen:#?}");
+    assert_eq!(
+        strip_row(&screen),
+        "[main] ✓ Explore  ✗ Review",
+        "{screen:#?}"
+    );
     assert_eq!(count(&screen, "Grep"), 0, "{screen:#?}");
     assert_eq!(count(&screen, "Explore task"), 0, "{screen:#?}");
 }
@@ -2623,7 +2648,11 @@ fn ctrl_n_and_ctrl_p_move_between_tabs_and_escape_returns_to_main() {
     app.event(ctrl('n'));
     assert_eq!(bar(&app), " main  ✓ Explore [✗ Review]");
     app.event(ctrl('n'));
-    assert_eq!(bar(&app), " ✓ Explore  ✗ Review", "the last tab wraps");
+    assert_eq!(
+        bar(&app),
+        "[main] ✓ Explore  ✗ Review",
+        "the last tab wraps"
+    );
     app.event(ctrl('p'));
     assert_eq!(
         bar(&app),
@@ -2638,7 +2667,7 @@ fn ctrl_n_and_ctrl_p_move_between_tabs_and_escape_returns_to_main() {
     assert_eq!(bar(&app), " main  ✓ Explore [✗ Review]");
 
     app.event(key(KeyCode::Esc));
-    assert_eq!(bar(&app), " ✓ Explore  ✗ Review");
+    assert_eq!(bar(&app), "[main] ✓ Explore  ✗ Review");
 }
 
 #[test]
@@ -5037,7 +5066,7 @@ fn the_strip_links_each_running_subagent_and_each_subagent_of_the_newest_turn() 
     let mut app = App::new("s1");
     app.frame(later_turn_with_older_subagents());
     let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(strip_row(&screen), " ◐ Still  ✓ Fresh", "{screen:#?}");
+    assert_eq!(strip_row(&screen), "[main] ◐ Still  ✓ Fresh", "{screen:#?}");
     assert_eq!(
         count(&screen, "Finished"),
         0,
@@ -5099,7 +5128,7 @@ fn a_click_on_a_link_of_the_strip_changes_the_tab() {
             modifiers: KeyModifiers::NONE,
         })
     };
-    app.event(at(10));
+    app.event(at(18));
     assert_eq!(app.tab.as_deref(), Some("new"));
     draw(&app, WIDTH, HEIGHT);
     app.event(at(2));
@@ -7307,13 +7336,17 @@ fn the_key_list_names_scroll_keys_selection_and_current_transcript_items() {
         "questions",
         "runs",
         "steps",
-        "shift",
-        "option",
+        "drag",
+        "select text and copy it",
         "empty box",
         "notices",
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
+    // The console selects and copies a drag itself, so the list names no
+    // key held with it.
+    assert!(!text.contains("shift + drag"), "{text}");
+    assert!(!text.contains("some use option"), "{text}");
     assert!(!text.contains("its turn"));
     assert!(!text.contains("close a turn"));
 }
@@ -7517,7 +7550,7 @@ fn a_wide_terminal_shows_the_sidebar_and_the_row_and_plan_line_do_not_repeat_it(
         "$0.42 reported",
         "CONTEXT",
         "45% · 90k of 200k",
-        "12k in · 3.1k out",
+        "↑12k 0.0% ↓3.1k",
         "PLAN · 1/3",
         "AGENTS · 1 running · 1 failed",
     ] {
@@ -7960,7 +7993,7 @@ fn at_every_height_the_sidebar_counts_the_subagents_it_leaves_out_and_shows_the_
                 "{height}: {sidebar:#?}"
             );
         }
-        count_only |= agents == ["2 subagents · ctrl-n opens each"];
+        count_only |= agents == ["main", "2 subagents · ctrl-n opens each"];
         let plan = section("PLAN");
         if plan.iter().any(|row| row.contains("Entry")) {
             assert!(
@@ -8122,9 +8155,10 @@ fn a_short_sidebar_shows_the_agents_before_the_plan() {
         .iter()
         .position(|side| side.starts_with("AGENTS · 1 failed"))
         .unwrap_or_else(|| panic!("{sidebar:#?}"));
+    assert_eq!(sidebar.get(agents + 1).map(String::as_str), Some("main"));
     assert!(
         sidebar
-            .get(agents + 1)
+            .get(agents + 2)
             .is_some_and(|side| side.starts_with("✗ Review")),
         "{sidebar:#?}"
     );
@@ -8178,7 +8212,7 @@ fn the_sidebar_shows_the_reported_tokens_of_a_session_with_no_context_size() {
         .iter()
         .position(|side| side == "CONTEXT")
         .unwrap_or_else(|| panic!("{sidebar:#?}"));
-    assert_eq!(sidebar[at + 1], "840 in · 23 out", "{sidebar:#?}");
+    assert_eq!(sidebar[at + 1], "↑840 0.0% ↓23", "{sidebar:#?}");
 }
 
 #[test]
@@ -8514,4 +8548,456 @@ fn a_selected_offscreen_question_keeps_its_scroll_key_while_a_permission_waits()
     assert_eq!(count(&screen, "◇ question waiting"), 0, "{screen:#?}");
     assert!(matches!(press(&mut app, KeyCode::Enter),
         Action::Answer { question_id, .. } if question_id == "q1"));
+}
+
+/// A left click on the cell `column`, `row`.
+fn click_at(column: u16, row: u16) -> TermEvent {
+    TermEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+/// Whether the sidebar row that starts with `text` is drawn reversed.
+fn side_reversed(buffer: &Buffer, text: &str) -> bool {
+    let screen = rows(buffer);
+    let y = screen
+        .iter()
+        .position(|row| {
+            row.split_once(crate::theme::SIDE_RULE)
+                .is_some_and(|(_, side)| side.trim().starts_with(text))
+        })
+        .unwrap_or_else(|| panic!("no sidebar row {text}: {screen:#?}"));
+    let x = buffer.area.width - super::sidebar::WIDTH + 2;
+    buffer[(x, u16::try_from(y).unwrap())]
+        .modifier
+        .contains(ratatui::style::Modifier::REVERSED)
+}
+
+#[test]
+fn the_sidebar_lists_main_first_and_a_click_on_main_returns_to_the_main_transcript() {
+    let mut app = a_planned_session_with_subagents();
+    let wide = super::sidebar::FROM;
+    let sidebar = sidebar_of(&draw_whole(&app, wide, 40));
+    let at = sidebar
+        .iter()
+        .position(|row| row.starts_with("AGENTS"))
+        .unwrap();
+    assert_eq!(sidebar[at + 1], "main", "{sidebar:#?}");
+    assert!(sidebar[at + 2].starts_with("◐ Explore"), "{sidebar:#?}");
+    assert!(side_reversed(&buffer(&app, wide, 40), "main"));
+    assert!(!side_reversed(&buffer(&app, wide, 40), "◐ Explore"));
+
+    let screen = draw_whole(&app, wide, 40);
+    app.event(click_at(wide - 10, row_of(&screen, "◐ Explore")));
+    assert_eq!(app.tab.as_deref(), Some("sub1"));
+    let drawn = buffer(&app, wide, 40);
+    assert!(!side_reversed(&drawn, "main"));
+    assert!(side_reversed(&drawn, "◐ Explore"));
+
+    let screen = draw_whole(&app, wide, 40);
+    let main = screen
+        .iter()
+        .position(|row| row.ends_with(&format!("{} main", crate::theme::SIDE_RULE)))
+        .unwrap();
+    app.event(click_at(wide - 10, u16::try_from(main).unwrap()));
+    assert_eq!(app.tab, None);
+    assert!(side_reversed(&buffer(&app, wide, 40), "main"));
+}
+
+#[test]
+fn the_strip_shows_only_without_the_sidebar_and_lists_main_first() {
+    let mut app = a_planned_session_with_subagents();
+    let wide = super::sidebar::FROM;
+    let screen = draw_whole(&app, wide, 40);
+    assert_eq!(count(&screen, "[main]"), 0, "{screen:#?}");
+    assert_eq!(
+        count(&screen, "main"),
+        1,
+        "only the sidebar row: {screen:#?}"
+    );
+
+    let narrow = draw_whole(&app, wide - 1, 40);
+    assert_eq!(
+        count(&narrow, "[main] ◐ Explore  ✗ Review"),
+        1,
+        "{narrow:#?}"
+    );
+    app.event(ctrl('b'));
+    let hidden = draw_whole(&app, wide, 40);
+    assert_eq!(
+        count(&hidden, "[main] ◐ Explore  ✗ Review"),
+        1,
+        "{hidden:#?}"
+    );
+}
+
+#[tokio::test]
+async fn the_summary_rows_of_subagents_stay_in_main_beside_the_sidebar() {
+    let mut stub = tabbed_stub();
+    let (app, _) = tabbed(&mut stub, vec![]).await;
+    let screen = draw_whole(&app, super::sidebar::FROM, HEIGHT);
+    assert_eq!(count(&screen, "✓ ↳ Explore"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "✗ ↳ Review"), 1, "{screen:#?}");
+    let sidebar = sidebar_of(&screen);
+    assert!(sidebar.iter().any(|row| row == "main"), "{sidebar:#?}");
+}
+
+#[test]
+fn the_sidebar_names_the_seat_and_the_host_and_the_status_row_names_neither() {
+    let mut app = a_planned_session_with_subagents();
+    app.seat(Some(Seat::Agent), Some("develop"));
+    app.host("build");
+    let screen = draw_whole(&app, super::sidebar::FROM, 40);
+    let sidebar = sidebar_of(&screen);
+    assert_eq!(
+        sidebar[..4],
+        [
+            "SESSION",
+            "agent · develop on build",
+            "Opus 5.5 · Code",
+            "$0.42 reported"
+        ],
+        "{sidebar:#?}"
+    );
+    app.event(ctrl('b'));
+    let row = bottom_row(&draw_whole(&app, super::sidebar::FROM, 40));
+    for absent in ["agent ·", "develop", "build"] {
+        assert!(!row.contains(absent), "{row}");
+    }
+    assert!(row.contains("Opus 5.5"), "{row}");
+}
+
+#[test]
+fn the_sidebar_shows_the_session_tokens_as_the_desktop_figure() {
+    let mut app = App::new("s1");
+    let mut snapshot = snapshot(1, vec![done("t1", "Work", "Done.")]);
+    snapshot.session.usage = serde_json::from_value(
+        json!({"input_tokens": 1_234_567, "cached_input_tokens": 1_100_000, "output_tokens": 45_300}),
+    )
+    .unwrap();
+    snapshot.session.context = None;
+    app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    let sidebar = sidebar_of(&draw_whole(&app, super::sidebar::FROM, HEIGHT));
+    let at = sidebar.iter().position(|side| side == "CONTEXT").unwrap();
+    assert_eq!(sidebar[at + 1], "↑1.2M 89.1% ↓45k", "{sidebar:#?}");
+}
+
+/// The open detail of one call `c1` of `kind` with `detail`, whose row cut
+/// its subject, with its screen and its buffer.
+async fn labelled(kind: &str, detail: Value) -> (Vec<String>, Buffer) {
+    let mut cut = call("c1", "t1", "Bash", "completed");
+    cut["subject"] = json!("cargo test\n--all");
+    let mut stub = Stub {
+        details: vec![detail_of("c1", kind, detail)],
+        ..Stub::default()
+    };
+    let (app, screen) = opened(&mut stub, vec![cut], vec![key(KeyCode::Enter)]).await;
+    (screen, buffer(&app, WIDTH, HEIGHT))
+}
+
+/// The row of `screen` that is `label` alone, and whether it is drawn dim.
+fn label_row(screen: &[String], buffer: &Buffer, label: &str) -> usize {
+    let at = screen
+        .iter()
+        .position(|row| row.trim() == label)
+        .unwrap_or_else(|| panic!("no {label} row: {screen:#?}"));
+    let x = u16::try_from(screen[at].find(label).unwrap() + 1).unwrap();
+    assert!(
+        buffer[(x, u16::try_from(at).unwrap())]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM),
+        "{label} is dim"
+    );
+    at
+}
+
+#[tokio::test]
+async fn a_detail_with_an_input_and_an_output_labels_each_of_them() {
+    let cases = [
+        (
+            "other",
+            json!({"type": "generic", "content": [{"type": "text", "text": "all good"}]}),
+            "{",
+            "all good",
+        ),
+        (
+            "execute",
+            json!({"type": "command", "command": "cargo test --all", "cwd": null,
+                   "output": "test result: ok", "exit_code": 0, "truncated": false}),
+            "$ cargo test --all",
+            "test result: ok",
+        ),
+        (
+            "search",
+            json!({"type": "search", "query": "fn main", "text": "src/main.rs"}),
+            "fn main",
+            "src/main.rs",
+        ),
+        (
+            "fetch",
+            json!({"type": "fetch", "url": "https://example.com/a", "text": "the page"}),
+            "https://example.com/a",
+            "the page",
+        ),
+    ];
+    for (kind, detail, input, output) in cases {
+        let (screen, buffer) = labelled(kind, detail).await;
+        let at = |text: &str| {
+            screen
+                .iter()
+                .position(|row| row.contains(text))
+                .unwrap_or_else(|| panic!("{kind}: no {text}: {screen:#?}"))
+        };
+        let input_label = label_row(&screen, &buffer, "input");
+        let output_label = label_row(&screen, &buffer, "output");
+        assert_eq!(input_label + 1, at(input), "{kind}: {screen:#?}");
+        assert_eq!(output_label + 1, at(output), "{kind}: {screen:#?}");
+        assert!(at(input) < output_label, "{kind}: {screen:#?}");
+    }
+}
+
+#[tokio::test]
+async fn a_detail_with_only_an_output_has_no_label() {
+    let mut stub = Stub {
+        details: vec![detail_of(
+            "c1",
+            "execute",
+            json!({"type": "command", "command": "cargo test", "cwd": null,
+                   "output": "test result: ok", "exit_code": 0, "truncated": false}),
+        )],
+        ..Stub::default()
+    };
+    let (_, screen) = opened(
+        &mut stub,
+        vec![call("c1", "t1", "cargo test", "completed")],
+        vec![key(KeyCode::Enter)],
+    )
+    .await;
+    assert_eq!(count(&screen, "test result: ok"), 1, "{screen:#?}");
+    assert!(
+        screen
+            .iter()
+            .all(|row| row.trim() != "input" && row.trim() != "output"),
+        "{screen:#?}"
+    );
+}
+
+/// What one draw of `app` writes on the crossterm backend.
+fn crossterm_bytes(app: &App, width: u16, height: u16) -> Vec<u8> {
+    let tap = Tap::default();
+    let backend = ratatui::backend::CrosstermBackend::new(tap.clone());
+    let viewport = ratatui::Viewport::Fixed(Rect::new(0, 0, width, height));
+    let mut terminal =
+        Terminal::with_options(backend, ratatui::TerminalOptions { viewport }).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    drop(terminal);
+    tap.0.lock().unwrap().clone()
+}
+
+/// What one draw of `app` writes on the ANSI backend of the daemon.
+fn ansi_bytes(app: &App, width: u16, height: u16) -> Vec<u8> {
+    let tap = Tap::default();
+    let window = Window::new(width, height);
+    let mut terminal = Terminal::new(AnsiBackend::new(tap.clone(), window)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    tap.0.lock().unwrap().clone()
+}
+
+#[test]
+fn a_markdown_link_and_a_bare_url_are_underlined_osc_8_links_on_both_backends() {
+    let app = app_with(vec![done(
+        "t1",
+        "Fix it",
+        "See [the docs](https://example.com/docs) or https://example.com/raw.",
+    )]);
+    let expected = draw_whole(&app, WIDTH, HEIGHT);
+    for (backend, bytes) in [
+        ("crossterm", crossterm_bytes(&app, WIDTH, HEIGHT)),
+        ("ansi", ansi_bytes(&app, WIDTH, HEIGHT)),
+    ] {
+        let text = String::from_utf8_lossy(&bytes);
+        for url in ["https://example.com/docs", "https://example.com/raw"] {
+            assert!(
+                text.contains(&format!(";{url}\x1b\\")),
+                "{backend}: no link to {url}"
+            );
+        }
+        assert!(
+            !text.contains("raw.\x1b\\"),
+            "{backend}: the stop is not in the link"
+        );
+        let mut emulator = emulator(HEIGHT, WIDTH, 0);
+        emulator.process(&bytes);
+        let screen: Vec<String> = emulator
+            .screen()
+            .contents()
+            .lines()
+            .map(|row| row.trim_end().to_string())
+            .collect();
+        assert_eq!(screen, expected, "{backend}: each cell keeps its column");
+        let row = row_of(&screen, "the docs");
+        let column = u16::try_from(screen[usize::from(row)].find("the docs").unwrap()).unwrap();
+        let cell = emulator.screen().cell(row, column).unwrap();
+        assert!(cell.underline(), "{backend}: the link is underlined");
+        let column = u16::try_from(screen[usize::from(row)].find("See").unwrap()).unwrap();
+        assert!(!emulator.screen().cell(row, column).unwrap().underline());
+    }
+}
+
+#[test]
+fn a_url_that_wraps_is_one_link_on_each_row_to_the_whole_url() {
+    let url = format!("https://example.com/{}", "a".repeat(100));
+    let app = app_with(vec![done("t1", "Fix it", &format!("Go to {url} now"))]);
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    let mut rows: Vec<(u16, Vec<(String, String)>)> = Vec::new();
+    for y in 0..drawn.area.height {
+        let mut links: Vec<(String, String)> = (0..drawn.area.width)
+            .filter_map(|x| link_of(drawn[(x, y)].symbol()))
+            .map(|(params, target, _)| (params.to_string(), target.to_string()))
+            .collect();
+        links.dedup();
+        if !links.is_empty() {
+            rows.push((y, links));
+        }
+    }
+    assert!(rows.len() >= 2, "{rows:#?}");
+    for (y, links) in &rows {
+        assert_eq!(links.len(), 1, "one link on row {y}: {links:#?}");
+        assert_eq!(links[0].1, url, "row {y} links the whole url");
+    }
+    assert_ne!(rows[0].1[0].0, rows[1].1[0].0, "each row is its own link");
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let joined: String = screen.iter().map(|row| row.trim()).collect();
+    assert!(joined.contains(&url), "{screen:#?}");
+}
+
+#[test]
+fn a_click_on_a_link_selects_its_message_as_a_click_on_its_text_does() {
+    let mut app = app_with(vec![done(
+        "t1",
+        "Fix it",
+        "See https://example.com/raw for it.",
+    )]);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let row = row_of(&screen, "https://example.com/raw");
+    let column = u16::try_from(screen[usize::from(row)].find("https").unwrap() + 2).unwrap();
+    assert_eq!(app.event(click_at(column, row)), Action::None);
+    assert_eq!(app.zone(), Zone::Transcript);
+    let other = app_with(vec![done(
+        "t1",
+        "Fix it",
+        "See https://example.com/raw for it.",
+    )]);
+    let mut other = other;
+    draw(&other, WIDTH, HEIGHT);
+    other.event(click_at(2, row));
+    assert_eq!(app.cursor, other.cursor);
+}
+
+/// A mouse event of the left button of `kind` on the cell `column`, `row`.
+fn left(kind: fn(MouseButton) -> MouseEventKind, column: u16, row: u16) -> TermEvent {
+    TermEvent::Mouse(MouseEvent {
+        kind: kind(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+/// An answer whose first paragraph wraps over two rows at 60 columns and
+/// holds a link, and a short second paragraph.
+const SELECTED: &str = "The tests pass on every platform and the build is green again, \
+see https://example.com/run for the log.\n\nSecond line.";
+
+fn reversed(buffer: &Buffer, column: u16, row: u16) -> bool {
+    buffer[(column, row)]
+        .modifier
+        .contains(ratatui::style::Modifier::REVERSED)
+}
+
+#[tokio::test]
+async fn a_drag_selects_the_text_reversed_and_the_release_copies_it_through_the_host() {
+    let mut app = app_with(vec![done("t1", "Fix it", SELECTED)]);
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    let first = row_of(&screen, "The tests pass");
+    let column = u16::try_from(screen[usize::from(first)].find("The").unwrap()).unwrap();
+    let last = row_of(&screen, "Second line.");
+    assert!(last > first + 2, "the paragraph wraps: {screen:#?}");
+
+    app.event(left(MouseEventKind::Down, column, first));
+    app.event(left(MouseEventKind::Drag, WIDTH - 2, last));
+    let drawn = buffer(&app, WIDTH, HEIGHT);
+    assert!(reversed(&drawn, column, first), "the start is selected");
+    assert!(
+        reversed(&drawn, column + 4, first + 1),
+        "a row inside is selected"
+    );
+    assert!(!reversed(&drawn, column, first - 1), "the row above is not");
+    let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, last));
+    let wanted = "The tests pass on every platform and the build is green again, \
+see https://example.com/run for the log.\n\nSecond line.";
+    assert_eq!(copied, Action::Copy(wanted.to_string()));
+
+    // The loop puts it on the clipboard through the host.
+    let mut stub = Stub::default();
+    let mut fresh = App::new("s1");
+    run(
+        &mut fresh,
+        &mut stub,
+        vec![snap(1, vec![done("t1", "Fix it", SELECTED)])],
+        vec![
+            left(MouseEventKind::Down, column, first),
+            left(MouseEventKind::Drag, WIDTH - 2, last),
+            left(MouseEventKind::Up, WIDTH - 2, last),
+        ],
+    )
+    .await;
+    assert_eq!(*stub.copies.lock().unwrap(), vec![wanted.to_string()]);
+}
+
+#[test]
+fn a_click_with_no_drag_copies_nothing_and_a_click_or_a_key_clears_a_selection() {
+    let mut app = app_with(vec![done("t1", "Fix it", SELECTED)]);
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    let row = row_of(&screen, "Second line.");
+    app.event(left(MouseEventKind::Down, 3, row));
+    assert_eq!(app.event(left(MouseEventKind::Up, 3, row)), Action::None);
+    assert_eq!(app.zone(), Zone::Transcript, "the click selects as before");
+    assert!(!reversed(&buffer(&app, WIDTH, HEIGHT), 3, row));
+
+    for clear in [left(MouseEventKind::Down, 3, 0), key(KeyCode::Down)] {
+        app.event(left(MouseEventKind::Down, 3, row));
+        app.event(left(MouseEventKind::Drag, 8, row));
+        app.event(left(MouseEventKind::Up, 8, row));
+        assert!(reversed(&buffer(&app, WIDTH, HEIGHT), 4, row));
+        app.event(clear.clone());
+        assert!(!reversed(&buffer(&app, WIDTH, HEIGHT), 4, row), "{clear:?}");
+    }
+}
+
+#[test]
+fn a_drag_at_the_top_or_the_bottom_edge_scrolls_the_transcript() {
+    let mut app = app_with(many());
+    draw_whole(&app, WIDTH, HEIGHT);
+    app.event(left(MouseEventKind::Down, 3, 5));
+    // The loop draws after each event.
+    draw_whole(&app, WIDTH, HEIGHT);
+    let at_end = app.layout.borrow().top;
+    app.event(left(MouseEventKind::Drag, 3, 0));
+    draw_whole(&app, WIDTH, HEIGHT);
+    let up = app.layout.borrow().top;
+    assert_eq!(up, at_end - 1, "the top edge scrolls up");
+    let bottom = app.layout.borrow().area.height - 1;
+    app.event(left(MouseEventKind::Drag, 3, bottom));
+    draw_whole(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        app.layout.borrow().top,
+        up + 1,
+        "the bottom edge scrolls down"
+    );
+    let copied = app.event(left(MouseEventKind::Up, 3, bottom));
+    assert!(matches!(copied, Action::Copy(text) if !text.contains('\x1b')));
 }
