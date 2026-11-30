@@ -196,9 +196,11 @@ it("shows one plan line above the input while a plan has an open entry, and a fi
       .getAllByRole("listitem")
       .map((one) => one.textContent),
   ).toEqual(["☑Read the code", "◐Write the test", "☐Make it pass"])
-  // The open checklist takes no more than half of the free height, and scrolls inside it.
+  // The open checklist takes no more than half of the free height, and has no
+  // scroll box of its own: a browser test moves its window.
   expect(section?.className).toContain("max-h-[50%]")
-  expect(entries.className).toContain("overflow-y-auto")
+  expect(section?.className).toContain("overflow-hidden")
+  expect(entries.parentElement?.className).toContain("overflow-hidden")
 
   act(() =>
     source.emit(

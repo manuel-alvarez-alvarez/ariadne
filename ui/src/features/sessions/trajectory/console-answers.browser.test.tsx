@@ -1,0 +1,117 @@
+/**
+ * The answer guards of 008, rule 48 that need the transcript's real
+ * geometry, in Chromium and WebKit (spec 015, rules 89d and 89e): a call out
+ * of view, the waiting row, and a call taller than the transcript box
+ * (`@/test/browser-console`).
+ */
+
+import { screen, within } from "@testing-library/react"
+import { expect, it } from "vitest"
+import { userEvent } from "vitest/browser"
+
+import {
+  filler,
+  frames,
+  lines,
+  mountConsole,
+  posted,
+  scrollBy,
+  stubDaemon,
+  transcript,
+} from "@/test/browser-console"
+import { aPermissionStep, aSnapshot, aToolStep, aTurn } from "@/test/trajectory"
+
+/** A session whose first turn waits on a permission under its call, and turns after it that fill the box. */
+async function permissionFirst(subject = "rm -rf build") {
+  const replies = stubDaemon()
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const permission = aPermissionStep(turn.id, { tool: { title: "Bash", subject, kind: "execute" } })
+  const call = aToolStep(turn.id, {
+    title: "Bash",
+    subject,
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  mountConsole(
+    aSnapshot([{ ...turn, steps: [call], attention: [permission] }, ...filler(5)]),
+    "running",
+  )
+  await frames(2)
+  const block = transcript().querySelector<HTMLElement>(
+    `[data-request="${permission.id}"]`,
+  ) as HTMLElement
+  const callRow = block.querySelector<HTMLElement>("[data-request-call]") as HTMLElement
+  return { replies, block, callRow }
+}
+
+/** Where a row is, against the transcript box: above it, in it whole, or below it. */
+function place(row: HTMLElement): "above" | "in" | "below" {
+  const at = row.getBoundingClientRect()
+  const box = transcript().getBoundingClientRect()
+  if (at.top < box.top - 1) return "above"
+  if (at.bottom > box.bottom + 1) return "below"
+  return "in"
+}
+
+it("shows the call of a permission out of view on a click on its option, and answers only the next click", async () => {
+  const { replies, block, callRow } = await permissionFirst()
+  // The reader scrolls the call just above the top edge, with the options still in view.
+  const box = transcript()
+  box.scrollTop = 0
+  box.scrollTop = callRow.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 2
+  await frames(2)
+  expect(place(callRow)).toBe("above")
+  const reject = within(block).getByRole("option", { name: /Reject/ })
+  expect(place(reject)).toBe("in")
+
+  await userEvent.click(reject)
+  await frames(2)
+  expect(posted(replies, "/console/input")).toEqual([])
+  expect(place(callRow)).toBe("in")
+
+  await userEvent.click(within(block).getByRole("option", { name: /Reject/ }))
+  await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "reject" }])
+})
+
+it("shows a waiting row while the live permission is out of view, and a click on it shows the permission", async () => {
+  const { replies, callRow } = await permissionFirst()
+  transcript().scrollTop = 0
+  await frames(2)
+  expect(screen.queryByRole("button", { name: "permission waiting" })).toBeNull()
+
+  transcript().scrollTop = transcript().scrollHeight
+  await frames(2)
+  expect(place(callRow)).toBe("above")
+  const waiting = await screen.findByRole("button", { name: "permission waiting" })
+  // The row sits over the transcript region, above the input.
+  const input = screen.getByRole("textbox", { name: "Message the agent" })
+  expect(waiting.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    input.getBoundingClientRect().top,
+  )
+
+  await userEvent.click(waiting)
+  await frames(2)
+  expect(place(callRow)).toBe("in")
+  await expect.poll(() => screen.queryByRole("button", { name: "permission waiting" })).toBeNull()
+  expect(posted(replies, "/console/input")).toEqual([])
+})
+
+it("answers with one click on an option in view where the call is taller than the transcript box", async () => {
+  const { replies, block, callRow } = await permissionFirst(lines(60, "echo"))
+  expect(callRow.getBoundingClientRect().height).toBeGreaterThan(
+    transcript().getBoundingClientRect().height,
+  )
+  // The reader brings the options into view: the call cannot be whole in the box.
+  transcript().scrollTop = 0
+  await frames(2)
+  const reject = within(block).getByRole("option", { name: /Reject/ })
+  await scrollBy(
+    reject.getBoundingClientRect().top - transcript().getBoundingClientRect().top - 200,
+  )
+  expect(place(reject)).toBe("in")
+  expect(place(callRow)).not.toBe("in")
+
+  await userEvent.click(reject)
+  await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "reject" }])
+})

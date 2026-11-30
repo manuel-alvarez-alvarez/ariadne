@@ -35,7 +35,7 @@ import { MessageBox } from "../console/blocks"
 import { readViewState, updateViewState } from "../console/console-view-state"
 import { elapsed } from "../console/elapsed"
 import { MediaBlocks } from "./content-blocks"
-import type { PermissionStep } from "./live-request"
+import { type PermissionStep, useRequests } from "./live-request"
 import {
   type PermissionStep as AnsweredStep,
   answeredPermissions,
@@ -125,6 +125,11 @@ function useSeen<T extends Element>(): [RefObject<T | null>, boolean] {
   return [root, seen]
 }
 
+/** The lane of a permission's call: its own lane, else the subagent that asked, else main. */
+function permissionLane(step: PermissionStep): string {
+  return step.lane !== "main" ? step.lane : (step.subagent?.id ?? "main")
+}
+
 function isPendingPermission(step: StepDto): step is PermissionStep {
   return step.type === "permission" && step.state === "pending"
 }
@@ -172,9 +177,18 @@ export const TurnView = memo(function TurnView({
     }
   }, [visible, missing, load.state, onEarlier, turn.id, before])
 
-  // A pending permission draws under the row of its call where a run of this
-  // turn holds the call, else as a block of its own at the end of the turn.
-  const pending = turn.attention.filter(isPendingPermission)
+  // A pending permission draws in the lane of its call: under the row of its
+  // call where a run of this turn holds the call, else as a block of its own
+  // at the end of the turn. A subagent's permission draws in its tab.
+  const requests = useRequests()
+  const pending = [...turn.attention, ...(requests?.pending ?? [])]
+    .filter(isPendingPermission)
+    .filter(
+      (step, at, all) =>
+        (step.turn_id === turn.id || turn.attention.includes(step)) &&
+        permissionLane(step) === turn.lane &&
+        all.findIndex((one) => one.id === step.id) === at,
+    )
   const byCall = new Map(pending.map((step) => [step.tool_call_id, step]))
   const drawn = new Set<string>()
   for (const segment of segments)

@@ -547,7 +547,10 @@ Enter answers. A click on an option answers too. With two requests waiting, a
 click only picks, and Enter sends nothing. Where the call is out of view, a
 click on an option first scrolls the call into view; click again to answer.
 A call taller than the transcript answers on the first click. A drag that
-selects text answers nothing and opens nothing.
+selects text answers nothing and opens nothing. While a permission waits, the
+input box sends no text, because the daemon would take the text as the
+answer; your text stays in the box. A permission that a subagent asked shows
+in the tab of that subagent.
 Once answered, the option you chose is a mark on the row of the call. A
 question the agent asks shows its form inside its message; a question that
 is over folds to one row of its answer. While the request that waits for you
@@ -566,7 +569,9 @@ says it is reconnecting, and shows the session afresh once it is back. The
 agent receives the same input whichever console you use.
 
 A plan with an open entry shows as one line above the input; click it to open
-its checklist. The first status row shows the state of the session, the
+its checklist. A long checklist shows a part of its entries, with a row that
+counts the entries above and below; click a count row, or turn the wheel over
+the checklist, to move it. The first status row shows the state of the session, the
 clock of the running turn and how many subagents run. The second shows the
 seat and its step, the host, the model and the mode, and at its right edge
 the context meter, the tokens and the cost. A narrow console drops whole

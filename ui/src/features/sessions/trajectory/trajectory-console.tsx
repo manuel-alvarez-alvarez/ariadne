@@ -80,6 +80,7 @@ import {
   updateViewState,
   watchViewState,
 } from "../console/console-view-state"
+import type { FormDraft } from "../console/form-card"
 import { listQuestions } from "../console/form-questions"
 import {
   elapsedSeconds,
@@ -92,7 +93,7 @@ import { SwitchSessionDialog, useResumeAction } from "../session-actions"
 import { isLiveStatus } from "../session-display"
 import { TrajectoryFind } from "./find-slot"
 import { LaneContext, type Lanes } from "./lane-context"
-import { LaneTab } from "./lane-transcript"
+import { LaneTab, laneViewKey } from "./lane-transcript"
 import {
   firstPick,
   liveRequest,
@@ -257,6 +258,10 @@ function TrajectoryPane({
     read()
     return watchViewState(key, read)
   }, [key])
+  /** The draft of each question's form, by question id. */
+  const drafts = useRef(new Map<string, FormDraft>())
+  /** The permission whose Enter was refused, because the box cannot show its call with its pick. */
+  const [blocked, setBlocked] = useState<string | null>(null)
   /** The pick of each pending permission, by step id; a new one starts on `firstPick`. */
   const [picks, setPicks] = useState<Readonly<Record<string, number>>>({})
   const [answering, setAnswering] = useState<string | null>(null)
@@ -337,6 +342,7 @@ function TrajectoryPane({
     setTab(null)
     setChosen(undefined)
     setPicks({})
+    drafts.current.clear()
     generation.current += 1
     if (baseUrl === null) {
       setStreamStatus("reconnecting")
@@ -589,15 +595,30 @@ function TrajectoryPane({
     })
   }, [])
 
-  /** Show the main tab, then do `then` once its box is shown and its place is back. */
-  const showMain = useCallback((then: () => void) => {
-    if (tabRef.current === null) {
+  /**
+   * Show a tab, main (`null`) or a subagent's, then do `then` once its box is
+   * shown and its place is back.
+   */
+  const showTab = useCallback((tab: string | null, then: () => void) => {
+    if (tabRef.current === tab) {
       then()
       return
     }
-    setTab(null)
+    setTab(tab)
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => then())
     else setTimeout(then)
+  }, [])
+  const showMain = useCallback((then: () => void) => showTab(null, then), [showTab])
+
+  /** The scroll engine of each subagent tab, by subagent id. */
+  const laneEngines = useRef(new Map<string, ScrollEngine>())
+  const laneEngine = useCallback((subagentId: string) => {
+    let found = laneEngines.current.get(subagentId)
+    if (!found) {
+      found = new ScrollEngine(laneViewKey(keyRef.current, subagentId))
+      laneEngines.current.set(subagentId, found)
+    }
+    return found
   }, [])
 
   const revealMatch = useCallback(
@@ -733,15 +754,30 @@ function TrajectoryPane({
     updateViewState(owner, { failed: change(readViewState(owner).failed) })
   }
 
+  /**
+   * True where a permission waits: the daemon takes any text sent then as the
+   * answer of the permission (text that names no option cancels it), so no
+   * text is sent past the guards of 008, rule 48. It says so, and the text stays.
+   */
+  function heldForPermission(): boolean {
+    if (permissions.length === 0) return false
+    toast.error("A permission waits for an answer", {
+      description: "Answer it in the transcript first: text sent now would answer it.",
+    })
+    return true
+  }
+
   function send() {
     const text = draft
     if (!live || text.trim().length === 0) return
+    if (heldForPermission()) return
     edit("", 0)
     dispatch(text)
     field.current?.focus()
   }
 
   function retry(one: FailedSend) {
+    if (heldForPermission()) return
     changeFailed(keyRef.current, (now) => now.filter((other) => other.id !== one.id))
     dispatch(one.text)
   }
@@ -794,7 +830,37 @@ function TrajectoryPane({
     if (!box || !item) return undefined
     const target =
       request.kind === "permission" ? (item.querySelector("[data-request-call]") ?? item) : item
-    return { at: target.getBoundingClientRect(), view: box.getBoundingClientRect() }
+    return { item, at: target.getBoundingClientRect(), view: box.getBoundingClientRect() }
+  }
+
+  /**
+   * Whether the live permission's call and its picked option fit the box
+   * together (`tall` where they cannot), and whether both are in view now.
+   */
+  function pickFit(request: RequestKey, picked: number): "in" | "away" | "tall" {
+    const place = placeOf(request)
+    if (!place) return "away"
+    const { item, at, view } = place
+    const option = picked >= 0 ? item.querySelectorAll('[role="option"]')[picked] : undefined
+    const bottom = Math.max(at.bottom, option?.getBoundingClientRect().bottom ?? at.bottom)
+    if (bottom - at.top > view.height + 1) return "tall"
+    return at.top >= view.top - 1 && bottom <= view.bottom + 1 ? "in" : "away"
+  }
+
+  /** The tab a request draws in: the lane of its call, else main. */
+  function laneOfRequest(request: RequestKey): string | null {
+    const step =
+      request.kind === "permission"
+        ? permissions.find((one) => one.id === request.id)
+        : questionSteps.find((one) => one.id === request.id)
+    if (!step) return null
+    const lane =
+      step.lane !== "main"
+        ? step.lane
+        : step.type === "permission"
+          ? (step.subagent?.id ?? "main")
+          : "main"
+    return lane === "main" ? null : lane
   }
 
   /** True where the call of a permission is taller than the box, so it can never be whole in it. */
@@ -817,9 +883,34 @@ function TrajectoryPane({
     return at.top >= view.top - 1 && at.bottom <= view.bottom + 1
   }
 
-  /** Show a request in the main transcript, near the top of the box. */
+  /**
+   * Show a request in the tab of its call, near the top of the box: the call
+   * of a permission, so its picked option shows under it, else the message
+   * of a question.
+   */
   function reveal(request: RequestKey) {
-    showMain(() => engine.reveal(`data-item=${requestItem(request)}`))
+    const target =
+      request.kind === "permission"
+        ? `data-request-call=${request.id}`
+        : `data-item=${requestItem(request)}`
+    const lane = laneOfRequest(request)
+    if (lane === null) {
+      showMain(() => engine.reveal(target))
+      return
+    }
+    const subagent =
+      lanes.find((one) => one.subagent_id === lane) ??
+      state.subagents.find((one) => one.subagent_id === lane)
+    if (!subagent) {
+      showMain(() => engine.reveal(target))
+      return
+    }
+    setLanes((now) =>
+      now.some((one) => one.subagent_id === lane)
+        ? now
+        : [...now, { ...subagent, type: "subagent" } as SubagentStep],
+    )
+    showTab(lane, () => laneEngine(lane).reveal(target))
   }
 
   /**
@@ -856,14 +947,20 @@ function TrajectoryPane({
       return false
     event.preventDefault()
     const key = { kind: "permission", id: step.id } as const
-    if (!inView(key)) {
+    const fit = pickFit(key, pick)
+    if (fit === "away") {
       reveal(key)
       return true
     }
-    const set = (index: number) => setPicks((now) => ({ ...now, [step.id]: index }))
+    const set = (index: number) => {
+      setBlocked(null)
+      setPicks((now) => ({ ...now, [step.id]: index }))
+    }
     if (event.key === "ArrowUp") set(pick <= 0 ? count - 1 : pick - 1)
     else if (event.key === "ArrowDown") set(pick < 0 ? 0 : (pick + 1) % count)
     else if (digit) set(Number(event.key) - 1)
+    // Enter never answers a call that the box cannot show with its pick.
+    else if (fit === "tall") setBlocked(step.id)
     else if (permissions.length < 2) {
       const option = step.options[pick]
       if (option) answer(option.id)
@@ -1000,13 +1097,15 @@ function TrajectoryPane({
     pending: permissions,
     pick,
     answering,
+    blocked,
+    drafts: drafts.current,
     questions,
     select: setChosen,
     choose,
   }
 
   // The live request out of view of the tab that shows has a waiting row: on
-  // each drawing, and on each scroll of a tab.
+  // each drawing, on each scroll of a tab and on each change of its rows.
   const liveItem = liveKey ? requestItem(liveKey) : undefined
   const checkAway = useRef(() => {})
   checkAway.current = () => setAway(liveKey !== undefined && !inView(liveKey))
@@ -1024,9 +1123,14 @@ function TrajectoryPane({
       frame = requestAnimationFrame(() => checkAway.current())
     }
     element.addEventListener("scroll", onScroll, true)
+    // A tab can draw the request after the pane did, as a subagent's lane
+    // that loads: a change of the rows checks again.
+    const rows = typeof MutationObserver === "undefined" ? null : new MutationObserver(onScroll)
+    rows?.observe(element, { childList: true, subtree: true })
     return () => {
       if (frames) cancelAnimationFrame(frame)
       element.removeEventListener("scroll", onScroll, true)
+      rows?.disconnect()
     }
   }, [liveItem])
 
@@ -1137,6 +1241,7 @@ function TrajectoryPane({
               {lanes.map((one) => (
                 <LaneTab
                   key={one.subagent_id}
+                  engine={laneEngine(one.subagent_id)}
                   host={host}
                   sessionId={sessionId}
                   viewKey={key}
@@ -1163,7 +1268,8 @@ function TrajectoryPane({
                 plan={docked}
                 open={open[planFoldId(docked)] === true}
                 onToggle={() => toggleFold(planFoldId(docked))}
-                className="max-h-[50%] shrink-0 border-t px-3 py-0.5"
+                className="max-h-[50%] shrink-0 overflow-hidden border-t px-3 py-0.5"
+                windowed
               />
             ) : null}
           </div>

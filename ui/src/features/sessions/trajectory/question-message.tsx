@@ -162,6 +162,8 @@ function OpenQuestion({ step, form }: { step: QuestionStep; form?: QuestionDto }
               question={card}
               live={requests.open}
               autoFocus={false}
+              draft={requests.drafts.get(card.id)}
+              onDraft={(draft) => requests.drafts.set(card.id, draft)}
             />
           </div>
         ) : (

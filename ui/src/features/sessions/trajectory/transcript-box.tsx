@@ -31,6 +31,8 @@ export function TranscriptBox({
   active,
   label,
   onScroll,
+  restoreFirst = false,
+  ready = true,
   children,
 }: {
   engine: ScrollEngine
@@ -41,6 +43,13 @@ export function TranscriptBox({
   label: string
   /** Told of each scroll of the box, after the engine. */
   onScroll?: (box: HTMLElement) => void
+  /**
+   * Put the kept place back when the box first shows too, as a subagent tab
+   * of a pane mounted again does; main puts its own back once it loaded back.
+   */
+  restoreFirst?: boolean
+  /** False while the rows of the box are still to read: the kept place waits for them. */
+  ready?: boolean
   children: ReactNode
 }) {
   const log = useRef<HTMLDivElement>(null)
@@ -48,27 +57,27 @@ export function TranscriptBox({
   const spacer = useRef<HTMLDivElement>(null)
   const scroll = useSyncExternalStore(engine.subscribe, engine.state)
   /** Whether the box was shown at the last commit: a box shown again puts its place back. */
-  const shown = useRef(active)
+  const shown = useRef(active && !restoreFirst)
   const guard = useDragGuard()
 
   // The engine watches the box while it shows. A new key draws a new box.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new key draws a new box
   useLayoutEffect(() => {
     if (!active) {
       shown.current = false
       return
     }
     engine.attach(log.current, rows.current, spacer.current)
-    if (!shown.current) {
-      const kept = readViewState(viewKey)
-      engine.restore({
-        following: kept.following,
-        scrollTop: kept.scrollTop,
-        anchor: kept.anchor,
-      })
-    }
-    shown.current = true
     return () => engine.attach(null, null, null)
   }, [engine, active, viewKey])
+
+  // A box shown again puts its kept place back, once its rows are drawn.
+  useLayoutEffect(() => {
+    if (!active || !ready || shown.current) return
+    const kept = readViewState(viewKey)
+    engine.restore({ following: kept.following, scrollTop: kept.scrollTop, anchor: kept.anchor })
+    shown.current = true
+  }, [engine, active, viewKey, ready])
 
   return (
     <div hidden={!active} className={cn("relative min-h-0 flex-1", !active && "hidden")}>
@@ -85,6 +94,7 @@ export function TranscriptBox({
           onScroll?.(event.currentTarget)
         }}
         onPointerDownCapture={guard.onPointerDown}
+        onPointerMoveCapture={guard.onPointerMove}
         onClickCapture={(event) => {
           // A drag answers nothing, and opens and closes nothing.
           if (guard.dragged(event)) {

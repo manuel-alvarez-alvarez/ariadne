@@ -668,7 +668,9 @@ through the `EventSource` stand-in in `src/test/event-source.ts`, and
 `drawnColours` in `src/test/colours.ts` finds a fixed colour that is drawn and
 not recoloured. The browser tests of the layout, the tabs and the answer
 guards that need real geometry are in
-`trajectory/console-layout.browser.test.tsx`.
+`trajectory/console-layout.browser.test.tsx`, `console-tabs.browser.test.tsx`
+and `console-answers.browser.test.tsx`. While a permission waits, the
+daemon takes any input as its answer, so the console sends no text then.
 
 ### Routes
 

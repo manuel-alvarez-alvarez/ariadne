@@ -17,6 +17,12 @@ import {
   questionSteps,
 } from "./form-questions"
 
+/** The step a form shows and the answers it holds, kept apart from the form. */
+export interface FormDraft {
+  at: number
+  values: Record<string, FieldValue>
+}
+
 /**
  * The form of an open question: the position and the short title of a
  * question in a form of several, the choices, the own-answer field, Skip and
@@ -30,6 +36,8 @@ export function FormCard({
   live,
   onSent,
   autoFocus = true,
+  draft,
+  onDraft,
 }: {
   host: Host
   sessionId: string
@@ -38,10 +46,18 @@ export function FormCard({
   onSent?: (id: string) => void
   /** Take the keyboard once the form can answer. */
   autoFocus?: boolean
+  /** Where the form was and what it held, where it was drawn before. */
+  draft?: FormDraft
+  /** Told of each move and each answer, so the form can come back to them. */
+  onDraft?: (draft: FormDraft) => void
 }) {
   const steps = questionSteps(question.fields)
-  const [at, setAt] = useState(0)
-  const [values, setValues] = useState<Record<string, FieldValue>>({})
+  const [at, setAt] = useState(draft?.at ?? 0)
+  const [values, setValues] = useState<Record<string, FieldValue>>(draft?.values ?? {})
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a move or an answer is news
+  useEffect(() => {
+    onDraft?.({ at, values })
+  }, [at, values])
   const [pending, setPending] = useState(false)
   const [sent, setSent] = useState<FormClosed>()
   const [expanded, setExpanded] = useState(false)

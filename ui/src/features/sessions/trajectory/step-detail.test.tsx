@@ -40,6 +40,8 @@ let details: Record<string, { detail: unknown; raw?: { input: unknown; output: u
 let subagentSteps: Record<string, StepDto[]> = {}
 /** How many steps of a subagent one page of the steps route holds. */
 let pageSize = 200
+/** The turns of a subagent's lane, by subagent id, where a test gives them whole. */
+let laneTurns: Record<string, TurnDto[]> = {}
 
 beforeEach(() => {
   stubEventSource()
@@ -47,6 +49,7 @@ beforeEach(() => {
   details = {}
   subagentSteps = {}
   pageSize = 200
+  laneTurns = {}
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
@@ -71,6 +74,8 @@ beforeEach(() => {
       })
     }
     const subagent = url.searchParams.get("subagent")
+    const given = subagent ? laneTurns[subagent] : undefined
+    if (url.pathname.endsWith("/trajectory") && given) return Response.json(aSnapshot(given))
     if (url.pathname.endsWith("/trajectory") && subagent) {
       const steps = subagentSteps[subagent] ?? []
       const turn = aTurn({
@@ -891,4 +896,90 @@ it("draws the steps and every field of a closed form of a subagent in its tab", 
   for (const text of ["Lane pick", "Lane blue", "Lane red", "Lane count", "Lane answer"])
     await within(lane).findByText(text)
   expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+it("reads the steps of a subagent's turn with no segments when the reader opens it, and its earlier steps", async () => {
+  const user = userEvent.setup({ delay: null })
+  pageSize = 2
+  let subagent = aSubagentStep("none")
+  renderTurn((turnId) => {
+    subagent = aSubagentStep(turnId)
+    return [subagent]
+  })
+  const lane = subagent.subagent_id
+  const [oldest, middle, newest] = ["Oldest call", "Middle call", "Newest call"].map((title) =>
+    aToolStep(subagent.turn_id, { lane, title }),
+  ) as [ToolStep, ToolStep, ToolStep]
+  subagentSteps[lane] = [oldest, middle, newest]
+  // The lane's turn holds no steps and no segments: its steps are read on request.
+  laneTurns[lane] = [aTurn({ id: subagent.turn_id, lane, steps: [], segments: [], answer: [] })]
+
+  await user.click(row(subagent))
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  await user.click(await within(box).findByRole("button", { name: "5 steps" }))
+  await within(box).findByRole("button", { name: /Middle call/ })
+  expect(within(box).queryByRole("button", { name: /Oldest call/ })).toBeNull()
+  const reads = () =>
+    requests.filter((one) => one.path.endsWith("/steps") && one.query.get("subagent") === lane)
+  expect(reads().map((one) => one.query.get("before"))).toEqual([null])
+
+  await user.click(within(box).getByRole("button", { name: "Show 1 earlier" }))
+  await within(box).findByRole("button", { name: /Oldest call/ })
+  expect(reads().map((one) => one.query.get("before"))).toEqual([null, middle.id])
+})
+
+it("draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null })
+  const subagent = aSubagentStep(turn.id)
+  const lane = subagent.subagent_id
+  const permission = aPermissionStep(turn.id, {
+    subagent: { id: lane, title: subagent.title },
+    tool: { title: "Bash", subject: "rm -rf lane", kind: "execute" },
+  })
+  const call = aToolStep(turn.id, {
+    lane,
+    title: "Bash",
+    subject: "rm -rf lane",
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  subagentSteps[lane] = [call]
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  const source = latestSource()
+  act(() => {
+    source.succeed()
+    source.emit(
+      "snapshot",
+      aSnapshot([{ ...turn, steps: [subagent], attention: [permission] }], {
+        subagents: [subagent],
+      }),
+    )
+  })
+
+  // Main does not draw it: the call is in the subagent's lane, out of view.
+  expect(transcript().querySelector(`[data-request="${permission.id}"]`)).toBeNull()
+  await user.click(await screen.findByRole("button", { name: "permission waiting" }))
+
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  const block = await waitFor(() => {
+    const found = box.querySelector<HTMLElement>(`[data-request="${permission.id}"]`)
+    if (!found) throw new Error("no picker in the lane yet")
+    return found
+  })
+  const callRow = box.querySelector(`button[data-step-id="${call.id}"]`) as HTMLElement
+  expect(callRow.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // In view in its tab, it answers on a click.
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "permission waiting" })).toBeNull(),
+  )
+  await user.click(within(block).getByRole("option", { name: /Reject/ }))
+  await waitFor(() =>
+    expect(
+      requests
+        .filter((one) => one.method === "POST" && one.path.endsWith("/console/input"))
+        .map((one) => JSON.parse(one.body)),
+    ).toEqual([{ text: "reject" }]),
+  )
 })

@@ -47,7 +47,7 @@ export function PermissionBlock({ step }: { step: PermissionStep }) {
       {/* A click on the call makes the permission live. */}
       <button
         type="button"
-        data-request-call
+        data-request-call={step.id}
         onClick={() => requests?.select(key)}
         className="flex w-full min-w-0 cursor-pointer items-start gap-1.5 rounded text-left font-mono font-semibold outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
       >
@@ -59,6 +59,11 @@ export function PermissionBlock({ step }: { step: PermissionStep }) {
         <span className="min-w-0 whitespace-pre-wrap break-words">{subject}</span>
       </button>
       {step.ai ? <p className="font-mono text-muted-foreground">{step.ai}</p> : null}
+      {requests?.blocked === step.id ? (
+        <p role="status" className="font-mono text-status-warn-fg">
+          The call does not fit in view with the option you picked · click an option to answer.
+        </p>
+      ) : null}
       <div role="listbox" aria-label="Answer the permission" className="space-y-0.5 font-mono">
         {step.options.map((option, index) => {
           const picked = index === pick

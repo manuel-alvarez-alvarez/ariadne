@@ -367,3 +367,56 @@ it("answers a form in its message, and folds it to one row that opens to every q
     within(transcript()).getAllByRole("region", { name: "User message" }).at(-1)?.textContent,
   ).toBe("question_0_custom: Redis")
 })
+
+it("keeps the step and the answers of each form when another question is live, and back", async () => {
+  listed = [
+    {
+      id: "Q1",
+      session_id: SESSION_ID,
+      message: "First?",
+      schema: SCHEMA,
+      created_at: "2026-11-25T10:00:00Z",
+    },
+    {
+      id: "Q2",
+      session_id: SESSION_ID,
+      message: "Second?",
+      schema: SCHEMA,
+      created_at: "2026-11-25T10:00:01Z",
+    },
+  ]
+  const turn = aTurn({ state: "running", ended_at: null })
+  const first = aQuestionStep(turn.id, { request_id: "Q1", question: "First question" })
+  const second = aQuestionStep(turn.id, { request_id: "Q2", question: "Second question" })
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", aSnapshot([{ ...turn, attention: [first, second] }]))
+  })
+  const transcript = () => screen.getByRole("log", { name: "Console transcript" })
+  const message = (text: string) =>
+    within(transcript()).getByText(text).closest('[data-item^="question:"]') as HTMLElement
+
+  // The oldest question is live: its form moves to its second step.
+  fireEvent.click(within(await opened()).getByRole("button", { name: /SQLite/ }))
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("2 of 3Extras")
+  fireEvent.click(within(card()).getByRole("checkbox", { name: /Docs/ }))
+
+  // The second question is live, and holds its own form from its start.
+  fireEvent.click(within(message("Second question")).getByText("Second question"))
+  expect(
+    within(message("Second question")).getByRole("region", { name: "Question form" }),
+  ).toBeTruthy()
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("1 of 3Database")
+  expect(
+    within(message("First question")).queryByRole("region", { name: "Question form" }),
+  ).toBeNull()
+
+  // The first comes back where it was, with its answers.
+  fireEvent.click(within(message("First question")).getByText("First question"))
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("2 of 3Extras")
+  expect(within(card()).getByRole("checkbox", { name: /Docs/ }).getAttribute("aria-checked")).toBe(
+    "true",
+  )
+  expect(posts).toEqual([])
+})

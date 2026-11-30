@@ -845,8 +845,14 @@ it("draws every part with the app's tokens, shared cards included, in both theme
   await within(transcript()).findByRole("region", { name: "Question form" })
   // The parts are drawn by hand: what the claim covers is their colours. The
   // rows of an open fold are this folder's own, which the source scan reads.
-  fireEvent.change(input(), { target: { value: "x", selectionStart: 1 } })
-  fireEvent.keyDown(input(), { key: "Enter" })
+  // A refused send, kept from before: no text is sent while the permission waits.
+  act(() =>
+    updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
+      failed: [
+        { id: "queued:old", text: "x", message: "Could not send the prompt: the agent is busy" },
+      ],
+    }),
+  )
   await within(transcript()).findByText(/the agent is busy/)
 
   const root = document.documentElement
@@ -1203,4 +1209,98 @@ it("opens and closes nothing on a drag that starts on a head row, and opens it o
   fireEvent.pointerDown(head, { clientX: 10, clientY: 10 })
   fireEvent.click(head, { clientX: 12, clientY: 11, detail: 1 })
   expect(head.getAttribute("aria-expanded")).toBe("true")
+})
+
+it("answers nothing on a drag that leaves an option and comes back to it before the release", async () => {
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+
+  const option = within(picker(permission)).getByRole("option", { name: /Reject/ })
+  fireEvent.pointerDown(option, { clientX: 10, clientY: 10 })
+  fireEvent.pointerMove(option, { clientX: 60, clientY: 10 })
+  fireEvent.pointerMove(option, { clientX: 10, clientY: 10 })
+  fireEvent.click(option, { clientX: 10, clientY: 10, detail: 1 })
+
+  // A click with no move after it sends its own option, and only that one.
+  const allow = within(picker(permission)).getByRole("option", { name: /Allow once/ })
+  fireEvent.pointerDown(allow, { clientX: 10, clientY: 10 })
+  fireEvent.click(allow, { clientX: 10, clientY: 10, detail: 1 })
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+  expect(JSON.parse(posts("/console/input")[0]?.body ?? "")).toEqual({ text: "allow" })
+})
+
+/**
+ * Lay the picker out in a transcript box from 0 to `box` px: the call from
+ * `call` px, 20 px high, and each option from `option` px, 20 px high.
+ */
+function layOutPicker(permission: { id: string }, box: number, call: number, option: number) {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const top = this.hasAttribute("data-request-call")
+      ? call
+      : this.getAttribute("role") === "option" && this.closest(`[data-request="${permission.id}"]`)
+        ? option
+        : 0
+    const height = top === 0 ? box : 20
+    return {
+      top,
+      bottom: top + height,
+      height,
+      left: 0,
+      right: 500,
+      width: 500,
+      x: 0,
+      y: top,
+      toJSON() {},
+    }
+  })
+}
+
+it("takes the first key to show a call whose picked option is out of view, and answers nothing", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+  // The call is in view, and the option it picked is under the box.
+  layOutPicker(permission, 200, 150, 250)
+
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  expect(posts("/console/input")).toEqual([])
+  expect(optionsOf(permission)[0]).toBe("❯1.Allow once")
+})
+
+it("sends nothing on Enter where the box cannot show the call with its picked option, and says so", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+  // The call and its pick are 220 px apart, in a box 200 px high.
+  layOutPicker(permission, 200, 0, 200)
+
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  expect(posts("/console/input")).toEqual([])
+  within(picker(permission)).getByText(/does not fit in view with the option you picked/)
+  // A click on an option in view still answers.
+  vi.restoreAllMocks()
+  await user.click(within(picker(permission)).getByRole("option", { name: /Reject/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+})
+
+it("sends no text, and retries no refused send, while a permission waits: the daemon would take it as the answer", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  act(() =>
+    updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
+      failed: [{ id: "queued:old", text: "allow", message: "Could not send the prompt: busy" }],
+    }),
+  )
+  renderPermissions(permission)
+
+  await user.type(input(), "allow")
+  await user.keyboard("{Enter}")
+  expect((input() as HTMLTextAreaElement).value).toBe("allow")
+  await user.click(within(transcript()).getByRole("button", { name: "Retry" }))
+  within(transcript()).getByText(/Could not send the prompt: busy/)
+  expect(posts("/console/input")).toEqual([])
 })

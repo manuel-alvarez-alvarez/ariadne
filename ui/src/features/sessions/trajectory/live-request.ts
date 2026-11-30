@@ -16,6 +16,8 @@ import { createContext, useContext } from "react"
 
 import type { Host, QuestionDto, StepDto } from "@/api"
 
+import type { FormDraft } from "../console/form-card"
+
 export type PermissionStep = Extract<StepDto, { type: "permission" }>
 type QuestionStep = Extract<StepDto, { type: "question" }>
 
@@ -73,8 +75,12 @@ export interface Requests {
   pick: number
   /** The option whose answer is on its way. */
   answering: string | null
+  /** The permission whose Enter was refused: the box cannot show its call with its pick. */
+  blocked?: string | null
   /** The open questions the console read, with their forms. */
   questions: readonly QuestionDto[]
+  /** The draft of each question's form, by question id: a switch of the live question keeps it. */
+  drafts: Map<string, FormDraft>
   /** Make a request live. */
   select: (key: RequestKey) => void
   /** A click on an option of a pending permission (rule 48). */

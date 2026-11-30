@@ -14,6 +14,8 @@
 
 import { ChevronDownIcon, ChevronRightIcon, ListChecksIcon } from "lucide-react"
 
+import { useLayoutEffect, useRef, useState } from "react"
+
 import type { TrajectorySnapshotDto } from "@/api"
 import { cn } from "@/lib/format"
 
@@ -70,17 +72,34 @@ export function PlanLine({
   open,
   onToggle,
   className,
+  windowed = false,
 }: {
   plan: Plan
   open: boolean
   onToggle: () => void
   className?: string
+  /**
+   * The plan line above the input: its checklist takes no more than half of
+   * the height its parent has, and shows a window of its entries there.
+   */
+  windowed?: boolean
 }) {
   const done = plan.entries.filter(isDone).length
   const current = currentEntry(plan)
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon
+  const root = useRef<HTMLElement>(null)
+  const [free, setFree] = useState(0)
+  useLayoutEffect(() => {
+    const parent = root.current?.parentElement
+    if (!windowed || !open || !parent || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => setFree(parent.clientHeight))
+    observer.observe(parent)
+    setFree(parent.clientHeight)
+    return () => observer.disconnect()
+  }, [windowed, open])
   return (
     <section
+      ref={root}
       aria-label="Plan"
       data-plan-id={plan.plan_id}
       data-item={planFoldId(plan)}
@@ -112,24 +131,95 @@ export function PlanLine({
         )}
       </button>
       {open ? (
-        <ul aria-label="Plan entries" className="min-h-0 space-y-0.5 overflow-y-auto py-1 pl-6">
-          {plan.entries.map((entry, index) => {
-            const look = MARKS[entry.status] ?? { mark: "☐", tone: "text-muted-foreground" }
-            return (
-              // Entries have no id of their own: a plan is replaced whole.
-              // biome-ignore lint/suspicious/noArrayIndexKey: the order is the plan's
-              <li key={index} data-status={entry.status} className="flex min-w-0 gap-2">
-                <span aria-hidden className={cn("shrink-0", look.tone)}>
-                  {look.mark}
-                </span>
-                <span className={cn("min-w-0 break-words", isDone(entry) && "line-through")}>
-                  {entry.content}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
+        <Checklist
+          entries={plan.entries}
+          current={current ? plan.entries.indexOf(current) : 0}
+          rows={windowed && free > 0 ? Math.floor((free / 2 - HEAD_PX) / ROW_PX) : undefined}
+        />
       ) : null}
     </section>
+  )
+}
+
+/** The height of the plan line, and of each row of its checklist, in CSS pixels. */
+const HEAD_PX = 32
+const ROW_PX = 20
+
+/** The most entries one notch of the wheel moves the window. */
+const WHEEL_ROWS = 3
+
+/**
+ * The entries of a plan. Where `rows` says how many rows fit, a longer
+ * checklist shows a window of its entries, each on one row, and a row with the
+ * count above and below it; a click on a count row or the wheel moves the
+ * window, so each entry can show with no scroll box of its own (008, rule 54).
+ */
+function Checklist({
+  entries,
+  current,
+  rows,
+}: {
+  entries: Plan["entries"]
+  current: number
+  rows?: number
+}) {
+  const total = entries.length
+  const numbered = entries.map((entry, index) => ({ entry, index }))
+  const all = rows === undefined || total <= rows
+  const size = all ? total : Math.max(1, rows - 2)
+  const [offset, setOffset] = useState<number | null>(null)
+  const start = Math.min(Math.max(0, offset ?? current - 1), Math.max(0, total - size))
+  const move = (by: number) => setOffset(Math.min(Math.max(0, start + by), total - size))
+  const above = all ? 0 : start
+  const below = all ? 0 : total - start - size
+  const count =
+    "flex h-5 w-full cursor-pointer items-center text-left text-muted-foreground hover:text-foreground"
+  return (
+    <div
+      className="min-h-0 overflow-hidden py-1 pl-6"
+      onWheel={(event) => {
+        if (all || event.deltaY === 0) return
+        move(Math.sign(event.deltaY) * Math.min(WHEEL_ROWS, size))
+      }}
+    >
+      {above > 0 ? (
+        <button type="button" className={count} onClick={() => move(-size)}>
+          ↑ {above} more
+        </button>
+      ) : null}
+      <ul aria-label="Plan entries" className={cn(all && "space-y-0.5")}>
+        {numbered.slice(start, start + size).map(({ entry, index }) => {
+          const look = MARKS[entry.status] ?? { mark: "☐", tone: "text-muted-foreground" }
+          return (
+            // Entries have no id of their own: a plan is replaced whole, and
+            // the place of an entry names it.
+            <li
+              key={index}
+              data-status={entry.status}
+              className={cn("flex min-w-0 gap-2", !all && "h-5 items-center")}
+            >
+              <span aria-hidden className={cn("shrink-0", look.tone)}>
+                {look.mark}
+              </span>
+              <span
+                title={all ? undefined : entry.content}
+                className={cn(
+                  "min-w-0",
+                  all ? "break-words" : "truncate",
+                  isDone(entry) && "line-through",
+                )}
+              >
+                {entry.content}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+      {below > 0 ? (
+        <button type="button" className={count} onClick={() => move(size)}>
+          ↓ {below} more
+        </button>
+      ) : null}
+    </div>
   )
 }

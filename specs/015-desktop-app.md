@@ -1688,28 +1688,41 @@ it: the web console keeps its own keys.
     From top to bottom, at every width, the console has these regions: the
     header, the transcript, the strip of subagent links (rule 99i), the plan
     line (rule 99a), the input and two status rows (rule 99b). No region
-    covers another, and the last ends inside the console
+    covers another, and the last ends inside the console. The browser test
+    measures it at widths of 560, 360 and 240 CSS pixels, and in a console
+    260 CSS pixels high
     (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the header, the transcript, the strip, the plan line, the input and two status rows in this order, and only the transcript scrolls, at every width`).
-89a. Only the transcript scrolls. The console has no dock, no permission
-    card, no answer bar above the input, and no `Open` aside or drawer. The
-    open plan checklist takes no more than half of the height that the
-    transcript, the strip and the plan line share, and a longer checklist
-    scrolls inside it (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the header, the transcript, the strip, the plan line, the input and two status rows in this order, and only the transcript scrolls, at every width`,
-    `::holds the open plan checklist to half of the free height, and scrolls it inside`,
+89a. Only the transcript scrolls: it is the one scroll box of the console,
+    also with the plan checklist open. The console has no dock, no
+    permission card, no answer bar above the input, and no `Open` aside or
+    drawer. The open plan checklist takes no more than half of the height
+    that the transcript, the strip and the plan line share. A longer
+    checklist shows a window of its entries, one row each, with a row that
+    counts the entries above it and one that counts the entries below it. A
+    click on a count row moves the window by its size, and the wheel over the
+    checklist moves it by three entries at most, so each entry can show
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the header, the transcript, the strip, the plan line, the input and two status rows in this order, and only the transcript scrolls, at every width`,
+    `::keeps every entry of a long checklist in reach within half of the free height, with no scroll box of its own`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
-    The browser tests measure it at widths of 560, 360 and 240 CSS pixels.
 89b. The transcript region holds tabs: the main transcript, and each
     subagent that a link of the strip or its summary row opened
     (`trajectory/transcript-box.tsx`, `trajectory/lane-transcript.tsx`). A
     subagent tab shows the task of the subagent, then its turns with the
-    blocks of main. Each tab is one scroll box with its own scroll engine
-    under a transcript key of its own (rule 96a), so each tab keeps its own
-    place and follows its end. A tab that does not show stays drawn and
-    hidden, with its engine detached, and its engine puts back the kept
-    place when it shows again. The input always sends to the session.
-    Escape in a subagent tab shows main, and cancels nothing
-    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps one place for each tab`,
+    blocks of main. A turn of the tab with no segments reads its steps,
+    with `subagent=<id>`, when the reader opens its `N steps` row, and its
+    earlier steps on `Show N earlier`. Each tab is one scroll box with its
+    own scroll engine under a transcript key of its own (rule 96a), so each
+    tab keeps its own place and follows its end. A stream update that grows
+    the lane of a held tab marks `New output` there (rule 96e). A tab that
+    does not show stays drawn and hidden, with its engine detached, and its
+    engine puts back the kept place when it shows again, also in a pane
+    mounted again, once the tab has drawn its turns. The input always sends
+    to the session
+    (`ui/src/features/sessions/trajectory/console-tabs.browser.test.tsx::keeps one place for each tab`,
     `::follows the end of a tab at its end, and sends the input to the session from a tab`,
+    `::marks New output in a held subagent tab when the stream grows its lane, and follows again on a click`,
+    `::puts the place of a tab back in a pane mounted again`,
+    `ui/src/features/sessions/trajectory/step-detail.test.tsx::reads the steps of a subagent's turn with no segments when the reader opens it, and its earlier steps`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab`,
     `::opens a subagent row in the transcript and keeps its content during a live read`,
     `::keeps a separate scroll place for main and each subagent lane`).
@@ -1718,21 +1731,27 @@ it: the web console keeps its own keys.
     click on an open question, or on the call or an option of a pending
     permission, makes that request live while it is open. When it closes,
     the default picks the next one. Only the live permission marks its pick
-    with `❯`, and only the live question holds its form
+    with `❯`, and only the live question holds its form. Each form keeps its
+    step and its answers by its question while another question is live
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::makes an open question live on a click, and then the input's keys do not answer the permission`,
-    `::picks the option and sends nothing on a click or on Enter while two permissions wait`).
-89d. While the live request is out of view of the tab that shows, a waiting
-    row over the bottom of the transcript region shows `◇ permission
-    waiting` or `◇ question waiting`. A click on the row shows main and
-    brings the request into view, and answers nothing. A permission is in
+    `::picks the option and sends nothing on a click or on Enter while two permissions wait`,
+    `ui/src/features/sessions/console/form-card.test.tsx::keeps the step and the answers of each form when another question is live, and back`).
+89d. A request draws in the tab of its call: a permission that a subagent
+    asked draws under its call in the subagent's tab, and main does not draw
+    it. While the live request is out of view of the tab that shows, a
+    waiting row over the bottom of the transcript region shows `◇ permission
+    waiting` or `◇ question waiting`. It checks again on each drawing, each
+    scroll and each change of the rows. A click on the row opens the tab of
+    the request, brings it into view, and answers nothing. A permission is in
     view where the row of its call is whole in the transcript box. A call
     taller than the box can never be whole in it: it is in view where a part
     of it is. A question is in view where a part of its message is
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
-    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`).
-89e. The guards of 008, rule 48 hold for an answer by a click or a key.
-    Up, Down and 1 to 9 pick an option of the live permission from an empty
-    input, and Enter sends the picked option to
+    `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`,
+    `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`).
+89e. The guards of 008, rule 48 hold for an answer by a click, a key or the
+    input. Up, Down and 1 to 9 pick an option of the live permission from an
+    empty input, and Enter sends the picked option to
     `POST /v1/sessions/{id}/console/input` as `{"text": "<option id>"}`.
     - A click on an option makes its permission live and picks the option.
       With one permission pending and its call in view, the click answers
@@ -1742,16 +1761,28 @@ it: the web console keeps its own keys.
     - With the call of the permission out of view, a click on an option
       brings the call into view and answers nothing; the next click answers
       (`::shows the call of a permission out of view on a click on its option, and answers nothing`,
-      `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows the call of a permission out of view on a click on its option, and answers only the next click`).
+      `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::shows the call of a permission out of view on a click on its option, and answers only the next click`).
     - A call taller than the transcript box can never be whole in it: one
       click on an option in view answers
-      (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::answers with one click on an option in view where the call is taller than the transcript box`).
-    - While the live permission is out of view, its first answer key only
-      brings it into view, and changes and sends nothing
-      (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the first answer key of a permission out of view to show it, and changes nothing`).
-    - A drag answers nothing: a press and a release more than 4 CSS pixels
-      apart, or a release that leaves text selected
-      (`trajectory/drag-guard.ts`, `::answers nothing on a drag that starts on an option`).
+      (`ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::answers with one click on an option in view where the call is taller than the transcript box`).
+    - The keys answer only where the box shows the call and the picked option
+      together. While either is out of view, the first answer key only brings
+      the call into view, with the picked option under it, and changes and
+      sends nothing. Where the call and the picked option are together taller
+      than the box, Enter sends nothing, and the picker says that the call
+      does not fit with the pick and that a click on an option answers
+      (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the first answer key of a permission out of view to show it, and changes nothing`,
+      `::takes the first key to show a call whose picked option is out of view, and answers nothing`,
+      `::sends nothing on Enter where the box cannot show the call with its picked option, and says so`).
+    - While a permission is pending, the input sends no text and Retry sends
+      no refused text: the daemon takes any input then as the answer of the
+      permission, and text that names no option cancels it. The console says
+      so, and the text stays (`::sends no text, and retries no refused send, while a permission waits: the daemon would take it as the answer`).
+    - A drag answers nothing: a press that moves more than 4 CSS pixels from
+      where it started, at any time before its release, or a release that
+      leaves text selected (`trajectory/drag-guard.ts`,
+      `::answers nothing on a drag that starts on an option`,
+      `::answers nothing on a drag that leaves an option and comes back to it before the release`).
       The same drag on a head row, such as a run handle, opens and closes
       nothing. A click from the keyboard is a click. Native text selection
       stays the browser's
@@ -1762,8 +1793,8 @@ it: the web console keeps its own keys.
       (`::starts a permission whose every option allows always on no option, and Enter sends nothing`).
     A click on a choice of the live question's form does what its key does,
     and a drag that starts on a choice answers nothing. The terminal's guard
-    for a picker that cannot show its whole call has no browser form: the
-    picker wraps the call whole, so the guard is not there.
+    for a picker whose bar cannot show the whole call has no browser form:
+    the picker wraps the call whole, so the guard is not there.
 89f. Each block that the cursor of 008, rule 45 selects has one stable key in
     the DOM, its `data-item`: `brief:<turn>`, `prompt:<turn>`,
     `message:<step>`, `question:<step>`, `permission:<step>`, `run:<run>`,
@@ -2075,8 +2106,8 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     the first `in_progress` entry, else the first entry not `completed`. The
     line is a disclosure with `aria-expanded`, and a click opens it to the
     checklist of the entries: `☑` done, `◐` in progress, `☐` the rest. The
-    open checklist takes no more than half of the free height and scrolls
-    inside it (rule 89a). A plan with every entry `completed` leaves the line
+    open checklist takes no more than half of the free height, and a longer
+    one shows a window of its entries (rule 89a). A plan with every entry `completed` leaves the line
     and shows in the turn that last changed it, as the same line, closed. A
     removed plan and a plan with no entries show nowhere
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
@@ -2390,8 +2421,10 @@ content blocks that are not text.
      `white-space` of `pre-wrap`; its text was 525 and 649 pixels wide in a
      block of 543 and 667, so no line left the block, and the block ended at
      1384 and 684 pixels, inside the viewport.
-108. Escape in a subagent tab shows main (rule 89b). Escape elsewhere in the
-     console still cancels the running turn (rule 95).
+108. Escape in a subagent tab shows main (rule 89b), and cancels nothing.
+     Escape elsewhere in the console still cancels the running turn (rule 95)
+     (`ui/src/features/sessions/trajectory/console-state.test.tsx::links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab`,
+     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::cancels a running turn with Stop and with Escape`).
 109. The step detail uses the app's tokens alone, as rule
      98 says of the whole turn console
      (`ui/src/features/sessions/trajectory/tokens.test.ts::names no fixed colour in any source of the turn console`).

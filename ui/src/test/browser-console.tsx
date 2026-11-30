@@ -17,7 +17,7 @@ import { TrajectoryConsole } from "@/features/sessions/trajectory/trajectory-con
 
 import { daemonFetch } from "./browser-setup"
 import { latestSource, stubEventSource } from "./event-source"
-import { anUpdate, aSnapshot, aToolStep, aTurn, text } from "./trajectory"
+import { anId, anUpdate, aSnapshot, aSubagentStep, aToolStep, aTurn, text } from "./trajectory"
 
 const DAEMON = "http://127.0.0.1:7676"
 
@@ -121,6 +121,11 @@ function Frame({ status }: { status: "running" | "idle" }) {
       ) : null}
     </div>
   )
+}
+
+/** The kept-view key of the console of the browser tests' session. */
+export function consoleKey(sessionId = SESSION_ID): string {
+  return consoleViewKey("local", DAEMON, sessionId)
 }
 
 /** Mount the console, open its stream and send `snapshot` on it. */
@@ -324,4 +329,68 @@ export async function runningSession() {
   mountConsole(aSnapshot([...earlier, running]), "running")
   await frames()
   return { earlier, running }
+}
+
+// ── The whole console: its regions, its plan line and its subagents ──────
+
+type Plan = TrajectorySnapshotDto["plans"][number]
+
+export function aPlan(turnId: string, count: number): Plan {
+  return {
+    plan_id: anId(),
+    variant: "entries",
+    entries: Array.from({ length: count }, (_, at) => ({
+      content: `Entry ${at + 1}`,
+      status: at === 0 ? "completed" : at === 1 ? "in_progress" : "pending",
+    })),
+    turn_id: turnId,
+    removed: false,
+    updated_at: "2026-11-14T10:00:30Z",
+  }
+}
+
+/** A session with turns that fill the box, two subagents, a plan with open entries and every fact. */
+export function fullSession(planEntries = 3) {
+  const turns = filler(6)
+  const last = turns.at(-1) as TurnDto
+  const first = aSubagentStep(last.id, { title: "Explore the tests" })
+  const second = aSubagentStep(last.id, {
+    id: anId(),
+    subagent_id: anId(),
+    title: "Check the build",
+  })
+  const snapshot = aSnapshot(turns, {
+    subagents: [first, second],
+    plans: [aPlan(last.id, planEntries)],
+  })
+  snapshot.session = {
+    ...snapshot.session,
+    model: "opus",
+    context: { used: 84_000, size: 200_000 },
+    cost: { amount: 1.42, currency: "USD" },
+    usage: { input_tokens: 1_200_000, cached_input_tokens: 1_069_200, output_tokens: 45_000 },
+  }
+  return { snapshot, first, second }
+}
+
+export function consoleRoot(): HTMLElement {
+  return document.querySelector<HTMLElement>("[data-console]") as HTMLElement
+}
+
+/** The plan line above the input: the plan outside the transcript. */
+export function planLine(): HTMLElement {
+  const found = screen
+    .getAllByRole("region", { name: "Plan" })
+    .find((one) => !transcript().contains(one))
+  if (!found) throw new Error("no plan line")
+  return found
+}
+
+/** Each element of the console that scrolls: content taller than its box that it lets scroll. */
+export function scrollers(): Element[] {
+  const root = consoleRoot()
+  return [root, ...root.querySelectorAll("*")].filter((element) => {
+    const overflow = getComputedStyle(element).overflowY
+    return /auto|scroll/.test(overflow) && element.scrollHeight > element.clientHeight + 1
+  })
 }
