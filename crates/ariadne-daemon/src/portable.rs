@@ -373,12 +373,16 @@ fn drained(drain: &Drain, session: &AgentSession) -> bool {
 
 /// Whether `session` is starting, or its agent owes a turn: a startup prompt
 /// not yet sent, or a turn whose `stop` and usage are not yet written. A
-/// `running` row whose agent is between turns waits on nobody, and neither
-/// does one whose agent is gone: the liveness sweep retires that row (009).
+/// `running` or `idle` row whose agent is between turns waits on nobody, and
+/// neither does one whose agent is gone: the liveness sweep retires that row
+/// (009).
 async fn working(acp: &AcpRuntime, session: &AgentSession) -> bool {
     match session.status() {
         SessionStatus::Starting => true,
-        SessionStatus::Running => acp.owes_turn(&session.id).await == Some(true),
+        // An `idle` row still reads so while a new turn's prompt is stored.
+        SessionStatus::Running | SessionStatus::Idle => {
+            acp.owes_turn(&session.id).await == Some(true)
+        }
         _ => false,
     }
 }
