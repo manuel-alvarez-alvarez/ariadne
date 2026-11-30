@@ -277,6 +277,20 @@ it("closes the key overlay on an Escape that reaches the console before the over
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Console keys" })).toBeNull())
 })
 
+it("keeps the expanded console open on Escape from its empty input, and gives the keys to the transcript", async () => {
+  const { first, second } = aConversation()
+  renderConsole(aSnapshot([first, second]))
+
+  fireEvent.click(screen.getByRole("button", { name: "Expand the console" }))
+  await screen.findByRole("dialog", { name: "Session console" })
+  const box = input()
+  box.focus()
+  fireEvent.keyDown(box, { key: "Escape" })
+
+  expect(screen.getByRole("dialog", { name: "Session console" })).toBeTruthy()
+  await waitFor(() => expect(document.activeElement).toBe(transcript()))
+})
+
 it("shows `? keys` in status row 1 and opens the overlay on a click", async () => {
   const { first, second } = aConversation()
   renderConsole(aSnapshot([first, second]))
