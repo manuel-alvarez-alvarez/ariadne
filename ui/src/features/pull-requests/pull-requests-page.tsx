@@ -6,7 +6,8 @@
  *
  * A row is the request and what it waits on: its checks, its review decision,
  * its state and the threads nobody answered, then the sessions that work on
- * it: a Reviewing row, a Babysitting row and the task's own session. The
+ * it: a Review row, a Babysit row and the task's own session, each a label and
+ * a pill that opens the session, laid as the Status rows. The
  * repository, the author and the branches are the request's second line, so
  * the table reads at a glance without a column for each. The row holds an
  * Actions menu with the panel controls. A click on the row opens the panel.
@@ -63,13 +64,11 @@ import { PullRequestHeader } from "./pull-request-panel"
 import { pullRequestKey, usePullRequestLists } from "./queries"
 import { useRequestCopies } from "./review-hosts"
 import {
-  ARIADNE_BABYSITTING,
-  ARIADNE_REVIEWING,
   CHECKS,
   REQUEST_STATE,
   REVIEW,
-  REVIEWING_RESULT,
   requestState,
+  SESSION_PROGRESS,
   TABLE_CHECKS_LABEL,
 } from "./status"
 
@@ -94,27 +93,50 @@ type SessionLine = {
   kind: "review" | "babysit" | "author"
   host: Host
   to: ReturnType<typeof sessionPanelFrom>
-  /** The Ariadne result for the request's current head, on a review line. */
-  result?: string | null
+  /** Whether the work of a review or keeper line is approved. */
+  approved?: boolean
 }
 
 const SESSION_LINE = {
-  review: { text: "Reviewing", name: "the review session", tone: ARIADNE_REVIEWING.tone },
-  babysit: { text: "Babysitting", name: "the babysit session", tone: ARIADNE_BABYSITTING.tone },
-  author: { text: "Open", name: "the session", tone: undefined },
+  review: { label: "Review", name: "the review session" },
+  babysit: { label: "Babysit", name: "the babysit session" },
+  author: { label: "Task", name: "the session" },
 } as const
 
-/** The shape of a pill, for a Session line's link, which a `StatusBadge` cannot be. */
+/** The order of the Session lines of one request, whatever host holds each. */
+const SESSION_KINDS = Object.keys(SESSION_LINE) as SessionLine["kind"][]
+
+/** The pill text and tone of a Session line. */
+function sessionPill(line: SessionLine): { text: string; tone?: string } {
+  if (line.kind === "author") return { text: "Open" }
+  const progress = line.approved ? SESSION_PROGRESS.approved : SESSION_PROGRESS.ongoing
+  return { text: progress.label, tone: progress.tone }
+}
+
+/** The shape of a pill, for a Session row's link, which a `StatusBadge` cannot be. */
 const LINK_PILL =
   "inline-flex h-5 w-fit items-center rounded-full border px-1.5 text-xs font-medium whitespace-nowrap underline-offset-3 hover:underline"
 
 /**
- * One labelled row of the Status column: the block's short name, then its
- * pill, laid on the column's grid as the Hosts table lays its meters.
+ * One labelled row of the Status or Session column: the block's short name,
+ * then its pill, laid on the column's grid as the Hosts table lays its meters.
  */
-function StatusRow({ name, children }: { name: string; children: ReactNode }) {
+function StatusRow({
+  name,
+  line,
+  children,
+}: {
+  name: string
+  /** The kind of a Session line, which the row then names in place of its label. */
+  line?: SessionLine["kind"]
+  children: ReactNode
+}) {
   return (
-    <span data-status-row={name} className="col-span-2 grid grid-cols-subgrid items-center">
+    <span
+      data-status-row={line ? undefined : name}
+      data-session-line={line}
+      className="col-span-2 grid grid-cols-subgrid items-center"
+    >
       <span className="text-[0.625rem] leading-none text-muted-foreground">{name}</span>
       {children}
     </span>
@@ -142,8 +164,8 @@ function panelRow(listing: Listing): HostRow<PullRequestDto> {
 const COLUMNS = [
   { header: "Request", className: "min-w-72" },
   { header: "Status" },
-  { header: "Unanswered", className: "text-right" },
   { header: "Session" },
+  { header: "Unanswered", className: "text-right" },
   { header: "Updated" },
   { header: "Actions" },
 ]
@@ -307,7 +329,7 @@ export function PullRequestsPage() {
                   repositories.rows.find((r) => r.host === row.host && r.id === row.repository_id),
                 )}
                 showHost={showHost}
-                sessions={sessionLines(listing, row.head_sha, showHost, (id, host) =>
+                sessions={sessionLines(listing, showHost, (id, host) =>
                   sessionPanelFrom(pathname, search, id, host),
                 )}
                 onInspect={() =>
@@ -331,13 +353,16 @@ export function PullRequestsPage() {
  * The Session column of one request: per host, the review session and the
  * keeper session while each is asked, and the session of the task that
  * opened it. With one host named nowhere, one line of each kind.
+ *
+ * A review is approved once Ariadne approves the current head, and a keeper
+ * session once the forge approves the request.
  */
 function sessionLines(
   listing: Listing,
-  headSha: string,
   showHost: boolean,
   to: (id: string, host: Host) => ReturnType<typeof sessionPanelFrom>,
 ): SessionLine[] {
+  const newest = listing[0] as HostRow<PullRequestDto>
   const lines = listing.flatMap((each): SessionLine[] => [
     ...(each.review_session_id
       ? [
@@ -345,12 +370,21 @@ function sessionLines(
             kind: "review" as const,
             host: each.host,
             to: to(each.review_session_id, each.host),
-            result: each.head_sha === headSha ? each.ariadne_review_result : null,
+            approved:
+              each.head_sha === newest.head_sha &&
+              each.ariadne_review_result === "no_changes_required",
           },
         ]
       : []),
     ...(each.babysit_session_id
-      ? [{ kind: "babysit" as const, host: each.host, to: to(each.babysit_session_id, each.host) }]
+      ? [
+          {
+            kind: "babysit" as const,
+            host: each.host,
+            to: to(each.babysit_session_id, each.host),
+            approved: newest.review_decision === "approved",
+          },
+        ]
       : []),
     // `session_id` is the task author's session only on a request a task
     // opened; on any other it is a review or keeper session.
@@ -358,6 +392,8 @@ function sessionLines(
       ? [{ kind: "author" as const, host: each.host, to: to(each.session_id, each.host) }]
       : []),
   ])
+  // Review, Babysit, then Task, each kind in the hosts' order: the sort is stable.
+  lines.sort((a, b) => SESSION_KINDS.indexOf(a.kind) - SESSION_KINDS.indexOf(b.kind))
   return showHost
     ? lines
     : lines.filter((line, index) => lines.findIndex((each) => each.kind === line.kind) === index)
@@ -480,6 +516,43 @@ function PullRequestRow({
           </StatusRow>
         </div>
       </TableCell>
+      {/* The sessions that work on the request, one labelled row each as the
+          Status rows: each pill opens its own panel, over this screen. */}
+      <TableCell onClick={(event) => event.stopPropagation()}>
+        {sessions.length > 0 ? (
+          <div className="grid w-fit grid-cols-[auto_auto] gap-x-1.5 gap-y-1">
+            {sessions.map((session) => {
+              const line = SESSION_LINE[session.kind]
+              const pill = sessionPill(session)
+              return (
+                <StatusRow
+                  key={`${session.kind}-${session.host}`}
+                  name={line.label}
+                  line={session.kind}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Link
+                      to={session.to}
+                      aria-label={
+                        showHost
+                          ? `Open ${line.name} of #${row.number} on ${session.host}`
+                          : `Open ${line.name} of #${row.number}`
+                      }
+                      className={cn(
+                        LINK_PILL,
+                        pill.tone ? `border-transparent ${pill.tone}` : "border-border",
+                      )}
+                    >
+                      {pill.text}
+                    </Link>
+                    {showHost ? <HostLabel host={session.host} /> : null}
+                  </span>
+                </StatusRow>
+              )
+            })}
+          </div>
+        ) : null}
+      </TableCell>
       <TableCell
         className={
           (row.unanswered_comments ?? 0) > 0
@@ -488,49 +561,6 @@ function PullRequestRow({
         }
       >
         {row.unanswered_comments ?? 0}
-      </TableCell>
-      {/* The sessions that work on the request: each opens its own panel,
-          over this screen. */}
-      <TableCell onClick={(event) => event.stopPropagation()}>
-        {sessions.length > 0 ? (
-          <span className="flex flex-col gap-1">
-            {sessions.map((session) => {
-              const line = SESSION_LINE[session.kind]
-              const result = session.result ? REVIEWING_RESULT[session.result] : undefined
-              return (
-                <span
-                  key={`${session.kind}-${session.host}`}
-                  data-session-line={session.kind}
-                  className="flex items-center gap-1.5"
-                >
-                  <Link
-                    to={session.to}
-                    aria-label={
-                      showHost
-                        ? `Open ${line.name} of #${row.number} on ${session.host}`
-                        : `Open ${line.name} of #${row.number}`
-                    }
-                    className={cn(
-                      LINK_PILL,
-                      line.tone ? `border-transparent ${line.tone}` : "border-border",
-                    )}
-                  >
-                    {line.text}
-                  </Link>
-                  {session.result ? (
-                    <StatusBadge
-                      size="sm"
-                      box={result?.tone ? "plain" : "outlined"}
-                      label={result?.label ?? "Unknown result"}
-                      tone={result?.tone}
-                    />
-                  ) : null}
-                  {showHost ? <HostLabel host={session.host} /> : null}
-                </span>
-              )
-            })}
-          </span>
-        ) : null}
       </TableCell>
       <TableCell className="text-muted-foreground">
         <When at={row.updated_at} format="age" label="updated" />

@@ -109,11 +109,18 @@ async function statusRowsOf(number: number) {
   return [...rows].map((row) => [...row.children].map((part) => part.textContent).join(" "))
 }
 
-/** Each line of the Session column of request `number`: its link pill, then its result pill. */
-async function sessionLinesOf(number: number) {
-  const lines = (await cellOf(number, "Session")).querySelectorAll("[data-session-line]")
-  return [...lines].map((line) => [...line.children].map((part) => part.textContent))
+/** Each row of the Session column of request `number`: its label, then its link pill. */
+async function sessionRowsOf(number: number) {
+  const rows = (await cellOf(number, "Session")).querySelectorAll("[data-session-line]")
+  return [...rows].map((row) => [...row.children].map((part) => part.textContent).join(" "))
 }
+
+it("shows the Session column right after the Status column", async () => {
+  renderRows([pull])
+  await cellOf(42, "Status")
+  const headers = screen.getAllByRole("columnheader").map((header) => header.textContent)
+  expect(headers.slice(0, 3)).toEqual(["Request", "Status", "Session"])
+})
 
 it("shows the CI, forge approval and request state blocks in that order, one labelled row each, in the Status column", async () => {
   renderRows([
@@ -146,11 +153,11 @@ it("has no Ariadne review column and no Ariadne pill in the Request column", asy
     },
   ])
   const request = await cellOf(42, "Request")
-  expect(request.textContent).not.toMatch(/Ariadne|Reviewing|Babysitting/)
+  expect(request.textContent).not.toMatch(/Ariadne|Review|Babysit/)
   expect(screen.queryByRole("columnheader", { name: "Ariadne review" })).toBeNull()
 })
 
-it("shows a Reviewing row linked to the review session while Ariadne reviews", async () => {
+it("shows a Review row whose pill links to the review session while Ariadne reviews", async () => {
   renderRows([
     {
       ...pull,
@@ -162,14 +169,14 @@ it("shows a Reviewing row linked to the review session while Ariadne reviews", a
     { ...pull, number: 2 },
   ])
   const link = await screen.findByRole("link", { name: "Open the review session of #1" })
-  expect(link.textContent).toBe("Reviewing")
+  expect(link.textContent).toBe("Ongoing")
   expect(link.getAttribute("href")).toContain("session=review-1")
   // The newest session is the review session, so there is no Open link.
-  expect((await cellOf(1, "Session")).textContent).toBe("Reviewing")
+  expect(await sessionRowsOf(1)).toEqual(["Review Ongoing"])
   expect((await cellOf(2, "Session")).textContent).toBe("")
 })
 
-it("shows the Ariadne result of the current head as a pill beside the Reviewing pill", async () => {
+it("shows the Review pill Approved only when Ariadne approves the current head, else Ongoing", async () => {
   const reviewing = { ...pull, review_asked: true, review_session_id: "review" }
   renderRows([
     { ...reviewing, number: 1, ariadne_review_result: "no_changes_required" },
@@ -177,13 +184,13 @@ it("shows the Ariadne result of the current head as a pill beside the Reviewing 
     { ...reviewing, number: 3, ariadne_review_result: "incomplete" },
     { ...reviewing, number: 4, ariadne_review_result: null },
   ])
-  expect(await sessionLinesOf(1)).toEqual([["Reviewing", "Approved"]])
-  expect(await sessionLinesOf(2)).toEqual([["Reviewing", "Findings"]])
-  expect(await sessionLinesOf(3)).toEqual([["Reviewing", "Incomplete"]])
-  expect(await sessionLinesOf(4)).toEqual([["Reviewing"]])
+  expect(await sessionRowsOf(1)).toEqual(["Review Approved"])
+  expect(await sessionRowsOf(2)).toEqual(["Review Ongoing"])
+  expect(await sessionRowsOf(3)).toEqual(["Review Ongoing"])
+  expect(await sessionRowsOf(4)).toEqual(["Review Ongoing"])
 })
 
-it("shows a Babysitting row linked to the babysit session while Ariadne babysits", async () => {
+it("shows a Babysit row whose pill links to the babysit session while Ariadne babysits", async () => {
   renderRows([
     {
       ...pull,
@@ -195,9 +202,35 @@ it("shows a Babysitting row linked to the babysit session while Ariadne babysits
     },
   ])
   const link = await screen.findByRole("link", { name: "Open the babysit session of #42" })
-  expect(link.textContent).toBe("Babysitting")
+  expect(link.textContent).toBe("Ongoing")
   expect(link.getAttribute("href")).toContain("session=keeper-1")
-  expect((await cellOf(42, "Session")).textContent).toBe("Babysitting")
+  expect(await sessionRowsOf(42)).toEqual(["Babysit Ongoing"])
+})
+
+it("shows the Babysit pill Approved only when the forge approves the request, else Ongoing", async () => {
+  const babysat = { ...pull, babysit_asked: true, babysit_session_id: "keeper" }
+  renderRows([
+    { ...babysat, number: 1, review_decision: "approved" },
+    { ...babysat, number: 2, review_decision: "changes_requested" },
+    { ...babysat, number: 3, review_decision: "none" },
+  ])
+  expect(await sessionRowsOf(1)).toEqual(["Babysit Approved"])
+  expect(await sessionRowsOf(2)).toEqual(["Babysit Ongoing"])
+  expect(await sessionRowsOf(3)).toEqual(["Babysit Ongoing"])
+})
+
+it("shows the Review row above the Babysit row when Ariadne does both", async () => {
+  renderRows([
+    {
+      ...pull,
+      review_asked: true,
+      review_session_id: "review-1",
+      ariadne_review_result: "no_changes_required",
+      babysit_asked: true,
+      babysit_session_id: "keeper-1",
+    },
+  ])
+  expect(await sessionRowsOf(42)).toEqual(["Review Approved", "Babysit Ongoing"])
 })
 
 it("shows an Open link only for the session of the task that opened the request", async () => {
@@ -209,6 +242,7 @@ it("shows an Open link only for the session of the task that opened the request"
   const open = await screen.findByRole("link", { name: "Open the session of #1" })
   expect(open.textContent).toBe("Open")
   expect(open.getAttribute("href")).toContain("session=author-1")
+  expect(await sessionRowsOf(1)).toEqual(["Task Open"])
   expect((await cellOf(2, "Session")).textContent).toBe("")
 })
 

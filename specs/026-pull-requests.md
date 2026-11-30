@@ -41,6 +41,7 @@ tests:
   - crates/ariadne-store/src/skill_tests/operate.rs
   - crates/ariadne-store/src/skill_tests/template.rs
   - ui/src/features/pull-requests/pull-requests-page.test.tsx
+  - ui/src/features/pull-requests/hosts.test.tsx
   - ui/src/features/forge/forge-page.test.tsx
   - ui/src/features/forge/forge-hosts.test.tsx
   - ui/src/components/app-shell.test.tsx
@@ -327,12 +328,12 @@ Status shows three blocks, in this order, each a pill on its own row after a sho
 - State, the request state: Draft for an open draft, Active for another open request, Merged or Closed.
 An unknown value gets an explicit "Unknown" label in its block.
 The table has no Ariadne review column.
+Session comes right after Status. It shows one row for each piece of Ariadne work, in this order, each a pill after a short label, laid as the Status rows. The pill links to the session panel:
+- Review, while `review_session_id` names a review session. The pill is Approved when the Ariadne result for the current head (029 rule 19) is `no_changes_required`, else Ongoing.
+- Babysit, while `babysit_session_id` names a keeper session. The pill is Approved when the forge approval is Approved, else Ongoing.
+- Task, when `session_id` names the session of the task that opened the request. Its pill is Open. A review or keeper session gets no Task row.
+With no row, the Session column is empty. With many hosts, each row names its host (015 rule 74).
 Unanswered shows the unanswered comment count. Updated shows the update age.
-Session shows one line for each piece of Ariadne work, each a pill that links to its session panel:
-- Reviewing, while `review_session_id` names a review session. A pill after it shows the Ariadne result for the current head (029 rule 19): Approved for `no_changes_required`, Findings or Incomplete. It shows no result when the current head has none.
-- Babysitting, while `babysit_session_id` names a keeper session.
-- Open, when `session_id` names the session of the task that opened the request. A review or keeper session gets no Open link.
-With no line, the Session column is empty. With many hosts, each line names its host (015 rule 74).
 Actions offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
 A click on a row, or Enter on it, opens the request's panel.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
@@ -548,20 +549,28 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `pull-requests-page.test.tsx::shows the CI, forge approval and request state blocks in that order, one labelled row each, in the Status column`.
 - In Chromium and WebKit, each Status block is a pill on its own row, the labels and the pills in two aligned columns:
   `pull-requests-page.browser.test.tsx::shows each Status block as a pill on its own row, the labels and pills in two aligned columns`.
-- In Chromium and WebKit, each Session line is a pill on its own row, and the Ariadne result is a pill on the Reviewing line, after Reviewing:
-  `pull-requests-page.browser.test.tsx::shows each Session line as a pill on its own row, the Ariadne result a pill beside Reviewing`.
+- The Session column comes right after the Status column:
+  `pull-requests-page.test.tsx::shows the Session column right after the Status column`.
+- In Chromium and WebKit, the Review and Babysit rows of the Session column are laid as the Status rows, and each pill is a link to its session:
+  `pull-requests-page.browser.test.tsx::shows the Review and Babysit rows of the Session column as the Status rows, each pill a link`.
 - The table has no Ariadne review column and the Request column has no Ariadne pill:
   `pull-requests-page.test.tsx::has no Ariadne review column and no Ariadne pill in the Request column`.
-- The Session column shows a Reviewing line, linked to the review session, while Ariadne reviews, and is empty with no line:
-  `pull-requests-page.test.tsx::shows a Reviewing row linked to the review session while Ariadne reviews`.
-- The Reviewing line shows the Ariadne result of the current head as a pill, and none without one:
-  `pull-requests-page.test.tsx::shows the Ariadne result of the current head as a pill beside the Reviewing pill`.
-- The Session column shows a Babysitting line, linked to the keeper session, while Ariadne babysits:
-  `pull-requests-page.test.tsx::shows a Babysitting row linked to the babysit session while Ariadne babysits`.
+- The Session column shows a Review row, its pill linked to the review session, while Ariadne reviews, and is empty with no row:
+  `pull-requests-page.test.tsx::shows a Review row whose pill links to the review session while Ariadne reviews`.
+- The Review pill is Approved only when Ariadne approves the current head, else Ongoing:
+  `pull-requests-page.test.tsx::shows the Review pill Approved only when Ariadne approves the current head, else Ongoing`.
+- The Session column shows a Babysit row, its pill linked to the keeper session, while Ariadne babysits:
+  `pull-requests-page.test.tsx::shows a Babysit row whose pill links to the babysit session while Ariadne babysits`.
+- The Babysit pill is Approved only when the forge approves the request, else Ongoing:
+  `pull-requests-page.test.tsx::shows the Babysit pill Approved only when the forge approves the request, else Ongoing`.
+- The Review row comes before the Babysit row:
+  `pull-requests-page.test.tsx::shows the Review row above the Babysit row when Ariadne does both`.
+- The Review row comes before the Babysit row when another host holds each:
+  `hosts.test.tsx::keeps the Review row above the Babysit row when the newest host only babysits`.
 - The Session column shows Open only for the session of the task that opened the request:
   `pull-requests-page.test.tsx::shows an Open link only for the session of the task that opened the request`.
-- With many hosts, each Reviewing and Babysitting line names its host:
-  `forge-hosts.test.tsx::names the host of each Reviewing and Babysitting row in the Session column`.
+- With many hosts, each Review and Babysit row names its host:
+  `forge-hosts.test.tsx::names the host of each Review and Babysit row in the Session column`.
 - A request row names no session with no ask, one with one ask and both with both. Stopped and asked again, a seat's field names no session until the new operation's session starts, and then that one:
   `pull_request_babysit.rs::a_row_names_only_the_review_session_of_the_current_review`,
   `::a_row_names_only_the_keeper_session_of_the_current_babysit`.

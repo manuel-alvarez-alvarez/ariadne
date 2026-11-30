@@ -2,7 +2,7 @@
  * The Status and Session columns of the Pull requests table in real layout,
  * in Chromium and WebKit (spec 026): each Status block is a pill on its own
  * row after its label, the rows aligned as the Hosts table aligns its meters,
- * and each Session line is a pill, its Ariadne result a pill beside it.
+ * and the Review and Babysit rows of the Session column are laid the same way.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -94,33 +94,41 @@ it("shows each Status block as a pill on its own row, the labels and pills in tw
   expect(pillLeft as number).toBeGreaterThan(labelRight)
 })
 
-it("shows each Session line as a pill on its own row, the Ariadne result a pill beside Reviewing", async () => {
+it("shows the Review and Babysit rows of the Session column as the Status rows, each pill a link", async () => {
   await mountTable([
     {
       ...pull,
       review_asked: true,
       review_session_id: "review-1",
-      ariadne_review_result: "findings",
+      ariadne_review_result: "no_changes_required",
       babysit_asked: true,
       babysit_session_id: "keeper-1",
     },
   ])
-  const lines = [...cellOf("Session").querySelectorAll("[data-session-line]")]
-  expect(lines.map((line) => line.getAttribute("data-session-line"))).toEqual(["review", "babysit"])
+  const rows = [...cellOf("Session").querySelectorAll("[data-session-line]")]
+  expect(rows.map((row) => row.getAttribute("data-session-line"))).toEqual(["review", "babysit"])
 
-  const reviewing = screen.getByRole("link", { name: "Open the review session of #42" })
-  const babysitting = screen.getByRole("link", { name: "Open the babysit session of #42" })
-  const result = (lines[0] as Element).children[1] as Element
-  expect(result.textContent).toBe("Findings")
-  for (const pill of [reviewing, babysitting, result]) expectPill(pill)
+  const labels = rows.map((row) => row.children[0] as Element)
+  const review = screen.getByRole("link", { name: "Open the review session of #42" })
+  const babysit = screen.getByRole("link", { name: "Open the babysit session of #42" })
+  expect(labels.map((label) => label.textContent)).toEqual(["Review", "Babysit"])
+  expect([review.textContent, babysit.textContent]).toEqual(["Approved", "Ongoing"])
+  for (const pill of [review, babysit]) expectPill(pill)
 
-  // The result sits after Reviewing, on its line.
-  expect(Math.abs(middle(result) - middle(reviewing))).toBeLessThan(1)
-  expect(result.getBoundingClientRect().left).toBeGreaterThan(
-    reviewing.getBoundingClientRect().right,
+  // Each label and its pill sit on one line, and Babysit is under Review.
+  expect(Math.abs(middle(labels[0] as Element) - middle(review))).toBeLessThan(1)
+  expect(Math.abs(middle(labels[1] as Element) - middle(babysit))).toBeLessThan(1)
+  expect(babysit.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    review.getBoundingClientRect().bottom,
   )
-  // Babysitting is on a row of its own, under Reviewing.
-  expect(babysitting.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-    reviewing.getBoundingClientRect().bottom,
-  )
+  // The labels share a left edge, the pills another, after the widest label.
+  const [reviewLabel, babysitLabel] = labels.map((label) => label.getBoundingClientRect())
+  expect(Math.abs((reviewLabel?.left ?? 0) - (babysitLabel?.left ?? 0))).toBeLessThan(1)
+  const pillLeft = review.getBoundingClientRect().left
+  expect(Math.abs(babysit.getBoundingClientRect().left - pillLeft)).toBeLessThan(1)
+  expect(pillLeft).toBeGreaterThan(Math.max(reviewLabel?.right ?? 0, babysitLabel?.right ?? 0))
+
+  // The Session column comes right after the Status column.
+  const headers = screen.getAllByRole("columnheader").map((header) => header.textContent)
+  expect(headers.indexOf("Session")).toBe(headers.indexOf("Status") + 1)
 })
