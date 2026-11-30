@@ -345,14 +345,26 @@ struct Table {
 struct Cell {
     text: String,
     regions: Vec<std::ops::Range<usize>>,
+    /// The text of each link of the cell, and its target.
+    links: Vec<(std::ops::Range<usize>, String)>,
 }
 
 impl Cell {
-    fn append(&mut self, text: &str, untrusted: bool) {
+    /// Add `text` to the cell: the text of a link to `link` where it has
+    /// one, else text whose bare URLs link to themselves.
+    fn append(&mut self, text: &str, untrusted: bool, link: Option<&str>) {
         let start = self.text.len();
         self.text.push_str(text);
         if untrusted {
             self.regions.push(start..self.text.len());
+        }
+        match link {
+            Some(link) => self.links.push((start..self.text.len(), link.to_string())),
+            None => self.links.extend(
+                crate::link::find(text)
+                    .into_iter()
+                    .map(|url| (start + url.start..start + url.end, text[url].to_string())),
+            ),
         }
     }
 
@@ -366,11 +378,16 @@ impl Cell {
                     if ch != ' ' {
                         offset += self.text[offset..].find(ch).unwrap_or(0);
                     }
-                    let style = if self.regions.iter().any(|range| range.contains(&offset)) {
+                    let mut style = if self.regions.iter().any(|range| range.contains(&offset)) {
                         base.patch(crate::theme::UNTRUSTED)
                     } else {
                         base
                     };
+                    if let Some((_, url)) =
+                        self.links.iter().find(|(range, _)| range.contains(&offset))
+                    {
+                        style = style.patch(crate::link::style(url));
+                    }
                     if spans.last().is_some_and(|span| span.style == style) {
                         spans.last_mut().unwrap().content.to_mut().push(ch);
                     } else {
@@ -446,11 +463,11 @@ impl Writer {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
             Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                if self.in_table_cell(&text) {
-                    return;
-                }
                 if let Some(link) = self.links.last_mut() {
                     link.text.push_str(&text);
+                }
+                if self.in_table_cell(&text) {
+                    return;
                 }
                 if self.code {
                     for line in text.lines() {
@@ -471,12 +488,12 @@ impl Writer {
                 }
             }
             Event::Code(code) => {
+                if let Some(link) = self.links.last_mut() {
+                    link.text.push_str(&code);
+                }
                 // A code span keeps its backticks in a table cell as in text.
                 if self.in_table_cell(&format!("`{code}`")) {
                     return;
-                }
-                if let Some(link) = self.links.last_mut() {
-                    link.text.push_str(&code);
                 }
                 self.push(&format!("`{code}`"), CODE);
             }
@@ -624,9 +641,18 @@ impl Writer {
             TagEnd::Strong => self.style = self.style.remove_modifier(Modifier::BOLD),
             TagEnd::Strikethrough => self.style = self.style.remove_modifier(Modifier::CROSSED_OUT),
             TagEnd::Link | TagEnd::Image => {
-                if let Some(link) = self.links.pop()
-                    && link.text != link.destination
-                {
+                let Some(link) = self.links.pop() else {
+                    return;
+                };
+                if link.text == link.destination {
+                    return;
+                }
+                // In a table the destination goes in the cell, as a link.
+                if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
+                    cell.append(" ", self.untrusted, None);
+                    let shown = format!("({})", link.destination);
+                    cell.append(&shown, self.untrusted, Some(&link.destination));
+                } else {
                     self.push(" ", MARK);
                     let linked = MARK.patch(crate::link::style(&link.destination));
                     self.push(&format!("({})", link.destination), linked);
@@ -643,7 +669,8 @@ impl Writer {
         let Some(cell) = &mut table.cell else {
             return false;
         };
-        cell.append(text, self.untrusted);
+        let link = self.links.last().map(|link| link.destination.as_str());
+        cell.append(text, self.untrusted, link);
         true
     }
 
@@ -1537,6 +1564,37 @@ mod tests {
                 url.style.add_modifier.contains(Modifier::UNDERLINED),
                 "{source}"
             );
+        }
+    }
+
+    /// A link and a bare URL in a table cell keep their underline and their
+    /// target, and an autolink shows its URL once.
+    #[test]
+    fn a_link_in_a_table_cell_keeps_its_target() {
+        let lines = render(
+            "| a | b |\n|---|---|\n| [docs](https://a.test/d) | see https://b.test/x |\n| <https://c.test/> | x |",
+            80,
+        );
+        let joined = text(&lines).join("\n");
+        assert!(joined.contains("docs (https://a.test/d)"), "{joined}");
+        assert_eq!(joined.matches("https://c.test/").count(), 1, "{joined}");
+        for (shown, url) in [
+            ("docs", "https://a.test/d"),
+            ("(https://a.test/d)", "https://a.test/d"),
+            ("https://b.test/x", "https://b.test/x"),
+            ("https://c.test/", "https://c.test/"),
+        ] {
+            let span = lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .find(|span| span.content.contains(shown))
+                .unwrap_or_else(|| panic!("{shown}: {lines:#?}"));
+            assert_eq!(
+                span.style.underline_color,
+                crate::link::style(url).underline_color,
+                "{shown}"
+            );
+            assert!(span.style.underline_color.is_some(), "{shown}");
         }
     }
 

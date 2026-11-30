@@ -151,28 +151,43 @@ impl App {
 /// with no blank columns left of the column the selection started at.
 fn copied(lines: &[Line<'static>], from: Place, to: Place) -> String {
     let mut out = String::new();
-    let shown = lines.iter().enumerate().take(to.0 + 1).skip(from.0);
+    // An escape sequence of the source can go on over the rows a wrap made
+    // of its line, so the copy reads it from the first row of that line.
+    let mut start = from.0.min(lines.len().saturating_sub(1));
+    while start > 0 && lines.get(start).is_some_and(joined) {
+        start -= 1;
+    }
+    let mut escape = Escape::None;
+    let shown = lines.iter().enumerate().take(to.0 + 1).skip(start);
     for (at, line) in shown {
         let mut cells = Vec::new();
         let mut join = None;
         let mut column = 0;
-        let mut escape = Escape::None;
+        let continues = joined(line);
+        if !continues {
+            escape = Escape::None;
+        }
         for span in &line.spans {
             if let Some(gap) = crate::wrap::join_of(span) {
                 join = Some((column, gap));
             }
+            // The indent before the mark of a row that goes on is not text
+            // of the source.
+            let source = !continues || join.is_some();
             for grapheme in span.content.graphemes(true) {
                 // The screen draws no control character, and the copy holds
                 // no part of an escape sequence of the source text.
                 let control = grapheme.contains(char::is_control);
-                let copied = escape.next(grapheme) && !control;
-                if copied {
+                if source && escape.next(grapheme) && !control {
                     cells.push((column, grapheme));
                 }
                 if !control {
                     column += grapheme.width();
                 }
             }
+        }
+        if at < from.0 {
+            continue;
         }
         let mut first = if at == from.0 { from.1 } else { 0 };
         let last = if at == to.0 { to.1 } else { usize::MAX };
@@ -242,4 +257,11 @@ impl Escape {
         *self = next;
         text
     }
+}
+
+/// Whether `line` is a row that goes on from the row above it.
+fn joined(line: &Line<'static>) -> bool {
+    line.spans
+        .iter()
+        .any(|span| crate::wrap::join_of(span).is_some())
 }

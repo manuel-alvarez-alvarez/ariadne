@@ -9159,3 +9159,63 @@ async fn a_drag_that_starts_on_a_subagent_row_opens_no_tab() {
     clicked(&mut app, click_at(6, row));
     assert_eq!(app.tab.as_deref(), Some("sub1"), "a click still opens it");
 }
+
+#[test]
+fn a_link_whose_target_has_a_control_character_writes_no_osc_8_target() {
+    let app = app_with(vec![done(
+        "t1",
+        "Fix it",
+        "See [docs](<https://a.test/\u{1b}]8;;https://evil>) and https://b.test/x\u{7}y.",
+    )]);
+    for (backend, bytes) in [
+        ("crossterm", crossterm_bytes(&app, WIDTH, HEIGHT)),
+        ("ansi", ansi_bytes(&app, WIDTH, HEIGHT)),
+    ] {
+        let text = String::from_utf8_lossy(&bytes);
+        for (at, _) in text.match_indices("\x1b]8;") {
+            let rest = &text[at + 4..];
+            assert!(
+                rest.starts_with("id=") || rest.starts_with(";\x1b\\"),
+                "{backend}: a sequence that is not a link of the console: {rest:?}"
+            );
+        }
+        assert!(!text.contains("evil\x1b\\"), "{backend}");
+        assert!(
+            text.contains(";https://b.test/x\x1b\\"),
+            "{backend}: the safe part links"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_copy_reads_an_escape_sequence_of_the_source_over_the_rows_it_wraps() {
+    let payload = "p".repeat(140);
+    let mut app = command_output(&format!("\x1b]0;{payload}\x07done")).await;
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    let first = row_of(&screen, "]0;");
+    let last = row_of(&screen, "done");
+    assert!(last > first + 1, "the sequence wraps: {screen:#?}");
+    // From the first row of the line, and from a row that goes on from it.
+    for start in [first, first + 1] {
+        app.event(left(MouseEventKind::Down, 5, start));
+        app.event(left(MouseEventKind::Drag, WIDTH - 2, last));
+        let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, last));
+        assert_eq!(copied, Action::Copy("done".into()), "from row {start}");
+    }
+}
+
+#[tokio::test]
+async fn a_copy_from_the_count_of_a_folded_output_does_not_join_the_count_to_it() {
+    let mut app = command_output(&"y".repeat(60 * 20)).await;
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    let count_row = row_of(&screen, "more lines");
+    app.event(left(MouseEventKind::Down, 5, count_row));
+    app.event(left(MouseEventKind::Drag, 12, count_row + 1));
+    let copied = app.event(left(MouseEventKind::Up, 12, count_row + 1));
+    let Action::Copy(text) = copied else {
+        panic!("{copied:?}");
+    };
+    let (count, output) = text.split_once('\n').unwrap_or_else(|| panic!("{text:?}"));
+    assert!(count.trim_end().ends_with("more lines"), "{text:?}");
+    assert!(output.trim_start().starts_with("yyy"), "{text:?}");
+}

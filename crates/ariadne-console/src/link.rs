@@ -40,11 +40,20 @@ fn targets() -> &'static Mutex<Targets> {
     TARGETS.get_or_init(Mutex::default)
 }
 
+/// Whether `url` may be the target of an OSC 8 link: it holds no control
+/// character, which could end the sequence early, and no space.
+fn safe(url: &str) -> bool {
+    !url.is_empty() && !url.contains(|c: char| c.is_control() || c.is_whitespace())
+}
+
 /// The style of the text of a link to `url`: underlined, with the colour of
-/// the underline that carries the target. A full table draws the text
-/// underlined with no target.
+/// the underline that carries the target. A target that is not safe, or a
+/// full table, draws the text underlined with no target.
 pub(crate) fn style(url: &str) -> Style {
     let style = Style::new().add_modifier(Modifier::UNDERLINED);
+    if !safe(url) {
+        return style;
+    }
     let mut targets = targets().lock().expect("link targets lock");
     let colour = match targets.colours.get(url) {
         Some(colour) => *colour,
@@ -75,7 +84,7 @@ fn target(colour: Color) -> Option<String> {
 }
 
 /// The bare URLs in `text`, as byte ranges: from a scheme at the start of a
-/// word to the next space or angle bracket or quote, less a stop or a comma
+/// word to the next space, control character, angle bracket or quote, less a stop or a comma
 /// that ends a sentence and a closing bracket that opened before the URL.
 pub(crate) fn find(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
@@ -90,7 +99,9 @@ pub(crate) fn find(text: &str) -> Vec<Range<usize>> {
             .next_back()
             .is_none_or(|before| !before.is_alphanumeric());
         let mut end = text[start..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
+            .find(|c: char| {
+                c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`')
+            })
             .map_or(text.len(), |at| start + at);
         loop {
             let url = &text[start..end];
@@ -166,5 +177,23 @@ mod tests {
         );
         assert_eq!(urls("<https://a.test/>"), ["https://a.test/"]);
         assert!(urls("xhttps://a.test https:// nothing").is_empty());
+        assert_eq!(urls("https://a.test/x\x1b]8;;y"), ["https://a.test/x"]);
+        assert_eq!(urls("https://a.test/x\x07y"), ["https://a.test/x"]);
+    }
+
+    /// A target with a control character could end the OSC 8 sequence and
+    /// start another, so it is no target: the text stays underlined.
+    #[test]
+    fn a_target_with_a_control_character_or_a_space_is_no_link() {
+        for url in [
+            "https://a.test/\x1b]8;;https://evil",
+            "https://a.test/\x07",
+            "https://a b",
+        ] {
+            let style = style(url);
+            assert!(style.add_modifier.contains(Modifier::UNDERLINED), "{url:?}");
+            assert_eq!(style.underline_color, None, "{url:?}");
+        }
+        assert!(style("https://a.test/").underline_color.is_some());
     }
 }

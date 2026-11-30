@@ -27,9 +27,16 @@ pub(crate) fn folded(
             DIM,
         )));
     }
-    for line in all.into_iter().skip(hidden) {
+    for (at, line) in all.into_iter().skip(hidden).enumerate() {
         let mut spans = vec![Span::raw("    ")];
-        spans.extend(line.spans.into_iter().map(|span| {
+        // The first row after the count goes on from no row on the screen,
+        // so a copy does not join it to the count.
+        let first = at == 0 && hidden > 0;
+        let line_spans = line
+            .spans
+            .into_iter()
+            .filter(|span| !(first && wrap::join_of(span).is_some()));
+        spans.extend(line_spans.map(|span| {
             let style = line.style.patch(span.style);
             span.style(style)
         }));
