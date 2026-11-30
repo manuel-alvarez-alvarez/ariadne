@@ -164,6 +164,107 @@ it("does not mark New output when the reader opens Raw again at a new revision",
   expect(jump()?.textContent).not.toContain("New output")
 })
 
+it("does not mark New output when the stream's read of a step and the reader's Raw read answer together", async () => {
+  const replies = stubDaemon()
+  // Made in order: each id sorts after the ones made before it.
+  const earlier = filler()
+  const base = aTurn({ state: "running", ended_at: null, answer: [] })
+  const tool = aToolStep(base.id, { status: "running", ended_at: null })
+  // The reads of the second revision wait, so both answer in the same moment.
+  const both = holdBack()
+  let current = 1
+  replies.items[tool.id] = async (isRaw) => {
+    const rev = current
+    if (rev === 2) await both.wait
+    return Response.json({
+      id: tool.id,
+      tool_call_id: tool.tool_call_id,
+      title: tool.title,
+      status: "running",
+      detail_rev: rev,
+      detail: { type: "command", command: "npm test", truncated: false, output: `rev ${rev}` },
+      ...(isRaw ? { raw: { input: { command: "npm test" }, output: lines(rev * 8, "raw") } } : {}),
+    })
+  }
+  mountConsole(aSnapshot([...earlier, { ...base, steps: [tool] }]), "running")
+  await userEvent.click(row(tool))
+  const raw = await screen.findByRole("button", { name: "Raw" })
+  await userEvent.click(raw)
+  await expect.poll(() => transcript().textContent).toContain("raw 8")
+  await userEvent.click(raw)
+  await frames()
+  await putUnderTheView(tool)
+
+  current = 2
+  await stream([{ op: "item_upsert", step: { ...tool, detail_rev: 2 } }])
+  // The reader opens Raw at the new revision, before either read answers.
+  act(() => raw.click())
+  await frames()
+  both.release()
+  await expect.poll(() => transcript().textContent).toContain("raw 16")
+  await frames()
+  expect(jump()?.textContent).not.toContain("New output")
+})
+
+it("marks New output when the stream grows the rows under the view in the frames the reader's Raw read draws", async () => {
+  const replies = stubDaemon()
+  // Made in order: each id sorts after the ones made before it.
+  const earlier = filler()
+  const base = aTurn({ state: "running", ended_at: null, answer: [] })
+  const tool = aToolStep(base.id, { status: "running", ended_at: null })
+  // The raw read of the second revision waits for the test.
+  const rawRead = holdBack()
+  let current = 1
+  replies.items[tool.id] = async (isRaw) => {
+    const rev = current
+    if (rev === 2 && isRaw) await rawRead.wait
+    return Response.json({
+      id: tool.id,
+      tool_call_id: tool.tool_call_id,
+      title: tool.title,
+      status: "running",
+      detail_rev: rev,
+      detail: { type: "command", command: "npm test", truncated: false, output: "same" },
+      ...(isRaw ? { raw: { input: { command: "npm test" }, output: lines(rev * 8, "raw") } } : {}),
+    })
+  }
+  mountConsole(aSnapshot([...earlier, { ...base, steps: [tool] }]), "running")
+  await userEvent.click(row(tool))
+  const raw = await screen.findByRole("button", { name: "Raw" })
+  await userEvent.click(raw)
+  await expect.poll(() => transcript().textContent).toContain("raw 8")
+  await userEvent.click(raw)
+  await frames()
+  await putUnderTheView(tool)
+  current = 2
+  await stream([{ op: "item_upsert", step: { ...tool, detail_rev: 2 } }])
+  act(() => raw.click())
+  await frames()
+  expect(jump()?.textContent).not.toContain("New output")
+
+  // The reader's Raw read draws, and before the frame lays out, the stream
+  // grows the turn's answer under the view: both grow in the same frame.
+  const drawn = new Promise<void>((resolve) => {
+    const watch = new MutationObserver(() => {
+      if (!transcript().textContent?.includes("raw 16")) return
+      watch.disconnect()
+      resolve()
+    })
+    watch.observe(transcript(), { childList: true, subtree: true, characterData: true })
+  })
+  rawRead.release()
+  await drawn
+  await stream([
+    {
+      op: "turn_upsert",
+      turn: { ...base, steps: [{ ...tool, detail_rev: 2 }], answer: text(lines(6, "answer")) },
+    },
+  ])
+  await expect.poll(() => transcript().textContent).toContain("raw 16")
+  await frames()
+  expect(jump()?.textContent).toContain("New output")
+})
+
 it("shows a Find match in view once its run reads the row", async () => {
   const replies = stubDaemon()
   const base = aTurn()

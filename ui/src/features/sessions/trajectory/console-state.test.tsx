@@ -272,8 +272,12 @@ it("shows the state and the clock in row 1, and the seat, the host, the model, t
   const row = screen.getByRole("region", { name: "Session status" })
   const state = row.querySelector("[data-row=state]") as HTMLElement
   expect(state.textContent).toMatch(/^running npm test\d+s$|^running npm test.*\d+m \d+s$/)
-  // While row 2 shows, row 1 shows no model, context or cost.
-  expect(within(row).queryByRole("list", { name: "Session facts" })).toBeNull()
+  // While row 2 shows, row 1 shows no model, context or cost: its one fact is `? keys`.
+  expect(
+    within(within(row).getByRole("list", { name: "Session facts" }))
+      .getAllByRole("listitem")
+      .map((fact) => fact.getAttribute("aria-label")),
+  ).toEqual(["Keys"])
 
   const details = screen.getByRole("region", { name: "Session details" })
   const names = (list: string) =>

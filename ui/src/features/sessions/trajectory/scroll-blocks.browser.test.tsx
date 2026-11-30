@@ -66,6 +66,12 @@ function aTurnWithRun(replies: Replies, count: number, overrides: Partial<TurnDt
   return turn
 }
 
+/** The height the sticky prompt covers at the top of the box, or 0. */
+function covered(): number {
+  const sticky = transcript().parentElement?.querySelector("[data-sticky-prompt]")
+  return sticky?.getBoundingClientRect().height ?? 0
+}
+
 const steps = (turn: TurnDto) => article(turn).querySelectorAll("[data-step-id]").length
 
 it("keeps the head of a run in place as it opens when its steps fit under it", async () => {
@@ -136,7 +142,7 @@ it("stops the move with the head on the first row of the view when the steps do 
   await expect.poll(() => steps(turn)).toBe(16)
   await frames()
 
-  expectNear(offset(head), 0)
+  expectNear(offset(head), covered())
   expect(bottom(run(turn))).toBeGreaterThan(transcript().clientHeight + 100)
 })
 
@@ -177,7 +183,10 @@ it("keeps the head of an open run in place when the reader closes it while the v
   expect(jump()).toBeNull()
   const at = offset(head)
 
-  await userEvent.click(head)
+  // At the top of a following view the sticky prompt covers the head: the
+  // reader closes it with Enter, as a click would.
+  head.focus()
+  await userEvent.keyboard("{Enter}")
   await frames()
 
   expect(head.getAttribute("aria-expanded")).toBe("false")
@@ -210,7 +219,7 @@ it("keeps the view where the reader left the end after a close, as the wheel goe
 
 it("keeps the head of a turn's activity in place as it closes in a held view", async () => {
   const replies = stubDaemon()
-  const turns = filler(8)
+  const turns = filler(14)
   const turn = turns[5] as TurnDto
   replies.steps[turn.id] = Array.from({ length: 6 }, () => aToolStep(turn.id))
   mountConsole(aSnapshot(turns))
@@ -262,14 +271,14 @@ it("puts the head of a folded output on the first row of the view when its lines
   await userEvent.click(showLines(last))
   await frames()
   expect(section(last, "output").textContent).toContain("out 1\n")
-  expectNear(offset(section(last, "output")), 0)
+  expectNear(offset(section(last, "output")), covered())
 
   // Held, with the first output in the middle of the box.
   await scrollBy(offset(section(held, "output")) - 150)
   await userEvent.click(showLines(held))
   await frames()
   expect(section(held, "output").textContent).toContain("out 1\n")
-  expectNear(offset(section(held, "output")), 0)
+  expectNear(offset(section(held, "output")), covered())
 })
 
 it("keeps a step detail the reader opened open and in place when its step ends", async () => {

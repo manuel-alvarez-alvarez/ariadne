@@ -1678,9 +1678,9 @@ to 57). It lives in `ui/src/features/sessions/trajectory/`, and shares the
 composer, the status rows and the find control with
 `ui/src/features/sessions/console/`. The daemon folds
 the events, and the console folds none: `store.ts` applies the snapshot and
-the ops of each update by id. The terminal keys, the transcript cursor, the
-prompt history and the `?` overlay of the terminal console are not part of
-it: the web console keeps its own keys.
+the ops of each update by id. It has the keys of the terminal console in the
+form a browser gives them: the two zones, the transcript cursor, the prompt
+history and the `?` overlay (rules 120 to 124).
 
 89. The session view shows the turn console, and it reads
     `GET /v1/sessions/{id}/trajectory/stream` (rule 21)
@@ -2085,7 +2085,7 @@ it: the web console keeps its own keys.
 96d. A block that the reader opens keeps its head row in place where its
     body fits under that row in the view. Where the body does not fit, the
     view moves up by the least that shows the last row of the body, and the
-    move stops when the head row is on the first row of the view. This also
+    move stops when the head row is on the first row of the view, under the sticky prompt where one covers the top. This also
     holds where the body arrives after the open, as the steps of a run that
     the open reads. A body that arrives after the reader moved the view does
     not move the view. A block that the reader closes keeps its head row in
@@ -2119,12 +2119,18 @@ it: the web console keeps its own keys.
     stream update that grows nothing in the frame after it is drawn marks
     nothing later. A change above the view, a change that adds nothing under
     it, a page of older turns, the reader's own read and the reader's own
-    scroll add no mark. A click on `Jump to latest` returns to follow, and
-    clears the mark
+    scroll add no mark. The growth of a read the reader asked for, as Raw
+    that opens, adds no mark also when a read of the stream answers in the
+    same frames: the engine takes the growth of that part alone off the
+    growth under the view (`ScrollEngine.noteReader`). Growth of the stream
+    in any other part in those frames still marks. A click on `Jump to
+    latest` returns to follow, and clears the mark
     (`ui/src/features/sessions/trajectory/scroll-output.browser.test.tsx::shows New output under a held view, and a click on it follows again`,
     `::marks New output when an open step detail under the view grows from a late read`,
     `::marks New output when a raw result open under the view grows from a new revision`,
     `::does not mark New output when the reader opens Raw again at a new revision`,
+    `::does not mark New output when the stream's read of a step and the reader's Raw read answer together`,
+    `::marks New output when the stream grows the rows under the view in the frames the reader's Raw read draws`,
     `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`).
 96f. A step detail that the reader opened stays open, and in place, when its
     step ends. Its open state is the console's, not the row's
@@ -2192,8 +2198,8 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     then (rule 22). `waiting for you` shows in the warning colour while a
     permission or a question is open, whether a turn runs or not. The title
     of the tool is cut with an ellipsis and takes no more than half of the
-    row. The web rows show no `? keys`: the `?` overlay of the terminal is not
-    part of the web console
+    row. Row 1 shows `? keys` at its right edge, as 008, rules 57 and 60
+    state, and a click on it opens the overlay of rule 124
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
     `::shows waiting for you in the warning colour while a permission or a question is open`,
     `::shows waiting for you for an open question while no turn runs`,
@@ -2768,6 +2774,87 @@ content blocks that are not text.
     `::shows no wait line for a task that has not been held`,
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,
     `ui/src/features/goals/goal-board.test.tsx::gives the row of a task held by a host over capacity the daemon's wait reason in its description`).
+
+#### The keys, the sticky prompt, and wide diffs
+
+120. The console has the two zones of 008, rule 43: the input and the
+     transcript. The transcript is one tab stop, and Tab keeps the
+     browser's focus order. Escape from an idle, empty input gives the keys
+     to the transcript, and Escape there gives them back to the input. A
+     typed character in the transcript goes to the input. PgUp and PgDn move
+     the transcript by one view height in each zone, through the engine of
+     rule 96a, and End in an empty input returns the view to follow. Text
+     composition owns its keys: an Enter that ends a composition sends no
+     prompt
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::gives the keys to the transcript on Escape from an idle empty input, and back on Escape`,
+     `::leaves Tab to the browser: the transcript is one tab stop and Tab never moves between zones itself`,
+     `::sends a typed character in the transcript zone to the input`,
+     `::sends no prompt on an Enter that ends a text composition`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the browser's focus order: Shift+Tab reaches the transcript, Tab walks on to the input, and Escape moves between the zones`,
+     `::moves the transcript by one view height with PgUp and PgDn from the input and from the transcript`,
+     `::returns the view to follow on End in an empty input, and moves the caret only in an input with text`).
+121. In the transcript, a cursor moves through the items of rule 89f, as 008,
+     rule 45 states: Up, Down, `j` and `k` move it, Home and End go to the
+     first and the newest item, and End follows. It starts on the newest
+     item. Enter and Right open the item in place, and Left closes it, or
+     goes to its run. A click on an item moves the cursor to it. A cursor
+     move shows its item in view, with the least move, and never under the
+     sticky prompt of rule 125
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::moves the cursor through the items with Down, Up, j and k, from the newest item the keys come with`,
+     `::opens the item at the cursor with Enter and Right, and closes it with Left`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows in view each item a cursor move lands on`).
+122. `r` shows the raw view of the call at the cursor, and `y` copies the
+     item at the cursor: the source text of a prompt, a message or a
+     question, else the text as drawn
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::shows the raw view of the call at the cursor with r`,
+     `::copies the text of the message at the cursor with y`).
+123. In the input, Up and Down move through the rows of the box first. At
+     the first row, Up moves back through the prompt history, the prompts of
+     the loaded turns and the prompts sent here. At the last row, Down moves
+     forward, and after the newest prompt the draft comes back. A request
+     that the cursor lands on becomes live (rule 89c): by a move, by a click,
+     where the cursor starts when the transcript takes the keys, and where it
+     moves when its item goes. The guards of
+     rule 89e hold for each key: with two requests waiting, a key of the
+     input answers neither
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::walks the prompt history with Up and Down once the caret is on the first or the last row, and brings the draft back`,
+     `::makes the request the cursor lands on live, and the input's keys then answer nothing while two wait`,
+     `::makes the request live that the cursor starts on when the transcript takes the keys`).
+124. `?` in the transcript or in an empty input, and a click on `? keys` in
+     status row 1, open one overlay that lists every key by zone
+     (`trajectory/console-keys.ts`). In an input with text, `?` is typed.
+     `ui/README.md` lists the same keys in the same order. The cheat sheet
+     of the app (`SHORTCUT_HELP`) names the overlay, and after the app's
+     chords lists the same keys under one heading for each zone
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::opens the key overlay with ? from the transcript zone and from an empty input, and types it into a box with text`,
+     `` ::shows `? keys` in status row 1 and opens the overlay on a click ``,
+     `ui/src/features/sessions/trajectory/console-keys-docs.test.ts::lists in the README each key of the overlay, zone by zone, in its order`,
+     `::names the console's overlay in the cheat sheet and in the README's chord table`,
+     `::lists in the cheat sheet each key of the overlay, zone by zone, in its order`,
+     `ui/src/components/keyboard-shortcuts-dialog.test.tsx::lists every key of a session's console, zone by zone, as the console's ? overlay does`).
+125. The prompt of the turn in view stays at the top of the transcript while
+     its turn scrolls, as one line, once the turn's own prompt row is above
+     the top. A click on it shows the start of its turn. The engine of rule
+     96a takes the height of the bar as a cover: its anchor is the block
+     under the bar, and a block that a reveal showed moves under the bar
+     when the bar comes
+     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the prompt of the turn in view at the top, and a click on it shows the start of its turn`,
+     `::holds the block under the sticky prompt, not the block the bar covers, while the covered block grows`,
+     `::shows in view each item a cursor move lands on`).
+126. The previous-prompt and next-prompt controls of the header, and
+     Alt+PgUp and Alt+PgDn, show the start of the previous or the next
+     prompt from the place in view
+     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::jumps to the previous prompt and the next prompt with Alt+PgUp, Alt+PgDn and the header controls`).
+127. On a pane at least 48rem wide, an edit shows its old and new lines side
+     by side, each change run paired with the run that replaces it. A
+     narrower pane shows the one-column diff of rule 101. A click on an image
+     opens it at full size in a dialog, and Escape closes it. A diff or an
+     image that opens does not move the scroll place
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::offers both sides of an edit on a wide pane`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one`,
+     `ui/src/features/sessions/trajectory/console-keys.test.tsx::opens an image at full size and closes it with Escape`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`,
+     `::shows an edit's diff from the first row under the sticky prompt when it does not fit, in a held view`).
 
 ## Acceptance criteria
 
@@ -3894,7 +3981,8 @@ account of the sessions screen in particular rests on reading
 behaviour of rule 61.
 
 The tests of `npm test` run in jsdom and measure no layout. The scroll
-rules (89 to 89e, 96 to 96g, 99f and 99h) are out of this gap: `npm run test:browser`
+rules (89 to 89e, 96 to 96g, 99f and 99h) and the layout parts of rules 120,
+121 and 125 to 127 are out of this gap: `npm run test:browser`
 proves them with real layout in Chromium and WebKit. No test measures the
 drop of a status fact in a browser (rule 99b): the jsdom tests give the
 widths, and the browser test of rule 89 only shows that both rows stay whole

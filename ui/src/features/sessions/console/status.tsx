@@ -96,6 +96,8 @@ export interface StatusFact {
   tone?: string
   /** Where the fact drops when the row is too narrow: the highest first. */
   drop?: number
+  /** The fact stands at the right edge of the row. */
+  edge?: boolean
   /** What the fact says once the fact `key` has dropped: the share says `ctx 42%` without its bar. */
   without?: { key: string; text: ReactNode }
 }
@@ -219,10 +221,15 @@ export function StatusRow({
           <ul
             aria-label="Session facts"
             data-row="facts"
-            className="flex h-4 shrink-0 items-center gap-x-3 overflow-hidden whitespace-nowrap text-muted-foreground *:h-4"
+            className="flex h-4 min-w-0 flex-1 items-center gap-x-3 overflow-hidden whitespace-nowrap text-muted-foreground *:h-4"
           >
             {shown.map((fact) => (
-              <li key={fact.key} aria-label={fact.name} title={fact.hint} className={fact.tone}>
+              <li
+                key={fact.key}
+                aria-label={fact.name}
+                title={fact.hint}
+                className={cn(fact.tone, fact.edge && "ml-auto")}
+              >
                 {fact.text}
               </li>
             ))}

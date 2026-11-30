@@ -6,8 +6,9 @@
  */
 
 import { FileAudioIcon, FileIcon, LinkIcon } from "lucide-react"
-
+import { useState } from "react"
 import { type ContentBlockDto, type Host, hostBaseUrl } from "@/api"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
 /** The whole address of a block's bytes on the daemon of `host`. */
 function blobUrl(host: Host, blob: string): string {
@@ -35,13 +36,7 @@ function MediaBlock({ host, block }: { host: Host; block: ContentBlockDto }) {
     case "image": {
       const src = block.blob ? blobUrl(host, block.blob) : block.uri
       if (!src) return <LinkRow icon="file" label="Image" detail={block.mime_type} />
-      return (
-        <img
-          src={src}
-          alt={block.uri ? `Image ${block.uri}` : "Image"}
-          className="max-h-80 max-w-full rounded-md border border-border/60"
-        />
-      )
+      return <ImageView src={src} alt={block.uri ? `Image ${block.uri}` : "Image"} />
     }
     case "audio":
       return (
@@ -71,6 +66,27 @@ function MediaBlock({ host, block }: { host: Host; block: ContentBlockDto }) {
         />
       )
   }
+}
+
+function ImageView({ src, alt }: { src: string; alt: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" aria-label={`Open image: ${alt}`} onClick={() => setOpen(true)}>
+        <img
+          src={src}
+          alt={alt}
+          className="max-h-80 max-w-full rounded-md border border-border/60"
+        />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-auto sm:max-w-[calc(100vw-2rem)]">
+          <DialogTitle>Full-size image</DialogTitle>
+          <img src={src} alt={alt} className="max-w-none self-start" />
+        </DialogContent>
+      </Dialog>
+    </>
+  )
 }
 
 const ICONS = { audio: FileAudioIcon, file: FileIcon, link: LinkIcon }
