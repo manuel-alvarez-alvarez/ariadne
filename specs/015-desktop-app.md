@@ -1725,8 +1725,9 @@ it: the web console keeps its own keys.
     row over the bottom of the transcript region shows `◇ permission
     waiting` or `◇ question waiting`. A click on the row shows main and
     brings the request into view, and answers nothing. A permission is in
-    view where the row of its call is whole in the transcript box; a question
-    is in view where a part of its message is
+    view where the row of its call is whole in the transcript box. A call
+    taller than the box can never be whole in it: it is in view where a part
+    of it is. A question is in view where a part of its message is
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
     `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`).
 89e. The guards of 008, rule 48 hold for an answer by a click or a key.
@@ -1742,20 +1743,27 @@ it: the web console keeps its own keys.
       brings the call into view and answers nothing; the next click answers
       (`::shows the call of a permission out of view on a click on its option, and answers nothing`,
       `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows the call of a permission out of view on a click on its option, and answers only the next click`).
+    - A call taller than the transcript box can never be whole in it: one
+      click on an option in view answers
+      (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::answers with one click on an option in view where the call is taller than the transcript box`).
     - While the live permission is out of view, its first answer key only
       brings it into view, and changes and sends nothing
       (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the first answer key of a permission out of view to show it, and changes nothing`).
-    - A drag that starts on an option answers nothing: a press and a release
-      more than 4 CSS pixels apart, or a text selection at the release
-      (`::answers nothing on a drag that starts on an option`).
+    - A drag answers nothing: a press and a release more than 4 CSS pixels
+      apart, or a release that leaves text selected
+      (`trajectory/drag-guard.ts`, `::answers nothing on a drag that starts on an option`).
+      The same drag on a head row, such as a run handle, opens and closes
+      nothing. A click from the keyboard is a click. Native text selection
+      stays the browser's
+      (`::opens and closes nothing on a drag that starts on a head row, and opens it on a click`).
     - A new permission starts on its first `allow_once` option, else on its
       first option that is not `allow_always`. Where every option allows
       always, none is picked, and Enter sends nothing until a key picks one
       (`::starts a permission whose every option allows always on no option, and Enter sends nothing`).
     A click on a choice of the live question's form does what its key does,
-    and a drag that starts on a choice answers nothing. A row of the terminal
-    picker that cannot show its whole call has no form in the browser: the
-    picker wraps the call whole.
+    and a drag that starts on a choice answers nothing. The terminal's guard
+    for a picker that cannot show its whole call has no browser form: the
+    picker wraps the call whole, so the guard is not there.
 89f. Each block that the cursor of 008, rule 45 selects has one stable key in
     the DOM, its `data-item`: `brief:<turn>`, `prompt:<turn>`,
     `message:<step>`, `question:<step>`, `permission:<step>`, `run:<run>`,
@@ -2113,14 +2121,15 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     width and drops facts until the rest fit. Row 2 drops the tokens, the
     mode, the context size, the bar, the seat and step, the host, the cost,
     the model, and the share last. Without its bar, the share says `ctx 42%`.
-    Where row 2 has no fact, or the transcript region is less than 120 CSS
-    pixels high (6 lines), row 2 does not show, and row 1 also shows the
-    model, `context 42%` and the cost after the count of the subagents. Row 1
-    cuts the tool first and keeps at least 64 px of it, then drops the cost,
-    the model, the context, and then the count of the subagents
+    Row 2 hides only where it holds no fact, whatever the height of the
+    transcript: the console measures no height for it. The terminal's row 1
+    shows the model, the context and the cost where row 2 does not show;
+    each of them is a fact of row 2, so the web row 1 never shows them. Row 1
+    cuts the tool first and keeps at least 64 px of it, then drops the count
+    of the subagents whole
     (`::drops whole facts of a narrow row 2 in rank order, and the context share last`,
     `::says the context share as ctx once its bar has dropped`,
-    `::drops whole facts of a narrow row 1 in rank order where row 2 does not show: the cost, the model, the context, then the subagents`,
+    `::shows row 2 whatever the height of the transcript, keeps its facts out of row 1, and drops the count of the subagents of a narrow row 1 whole`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`).
     jsdom lays out nothing, so those tests give the widths. The browser test
     of rule 89 shows both rows whole at widths from 560 to 240 CSS pixels.

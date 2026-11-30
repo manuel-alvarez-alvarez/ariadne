@@ -595,6 +595,9 @@ no switch and no URL parameter. It lives in
   is one, and `lane-transcript.tsx` makes one for each subagent that a link
   of `subagent-strip.tsx`, or the subagent's row, opened. A hidden tab stays
   drawn with its engine detached, and puts its kept place back when it shows.
+  `drag-guard.ts` makes a drag in the box no click: a press and a release
+  more than 4 CSS pixels apart, or a release that leaves text selected,
+  answers no option and opens no head row.
 - `step-row.tsx` draws a step row and the group row of consecutive read and
   search calls. `step-groups.ts` holds the group rule, which the terminal
   console shares (008, rule 59), and `step-icons.tsx` the state and kind

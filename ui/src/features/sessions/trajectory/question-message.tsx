@@ -16,7 +16,6 @@
  */
 
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
-import type { MouseEvent } from "react"
 
 import type { QuestionDto, StepDto } from "@/api"
 import { Markdown } from "@/components/markdown"
@@ -26,7 +25,6 @@ import { MessageBox } from "../console/blocks"
 import { FormCard } from "../console/form-card"
 import { choiceLabel, formFields, formQuestions, questionSteps } from "../console/form-questions"
 import { requestItem, useRequests } from "./live-request"
-import { useDragGuard } from "./permission-block"
 import { useRowFold } from "./row-folds"
 
 type QuestionStep = Extract<StepDto, { type: "question" }>
@@ -142,7 +140,6 @@ export function QuestionMessage({ step, form }: { step: QuestionStep; form?: Que
 
 function OpenQuestion({ step, form }: { step: QuestionStep; form?: QuestionDto }) {
   const requests = useRequests()
-  const guard = useDragGuard()
   const key = { kind: "question", id: step.id } as const
   const live = requests?.live?.kind === "question" && requests.live.id === step.id
   const listed = requests?.questions.find((one) => one.id === step.request_id)
@@ -152,13 +149,7 @@ function OpenQuestion({ step, form }: { step: QuestionStep; form?: QuestionDto }
       data-step-id={step.id}
       data-item={requestItem(key)}
       data-live={live || undefined}
-      onPointerDown={guard.onPointerDown}
-      onClickCapture={(event: MouseEvent) => {
-        // A drag that starts on a choice answers nothing.
-        if (guard.dragged(event)) {
-          event.stopPropagation()
-          return
-        }
+      onClickCapture={() => {
         if (!live) requests?.select(key)
       }}
     >

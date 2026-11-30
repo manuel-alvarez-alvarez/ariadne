@@ -546,6 +546,8 @@ transcript. ↑, ↓ or a number key picks an option from an empty input box, an
 Enter answers. A click on an option answers too. With two requests waiting, a
 click only picks, and Enter sends nothing. Where the call is out of view, a
 click on an option first scrolls the call into view; click again to answer.
+A call taller than the transcript answers on the first click. A drag that
+selects text answers nothing and opens nothing.
 Once answered, the option you chose is a mark on the row of the call. A
 question the agent asks shows its form inside its message; a question that
 is over folds to one row of its answer. While the request that waits for you

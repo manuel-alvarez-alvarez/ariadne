@@ -342,14 +342,15 @@ it("answers nothing on a drag that starts on an option", async () => {
   renderPermissions(permission)
 
   const option = within(picker(permission)).getByRole("option", { name: /Reject/ })
+  // A press and a release more than 4 px apart.
   fireEvent.pointerDown(option, { clientX: 10, clientY: 10 })
-  fireEvent.click(option, { clientX: 60, clientY: 10 })
+  fireEvent.click(option, { clientX: 60, clientY: 10, detail: 1 })
   // A press and a release that left text selected is a drag too.
   const selection = vi.spyOn(window, "getSelection").mockReturnValue({
     toString: () => "Reject",
   } as Selection)
   fireEvent.pointerDown(option, { clientX: 10, clientY: 10 })
-  fireEvent.click(option, { clientX: 10, clientY: 10 })
+  fireEvent.click(option, { clientX: 10, clientY: 10, detail: 1 })
   selection.mockRestore()
 
   expect(posts("/console/input")).toEqual([])
@@ -1180,4 +1181,26 @@ it("gives each item of the transcript one stable key in the DOM, which a stream 
     ),
   )
   expect(keys()).toEqual(first)
+})
+
+it("opens and closes nothing on a drag that starts on a head row, and opens it on a click", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const tool = aToolStep(turn.id)
+  renderConsole(aSnapshot([{ ...turn, steps: [tool] }]), "running")
+  const head = within(transcript()).getByRole("button", { name: /Ran 1 command/ })
+
+  fireEvent.pointerDown(head, { clientX: 10, clientY: 10 })
+  fireEvent.click(head, { clientX: 10, clientY: 30, detail: 1 })
+  expect(head.getAttribute("aria-expanded")).toBe("false")
+  const selection = vi.spyOn(window, "getSelection").mockReturnValue({
+    toString: () => "Ran 1",
+  } as Selection)
+  fireEvent.pointerDown(head, { clientX: 10, clientY: 10 })
+  fireEvent.click(head, { clientX: 10, clientY: 10, detail: 1 })
+  selection.mockRestore()
+  expect(head.getAttribute("aria-expanded")).toBe("false")
+
+  fireEvent.pointerDown(head, { clientX: 10, clientY: 10 })
+  fireEvent.click(head, { clientX: 12, clientY: 11, detail: 1 })
+  expect(head.getAttribute("aria-expanded")).toBe("true")
 })

@@ -406,8 +406,8 @@ it("says the context share as ctx once its bar has dropped", () => {
   expect(screen.getByLabelText("Context used: 10%").textContent).toBe("ctx 10%")
 })
 
-it("drops whole facts of a narrow row 1 in rank order where row 2 does not show: the cost, the model, the context, then the subagents", () => {
-  // A short transcript leaves row 2 out, and row 1 shows the model, the context and the cost.
+it("shows row 2 whatever the height of the transcript, keeps its facts out of row 1, and drops the count of the subagents of a narrow row 1 whole", () => {
+  // A transcript of 100 CSS pixels, under 6 lines, that each observer measures at once.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100)
   vi.stubGlobal(
     "ResizeObserver",
@@ -427,21 +427,17 @@ it("drops whole facts of a narrow row 1 in rank order where row 2 does not show:
   const child = aSubagentStep(turn.id)
   const snapshot = allFacts()
   snapshot.subagents = [child]
-  // Four facts of 100 px and three gaps of 12 px. The row keeps a gap of 12 px after
-  // the state, and the icon and the word are 0 px wide here, with the gap of 6 px between them.
-  const need = 4 * 100 + 3 * 12 + 12 + 6
   const facts = () =>
     within(screen.getByRole("region", { name: "Session status" }))
       .queryAllByRole("listitem")
       .map((fact) => fact.getAttribute("aria-label")?.split(":")[0])
-  const order = [
-    [need, ["Subagents running", "Model", "Context used", "Cost"]],
-    [need - 1, ["Subagents running", "Model", "Context used"]],
-    [need - 112 - 1, ["Subagents running", "Context used"]],
-    [need - 224 - 1, ["Subagents running"]],
-    [need - 336 - 1, []],
-  ] as const
-  for (const [room, left] of order) {
+  // The count is 100 px wide, after a gap of 12 px from the state, whose icon and word are 0 px
+  // wide here, with the gap of 6 px between them.
+  const need = 100 + 12 + 6
+  for (const [room, left] of [
+    [need, ["Subagents running"]],
+    [need - 1, []],
+  ] as const) {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
       this: HTMLElement,
     ) {
@@ -453,7 +449,7 @@ it("drops whole facts of a narrow row 1 in rank order where row 2 does not show:
       return this.parentElement?.getAttribute("aria-hidden") === "true" ? 100 : 0
     })
     renderConsole(snapshot)
-    expect(screen.queryByRole("region", { name: "Session details" })).toBeNull()
+    expect(screen.getByRole("region", { name: "Session details" })).toBeTruthy()
     expect(facts()).toEqual(left)
     cleanup()
   }

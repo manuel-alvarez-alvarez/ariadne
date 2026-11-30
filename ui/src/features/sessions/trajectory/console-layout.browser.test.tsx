@@ -16,6 +16,7 @@ import {
   expectNear,
   filler,
   frames,
+  lines,
   mountConsole,
   posted,
   scrollBy,
@@ -209,13 +210,13 @@ it("follows the end of a tab at its end, and sends the input to the session from
 })
 
 /** A session whose first turn waits on a permission under its call, and turns after it that fill the box. */
-async function permissionFirst() {
+async function permissionFirst(subject = "rm -rf build") {
   const replies = stubDaemon()
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
-  const permission = aPermissionStep(turn.id)
+  const permission = aPermissionStep(turn.id, { tool: { title: "Bash", subject, kind: "execute" } })
   const call = aToolStep(turn.id, {
     title: "Bash",
-    subject: "rm -rf build",
+    subject,
     status: "pending",
     ended_at: null,
     tool_call_id: permission.tool_call_id,
@@ -283,4 +284,23 @@ it("shows a waiting row while the live permission is out of view, and a click on
   expect(place(callRow)).toBe("in")
   await expect.poll(() => screen.queryByRole("button", { name: "permission waiting" })).toBeNull()
   expect(posted(replies, "/console/input")).toEqual([])
+})
+
+it("answers with one click on an option in view where the call is taller than the transcript box", async () => {
+  const { replies, block, callRow } = await permissionFirst(lines(60, "echo"))
+  expect(callRow.getBoundingClientRect().height).toBeGreaterThan(
+    transcript().getBoundingClientRect().height,
+  )
+  // The reader brings the options into view: the call cannot be whole in the box.
+  transcript().scrollTop = 0
+  await frames()
+  const reject = within(block).getByRole("option", { name: /Reject/ })
+  await scrollBy(
+    reject.getBoundingClientRect().top - transcript().getBoundingClientRect().top - 200,
+  )
+  expect(place(reject)).toBe("in")
+  expect(place(callRow)).not.toBe("in")
+
+  await userEvent.click(reject)
+  await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "reject" }])
 })

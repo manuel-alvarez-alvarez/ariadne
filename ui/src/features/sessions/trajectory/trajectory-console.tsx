@@ -143,9 +143,6 @@ const IDLE: PageLoad = { state: "idle" }
 
 const NO_PLANS: readonly Plan[] = []
 
-/** The height of the transcript, in CSS pixels, under which row 2 of the status does not show: 6 lines. */
-const SHORT_TRANSCRIPT_PX = 120
-
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
 
 type ConsoleProps = {
@@ -272,9 +269,6 @@ function TrajectoryPane({
   tabRef.current = tab
   /** The live request is out of view of the tab that shows. */
   const [away, setAway] = useState(false)
-  /** The height of the transcript region, once it is laid out. */
-  const [regionHeight, setRegionHeight] = useState(0)
-  const region = useRef<HTMLDivElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [switchOpen, setSwitchOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -793,19 +787,33 @@ function TrajectoryPane({
     return root.current?.querySelector<HTMLElement>('[role="log"][data-active]') ?? null
   }
 
-  /**
-   * Whether a request is in view of the tab that shows: for a permission, its
-   * call, whole; for a question, any part of its message.
-   */
-  function inView(request: RequestKey): boolean {
+  /** Where a request is drawn in the tab that shows: the box, and its call or its message. */
+  function placeOf(request: RequestKey) {
     const box = shownBox()
     const item = box?.querySelector(`[data-item="${CSS.escape(requestItem(request))}"]`)
-    if (!box || !item) return false
+    if (!box || !item) return undefined
     const target =
       request.kind === "permission" ? (item.querySelector("[data-request-call]") ?? item) : item
-    const at = target.getBoundingClientRect()
-    const view = box.getBoundingClientRect()
-    if (request.kind === "question") return at.bottom > view.top && at.top < view.bottom
+    return { at: target.getBoundingClientRect(), view: box.getBoundingClientRect() }
+  }
+
+  /** True where the call of a permission is taller than the box, so it can never be whole in it. */
+  function tallCall(request: RequestKey): boolean {
+    const place = placeOf(request)
+    return place !== undefined && place.at.height > place.view.height + 1
+  }
+
+  /**
+   * Whether a request is in view of the tab that shows: for a permission, its
+   * call, whole, or a part of it where the call is taller than the box; for a
+   * question, any part of its message.
+   */
+  function inView(request: RequestKey): boolean {
+    const place = placeOf(request)
+    if (!place) return false
+    const { at, view } = place
+    if (request.kind === "question" || tallCall(request))
+      return at.bottom > view.top && at.top < view.bottom
     return at.top >= view.top - 1 && at.bottom <= view.bottom + 1
   }
 
@@ -825,7 +833,8 @@ function TrajectoryPane({
     setChosen(key)
     setPicks((now) => ({ ...now, [step.id]: index }))
     if (permissions.length >= 2) return
-    if (!inView(key)) {
+    // A call taller than the box is never whole in it: a click on an option in view answers.
+    if (!tallCall(key) && !inView(key)) {
       reveal(key)
       return
     }
@@ -1021,16 +1030,6 @@ function TrajectoryPane({
     }
   }, [liveItem])
 
-  // A short transcript leaves row 2 of the status out.
-  useLayoutEffect(() => {
-    const element = region.current
-    if (!element || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => setRegionHeight(element.clientHeight))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-  const compact = regionHeight > 0 && regionHeight < SHORT_TRANSCRIPT_PX
-
   return (
     <div
       ref={root}
@@ -1077,7 +1076,7 @@ function TrajectoryPane({
         <RequestsContext.Provider value={requests}>
           {/* The transcript, the strip and the plan share the height the input leaves. */}
           <div className="flex min-h-0 flex-1 flex-col">
-            <div ref={region} className="relative flex min-h-0 flex-1 flex-col">
+            <div className="relative flex min-h-0 flex-1 flex-col">
               <TranscriptBox
                 engine={engine}
                 viewKey={key}
@@ -1202,7 +1201,6 @@ function TrajectoryPane({
         waiting={waiting}
         agents={runningSubagents(state).length}
         session={sessionState}
-        compact={compact}
       />
       {session ? (
         <SwitchSessionDialog

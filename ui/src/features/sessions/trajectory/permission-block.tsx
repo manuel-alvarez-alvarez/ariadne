@@ -6,12 +6,9 @@
  *
  * Only the live permission marks its pick. A click on an option makes the
  * permission live and answers with it, through the console's guards
- * (`Requests.choose`). A press and a release more than a few pixels apart, or
- * a text selection at the release, is a drag: it answers nothing.
+ * (`Requests.choose`). A drag that starts on an option answers nothing
+ * (`drag-guard.ts`, in the transcript box).
  */
-
-import type { MouseEvent, PointerEvent } from "react"
-import { useRef } from "react"
 
 import { Markdown } from "@/components/markdown"
 import { NamedIcon } from "@/components/named-icon"
@@ -20,30 +17,8 @@ import { cn } from "@/lib/format"
 import { lasting, type PermissionStep, requestItem, useRequests } from "./live-request"
 import { kindIcon } from "./step-icons"
 
-/** How far a press may move, in CSS pixels, and still be a click. */
-const DRAG_PX = 4
-
-/** True where the press that ends in `event` was a drag, or left a text selection. */
-export function useDragGuard() {
-  const down = useRef<{ x: number; y: number } | null>(null)
-  return {
-    onPointerDown: (event: PointerEvent) => {
-      down.current = { x: event.clientX, y: event.clientY }
-    },
-    dragged: (event: MouseEvent) => {
-      const from = down.current
-      down.current = null
-      const moved =
-        from !== null && Math.hypot(event.clientX - from.x, event.clientY - from.y) > DRAG_PX
-      const selected = (window.getSelection?.()?.toString() ?? "").length > 0
-      return moved || selected
-    },
-  }
-}
-
 export function PermissionBlock({ step }: { step: PermissionStep }) {
   const requests = useRequests()
-  const guard = useDragGuard()
   const key = { kind: "permission", id: step.id } as const
   const live = requests?.live?.kind === "permission" && requests.live.id === step.id
   const pick = live ? requests.pick : -1
@@ -94,11 +69,7 @@ export function PermissionBlock({ step }: { step: PermissionStep }) {
               tabIndex={-1}
               aria-selected={picked}
               aria-disabled={requests?.answering != null}
-              onPointerDown={guard.onPointerDown}
-              onClick={(event) => {
-                if (guard.dragged(event)) return
-                requests?.choose(step, index)
-              }}
+              onClick={() => requests?.choose(step, index)}
               onKeyDown={() => undefined}
               className={cn(
                 "flex cursor-pointer items-baseline gap-2 rounded px-2 py-1 hover:bg-muted/60",

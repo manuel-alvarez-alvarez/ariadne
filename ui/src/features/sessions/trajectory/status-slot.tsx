@@ -11,12 +11,13 @@
  * not show.
  *
  * A narrow row cuts the tool first, then drops whole facts in rank order:
- * row 1 drops the cost, the model, the context, then the count of the
- * subagents; row 2 drops the tokens, the mode, the context size, the bar,
- * the seat and step, the host, the cost, the model, and the context share
- * last. Without its bar, the share says `ctx 42%`. Where row 2 has no fact,
- * or the transcript is too short for it (`compact`), row 2 does not show and
- * row 1 also shows the model, the context and the cost.
+ * row 1 drops the count of the subagents; row 2 drops the tokens, the mode,
+ * the context size, the bar, the seat and step, the host, the cost, the
+ * model, and the context share last. Without its bar, the share says `ctx
+ * 42%`. Row 2 shows wherever it holds a fact, whatever the height of the
+ * transcript. The terminal's row 1 takes the model, the context and the cost
+ * where row 2 does not show; here each of them is a fact of row 2, so row 1
+ * never shows them.
  *
  * The subtitle is the title the agent gave the session, and nothing else: the
  * session panel already shows its own heading.
@@ -37,7 +38,7 @@ const CONTEXT_DANGER = 95
 const BAR_CELLS = 8
 
 /** The rank at which each fact of row 1 leaves it: the highest first. */
-const ROW1 = { agents: 1, context: 2, model: 3, cost: 4 } as const
+const ROW1 = { agents: 1 } as const
 
 /** The rank at which each fact of row 2 leaves it: the highest first. */
 const ROW2 = {
@@ -58,7 +59,6 @@ export function TrajectoryStatus({
   waiting,
   agents,
   session,
-  compact = false,
 }: {
   status: SessionStatus
   turn?: { tool?: string; seconds?: number }
@@ -67,11 +67,9 @@ export function TrajectoryStatus({
   agents: number
   /** The session's state from the trajectory, once a snapshot said it. */
   session?: SessionState
-  /** The transcript is too short for row 2. */
-  compact?: boolean
 }) {
   const details = session ? detailFacts(session) : { left: [], right: [] }
-  const second = !compact && details.left.length + details.right.length > 0
+  const second = details.left.length + details.right.length > 0
   const facts: StatusFact[] = []
   if (agents > 0)
     facts.push({
@@ -80,7 +78,6 @@ export function TrajectoryStatus({
       name: `Subagents running: ${agents}`,
       drop: ROW1.agents,
     })
-  if (!second && session) facts.push(...compactFacts(session))
   return (
     <div data-status-rows className="shrink-0 space-y-0.5 border-t px-3 py-1">
       <StatusRow
@@ -147,28 +144,6 @@ function contextShare(session: SessionState) {
   if (!context || context.size <= 0) return undefined
   const exact = (context.used / context.size) * 100
   return { exact, share: Math.round(exact), used: context.used, size: context.size }
-}
-
-/** The facts row 1 shows where row 2 does not: the model, the context and the cost. */
-function compactFacts(session: SessionState): StatusFact[] {
-  const facts: StatusFact[] = []
-  const model = optionName(session, "model", session.model)
-  if (model) facts.push({ key: "model", text: model, name: `Model: ${model}`, drop: ROW1.model })
-  const context = contextShare(session)
-  if (context)
-    facts.push({
-      key: "context",
-      text: `context ${context.share}%`,
-      name: `Context used: ${context.share}%`,
-      hint: `${formatTokens(context.used)} of ${formatTokens(context.size)} tokens`,
-      drop: ROW1.context,
-      tone: contextTone(context.exact),
-    })
-  if (session.cost) {
-    const cost = money(session.cost)
-    facts.push({ key: "cost", text: cost, name: `Cost: ${cost}`, drop: ROW1.cost })
-  }
-  return facts
 }
 
 /** The facts of row 2: the seat, the host, the model and the mode; then the context, the tokens and the cost. */

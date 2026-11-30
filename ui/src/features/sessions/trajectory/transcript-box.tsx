@@ -7,7 +7,8 @@
  * A tab that is not shown stays drawn and hidden, with its engine detached.
  * When it shows again, the engine puts back the place it kept for its key.
  *
- * A click on a control that opens or closes a block holds that block's head
+ * A drag in the box is no click (`drag-guard.ts`). A click on a control that
+ * opens or closes a block holds that block's head
  * in place, and so does a click on the control that shows the folded lines
  * of a text. `Jump to latest` shows while the view holds, marked `New
  * output` once new content arrives under it.
@@ -20,6 +21,7 @@ import { IconButton } from "@/components/icon-button"
 import { cn } from "@/lib/format"
 
 import { readViewState } from "../console/console-view-state"
+import { useDragGuard } from "./drag-guard"
 import { ViewKeyContext } from "./row-folds"
 import type { ScrollEngine } from "./scroll-engine"
 
@@ -47,6 +49,7 @@ export function TranscriptBox({
   const scroll = useSyncExternalStore(engine.subscribe, engine.state)
   /** Whether the box was shown at the last commit: a box shown again puts its place back. */
   const shown = useRef(active)
+  const guard = useDragGuard()
 
   // The engine watches the box while it shows. A new key draws a new box.
   useLayoutEffect(() => {
@@ -81,7 +84,14 @@ export function TranscriptBox({
           engine.scrolled()
           onScroll?.(event.currentTarget)
         }}
+        onPointerDownCapture={guard.onPointerDown}
         onClickCapture={(event) => {
+          // A drag answers nothing, and opens and closes nothing.
+          if (guard.dragged(event)) {
+            event.stopPropagation()
+            event.preventDefault()
+            return
+          }
           const target = event.target as Element
           const head =
             target.closest("[aria-expanded]") ??
