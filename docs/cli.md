@@ -127,8 +127,8 @@ scrollback stay as they were. The screen has these parts, from the top:
 ──────────────────────────────────────────────────────────────
 ❯ Tell the agent what to do
 ──────────────────────────────────────────────────────────────
- ◐ running cargo clippy · 4s                           ? keys
- agent · develop · on local · Opus 5.5   ▰▰▰▱▱▱▱▱ 42% · $1.42
+ ◐ running cargo clippy · 4s                            ? keys
+ agent · develop · on local · Opus 5.5    ▰▰▰▱▱▱▱▱ 42% · $1.42
 ```
 
 The design of the console, the research behind it, and its known gaps are

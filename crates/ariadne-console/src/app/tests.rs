@@ -3146,7 +3146,7 @@ fn strip_row(screen: &[String]) -> String {
 
 /// A row of `width` columns: `left` at the start and `? keys` at the end.
 fn keyed(left: &str, width: usize) -> String {
-    let pad = width - left.chars().count() - "? keys".len() - 1;
+    let pad = width - left.chars().count() - "? keys".len();
     format!("{left}{}? keys", " ".repeat(pad))
 }
 
@@ -5193,14 +5193,14 @@ fn the_two_status_rows_are_the_only_rows_under_the_input_and_show_no_other_fact(
 fn a_narrow_status_row_drops_whole_facts_in_rank_order_and_the_keys_hint_after_the_context() {
     let app = with_state();
     let at = |width: usize| bottom_row(&draw(&app, u16::try_from(width).unwrap(), ALONE));
-    // The keys hint takes 9 columns beside the left side.
+    // The keys hint takes 8 columns beside the left side.
     let mut left = format!(" ◐ thinking{SESSION_FACTS}");
     assert_eq!(
-        at(left.chars().count() + 9),
-        keyed(&left, left.chars().count() + 9)
+        at(left.chars().count() + 8),
+        keyed(&left, left.chars().count() + 8)
     );
     for drop in [" · $0.42", " · Opus 5.5", " · context 45%"] {
-        let width = left.chars().count() + 9;
+        let width = left.chars().count() + 8;
         left = left.replacen(drop, "", 1);
         assert_eq!(
             at(width - 1),
@@ -5210,7 +5210,8 @@ fn a_narrow_status_row_drops_whole_facts_in_rank_order_and_the_keys_hint_after_t
     }
     assert_eq!(left, " ◐ thinking");
     // Short of the keys hint it goes, and the state stays.
-    assert_eq!(at(19), " ◐ thinking");
+    assert_eq!(at(19), keyed(" ◐ thinking", 19));
+    assert_eq!(at(18), " ◐ thinking");
     assert_eq!(at(11), " ◐ thinking");
     assert_eq!(at(10), " ◐");
 }
@@ -9372,4 +9373,22 @@ fn ctrl_b_does_nothing_and_the_key_list_does_not_name_it() {
             .flat_map(|(_, keys)| keys.iter())
             .all(|(key, what)| !key.contains("ctrl-b") && !what.contains("sidebar"))
     );
+}
+
+#[test]
+fn the_keys_hint_ends_in_the_last_column_of_row_1() {
+    let app = a_placed_session();
+    for (width, height) in [(160u16, 40u16), (100, 40), (60, 40), (60, ALONE)] {
+        let drawn = buffer(&app, width, height);
+        let screen = rows(&drawn);
+        let y = u16::try_from(lower_rule(&screen) + 1).unwrap();
+        let hint: String = (width - 6..width)
+            .map(|x| drawn[(x, y)].symbol().to_string())
+            .collect();
+        assert_eq!(hint, "? keys", "{width}x{height}: {screen:#?}");
+    }
+    // Without a session, the empty row keeps the hint at the edge too.
+    let drawn = buffer(&App::new("s1"), 60, HEIGHT);
+    let y = drawn.area.height - 1;
+    assert_eq!(drawn[(59, y)].symbol(), "s");
 }

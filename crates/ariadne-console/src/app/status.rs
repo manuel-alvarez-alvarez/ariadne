@@ -282,9 +282,10 @@ fn compose(mut facts: Vec<Fact>, hint: Option<u8>, width: usize) -> Line<'static
             .sum()
     };
     let mut hint = hint;
-    // A margin on the left, and two columns between the sides.
+    // A margin on the left, two columns between the sides, and the hint
+    // against the right edge.
     let used = |facts: &[Fact], hint: Option<u8>| {
-        1 + sizes(facts) + if hint.is_some() { keys + 3 } else { 0 }
+        1 + sizes(facts) + if hint.is_some() { keys + 2 } else { 0 }
     };
     while used(&facts, hint) > width && (hint.is_some() || !facts.is_empty()) {
         // The fact that cuts takes the room the rest leaves, with an
@@ -322,7 +323,7 @@ fn compose(mut facts: Vec<Fact>, hint: Option<u8>, width: usize) -> Line<'static
     }
     if hint.is_some() {
         let left: usize = spans.iter().map(|span| wrap::width(&span.content)).sum();
-        let pad = width.saturating_sub(left + keys + 1);
+        let pad = width.saturating_sub(left + keys);
         spans.push(Span::raw(" ".repeat(pad)));
         spans.push(Span::styled(theme::KEYS_HINT, DIM));
     }
