@@ -31,3 +31,14 @@ it("names the console's overlay in the cheat sheet and in the README's chord tab
   expect(row?.what).toBe("The console's keys, by zone")
   expect(README).toContain("| `?` in a console | the console's keys, by zone |")
 })
+
+it("lists in the cheat sheet each key of the overlay, zone by zone, in its order", () => {
+  const rows = SHORTCUT_HELP.filter((one) => one.zone !== undefined).map((one) => [
+    one.zone,
+    one.keys,
+    one.what,
+  ])
+  expect(rows).toEqual(
+    CONSOLE_KEYS.flatMap((group) => group.keys.map((key) => [group.zone, key.keys, key.what])),
+  )
+})

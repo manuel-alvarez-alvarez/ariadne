@@ -670,9 +670,11 @@ The console has the terminal's keys in the form a browser gives them (spec
 shell's chords never hear them:
 
 - `console-keys.ts` lists every key by zone, and `keys-overlay.tsx` draws the
-  list that `?` and the `? keys` label of status row 1 open. `ui/README.md`
-  holds the same rows in the same order, and `console-keys-docs.test.ts`
-  fails when they differ. Change a key in the three places.
+  list that `?` and the `? keys` label of status row 1 open. `SHORTCUT_HELP`
+  adds the same rows, with their zone, after the app's chords, and the cheat
+  sheet draws one heading for each zone. `ui/README.md` holds the same rows
+  in the same order, and `console-keys-docs.test.ts` fails when they differ.
+  Change a key in `console-keys.ts` and in `ui/README.md`.
 - `use-transcript-cursor.ts` and `transcript-cursor.ts` move the cursor over
   the `data-item` keys of the tab that shows, mark it with `data-cursor`, and
   show its item through the engine's `reveal`. `item-text.ts` gives the

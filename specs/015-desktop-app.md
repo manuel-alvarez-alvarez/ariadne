@@ -2742,7 +2742,8 @@ content blocks that are not text.
      `::leaves Tab to the browser: the transcript is one tab stop and Tab never moves between zones itself`,
      `::sends a typed character in the transcript zone to the input`,
      `::sends no prompt on an Enter that ends a text composition`,
-     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::moves the transcript by one view height with PgUp and PgDn from the input and from the transcript`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the browser's focus order: Shift+Tab reaches the transcript, Tab walks on to the input, and Escape moves between the zones`,
+     `::moves the transcript by one view height with PgUp and PgDn from the input and from the transcript`,
      `::returns the view to follow on End in an empty input, and moves the caret only in an input with text`).
 121. In the transcript, a cursor moves through the items of rule 89f, as 008,
      rule 45 states: Up, Down, `j` and `k` move it, Home and End go to the
@@ -2771,12 +2772,15 @@ content blocks that are not text.
 124. `?` in the transcript or in an empty input, and a click on `? keys` in
      status row 1, open one overlay that lists every key by zone
      (`trajectory/console-keys.ts`). In an input with text, `?` is typed.
-     `ui/README.md` lists the same keys in the same order, and the cheat
-     sheet of the app (`SHORTCUT_HELP`) names the overlay
+     `ui/README.md` lists the same keys in the same order. The cheat sheet
+     of the app (`SHORTCUT_HELP`) names the overlay, and after the app's
+     chords lists the same keys under one heading for each zone
      (`ui/src/features/sessions/trajectory/console-keys.test.tsx::opens the key overlay with ? from the transcript zone and from an empty input, and types it into a box with text`,
      `` ::shows `? keys` in status row 1 and opens the overlay on a click ``,
      `ui/src/features/sessions/trajectory/console-keys-docs.test.ts::lists in the README each key of the overlay, zone by zone, in its order`,
-     `::names the console's overlay in the cheat sheet and in the README's chord table`).
+     `::names the console's overlay in the cheat sheet and in the README's chord table`,
+     `::lists in the cheat sheet each key of the overlay, zone by zone, in its order`,
+     `ui/src/components/keyboard-shortcuts-dialog.test.tsx::lists every key of a session's console, zone by zone, as the console's ? overlay does`).
 125. The prompt of the turn in view stays at the top of the transcript while
      its turn scrolls, as one line, once the turn's own prompt row is above
      the top. A click on it shows the start of its turn. The engine of rule
@@ -2796,6 +2800,7 @@ content blocks that are not text.
      opens it at full size in a dialog, and Escape closes it. A diff or an
      image that opens does not move the scroll place
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::offers both sides of an edit on a wide pane`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one`,
      `ui/src/features/sessions/trajectory/console-keys.test.tsx::opens an image at full size and closes it with Escape`,
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`,
      `::keeps the scroll place when an edit opens its diff in a held view`).
@@ -3925,9 +3930,7 @@ behaviour of rule 61.
 The tests of `npm test` run in jsdom and measure no layout. The scroll
 rules (89 to 89e, 96 to 96g, 99f and 99h) and the layout parts of rules 120,
 121 and 125 to 127 are out of this gap: `npm run test:browser`
-proves them with real layout in Chromium and WebKit. No browser test measures
-the width at which an edit changes to two sides (rule 127): the jsdom test
-reads both views, and the container query picks one. No test measures the
+proves them with real layout in Chromium and WebKit. No test measures the
 drop of a status fact in a browser (rule 99b): the jsdom tests give the
 widths, and the browser test of rule 89 only shows that both rows stay whole
 and in order from 560 to 240 CSS pixels.

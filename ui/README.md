@@ -155,7 +155,9 @@ transcript. Escape from an idle, empty input gives the keys to the
 transcript, and Escape or a typed letter gives them back. In the transcript a
 cursor moves through the prompts, messages, questions, runs and steps, and
 each item it lands on shows in view. `?` in the transcript or in an empty
-input, or a click on `? keys` at the right of status row 1, lists every key:
+input, or a click on `? keys` at the right of status row 1, lists every key.
+The cheat sheet that `?` opens outside a console lists the same keys after
+the chords above, under one heading for each zone:
 
 | Zone | Keys | What they do |
 |---|---|---|

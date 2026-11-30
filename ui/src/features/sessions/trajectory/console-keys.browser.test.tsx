@@ -6,8 +6,8 @@
  */
 
 import { screen } from "@testing-library/react"
-import { expect, it } from "vitest"
-import { userEvent } from "vitest/browser"
+import { expect, it, onTestFinished } from "vitest"
+import { page, userEvent } from "vitest/browser"
 
 import type { StepDto, TurnDto } from "@/api"
 import {
@@ -324,4 +324,99 @@ it("keeps the scroll place when an edit opens its diff in a held view", async ()
   await frames()
   expectNear(offset(row(edit)), at)
   expectNear(transcript().scrollTop, top)
+})
+
+it("shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one", async () => {
+  const replies = stubDaemon()
+  const base = aTurn()
+  const edit = aToolStep(base.id, { kind: "edit", title: "Edit src/app.ts" })
+  const turn = { ...base, steps: [edit], segments: [aRun(edit as StepDto)] }
+  replies.steps[turn.id] = [edit]
+  replies.details[edit.id] = {
+    type: "diff",
+    files: [
+      {
+        path: "src/app.ts",
+        language: "typescript",
+        old_text: null,
+        new_text: null,
+        unified: "--- src/app.ts\n+++ src/app.ts\n@@ -1,2 +1,2 @@\n keep\n-before\n+after\n",
+      },
+    ],
+  }
+  mountConsole(aSnapshot([turn]))
+  await frames()
+  const handle = article(turn).querySelector<HTMLElement>("[data-run-handle]")
+  if (!handle) throw new Error("the turn has no run")
+  await userEvent.click(handle)
+  await expect
+    .poll(() => transcript().querySelector(`button[data-step-id="${edit.id}"]`))
+    .not.toBeNull()
+  await userEvent.click(row(edit))
+  const detail = () => transcript().querySelector(`[data-step-detail="${edit.id}"]`) as HTMLElement
+  await expect.poll(() => detail()?.querySelector(".cm-content")).not.toBeNull()
+  const shows = (selector: string) => {
+    const found = detail().querySelector(selector)
+    return found !== null && found.getBoundingClientRect().height > 0
+  }
+
+  // The console of a session panel, 560 CSS pixels wide: the one-column diff.
+  expect(shows(".cm-content")).toBe(true)
+  expect(shows("[data-side-diff]")).toBe(false)
+
+  // A wide pane: the old and the new lines, side by side.
+  await page.viewport(1200, 720)
+  onTestFinished(() => page.viewport(640, 720))
+  const frame = transcript().closest<HTMLElement>('[style*="width: 560px"]')
+  if (!frame) throw new Error("no frame around the console")
+  frame.style.width = "1100px"
+  await frames()
+  expect(shows("[data-side-diff]")).toBe(true)
+  expect(shows(".cm-content")).toBe(false)
+  const before = detail().querySelector('[data-side-diff] [data-diff-side="old"]:not(:empty)')
+  const after = detail().querySelector('[data-side-diff] [data-diff-side="new"]:not(:empty)')
+  expect(before?.textContent).toBe("keep")
+  // The changed row pairs the removed line with the line that replaces it, on one row.
+  const rowOf = (text: string, side: "old" | "new") =>
+    [...detail().querySelectorAll(`[data-side-diff] [data-diff-side="${side}"]`)].find(
+      (cell) => cell.textContent === text,
+    ) as HTMLElement
+  expect(after?.textContent).toBe("keep")
+  expectNear(
+    rowOf("before", "old").getBoundingClientRect().top,
+    rowOf("after", "new").getBoundingClientRect().top,
+  )
+  expect(
+    rowOf("after", "new").getBoundingClientRect().left -
+      rowOf("before", "old").getBoundingClientRect().left,
+  ).toBeGreaterThan(300)
+})
+
+it("keeps the browser's focus order: Shift+Tab reaches the transcript, Tab walks on to the input, and Escape moves between the zones", async () => {
+  stubDaemon()
+  mountConsole(aSnapshot(tallTurns(2)))
+  await frames()
+  input().focus()
+
+  // Shift+Tab walks back from the input to the transcript, one tab stop at a time.
+  let steps = 0
+  while (document.activeElement !== transcript() && steps < 20) {
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}")
+    steps += 1
+  }
+  expect(document.activeElement).toBe(transcript())
+  // Tab is never trapped: it walks on through the rows of the transcript and reaches the input.
+  steps = 0
+  while (document.activeElement !== input() && steps < 60) {
+    await userEvent.keyboard("{Tab}")
+    steps += 1
+  }
+  expect(document.activeElement).toBe(input())
+  transcript().focus()
+
+  // Escape gives the keys to the input, and Escape from the idle empty input gives them back.
+  await userEvent.keyboard("{Escape}")
+  expect(document.activeElement).toBe(input())
+  await userEvent.keyboard("{Escape}")
+  expect(document.activeElement).toBe(transcript())
 })
