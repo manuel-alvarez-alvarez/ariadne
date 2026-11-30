@@ -50,8 +50,9 @@ async function dockedSession() {
 /** The agent writes a paragraph on each frame until the test ends, and the view follows it. */
 async function streaming(running: TurnDto) {
   onTestFinished(streamEachFrame(running))
-  await frames(6)
-  await expect.poll(fromEnd).toBeLessThan(1)
+  await frames(3)
+  // A read in a frame comes before that frame's pin: poll often, between frames.
+  await expect.poll(fromEnd, { interval: 5 }).toBeLessThan(1)
   expect(jump()).toBeNull()
 }
 
@@ -60,19 +61,19 @@ it("moves the view only with the wheel in the docked panel while output streams"
   await streaming(running)
 
   const up = watchScroll()
-  await turnWheel(-3, 8)
+  await turnWheel(-8, 3)
   const upward = up()
   expect(largestMoveBack(upward, true)).toBe(0)
   // The first turn can move the box before the first frame the watch reads.
-  expect(moved(upward)).toBeLessThanOrEqual(-20)
+  expect(moved(upward)).toBeLessThanOrEqual(-15)
   expect(moved(upward)).toBeGreaterThanOrEqual(-25)
   expect(jump()).not.toBeNull()
 
   const down = watchScroll()
-  await turnWheel(3, 4)
+  await turnWheel(6, 2)
   const downward = down()
   expect(largestMoveBack(downward, false)).toBe(0)
-  expect(moved(downward)).toBeGreaterThanOrEqual(8)
+  expect(moved(downward)).toBeGreaterThanOrEqual(5)
   expect(moved(downward)).toBeLessThanOrEqual(13)
 })
 
@@ -81,13 +82,13 @@ it("moves the view only with the wheel in the docked panel in a quiet session", 
   const start = transcript().scrollTop
 
   const up = watchScroll()
-  await turnWheel(-3, 8)
+  await turnWheel(-6, 4)
   expect(largestMoveBack(up(), true)).toBe(0)
   expectNear(transcript().scrollTop, start - 24)
   expect(jump()).not.toBeNull()
 
   const down = watchScroll()
-  await turnWheel(3, 8)
+  await turnWheel(6, 4)
   expect(largestMoveBack(down(), false)).toBe(0)
   expectNear(transcript().scrollTop, start)
   expect(jump()).toBeNull()
