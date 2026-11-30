@@ -546,6 +546,10 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `::offers no Start babysit on a request of mine a task already keeps`.
 - The Status column shows the CI, forge approval and request state blocks in that order, one labelled row each, with Draft out of the Request column:
   `pull-requests-page.test.tsx::shows the CI, forge approval and request state blocks in that order, one labelled row each, in the Status column`.
+- In Chromium and WebKit, each Status block is a pill on its own row, the labels and the pills in two aligned columns:
+  `pull-requests-page.browser.test.tsx::shows each Status block as a pill on its own row, the labels and pills in two aligned columns`.
+- In Chromium and WebKit, each Session line is a pill on its own row, and the Ariadne result is a pill on the Reviewing line, after Reviewing:
+  `pull-requests-page.browser.test.tsx::shows each Session line as a pill on its own row, the Ariadne result a pill beside Reviewing`.
 - The table has no Ariadne review column and the Request column has no Ariadne pill:
   `pull-requests-page.test.tsx::has no Ariadne review column and no Ariadne pill in the Request column`.
 - The Session column shows a Reviewing line, linked to the review session, while Ariadne reviews, and is empty with no line:
