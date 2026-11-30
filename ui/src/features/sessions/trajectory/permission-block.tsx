@@ -93,7 +93,8 @@ export function PermissionBlock({ step }: { step: PermissionStep }) {
                   <span className="whitespace-nowrap text-status-warn-fg"> · remembered</span>
                 ) : null}
               </span>
-              {requests?.answering === option.id ? (
+              {requests?.answering?.permission === step.id &&
+              requests.answering.option === option.id ? (
                 <span className="text-muted-foreground">sending…</span>
               ) : null}
             </div>

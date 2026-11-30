@@ -595,6 +595,10 @@ no switch and no URL parameter. It lives in
   is one, and `lane-transcript.tsx` makes one for each subagent that a link
   of `subagent-strip.tsx`, or the subagent's row, opened. A hidden tab stays
   drawn with its engine detached, and puts its kept place back when it shows.
+  The route answers `?subagent=<id>` with the main turn's header around the
+  lane's steps (040): `laneTurn` gives each turn the lane and drops the main
+  header's prompt, answer, attention and notices. Write a lane fixture in that
+  envelope, with the main lane in its header.
   `drag-guard.ts` makes a drag in the box no click: a press and a release
   more than 4 CSS pixels apart, or a release that leaves text selected,
   answers no option and opens no head row.

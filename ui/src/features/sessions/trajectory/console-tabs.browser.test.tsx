@@ -11,6 +11,7 @@ import { userEvent } from "vitest/browser"
 
 import type { StepDto, TrajectorySnapshotDto } from "@/api"
 import {
+  aRun,
   consoleKey,
   expectNear,
   filler,
@@ -25,7 +26,7 @@ import {
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
-import { aSnapshot, aToolStep } from "@/test/trajectory"
+import { aMessageStep, aSnapshot, aToolStep } from "@/test/trajectory"
 
 import { updateViewState } from "../console/console-view-state"
 import { laneViewKey } from "./lane-transcript"
@@ -35,8 +36,27 @@ function laneBox(): HTMLElement {
   return screen.getByRole("log", { name: "Subagent transcript" })
 }
 
+/**
+ * The lane of a subagent as the route answers `?subagent=<id>` (040): each
+ * turn is the header of the main turn around the steps of the lane, here one
+ * message of the lane with the turn's answer.
+ */
 function laneTurns(subagent: StepDto & { type: "subagent" }): TrajectorySnapshotDto {
-  return aSnapshot(filler(4).map((turn) => ({ ...turn, lane: subagent.subagent_id })))
+  return aSnapshot(
+    filler(4).map((turn) => {
+      const message = aMessageStep(turn.id, {
+        lane: subagent.subagent_id,
+        streaming: false,
+        content: turn.answer,
+      })
+      return {
+        ...turn,
+        steps: [message],
+        shown: [message],
+        segments: [{ type: "message", id: message.id }],
+      }
+    }),
+  )
 }
 
 /** Mount a session with two subagents, each with a lane of turns, and the links of its strip. */
@@ -117,19 +137,28 @@ it("marks New output in a held subagent tab when the stream grows its lane, and 
   await expect.poll(() => jump()).not.toBeNull()
   expect(jump()?.textContent).not.toContain("New output")
 
-  const turn = replies.lanes[first.subagent_id]?.turns.at(-1)
-  if (!turn) throw new Error("the lane has no turn")
-  await stream([
-    {
-      op: "item_upsert",
-      step: aToolStep(turn.id, {
-        lane: first.subagent_id,
-        title: "Grow",
-        status: "running",
-        ended_at: null,
-      }),
-    },
-  ])
+  const snapshot = replies.lanes[first.subagent_id]
+  const turn = snapshot?.turns.at(-1)
+  if (!snapshot || !turn) throw new Error("the lane has no turn")
+  const grow = aToolStep(turn.id, {
+    lane: first.subagent_id,
+    title: "Grow",
+    status: "running",
+    ended_at: null,
+  })
+  // The route reads the lane again with the new step in a run of its own.
+  replies.lanes[first.subagent_id] = {
+    ...snapshot,
+    turns: [
+      ...snapshot.turns.slice(0, -1),
+      {
+        ...turn,
+        steps: [...turn.steps, grow],
+        segments: [...turn.segments, { ...aRun(grow), completed: 0, running: 1, ended_at: null }],
+      },
+    ],
+  }
+  await stream([{ op: "item_upsert", step: grow }])
   await expect.poll(() => jump()?.textContent).toContain("New output")
   await userEvent.click(jump() as HTMLElement)
   await frames(2)

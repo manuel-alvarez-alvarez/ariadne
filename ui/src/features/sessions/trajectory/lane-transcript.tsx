@@ -9,10 +9,11 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { api, type Host, qk, type StepDto, unwrap } from "@/api"
+import { api, type Host, qk, type StepDto, type TurnDto, unwrap } from "@/api"
 import { Skeleton } from "@/components/ui/skeleton"
 import { describeError } from "@/lib/format"
 import { MessageBox } from "../console/blocks"
+import { isNotice } from "./notices"
 import { ScrollEngine } from "./scroll-engine"
 import { childSteps, type StepPage } from "./store"
 import { StreamGrowthContext } from "./stream-growth"
@@ -179,10 +180,7 @@ function LaneTranscript({
           key={turn.id}
           host={host}
           sessionId={sessionId}
-          turn={{
-            ...turn,
-            steps: [...turn.steps, ...childSteps(live, turn.id, lane)],
-          }}
+          turn={laneTurn(turn, lane, childSteps(live, turn.id, lane))}
           page={pages[turn.id]}
           load={loads[turn.id] ?? { state: "idle" }}
           open={folds[turn.id] === true}
@@ -197,4 +195,32 @@ function LaneTranscript({
       ))}
     </section>
   )
+}
+
+/**
+ * A turn of a subagent's lane, as the tab draws it. The route answers
+ * `?subagent=<id>` with the header of the main turn, its lane, prompt, answer,
+ * attention, notices and activity, around the steps, the segments and the
+ * shown steps of the lane (040). The tab draws the lane: the header takes the
+ * lane, and keeps nothing of main but the time and the state of the turn.
+ */
+function laneTurn(turn: TurnDto, lane: string, live: StepDto[]): TurnDto {
+  // The live version of a step wins over the one the route read.
+  const steps = [
+    ...turn.steps.map((step) => live.find((one) => one.id === step.id) ?? step),
+    ...live.filter((one) => !turn.steps.some((step) => step.id === one.id)),
+  ]
+  return {
+    ...turn,
+    lane,
+    prompt: null,
+    answer: [],
+    answer_step_id: null,
+    steps,
+    attention: steps.filter((step) => step.type === "error"),
+    attention_more: 0,
+    notices: steps.filter(isNotice),
+    notices_more: 0,
+    activity: { ...turn.activity, steps: turn.earlier_steps + steps.length },
+  }
 }

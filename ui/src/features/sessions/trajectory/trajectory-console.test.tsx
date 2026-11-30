@@ -1304,3 +1304,63 @@ it("sends no text, and retries no refused send, while a permission waits: the da
   within(transcript()).getByText(/Could not send the prompt: busy/)
   expect(posts("/console/input")).toEqual([])
 })
+
+it("sends one answer for a permission until it closes, also across a switch to a question, and answers again after a failed post", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null })
+  const permission = aPermissionStep(turn.id)
+  const call = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  const question = aQuestionStep(turn.id)
+  const { source } = renderConsole(
+    aSnapshot([{ ...turn, steps: [call], attention: [question, permission] }]),
+    "running",
+  )
+  const reject = () => within(picker(permission)).getByRole("option", { name: /Reject/ })
+
+  await user.click(reject())
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+  // The update that closes the permission is late: a question takes the live
+  // place, and the permission takes it back with a click on its option.
+  await user.click(within(transcript()).getByText("Which database?"))
+  await user.click(reject())
+  await user.keyboard("{Enter}")
+
+  // The permission closes; a new one answers on its first click, and only then.
+  const next = aPermissionStep(turn.id, { tool: { title: "Bash", subject: "rm -rf next" } })
+  const nextCall = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: next.tool_call_id,
+  })
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: nextCall },
+        {
+          op: "turn_upsert",
+          turn: {
+            ...turn,
+            steps: [call, nextCall],
+            attention: [question, next],
+          },
+        },
+      ]),
+    ),
+  )
+  reply("POST", "/console/input", errorResponse(409, "busy", "the agent is busy"))
+  await user.click(within(picker(next)).getByRole("option", { name: /Reject/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(2))
+  // The post failed: the permission takes an answer again.
+  await user.click(within(picker(next)).getByRole("option", { name: /Allow once/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(3))
+  expect(posts("/console/input").map((one) => JSON.parse(one.body))).toEqual([
+    { text: "reject" },
+    { text: "reject" },
+    { text: "allow" },
+  ])
+})

@@ -77,10 +77,13 @@ beforeEach(() => {
     const given = subagent ? laneTurns[subagent] : undefined
     if (url.pathname.endsWith("/trajectory") && given) return Response.json(aSnapshot(given))
     if (url.pathname.endsWith("/trajectory") && subagent) {
+      // The route's envelope (040): the header of the main turn, its lane,
+      // prompt, answer and attention, around the steps and segments of the lane.
       const steps = subagentSteps[subagent] ?? []
       const turn = aTurn({
         id: steps[0]?.turn_id,
-        lane: subagent,
+        lane: "main",
+        attention: [anErrorStep(steps[0]?.turn_id ?? "", { text: "A main error" })],
         steps,
         state: "running",
         ended_at: null,
@@ -481,6 +484,13 @@ it("draws a subagent step as one summary row that opens its tab, and cancels it"
   expect(read?.path).toBe(`/v1/sessions/${SESSION_ID}/trajectory`)
   // A step of the subagent opens in place in its tab.
   await user.click(await within(lane).findByRole("button", { name: /Ran 1 command/ }))
+  // The tab draws the lane: nothing of the main turn's header, which the route sends around it.
+  for (const text of ["Fix the bug", "Fixed it", "A main error"])
+    expect(within(lane).queryByText(text)).toBeNull()
+  // A run of the lane reads its steps with the lane's own query.
+  expect(
+    requests.filter((one) => one.path.endsWith("/steps")).every((one) => one.query.get("subagent")),
+  ).toBe(true)
   await user.click(within(lane).getByRole("button", { name: /Run one test/ }))
   await within(lane).findByText("passed")
 
@@ -911,12 +921,15 @@ it("reads the steps of a subagent's turn with no segments when the reader opens 
     aToolStep(subagent.turn_id, { lane, title }),
   ) as [ToolStep, ToolStep, ToolStep]
   subagentSteps[lane] = [oldest, middle, newest]
-  // The lane's turn holds no steps and no segments: its steps are read on request.
-  laneTurns[lane] = [aTurn({ id: subagent.turn_id, lane, steps: [], segments: [], answer: [] })]
+  // The lane's turn, in the route's envelope, holds no steps and no segments:
+  // its steps are read on request.
+  laneTurns[lane] = [
+    aTurn({ id: subagent.turn_id, earlier_steps: 3, steps: [], segments: [], answer: [] }),
+  ]
 
   await user.click(row(subagent))
   const box = await screen.findByRole("log", { name: "Subagent transcript" })
-  await user.click(await within(box).findByRole("button", { name: "5 steps" }))
+  await user.click(await within(box).findByRole("button", { name: "3 steps" }))
   await within(box).findByRole("button", { name: /Middle call/ })
   expect(within(box).queryByRole("button", { name: /Oldest call/ })).toBeNull()
   const reads = () =>

@@ -320,8 +320,19 @@ export class ScrollEngine {
     return { following: false, scrollTop, anchor: { key: anchor.key, offset, share } }
   }
 
-  /** Put a kept place back: its block where it shows, else its scroll offset until the block shows. */
+  /**
+   * Put a kept place back: its block where it shows, else its scroll offset
+   * until the block shows. A block asked to show before, which is not drawn
+   * yet, still shows once it is: the reader's request comes after the place.
+   */
   restore(place: ScrollPlace) {
+    const asked = this.revealing
+    if (asked) {
+      this.revealing = null
+      this.restore(place)
+      this.reveal(asked.key, asked.shown)
+      return
+    }
     if (place.following) {
       this.follow()
       return

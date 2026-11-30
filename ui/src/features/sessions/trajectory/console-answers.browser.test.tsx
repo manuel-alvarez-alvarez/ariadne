@@ -10,8 +10,10 @@ import { expect, it } from "vitest"
 import { userEvent } from "vitest/browser"
 
 import {
+  aRun,
   filler,
   frames,
+  holdBack,
   lines,
   mountConsole,
   posted,
@@ -19,7 +21,15 @@ import {
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
-import { aPermissionStep, aSnapshot, aToolStep, aTurn } from "@/test/trajectory"
+import {
+  aMessageStep,
+  aPermissionStep,
+  aSnapshot,
+  aSubagentStep,
+  aToolStep,
+  aTurn,
+  text,
+} from "@/test/trajectory"
 
 /** A session whose first turn waits on a permission under its call, and turns after it that fill the box. */
 async function permissionFirst(subject = "rm -rf build") {
@@ -114,4 +124,60 @@ it("answers with one click on an option in view where the call is taller than th
 
   await userEvent.click(reject)
   await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "reject" }])
+})
+
+it("opens the tab of a subagent's permission from the waiting row, and shows its call once the tab has loaded", async () => {
+  const replies = stubDaemon()
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const subagent = aSubagentStep(turn.id)
+  const lane = subagent.subagent_id
+  const permission = aPermissionStep(turn.id, {
+    subagent: { id: lane, title: subagent.title },
+    tool: { title: "Bash", subject: "rm -rf lane", kind: "execute" },
+  })
+  const call = aToolStep(turn.id, {
+    lane,
+    title: "Bash",
+    subject: "rm -rf lane",
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  // The lane's work after the call fills the box, so its end is far under the call.
+  const messages = Array.from({ length: 8 }, (_, at) =>
+    aMessageStep(turn.id, { lane, streaming: false, content: text(lines(4, `after ${at}`)) }),
+  )
+  // The route's envelope (040): the main turn's header around the steps of the lane.
+  replies.lanes[lane] = aSnapshot([
+    {
+      ...turn,
+      steps: [call, ...messages],
+      shown: messages,
+      segments: [
+        { ...aRun(call), before: messages[0]?.id ?? null, completed: 0, running: 1 },
+        ...messages.map((one) => ({ type: "message" as const, id: one.id })),
+      ],
+    },
+  ])
+  const read = holdBack()
+  replies.held["/trajectory"] = read.wait
+  mountConsole(
+    aSnapshot([{ ...turn, steps: [subagent], attention: [permission] }], {
+      subagents: [subagent],
+    }),
+    "running",
+  )
+  await frames(2)
+
+  await userEvent.click(await screen.findByRole("button", { name: "permission waiting" }))
+  read.release()
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  const callRow = () => box.querySelector<HTMLElement>(`[data-request-call="${permission.id}"]`)
+  await expect.poll(callRow).not.toBeNull()
+  await frames(2)
+  const at = (callRow() as HTMLElement).getBoundingClientRect()
+  const view = box.getBoundingClientRect()
+  expect(at.top).toBeGreaterThanOrEqual(view.top - 1)
+  expect(at.bottom).toBeLessThanOrEqual(view.bottom + 1)
+  expect(box.scrollHeight - box.clientHeight - box.scrollTop).toBeGreaterThan(50)
 })

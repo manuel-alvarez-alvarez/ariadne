@@ -1697,18 +1697,29 @@ it: the web console keeps its own keys.
     permission card, no answer bar above the input, and no `Open` aside or
     drawer. The open plan checklist takes no more than half of the height
     that the transcript, the strip and the plan line share. A longer
-    checklist shows a window of its entries, one row each, with a row that
-    counts the entries above it and one that counts the entries below it. A
-    click on a count row moves the window by its size, and the wheel over the
-    checklist moves it by three entries at most, so each entry can show
+    checklist shows a window of its entries and one row that counts the
+    entries above and below it. Each entry of the open checklist takes one
+    row, cut with its whole text on hover, at every width. Where only one row
+    fits, the counts share the row of the entry, and where no row fits under
+    the plan line, the toggle of the line, one entry and its counts share one
+    row. A click on a count moves the window by its size, and the wheel over
+    the checklist moves it by three entries at most, so each entry can show
+    and each control stays whole inside the half
     (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the header, the transcript, the strip, the plan line, the input and two status rows in this order, and only the transcript scrolls, at every width`,
     `::keeps every entry of a long checklist in reach within half of the free height, with no scroll box of its own`,
+    `::keeps each entry of a checklist to one row at a narrow width, and every entry in reach`,
+    `::keeps the counts of a checklist in reach in a very short pane, and every entry with them`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
 89b. The transcript region holds tabs: the main transcript, and each
     subagent that a link of the strip or its summary row opened
     (`trajectory/transcript-box.tsx`, `trajectory/lane-transcript.tsx`). A
     subagent tab shows the task of the subagent, then its turns with the
-    blocks of main. A turn of the tab with no segments reads its steps,
+    blocks of main. The route answers `?subagent=<id>` with the header of the
+    main turn, its lane, prompt, answer, attention, notices and activity,
+    around the steps, the segments and the shown steps of the lane (040). The
+    tab draws the lane: each turn takes the lane of the subagent, and keeps
+    nothing of the main header but its time and its state, so its runs read
+    their steps with `subagent=<id>`. A turn of the tab with no segments reads its steps,
     with `subagent=<id>`, when the reader opens its `N steps` row, and its
     earlier steps on `Show N earlier`. Each tab is one scroll box with its
     own scroll engine under a transcript key of its own (rule 96a), so each
@@ -1723,6 +1734,7 @@ it: the web console keeps its own keys.
     `::marks New output in a held subagent tab when the stream grows its lane, and follows again on a click`,
     `::puts the place of a tab back in a pane mounted again`,
     `ui/src/features/sessions/trajectory/step-detail.test.tsx::reads the steps of a subagent's turn with no segments when the reader opens it, and its earlier steps`,
+    `::draws a subagent step as one summary row that opens its tab, and cancels it`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab`,
     `::opens a subagent row in the transcript and keeps its content during a live read`,
     `::keeps a separate scroll place for main and each subagent lane`).
@@ -1736,19 +1748,26 @@ it: the web console keeps its own keys.
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::makes an open question live on a click, and then the input's keys do not answer the permission`,
     `::picks the option and sends nothing on a click or on Enter while two permissions wait`,
     `ui/src/features/sessions/console/form-card.test.tsx::keeps the step and the answers of each form when another question is live, and back`).
-89d. A request draws in the tab of its call: a permission that a subagent
-    asked draws under its call in the subagent's tab, and main does not draw
-    it. While the live request is out of view of the tab that shows, a
+89d. A request draws in the lane of its call, and this rule is the one
+    place that says so. The daemon puts a permission in the main lane, with
+    the subagent that asked it (040): its lane is the subagent's where it has
+    one, else main. So a permission that a subagent asked draws under its
+    call in the subagent's tab, or as its own block at the end of its turn
+    there (rule 93), and main does not draw it. While the live request is out of view of the tab that shows, a
     waiting row over the bottom of the transcript region shows `◇ permission
     waiting` or `◇ question waiting`. It checks again on each drawing, each
     scroll and each change of the rows. A click on the row opens the tab of
-    the request, brings it into view, and answers nothing. A permission is in
+    the request, brings it into view, and answers nothing. A tab that is
+    still to read its lane shows the request once the lane is drawn: the
+    place the tab kept goes back first, and the request then shows over it. A permission is in
     view where the row of its call is whole in the transcript box. A call
     taller than the box can never be whole in it: it is in view where a part
     of it is. A question is in view where a part of its message is
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
     `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`,
-    `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`).
+    `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`,
+    `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::opens the tab of a subagent's permission from the waiting row, and shows its call once the tab has loaded`).
+    Both tests answer the lane in the route's envelope.
 89e. The guards of 008, rule 48 hold for an answer by a click, a key or the
     input. Up, Down and 1 to 9 pick an option of the live permission from an
     empty input, and Enter sends the picked option to
@@ -1774,6 +1793,10 @@ it: the web console keeps its own keys.
       (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the first answer key of a permission out of view to show it, and changes nothing`,
       `::takes the first key to show a call whose picked option is out of view, and answers nothing`,
       `::sends nothing on Enter where the box cannot show the call with its picked option, and says so`).
+    - One answer goes out for a permission until it closes or its post
+      fails: the daemon has one receiver, so a second post would answer
+      something else. A switch of the live request does not end the wait
+      (`::sends one answer for a permission until it closes, also across a switch to a question, and answers again after a failed post`).
     - While a permission is pending, the input sends no text and Retry sends
       no refused text: the daemon takes any input then as the answer of the
       permission, and text that names no option cancels it. The console says
@@ -1890,10 +1913,10 @@ it: the web console keeps its own keys.
     the exact call it allows, bold and whole, the reason of the AI where it
     gave one, and the numbered options. An option whose answer lasts after
     this call, `allow_always` or `reject_always`, has a `remembered` tag in the
-    warning colour. A permission whose call no run of the turn draws, such as
-    the call of a subagent, draws as its own block at the end of its turn,
-    with `asked by subagent <name>`. Nothing above the input repeats the
-    permission or its options
+    warning colour. A permission whose call no run of its turn draws, in the
+    lane of its call (rule 89d), draws as its own block at the end of its
+    turn, with `asked by subagent <name>` where a subagent asked it. Nothing
+    above the input repeats the permission or its options
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a pending permission under its call, and answers it with its keys from an empty input`,
     `::draws a pending permission once, under its call, also in an open run`).
 94. An open question and each error in the `attention` of a turn always

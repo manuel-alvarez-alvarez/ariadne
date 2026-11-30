@@ -132,6 +132,25 @@ function sizeLog(log: HTMLElement, state: { height: () => number; top: number })
   })
 }
 
+/**
+ * A turn of a subagent's lane as the route answers `?subagent=<id>` (040):
+ * the header of the main turn around one message of the lane, `said`.
+ */
+function aLaneTurn(subagentId: string, said: string): TurnDto {
+  const turn = aTurn()
+  const message = aMessageStep(turn.id, {
+    lane: subagentId,
+    streaming: false,
+    content: text(said),
+  })
+  return {
+    ...turn,
+    steps: [message],
+    shown: [message],
+    segments: [{ type: "message", id: message.id }],
+  }
+}
+
 function aPlan(turnId: string, statuses: string[], overrides: Partial<Plan> = {}): Plan {
   return {
     plan_id: anId(),
@@ -573,10 +592,7 @@ it("opens a subagent row in the transcript and keeps its content during a live r
   const user = userEvent.setup()
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const child = aSubagentStep(turn.id)
-  const laneTurn = aTurn({
-    lane: child.subagent_id,
-    prompt: { id: anId(), content: text("Child prompt"), brief: null, source: "console" },
-  })
+  const laneTurn = aLaneTurn(child.subagent_id, "Child prompt")
   reply("/trajectory", Response.json(aSnapshot([laneTurn])))
   const { source } = renderConsole(
     aSnapshot([{ ...turn, steps: [child] }], { subagents: [child] }),
@@ -638,8 +654,8 @@ it("keeps a separate scroll place for main and each subagent lane", async () => 
   })
   reply(
     "/trajectory",
-    Response.json(aSnapshot([aTurn({ lane: first.subagent_id })])),
-    Response.json(aSnapshot([aTurn({ lane: second.subagent_id })])),
+    Response.json(aSnapshot([aLaneTurn(first.subagent_id, "Fixed it")])),
+    Response.json(aSnapshot([aLaneTurn(second.subagent_id, "Fixed it")])),
   )
   const { source } = renderConsole(aSnapshot([turn], { subagents: [first, second] }))
   const main = transcript()

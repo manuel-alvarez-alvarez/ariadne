@@ -264,7 +264,12 @@ function TrajectoryPane({
   const [blocked, setBlocked] = useState<string | null>(null)
   /** The pick of each pending permission, by step id; a new one starts on `firstPick`. */
   const [picks, setPicks] = useState<Readonly<Record<string, number>>>({})
-  const [answering, setAnswering] = useState<string | null>(null)
+  /**
+   * The answer on its way: the permission it answers and the option. It holds
+   * every other answer back until that permission closes or the post fails:
+   * the daemon has one receiver, so a second post would answer something else.
+   */
+  const [answering, setAnswering] = useState<{ permission: string; option: string } | null>(null)
   /** The request a click made live, while it is open. */
   const [chosen, setChosen] = useState<RequestKey>()
   /** The subagents opened as tabs, and the one that shows: none for main. */
@@ -342,6 +347,7 @@ function TrajectoryPane({
     setTab(null)
     setChosen(undefined)
     setPicks({})
+    setAnswering(null)
     drafts.current.clear()
     generation.current += 1
     if (baseUrl === null) {
@@ -428,12 +434,11 @@ function TrajectoryPane({
     liveKey?.kind === "permission" ? permissions.find((one) => one.id === liveKey.id) : undefined
   const pickOf = (step: PermissionStep) => picks[step.id] ?? firstPick(step.options)
   const pick = livePermission ? pickOf(livePermission) : -1
-  // An answer on its way belongs to the permission it answers: a new one starts afresh.
-  const livePermissionId = livePermission?.id
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new live permission resets the answer
+  // An answer on its way holds until its permission closes, whatever is live.
+  const answered = answering !== null && !permissions.some((one) => one.id === answering.permission)
   useEffect(() => {
-    setAnswering(null)
-  }, [livePermissionId])
+    if (answered) setAnswering(null)
+  }, [answered])
 
   const commands = (sessionState?.commands ?? []).map((command) => ({
     name: command.name,
@@ -810,8 +815,8 @@ function TrajectoryPane({
     )
   }, [host, sessionId])
 
-  function answer(optionId: string) {
-    setAnswering(optionId)
+  function answer(permission: string, optionId: string) {
+    setAnswering({ permission, option: optionId })
     post(optionId).catch((error) => {
       setAnswering(null)
       toast.error("Could not answer the permission", { description: describeError(error) })
@@ -930,7 +935,7 @@ function TrajectoryPane({
       return
     }
     const option = step.options[index]
-    if (option && answering === null) answer(option.id)
+    if (option && answering === null) answer(step.id, option.id)
   }
 
   /**
@@ -963,7 +968,7 @@ function TrajectoryPane({
     else if (fit === "tall") setBlocked(step.id)
     else if (permissions.length < 2) {
       const option = step.options[pick]
-      if (option) answer(option.id)
+      if (option) answer(step.id, option.id)
     }
     return true
   }

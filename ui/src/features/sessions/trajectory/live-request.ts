@@ -73,8 +73,8 @@ export interface Requests {
   pending: readonly PermissionStep[]
   /** The option the live permission has picked; -1 for none. */
   pick: number
-  /** The option whose answer is on its way. */
-  answering: string | null
+  /** The answer on its way, by its permission and its option: it holds every other answer back. */
+  answering: { permission: string; option: string } | null
   /** The permission whose Enter was refused: the box cannot show its call with its pick. */
   blocked?: string | null
   /** The open questions the console read, with their forms. */

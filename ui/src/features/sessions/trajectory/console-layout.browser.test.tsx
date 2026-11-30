@@ -105,3 +105,74 @@ it("keeps every entry of a long checklist in reach within half of the free heigh
   expect(shown()[0]).toBe("Entry 1")
   expect(scrollers()).toEqual([transcript()])
 })
+
+/**
+ * Every entry of the open checklist, read through its window: from the first
+ * window, a click on the count below moves it, until no count is left below.
+ */
+async function everyEntry(): Promise<string[]> {
+  const seen = new Set<string>()
+  const read = () => {
+    for (const one of within(planLine()).getAllByRole("listitem"))
+      seen.add(one.querySelector("[title]")?.getAttribute("title") ?? "")
+  }
+  const down = () => within(planLine()).queryByRole("button", { name: /^↓ \d+ more$/ })
+  const up = () => within(planLine()).queryByRole("button", { name: /^↑ \d+ more$/ })
+  for (let step = 0; up() && step < 40; step += 1) {
+    up()?.click()
+    await Promise.resolve()
+  }
+  read()
+  for (let step = 0; down() && step < 40; step += 1) {
+    down()?.click()
+    await Promise.resolve()
+    read()
+  }
+  return [...seen]
+}
+
+/** Each control and row of the open checklist is whole inside the plan line, and the line inside its half. */
+function expectWholeInHalf() {
+  const box = planLine().getBoundingClientRect()
+  const free = (planLine().parentElement as HTMLElement).getBoundingClientRect().height
+  expect(box.height).toBeLessThanOrEqual(free / 2 + 1)
+  for (const one of planLine().querySelectorAll("li, button")) {
+    const at = one.getBoundingClientRect()
+    expect(at.bottom, one.textContent ?? "").toBeLessThanOrEqual(box.bottom + 1)
+    expect(at.top, one.textContent ?? "").toBeGreaterThanOrEqual(box.top - 1)
+  }
+}
+
+it("keeps each entry of a checklist to one row at a narrow width, and every entry in reach", async () => {
+  stubDaemon()
+  const { snapshot } = fullSession(5)
+  const long = (at: number) => `Entry ${at} ${"with a long reason that wraps ".repeat(6)}`.trim()
+  const plan = snapshot.plans[0]
+  if (plan) plan.entries = plan.entries.map((entry, at) => ({ ...entry, content: long(at + 1) }))
+  mountConsole(snapshot)
+  ;(consoleRoot().parentElement as HTMLElement).style.width = "240px"
+  await userEvent.click(within(planLine()).getByRole("button", { expanded: false }))
+  await frames(2)
+
+  for (const one of within(planLine()).getAllByRole("listitem"))
+    expect(one.getBoundingClientRect().height).toBeLessThanOrEqual(21)
+  expectWholeInHalf()
+  expect((await everyEntry()).sort()).toEqual([1, 2, 3, 4, 5].map(long).sort())
+  expectWholeInHalf()
+})
+
+it("keeps the counts of a checklist in reach in a very short pane, and every entry with them", async () => {
+  stubDaemon()
+  mountConsole(fullSession(6).snapshot)
+  ;(consoleRoot().parentElement as HTMLElement).style.height = "250px"
+  await userEvent.click(within(planLine()).getByRole("button", { expanded: false }))
+  await frames(2)
+
+  // No more than one row fits: one entry and its counts share it.
+  expect(within(planLine()).getAllByRole("listitem")).toHaveLength(1)
+  expectWholeInHalf()
+  expect((await everyEntry()).sort()).toEqual(
+    Array.from({ length: 6 }, (_, at) => `Entry ${at + 1}`).sort(),
+  )
+  expectWholeInHalf()
+})

@@ -100,7 +100,9 @@ async function checkLeadingHistory(lane: string) {
   daemonFetch.mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     if (url.pathname.endsWith("/questions")) return Response.json([])
-    if (url.pathname.endsWith("/trajectory")) return Response.json(aSnapshot([turn]))
+    // A lane's route answers with the header of the main turn around the lane (040).
+    if (url.pathname.endsWith("/trajectory"))
+      return Response.json(aSnapshot([{ ...turn, lane: "main" }]))
     if (url.pathname.endsWith("/steps")) {
       expect(url.searchParams.get("subagent")).toBe(lane === "main" ? null : lane)
       const before = url.searchParams.get("before")
