@@ -506,6 +506,8 @@ pub struct App {
     /// The questions whose answer the console sent. They stay open in the
     /// trajectory until the daemon has taken the answer, and wait no more.
     answered_questions: HashSet<String>,
+    /// The permissions whose answer the console sent, with the option sent.
+    answered_permissions: HashMap<String, String>,
     question_failures: u8,
     /// The prompts sent that no turn holds yet, oldest first.
     pending: VecDeque<String>,
@@ -586,6 +588,7 @@ impl App {
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
             answered_questions: HashSet::new(),
+            answered_permissions: HashMap::new(),
             question_failures: 0,
             pending: VecDeque::new(),
             known: HashSet::new(),
@@ -914,6 +917,17 @@ impl App {
         self.layout.borrow_mut().item_waiting = None;
     }
 
+    /// The answer of a pending permission goes out as `sent`, its id and the
+    /// option: the permission waits no more.
+    fn permission_sent(&mut self, sent: Option<(String, String)>) -> Action {
+        let Some((id, option)) = sent else {
+            return Action::None;
+        };
+        self.answered_permissions.insert(id, option.clone());
+        self.layout.borrow_mut().item_waiting = None;
+        Action::Send(option)
+    }
+
     /// The answer of a question did not arrive: it waits again.
     fn answer_refused(&mut self, request_id: &str) {
         self.answered_questions.remove(request_id);
@@ -927,6 +941,7 @@ impl App {
 
     /// The post of `sent` was refused: a prompt it was is no longer pending.
     fn refused(&mut self, sent: &str, reason: &str) {
+        self.answered_permissions.retain(|_, option| option != sent);
         if let Some(at) = self.pending.iter().rposition(|pending| pending == sent) {
             self.pending.remove(at);
         }
@@ -1223,6 +1238,17 @@ impl App {
         permissions
     }
 
+    /// Whether the live question or permission still waits for an answer:
+    /// one whose answer is sent waits no more, though it stays drawn.
+    fn live_waits(&self) -> bool {
+        match self.question_has_keys() {
+            true => self.question().is_some(),
+            false => self
+                .permission()
+                .is_some_and(|p| !self.answered_permissions.contains_key(&p.id)),
+        }
+    }
+
     fn live_step(&self) -> Option<(String, String, String)> {
         if !self.question_has_keys()
             && let Some(p) = self.permission()
@@ -1510,10 +1536,10 @@ impl App {
                     if !self.answerable.get() || self.pending_permissions().len() > 1 {
                         return Action::None;
                     }
-                    return match picked.and_then(|at| permission.options.get(at)) {
-                        Some(option) => Action::Send(option.id.clone()),
-                        None => Action::None,
-                    };
+                    let sent = picked
+                        .and_then(|at| permission.options.get(at))
+                        .map(|option| (permission.id.clone(), option.id.clone()));
+                    return self.permission_sent(sent);
                 }
                 _ => {}
             }
@@ -1892,10 +1918,12 @@ impl App {
                 if !whole || self.pending_permissions().len() > 1 {
                     return Action::None;
                 }
-                self.permission()
+                let sent = self
+                    .permission()
                     .filter(|permission| permission.id == id)
                     .and_then(|permission| permission.options.get(at))
-                    .map_or(Action::None, |option| Action::Send(option.id.clone()))
+                    .map(|option| (id, option.id.clone()));
+                self.permission_sent(sent)
             }
             Choice::Question(id, at) => self.form_click(id, at),
         }

@@ -318,13 +318,16 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Tests: `ariadne-console::app::tests::permission_call_selection_and_offscreen_keys_use_the_shared_live_item`,
     `::the_live_permission_reveals_in_the_lane_of_its_call`.
     An open question takes answers in its transcript message (rule 38).
-    While a row of the live question is out of view, a row above the input shows `◇ question waiting`.
-    While the whole live question or permission is in view, no waiting row shows.
+    While a row of the live question is out of view, a row above the input shows `◇ question waiting`. The same holds for a row of the live permission.
+    The row shows only then: while the whole live question or permission is in view, no waiting row shows.
+    An item taller than the transcript is never whole in view. Its first row in view ends the waiting row, so the key that scrolls to it is not asked twice.
     The waiting row takes the last row of the transcript. The rows above it are drawn one time: no row shows twice, and no row holds characters of two lines.
-    The waiting row goes when the answer of the question is sent, before the daemon holds the answer, and the question takes no more keys.
+    The waiting row goes when the answer is sent, before the daemon holds the answer. A sent question takes no more keys. A sent permission stays drawn with its pick until the daemon marks it.
     A question whose answer was refused waits again.
     Tests: `ariadne-console::app::tests::a_waiting_question_draws_each_transcript_line_one_time`,
-    `::an_answer_that_is_sent_ends_the_waiting_line_and_the_input_hint`.
+    `::a_question_waits_while_any_of_its_rows_is_out_of_view_and_not_while_all_are_in`,
+    `::an_answer_that_is_sent_ends_the_waiting_line_and_the_input_hint`,
+    `::a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view`.
     For a question that owns the keys (rule 38), the first answer key scrolls it into view.
     This key does not change the answer.
     The next key acts on the question. Typed text still comes from the input box.

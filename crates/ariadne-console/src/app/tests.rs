@@ -9594,3 +9594,64 @@ async fn an_answer_that_is_sent_ends_the_waiting_line_and_the_input_hint() {
         "{screen:#?}"
     );
 }
+
+#[test]
+fn a_question_waits_while_any_of_its_rows_is_out_of_view_and_not_while_all_are_in() {
+    let question = (1..=4)
+        .map(|at| format!("Paragraph number {at} of the question"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let (mut partly, mut whole) = (0, 0);
+    for later in 0..40 {
+        let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
+        value["shown"][0]["question"] = json!(question);
+        let text = (0..later)
+            .map(|_| "Later text")
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        value["shown"][1]["content"] = json!([{"type":"text", "text":text}]);
+        let mut app = app_with(vec![value]);
+        app.questions_read(vec![form()]);
+        let screen = draw(&app, WIDTH, HEIGHT);
+        let first = count(&screen, "Paragraph number 1 ") == 1;
+        let last = count(&screen, "2. Next") == 1;
+        let any = first || last || count(&screen, "Paragraph number") > 0;
+        let waiting = count(&screen, "◇ question waiting");
+        if first && last {
+            whole += 1;
+            assert_eq!(waiting, 0, "{later}: {screen:#?}");
+        } else if any {
+            partly += 1;
+            assert_eq!(waiting, 1, "{later}: {screen:#?}");
+        }
+    }
+    assert!(partly > 0 && whole > 0, "{partly} {whole}");
+}
+
+#[tokio::test]
+async fn a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view() {
+    let mut app = App::new("s1");
+    let mut stub = Stub::default();
+    let asked = turn(
+        "t1",
+        "running",
+        json!({"attention": [permission()], "steps": [permission()]}),
+    );
+    run(
+        &mut app,
+        &mut stub,
+        vec![snap(1, vec![asked])],
+        vec![key(KeyCode::Down), key(KeyCode::Enter)],
+    )
+    .await;
+    assert_eq!(*stub.sent.lock().unwrap(), ["no"]);
+    // The daemon has not taken the answer: the permission is still pending.
+    let mut value = serde_json::to_value(app.turns()[0].clone()).unwrap();
+    value["answer"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
+    app.frame(snap(2, vec![value]));
+    draw(&app, WIDTH, HEIGHT);
+    app.event(key(KeyCode::End));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "◇ permission waiting"), 0, "{screen:#?}");
+    assert!(count(&screen, "Later text") > 0, "{screen:#?}");
+}
