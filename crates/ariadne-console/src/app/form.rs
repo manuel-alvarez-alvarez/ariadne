@@ -453,8 +453,8 @@ impl App {
             }
             _ => false,
         };
-        if answer_key && self.layout.borrow().question_waiting.is_some() {
-            self.reveal_live_question();
+        if answer_key && self.layout.borrow().item_waiting.is_some() {
+            self.reveal_live_item();
             return Some(Action::None);
         }
         let (question_id, all_fields) = match self.question()? {

@@ -344,7 +344,7 @@ struct Layout {
     blocks: Blocks,
     /// The row of the sign of new lines below the view, while it shows.
     sign: Option<u16>,
-    question_waiting: Option<u16>,
+    item_waiting: Option<u16>,
     /// The rows of the plan above the input.
     plan: Rect,
     /// The row of the strip of subagent links, and the columns of each link
@@ -475,11 +475,12 @@ pub struct App {
     /// Whether the last draw showed the whole call of the pending
     /// permission and its picked option, so that Enter may answer it.
     answerable: Cell<bool>,
+    permission_budget: Cell<usize>,
     /// The answers and picks of each open question.
     form: HashMap<String, FormState>,
-    /// The question selected by the user, retained when the input takes focus.
-    live_question: Option<String>,
-    reveal_question: Cell<bool>,
+    /// The selected question or permission, retained when the input takes focus.
+    live_item: Option<String>,
+    reveal_item: Cell<bool>,
     /// The forms of the open questions, by question id.
     forms: HashMap<String, QuestionDto>,
     /// The questions the host was asked about once already.
@@ -554,9 +555,10 @@ impl App {
             dismissed: false,
             picked: (String::new(), None),
             answerable: Cell::new(false),
+            permission_budget: Cell::new(0),
             form: HashMap::new(),
-            live_question: None,
-            reveal_question: Cell::new(false),
+            live_item: None,
+            reveal_item: Cell::new(false),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
             question_failures: 0,
@@ -980,7 +982,7 @@ impl App {
     /// The rows of a subagent's tab, with the read and search calls folded
     /// into groups as in main.
     fn tab_entries<'a>(&'a self, subagent: &SubagentStepDto) -> Vec<Entry<'a>> {
-        grouped(
+        self.grouped(
             self.tab_steps(subagent)
                 .into_iter()
                 .map(|step| (0, step))
@@ -991,13 +993,16 @@ impl App {
     /// The rows of an open turn: its shown steps, with the read and search
     /// calls folded into groups.
     fn entries<'a>(&'a self, turn: &'a TurnDto) -> Option<Vec<Entry<'a>>> {
-        Some(grouped(self.shown_steps(turn)?))
+        Some(self.grouped(self.shown_steps(turn)?))
     }
 
     /// Every item the cursor can be on, in screen order: each turn, and the
     /// steps of each open turn under it. In a subagent's tab, its steps.
     fn items(&self) -> Vec<Item> {
-        if self.turns().iter().any(segmented) || !self.lane_turns.is_empty() {
+        if self.turns().iter().any(segmented)
+            || !self.lane_turns.is_empty()
+            || self.permission().is_some()
+        {
             return self.transcript_items();
         }
         let mut items = Vec::new();
@@ -1121,12 +1126,85 @@ impl App {
             .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
     }
 
+    fn pending_for_step<'a>(
+        &'a self,
+        turn: &str,
+        step: &'a StepDto,
+    ) -> Option<&'a PermissionStepDto> {
+        let permission = match step {
+            StepDto::Permission(p) => Some(p),
+            StepDto::ToolCall(call) => call
+                .permission
+                .as_deref()
+                .and_then(|id| self.permission_of(turn, id)),
+            _ => None,
+        };
+        permission.filter(|p| p.state == PermissionState::Pending)
+    }
+
+    fn grouped<'a>(&self, steps: Vec<(usize, &'a StepDto)>) -> Vec<Entry<'a>> {
+        let mut entries = Vec::new();
+        let mut ordinary = Vec::new();
+        for (depth, step) in steps {
+            if self
+                .pending_for_step(crate::trajectory::step_turn(step), step)
+                .is_some()
+            {
+                entries.extend(grouped(std::mem::take(&mut ordinary)));
+                entries.push(Entry::Step(depth, step));
+            } else {
+                ordinary.push((depth, step));
+            }
+        }
+        entries.extend(grouped(ordinary));
+        entries
+    }
+
+    fn pending_permissions(&self) -> Vec<&PermissionStepDto> {
+        let mut permissions: Vec<_> = self
+            .turns()
+            .iter()
+            .flat_map(|turn| self.held_steps(&turn.id))
+            .filter_map(|step| match step {
+                StepDto::Permission(p) if p.state == PermissionState::Pending => Some(p),
+                _ => None,
+            })
+            .collect();
+        permissions.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
+        permissions.dedup_by(|a, b| a.id == b.id);
+        permissions
+    }
+
+    fn live_step(&self) -> Option<(String, String, String)> {
+        if !self.question_has_keys()
+            && let Some(p) = self.permission()
+        {
+            let (lane, id) = self
+                .held_steps(&p.turn_id)
+                .find_map(|step| match step {
+                    StepDto::ToolCall(call) if call.permission.as_deref() == Some(&p.id) => {
+                        Some((call.lane.clone(), call.id.clone()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| (p.lane.clone(), p.id.clone()));
+            return Some((p.turn_id.clone(), lane, id));
+        }
+        let (q, _) = self.question()?;
+        Some((q.turn_id.clone(), q.lane.clone(), q.id.clone()))
+    }
+
     /// The pending permission, while the session can still be answered.
     fn permission(&self) -> Option<&PermissionStepDto> {
         if self.has_ended() {
             return None;
         }
-        self.view.as_ref()?.waiting_permission()
+        let permissions = self.pending_permissions();
+        permissions
+            .iter()
+            .copied()
+            .find(|p| self.live_item.as_deref() == Some(&p.id))
+            .or_else(|| permissions.first().copied())
     }
 
     /// The open questions of the session, oldest first.
@@ -1156,7 +1234,7 @@ impl App {
         let question = questions
             .iter()
             .copied()
-            .find(|q| self.live_question.as_deref() == Some(&q.request_id))
+            .find(|q| self.live_item.as_deref() == Some(&q.request_id))
             .or_else(|| questions.first().copied())?;
         let form = self.forms.get(&question.request_id).map(|form| {
             (
@@ -1171,31 +1249,40 @@ impl App {
     fn question_has_keys(&self) -> bool {
         self.question().is_some_and(|(question, _)| {
             self.permission().is_none()
-                || self.live_question.as_deref() == Some(question.request_id.as_str())
+                || self.live_item.as_deref() == Some(question.request_id.as_str())
         })
     }
 
-    /// Keep a question live when the cursor leaves it.
-    fn activate_question(&mut self) {
-        if let Some(Item::Step { step, .. }) = &self.cursor
-            && let Some(question) = self.open_questions().into_iter().find(|q| &q.id == step)
-        {
-            self.live_question = Some(question.request_id.clone());
+    /// Keep the selected question or permission live when the cursor leaves it.
+    fn activate_item(&mut self) {
+        self.layout.borrow_mut().item_waiting = None;
+        let Some(Item::Step { turn, step }) = &self.cursor else {
+            return;
+        };
+        if let Some(id) = self.pending_permissions().into_iter().find_map(|p| {
+            let on_call = self.held_steps(turn).any(|held| matches!(held,
+                StepDto::ToolCall(call) if &call.id == step && call.permission.as_deref() == Some(&p.id)));
+            (&p.id == step || on_call).then(|| p.id.clone())
+        }) {
+            self.live_item = Some(id);
+            if let Some(p) = self.permission() {
+                self.picked = (p.id.clone(), safe_pick(p));
+            }
+        } else if let Some(q) = self.open_questions().into_iter().find(|q| &q.id == step) {
+            self.live_item = Some(q.request_id.clone());
         }
     }
 
-    /// Return to the tab and turn that contain the live question.
-    fn reveal_live_question(&mut self) {
-        let Some((question, _)) = self.question() else {
+    /// Return to the tab and turn that contain the live item.
+    fn reveal_live_item(&mut self) {
+        let Some((turn, lane, _)) = self.live_step() else {
             return;
         };
-        let turn = question.turn_id.clone();
-        let lane = question.lane.clone();
         let tab = (lane != MAIN_LANE && self.has_tab(&lane)).then_some(lane);
         self.show(tab);
         self.open.insert(Item::Turn(turn));
         self.reveal.set(false);
-        self.reveal_question.set(true);
+        self.reveal_item.set(true);
     }
 
     /// Handle one terminal event other than a resize. The caller does what
@@ -1322,7 +1409,7 @@ impl App {
             Zone::Input => self.input_key(key),
             Zone::Transcript => {
                 let action = self.transcript_key(key);
-                self.activate_question();
+                self.activate_item();
                 action
             }
         }
@@ -1339,7 +1426,17 @@ impl App {
             return action;
         }
 
-        if let Some(permission) = self.permission() {
+        if !self.question_has_keys()
+            && let Some(permission) = self.permission()
+        {
+            if matches!(
+                key.code,
+                KeyCode::Up | KeyCode::Down | KeyCode::Char('1'..='9') | KeyCode::Enter
+            ) && self.layout.borrow().item_waiting.is_some()
+            {
+                self.reveal_live_item();
+                return Action::None;
+            }
             let count = permission.options.len();
             let picked = self.picked.1;
             match key.code {
@@ -1360,7 +1457,9 @@ impl App {
                     return Action::None;
                 }
                 KeyCode::Enter => {
-                    if !self.answerable.get() {
+                    // The daemon holds one receiver for the session and an answer
+                    // names no request, so two pending permissions cannot be told apart.
+                    if !self.answerable.get() || self.pending_permissions().len() > 1 {
                         return Action::None;
                     }
                     return match picked.and_then(|at| permission.options.get(at)) {
@@ -1422,7 +1521,7 @@ impl App {
         {
             self.cursor = self.end(true);
         }
-        self.activate_question();
+        self.activate_item();
         self.reveal.set(true);
     }
 
@@ -1546,7 +1645,7 @@ impl App {
             (Some(at), false) => Some(at.saturating_sub(1)),
         };
         self.cursor = next.and_then(|at| items.get(at).cloned());
-        self.activate_question();
+        self.activate_item();
         self.reveal.set(true);
     }
 
@@ -1678,8 +1777,8 @@ impl App {
                     }
                     return Action::None;
                 }
-                if self.layout.borrow().question_waiting == Some(mouse.row) {
-                    self.reveal_live_question();
+                if self.layout.borrow().item_waiting == Some(mouse.row) {
+                    self.reveal_live_item();
                     return Action::None;
                 }
                 // A click on the sign of new lines returns to the end.
@@ -1710,7 +1809,7 @@ impl App {
                     Some(Some((item, head, more))) => {
                         self.zone = Zone::Transcript;
                         self.cursor = Some(item.clone());
-                        self.activate_question();
+                        self.activate_item();
                         if more {
                             self.whole.insert(item);
                         } else if head {
@@ -1776,8 +1875,7 @@ fn lane_of(step: &StepDto) -> &str {
     }
 }
 
-/// `steps` without each permission that was answered for a call among
-/// them: it is a mark on the row of its call.
+/// `steps` without each permission whose call carries its picker or answer mark.
 fn unmarked(steps: Vec<&StepDto>) -> Vec<&StepDto> {
     let calls: HashSet<&str> = steps
         .iter()
@@ -1790,8 +1888,7 @@ fn unmarked(steps: Vec<&StepDto>) -> Vec<&StepDto> {
         .into_iter()
         .filter(|step| {
             !matches!(step, StepDto::Permission(permission)
-                if permission.state != PermissionState::Pending
-                    && calls.contains(permission.id.as_str()))
+                if calls.contains(permission.id.as_str()))
         })
         .collect()
 }
