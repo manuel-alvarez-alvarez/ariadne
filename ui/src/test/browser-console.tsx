@@ -1,0 +1,300 @@
+/**
+ * The turn console in a real browser, at a fixed size, for the tests that
+ * measure its layout (`*.browser.test.tsx`). The daemon is the `fetch` stub of
+ * `browser-setup.ts` and the `EventSource` stand-in of `event-source.ts`: a test
+ * fills the replies below and emits the trajectory on the stream.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { act, render, screen } from "@testing-library/react"
+import { useState } from "react"
+import { MemoryRouter } from "react-router-dom"
+import { expect } from "vitest"
+import type { StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { consoleViewKey, updateViewState } from "@/features/sessions/console/console-view-state"
+import { TrajectoryConsole } from "@/features/sessions/trajectory/trajectory-console"
+
+import { daemonFetch } from "./browser-setup"
+import { latestSource, stubEventSource } from "./event-source"
+import { anUpdate, aSnapshot, aToolStep, aTurn, text } from "./trajectory"
+
+const DAEMON = "http://127.0.0.1:7676"
+
+export const SESSION_ID = "01JSESSBROWSER000000000001"
+/** A second session the same console can show. */
+export const OTHER_SESSION_ID = "01JSESSBROWSER000000000002"
+
+/** What the stub daemon answers, filled by a test before it acts. */
+export type Replies = {
+  /** The typed detail of a tool call step, by step id. */
+  details: Record<string, unknown>
+  /** The whole answer of a step's detail route, by step id, where a test reads each call. */
+  items: Record<string, (raw: boolean) => Response | Promise<Response>>
+  /** The pages of older turns, in the order the console asks for them. */
+  older: TrajectorySnapshotDto[]
+  /** The steps of a turn, by turn id: one page holds them all. */
+  steps: Record<string, StepDto[]>
+  /** A reply the test holds back, by path end: it answers when the test resolves it. */
+  held: Record<string, Promise<void>>
+}
+
+export function stubDaemon(): Replies {
+  const replies: Replies = { details: {}, items: {}, older: [], steps: {}, held: {} }
+  stubEventSource()
+  daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const url = new URL(request.url)
+    const path = url.pathname.replace(/^\/v1\/sessions\/[^/]+/, "")
+    for (const [end, wait] of Object.entries(replies.held)) if (path.endsWith(end)) await wait
+    const item = path.match(/^\/trajectory\/items\/([^/]+)$/)?.[1]
+    const answer = item ? replies.items[item] : undefined
+    if (answer) return answer(url.searchParams.get("raw") === "true")
+    if (item) {
+      const detail = replies.details[item]
+      if (!detail) return new Response(null, { status: 404 })
+      return Response.json({
+        id: item,
+        tool_call_id: "call",
+        title: "call",
+        status: "completed",
+        detail_rev: 1,
+        detail,
+      })
+    }
+    const turn = path.match(/^\/trajectory\/turns\/([^/]+)\/steps$/)?.[1]
+    if (turn) return Response.json({ steps: replies.steps[turn] ?? [], earlier_steps: 0 })
+    if (path === "/trajectory") {
+      const page = replies.older.shift()
+      return page ? Response.json(page) : new Response(null, { status: 404 })
+    }
+    if (path === "/questions") return Response.json([])
+    return new Response(null, { status: 204 })
+  })
+  return replies
+}
+
+/** The box the console fills, as a session panel gives it. */
+const BOX = { width: 560, height: 480 }
+
+/** The switches of the frame: one unmounts the console, as a change of tab does, one picks its session. */
+let frame: { show: (shown: boolean) => void; pick: (sessionId: string) => void } = {
+  show: () => {},
+  pick: () => {},
+}
+
+function Frame({ status }: { status: "running" | "idle" }) {
+  const [shown, show] = useState(true)
+  const [sessionId, pick] = useState(SESSION_ID)
+  frame = { show, pick }
+  return (
+    <div style={{ width: BOX.width, height: BOX.height, display: "flex" }}>
+      {shown ? (
+        <TrajectoryConsole
+          host="local"
+          sessionId={sessionId}
+          status={status}
+          className="h-full w-full"
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** Mount the console, open its stream and send `snapshot` on it. */
+export function mountConsole(snapshot: TrajectorySnapshotDto, status: "running" | "idle" = "idle") {
+  // The kept views live in memory for the whole file: each test starts on none.
+  for (const id of [SESSION_ID, OTHER_SESSION_ID])
+    updateViewState(consoleViewKey("local", DAEMON, id), {
+      draft: "",
+      failed: [],
+      scrollTop: 0,
+      following: true,
+      oldest: undefined,
+      anchor: undefined,
+      blockFolds: {},
+      rowFolds: {},
+      runReads: {},
+      turnEarlier: {},
+    })
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider delay={0}>
+        <MemoryRouter>
+          <Frame status={status} />
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  return open(snapshot)
+}
+
+/** Unmount the console and mount it again with the stream's new snapshot. */
+export function mountAgain(snapshot: TrajectorySnapshotDto) {
+  act(() => frame.show(false))
+  act(() => frame.show(true))
+  return open(snapshot)
+}
+
+/** Show another session in the same console, and send `snapshot` on its stream. */
+export function showSession(sessionId: string, snapshot: TrajectorySnapshotDto) {
+  act(() => frame.pick(sessionId))
+  return open(snapshot)
+}
+
+/** Open the newest stream, as the daemon accepts it, and send `snapshot` on it. */
+export function open(snapshot: TrajectorySnapshotDto) {
+  const source = latestSource()
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", snapshot)
+  })
+  return source
+}
+
+export function transcript(): HTMLElement {
+  return screen.getByRole("log", { name: "Console transcript" })
+}
+
+/** The top of `element`, in CSS pixels from the top of the transcript box. */
+export function offset(element: Element): number {
+  return element.getBoundingClientRect().top - transcript().getBoundingClientRect().top
+}
+
+/** The distance from the end of the transcript box, in CSS pixels. */
+export function fromEnd(): number {
+  const box = transcript()
+  return box.scrollHeight - box.clientHeight - box.scrollTop
+}
+
+/** Wait for the browser to draw `count` frames: the layout settles, and the observers report. */
+export async function frames(count = 3): Promise<void> {
+  for (let index = 0; index < count; index += 1)
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+}
+
+/** A reply the test answers by hand: `release` lets it through. */
+export function holdBack(): { wait: Promise<void>; release: () => void } {
+  let release = () => {}
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { wait, release }
+}
+
+/** `count` numbered lines of text. */
+export const lines = (count: number, word = "line") =>
+  Array.from({ length: count }, (_, index) => `${word} ${index + 1}`).join("\n")
+
+/** Turns that fill the box: each is taller than a third of it. */
+export function filler(count = 6, from = 1): TurnDto[] {
+  return Array.from({ length: count }, (_, index) =>
+    aTurn({ answer: text(`Answer ${from + index}\n\n${lines(4, "detail")}`) }),
+  )
+}
+
+/** A run segment of `steps` ended steps, from `first`. */
+export function aRun(
+  first: StepDto,
+  steps = 1,
+): Extract<TurnDto["segments"][number], { type: "run" }> {
+  return {
+    type: "run",
+    id: first.id,
+    before: null,
+    steps,
+    completed: steps,
+    failed: 0,
+    cancelled: 0,
+    interrupted: 0,
+    running: 0,
+    messages: 0,
+    questions: 0,
+    started_at: "2026-11-14T10:00:00Z",
+    ended_at: "2026-11-14T10:00:17Z",
+  }
+}
+
+/** The article of a turn. */
+export function article(turn: TurnDto): HTMLElement {
+  const found = transcript().querySelector<HTMLElement>(`[data-turn-id="${turn.id}"]`)
+  if (!found) throw new Error(`turn ${turn.id} is not drawn`)
+  return found
+}
+
+/** The row of a step. */
+export function row(step: StepDto): HTMLElement {
+  const found = transcript().querySelector<HTMLElement>(`button[data-step-id="${step.id}"]`)
+  if (!found) throw new Error(`step ${step.id} has no row`)
+  return found
+}
+
+/** A named section of an open step detail. */
+export function section(step: StepDto, name: string): HTMLElement {
+  const found = transcript().querySelector<HTMLElement>(
+    `[data-step-detail="${step.id}"] [data-section="${name}"]`,
+  )
+  if (!found) throw new Error(`step ${step.id} has no section ${name}`)
+  return found
+}
+
+/** The Jump to latest button, while it shows. */
+export function jump() {
+  return screen.queryByRole("button", { name: /Jump to latest/ })
+}
+
+/** The turn whose article crosses the top edge of the box, and its offset. */
+export function turnAtTop(turns: TurnDto[]): { turn: TurnDto; at: number } {
+  const top = transcript().getBoundingClientRect().top
+  for (const turn of turns) {
+    const box = article(turn).getBoundingClientRect()
+    if (box.bottom > top) return { turn, at: box.top - top }
+  }
+  throw new Error("no turn crosses the top edge")
+}
+
+/** The share of a turn above the top edge of the box. */
+export function shareAbove(turn: TurnDto): number {
+  return -offset(article(turn)) / article(turn).getBoundingClientRect().height
+}
+
+/**
+ * The same place on the screen: WebKit keeps a whole-pixel scroll offset
+ * under rows laid out in fractions of a pixel, so a place can round by 1 px.
+ */
+export function expectNear(actual: number, expected: number) {
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1)
+}
+
+/** The reader scrolls the box by `by` CSS pixels. */
+export async function scrollBy(by: number) {
+  transcript().scrollTop += by
+  await frames()
+}
+
+let rev = 1
+
+/** The stream sends the ops of one new revision. */
+export async function stream(ops: Parameters<typeof anUpdate>[1]) {
+  rev += 1
+  act(() => latestSource().emit("update", anUpdate(rev, ops)))
+  await frames()
+}
+
+/** The stream adds one tool call step to `turn`. */
+export function streamStep(turn: TurnDto) {
+  return stream([{ op: "item_upsert", step: aToolStep(turn.id) }])
+}
+
+/** A running session: turns that fill the box, and the running turn at the end. */
+export async function runningSession() {
+  stubDaemon()
+  const earlier = filler()
+  const running = aTurn({ state: "running", ended_at: null, answer: [] })
+  mountConsole(aSnapshot([...earlier, running]), "running")
+  await frames()
+  return { earlier, running }
+}

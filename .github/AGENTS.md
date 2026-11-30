@@ -12,7 +12,9 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   --doc --workspace`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `scripts/check-unused-rust` and `scripts/check-migrations.sh`,
   on Ubuntu and macOS; `ui` runs `npm run lint`, `npm run typecheck`, `npm
-  run check:unused`, `npm run check:audit` and `npm test` under `ui/`;
+  run check:unused`, `npm run check:audit`, `npm test` and, after `npx
+  playwright install --with-deps chromium webkit`, `npm run test:browser`
+  under `ui/`;
   `dashboard` runs the same five commands under `ui/dashboard/`, its own
   npm package; `tauri` runs `cargo check` under `ui/src-tauri` on Ubuntu and
   macOS.
@@ -131,7 +133,7 @@ It prints removed paths and keeps ignored artifacts.
 If untracked nested repositories remain, it names each directory and refuses the push.
 Move or remove each directory by hand. The hook never forces their deletion.
 It refuses the push if HEAD or tracked files change during checks.
-This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, and `npm run build`.
+This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard.
 Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
 Other branch pushes retain scoped checks. Only those pushes omit the slow test suites.

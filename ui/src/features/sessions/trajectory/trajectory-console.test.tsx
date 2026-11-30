@@ -392,7 +392,7 @@ function sizeLog(log: HTMLElement, state: { height: () => number; top: number })
   })
 }
 
-it("loads older turns at the top and keeps the reader's place", async () => {
+it("loads older turns at the top", async () => {
   // Made oldest first: each id sorts after the ones made before it.
   const older = aTurn({ answer: text("older answer") })
   const newest = aTurn({ answer: text("newest answer") })
@@ -411,7 +411,6 @@ it("loads older turns at the top and keeps the reader's place", async () => {
   await within(transcript()).findByText("older answer")
   const read = requests.find((one) => one.path === `/v1/sessions/${SESSION_ID}/trajectory`)
   expect(read?.query.get("before")).toBe(newest.id)
-  expect(state.top).toBe(400)
   const turns = within(transcript()).getAllByRole("article")
   expect(turns.map((one) => one.dataset.turnId)).toEqual([older.id, newest.id])
 })
@@ -436,30 +435,6 @@ it("reads older turns from the history it holds, not from an old turn the stream
   const read = requests.find((one) => one.path === `/v1/sessions/${SESSION_ID}/trajectory`)
   expect(read?.query.get("before")).toBe(newest.id)
   expect(within(transcript()).queryByText("old answer")).toBeNull()
-})
-
-it("follows the newest output, and offers Jump to latest once the reader scrolls away", async () => {
-  const user = userEvent.setup({ delay: null })
-  const turn = aTurn({ state: "running", ended_at: null })
-  const { source } = renderConsole(aSnapshot([turn]), "running")
-  // Each new step adds a row under the others.
-  const rows = () => transcript().querySelectorAll("[data-step-id]").length
-  const state = { height: () => 1000 + 20 * rows(), top: 0 }
-  sizeLog(transcript(), state)
-
-  act(() => source.emit("update", anUpdate(2, [{ op: "item_upsert", step: aToolStep(turn.id) }])))
-  expect(state.top).toBe(state.height())
-
-  state.top = 100
-  fireEvent.scroll(transcript())
-  act(() => source.emit("update", anUpdate(3, [{ op: "item_upsert", step: aToolStep(turn.id) }])))
-  expect(state.top).toBe(100)
-  screen.getByText("New output")
-  expect(screen.getByRole("button", { name: /Jump to latest/ }).textContent).toBe("New output")
-
-  await user.click(screen.getByRole("button", { name: /Jump to latest/ }))
-  expect(state.top).toBe(state.height())
-  expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull()
 })
 
 it("replaces the state on a reconnect and shows no item two times", () => {
@@ -622,27 +597,6 @@ it("says a failed read of the questions, and reads them again on Retry", async (
   )
   within(card).getByRole("button", { name: /sqlite/ })
   expect(within(transcript()).queryByText(/Could not read the open questions/)).toBeNull()
-})
-
-it("loads older turns while the turns fit the box and no scroll can reach the top", async () => {
-  // Made oldest first: each id sorts after the ones made before it.
-  const older = aTurn({ answer: text("older answer") })
-  const newest = aTurn({ answer: text("newest answer") })
-  reply("GET", "/trajectory", Response.json(aSnapshot([older], { rev: 0, has_older: false })))
-  const client = vi
-    .spyOn(HTMLElement.prototype, "clientHeight", "get")
-    .mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute("role") === "log" ? 200 : 0
-    })
-  try {
-    renderConsole(aSnapshot([newest], { has_older: true }))
-
-    await within(transcript()).findByText("older answer")
-    const read = requests.find((one) => one.path === `/v1/sessions/${SESSION_ID}/trajectory`)
-    expect(read?.query.get("before")).toBe(newest.id)
-  } finally {
-    client.mockRestore()
-  }
 })
 
 it("draws every part with the app's tokens, shared cards included, in both themes", async () => {

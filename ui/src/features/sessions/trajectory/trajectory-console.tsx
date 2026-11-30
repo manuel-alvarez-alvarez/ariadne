@@ -14,8 +14,8 @@
  * console closes the slash-command list, else cancels a running turn.
  *
  * A scroll to the top loads the older whole turns. The transcript moves
- * only when the reader moves it, or while the reader follows the newest
- * output at the end (`reader-place.ts`): content that loads above, a step
+ * only when the reader moves it, or while the view follows the newest
+ * output at the end (`scroll-engine.ts`): content that loads above, a step
  * that ends and a block that opens or closes keep the rows in view where they
  * were. `Jump to latest` shows once the reader scrolls away, marked `New
  * output` once new content arrives under the view.
@@ -38,6 +38,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react"
 import { toast } from "sonner"
 
@@ -87,9 +88,9 @@ import { StepWorkspace } from "./full-view"
 import { PermissionCard } from "./permission-card"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
 import { AnswerBar } from "./question-message"
-import { type KeptPlace, ReaderPlace } from "./reader-place"
 import { ViewKeyContext } from "./row-folds"
 import { runSteps } from "./run-order"
+import { ScrollEngine, type ScrollPlace } from "./scroll-engine"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
 import { groupSteps } from "./step-groups"
 import {
@@ -241,26 +242,26 @@ function TrajectoryPane({
   const [menuOpen, setMenuOpen] = useState(false)
   const [switchOpen, setSwitchOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
-  const [away, setAway] = useState(false)
-  const [unread, setUnread] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const log = useRef<HTMLDivElement>(null)
+  const rows = useRef<HTMLDivElement>(null)
+  const spacer = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const caret = useRef<number | null>(null)
   /** The place a pane mounted again puts back, once it loaded back to the oldest turn kept. */
-  const restore = useRef<(KeptPlace & { oldest?: string }) | null>(null)
-  const place = useRef<ReaderPlace | null>(null)
-  if (!place.current) {
+  const restore = useRef<KeptRestore | null>(null)
+  const engineRef = useRef<ScrollEngine | null>(null)
+  if (!engineRef.current) {
     // Read before the first drawing, which would else follow and keep that.
-    place.current = new ReaderPlace()
-    restore.current = keptRestore(place.current, readViewState(key))
+    engineRef.current = new ScrollEngine(key)
+    restore.current = keptRestore(readViewState(key))
   }
+  const engine = engineRef.current
+  const scroll = useSyncExternalStore(engine.subscribe, engine.state)
   /** True from a stream update until the transcript is drawn with it. */
   const streamed = useRef(false)
   /** A block that grows from the stream after its update, such as a step detail read again. */
-  const noteStreamed = useCallback(() => {
-    streamed.current = true
-  }, [])
+  const noteStreamed = useCallback(() => engine.noteStream(), [engine])
   const collapseButton = useRef<HTMLButtonElement>(null)
   /** Bumped by each snapshot, so a page asked for before it is dropped. */
   const generation = useRef(0)
@@ -298,9 +299,8 @@ function TrajectoryPane({
     // The view this session's console kept: its folds and the reader's place.
     const kept = readViewState(consoleViewKey(host, baseUrl ?? "", sessionId))
     setOpen(openFolds(kept.blockFolds))
-    if (place.current) restore.current = keptRestore(place.current, kept)
-    setAway(!kept.following)
-    setUnread(false)
+    engine.setKey(consoleViewKey(host, baseUrl ?? "", sessionId))
+    restore.current = keptRestore(kept)
     setLoads({})
     setQuestions([])
     setForms({})
@@ -336,7 +336,7 @@ function TrajectoryPane({
       questionReads.current += 1
       stream.stop()
     }
-  }, [host, baseUrl, unreachable, sessionId, readQuestions])
+  }, [host, baseUrl, unreachable, sessionId, readQuestions, engine])
 
   // A question the stream brings that the last read did not list is read again.
   const unlisted = state.turns.some((turn) =>
@@ -404,77 +404,24 @@ function TrajectoryPane({
   const suggestions = live && !pending && !dismissed ? suggest(commands, draft, cursor) : undefined
   const pickedSuggestion = Math.min(suggested, Math.max((suggestions?.length ?? 1) - 1, 0))
 
-  /** Keep the reader's place for a pane mounted again, where it moved. */
-  const keepPlace = useCallback(() => {
-    const reader = place.current
-    if (!reader || restore.current) return
-    const now = readViewState(keyRef.current)
-    const kept = reader.kept()
-    if (
-      now.following !== reader.following ||
-      now.scrollTop !== kept.scrollTop ||
-      now.anchor?.key !== kept.anchor?.key ||
-      now.anchor?.offset !== kept.anchor?.offset
-    )
-      updateViewState(keyRef.current, { ...kept, following: reader.following })
-  }, [])
-
-  /** Put the reader's place back after a change, and say whether new output came under the view. */
-  const settle = useCallback(
-    (fromStream: boolean) => {
-      const reader = place.current
-      if (!reader || log.current?.closest("[hidden]")) return
-      reader.attach(log.current)
-      const grew = reader.settle(fromStream)
-      setAway(!reader.following)
-      if (reader.following) setUnread(false)
-      else if (fromStream && grew > 0.5 && !restore.current) setUnread(true)
-      keepPlace()
-    },
-    [keepPlace],
-  )
-
-  // Each drawing of the transcript puts the place back: the newest output
-  // while the reader follows, else the row the reader reads.
+  // A stream update is drawn: what it grows under a held view is new output.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new state is a drawing
   useLayoutEffect(() => {
-    const fromStream = streamed.current
+    if (!streamed.current) return
     streamed.current = false
-    settle(fromStream)
-  })
+    engine.noteStream()
+  }, [engine, state])
 
-  // A panel that is resized, or a block that grows or shrinks after it is
-  // drawn, keeps the place too.
-  const resizes = useRef<ResizeObserver | null>(null)
-  useEffect(() => {
-    if (typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => {
-      // A block that grew from the stream told so before the box laid it out.
-      const fromStream = streamed.current
-      streamed.current = false
-      settle(fromStream)
-    })
-    resizes.current = observer
-    return () => {
-      observer.disconnect()
-      resizes.current = null
-    }
-  }, [settle])
+  // The engine watches the transcript box while it is drawn. A new session
+  // draws a new box.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new key draws a new box
   useLayoutEffect(() => {
-    const el = log.current
-    const observer = resizes.current
-    if (!el || !observer) return
-    observer.observe(el)
-    for (const inner of Array.from(el.children)) observer.observe(inner)
-  })
+    engine.attach(log.current, rows.current, spacer.current)
+    return () => engine.attach(null, null, null)
+  }, [engine, key])
 
   function jumpToLatest() {
-    const reader = place.current
-    if (!reader) return
-    reader.attach(log.current)
-    reader.follow()
-    setAway(false)
-    setUnread(false)
-    updateViewState(keyRef.current, { following: true })
+    engine.follow()
   }
 
   const loadOlder = useCallback(async () => {
@@ -493,7 +440,6 @@ function TrajectoryPane({
       )
       if (generation.current !== mine) return
       loadingOlder.current = false
-      place.current?.keepAbove()
       setState((current) => prependTurns(current, page))
       const reached = page.turns[0]?.id
       const kept = readViewState(keyRef.current).oldest
@@ -508,13 +454,21 @@ function TrajectoryPane({
   }, [host, sessionId])
 
   // Turns that fit the box leave no scroll to reach the top with: while older
-  // turns exist, they load until the box scrolls or the session starts. A
-  // box with no height yet is not on screen, and waits.
-  useLayoutEffect(() => {
-    const el = log.current
-    if (!el || history.state !== "idle" || !state.hasOlder || state.cursor === undefined) return
-    if (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight) void loadOlder()
-  })
+  // turns exist, they load until the box scrolls or the session starts. The
+  // engine tells after each measure; a box with no height yet is not on
+  // screen, and is not measured.
+  const historyState = useRef(history.state)
+  historyState.current = history.state
+  useEffect(() => {
+    engine.onMeasure = (fits) => {
+      const now = latest.current
+      if (fits && historyState.current === "idle" && now.hasOlder && now.cursor !== undefined)
+        void loadOlder()
+    }
+    return () => {
+      engine.onMeasure = null
+    }
+  }, [engine, loadOlder])
 
   // A pane mounted again loads back to the oldest turn it had loaded, then
   // puts the reader's place back, so the place holds the same turns.
@@ -536,8 +490,7 @@ function TrajectoryPane({
       if (history.state !== "error") return
     }
     restore.current = null
-    place.current?.attach(el)
-    place.current?.restore(back)
+    engine.restore(back)
   })
 
   /** Load a page of a turn's steps: its last ones, or with `before` the ones older than that step. */
@@ -611,76 +564,61 @@ function TrajectoryPane({
     })
   }, [])
 
-  const findTarget = useRef<string | null>(null)
-  const revealMatch = useCallback((id: string) => {
-    const state = latest.current
-    const turn = state.turns.find(
-      (turn) =>
-        id.startsWith(`${turn.id}:`) ||
-        [
-          ...foldSteps(turn, state.pages[turn.id]).steps,
-          ...turn.shown,
-          ...turn.attention,
-          ...turn.notices,
-        ].some((step) => step.id === id),
-    )
-    if (!turn) return
-    const key = keyRef.current
-    const kept = readViewState(key)
-    const blocks = { ...kept.blockFolds, [turn.id]: false }
-    const rows = { ...kept.rowFolds }
-    const steps = foldSteps(turn, state.pages[turn.id]).steps
-    for (const segment of turn.segments) {
-      if (
-        segment.type === "run" &&
-        runSteps(steps, segment, turn.segments).some((step) => step.id === id)
+  const revealMatch = useCallback(
+    (id: string) => {
+      const state = latest.current
+      const turn = state.turns.find(
+        (turn) =>
+          id.startsWith(`${turn.id}:`) ||
+          [
+            ...foldSteps(turn, state.pages[turn.id]).steps,
+            ...turn.shown,
+            ...turn.attention,
+            ...turn.notices,
+          ].some((step) => step.id === id),
       )
-        blocks[segment.id] = false
-    }
-    // RunView groups its running steps apart from the others, so a group
-    // starts at a different step than in the whole list: open each.
-    const running = (step: (typeof steps)[number]) =>
-      (step.type === "tool_call" && step.status === "running") ||
-      (step.type === "subagent" && (!step.state || step.state === "running"))
-    for (const list of [steps, steps.filter((step) => !running(step)), steps.filter(running)]) {
-      for (const entry of groupSteps(list)) {
-        if (entry.type === "group" && entry.steps.some((step) => step.id === id))
-          rows[`group:${entry.steps[0]?.id}`] = true
+      if (!turn) return
+      const key = keyRef.current
+      const kept = readViewState(key)
+      const blocks = { ...kept.blockFolds, [turn.id]: false }
+      const rows = { ...kept.rowFolds }
+      const steps = foldSteps(turn, state.pages[turn.id]).steps
+      for (const segment of turn.segments) {
+        if (
+          segment.type === "run" &&
+          runSteps(steps, segment, turn.segments).some((step) => step.id === id)
+        )
+          blocks[segment.id] = false
       }
-    }
-    rows[`step:${id}`] = true
-    findTarget.current = id.startsWith(`${turn.id}:`)
-      ? `data-turn-id=${turn.id}`
-      : `data-step-id=${id}`
-    updateViewState(key, { blockFolds: blocks, rowFolds: rows, following: false })
-    setOpen(openFolds(blocks))
-  }, [])
-  useLayoutEffect(() => {
-    const target = findTarget.current
-    if (!target || !log.current) return
-    const at = target.indexOf("=")
-    const node = log.current.querySelector<HTMLElement>(
-      `[${target.slice(0, at)}="${CSS.escape(target.slice(at + 1))}"]`,
-    )
-    if (!node) {
-      findTarget.current = null
-      return
-    }
-    for (const old of log.current.querySelectorAll("[data-find-match]")) {
-      old.removeAttribute("data-find-match")
-      old.classList.remove("ring-2", "ring-ring")
-    }
-    node.setAttribute("data-find-match", "true")
-    node.classList.add("ring-2", "ring-ring")
-    const reader = place.current
-    if (reader) {
-      reader.attach(log.current)
-      reader.restore({ scrollTop: log.current.scrollTop, anchor: { key: target, offset: 0 } })
-      keepPlace()
-      setAway(true)
-    }
-    findTarget.current = null
-  })
+      // RunView groups its running steps apart from the others, so a group
+      // starts at a different step than in the whole list: open each.
+      const running = (step: (typeof steps)[number]) =>
+        (step.type === "tool_call" && step.status === "running") ||
+        (step.type === "subagent" && (!step.state || step.state === "running"))
+      for (const list of [steps, steps.filter((step) => !running(step)), steps.filter(running)]) {
+        for (const entry of groupSteps(list)) {
+          if (entry.type === "group" && entry.steps.some((step) => step.id === id))
+            rows[`group:${entry.steps[0]?.id}`] = true
+        }
+      }
+      rows[`step:${id}`] = true
+      updateViewState(key, { blockFolds: blocks, rowFolds: rows })
+      setOpen(openFolds(blocks))
+      // The match shows once its folds open and their rows load.
+      engine.reveal(
+        id.startsWith(`${turn.id}:`) ? `data-turn-id=${turn.id}` : `data-step-id=${id}`,
+        (node) => {
+          for (const old of log.current?.querySelectorAll("[data-find-match]") ?? []) {
+            old.removeAttribute("data-find-match")
+            old.classList.remove("ring-2", "ring-ring")
+          }
+          node.setAttribute("data-find-match", "true")
+          node.classList.add("ring-2", "ring-ring")
+        },
+      )
+    },
+    [engine],
+  )
 
   const earlierSteps = useCallback(
     (turnId: string, before?: string) => {
@@ -999,87 +937,84 @@ function TrajectoryPane({
           ref={log}
           role="log"
           aria-label="Console transcript"
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2 [overflow-anchor:none]"
+          className="min-h-0 flex-1 overflow-y-auto px-3 py-2 [overflow-anchor:none]"
           onScroll={(event) => {
-            const el = event.currentTarget
-            const reader = place.current
-            // The place's own scroll is not the reader leaving.
-            if (reader?.scrolled()) {
-              setAway(!reader.following)
-              if (reader.following) setUnread(false)
-              keepPlace()
-            }
-            if (el.scrollTop <= TOP_SLACK_PX) void loadOlder()
-          }}
-          onWheel={(event) => {
-            place.current?.wheeled(event.deltaY)
-            if (place.current && !place.current.following) setAway(true)
+            engine.scrolled()
+            if (event.currentTarget.scrollTop <= TOP_SLACK_PX) void loadOlder()
           }}
           onClickCapture={(event) => {
-            // A block the reader opens or closes keeps its head row in place.
-            const head = (event.target as Element).closest("[aria-expanded]")
-            if (head && event.currentTarget.contains(head)) place.current?.hold(head)
+            // A block the reader opens or closes keeps its head row in place,
+            // and so does a text whose folded lines the reader shows.
+            const target = event.target as Element
+            const head =
+              target.closest("[aria-expanded]") ??
+              target.closest("[data-fold-control]")?.closest("[data-section]")
+            if (head && event.currentTarget.contains(head)) engine.hold(head)
           }}
         >
-          <ViewKeyContext.Provider value={key}>
-            <StreamGrowthContext.Provider value={noteStreamed}>
-              {shown.map((turn) => (
-                <TurnView
-                  key={turn.id}
-                  host={host}
-                  sessionId={sessionId}
-                  turn={turn}
-                  page={state.pages[turn.id]}
-                  load={loads[turn.id] ?? IDLE}
-                  open={open[turn.id] === true}
-                  now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
-                  plans={finished.get(turn.id) ?? NO_PLANS}
-                  folds={open}
-                  onToggle={toggleFold}
-                  onEarlier={earlierSteps}
-                  forms={forms}
-                />
-              ))}
-              {state.queued.map((prompt) => (
-                <div key={prompt.id} data-block="prompt">
-                  <PromptBox text={prompt.text} queued />
-                </div>
-              ))}
-              {questionsError ? (
-                <div
-                  role="alert"
-                  className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
-                >
-                  Could not read the open questions: {questionsError}
-                  <IconButton
-                    size="icon-xs"
-                    icon={<RotateCcwIcon />}
-                    label="Retry"
-                    onClick={readQuestions}
+          <div ref={rows} className="space-y-3">
+            <ViewKeyContext.Provider value={key}>
+              <StreamGrowthContext.Provider value={noteStreamed}>
+                {shown.map((turn) => (
+                  <TurnView
+                    key={turn.id}
+                    host={host}
+                    sessionId={sessionId}
+                    turn={turn}
+                    page={state.pages[turn.id]}
+                    load={loads[turn.id] ?? IDLE}
+                    open={open[turn.id] === true}
+                    now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
+                    plans={finished.get(turn.id) ?? NO_PLANS}
+                    folds={open}
+                    onToggle={toggleFold}
+                    onEarlier={earlierSteps}
+                    forms={forms}
                   />
-                </div>
-              ) : null}
-              {failed.map((one) => (
-                <FailedMessage
-                  key={one.id}
-                  one={one}
-                  onRetry={() => retry(one)}
-                  onEdit={() => editFailed(one)}
-                />
-              ))}
-            </StreamGrowthContext.Provider>
-          </ViewKeyContext.Provider>
+                ))}
+                {state.queued.map((prompt) => (
+                  <div key={prompt.id} data-block="prompt">
+                    <PromptBox text={prompt.text} queued />
+                  </div>
+                ))}
+                {questionsError ? (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
+                  >
+                    Could not read the open questions: {questionsError}
+                    <IconButton
+                      size="icon-xs"
+                      icon={<RotateCcwIcon />}
+                      label="Retry"
+                      onClick={readQuestions}
+                    />
+                  </div>
+                ) : null}
+                {failed.map((one) => (
+                  <FailedMessage
+                    key={one.id}
+                    one={one}
+                    onRetry={() => retry(one)}
+                    onEdit={() => editFailed(one)}
+                  />
+                ))}
+              </StreamGrowthContext.Provider>
+            </ViewKeyContext.Provider>
+          </div>
+          {/* The room a held block needs where the rows under it are too short. */}
+          <div ref={spacer} aria-hidden />
         </div>
-        {away ? (
+        {scroll.following ? null : (
           <IconButton
             variant="secondary"
             icon={<ArrowDownIcon />}
             label="Jump to latest"
-            mark={unread ? "New output" : undefined}
+            mark={scroll.newOutput ? "New output" : undefined}
             onClick={jumpToLatest}
             className="absolute right-3 bottom-2 shadow-md"
           />
-        ) : null}
+        )}
       </StepWorkspace>
       <Composer
         fieldRef={field}
@@ -1139,13 +1074,12 @@ function turnsText(state: TrajectoryState): string {
     .join("\n\n")
 }
 
-/** The place a pane puts back from the kept view, and whether it follows. */
-function keptRestore(
-  place: ReaderPlace,
-  kept: ReturnType<typeof readViewState>,
-): (KeptPlace & { oldest?: string }) | null {
-  place.following = kept.following
+/** A kept place to put back, and the oldest turn the pane loads back to first. */
+type KeptRestore = ScrollPlace & { oldest?: string }
+
+/** The place a pane puts back from the kept view; none where the view follows. */
+function keptRestore(kept: ReturnType<typeof readViewState>): KeptRestore | null {
   return kept.following
     ? null
-    : { scrollTop: kept.scrollTop, anchor: kept.anchor, oldest: kept.oldest }
+    : { following: false, scrollTop: kept.scrollTop, anchor: kept.anchor, oldest: kept.oldest }
 }

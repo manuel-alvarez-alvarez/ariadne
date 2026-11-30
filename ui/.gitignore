@@ -12,8 +12,12 @@ dist
 dist-ssr
 *.local
 
-# CI's vitest JUnit report (see vite.config.ts)
+# CI's vitest JUnit reports (see vite.config.ts and vitest.browser.config.ts)
 junit.xml
+junit-browser.xml
+
+# The screenshots of a failed browser test
+.vitest/
 
 # Editor directories and files
 .vscode/*

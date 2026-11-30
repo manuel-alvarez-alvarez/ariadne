@@ -40,7 +40,12 @@ function walk(dir, out = []) {
 
 const files = walk("src")
 const sources = new Map(files.map((path) => [path, readFileSync(join(root, path), "utf8")]))
-for (const path of ["vite.config.ts", "index.html", "components.json"]) {
+for (const path of [
+  "vite.config.ts",
+  "vitest.browser.config.ts",
+  "index.html",
+  "components.json",
+]) {
   try {
     sources.set(path, readFileSync(join(root, path), "utf8"))
   } catch {
@@ -68,6 +73,8 @@ const TOOLING = new Set([
   "@types/react-dom",
   "jsdom",
   "openapi-typescript",
+  // The browser provider of `vitest.browser.config.ts` drives it.
+  "playwright",
   "tailwindcss",
   "typescript",
   "vite",

@@ -425,6 +425,7 @@ function FoldControl({ folded }: { folded: Folded }) {
     <Button
       size="xs"
       variant="ghost"
+      data-fold-control
       className="font-mono text-muted-foreground"
       onClick={folded.showWhole}
     >

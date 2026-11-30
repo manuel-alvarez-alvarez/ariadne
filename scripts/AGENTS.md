@@ -187,7 +187,7 @@ It prints removed paths and keeps ignored artifacts.
 If untracked nested repositories remain, it names each directory and refuses the push.
 Move or remove each directory by hand. The hook never forces their deletion.
 It refuses the push if HEAD or tracked files change during checks.
-This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, and `npm run build`.
+This includes `cargo nextest run --workspace --profile ci`, doctests, both `npm test` suites, `npm run test:browser` in `ui/`, and `npm run build`.
 Run the frontend build from `ui/`; it also builds the dashboard, so the hook
 runs `npm ci` in `ui/dashboard` first when `ui/dashboard/node_modules` is missing.
 Include audits, lint, unused checks, Rust builds, and Tauri formatting and compilation.
