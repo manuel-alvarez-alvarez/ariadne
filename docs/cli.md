@@ -498,7 +498,8 @@ part where it did, and then its choices. A choice whose answer lasts after
 this call ends with ` · remembered`. A new request starts on the choice that
 allows once, so Enter by reflex never gives a lasting allow. Where every
 choice lasts, no choice is picked, and Enter does nothing until you pick one.
-Pick one with the arrow keys or its number key, and press Enter. On a short
+Pick one with the arrow keys or its number key, and press Enter, or click it
+to answer with it. With two requests open, a click only picks. On a short
 terminal, the exact call and the picked choice always stay in sight. Where
 they do not fit, the console says `the call does not fit · a taller terminal
 answers it`, and Enter does nothing until the terminal is taller. See [Permission
@@ -519,7 +520,8 @@ Pick a base branch
 ```
 
 Pick a choice with the arrows or its number key, check several with Space,
-and press Enter to take a field. On a text field, type the answer in the
+and press Enter to take a field. A click on a choice does what its number key
+or Space does. On a text field, type the answer in the
 box. The last Enter sends the answer, and Esc declines the question. Text you
 type on a choice field is a prompt: it waits for the turn to end and leaves
 the question open. While a permission request is open, your input answers

@@ -9487,3 +9487,143 @@ fn a_long_url_writes_its_target_once_per_row_on_both_backends() {
         );
     }
 }
+
+/// A press on the row `row` and a drag to the next row before the release.
+fn dragged(app: &mut App, row: u16) -> Action {
+    app.event(click(row));
+    app.event(TermEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: 6,
+        row: row + 1,
+        modifiers: KeyModifiers::NONE,
+    }));
+    app.event(release(row + 1))
+}
+
+#[test]
+fn a_click_on_a_permission_option_answers_with_that_option() {
+    let pending = || {
+        app_with(vec![turn(
+            "t1",
+            "running",
+            json!({"attention": [permission()], "steps": [permission()]}),
+        )])
+    };
+    let mut app = pending();
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "2. Reject"))),
+        Action::Send("no".into())
+    );
+    assert_eq!(app.zone(), Zone::Input);
+
+    // A drag from an option selects text and answers nothing.
+    let mut app = pending();
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(matches!(
+        dragged(&mut app, row_of(&screen, "1. Allow")),
+        Action::Copy(_)
+    ));
+}
+
+#[test]
+fn a_click_on_an_option_of_a_permission_with_its_call_offscreen_scrolls_it_back_first() {
+    let mut value = turn(
+        "t1",
+        "running",
+        json!({"attention": [permission()], "steps": [permission()]}),
+    );
+    value["answer"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
+    let mut app = app_with(vec![value]);
+    let (width, height) = (60, 11);
+    let mut screen = draw(&app, width, height);
+    // Scroll up until the options show and the call is above the view.
+    for _ in 0..200 {
+        if count(&screen, "1. Allow") == 1 && count(&screen, "cargo test") == 0 {
+            break;
+        }
+        app.event(wheel(MouseEventKind::ScrollUp));
+        screen = draw(&app, width, height);
+    }
+    assert_eq!(count(&screen, "cargo test"), 0, "{screen:#?}");
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "1. Allow"))),
+        Action::None,
+        "the call of the permission is out of view: {screen:#?}"
+    );
+    let screen = draw(&app, width, height);
+    assert_eq!(count(&screen, "cargo test"), 1, "{screen:#?}");
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "1. Allow"))),
+        Action::Send("yes".into())
+    );
+}
+
+#[test]
+fn a_click_on_an_option_while_two_permissions_wait_picks_it_and_sends_nothing() {
+    let mut app = two_permission_calls();
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "2. Reject"))),
+        Action::None
+    );
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "❯ 2. Reject"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_click_on_a_single_choice_answers_the_question() {
+    let mut app = asked(form().schema);
+    let screen = draw(&app, WIDTH, HEIGHT);
+    let action = clicked(&mut app, click(row_of(&screen, "2. Next")));
+    assert!(
+        matches!(&action, Action::Answer { question_id, .. } if question_id == "q1"),
+        "{action:?}"
+    );
+    assert_eq!(accepted(action)["base"], json!("next"));
+}
+
+#[test]
+fn a_click_on_a_choice_of_a_form_answers_checks_and_picks_as_its_keys_do() {
+    let mut app = asked(three_fields());
+    let screen = draw(&app, 90, 40);
+    // A single choice answers its field and moves to the next one.
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "2. Next"))),
+        Action::None
+    );
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "Which checks? · 2 of 3 ✓"), 1, "{screen:#?}");
+    // A multi-select choice is checked, and a second click unchecks it.
+    let clippy = row_of(&screen, "2. [ ] Clippy");
+    clicked(&mut app, click(clippy));
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "❯ 2. [x] Clippy"), 1, "{screen:#?}");
+    clicked(&mut app, click(clippy));
+    let screen = draw(&app, 90, 40);
+    assert_eq!(count(&screen, "❯ 2. [ ] Clippy"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_click_on_a_choice_with_text_in_the_box_only_picks_it() {
+    let mut app = asked(form().schema);
+    typed(&mut app, "hello");
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "2. Next"))),
+        Action::None
+    );
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "❯ 2. Next"), 1, "{screen:#?}");
+}
+
+#[test]
+fn a_click_on_the_live_question_answers_it_while_a_permission_waits() {
+    let mut app = two_open_questions(true);
+    let screen = draw(&app, 90, 40);
+    let action = clicked(&mut app, click(row_of(&screen, "❯ 1. Main")));
+    assert!(
+        matches!(&action, Action::Answer { question_id, .. } if question_id == "q1"),
+        "{action:?}"
+    );
+}

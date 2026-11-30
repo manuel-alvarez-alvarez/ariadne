@@ -273,6 +273,19 @@ impl Item {
     }
 }
 
+/// An option of the picker of the live question or a pending permission,
+/// which a click on one of its rows picks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Choice {
+    /// The choice at this index of the current field of the open question
+    /// with this request id. The index past the last choice is the
+    /// own-answer entry.
+    Question(String, usize),
+    /// The option at this index of the pending permission with this id, and
+    /// whether the bar showed its whole call.
+    Permission(String, usize, bool),
+}
+
 /// A row of an open turn: one step, at its depth, or a group of consecutive
 /// read and search steps (rule 59).
 enum Entry<'a> {
@@ -343,6 +356,8 @@ struct Layout {
     heads: Vec<bool>,
     /// Whether a click shows the whole detail.
     more: Vec<bool>,
+    /// The option of a picker on each line, which a click picks.
+    choices: Vec<Option<Choice>>,
     /// The blocks of the whole transcript, with their first lines.
     blocks: Blocks,
     /// The row of the sign of new lines below the view, while it shows.
@@ -1828,22 +1843,23 @@ impl App {
                     self.plan_open = !self.plan_open;
                     return Action::None;
                 }
-                let item = {
+                let pressed = {
                     let layout = self.layout.borrow();
                     let area = layout.area;
                     (mouse.row >= area.y && mouse.row < area.y + area.height).then(|| {
                         let line = layout.top + usize::from(mouse.row - area.y);
-                        layout
+                        let item = layout
                             .items
                             .get(line)
                             .cloned()
                             .flatten()
-                            .map(|item| (item, layout.heads[line], layout.more[line]))
+                            .map(|item| (item, layout.heads[line], layout.more[line]));
+                        (item, layout.choices.get(line).cloned().flatten())
                     })
                 };
-                match item {
+                match pressed {
                     // The press starts a selection, and the release clicks.
-                    Some(click) => self.press(mouse.column, mouse.row, click),
+                    Some((click, choice)) => self.press(mouse.column, mouse.row, click, choice),
                     // A click under the transcript is a click on the input.
                     None => self.zone = Zone::Input,
                 }
@@ -1863,6 +1879,37 @@ impl App {
             self.whole.insert(item);
         } else if head {
             self.toggle(item);
+        }
+    }
+
+    /// A click on an option of a picker. On a permission it answers with the
+    /// option, as Enter does on its pick. On a question it picks the choice,
+    /// answers a single one and checks a multi-select one, as its number and
+    /// Space do. With text in the box, it only picks: Enter then decides.
+    fn choose(&mut self, choice: Choice) -> Action {
+        self.zone = Zone::Input;
+        self.layout.borrow_mut().item_waiting = None;
+        match choice {
+            Choice::Permission(id, at, whole) => {
+                self.live_item = Some(id.clone());
+                self.picked = (id.clone(), Some(at));
+                // A permission whose call is out of view scrolls back first,
+                // as its keys do.
+                if !self.live_item_visible() {
+                    self.reveal_live_item();
+                    return Action::None;
+                }
+                // An answer names no request: with two pending, it cannot
+                // tell them apart, as Enter cannot.
+                if !whole || self.pending_permissions().len() > 1 {
+                    return Action::None;
+                }
+                self.permission()
+                    .filter(|permission| permission.id == id)
+                    .and_then(|permission| permission.options.get(at))
+                    .map_or(Action::None, |option| Action::Send(option.id.clone()))
+            }
+            Choice::Question(id, at) => self.form_click(id, at),
         }
     }
 
