@@ -321,15 +321,15 @@ The table groups requests by forge hostname and owner/repository, alphabetically
 The screen shows the first page, and loads the next page when the user scrolls near the end of the table.
 The Request column shows the linked number and the title, with no pill.
 Its second line shows the repository, author, and head and base branches.
-Status shows three blocks, in this order:
+Status shows three blocks, in this order, each a pill on its own row after a short label, as the Hosts table shows its load meters:
 - CI: Pending, Passing, Failing or No checks.
-- Forge approval: Approved, Changes requested, Review required or No decision.
-- Request state: Draft for an open draft, Active for another open request, Merged or Closed.
+- Forge, the forge approval: Approved, Changes requested, Review required or No decision.
+- State, the request state: Draft for an open draft, Active for another open request, Merged or Closed.
 An unknown value gets an explicit "Unknown" label in its block.
 The table has no Ariadne review column.
 Unanswered shows the unanswered comment count. Updated shows the update age.
-Session shows one line for each piece of Ariadne work, each a link to its session panel:
-- Reviewing, while `review_session_id` names a review session. It also shows the Ariadne result for the current head (029 rule 19): Approved for `no_changes_required`, Findings or Incomplete. It shows no result when the current head has none.
+Session shows one line for each piece of Ariadne work, each a pill that links to its session panel:
+- Reviewing, while `review_session_id` names a review session. A pill after it shows the Ariadne result for the current head (029 rule 19): Approved for `no_changes_required`, Findings or Incomplete. It shows no result when the current head has none.
 - Babysitting, while `babysit_session_id` names a keeper session.
 - Open, when `session_id` names the session of the task that opened the request. A review or keeper session gets no Open link.
 With no line, the Session column is empty. With many hosts, each line names its host (015 rule 74).
@@ -544,14 +544,14 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `::offers Start babysit on a request of mine that no task keeps, and on no other request`,
   `::offers no Start babysit on a request that asks for my review`,
   `::offers no Start babysit on a request of mine a task already keeps`.
-- The Status column shows the CI, forge approval and request state blocks in that order, with Draft out of the Request column:
-  `pull-requests-page.test.tsx::shows the CI, forge approval and request state blocks in that order in the Status column`.
+- The Status column shows the CI, forge approval and request state blocks in that order, one labelled row each, with Draft out of the Request column:
+  `pull-requests-page.test.tsx::shows the CI, forge approval and request state blocks in that order, one labelled row each, in the Status column`.
 - The table has no Ariadne review column and the Request column has no Ariadne pill:
   `pull-requests-page.test.tsx::has no Ariadne review column and no Ariadne pill in the Request column`.
 - The Session column shows a Reviewing line, linked to the review session, while Ariadne reviews, and is empty with no line:
   `pull-requests-page.test.tsx::shows a Reviewing row linked to the review session while Ariadne reviews`.
-- The Reviewing line shows the Ariadne result of the current head, and none without one:
-  `pull-requests-page.test.tsx::shows the Ariadne result of the current head on the Reviewing row`.
+- The Reviewing line shows the Ariadne result of the current head as a pill, and none without one:
+  `pull-requests-page.test.tsx::shows the Ariadne result of the current head as a pill beside the Reviewing pill`.
 - The Session column shows a Babysitting line, linked to the keeper session, while Ariadne babysits:
   `pull-requests-page.test.tsx::shows a Babysitting row linked to the babysit session while Ariadne babysits`.
 - The Session column shows Open only for the session of the task that opened the request:

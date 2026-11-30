@@ -103,7 +103,19 @@ async function cellOf(number: number, column: string) {
   return row.querySelectorAll("td")[headers.indexOf(column)] as HTMLElement
 }
 
-it("shows the CI, forge approval and request state blocks in that order in the Status column", async () => {
+/** Each row of the Status column of request `number`: its label, then its pill. */
+async function statusRowsOf(number: number) {
+  const rows = (await cellOf(number, "Status")).querySelectorAll("[data-status-row]")
+  return [...rows].map((row) => [...row.children].map((part) => part.textContent).join(" "))
+}
+
+/** Each line of the Session column of request `number`: its link pill, then its result pill. */
+async function sessionLinesOf(number: number) {
+  const lines = (await cellOf(number, "Session")).querySelectorAll("[data-session-line]")
+  return [...lines].map((line) => [...line.children].map((part) => part.textContent))
+}
+
+it("shows the CI, forge approval and request state blocks in that order, one labelled row each, in the Status column", async () => {
   renderRows([
     { ...pull, number: 1, checks: "pending", review_decision: "review_required", draft: true },
     { ...pull, number: 2, checks: "success", review_decision: "approved" },
@@ -116,10 +128,10 @@ it("shows the CI, forge approval and request state blocks in that order in the S
     },
     { ...pull, number: 4, checks: "none", review_decision: "none", state: "closed" },
   ])
-  expect((await cellOf(1, "Status")).textContent).toBe("PendingReview requiredDraft")
-  expect((await cellOf(2, "Status")).textContent).toBe("PassingApprovedActive")
-  expect((await cellOf(3, "Status")).textContent).toBe("FailingChanges requestedMerged")
-  expect((await cellOf(4, "Status")).textContent).toBe("No checksNo decisionClosed")
+  expect(await statusRowsOf(1)).toEqual(["CI Pending", "Forge Review required", "State Draft"])
+  expect(await statusRowsOf(2)).toEqual(["CI Passing", "Forge Approved", "State Active"])
+  expect(await statusRowsOf(3)).toEqual(["CI Failing", "Forge Changes requested", "State Merged"])
+  expect(await statusRowsOf(4)).toEqual(["CI No checks", "Forge No decision", "State Closed"])
   expect((await cellOf(1, "Request")).textContent).not.toContain("Draft")
 })
 
@@ -157,7 +169,7 @@ it("shows a Reviewing row linked to the review session while Ariadne reviews", a
   expect((await cellOf(2, "Session")).textContent).toBe("")
 })
 
-it("shows the Ariadne result of the current head on the Reviewing row", async () => {
+it("shows the Ariadne result of the current head as a pill beside the Reviewing pill", async () => {
   const reviewing = { ...pull, review_asked: true, review_session_id: "review" }
   renderRows([
     { ...reviewing, number: 1, ariadne_review_result: "no_changes_required" },
@@ -165,10 +177,10 @@ it("shows the Ariadne result of the current head on the Reviewing row", async ()
     { ...reviewing, number: 3, ariadne_review_result: "incomplete" },
     { ...reviewing, number: 4, ariadne_review_result: null },
   ])
-  expect((await cellOf(1, "Session")).textContent).toBe("ReviewingApproved")
-  expect((await cellOf(2, "Session")).textContent).toBe("ReviewingFindings")
-  expect((await cellOf(3, "Session")).textContent).toBe("ReviewingIncomplete")
-  expect((await cellOf(4, "Session")).textContent).toBe("Reviewing")
+  expect(await sessionLinesOf(1)).toEqual([["Reviewing", "Approved"]])
+  expect(await sessionLinesOf(2)).toEqual([["Reviewing", "Findings"]])
+  expect(await sessionLinesOf(3)).toEqual([["Reviewing", "Incomplete"]])
+  expect(await sessionLinesOf(4)).toEqual([["Reviewing"]])
 })
 
 it("shows a Babysitting row linked to the babysit session while Ariadne babysits", async () => {

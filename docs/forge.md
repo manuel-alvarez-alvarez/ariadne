@@ -450,12 +450,14 @@ lists every open request of your enabled repositories. **All**, **Mine**
 and **Review requests** narrow it; a repository picker and a text box —
 the number, title, description, author or branch — narrow it further, and
 every filter stays in the address. A row shows "by you" on a request of
-yours. Its Status column shows three pills: the checks (Pending, Passing,
-Failing or No checks), the forge review decision (Approved, Changes
-requested, Review required or No decision), and the request state (Draft,
-Active, Merged or Closed). Its Session column links each session that works
-on the request: **Reviewing** while Ariadne reviews it, with Ariadne's
-result for the current head, **Babysitting** while a keeper session
+yours. Its Status column shows three pills, one row each: **CI**, the
+checks (Pending, Passing, Failing or No checks), **Forge**, the forge review
+decision (Approved, Changes requested, Review required or No decision), and
+**State**, the request state (Draft, Active, Merged or Closed). Its Session
+column shows a pill on its own row for each session that works on the
+request, and the pill opens that session: **Reviewing** while Ariadne
+reviews it, with a pill of Ariadne's result for the current head,
+**Babysitting** while a keeper session
 babysits it by hand, and **Open** for the session of the task that opened
 it. A row holds no button: a
 click on it opens the request's panel — its state and checks, its facts with
