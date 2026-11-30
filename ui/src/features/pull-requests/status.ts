@@ -61,11 +61,11 @@ export const ARIADNE_BABYSITTING = {
   tone: "bg-status-review-soft text-status-review-fg",
 }
 
-/** The Ariadne result on the table's Reviewing row, for the current head. */
-export const REVIEWING_RESULT: Record<string, string | undefined> = {
-  no_changes_required: "Approved",
-  findings: "Findings",
-  incomplete: "Incomplete",
+/** The pill of the Ariadne result beside the table's Reviewing pill, for the current head. */
+export const REVIEWING_RESULT: Record<string, { label: string; tone?: string } | undefined> = {
+  no_changes_required: { label: "Approved", tone: "bg-status-done-soft text-status-done-fg" },
+  findings: { label: "Findings", tone: "bg-status-warn-soft text-status-warn-fg" },
+  incomplete: { label: "Incomplete" },
 }
 
 export const ARIADNE_RESULT: Record<string, string | undefined> = {

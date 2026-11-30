@@ -23,7 +23,7 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { RefreshCwIcon } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
@@ -56,12 +56,15 @@ import {
 import { tunnelQueryOptions } from "@/features/repositories/queries"
 import { useHostFilter, useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
+import { cn } from "@/lib/format"
 import { paths, sessionPanelFrom } from "@/routes/paths"
 
 import { PullRequestHeader } from "./pull-request-panel"
 import { pullRequestKey, usePullRequestLists } from "./queries"
 import { useRequestCopies } from "./review-hosts"
 import {
+  ARIADNE_BABYSITTING,
+  ARIADNE_REVIEWING,
   CHECKS,
   REQUEST_STATE,
   REVIEW,
@@ -96,10 +99,27 @@ type SessionLine = {
 }
 
 const SESSION_LINE = {
-  review: { text: "Reviewing", name: "the review session" },
-  babysit: { text: "Babysitting", name: "the babysit session" },
-  author: { text: "Open", name: "the session" },
+  review: { text: "Reviewing", name: "the review session", tone: ARIADNE_REVIEWING.tone },
+  babysit: { text: "Babysitting", name: "the babysit session", tone: ARIADNE_BABYSITTING.tone },
+  author: { text: "Open", name: "the session", tone: undefined },
 } as const
+
+/** The shape of a pill, for a Session line's link, which a `StatusBadge` cannot be. */
+const LINK_PILL =
+  "inline-flex h-5 w-fit items-center rounded-full border px-1.5 text-xs font-medium whitespace-nowrap underline-offset-3 hover:underline"
+
+/**
+ * One labelled row of the Status column: the block's short name, then its
+ * pill, laid on the column's grid as the Hosts table lays its meters.
+ */
+function StatusRow({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <span data-status-row={name} className="col-span-2 grid grid-cols-subgrid items-center">
+      <span className="text-[0.625rem] leading-none text-muted-foreground">{name}</span>
+      {children}
+    </span>
+  )
+}
 
 /** Whether Ariadne works on the request on its row's host. */
 function holdsWork(row: PullRequestDto): boolean {
@@ -431,27 +451,33 @@ function PullRequestRow({
         </div>
       </TableCell>
       <TableCell>
-        <div className="flex flex-wrap gap-1">
-          <StatusBadge
-            size="sm"
-            label={TABLE_CHECKS_LABEL[row.checks] ?? checks?.label ?? "Unknown checks"}
-            tone={checks?.tone}
-            dot={checks?.dot}
-          />
-          <StatusBadge
-            size="sm"
-            label={
-              review?.label ??
-              (row.review_decision === "none" ? "No decision" : "Unknown forge review decision")
-            }
-            tone={review?.tone}
-          />
-          <StatusBadge
-            size="sm"
-            box={state?.tone ? "plain" : "outlined"}
-            label={state?.label ?? "Unknown state"}
-            tone={state?.tone}
-          />
+        <div className="grid w-fit grid-cols-[auto_auto] gap-x-1.5 gap-y-1">
+          <StatusRow name="CI">
+            <StatusBadge
+              size="sm"
+              label={TABLE_CHECKS_LABEL[row.checks] ?? checks?.label ?? "Unknown checks"}
+              tone={checks?.tone}
+              dot={checks?.dot}
+            />
+          </StatusRow>
+          <StatusRow name="Forge">
+            <StatusBadge
+              size="sm"
+              label={
+                review?.label ??
+                (row.review_decision === "none" ? "No decision" : "Unknown forge review decision")
+              }
+              tone={review?.tone}
+            />
+          </StatusRow>
+          <StatusRow name="State">
+            <StatusBadge
+              size="sm"
+              box={state?.tone ? "plain" : "outlined"}
+              label={state?.label ?? "Unknown state"}
+              tone={state?.tone}
+            />
+          </StatusRow>
         </div>
       </TableCell>
       <TableCell
@@ -467,9 +493,10 @@ function PullRequestRow({
           over this screen. */}
       <TableCell onClick={(event) => event.stopPropagation()}>
         {sessions.length > 0 ? (
-          <span className="flex flex-col gap-0.5">
+          <span className="flex flex-col gap-1">
             {sessions.map((session) => {
               const line = SESSION_LINE[session.kind]
+              const result = session.result ? REVIEWING_RESULT[session.result] : undefined
               return (
                 <span
                   key={`${session.kind}-${session.host}`}
@@ -483,16 +510,22 @@ function PullRequestRow({
                         ? `Open ${line.name} of #${row.number} on ${session.host}`
                         : `Open ${line.name} of #${row.number}`
                     }
-                    className="text-sm underline-offset-3 hover:underline"
+                    className={cn(
+                      LINK_PILL,
+                      line.tone ? `border-transparent ${line.tone}` : "border-border",
+                    )}
                   >
                     {line.text}
                   </Link>
-                  {showHost ? <HostLabel host={session.host} /> : null}
                   {session.result ? (
-                    <span className="text-xs text-muted-foreground">
-                      {REVIEWING_RESULT[session.result] ?? "Unknown result"}
-                    </span>
+                    <StatusBadge
+                      size="sm"
+                      box={result?.tone ? "plain" : "outlined"}
+                      label={result?.label ?? "Unknown result"}
+                      tone={result?.tone}
+                    />
                   ) : null}
+                  {showHost ? <HostLabel host={session.host} /> : null}
                 </span>
               )
             })}
