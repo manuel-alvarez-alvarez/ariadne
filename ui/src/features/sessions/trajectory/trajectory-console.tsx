@@ -457,15 +457,26 @@ function TrajectoryPane({
     if (answered) updateViewState(keyRef.current, { answering: null })
   }, [answered])
 
-  // Each permission the session shows is kept, at its newest version.
+  // Each permission the session shows is kept, at its newest version: the
+  // stream's over a page read, and a closed one over a pending one, as a page
+  // that answers late can hold a permission from before its answer.
   useEffect(() => {
-    const found: Record<string, StepDto> = {}
-    for (const turn of state.turns)
-      for (const step of [...turn.steps, ...turn.attention, ...(state.pages[turn.id]?.steps ?? [])])
-        if (step.type === "permission") found[step.id] = step
     const kept = readViewState(keyRef.current).permissions ?? NO_STEPS
-    const changed = Object.entries(found).some(([id, step]) => kept[id] !== step)
-    if (changed) updateViewState(keyRef.current, { permissions: { ...kept, ...found } })
+    const next: Record<string, StepDto> = { ...kept }
+    let changed = false
+    const take = (step: StepDto) => {
+      if (step.type !== "permission") return
+      const held = next[step.id]
+      if (held === step) return
+      if (held?.type === "permission" && held.state !== "pending" && step.state === "pending")
+        return
+      next[step.id] = step
+      changed = true
+    }
+    for (const turn of state.turns) for (const step of state.pages[turn.id]?.steps ?? []) take(step)
+    for (const turn of state.turns)
+      for (const step of [...turn.steps, ...turn.attention]) take(step)
+    if (changed) updateViewState(keyRef.current, { permissions: next })
   }, [state.turns, state.pages])
 
   const commands = (sessionState?.commands ?? []).map((command) => ({

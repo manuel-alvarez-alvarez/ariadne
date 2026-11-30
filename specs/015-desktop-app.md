@@ -2217,11 +2217,18 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     `::marks only what a person or the AI allowed, or anything rejected, and says who in the detail`).
     The daemon keeps a permission in the main lane, and the route of a
     subagent's lane sends no permission (040). So the console keeps each
-    permission the session showed, at its newest version, with the session
+    permission the session showed with the session
     (`console/console-view-state.ts`), and the call of a subagent's lane
     finds its answer there, also after a later snapshot holds no step of the
-    permission
-    (`ui/src/features/sessions/trajectory/step-detail.test.tsx::marks the answer of a subagent's permission on its call in the tab, after the update and after a later snapshot`).
+    permission. The newest version is the stream's over a page read, and an
+    answered or closed permission is never replaced by a pending one, as a
+    page that answers late can hold the permission from before its answer.
+    A call finds a kept answer by its exact `permission` id, or by its tool
+    call id only in its own turn and lane: a tool call id can come again in a
+    later turn
+    (`ui/src/features/sessions/trajectory/step-detail.test.tsx::marks the answer of a subagent's permission on its call in the tab, after the update and after a later snapshot`,
+    `::keeps the answer of a subagent's permission when a page read before the answer lands after it`,
+    `::matches an answer to a call of a later turn only by its permission id, where the tool call id comes again`).
 99e. The title that the agent gives the session shows as the subtitle of the
     console, under its stream line, and a `session_patch` changes it. A session
     with no title has no subtitle: the console never repeats the heading of the

@@ -624,8 +624,18 @@ function RunView({
     [run.running, "running", "text-status-active-fg"],
   ] as const
   const diff = runDiff(merged)
-  // A call of a subagent's lane finds its answer in the permissions of main.
-  const answered = answeredPermissions([...(requests?.answers ?? []), ...read, ...steps])
+  // A call of a subagent's lane finds its answer in the permissions of main:
+  // by its exact permission id, else by its tool call id in its own turn and
+  // lane, as a tool call id can come again in a later turn.
+  const answered = answeredPermissions([
+    ...(requests?.answers ?? []).filter(
+      (one) => one.turn_id === turn.id && permissionLane(one) === turn.lane,
+    ),
+    ...read,
+    ...steps,
+  ])
+  for (const one of requests?.answers ?? [])
+    if (!answered.has(`permission:${one.id}`)) answered.set(`permission:${one.id}`, one)
   return (
     <div ref={root} data-run-id={run.id} data-item={`run:${run.id}`} className="space-y-2">
       <Collapsible open={open} onOpenChange={onToggle}>
