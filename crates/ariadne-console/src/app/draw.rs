@@ -8,13 +8,15 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Clear, Paragraph};
+use serde_json::Value;
 
 use ariadne_api::trajectory::{
     CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
-    PermissionState, PermissionStepDto, QuestionState, StepDto, SubagentStepDto, ToolCallStatus,
-    ToolDetailDto, TurnDto, TurnState,
+    PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, StepDto, SubagentStepDto,
+    ToolCallStatus, ToolDetailDto, TurnDto, TurnState,
 };
 
+use crate::fields;
 use crate::markdown;
 use crate::theme::{
     self, ACCENT, ACTIVE, ADDED, Actor, CANCELLED, DAEMON, DIM, FAIL, FRAME, ICON, PICKED, PROMPT,
@@ -2350,22 +2352,9 @@ impl App {
                     let open = self.open.contains(item);
                     gap(rows);
                     let (mark, style, said) = match question.state {
-                        QuestionState::Answered => (
-                            theme::CALL_DONE,
-                            SUCCESS,
-                            std::iter::once("Answered")
-                                .chain(
-                                    question
-                                        .answer
-                                        .as_deref()
-                                        .unwrap_or_default()
-                                        .lines()
-                                        .map(str::trim)
-                                        .filter(|line| !line.is_empty()),
-                                )
-                                .collect::<Vec<_>>()
-                                .join(theme::SEPARATOR),
-                        ),
+                        QuestionState::Answered => {
+                            (theme::CALL_DONE, SUCCESS, answered_said(question))
+                        }
                         QuestionState::Declined => (CANCELLED, DIM, "Declined".to_string()),
                         _ => (CANCELLED, DIM, "Cancelled".to_string()),
                     };
@@ -2509,6 +2498,72 @@ impl App {
 /// Whether `step` is a tool call that failed.
 fn failed(step: &&StepDto) -> bool {
     matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed)
+}
+
+/// What the row of an answered question says: each field's header with its
+/// answer, else the question's text with its answer. A field id never shows.
+fn answered_said(question: &QuestionStepDto) -> String {
+    let answered = question.answers.as_ref().and_then(Value::as_object);
+    let form = question
+        .form
+        .as_ref()
+        .map(|schema| fields::form_fields(schema, &question.question))
+        .unwrap_or_default();
+    let lines: Vec<String> = match answered {
+        Some(answers) if !answers.is_empty() => {
+            let headed: Vec<String> = fields::questions(&form)
+                .iter()
+                .filter_map(|field| {
+                    let custom = fields::companion(&form, field);
+                    let value = custom
+                        .and_then(|custom| answers.get(&custom.key))
+                        .or_else(|| answers.get(&field.key))
+                        .filter(|value| !value.is_null())?;
+                    Some(match field.title.is_empty() {
+                        true => answer_text(value),
+                        false => format!("{}: {}", field.title, answer_text(value)),
+                    })
+                })
+                .collect();
+            match headed.is_empty() {
+                true => answers
+                    .values()
+                    .map(|value| format!("{}: {}", question.question, answer_text(value)))
+                    .collect(),
+                false => headed,
+            }
+        }
+        _ => question
+            .answer
+            .as_deref()
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect(),
+    };
+    std::iter::once("Answered".to_string())
+        .chain(lines)
+        .collect::<Vec<_>>()
+        .join(theme::SEPARATOR)
+}
+
+/// An accepted value in words: text as it is, a list joined by commas.
+fn answer_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_string)
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => other.to_string(),
+    }
 }
 
 /// `count` of `one`, or of `many` where it is not one.

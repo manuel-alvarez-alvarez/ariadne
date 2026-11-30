@@ -5356,6 +5356,89 @@ fn an_answered_segment_question_keeps_its_options_and_answer() {
     }
 }
 
+/// The folded row of an answered question `q1` with the schema `form`, its
+/// `answers` by field and its legacy `answer` text.
+fn answered_row(question_text: &str, form: Value, answers: Value, answer: &str) -> Vec<String> {
+    let question = step(
+        "question",
+        "q1",
+        "t1",
+        json!({
+            "question": question_text, "hint": "", "state": "answered", "answer": answer,
+            "form": form, "answers": answers, "options": []
+        }),
+    );
+    let value = turn(
+        "t1",
+        "completed",
+        json!({"segments": [{"type": "question", "id": "q1"}], "shown": [question]}),
+    );
+    draw(&app_with(vec![value]), 90, 30)
+}
+
+#[test]
+fn an_answered_question_row_shows_the_header_before_the_answer_and_no_field_id() {
+    let folded = answered_row(
+        "Pick a base",
+        json!({"type": "object", "properties": {
+            "question_0": {"type": "string", "title": "Task size",
+                "oneOf": [{"const": "Two tasks (Recommended)", "title": "Two tasks (Recommended)"}]}
+        }}),
+        json!({"question_0": "Two tasks (Recommended)"}),
+        "question_0: Two tasks (Recommended)",
+    );
+
+    assert_eq!(
+        rows_from(&folded, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Task size: Two tasks (Recommended)"],
+        "{folded:#?}"
+    );
+}
+
+#[test]
+fn an_answered_question_without_a_header_shows_its_question_text_before_the_answer() {
+    let folded = answered_row(
+        "Pick a base",
+        json!({"type": "object", "properties": {
+            "question_0": {"type": "string",
+                "oneOf": [{"const": "main", "title": "Main"}]}
+        }}),
+        json!({"question_0": "main"}),
+        "question_0: main",
+    );
+
+    assert_eq!(
+        rows_from(&folded, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Pick a base: main"],
+        "{folded:#?}"
+    );
+}
+
+#[test]
+fn each_field_of_an_answered_question_row_shows_its_header_with_its_answer() {
+    let folded = answered_row(
+        "Pick a base",
+        json!({"type": "object", "properties": {
+            "question_0": {"type": "string", "title": "Task size",
+                "oneOf": [{"const": "two", "title": "Two tasks"}]},
+            "question_1": {"type": "array", "title": "Checks",
+                "items": {"anyOf": [{"const": "fmt", "title": "Format"}]}}
+        }}),
+        json!({"question_0": "two", "question_1": ["fmt", "lint"]}),
+        "question_0: two\nquestion_1: fmt, lint",
+    );
+
+    assert_eq!(
+        rows_from(&folded, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Task size: two · Checks: fmt, lint"],
+        "{folded:#?}"
+    );
+    assert!(
+        !folded.iter().any(|row| row.contains("question_")),
+        "{folded:#?}"
+    );
+}
+
 /// A turn whose question `q1` has `fields`, followed by the message `m1`.
 fn a_question_then_a_message(fields: Value) -> Value {
     let mut extra = json!({
@@ -7136,7 +7219,7 @@ fn a_closed_form_draws_every_field_from_the_trajectory() {
     let app = app_with(vec![value]);
     let folded = draw(&app, 90, 40);
     assert_eq!(
-        count(&folded, "▸ ✓ Answered · color: blue · count: 3"),
+        count(&folded, "▸ ✓ Answered · Color: blue · Count: 3"),
         1,
         "{folded:#?}"
     );
