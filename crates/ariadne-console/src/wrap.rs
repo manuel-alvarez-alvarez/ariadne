@@ -35,16 +35,20 @@ pub(crate) fn join_of(span: &Span<'_>) -> Option<&'static str> {
     }
 }
 
-/// Where the text is in an escape sequence of the source: a CSI sequence,
-/// `ESC [` to its final byte, an OSC sequence, `ESC ]` to BEL or `ESC \`,
-/// and any other one, `ESC` and the character after it.
+/// Where the text is in an escape sequence of the source (ECMA-48): a CSI
+/// sequence, `ESC [` or C1 `CSI` to its final byte; a control string, `ESC`
+/// with `P` (DCS), `]` (OSC), `X` (SOS), `^` (PM) or `_` (APC), or its C1
+/// form, to BEL, `ESC \` or C1 `ST`; and any other one, `ESC` and the
+/// character after it.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Escape {
     None,
     Started,
     Csi,
-    Osc,
-    OscEnding,
+    /// In a control string, to its terminator.
+    String,
+    /// In a control string, after an `ESC` that may start its terminator.
+    StringEnding,
 }
 
 impl Escape {
@@ -53,16 +57,25 @@ impl Escape {
         let first = grapheme.chars().next().unwrap_or(' ');
         let (next, text) = match (*self, first) {
             (Self::None, '\x1b') => (Self::Started, false),
+            (Self::None, '\u{9b}') => (Self::Csi, false),
+            (Self::None, '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}') => {
+                (Self::String, false)
+            }
             (Self::None, _) => (Self::None, true),
             (Self::Started, '[') => (Self::Csi, false),
-            (Self::Started, ']') => (Self::Osc, false),
+            (Self::Started, 'P' | ']' | 'X' | '^' | '_') => (Self::String, false),
             (Self::Started, _) => (Self::None, false),
             (Self::Csi, '\x40'..='\x7e') => (Self::None, false),
             (Self::Csi, _) => (Self::Csi, false),
-            (Self::Osc, '\x07') => (Self::None, false),
-            (Self::Osc, '\x1b') => (Self::OscEnding, false),
-            (Self::Osc, _) => (Self::Osc, false),
-            (Self::OscEnding, _) => (Self::None, false),
+            (Self::String, '\x07' | '\u{9c}') => (Self::None, false),
+            (Self::String, '\x1b') => (Self::StringEnding, false),
+            (Self::String, _) => (Self::String, false),
+            (Self::StringEnding, '\\') => (Self::None, false),
+            // An `ESC` that is not the terminator starts a new sequence.
+            (Self::StringEnding, _) => {
+                *self = Self::Started;
+                return self.next(grapheme);
+            }
         };
         *self = next;
         text
@@ -273,7 +286,6 @@ pub(crate) fn wrap_joined(text: &str, width: usize) -> Vec<(String, Option<bool>
                 cut(&mut line, &mut join, &mut dropped);
                 used = 0;
             }
-            dropped = false;
             if body.width() > width {
                 for grapheme in body.graphemes(true) {
                     let columns = grapheme.width();
@@ -356,6 +368,53 @@ mod tests {
             wrap_joined("ab cd", 2),
             [("ab".to_string(), None), ("cd".to_string(), Some(true))]
         );
+    }
+
+    /// The space stays pending until a cut takes it, also where the next
+    /// word is too long for a row on its own.
+    #[test]
+    fn a_dropped_space_waits_for_the_cut_of_a_long_next_word() {
+        let rows = wrap_joined("abcdef ghijkl", 3);
+        assert_eq!(
+            rows,
+            [
+                ("abc".to_string(), None),
+                ("def".to_string(), Some(false)),
+                ("ghi".to_string(), Some(true)),
+                ("jkl".to_string(), Some(false)),
+            ]
+        );
+    }
+
+    /// Each control string goes whole, to its terminator, in its 7-bit and
+    /// its 8-bit form, and the text after it stays.
+    #[test]
+    fn every_control_string_goes_to_its_terminator() {
+        for sequence in [
+            "\x1bP1$r0m\x1b\\",
+            "\x1b]0;title\x07",
+            "\x1b]8;;https://a.test\x1b\\",
+            "\x1bXsos\x1b\\",
+            "\x1b^pm\x1b\\",
+            "\x1b_apc\x1b\\",
+            "\u{90}dcs\u{9c}",
+            "\u{9d}osc\u{9c}",
+            "\x1b[1;31m",
+            "\u{9b}2J",
+            "\x1b7",
+        ] {
+            assert_eq!(
+                strip_escapes(&format!("a{sequence}b")),
+                "ab",
+                "{sequence:?}"
+            );
+        }
+        assert_eq!(
+            strip_escapes("a\x1bPq\x1b[31mb"),
+            "ab",
+            "an ESC ends a string"
+        );
+        assert_eq!(strip_escapes("one\ttwo\nthree"), "one\ttwo\nthree");
     }
 
     /// An empty string wraps and clips to nothing, never a lone ellipsis or

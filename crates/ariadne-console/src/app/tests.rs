@@ -9279,3 +9279,40 @@ fn a_copy_keeps_the_space_after_a_long_word_that_fills_its_row() {
     let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, last));
     assert_eq!(copied, Action::Copy(format!("{word} tail")));
 }
+
+#[tokio::test]
+async fn a_device_control_string_in_command_output_draws_and_copies_nothing() {
+    let mut app = command_output("before \x1bPq#0;2;0;0;0payload\x1b\\ after").await;
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "payload"), 0, "{screen:#?}");
+    let row = row_of(&screen, "before");
+    app.event(left(MouseEventKind::Down, 7, row));
+    app.event(left(MouseEventKind::Drag, WIDTH - 2, row));
+    let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, row));
+    assert_eq!(copied, Action::Copy("before  after".into()));
+}
+
+#[test]
+fn a_copy_keeps_the_space_between_two_words_that_each_fill_more_than_a_row() {
+    let probe = draw_whole(
+        &app_with(vec![done("t1", &"x".repeat(200), "Fixed.")]),
+        WIDTH,
+        HEIGHT,
+    );
+    let room = probe
+        .iter()
+        .map(|row| row.matches('x').count())
+        .max()
+        .unwrap();
+    let (one, two) = ("x".repeat(2 * room), "y".repeat(room + 5));
+    let mut app = app_with(vec![done("t1", &format!("{one} {two}"), "Fixed.")]);
+    let screen = draw_whole(&app, WIDTH, HEIGHT);
+    let first = row_of(&screen, "xxx");
+    let last = u16::try_from(screen.iter().rposition(|row| row.contains("yyy")).unwrap()).unwrap();
+    let column = screen[usize::from(first)].chars().position(|c| c == 'x');
+    let column = u16::try_from(column.unwrap()).unwrap();
+    app.event(left(MouseEventKind::Down, column, first));
+    app.event(left(MouseEventKind::Drag, WIDTH - 2, last));
+    let copied = app.event(left(MouseEventKind::Up, WIDTH - 2, last));
+    assert_eq!(copied, Action::Copy(format!("{one} {two}")));
+}
