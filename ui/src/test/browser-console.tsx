@@ -37,15 +37,32 @@ export type Replies = {
   steps: Record<string, StepDto[]>
   /** A reply the test holds back, by path end: it answers when the test resolves it. */
   held: Record<string, Promise<void>>
+  /** The trajectory of a subagent's lane, by subagent id. */
+  lanes: Record<string, TrajectorySnapshotDto>
+  /** Each post the console made, with its path and its body. */
+  posts: { path: string; body: unknown }[]
 }
 
 export function stubDaemon(): Replies {
-  const replies: Replies = { details: {}, items: {}, older: [], steps: {}, held: {} }
+  const replies: Replies = {
+    details: {},
+    items: {},
+    older: [],
+    steps: {},
+    held: {},
+    lanes: {},
+    posts: [],
+  }
   stubEventSource()
   daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
     const path = url.pathname.replace(/^\/v1\/sessions\/[^/]+/, "")
+    if (request.method === "POST") {
+      const body = await request.text()
+      replies.posts.push({ path, body: body ? JSON.parse(body) : null })
+      return new Response(null, { status: 204 })
+    }
     for (const [end, wait] of Object.entries(replies.held)) if (path.endsWith(end)) await wait
     const item = path.match(/^\/trajectory\/items\/([^/]+)$/)?.[1]
     const answer = item ? replies.items[item] : undefined
@@ -64,6 +81,11 @@ export function stubDaemon(): Replies {
     }
     const turn = path.match(/^\/trajectory\/turns\/([^/]+)\/steps$/)?.[1]
     if (turn) return Response.json({ steps: replies.steps[turn] ?? [], earlier_steps: 0 })
+    const lane = url.searchParams.get("subagent")
+    if (path === "/trajectory" && lane) {
+      const snapshot = replies.lanes[lane]
+      return snapshot ? Response.json(snapshot) : new Response(null, { status: 404 })
+    }
     if (path === "/trajectory") {
       const page = replies.older.shift()
       return page ? Response.json(page) : new Response(null, { status: 404 })
@@ -157,6 +179,11 @@ export function open(snapshot: TrajectorySnapshotDto) {
 
 export function transcript(): HTMLElement {
   return screen.getByRole("log", { name: "Console transcript" })
+}
+
+/** The bodies the console posted to a path that ends with `end`. */
+export function posted(replies: Replies, end: string): unknown[] {
+  return replies.posts.filter((one) => one.path.endsWith(end)).map((one) => one.body)
 }
 
 /** The top of `element`, in CSS pixels from the top of the transcript box. */

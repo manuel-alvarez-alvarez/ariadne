@@ -1,13 +1,68 @@
+/**
+ * The tab of a subagent in the transcript region (008, rule 53): its task,
+ * then its turns with the blocks of the main transcript. The tab keeps its
+ * own place under a transcript key of its own (`transcript-box.tsx`).
+ */
+
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
 import { Skeleton } from "@/components/ui/skeleton"
 import { describeError } from "@/lib/format"
-import type { StepPage } from "./store"
+import { MessageBox } from "../console/blocks"
+import { ScrollEngine } from "./scroll-engine"
+import { childSteps, type StepPage } from "./store"
+import { TranscriptBox } from "./transcript-box"
 import { type PageLoad, TurnView } from "./turn-view"
 
-/** The full transcript of a subagent, with the same ordered turns as main. */
-export function LaneTranscript({
+type SubagentStep = Extract<StepDto, { type: "subagent" }>
+
+/** The transcript key of a subagent's tab, under the key of its session's console. */
+function laneViewKey(viewKey: string, subagentId: string): string {
+  return `${viewKey}\nlane:${subagentId}`
+}
+
+/** A subagent's tab: its own scroll box and engine, shown while `active`. */
+export function LaneTab({
+  host,
+  sessionId,
+  viewKey,
+  subagent,
+  live,
+  active,
+}: {
+  host: Host
+  sessionId: string
+  /** The transcript key of the session's console. */
+  viewKey: string
+  subagent: SubagentStep
+  live: Record<string, StepDto>
+  active: boolean
+}) {
+  const key = laneViewKey(viewKey, subagent.subagent_id)
+  const engine = useRef<ScrollEngine | null>(null)
+  engine.current ??= new ScrollEngine(key)
+  return (
+    <TranscriptBox
+      engine={engine.current}
+      viewKey={key}
+      active={active}
+      label="Subagent transcript"
+    >
+      {subagent.task ? <MessageBox actor="Developer" text={subagent.task} /> : null}
+      <LaneTranscript
+        host={host}
+        sessionId={sessionId}
+        lane={subagent.subagent_id}
+        live={live}
+        now={new Date().toISOString()}
+      />
+    </TranscriptBox>
+  )
+}
+
+/** The turns of a subagent, with the same ordered blocks as main. */
+function LaneTranscript({
   host,
   sessionId,
   lane,
@@ -79,7 +134,7 @@ export function LaneTranscript({
       </p>
     )
   return (
-    <section className="space-y-3" aria-label="Subagent transcript">
+    <section className="space-y-3" aria-label="Subagent turns">
       {snapshot.data.turns.map((turn) => (
         <TurnView
           key={turn.id}
@@ -87,12 +142,7 @@ export function LaneTranscript({
           sessionId={sessionId}
           turn={{
             ...turn,
-            steps: [
-              ...turn.steps,
-              ...Object.values(live).filter(
-                (step) => step.turn_id === turn.id && step.lane === lane,
-              ),
-            ],
+            steps: [...turn.steps, ...childSteps(live, turn.id, lane)],
           }}
           page={pages[turn.id]}
           load={loads[turn.id] ?? { state: "idle" }}

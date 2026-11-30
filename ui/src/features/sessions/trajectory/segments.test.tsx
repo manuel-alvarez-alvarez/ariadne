@@ -34,14 +34,18 @@ it("shows whole messages and answered questions between tool runs", () => {
   expect(screen.getByRole("article").querySelector("time")?.getAttribute("datetime")).toBe(
     turn.started_at,
   )
-  screen.getByText("1m 04s")
+  screen.getByText("· 1m 04s")
   expect(screen.getByRole("heading", { name: "Whole message" })).toBeTruthy()
   expect(screen.getByText("Last paragraph")).toBeTruthy()
+  // The answered question is one folded row of its answer, and opens to the whole question.
+  const row = screen.getByRole("button", { expanded: false })
+  expect(row.textContent).toContain("Use blue")
+  fireEvent.click(row)
   expect(screen.getByText("Which colour?")).toBeTruthy()
-  expect(screen.getByText("Use blue")).toBeTruthy()
+  expect(screen.getAllByRole("region", { name: "User message" })[1]?.textContent).toBe("Use blue")
 })
 
-it("shows the seat brief above the whole prompt with actor labels and untrusted highlights", () => {
+it("shows the seat brief as one folded row above the whole prompt, and keeps the untrusted highlights", () => {
   const turn = aTurn({
     prompt: {
       id: "prompt",
@@ -56,19 +60,21 @@ it("shows the seat brief above the whole prompt with actor labels and untrusted 
   })
   turn.segments = [{ type: "message", id: message.id }]
   turn.shown = [message]
-  const { container } = renderTurn(turn)
+  const { container, update } = renderTurn(turn)
   expect(
     [...container.querySelectorAll("[data-actor]")].map((element) =>
       element.getAttribute("data-actor"),
     ),
-  ).toEqual(["System", "Developer", "Assistant"])
-  for (const actor of ["System", "Developer", "Assistant"]) {
-    screen.getByText(actor)
-    screen.getByRole("img", { name: actor })
-  }
-  expect(container.querySelectorAll("mark")).toHaveLength(3)
+  ).toEqual(["Developer", "Assistant"])
+  const brief = screen.getByRole("button", { name: "System instructions · 3 lines" })
+  expect(brief.getAttribute("aria-expanded")).toBe("false")
+  expect(container.querySelectorAll("mark")).toHaveLength(2)
   screen.getByRole("heading", { name: "Request" })
-  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull()
+  // A prompt of 12 lines or fewer shows whole, with no fold.
+  expect(screen.queryByRole("button", { name: /more lines/ })).toBeNull()
+  update({ folds: { [`brief:${turn.id}`]: true } })
+  screen.getByRole("heading", { name: "Seat facts" })
+  expect(container.querySelectorAll("mark")).toHaveLength(3)
 })
 
 import { fireEvent, waitFor } from "@testing-library/react"
@@ -128,7 +134,11 @@ it("pages one open run by its cursor and keeps messages between run handles", as
   const second = aToolStep(turn.id, { kind: "search", title: "Search b" })
   const message = aMessageStep(turn.id, { content: text("Between tools") })
   const last = aToolStep(turn.id, { title: "Later tool" })
-  turn.segments = [run(first.id, message.id), { type: "message", id: message.id }, run(last.id)]
+  turn.segments = [
+    run(first.id, message.id),
+    { type: "message", id: message.id },
+    { ...run(last.id), completed: 3, failed: 0 },
+  ]
   turn.shown = [message]
   const cursors: (string | null)[] = []
   daemonFetch.mockImplementation(async (input) => {
@@ -142,7 +152,7 @@ it("pages one open run by its cursor and keeps messages between run handles", as
   })
   const { container, update } = renderTurn(turn)
   const handles = screen.getAllByRole("button", { expanded: false })
-  expect(handles[0]?.textContent).toBe("Tools2 done1 failed17s")
+  expect(handles[0]?.textContent).toBe("3 tools· 1 failed17s")
   expect(handles[0]?.textContent).not.toContain("0 cancelled")
   expect(
     [...container.querySelectorAll("[data-run-id], [data-step-id]")].map(
@@ -157,9 +167,9 @@ it("pages one open run by its cursor and keeps messages between run handles", as
   expect(
     screen.getByRole("button", { name: /Read a/ }).querySelectorAll("svg").length,
   ).toBeGreaterThanOrEqual(3)
-  expect(
-    screen.getAllByRole("button", { name: /Tools2 done/ })[0]?.getAttribute("aria-expanded"),
-  ).toBe("true")
+  expect(screen.getAllByRole("button", { name: /3 tools/ })[0]?.getAttribute("aria-expanded")).toBe(
+    "true",
+  )
 })
 
 it("keeps a running step outside a closed run and moves it into the fold when it ends", async () => {
@@ -205,8 +215,8 @@ it("reads missing older messages when the turn enters view and shows a loading l
   screen.getByText("Loading the steps…")
   view.update({ page: { steps: [older, question], earlier: 0 } })
   screen.getByText("Older whole message")
+  fireEvent.click(screen.getByRole("button", { name: /Older answer/ }))
   screen.getByText("Older question")
-  screen.getByText("Older answer")
   expect(screen.queryByText("Loading the steps…")).toBeNull()
 })
 

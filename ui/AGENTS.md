@@ -540,12 +540,15 @@ places until it is handled.
 ### The session console
 
 A session's console is drawn by the app, in React, from the daemon's
-trajectory (040): turns, each with its prompt, one activity line and its
-answer (spec 015, rules 21 to 23c, 25 and 89 to 109). The daemon folds the events,
-so write no fold of events here. The session view mounts it in the session
-panel, a task, a goal and a pull request, with no switch and no URL
-parameter. It lives in `src/features/sessions/trajectory/`, with the parts it
-shares in `src/features/sessions/console/`:
+trajectory (040), in the layout and the blocks of the terminal console (spec
+008, rules 41 to 57; spec 015, rules 21 to 23c, 25 and 89 to 109). From top
+to bottom it has the header, the transcript, the strip of subagent links, the
+plan line, the input and two status rows, and only the transcript scrolls.
+The daemon folds the events, so write no fold of events here. The session
+view mounts it in the session panel, a task, a goal and a pull request, with
+no switch and no URL parameter. It lives in
+`src/features/sessions/trajectory/`, with the parts it shares in
+`src/features/sessions/console/`:
 
 - `trajectory-stream.ts` reads `GET /v1/sessions/{id}/trajectory/stream`, a
   `ReconnectingEventStream`: a `snapshot`, then an `update` per revision.
@@ -555,14 +558,27 @@ shares in `src/features/sessions/console/`:
   that took a queued prompt, so each echo takes one prompt once, and the
   cursor of the history read whole: `shownTurns` is what the reader sees.
   `children` holds the live steps of the subagents' lanes, which no turn
-  holds, for an open subagent step.
-- `turn-view.tsx` draws a turn: the prompt, one activity line and the
-  answer, the step rows of an open fold, and the turn's `attention` and
-  `notices`. The turn carries its warning notes and its compactions in
-  `notices`, and `notices_more` counts the others: one row gives the count
-  and opens the steps of the turn. The console reads no page of steps to find
-  a notice. `permission-card.tsx` draws a pending permission above the
-  composer.
+  holds, for a subagent tab.
+- `turn-view.tsx` draws a turn: the divider, the seat brief as one folded
+  row, the prompt, the messages and the questions whole in turn order with
+  each run between them as one handle, the steps of a run, a pending
+  permission's picker under the row of its call, and the turn's `attention`
+  and `notices`. A turn with no segments splits its steps at each message
+  and question (`run-summary.ts`), and one row reads the steps it does not
+  hold. `run-summary.ts` also says what a run did, as the terminal's run
+  handle does. Each block that the terminal's cursor selects has one stable
+  key, `data-item` (`prompt:`, `brief:`, `message:`, `question:`,
+  `permission:`, `run:`, `step:`, `group:`, `notice:`, `plan:`). The console
+  reads no page of steps to find a notice.
+- `permission-block.tsx` draws the picker of a pending permission, and
+  `question-message.tsx` a question: the live one holds its form, the other
+  open ones show numbered choices, and one that is over folds to one row.
+- `live-request.ts` names the live request, the one that takes the answer
+  keys: the oldest pending permission, else the oldest open question,
+  unless a click made another one live. `trajectory-console.tsx` applies the
+  guards of 008, rule 48 to a click and a key on it, and shows the waiting
+  row while it is out of view. Change the answer path only with a test for
+  each guard: a wrong answer can allow a call.
 - `run-order.ts` holds the order of a turn's steps: `mergeInOrder` joins lists
   that each keep the daemon's order, and `runSteps` cuts a run from them by its
   first step and its `before` cursor. Compare no step ids as text there or in
@@ -571,46 +587,46 @@ shares in `src/features/sessions/console/`:
   that the row opens in place, by the step's kind, from the detail route
   (spec 015, rules 100 to 109). It reads a call's detail again at each new
   `detail_rev`, and with `raw=true` only behind `Raw`. `content-blocks.tsx`
-  draws the content blocks that are not text. `full-view.tsx` is the full
-  view that `Open` fills: beside the transcript on a panel of 880 CSS pixels
-  or wider, else a drawer. Its Escape stops at the view, so it never cancels
-  the turn. A detail reaches it, and the live subagent steps, through
-  `full-view-context.ts`. `status-slot.tsx`,
-  `dock-slot.tsx` and `find-slot.tsx` are the mount points of the two status
-  rows, the dock above the composer and the find control. `subagent-strip.tsx`
-  is the strip of subagent links at the top of the dock; it reads the full
-  view through `full-view-context.ts`, and `StepWorkspace` mounts the dock as
-  its `footer` so the strip sits inside that context.
+  draws the content blocks that are not text. A subagent's row opens its tab
+  through `lane-context.ts`. `status-slot.tsx` and `find-slot.tsx` are the
+  mount points of the two status rows and the find control.
+- `transcript-box.tsx` is one tab of the transcript region: a scroll box and
+  its scroll engine, under a transcript key of its own. The main transcript
+  is one, and `lane-transcript.tsx` makes one for each subagent that a link
+  of `subagent-strip.tsx`, or the subagent's row, opened. A hidden tab stays
+  drawn with its engine detached, and puts its kept place back when it shows.
 - `step-row.tsx` draws a step row and the group row of consecutive read and
   search calls. `step-groups.ts` holds the group rule, which the terminal
   console shares (008, rule 59), and `step-icons.tsx` the state and kind
   icons. A state takes the board's icon and colour (spec 015, rule 112).
 - `plan.tsx` draws a plan line and its checklist, and `notices.tsx` the
   warning and compaction lines and the mark of an answered permission.
-- `trajectory-console.tsx` holds the pane: the stream, the scroll, the keys
-  and the composer. `scroll-engine.ts` keeps the reader's place in the scroll
-  box, in one of two states: it follows the end, or it holds one block at its
-  offset (spec 015, rules 96a to 96g). It measures only when its
-  `ResizeObserver` reports a resize of the box, the rows or one block, and on
-  the reader's scroll. A scroll finds its anchor with a bounded search of up
-  to six points under the top edge, else by halves over the turns, never by a
-  read of each row. Any whole pixel up by the reader leaves follow. Call its operations, not the
-  box's `scrollTop`: `follow`, `hold` a block, `reveal` a block, `page` by one
-  view height, `state` and `subscribe`. It keeps the place of each transcript
-  key in `console-view-state.ts`. WKWebView has no CSS scroll anchoring, so do
-  not rely on `overflow-anchor`.
-- `row-folds.ts` keeps the open groups and step details in the view state,
-  so a row that moves between lists, or a pane mounted again, keeps them.
-  `stream-growth.ts` lets a block that the stream grows late, such as a step
-  detail read again at a new `detail_rev`, count as new output.
+- `trajectory-console.tsx` holds the pane: the stream, the regions, the tabs,
+  the live request, the keys and the composer. `scroll-engine.ts` keeps the
+  reader's place in a scroll box, in one of two states: it follows the end,
+  or it holds one block at its offset (spec 015, rules 96a to 96g). It
+  measures only when its `ResizeObserver` reports a resize of the box, the
+  rows or one block, and on the reader's scroll. A scroll finds its anchor
+  with a bounded search of up to six points under the top edge, else by
+  halves over the turns, never by a read of each row. Any whole pixel up by
+  the reader leaves follow. Call its operations, not the box's `scrollTop`:
+  `follow`, `hold` a block, `reveal` a block, `page` by one view height,
+  `state` and `subscribe`. It keeps the place of each transcript key in
+  `console-view-state.ts`. WKWebView has no CSS scroll anchoring, so do not
+  rely on `overflow-anchor`.
+- `row-folds.ts` keeps the open groups, step details and folded questions in
+  the view state, so a row that moves between lists, or a pane mounted again,
+  keeps them. `stream-growth.ts` lets a block that the stream grows late,
+  such as a step detail read again at a new `detail_rev`, count as new
+  output.
 
 The parts in `console/` are:
 
 - `console-view-state.ts` retains, in memory and per host and session (`local`
   also per daemon address), what a console keeps while it is off screen: the
   draft, the scroll position and the row at the top, whether it follows,
-  the folds of turns, runs, plans, groups and step details, the steps each
-  open run read, and the refused prompts. Write to it through
+  the folds of turns, runs, briefs, prompts, plans, groups and step details,
+  the steps each open run read, and the refused prompts. Write to it through
   `updateViewState`; a pane mounted again reads it back, so expand, collapse
   and a change of tab, which each mount a new pane, keep them.
 - `composer.tsx` is the composer row (the input box, suggestions, Send and
@@ -618,14 +634,14 @@ The parts in `console/` are:
   and the session actions. Switch and Resume are `SwitchSessionDialog` and
   `useResumeAction` from `../session-actions.tsx`, the same ones the session
   panel uses.
-- `status.tsx` draws the two status rows, the stream and history lines and a failed
-  send. `blocks.tsx` draws the prompt box and the permission picker.
+- `status.tsx` draws the two status rows (`StatusRow` and `FactRow`, which
+  drop whole facts in rank order), the stream and history lines and a failed
+  send. `blocks.tsx` draws the message blocks and the prompt box.
   `transcript-find.tsx` is the find control.
-- `form-card.tsx` draws the answer bar of a question the agent asks with its
-  own tool (an ACP form elicitation), above the composer; the question itself
-  is a transcript message (`trajectory/question-message.tsx`).
-  `form-questions.ts` reads its schema, lists
-  the open questions with `GET /v1/sessions/{id}/questions`, and posts to
+- `form-card.tsx` draws the form of a question the agent asks with its own
+  tool (an ACP form elicitation), in the live question's message.
+  `form-questions.ts` reads its schema, lists the open questions with
+  `GET /v1/sessions/{id}/questions`, and posts to
   `POST /v1/sessions/{id}/questions/{question_id}/answer`.
 
 A prompt and a permission pick both post `{"text"}` to
@@ -635,17 +651,21 @@ the console with Retry and Edit. The UI reads a session through the trajectory
 routes alone.
 
 Escape inside the console cancels a running turn and never reaches the pane
-or the modal; inside a step's full view it closes the view. ⌘Escape moves the
+or the modal; in a subagent tab it shows main instead. ⌘Escape moves the
 keyboard to the panel's Close button or the modal's Collapse button. Ctrl-O
-has no handler in the browser and desktop console.
+has no handler in the browser and desktop console. The terminal keys, the
+transcript cursor, the prompt history and the `?` overlay are not part of the
+web console.
 
 The shared parts of `console/` keep their own look. Where one draws a fixed
 colour, the console recolours it on a wrapper, as
-`[&_.text-purple-500]:text-question-fg` does for the answer bar. The tests
+`[&_.text-purple-500]:text-question-fg` does for the question form. The tests
 build turns and steps with `src/test/trajectory.ts`, drive the console
 through the `EventSource` stand-in in `src/test/event-source.ts`, and
 `drawnColours` in `src/test/colours.ts` finds a fixed colour that is drawn and
-not recoloured.
+not recoloured. The browser tests of the layout, the tabs and the answer
+guards that need real geometry are in
+`trajectory/console-layout.browser.test.tsx`.
 
 ### Routes
 

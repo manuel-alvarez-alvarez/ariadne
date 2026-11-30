@@ -30,6 +30,13 @@ import {
 } from "@/test/browser-console"
 import { aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
 
+/** The handle of the first run of a turn. */
+function runHandle(turn: TurnDto): HTMLElement {
+  const found = article(turn).querySelector<HTMLElement>("[data-run-handle]")
+  if (!found) throw new Error(`turn ${turn.id} has no run`)
+  return found
+}
+
 function showLines(step: StepDto): HTMLElement {
   return within(section(step, "output")).getByRole("button", { name: /^Show 28 lines/ })
 }
@@ -46,7 +53,7 @@ it("keeps the head of a run in place as it opens, loads and closes at the end", 
   mountConsole(aSnapshot([...earlier, turn]))
   await frames()
   expect(fromEnd()).toBeLessThan(1)
-  const head = within(article(turn)).getByRole("button", { name: /^Tools/ })
+  const head = runHandle(turn)
   const at = offset(head)
 
   await userEvent.click(head)
@@ -72,7 +79,7 @@ it("keeps the head of an open run in place when the reader closes it while the v
   replies.steps[turn.id] = tools
   mountConsole(aSnapshot([...earlier, turn]))
   await frames()
-  const head = within(article(turn)).getByRole("button", { name: /^Tools/ })
+  const head = runHandle(turn)
   await userEvent.click(head)
   await expect.poll(() => article(turn).querySelectorAll("[data-step-id]").length).toBe(8)
   // The reader goes back to the end: the view follows, with the run open.
@@ -127,6 +134,8 @@ it("keeps the head of a folded output in place when the reader shows its lines, 
       truncated: false,
     }
   mountConsole(aSnapshot([...earlier, { ...turn, steps: [...tools] }]), "running")
+  // The finished calls are in their run's fold: the reader opens it.
+  await userEvent.click(runHandle(turn))
   for (const tool of tools) {
     await userEvent.click(row(tool))
     await expect.poll(() => showLines(tool)).toBeTruthy()
@@ -163,7 +172,7 @@ it("keeps the head of a run in place while its steps load and fill a box they di
   mountConsole(aSnapshot([turn]))
   await frames()
   expect(transcript().scrollHeight).toBeLessThanOrEqual(transcript().clientHeight)
-  const head = within(article(turn)).getByRole("button", { name: /^Tools/ })
+  const head = runHandle(turn)
   const at = offset(head)
 
   await userEvent.click(head)

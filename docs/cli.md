@@ -525,32 +525,56 @@ The top rule of the bar and the top rule of the input box frame the request. Onc
 space above the input, and the option you chose is a mark on the row of its
 call.
 
-The desktop app shows a session's console in its detail view, drawn by the
-app as turns. A turn is your prompt, one activity line, and the agent's
-answer. The activity line gives the time of the turn, its steps, the files it
-changed and its failed calls. Click it to read the steps of the turn. A step
-opens under its row to show its input, output and code changes, and `Open`
-shows the whole step beside the conversation, or in a drawer on a narrow
-panel. A running turn shows its last three steps and streams its answer.
+The desktop app shows a session's console in its detail view, in the layout
+and the blocks of the terminal console. From top to bottom it has the header,
+the transcript, the strip of subagent links, the plan line, the input box and
+two status rows. Only the transcript scrolls.
 
-Type in the input box at the bottom: Enter sends, and Shift+Enter adds a
-line. While a turn runs, the Stop button or Escape in the console cancels it.
-A permission request is a card above the input: ↑, ↓ or a number key selects
-an option, and Enter or a click answers. The answered call shows the option
-chosen and who decided. A question the agent asks is a form card inside the
-turn that asked it. A warning note and a compaction always show in their turn. If the
-daemon goes away mid-session, the console says it is reconnecting, and shows
-the session afresh once it is back. The agent receives the same input
-whichever console you use.
+Each turn starts with a divider that shows its start time, its duration and,
+where it did not end well, how it ended. The seat brief is one folded row,
+`System instructions`. Your prompt has a bar down its left edge, and a prompt
+the daemon sent has the head `Developer`. The agent's messages and questions
+show whole, in turn order, with each run of steps between them as one handle
+that says what the run did, such as `Read 2 files · edited 1 file · ran 2
+commands`. Click a handle to open the run. Running calls, failed calls and
+calls that wait for a permission stay under a closed handle. A step opens
+under its row to show its input, output and code changes, and `Raw` shows the
+raw data. A warning note and a compaction always show in their turn.
 
-A plan with an open entry shows as one line above the input, and the status
-row shows the session's status, mode, context use, cost and tokens. Scroll to
-the top to load older turns. When you scroll up to read, the console stays
-where you are, and `Jump to latest` appears, with `New output` once more has
-arrived; click it to follow the live output again. Ctrl-O has no action in the
-browser or desktop console; it still works in the terminal console. Drafts,
-open turns and your place remain when you expand the console or change tabs.
-See [spec 015](../specs/015-desktop-app.md).
+A permission request shows its options under the row of its call, in the
+transcript. ↑, ↓ or a number key picks an option from an empty input box, and
+Enter answers. A click on an option answers too. With two requests waiting, a
+click only picks, and Enter sends nothing. Where the call is out of view, a
+click on an option first scrolls the call into view; click again to answer.
+Once answered, the option you chose is a mark on the row of the call. A
+question the agent asks shows its form inside its message; a question that
+is over folds to one row of its answer. While the request that waits for you
+is out of view, a row at the bottom of the transcript says `◇ permission
+waiting` or `◇ question waiting`; click it to scroll to the request.
+
+The strip under the transcript links `main` and the subagents. Click a link,
+or the row of a subagent in the transcript, to open the subagent as a tab in
+the transcript region. Each tab keeps its own place, and Escape goes back to
+`main`. The input box always sends to the session.
+
+Type in the input box: Enter sends, and Shift+Enter adds a line. While a turn
+runs, the Stop button or Escape in the console cancels it. A refused prompt
+stays with Retry and Edit. If the daemon goes away mid-session, the console
+says it is reconnecting, and shows the session afresh once it is back. The
+agent receives the same input whichever console you use.
+
+A plan with an open entry shows as one line above the input; click it to open
+its checklist. The first status row shows the state of the session, the
+clock of the running turn and how many subagents run. The second shows the
+seat and its step, the host, the model and the mode, and at its right edge
+the context meter, the tokens and the cost. A narrow console drops whole
+facts, the least useful first. Scroll to the top to load older turns. When
+you scroll up to read, the console stays where you are, and `Jump to latest`
+appears, with `New output` once more has arrived; click it to follow the live
+output again. Find, Expand and the `+` menu stay in the console. Ctrl-O has
+no action in the browser or desktop console; it still works in the terminal
+console. Drafts, open turns and your place remain when you expand the
+console or change tabs. See [spec 015](../specs/015-desktop-app.md).
 
 Code wraps inside the conversation. A code block shows its language when it
 has one, colors comments, strings, numbers and keywords for the common

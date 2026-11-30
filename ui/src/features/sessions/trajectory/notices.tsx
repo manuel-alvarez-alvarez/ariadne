@@ -27,11 +27,6 @@ export function isNotice(step: StepDto): step is NoteStep | CompactionStep {
   return (step.type === "note" && step.severity === "warning") || step.type === "compaction"
 }
 
-/** A step that shows only as a row of the open fold: an info note. */
-export function isInfoNote(step: StepDto): boolean {
-  return step.type === "note" && step.severity === "info"
-}
-
 export function NoticeLine({ step }: { step: NoteStep | CompactionStep }) {
   if (step.type === "note")
     return (

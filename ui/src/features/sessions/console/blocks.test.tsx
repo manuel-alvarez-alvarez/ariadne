@@ -22,13 +22,13 @@ it("renders a prompt as Markdown: headings, task lists, a fenced block, and a si
   expect(paragraph?.parentElement?.className).toContain("[&_p]:whitespace-pre-wrap")
 })
 
-it("renders developer prompts as full Markdown without a fold", () => {
+it("renders a developer prompt as full Markdown under its head row", () => {
   const { container } = render(
     <PromptBox text={"## Resume\n- one\n- two\n- three\n- four"} actor="Developer" />,
   )
   expect(container.querySelector("h2")?.textContent).toBe("Resume")
   screen.getByText("four")
-  screen.getByRole("img", { name: "Developer" })
+  expect(container.querySelector("[data-actor]")?.firstElementChild?.textContent).toBe("Developer")
   expect(screen.queryByRole("button")).toBeNull()
 })
 

@@ -61,7 +61,7 @@ function open(
 }
 it("groups Claude companions and advances a single pick before sending multiple picks", async () => {
   const posts = open()
-  const card = screen.getByRole("region", { name: "Answer bar" })
+  const card = screen.getByRole("region", { name: "Question form" })
   expect(document.activeElement).toBe(card)
   expect(card.querySelector("strong")?.textContent).toBe("Database")
   expect(card.querySelector(".text-xs, .font-mono")).toBeNull()
@@ -138,7 +138,7 @@ it("leaves the message to the transcript for one question and sends its choice i
 })
 it("moves between rows and returns to the previous question", () => {
   open()
-  const card = screen.getByRole("region", { name: "Answer bar" })
+  const card = screen.getByRole("region", { name: "Question form" })
   fireEvent.keyDown(card, { key: "ArrowDown" })
   expect(document.activeElement?.textContent).toContain("Postgres")
   fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowDown" })

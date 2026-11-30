@@ -17,7 +17,7 @@ import type { StepDto } from "@/api"
 import { NamedIcon } from "@/components/named-icon"
 import { cn, formatClock } from "@/lib/format"
 import { elapsed } from "../console/elapsed"
-import { useFullView } from "./full-view-context"
+import { useLanes } from "./lane-context"
 import { PermissionMark, type PermissionStep } from "./notices"
 import { groupState, type ToolStep } from "./step-groups"
 import { GROUP_ICON, kindIcon, StateIcon } from "./step-icons"
@@ -139,7 +139,7 @@ export function StepRow({
   /** Open or close the detail: the row is then a disclosure. */
   onToggle?: () => void
 }) {
-  const view = useFullView()
+  const lanes = useLanes()
   const facts = stepFacts(step, now)
   const cells = spaced([
     <StateIcon key="state" state={facts.status} />,
@@ -157,16 +157,22 @@ export function StepRow({
         {facts.subject}
       </span>
     ) : null,
-    facts.stat ? (
-      <span key="stat" className="shrink-0 tabular-nums">
-        <span className="text-diff-add-fg">+{facts.stat.added}</span>{" "}
-        <span className="text-diff-remove-fg">-{facts.stat.removed}</span>
-      </span>
-    ) : null,
-    permission ? <PermissionMark key="permission" step={permission} /> : null,
-    facts.count || facts.duration ? (
-      <span key="time" className="ml-auto flex shrink-0 gap-2 tabular-nums text-muted-foreground">
+    // The tail, in one column at the right edge: the permission mark, the
+    // diff counts, then the step count and the duration.
+    permission || facts.stat || facts.count || facts.duration ? (
+      <span
+        key="tail"
+        data-row-tail
+        className="ml-auto flex shrink-0 gap-2 pl-2 tabular-nums text-muted-foreground"
+      >
         {spaced([
+          permission ? <PermissionMark key="permission" step={permission} /> : null,
+          facts.stat ? (
+            <span key="stat">
+              <span className="text-diff-add-fg">+{facts.stat.added}</span>{" "}
+              <span className="text-diff-remove-fg">-{facts.stat.removed}</span>
+            </span>
+          ) : null,
           facts.count ? <span key="count">{facts.count}</span> : null,
           facts.duration ? <span key="duration">{facts.duration}</span> : null,
         ])}
@@ -184,36 +190,38 @@ export function StepRow({
         {cells}
       </div>
     )
-  return (
-    <>
+  // In a transcript, a subagent is one summary row that opens its tab, and
+  // does not open in place (008, rule 53).
+  if (step.type === "subagent" && lanes)
+    return (
       <button
         type="button"
         {...shared}
-        aria-expanded={step.type === "subagent" && view?.showLane ? undefined : open === true}
-        onClick={() =>
-          step.type === "subagent" && view?.showLane ? view.showLane(step) : onToggle()
-        }
-        className={cn(ROW, DISCLOSURE, open && "bg-muted/40")}
+        aria-label={`Open subagent ${step.title}`}
+        onClick={() => lanes.showLane(step)}
+        className={cn(ROW, DISCLOSURE)}
       >
-        {open ? (
-          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
-        ) : (
-          <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
-        )}
+        <span aria-hidden className="w-3.5 shrink-0 text-center text-muted-foreground">
+          ↳
+        </span>
         {cells}
       </button>
-      {step.type === "subagent" && view?.showLane ? (
-        <button
-          type="button"
-          className="text-xs text-muted-foreground"
-          aria-label={`Toggle details of ${step.title}`}
-          aria-expanded={open === true}
-          onClick={onToggle}
-        >
-          Details
-        </button>
-      ) : null}
-    </>
+    )
+  return (
+    <button
+      type="button"
+      {...shared}
+      aria-expanded={open === true}
+      onClick={onToggle}
+      className={cn(ROW, DISCLOSURE, open && "bg-muted/40")}
+    >
+      {open ? (
+        <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+      ) : (
+        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+      )}
+      {cells}
+    </button>
   )
 }
 

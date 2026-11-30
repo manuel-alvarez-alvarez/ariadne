@@ -362,7 +362,7 @@ Out: the daemon endpoints themselves (012).
     `kbd` and inline code styled, a single newline in a prompt still a line
     break, and a fenced block a `CodeBlock`
     (`ui/src/features/sessions/console/blocks.test.tsx::renders a prompt as Markdown: headings, task lists, a fenced block, and a single newline still breaks`,
-    `::renders developer prompts as full Markdown without a fold`,
+    `::renders a developer prompt as full Markdown under its head row`,
     `::draws <kbd> in a prompt as a kbd element, and leaves other raw HTML as text`,
     `::shows the time of a prompt and marks a queued one`).
 22. An input box posts a prompt as `{"text"}` to
@@ -383,7 +383,7 @@ Out: the daemon endpoints themselves (012).
     line; an Enter that ends an input-method composition does neither, and a
     pasted text keeps its lines.
 22c. Text typed in the composer always posts to the input route (rule 22).
-    The composer answers no question: the answer bar above it does (rule 94).
+    The composer answers no question: the form in the question's message does (rule 94).
 22d. A message the daemon refuses leaves the queue and stays in the
     console with the error, a Retry and an Edit. Retry sends the same
     text again and leaves the draft as it is. Edit takes the text back into the composer in front
@@ -407,18 +407,18 @@ Out: the daemon endpoints themselves (012).
     ellipsis, whole on hover, and the list never scrolls sideways. The menu has
     no global fold action.
 22f. A question the agent asks with its own tool, an ACP form elicitation
-    (021), is answered from an answer bar (`console/form-card.tsx`). The console reads
-    `GET /v1/sessions/{id}/questions` and draws the bar of each open question of a turn's
-    `attention` directly above the composer, as rule 94 says.
+    (021), is answered from its form (`console/form-card.tsx`). The console reads
+    `GET /v1/sessions/{id}/questions` and draws the form of the live question
+    in its transcript message, as rule 94 says.
     The transcript draws every field of the form in spec 040, rule 13.
     It keeps field descriptions, choices and the answer after the console opens again.
     This includes a question in a subagent transcript.
     A host without the form retains the legacy question display.
-    The question itself is a message of the transcript (rule 94a), and the bar draws no question text.
-    The bar holds only the choices, the own-answer field, Skip and Dismiss.
+    The question itself is the message of the transcript (rule 94a), and the form draws no question text.
+    The form holds only the choices, the own-answer field, Skip and Dismiss.
     A multi-select step and a typed step also have Next, or Send on the last step.
     Each question occupies one step, in the console body font and size.
-    For a form of several questions, the bar also shows the position and the short title of the question.
+    For a form of several questions, the form also shows the position and the short title of the question.
     Large numbered choice rows show titles and descriptions.
     A case-insensitive "(Recommended)" title suffix becomes a Recommended badge.
     A recommended choice and a selected choice look different: only a selected choice has the filled style.
@@ -434,13 +434,15 @@ Out: the daemon endpoints themselves (012).
     Skip omits the question and its companion. Dismiss posts `{"action":"decline"}`.
     Accept posts `{"action":"accept","content":{...}}` to
     `POST /v1/sessions/{id}/questions/{question_id}/answer`.
-    The bar takes focus when opened. Scoped keys 1–9 select rows, arrows move focus,
+    In the transcript the form does not take focus when it opens, so the input keeps the keys.
+    Once it has focus, scoped keys 1–9 select rows, arrows move focus,
     Enter confirms, and Back returns to the previous question. Composer keys remain with the composer.
     A failed post displays its error in the danger colour and allows another attempt.
-    A closed bar folds to one line per question: "<field title, else message> → <answer>".
+    A closed form folds to one line per question: "<field title, else message> → <answer>".
     Custom text merges into that question, without raw companion keys.
-    Dismissed, withdrawn, cancelled, and session-closed bars show one status line.
-    Clicking the summary opens the full bar read-only, with picks marked.
+    Dismissed, withdrawn, cancelled, and session-closed forms show one status line.
+    Clicking the summary opens the full form read-only, with picks marked.
+    In the transcript, a closed question is the folded row of rule 94a.
     An attention-strip form with one single-select question, including its companion,
     answers in place with one click and displays the Recommended badge.
     Other forms open the console. A failed read of the list shows its
@@ -450,7 +452,7 @@ Out: the daemon endpoints themselves (012).
     status row says `waiting for you`, and the session activity feed labels
     its `question` event `Waiting for you`
     (`ui/src/features/sessions/console/form-card.test.tsx::draws one question at a time with large choice rows`,
-    `::draws an open question once in the transcript, and answers it from a bar above the composer`,
+    `::draws an open question once in the transcript, and holds its form in its message`,
     `::shows the position and the short title of a question in a form of several`,
     `::marks the recommended choice apart from a selected one`,
     `::sends the answers as accept with the content of the form`,
@@ -541,8 +543,8 @@ Out: the daemon endpoints themselves (012).
     (`ui/src/features/goals/attention-header.test.tsx::returns focus to the trigger when the drawer closes`).
 28. Above the console, a session blocked on a permission or an input prompt
     shows a banner that says where to answer: the picker in the console for
-    a permission, the answer bar above the console's composer for a question
-    (rule 94). A session that has
+    a permission, and the question's message in the console for a question
+    (rules 93 and 94). A session that has
     ended while blocked is told to resume first. No other attention reason
     shows the banner.
 29. The typed keyboard chords (`n`, `g` then a letter, `?`, `[`) are ignored
@@ -1671,54 +1673,165 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 ### The turn console
 
 The session console draws a session from the daemon's trajectory (040) as
-turns. It lives in `ui/src/features/sessions/trajectory/`, and shares the
-composer, the answer bar, the status row and the find control with
+turns, in the layout and the blocks of the terminal console (008, rules 41
+to 57). It lives in `ui/src/features/sessions/trajectory/`, and shares the
+composer, the status rows and the find control with
 `ui/src/features/sessions/console/`. The daemon folds
 the events, and the console folds none: `store.ts` applies the snapshot and
-the ops of each update by id.
+the ops of each update by id. The terminal keys, the transcript cursor, the
+prompt history and the `?` overlay of the terminal console are not part of
+it: the web console keeps its own keys.
 
 89. The session view shows the turn console, and it reads
     `GET /v1/sessions/{id}/trajectory/stream` (rule 21)
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the turn console in the session view, with no parameter`).
-90. A turn starts with a divider. It shows the start time and, after the turn ends, its duration.
-    The first turn has no divider, so one line shows under the console header (rule 112a).
-    The transcript follows `TurnDto.segments` in order. Each message and question shows whole between its tool runs.
-    Each run has one collapsible.
-    (`ui/src/features/sessions/trajectory/segments.test.tsx::shows whole messages and answered questions between tool runs`,
+    From top to bottom, at every width, the console has these regions: the
+    header, the transcript, the strip of subagent links (rule 99i), the plan
+    line (rule 99a), the input and two status rows (rule 99b). No region
+    covers another, and the last ends inside the console
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the header, the transcript, the strip, the plan line, the input and two status rows in this order, and only the transcript scrolls, at every width`).
+89a. Only the transcript scrolls. The console has no dock, no permission
+    card, no answer bar above the input, and no `Open` aside or drawer. The
+    open plan checklist takes no more than half of the height that the
+    transcript, the strip and the plan line share, and a longer checklist
+    scrolls inside it (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::draws the header, the transcript, the strip, the plan line, the input and two status rows in this order, and only the transcript scrolls, at every width`,
+    `::holds the open plan checklist to half of the free height, and scrolls it inside`,
+    `ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
+    The browser tests measure it at widths of 560, 360 and 240 CSS pixels.
+89b. The transcript region holds tabs: the main transcript, and each
+    subagent that a link of the strip or its summary row opened
+    (`trajectory/transcript-box.tsx`, `trajectory/lane-transcript.tsx`). A
+    subagent tab shows the task of the subagent, then its turns with the
+    blocks of main. Each tab is one scroll box with its own scroll engine
+    under a transcript key of its own (rule 96a), so each tab keeps its own
+    place and follows its end. A tab that does not show stays drawn and
+    hidden, with its engine detached, and its engine puts back the kept
+    place when it shows again. The input always sends to the session.
+    Escape in a subagent tab shows main, and cancels nothing
+    (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::keeps one place for each tab`,
+    `::follows the end of a tab at its end, and sends the input to the session from a tab`,
+    `ui/src/features/sessions/trajectory/console-state.test.tsx::links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab`,
+    `::opens a subagent row in the transcript and keeps its content during a live read`,
+    `::keeps a separate scroll place for main and each subagent lane`).
+89c. One request is live (`trajectory/live-request.ts`), as 008, rule 38
+    states: the oldest pending permission, else the oldest open question. A
+    click on an open question, or on the call or an option of a pending
+    permission, makes that request live while it is open. When it closes,
+    the default picks the next one. Only the live permission marks its pick
+    with `❯`, and only the live question holds its form
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::makes an open question live on a click, and then the input's keys do not answer the permission`,
+    `::picks the option and sends nothing on a click or on Enter while two permissions wait`).
+89d. While the live request is out of view of the tab that shows, a waiting
+    row over the bottom of the transcript region shows `◇ permission
+    waiting` or `◇ question waiting`. A click on the row shows main and
+    brings the request into view, and answers nothing. A permission is in
+    view where the row of its call is whole in the transcript box; a question
+    is in view where a part of its message is
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
+    `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`).
+89e. The guards of 008, rule 48 hold for an answer by a click or a key.
+    Up, Down and 1 to 9 pick an option of the live permission from an empty
+    input, and Enter sends the picked option to
+    `POST /v1/sessions/{id}/console/input` as `{"text": "<option id>"}`.
+    - A click on an option makes its permission live and picks the option.
+      With one permission pending and its call in view, the click answers
+      with the option (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::answers a pending permission with a click on its option`).
+    - With two or more pending permissions, a click only picks, and Enter
+      sends nothing (`::picks the option and sends nothing on a click or on Enter while two permissions wait`).
+    - With the call of the permission out of view, a click on an option
+      brings the call into view and answers nothing; the next click answers
+      (`::shows the call of a permission out of view on a click on its option, and answers nothing`,
+      `ui/src/features/sessions/trajectory/console-layout.browser.test.tsx::shows the call of a permission out of view on a click on its option, and answers only the next click`).
+    - While the live permission is out of view, its first answer key only
+      brings it into view, and changes and sends nothing
+      (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the first answer key of a permission out of view to show it, and changes nothing`).
+    - A drag that starts on an option answers nothing: a press and a release
+      more than 4 CSS pixels apart, or a text selection at the release
+      (`::answers nothing on a drag that starts on an option`).
+    - A new permission starts on its first `allow_once` option, else on its
+      first option that is not `allow_always`. Where every option allows
+      always, none is picked, and Enter sends nothing until a key picks one
+      (`::starts a permission whose every option allows always on no option, and Enter sends nothing`).
+    A click on a choice of the live question's form does what its key does,
+    and a drag that starts on a choice answers nothing. A row of the terminal
+    picker that cannot show its whole call has no form in the browser: the
+    picker wraps the call whole.
+89f. Each block that the cursor of 008, rule 45 selects has one stable key in
+    the DOM, its `data-item`: `brief:<turn>`, `prompt:<turn>`,
+    `message:<step>`, `question:<step>`, `permission:<step>`, `run:<run>`,
+    `step:<step>`, `group:<first step>`, `notice:<step>` and `plan:<plan>`. A
+    stream update keeps each key
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::gives each item of the transcript one stable key in the DOM, which a stream update keeps`).
+90. A turn shows as 008, rules 41, 42 and 59 state. Each turn starts with a
+    divider: the start of the turn as the local time of day, `HH:MM`, its
+    duration once it ended, and `✗ failed`, `⊘ cancelled` or `⊘ interrupted`
+    where it did not end well. The seat brief is one folded row, `System
+    instructions · N lines`, that opens to its whole text. Then come the
+    prompt, and the messages and the questions of `TurnDto.segments` in
+    order, each whole, with each run between them as one collapsible
+    (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, under a divider on each turn`,
+    `::says on the divider how a turn ended where it did not end well`,
+    `ui/src/features/sessions/trajectory/segments.test.tsx::shows whole messages and answered questions between tool runs`,
+    `::shows the seat brief as one folded row above the whole prompt, and keeps the untrusted highlights`,
     `::pages one open run by its cursor and keeps messages between run handles`).
-    Older snapshots without segments retain the previous turn layout.
-90a. Messages show rendered Markdown, a visible actor label, and the actor icon.
-    The actors are System, Developer, User and Assistant. The System frame has a filled background and a left edge;
-    the Assistant frame has neither, so the two differ clearly
-    (`ui/src/features/sessions/trajectory/layout.test.tsx::frames the System message and the Assistant message differently`). A prompt's `brief` shows whole as System above the prompt.
-    Prompts have no `Show more` control. Untrusted prose keeps rule 114's highlight in every message.
-    (`ui/src/features/sessions/trajectory/segments.test.tsx::shows the seat brief above the whole prompt with actor labels and untrusted highlights`,
-    `ui/src/features/sessions/console/blocks.test.tsx::renders developer prompts as full Markdown without a fold`).
-91. A run handle is a button with a chevron, the label Tools, and `aria-expanded`.
-    A run with only thoughts has the label Thinking
-    (`ui/src/features/sessions/trajectory/layout.test.tsx::labels a run of thoughts only Thinking, and any other run Tools`).
-    A closed run whose steps are not read has the label Tools
-    (`ui/src/features/sessions/trajectory/layout.test.tsx::labels a closed run Tools while its steps are not read`).
-    It shows elapsed time and its done, failed, cancelled, interrupted and running counts above zero.
+    A turn with no segments still shows: its steps split at each message and
+    question, as the terminal console splits a lane (`trajectory/run-summary.ts`).
+    Its answer shows as the agent's message where no message step holds it.
+    Where the console holds fewer steps than the turn has, one row, `N
+    steps`, reads them, and the runs they split into open with it
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a turn with no segments as its divider, its prompt, one row that reads its steps, and its answer`,
+    `::reads the steps of a turn with no segments, and shows them in its runs in their order`,
+    `ui/src/features/sessions/trajectory/run-summary.test.ts::splits the steps of a turn with no segments at each message and question`).
+90a. Each message shows whole as rendered Markdown, and its left edge says
+    who speaks: a typed prompt has a bar in the accent colour and no label, a
+    daemon prompt has a bar in the information colour under a head row
+    `Developer`, and an agent message has no head row. All bodies start at
+    one column. Prose wraps at 100 characters at most. A prompt longer than
+    12 lines shows its first 8 lines and a row `… N more lines`, which shows
+    it whole. The browser counts source lines, as its rows change with the
+    width. Untrusted prose keeps rule 114's highlight in every message
+    (`ui/src/features/sessions/trajectory/layout.test.tsx::marks each actor by its edge, and gives only a Developer and a Question a head row`,
+    `::wraps the prose of a message at 100 characters at most`,
+    `::shows a long prompt's first 8 lines and a row that shows it whole`,
+    `ui/src/features/sessions/console/blocks.test.tsx::renders a developer prompt as full Markdown under its head row`).
+91. A run handle is a button with a chevron and `aria-expanded`. It says what
+    the run did, from the kinds of its calls, where the console holds every
+    step of the run: `Explored 3 files · 1 search` for reads and searches
+    alone, else the verbs in order, as `Read 2 files · edited 1 file · ran 2
+    commands`. Else it counts the calls, `4 tools`. A run with no call is
+    `Thinking`, unless the console holds its steps and none is a thought: then
+    it counts its steps. The failed, cancelled and running counts follow, and
+    the added and removed lines of its edits and its elapsed time are one
+    column at the right edge
+    (`ui/src/features/sessions/trajectory/run-summary.test.ts::says Explored for reads and searches alone, and counts the distinct paths a read read`,
+    `::says the verbs in order where the run did more than read`,
+    `::counts the calls of a run whose steps the console does not hold`,
+    `::says Thinking for a run with no call, and counts the steps of one with no thought`,
+    `ui/src/features/sessions/trajectory/layout.test.tsx::labels a run with no call Thinking, and a run whose steps are not read by its count of calls`,
+    `::puts the lines an edit changed and the time of a run in one column at the right edge`).
     Opening a run reads its steps through the steps route with the run's `before` cursor.
     Paging stops at the page that holds the first step of that run. Read and search groups stay inside the run.
     A run holds the steps from its first step up to the step its cursor names, or to the last step of the turn.
     The steps show in the order of the steps route and of the trajectory. The console compares no step ids as text:
     a message step id, `<id>:output:<n>`, does not sort by time against the other step ids.
-    An open run shows all its steps when an assistant message follows it, when a question follows it, and when it is the last run of the turn.
+    An open run shows all its steps in their order when an assistant message follows it, when a question follows it, and when it is the last run of the turn.
+    A run with a failed call is read once it comes into view, so its closed handle shows the call that failed.
     Each step disclosure and group disclosure has a chevron.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::pages one open run by its cursor and keeps messages between run handles`,
     `::opens a run to its steps in the daemon's order when an assistant message follows it`,
     `::opens a run to its steps in the daemon's order when a question follows it`,
     `::opens a run to its steps in the daemon's order when it is the last run of the turn`).
-92. Running steps show below their run handle outside the fold. They enter the fold when they end.
+92. Running steps, failed calls and calls that wait on a permission show below
+    their closed run handle, outside the fold. A running step enters the fold
+    when it ends. An open run shows every step in the fold, in order.
     A step whose detail the reader opened below the closed run is the one exception: when it
     ends, it stays below the handle with its detail open, until the run opens or the reader
     closes the detail (rule 96f).
     The latest streamed step wins over a previously read step.
     Errors, warning notes and compactions remain visible when the run closes.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::keeps a running step outside a closed run and moves it into the fold when it ends`,
-    `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`).
+    `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`,
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::keeps the running call of a running turn under the handle of its closed run, and streams its text`).
 92a. A missing message or question loads when its turn enters view.
     A leading run with messages or questions reads from its cursor through all older pages.
     Once read, its messages and questions show whole between the tool runs, in the daemon's order.
@@ -1726,57 +1839,64 @@ the ops of each update by id.
     (`ui/src/features/sessions/trajectory/history.test.tsx::loads leading main history once per page with whole ordered content and Find`,
     `ui/src/features/sessions/trajectory/history.test.tsx::loads leading subagent history once per page with whole ordered content`).
     A loading line shows during that read. Each question is the message of rule 94a.
-    The dock still answers open questions through rule 94's answer bar.
     Find includes shown messages, questions, options, answers and seat briefs.
-    A subagent's full view reads its lane and uses the same turn renderer.
+    A subagent tab reads its lane and uses the same turn renderer.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::reads missing older messages when the turn enters view and shows a loading line`,
     `::shows whole messages and answered questions between tool runs`,
-    `::finds shown messages, seat briefs, question options and answers`,
-    `ui/src/features/sessions/trajectory/step-detail.test.tsx::opens the whole step beside the conversation on a panel of 880 px or wider`).
-93. A pending permission in the `attention` of a turn is a card above the
-    composer, in the dock (`trajectory/dock-slot.tsx`), and never a row of
-    its turn, in the last rows or in the open fold. The card shows the call,
-    its subject and its options. Up, Down and 1 to 9 select an option, from
-    the card and from an empty composer, and Enter or a click posts
-    `{"text": "<optionId>"}` to `POST /v1/sessions/{id}/console/input`
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a pending permission as a card above the composer, answered by its keys`,
-    `::draws a pending permission only as its card, in the last rows and in the open fold`).
+    `::finds shown messages, seat briefs, question options and answers`).
+93. A pending permission in the `attention` of a turn draws its picker under
+    the row of its call in the transcript, once, in turn order, and outside
+    a closed run's fold (`trajectory/permission-block.tsx`). The picker has a
+    top rule `◇ permission` in the warning colour, then the question, then
+    the exact call it allows, bold and whole, the reason of the AI where it
+    gave one, and the numbered options. An option whose answer lasts after
+    this call, `allow_always` or `reject_always`, has a `remembered` tag in the
+    warning colour. A permission whose call no run of the turn draws, such as
+    the call of a subagent, draws as its own block at the end of its turn,
+    with `asked by subagent <name>`. Nothing above the input repeats the
+    permission or its options
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a pending permission under its call, and answers it with its keys from an empty input`,
+    `::draws a pending permission once, under its call, also in an open run`).
 94. An open question and each error in the `attention` of a turn always
     show, whatever the fold. An open question draws one time in the
-    transcript, as the message of rule 94a. While it is open, its answer bar
-    (rule 22f) shows in the dock above the composer, with its form from
-    `GET /v1/sessions/{id}/questions`, and it posts its answer to the
-    question's own route. A failed read of the questions shows
+    transcript, as the message of rule 94a. The live question (rule 89c)
+    holds its form in its message (`console/form-card.tsx`), read from
+    `GET /v1/sessions/{id}/questions`, and the form posts its answer to the
+    question's own route. Other open questions show their choices as a plain
+    numbered list. A failed read of the questions shows
     its error with a Retry that reads them again. Where `attention_more` is
-    above zero, one row gives the count, open fold or closed. It is a
-    disclosure with `aria-expanded`, and it opens the steps of the turn
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, and counts the rest in one row`,
+    above zero, one row gives the count. It is a
+    disclosure with `aria-expanded`, and it reads the steps of the turn
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, holds the question's form in its message, and counts the rest in one row`,
     `::says a failed read of the questions, and reads them again on Retry`,
-    `::keeps the attention count as a disclosure once the fold is open`).
-94a. Each question of a turn draws in the transcript in turn order, as a
-    message with the frame, the header and the body style of the other
-    messages (`trajectory/question-message.tsx`). Its header has the label
-    `Question`. The message shows the question text as Markdown, and each
-    choice with its description. For a form elicitation (rule 22f), the
+    `::keeps the attention count as a disclosure once the fold is open`,
+    `ui/src/features/sessions/console/form-card.test.tsx::draws an open question once in the transcript, and holds its form in its message`).
+94a. Each question of a turn draws in the transcript in turn order
+    (`trajectory/question-message.tsx`). An open question is a message with
+    the head `◇ Question` in the warning colour and the body indent of the
+    other messages. It shows the question text as Markdown, then each choice,
+    numbered, with its description. For a form elicitation (rule 22f), the
     message also shows each question of the form: its short title where the
     form has several, its field description as Markdown, and its choices.
     The console keeps each form that a read of
     `GET /v1/sessions/{id}/questions` listed, so the message keeps it after
     the question closes. A question with no form read shows the options of
     its step: the message, the first choice field and the answer (Known
-    gap). The recommended choice has a `Recommended` mark, with its
+    gap). The recommended choice has a `recommended` tag, with its
     reason where the agent gave one. A choice title with the
-    case-insensitive suffix "(Recommended)" has the mark and no suffix. The answer draws as a
-    User message after its question. A declined question shows one status
-    line, `Dismissed`, and a cancelled one shows `Cancelled`. A turn without
-    segments draws each question of its steps and its `attention` the same
-    way, in the order asked, before its answer, and never as a step row
-    (`ui/src/features/sessions/trajectory/question-message.test.tsx::draws a question in turn order as a message with the header Question, its choices and the Recommended mark`,
-    `::draws the answer as a User message after its question`,
-    `::shows one status line in a declined or a cancelled question`,
-    `::draws a question of a turn without segments the same way, before the answer`,
+    case-insensitive suffix "(Recommended)" has the tag and no suffix. A
+    question that is over is one folded row of what came of it: `✓ Answered
+    · <answer>`, `⊘ Declined` or `⊘ Cancelled`. Opened, it shows the whole
+    question and its choices, then the answer as a User message, or one
+    status line, `declined` or `cancelled`. A turn without segments draws
+    each question of its steps and its `attention` the same way, in the
+    order asked, before its answer, and never as a step row
+    (`ui/src/features/sessions/trajectory/question-message.test.tsx::draws an open question in turn order as a message with the head ◇ Question, its numbered choices and the recommended tag`,
+    `::folds an answered question to one row of its answer, which opens to the question and the answer as a User message`,
+    `::folds a declined or a cancelled question to one row, which opens to one status line`,
+    `::draws the questions of a turn without segments in their order, before the answer`,
     `::marks a choice whose label ends with (Recommended) where the step names no recommendation`,
-    `ui/src/features/sessions/console/form-card.test.tsx::draws every question of a form in the transcript, and keeps it after its own answer`).
+    `ui/src/features/sessions/console/form-card.test.tsx::answers a form in its message, and folds it to one row that opens to every question of the form`).
 95. The composer is the one of rules 22, 22b, 22e and 23c. A sent
     prompt shows `queued` until a newer console turn holds its text: the
     prompt's `text` as it was submitted (040), which leaves out the seat
@@ -1872,7 +1992,7 @@ the ops of each update by id.
 96d. A block that the reader opens or closes keeps its head row at the same
     place on the screen, in each state. A click on a control with
     `aria-expanded` in the transcript holds that control: a run handle, a
-    group row, a step row, an activity line, a plan line or a count row. A
+    group row, a step row, the row that reads the steps of a turn, a plan line or a count row. A
     click on the control that shows the folded lines of a text
     (`data-fold-control`) holds the head of its section. The head stays while
     the rows of its block load, also where they first fit the box. Where the
@@ -1926,88 +2046,84 @@ the ops of each update by id.
     whole-pixel scroll offset under rows laid out in fractions of a pixel.
 98. The turn console uses the app's tokens in both themes. No source of it
     names a fixed colour, and nothing it draws shows one, in the light or the
-    dark theme, the shared parts of `console/` included. The shared form
-    card's marker takes the token `--question-fg`, which the console sets
-    on the card's wrapper
+    dark theme, the shared parts of `console/` included. The marker of the
+    shared question form takes the token `--question-fg`, which the console
+    sets on the form's wrapper
     (`ui/src/features/sessions/trajectory/tokens.test.ts::names no fixed colour in any source of the turn console`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws every part with the app's tokens, shared cards included, in both themes`).
-99. The status row (`trajectory/status-slot.tsx`), the dock above the
-    composer (`trajectory/dock-slot.tsx`) and the find control
+99. The status rows (`trajectory/status-slot.tsx`) and the find control
     (`trajectory/find-slot.tsx`) are named mount points, each in its own
-    file. The status row shows the session's state, the running turn, the model, the
-    context and the cost (rule 99b)
+    file. The status rows show the facts of rule 99b
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows the session's status and the running turn in the status row, and no token totals`).
-
 #### The live state of the session
 
 Rules 99a to 99i show the live state of the session outside the activity
 fold, and keep the reader's view. The data comes from the session state, the
 plans and the `note` and `compaction` steps of the trajectory (040).
 
-99a. While a plan has an open entry, one plan line shows in the dock above
-    the composer (`trajectory/plan.tsx`). It is the newest such plan, as
-    `Plan <done>/<all> · <current entry>`. The current entry is the first
-    `in_progress` entry, else the first entry not `completed`. The line is a
-    disclosure with `aria-expanded`, and it opens to the checklist of the
-    entries: `✓` done, `●` in progress, `○` the rest. A plan with every entry
-    `completed` leaves the dock and shows in the turn that last changed it,
-    as the same line, closed. A removed plan and a plan with no entries show
-    nowhere
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the composer while a plan has an open entry, and a finished plan in its turn`).
-99b. One status row shows under the composer, on one line. It shows, in this
-    order: the state icon, the state word with the title of the tool, the clock
-    of the running turn, the model, the context and the cost. The row shows no
-    other fact. The state word is one of `starting`, `idle`, `thinking`,
-    `running <title of the tool>`, `waiting for you`, `failed` and `ended`. It
-    comes from the `session.status` of the trajectory, and from the status of
-    the session row only until the first snapshot. `thinking` and `running`
-    show only while `session.running_turn_id` names a turn, and the composer
-    shows Stop only then (rule 22). `waiting for you` shows in the warning
-    colour while a permission or a question is open, whether a turn runs or
-    not. The title of the tool is cut with an ellipsis and takes no more than
-    half of the row
+99a. While a plan has an open entry, one plan line shows above the input,
+    under the strip (`trajectory/plan.tsx`, 008, rule 54). It is the newest
+    such plan, as `Plan <done>/<all> · <current entry>`. The current entry is
+    the first `in_progress` entry, else the first entry not `completed`. The
+    line is a disclosure with `aria-expanded`, and a click opens it to the
+    checklist of the entries: `☑` done, `◐` in progress, `☐` the rest. The
+    open checklist takes no more than half of the free height and scrolls
+    inside it (rule 89a). A plan with every entry `completed` leaves the line
+    and shows in the turn that last changed it, as the same line, closed. A
+    removed plan and a plan with no entries show nowhere
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
+99b. Two status rows show under the input, with the facts of 008, rule 57.
+    Row 1 shows, in this order: the state icon, the state word with the title
+    of the tool, the clock of the running turn and the count of the
+    subagents that run now (`2 agents running`). The state word is one of
+    `starting`, `idle`, `thinking`, `running <title of the tool>`, `waiting
+    for you`, `failed` and `ended`. It comes from the `session.status` of the
+    trajectory, and from the status of the session row only until the first
+    snapshot. `thinking` and `running` show only while
+    `session.running_turn_id` names a turn, and the composer shows Stop only
+    then (rule 22). `waiting for you` shows in the warning colour while a
+    permission or a question is open, whether a turn runs or not. The title
+    of the tool is cut with an ellipsis and takes no more than half of the
+    row. The web rows show no `? keys`: the `?` overlay of the terminal is not
+    part of the web console
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
     `::shows waiting for you in the warning colour while a permission or a question is open`,
     `::shows waiting for you for an open question while no turn runs`,
+    `::counts the subagents that run now in row 1`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the state word and the busy state from the trajectory once its snapshot came`,
-    `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`,
-    `::shows the session's status and the running turn in the status row, and no token totals`).
-    The model, the context and the cost come from the session state of the
-    trajectory, and a `session_patch` moves them: no URL parameter says them. A
-    fact the state does not have is left out. The model shows by the name of
-    its config option where there is one. The context is a share of the
-    window. It shows in the warning colour from 80% and in the danger colour
-    from 95%, compared before the share is rounded. Each fact has an accessible
-    name that says what it is, such as `Model: Opus 5.5` or `Context used: 25%`
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the state, the tool, the clock, the model, the context and the cost in one row, named`,
+    `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`).
+    Row 2 shows on its left side the seat with its step (`agent · develop`),
+    `on <host>`, the model and the mode, with ` · ` between them. Its right
+    side touches the right edge, at least 16 CSS pixels from the left side,
+    and shows the context meter, the session tokens and the cost: a bar of 8
+    cells, the share and the context size, `↑1.2M 89.1% ↓45k`, and `$1.42`.
+    The tokens are the figure of the app (`components/token-figure.tsx`,
+    `cachedShare`). A fact the state does not have is left out. The model
+    shows by the name of its config option where there is one. The share
+    and its bar show in the warning colour from 80% and in the danger
+    colour from 95%, compared before the share is rounded. Each fact has an
+    accessible name that says what it is, such as `Model: Opus 5.5` or
+    `Context used: 25%`
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows the state and the clock in row 1, and the seat, the host, the model, the mode, the context, the tokens and the cost in row 2`,
     `::follows a session_patch in the model of the row`,
-    `::shows the context in the warning colour from 80% and in the danger colour from 95%`,
-    `::counts no running subagent in the status row, and draws no bar of views for one`).
-    The seat, the step, the host, the agent, the effort, the mode and the
-    tokens are not in the row: the open session facts of the panel hold them
-    (rule 99e1). This row and the terminal row (008, rule 57) show the same
-    content in the same order.
-    A narrow row cuts the title of the tool first, and keeps a least of 64 px
-    of it. Then it drops whole facts and never cuts one to a part of its words
-    or draws text over other text. The row measures each fact at its whole
-    width, and drops facts until the rest fit. The rank, the first to drop
-    first: the cost, the model, then the context
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::drops whole facts of a narrow row in rank order: the cost, the model, then the context`,
-    `::drops a model that is wider than the row whole, never cut`,
+    `::shows the context in the warning colour from 80% and in the danger colour from 95%`).
+    A narrow row drops whole facts and never cuts one to a part of its words
+    or draws text over other text. Each row measures each fact at its whole
+    width and drops facts until the rest fit. Row 2 drops the tokens, the
+    mode, the context size, the bar, the seat and step, the host, the cost,
+    the model, and the share last. Without its bar, the share says `ctx 42%`.
+    Where row 2 has no fact, or the transcript region is less than 120 CSS
+    pixels high (6 lines), row 2 does not show, and row 1 also shows the
+    model, `context 42%` and the cost after the count of the subagents. Row 1
+    cuts the tool first and keeps at least 64 px of it, then drops the cost,
+    the model, the context, and then the count of the subagents
+    (`::drops whole facts of a narrow row 2 in rank order, and the context share last`,
+    `::says the context share as ctx once its bar has dropped`,
+    `::drops whole facts of a narrow row 1 in rank order where row 2 does not show: the cost, the model, the context, then the subagents`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`).
-    jsdom lays out nothing, so those tests give the widths. The widths have
-    a browser proof: headless Chrome 1400 px wide, on the built stylesheet,
-    with the real row, a running tool of 13 characters (and one of 120), a
-    model name of 20 characters, the context and the cost, at a row from 40rem
-    to 4rem wide. The row was 16 px high at every width. At 40rem and 30rem it
-    showed the model, the context and the cost. At 26rem the cost dropped, at
-    22rem the model dropped too, and at 14rem the context dropped, each whole.
-    The tool was cut with an ellipsis from 40rem down, and was 72 px or more
-    wide until its facts had dropped. No fact was cut or clipped at any width,
-    and the row overflowed its own width only at 4rem, below the icon, the
-    clock and the least of the tool. The row does not count the
-    running subagents: the strip of rule 99i links them
+    jsdom lays out nothing, so those tests give the widths. The browser test
+    of rule 89 shows both rows whole at widths from 560 to 240 CSS pixels.
 99c. A warning note and a compaction always show as lines of their turn,
     whatever the fold, and an error shows as rule 94 says. The console takes
     the warning notes and the compactions from the `notices` field of the
@@ -2096,48 +2212,42 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     `ui/src/features/sessions/trajectory/console-state.test.tsx::loads back to the oldest turn it had loaded before it puts the reader's place back`,
     `ui/src/features/sessions/trajectory/console-state.test.tsx::puts the place back once the open folds read their rows, not before`).
 
-99i. A strip of subagent links shows in the dock above the composer
-    (`trajectory/subagent-strip.tsx`). It links each subagent that runs now
-    and each subagent of the newest turn, in the order the daemon gave, each
-    with its state icon (rule 112) and its title. A link opens the subagent in
-    transcript region, in place of main, without a side view or drawer.
-    While a subagent shows, a `main` link comes first and restores main.
-    The shown subagent has `aria-current` and stays in the strip, even after it stops qualifying.
-    With no shown subagent and no subagent that qualifies, the
-    console shows no strip, and the dock shows nothing where it has no plan
-    and no permission either. The strip is the first block of the dock: a plan
-    line, a pending permission and each open question follow it, so the
-    pending block stays the nearest to the composer. An open question draws
-    one time in the transcript (rule 94a). The dock is at most 45% of the window high and
-    scrolls. It shrinks before the composer and the status row do, so the
-    answer bar never hides them, and a tall bar scrolls inside the dock. A subagent that no longer
-    qualifies stays reachable from its step row in the transcript (rule 106)
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::links each running subagent and each subagent of the newest turn above the composer, and opens one in the transcript`,
-    `::shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row`,
-    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::always shows an open question and each error, and counts the rest in one row`,
-    `ui/src/features/sessions/trajectory/console-state.test.tsx::limits the dock to a share of the window and scrolls it, so a long question keeps its answers in reach`).
-
+99i. A strip of links shows under the transcript, above the plan line
+    (`trajectory/subagent-strip.tsx`, 008, rule 53). It links `main` first,
+    then each subagent that runs now and each subagent of the newest turn,
+    in the order the daemon gave, each with its state icon (rule 112) and its
+    title. Where no subagent qualifies, it links the newest subagent, so a
+    subagent stays in reach. A session with no subagent shows no strip. A
+    link opens its subagent as a tab of the transcript region (rule 89b).
+    The open tab, `main` included, is in brackets, reversed, and has
+    `aria-current`. The open subagent stays in the strip even after it stops
+    qualifying. An older subagent is reached from its summary row in `main`
+    (rule 106)
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab`,
+    `::links main and the newest subagent where none qualifies, and shows no strip in a session with no subagent`,
+    `ui/src/features/sessions/trajectory/layout.test.tsx::shows the whole subagent link on hover and in its accessible name`).
 #### What the console of events had and the turn console does not
 
 These behaviors of the console of events (rules 21 to 24i before this
 change) end. Each has the place that now serves its need.
 
 - A bar of views for a subagent, and a view of one child: the subagent is a
-  step row that opens to its own steps (rule 106), and the strip of rule 99i
-  links the live ones to the full view. The `main` lines per child
-  announcement and end, and the status row's `running N subagents`, end.
-- Escape cancelling a running child that may be cancelled, and Escape in a
-  child's view going back to `main`: Escape cancels the running turn, or
-  closes a full view (rules 95 and 108). A child is cancelled from the
-  Cancel control of its row, where `can_cancel` is true (rule 106).
+  summary row that opens its tab (rule 106), and the strip of rule 99i
+  links main and the subagents. The `main` lines per child announcement and
+  end end.
+- Escape cancelling a running child that may be cancelled: Escape cancels
+  the running turn, or shows main from a subagent tab (rules 95 and 108). A
+  child is cancelled from the Cancel control of its row, where `can_cancel`
+  is true (rule 106).
 - Runs of activity rows cut to their last 3 under `Show N earlier`, and the
   per-run choice kept in the view state: the running turn shows its last 3
   steps, and an open fold shows the steps read, with `Show N earlier`
   (rules 91 and 92).
 - Selecting a tool or permission row to read its details beside the
   conversation, and the `Pending request` control: a step opens under its
-  row, and `Open` shows it whole in the full view (rules 100 to 108). A
-  pending permission is a card above the composer (rule 93).
+  row (rules 100 to 105). A pending permission draws its picker under its
+  call (rule 93), and the waiting row shows it while it is out of view
+  (rule 89d).
 - Folds of single thoughts and answered questions by block id, and a footer of
   keys: a turn's fold is the one fold, and the status row shows the state.
 - Rows for `agent_request` events, `kind · summary` rows for unknown kinds and
@@ -2152,13 +2262,12 @@ change) end. Each has the place that now serves its need.
 A step of the turn console opens under its row, and shows its detail by its
 kind. `trajectory/step-detail.tsx` draws the row and the detail,
 `trajectory/step-row.tsx` the row, `trajectory/content-blocks.tsx` the
-content blocks that are not text, and `trajectory/full-view.tsx` the full
-view.
+content blocks that are not text.
 
 100. A step row is a button with a chevron and `aria-expanded`. A click, Enter or Space
      opens the detail of the step under the row, and the same action closes
      it. A click in an open detail closes nothing
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes nothing on a click in an open body, and closes on a click of the head row`). The rows of an open fold, the last rows of a running turn and the
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes nothing on a click in an open body, and closes on a click of the head row`). The rows of an open run, the steps under a closed run and the
      errors of a turn's `attention` all open this way. The open detail has no
      set height and no scroll of its own: it grows with its content, and only
      the transcript scrolls
@@ -2168,7 +2277,7 @@ view.
      a diff, a file and the raw JSON included, keeps its first 24. A control
      under the part (above it, for an output) names the lines it left out,
      as `Show N lines more` or `Show N lines before`, and shows the text
-     whole in place. The full view (rule 107) shows every text whole. Copy
+     whole in place. Copy
      copies the whole text, shown or not. A long permission or question text
      folds the same way. A one-time headless browser probe of the built app on
      2026-11-29, at viewports of 1400 by 800 and 700 by 700 CSS pixels, opened
@@ -2197,90 +2306,52 @@ view.
      `::draws an edit as a diff with line numbers and language colours`,
      `::draws a read as the file with its language and its line numbers`,
      `::draws a search and a fetch as the query or the URL, and the result`).
-102. The controls of a detail, `Open` and `Raw`, come first and its content
-     second, so they are in reach with no scroll through its content. The
-     probe of rule 100 measured `Open` and `Raw` 4 pixels below the top of the
-     detail at both viewports, with 60 lines of output under them. Each code
+102. The control of a detail, `Raw`, comes first and its content
+     second, so it is in reach with no scroll through its content. The
+     probe of rule 100 measured it 4 pixels below the top of the
+     detail at both viewports, with 60 lines of output under it. Each code
      section is a `CodeBlock` under one frame of its own, never a frame in a
      frame, with its name and its language. `Copy` in a section copies the
      content of that section
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::copies the content of a section`,
-     `::puts Open and Raw before the content, and shows a long text whole in the full view`).
+     `::puts Raw before the content`).
 103. `Raw` is a toggle with `aria-pressed`. It reads the detail again with
      `raw=true` and shows the raw input and the raw output as JSON. The
      detail reads without `raw` until then, and no raw output shows without
-     it; an open generic call reads `raw=true` for its input (rule 118).
-     Each step the full view shows starts afresh, with `Raw` off, so the raw
-     data of one step never shows under another
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::shows the raw input and the raw output only behind Raw`,
-     `::starts each step the full view shows afresh, with Raw off`).
+     it; an open generic call reads `raw=true` for its input (rule 118)
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::shows the raw input and the raw output only behind Raw`).
 104. An image block shows inline, in the answer of a turn and in a detail.
      An audio block, a resource and a resource link show as a labelled row
      with a link. A block with bytes links to its `blob` path on the host's
      daemon (040)
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::shows an image inline in a message and in a detail, and audio and resources as labelled rows with a link`).
 105. The detail of a tool call is read again at each new `detail_rev` of
-     its step, so an open step of a running call shows new progress, in
-     place and in the full view. The store keeps the live version of each
-     step of a subagent's lane (`children`), which a snapshot drops, and an
-     open subagent shows it over the page it read. So a running call of a
-     subagent shows new progress while the subagent's step count holds.
-     The full view reads the selected step from the store even when its
-     inline row closes or leaves the conversation.
+     its step, so an open step of a running call shows new progress in
+     place. The store keeps the live version of each step of a subagent's
+     lane (`children`), which a snapshot drops, and a subagent tab shows it
+     over the lane it read (rule 106)
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::reads the detail of an open running call again at each new detail_rev`,
-     `::shows the newest progress of a running call in the full view`,
-     `::shows the new progress of a subagent's running call while its step count holds`,
-     `::keeps showing child tool progress after its inline subagent collapses`,
+     `::shows the new progress of a subagent's running call in its tab`,
      `ui/src/features/sessions/trajectory/store.test.ts::keeps the live version of each step of a subagent's lane, and a snapshot drops them`).
-106. A subagent step row opens its lane in the transcript region (rule 99i).
-     Lane navigation closes any open step full view
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes a step full view when a subagent row replaces main`).
-     Main and each lane keep their own scroll place
-     (`ui/src/features/sessions/trajectory/console-state.test.tsx::keeps a separate scroll place for main and each subagent lane`).
-     This test models scroll ranges and offsets; the Chromium probe below proves browser layout.
-     The composer, dock and status row stay in place, and input still targets the session.
-     A new step keeps the lane content visible while the next read loads.
-     Escape in a lane restores main and does not cancel the turn.
-     (`ui/src/features/sessions/trajectory/console-state.test.tsx::opens a subagent row in the transcript and keeps its content during a live read`,
-     `::links each running subagent and each subagent of the newest turn above the composer, and opens one in the transcript`).
-     A subagent step row shows its title, its task, its state, its time and
-     the count of its steps. Its separate `Details` control opens its own steps, read from
-     `GET /v1/sessions/{id}/trajectory/turns/{turn_id}/steps?subagent=<id>`,
-     and each of those opens in place too. The newest page is read again at
-     each new step of the subagent, and a row once read stays. Where earlier
-     steps exist, `Show N earlier` reads the page before the first row, with
-     `before=<step id>`, in place and in the full view. Where `can_cancel` is true, the
-     row has a Cancel control that posts `{"subagent_id"}` to
+106. In a transcript, a subagent step is one summary row: its state, the
+     subagent mark `↳`, its title, its task, its step count and its time
+     (008, rule 53). It does not open in place: a click opens the tab of the
+     subagent (rule 89b), which reads its lane with
+     `GET /v1/sessions/{id}/trajectory?subagent=<id>` and shows the live steps
+     of the lane (`children`) over what it read, so a running call of a
+     subagent shows new progress. Where `can_cancel` is true, the row has a
+     Cancel control that posts `{"subagent_id"}` to
      `POST /v1/sessions/{id}/console/cancel`. Where it is false, the row has
-     none. The open detail of a subagent has no set height and no scroll of
-     its own: its steps scroll with the transcript
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens a subagent's steps in the scroll of the transcript, with no box of its own`,
-     `::draws a subagent step with its title, task, state, time and step count, opens it to its steps, and cancels it`,
+     none
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::draws a subagent step as one summary row that opens its tab, and cancels it`,
      `::offers no cancel on a subagent the agent does not let cancel`,
-     `::reads the earlier steps of a subagent with Show N earlier`).
-     A one-time Chromium probe of the built app on 2026-11-29 checked
-     700 and 1400 pixel windows, including an expanded console.
-     The dock, composer and status row kept identical bounds across lane switches.
-     Main kept a scroll offset of 200 pixels, and the lane kept 180 pixels.
-     The lane also kept 180 pixels after a streamed step.
-     Escape restored main without opening another view.
-     These measurements supplement the rule 106 tests; jsdom measures no layout.
-107. `Open` shows the whole content of a step, with no set height, in the
-     full view. Subagent strip links and row navigation use rule 106 instead. On a console panel of 880 CSS pixels or wider the full view
-     sits beside the conversation, and on a narrower panel it is a modal
-     drawer. The width is the panel's, not the browser's. The full view of a
-     subagent shows its whole work: its steps
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens the whole step beside the conversation on a panel of 880 px or wider`,
-     `::opens the whole step in a drawer on a panel narrower than 880 px`).
-107a. In the drawer of the narrow full view, the header with `Close` stays in
-     place while the body scrolls. The drawer has no scroll of its own: the
-     header and the body sit in one box that fills it
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::opens the whole step in a drawer on a panel narrower than 880 px`).
-     A one-time headless browser probe of the built app on 2026-11-29, at a
-     viewport of 700 by 700 CSS pixels, scrolled the body of the drawer to its
-     end: the body scrolled, the drawer's own overflow was 0 pixels and the
-     top of `Close` stayed at 6 pixels. The test reads the classes of the
-     drawer and the place of `Close`, not the drawn layout.
+     `::shows the new progress of a subagent's running call in its tab`,
+     `ui/src/features/sessions/trajectory/console-state.test.tsx::opens a subagent row in the transcript and keeps its content during a live read`).
+107. Removed: the console has no `Open` and no full view of a step. A step
+     shows its detail under its row (rule 100), and a long text shows whole
+     in place from its fold control
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::puts Raw before the content`).
+107a. Removed: the console has no drawer of a step.
 107b. While the Console tab of a session shows, only the transcript scrolls:
      the pane body does not. The session view clips what it holds, and the
      transcript takes the height that is left. On the Agent activity tab the
@@ -2310,17 +2381,9 @@ view.
      `white-space` of `pre-wrap`; its text was 525 and 649 pixels wide in a
      block of 543 and 667, so no line left the block, and the block ended at
      1384 and 684 pixels, inside the viewport.
-108. Lane navigation handles Escape as rule 106 specifies. The full view takes the keyboard on its Close button, for each step it
-     shows: an `Open` inside the view shows another step there, and the
-     keyboard stays in the view. Escape in the full view closes it and does
-     not cancel the running turn. The keyboard goes back to the control
-     outside the view that opened it, else to the row of the step shown,
-     else to the console. Escape elsewhere in the console still cancels the
-     turn (rule 95)
-     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::closes the full view on Escape and does not cancel the running turn`,
-     `::keeps the keyboard in the full view when an Open inside it shows another step, and gives it back to the first Open`,
-     `::returns focus to the step row when Escape closes a drawer whose opener disappeared`).
-109. The step detail and the full view use the app's tokens alone, as rule
+108. Escape in a subagent tab shows main (rule 89b). Escape elsewhere in the
+     console still cancels the running turn (rule 95).
+109. The step detail uses the app's tokens alone, as rule
      98 says of the whole turn console
      (`ui/src/features/sessions/trajectory/tokens.test.ts::names no fixed colour in any source of the turn console`).
 
@@ -2364,7 +2427,7 @@ view.
        Retry task shows what a retry keeps in its tooltip.
      - The attention block shows its open action (in the drawer) and Dismiss,
        and the attention strip shows View all and Retry, as icon buttons.
-     - The step detail shows `Open` and `Raw`, which keeps `aria-pressed`. The
+     - The step detail shows `Raw`, which keeps `aria-pressed`. The
        console shows Retry and Edit of a failed prompt, and `Jump to latest`,
        which carries a mark `New output` while output is unread.
      - The header shows Search, whose tooltip names the palette chord, and
@@ -2425,14 +2488,9 @@ view.
      - An edit step row shows its subject and `+N -N` from `diff_stat`, in
        the diff colours, when the step carries one
        (`::shows the subject of an edit row and the lines it added and removed`).
-     - For snapshots without segments, the activity line shows the time and the counts. A state icon
-       replaces the state word, which stays in the accessible name
-       (`::shows the state of a turn line as an icon, with the time and the counts`).
-     - The prompt and the answer of a turn show an icon for the user, the
-       developer and the assistant. The role word is the icon's tooltip and
-       its accessible name
-       (`::shows the author of each turn part as an icon, its word as the name`,
-       `ui/src/features/sessions/console/blocks.test.tsx::renders developer prompts as full Markdown without a fold`).
+     - A tool step row ends with its tail, in one column at the right edge:
+       the mark of an answered permission (rule 99d), the diff counts, then
+       the step count and the duration (008, rule 59).
 
 112a. The transcript is easy to read and to click at the same font, text size
     and line height. Only gaps and padding change.
@@ -2440,12 +2498,12 @@ view.
       questions, run handles, notices, an open run handle and its steps, the
       step rows of a run and the rows of a group. An open detail has the same 8 pixels before it, from its
       row, and after it, from the next row. All blocks of a turn
-      start at one left edge, and a notice has no indent. The first turn has
-      no divider
-      (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, with no divider on the first turn`,
+      start at one left edge, and a notice has no indent. Each turn,
+      the first included, starts with its divider (rule 90)
+      (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, under a divider on each turn`,
       `::spaces the step rows of a run by the one gap of a turn`,
       `::puts the one gap between an open run handle and its steps`,
-      `::draws no empty list, so an open run with nothing folded and a closed run add no gap`,
+      `::draws no empty list, so a closed run with nothing outside its fold adds no gap`,
       `::draws the description and the hint of a command at the full muted colour`).
     - A row that opens a block is a button of at least 28 CSS pixels, from
       its padding, across the full width: a step row, a group row, a plan
@@ -2463,9 +2521,9 @@ view.
       pixels): each head row measured 28 pixels high and the full width of
       the transcript, each with one chevron; each two blocks, each two step rows of an open run, and an open run
       handle and its first row, were 8 pixels apart; an open detail was 8 pixels from its row and 8 pixels from the next row; all blocks of the
-      turn had one left edge; the first turn had a 0 pixel divider and began
-      8 pixels under the header; a click in an open body left it open; a run
-      of thoughts read Thinking.
+      turn had one left edge; a click in an open body left it open; a run
+      of thoughts read Thinking. That probe was before rule 90 gave the first
+      turn its divider.
 
 113. A block that depends on remote data shows a Skeleton until the data resolves.
      It never presents a local default as the remote answer.
@@ -2594,10 +2652,10 @@ view.
 - Desktop forms: `ui/src/features/sessions/trajectory/question-message.test.tsx`
   ("draws every field of a closed form from the trajectory alone", "reopens a %s form with multiple choices and its custom field");
   `ui/src/features/sessions/trajectory/step-detail.test.tsx`
-  ("opens the whole step beside the conversation on a panel of 880 px or wider") checks a subagent form.
+  ("draws the steps and every field of a closed form of a subagent in its tab") checks a subagent form.
 - Legacy hosts: `ariadne_console::app::tests::a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message`;
   `ui/src/features/sessions/trajectory/question-message.test.tsx`
-  ("draws a question in turn order as a message with the header Question, its choices and the Recommended mark").
+  ("draws an open question in turn order as a message with the head ◇ Question, its numbered choices and the recommended tag").
 
 - Source loading follows rule 115
   (`ui/src/features/tasks/source-loading.test.tsx::shows a skeleton while the task goal loads`,
@@ -3199,7 +3257,7 @@ view.
 - A prompt and a developer prompt render as
   Markdown, with a single newline kept and a fence a `CodeBlock` (rule 21)
   (`ui/src/features/sessions/console/blocks.test.tsx::renders a prompt as Markdown: headings, task lists, a fenced block, and a single newline still breaks`,
-  `::renders developer prompts as full Markdown without a fold`,
+  `::renders a developer prompt as full Markdown under its head row`,
   `::draws <kbd> in a prompt as a kbd element, and leaves other raw HTML as text`).
 - The console expands into a near-fullscreen modal and collapses back, and
   ⌘Escape moves focus to the Close button (rule 23)
@@ -3212,7 +3270,7 @@ view.
 - The blocked banner says where to answer, says to resume an agent that is
   gone, and shows for no other reason
   (`ui/src/features/sessions/session-blocked-banner.test.tsx::says what a permission prompt is waiting for, and where to answer it`,
-  `::points a question at the answer bar above the composer`,
+  `::points a question at its message in the console`,
   `::says the agent is gone rather than pointing at the console`,
   `::stays out of the way of every other reason`).
 - The typed chords stand aside for a session console's input box, a
@@ -3529,20 +3587,21 @@ view.
 - The console shows the plan, the session state, the notices, the
   marks of answered permissions, the title and find, and keeps the view of
   each session (rules 99a to 99i) (`ui/src/features/sessions/trajectory/console-state.test.tsx`).
-- The console (rules 89 to 99) draws a closed turn as three rows, opens its activity line to step rows, shows the
-  running turn live, answers a pending permission from a card above the
-  composer, always shows the attention of a turn, keeps the composer of
-  rules 22 to 23c, loads older turns and keeps the place, and replaces its state on a
-  reconnect with no item two times, in the app's tokens alone
-  (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx`,
+- The console (rules 89 to 99) draws its regions in order with one scroll,
+  draws each turn in the blocks of the terminal console, a turn with no
+  segments included, answers a pending permission under its call through
+  the guards of 008, rule 48, always shows the attention of a turn, keeps
+  the composer of rules 22 to 23c, loads older turns and keeps the place,
+  and replaces its state on a reconnect with no item two times, in the
+  app's tokens alone
+  (`ui/src/features/sessions/trajectory/console-layout.browser.test.tsx`,
+  `ui/src/features/sessions/trajectory/trajectory-console.test.tsx`,
   `ui/src/features/sessions/trajectory/store.test.ts`,
   `ui/src/features/sessions/trajectory/tokens.test.ts`).
 - A step of the turn console (rules 100 to 109) opens under its row, draws
   its detail by kind, shows raw data only behind `Raw`, copies a section,
   shows images inline and other blocks as linked rows, follows a running
-  call, opens a subagent to its steps with a cancel where permitted, and
-  opens whole in a full view beside the conversation or in a drawer, which
-  Escape closes without a cancel
+  call, and opens a subagent as a tab with a cancel where permitted
   (`ui/src/features/sessions/trajectory/step-detail.test.tsx`).
 
 - Hosts (rules 51 to 60): `local` maps to the settings base URL and a named
@@ -3704,14 +3763,11 @@ account of the sessions screen in particular rests on reading
 behaviour of rule 61.
 
 The tests of `npm test` run in jsdom and measure no layout. The scroll
-rules (96 to 96g, 99f and 99h) are out of this gap: `npm run test:browser`
-proves them with real layout in Chromium and WebKit. No test proves that the dock
-shrinks before the composer and the status row (rule 99i). A one-time
-headless browser probe of the built app measured it on 2026-11-29: in a
-window 560 pixels high, the dock was 88 pixels high and scrolled, and the
-composer and the status row stayed inside the console. With the dock held
-at its full height, both fell below the console's edge. The test of rule
-99i reads the classes of the dock.
+rules (89 to 89e, 96 to 96g, 99f and 99h) are out of this gap: `npm run test:browser`
+proves them with real layout in Chromium and WebKit. No test measures the
+drop of a status fact in a browser (rule 99b): the jsdom tests give the
+widths, and the browser test of rule 89 only shows that both rows stay whole
+and in order from 560 to 240 CSS pixels.
 
 The tests run in jsdom and measure no layout. No test proves that the board's
 columns fit at 33.9rem, the floor of rule 39. The test of rule 39 reads the
@@ -3727,9 +3783,12 @@ classes that set the floor and the hide widths, not the drawn widths.
 Interaction reference: [Introducing Devin](https://docs.devin.ai/get-started/devin-intro),
 for conversation beside selected activity details. Ariadne retains its own components and themes.
 
-The user’s later Develop instruction places permission requests in the details pane or drawer, like tools.
-This overrides the original requirement to keep permission responses inline.
-A question is a message of the transcript, and the answer bar above the composer answers it (rule 94a, rule 22f).
+The console follows the layout and the blocks of the terminal console (008,
+rules 41 to 57) in React, with no embedded terminal: one layout with one
+scroll, a permission picker under its call, and a question's form in its
+message (rules 89 to 94a). Native text selection and links that open in the
+browser stay, and so do Find, Expand, the plus menu, Stop and the Retry of a
+failed send.
 
 ### Loaded transcript find
 

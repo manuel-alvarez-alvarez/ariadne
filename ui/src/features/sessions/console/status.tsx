@@ -96,6 +96,8 @@ export interface StatusFact {
   tone?: string
   /** Where the fact drops when the row is too narrow: the highest first. */
   drop?: number
+  /** What the fact says once the fact `key` has dropped: the share says `ctx 42%` without its bar. */
+  without?: { key: string; text: ReactNode }
 }
 
 /** The words of the state. */
@@ -119,12 +121,12 @@ const STATE_LOOKS: Record<StateWord, { icon: LucideIcon; tone: string; spin?: bo
 }
 
 /**
- * The one status row under the composer: the state icon, the state word, the
- * title of the running tool and the clock of the running turn, then the
- * session's facts in the order the caller gives. The row is one line. A row
- * too narrow for it cuts the tool with an ellipsis first, and then drops the
- * facts with a `drop` rank whole, the highest rank first, until the rest fit.
- * The tool of a running turn takes no more than half of the row.
+ * Row 1 of the status rows under the input (008, rule 57): the state icon,
+ * the state word, the title of the running tool and the clock of the running
+ * turn, then the facts in the order the caller gives. The row is one line. A
+ * row too narrow for it cuts the tool with an ellipsis first, and then drops
+ * the facts with a `drop` rank whole, the highest rank first, until the rest
+ * fit. The tool of a running turn takes no more than half of the row.
  */
 export function StatusRow({
   state,
@@ -179,7 +181,7 @@ export function StatusRow({
   const gone = dropped.split(" ")
   const shown = facts.filter((fact) => !gone.includes(fact.key))
   return (
-    <section aria-label="Session status" className="relative border-t px-3 py-1">
+    <section aria-label="Session status" className="relative">
       <div
         ref={line}
         data-row="line"
@@ -231,7 +233,7 @@ export function StatusRow({
       <ul
         ref={ghost}
         aria-hidden
-        className="pointer-events-none invisible absolute flex w-max items-center gap-x-3 whitespace-nowrap font-mono text-xs leading-4 *:h-4"
+        className="pointer-events-none invisible absolute top-0 left-0 flex w-max items-center gap-x-3 whitespace-nowrap font-mono text-xs leading-4 *:h-4"
       >
         {facts.map((fact) => (
           <li key={fact.key}>{fact.text}</li>
@@ -248,12 +250,17 @@ const LEAD_GAP_PX = 6
 const TOOL_MIN_PX = 64
 
 /** The keys to drop so that the rest fit `room` pixels: the highest rank first, each whole. */
-function fitFacts(facts: StatusFact[], widths: number[], room: number): string[] {
+function fitFacts(
+  facts: StatusFact[],
+  widths: number[],
+  room: number,
+  gap = FACT_GAP_PX,
+): string[] {
   if (widths.length !== facts.length) return []
   const kept = new Set(facts.map((fact) => fact.key))
   const total = () =>
     facts.reduce((sum, fact, at) => (kept.has(fact.key) ? sum + (widths[at] ?? 0) : sum), 0) +
-    FACT_GAP_PX * Math.max(0, kept.size - 1)
+    gap * Math.max(0, kept.size - 1)
   const order = facts
     .filter((fact) => fact.drop !== undefined)
     .sort((a, b) => (b.drop ?? 0) - (a.drop ?? 0))
@@ -295,5 +302,85 @@ export function StreamStatusLine({
       <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-status-done" aria-hidden />
       Live
     </span>
+  )
+}
+
+/** The least gap, in CSS pixels, between the two sides of row 2: two columns. */
+const SIDE_GAP_PX = 16
+/** The gap of the right side of row 2, `gap-x-2`; the left side's ` · ` is in each width. */
+const USAGE_GAP_PX = 8
+
+/**
+ * Row 2 of the status rows (008, rule 57): `left` on the left side, between
+ * ` · `, and `right` against the right edge. A row too narrow for its facts
+ * drops them whole, the highest `drop` rank first, until the rest fit. A fact
+ * with `without` says its other text once that fact has dropped.
+ */
+export function FactRow({ left, right }: { left: StatusFact[]; right: StatusFact[] }) {
+  const line = useRef<HTMLDivElement>(null)
+  const ghost = useRef<HTMLUListElement>(null)
+  const [width, setWidth] = useState(0)
+  const [dropped, setDropped] = useState("")
+  const all = [...left, ...right]
+
+  useLayoutEffect(() => {
+    const element = line.current
+    if (!element) return
+    setWidth(element.clientWidth)
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const widths = [...(ghost.current?.children ?? [])].map(
+      (child) => (child as HTMLElement).offsetWidth,
+    )
+    setDropped(width <= 0 ? "" : fitFacts(all, widths, width - SIDE_GAP_PX, USAGE_GAP_PX).join(" "))
+  })
+
+  const gone = dropped.split(" ")
+  const text = (fact: StatusFact) =>
+    fact.without && gone.includes(fact.without.key) ? fact.without.text : fact.text
+  const shownLeft = left.filter((fact) => !gone.includes(fact.key))
+  const shownRight = right.filter((fact) => !gone.includes(fact.key))
+  return (
+    <section aria-label="Session details" className="relative">
+      <div
+        ref={line}
+        data-row="details"
+        className="flex h-4 items-center overflow-hidden whitespace-nowrap font-mono text-xs leading-4 text-muted-foreground"
+      >
+        <ul aria-label="Session" className="flex min-w-0 items-center *:h-4">
+          {shownLeft.map((fact, at) => (
+            <li key={fact.key} aria-label={fact.name} title={fact.hint} className={fact.tone}>
+              {at > 0 ? <span aria-hidden>{"\u00a0·\u00a0"}</span> : null}
+              {text(fact)}
+            </li>
+          ))}
+        </ul>
+        <ul aria-label="Usage" className="ml-auto flex shrink-0 items-center gap-x-2 pl-4 *:h-4">
+          {shownRight.map((fact) => (
+            <li key={fact.key} aria-label={fact.name} title={fact.hint} className={fact.tone}>
+              {text(fact)}
+            </li>
+          ))}
+        </ul>
+      </div>
+      {/* A copy of every fact, unseen, measured at its widest. */}
+      <ul
+        ref={ghost}
+        aria-hidden
+        className="pointer-events-none invisible absolute top-0 left-0 flex w-max items-center whitespace-nowrap font-mono text-xs leading-4 *:h-4"
+      >
+        {all.map((fact) => (
+          <li key={fact.key}>
+            {left.indexOf(fact) > 0 ? "\u00a0·\u00a0" : null}
+            {fact.without?.text ?? fact.text}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

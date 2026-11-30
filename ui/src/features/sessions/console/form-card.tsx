@@ -18,10 +18,10 @@ import {
 } from "./form-questions"
 
 /**
- * The answer bar of an open question, above the composer: the position and
- * the short title of a question in a form of several, the choices, the
- * own-answer field, Skip and Dismiss. The question itself is a message of
- * the transcript (`trajectory/question-message.tsx`).
+ * The form of an open question: the position and the short title of a
+ * question in a form of several, the choices, the own-answer field, Skip and
+ * Dismiss. The live question of the transcript holds it in its message
+ * (`trajectory/question-message.tsx`).
  */
 export function FormCard({
   host,
@@ -29,12 +29,15 @@ export function FormCard({
   question,
   live,
   onSent,
+  autoFocus = true,
 }: {
   host: Host
   sessionId: string
   question: FormQuestion
   live: boolean
   onSent?: (id: string) => void
+  /** Take the keyboard once the form can answer. */
+  autoFocus?: boolean
 }) {
   const steps = questionSteps(question.fields)
   const [at, setAt] = useState(0)
@@ -51,8 +54,9 @@ export function FormCard({
   const kind = field?.kind
   const choices = kind?.type === "single" || kind?.type === "multi" ? kind.choices : []
   const multi = kind?.type === "multi"
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the focus request is read with the state
   useEffect(() => {
-    if (!readonly) root.current?.focus()
+    if (!readonly && autoFocus) root.current?.focus()
   }, [readonly])
   function move(index: number) {
     setAt(index)
@@ -148,7 +152,7 @@ export function FormCard({
       ref={root}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: The card owns scoped question shortcuts.
       tabIndex={0}
-      aria-label="Answer bar"
+      aria-label="Question form"
       data-form-question={question.id}
       className="relative rounded-md bg-muted/30 p-3 pl-8 font-sans text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       onKeyDown={(event) => {

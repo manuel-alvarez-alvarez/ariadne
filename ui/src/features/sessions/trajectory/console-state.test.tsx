@@ -106,11 +106,17 @@ function article(turn: TurnDto) {
   return found
 }
 
-/** The activity line of a turn: its first disclosure. */
+/** The row that reads the steps of a turn with no segments: its first disclosure. */
 function activityLine(turn: TurnDto) {
   const line = within(article(turn)).getAllByRole("button")[0]
   if (!line) throw new Error(`turn ${turn.id} has no activity line`)
   return line
+}
+
+/** Read the steps of a turn with no segments: the runs they split into open with the turn. */
+async function openTurn(turn: TurnDto) {
+  fireEvent.click(within(article(turn)).getByRole("button", { name: /^\d+ steps?$/ }))
+  await waitFor(() => expect(article(turn).querySelector("[data-run-handle]")).not.toBeNull())
 }
 
 function sizeLog(log: HTMLElement, state: { height: () => number; top: number }) {
@@ -167,24 +173,32 @@ function aCompaction(turnId: string): CompactionStep {
   }
 }
 
-it("shows one plan line above the composer while a plan has an open entry, and a finished plan in its turn", async () => {
+it("shows one plan line above the input while a plan has an open entry, and a finished plan in its turn", async () => {
   const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const plan = aPlan(turn.id, ["completed", "in_progress", "pending"])
   const { source } = renderConsole(aSnapshot([turn], { plans: [plan] }))
 
-  const dock = screen.getByRole("region", { name: "Console dock" })
-  const line = within(dock).getByRole("button", { expanded: false })
+  const above = () =>
+    screen.queryAllByRole("region", { name: "Plan" }).filter((one) => !transcript().contains(one))
+  const [section] = above()
+  const line = within(section as HTMLElement).getByRole("button", { expanded: false })
   expect(line.textContent).toBe("Plan 1/3·Write the test")
   expect(within(article(turn)).queryByRole("region", { name: "Plan" })).toBeNull()
+  // The plan line is under the transcript and above the input.
+  expect(transcript().compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(line.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
   await user.click(line)
-  const entries = within(dock).getByRole("list", { name: "Plan entries" })
+  const entries = within(section as HTMLElement).getByRole("list", { name: "Plan entries" })
   expect(
     within(entries)
       .getAllByRole("listitem")
       .map((one) => one.textContent),
-  ).toEqual(["✓Read the code", "●Write the test", "○Make it pass"])
+  ).toEqual(["☑Read the code", "◐Write the test", "☐Make it pass"])
+  // The open checklist takes no more than half of the free height, and scrolls inside it.
+  expect(section?.className).toContain("max-h-[50%]")
+  expect(entries.className).toContain("overflow-y-auto")
 
   act(() =>
     source.emit(
@@ -199,12 +213,12 @@ it("shows one plan line above the composer while a plan has an open entry, and a
       ]),
     ),
   )
-  expect(screen.queryByRole("region", { name: "Console dock" })).toBeNull()
+  expect(above()).toHaveLength(0)
   const finished = within(article(turn)).getByRole("region", { name: "Plan" })
   expect(within(finished).getByRole("button").textContent).toBe("Plan 3/3·done")
 })
 
-it("shows the state, the tool, the clock, the model, the context and the cost in one row, named", () => {
+it("shows the state and the clock in row 1, and the seat, the host, the model, the mode, the context, the tokens and the cost in row 2", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const snapshot = aSnapshot([
     { ...turn, steps: [aToolStep(turn.id, { status: "running", subject: "npm test" })] },
@@ -230,30 +244,67 @@ it("shows the state, the tool, the clock, the model, the context and the cost in
     ],
     context: { used: 50_000, size: 200_000 },
     cost: { amount: 0.42, currency: "USD" },
-    usage: { input_tokens: 1200, output_tokens: 340, cached_input_tokens: 0 },
+    usage: { input_tokens: 1200, output_tokens: 340, cached_input_tokens: 600 },
   }
   renderConsole(snapshot, "running")
 
-  const rows = screen.getAllByRole("region", { name: "Session status" })
-  expect(rows).toHaveLength(1)
-  const row = rows[0] as HTMLElement
-  expect(row.querySelectorAll("[data-row=line]")).toHaveLength(1)
+  const row = screen.getByRole("region", { name: "Session status" })
   const state = row.querySelector("[data-row=state]") as HTMLElement
   expect(state.textContent).toMatch(/^running npm test\d+s$|^running npm test.*\d+m \d+s$/)
-  const facts = within(row).getByRole("list", { name: "Session facts" })
-  expect(
-    within(facts)
+  // While row 2 shows, row 1 shows no model, context or cost.
+  expect(within(row).queryByRole("list", { name: "Session facts" })).toBeNull()
+
+  const details = screen.getByRole("region", { name: "Session details" })
+  const names = (list: string) =>
+    within(within(details).getByRole("list", { name: list }))
       .getAllByRole("listitem")
-      .map((fact) => fact.getAttribute("aria-label")),
-  ).toEqual(["Model: Opus 5.5", "Context used: 25%", "Cost: $0.42"])
-  // No other fact shows: the seat, the step, the host, the agent, the effort, the mode and the tokens are the panel's.
-  expect(facts.textContent).toBe("Opus 5.5context 25%$0.42")
-  expect(row.textContent).not.toMatch(/reviewer|review\b|build-1|codex-acp|high|mode|↑/)
-  // jsdom lays nothing out: the classes keep the row to one line of whole facts,
-  // and the browser proof of spec 015 rule 99b measures them.
-  expect(facts.className).toContain("whitespace-nowrap")
-  expect(facts.className).toContain("overflow-hidden")
-  expect(facts.className).toContain("h-4")
+      .map((fact) => fact.getAttribute("aria-label"))
+  expect(names("Session")).toEqual([
+    "Seat: reviewer · review",
+    "Host: build-1",
+    "Model: Opus 5.5",
+    "Mode: Code",
+  ])
+  expect(names("Usage")).toEqual([
+    "Context bar: 25%",
+    "Context used: 25%",
+    "Context: 50k of 200k tokens",
+    "Session tokens: ↑1.2k 50.0% ↓340",
+    "Cost: $0.42",
+  ])
+  // The separators keep their spaces: they are no-break spaces.
+  expect(within(details).getByRole("list", { name: "Session" }).textContent).toBe(
+    "reviewer · review\u00a0·\u00a0on build-1\u00a0·\u00a0Opus 5.5\u00a0·\u00a0Code",
+  )
+  expect(within(details).getByRole("list", { name: "Usage" }).textContent).toBe(
+    "▰▰▱▱▱▱▱▱25%50k/200k↑1.2k 50.0% ↓340$0.42",
+  )
+  // Row 2 is under row 1, and its right side touches the right edge.
+  expect(row.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(details).getByRole("list", { name: "Usage" }).className).toContain("ml-auto")
+  // jsdom lays nothing out: the classes keep each row to one line of whole facts.
+  const line = details.querySelector("[data-row=details]") as HTMLElement
+  for (const name of ["whitespace-nowrap", "overflow-hidden", "h-4"])
+    expect(line.className).toContain(name)
+})
+
+it("counts the subagents that run now in row 1", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const one = aSubagentStep(turn.id)
+  const two = aSubagentStep(turn.id, { id: anId(), subagent_id: anId(), title: "Check the build" })
+  const done = aSubagentStep(turn.id, {
+    id: anId(),
+    subagent_id: anId(),
+    title: "Old survey",
+    state: "completed",
+  })
+  renderConsole(
+    aSnapshot([{ ...turn, steps: [one, two, done] }], { subagents: [one, two, done] }),
+    "running",
+  )
+
+  const row = screen.getByRole("region", { name: "Session status" })
+  expect(within(row).getByLabelText("Subagents running: 2").textContent).toBe("2 agents running")
 })
 
 it("follows a session_patch in the model of the row", () => {
@@ -289,12 +340,12 @@ it("shows the context in the warning colour from 80% and in the danger colour fr
   expect(colourOf(94.5)).not.toContain("text-status-danger-fg")
 })
 
-/** Lay the row out: it is `room` px wide, and each fact is as wide as `widthOf` says. */
-function layOut(room: number, widthOf: (text: string) => number) {
+/** Lay the rows out: row `data-row` is `room` px wide, and each fact as wide as `widthOf` says. */
+function layOut(row: "line" | "details", room: number, widthOf: (text: string) => number) {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.getAttribute("data-row") === "line" ? room : 0
+    return this.getAttribute("data-row") === row ? room : 0
   })
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
     this: HTMLElement,
@@ -316,48 +367,96 @@ function allFacts(): TrajectorySnapshotDto {
   return snapshot
 }
 
-const shownFacts = () =>
-  within(screen.getByRole("region", { name: "Session status" }))
+const shownDetails = () =>
+  within(screen.getByRole("region", { name: "Session details" }))
     .queryAllByRole("listitem")
     .map((fact) => fact.getAttribute("aria-label")?.split(":")[0])
 
-it("drops whole facts of a narrow row in rank order: the cost, the model, then the context", () => {
-  // Three facts of 100 px and two gaps of 12 px need 324 px. The row keeps a gap of 12 px after
-  // the state, and the icon and the word are 0 px wide here, with the gap of 6 px between them.
-  const need = 3 * 100 + 2 * 12 + 12 + 6
+it("drops whole facts of a narrow row 2 in rank order, and the context share last", () => {
+  // Eight facts of 100 px: the seat, the host, the model, the bar, the share,
+  // the size, the tokens and the cost. The right side has gaps of 8 px, and
+  // the two sides keep 16 px apart.
+  const need = 8 * 100 + 7 * 8 + 16
+  const drop = 108
   const order = [
-    [need, ["Model", "Context used", "Cost"]],
-    [need - 1, ["Model", "Context used"]],
-    [need - 112 - 1, ["Context used"]],
-    [need - 224 - 1, []],
+    [
+      need,
+      ["Seat", "Host", "Model", "Context bar", "Context used", "Context", "Session tokens", "Cost"],
+    ],
+    [need - 1, ["Seat", "Host", "Model", "Context bar", "Context used", "Context", "Cost"]],
+    [need - drop - 1, ["Seat", "Host", "Model", "Context bar", "Context used", "Cost"]],
+    [need - 2 * drop - 1, ["Seat", "Host", "Model", "Context used", "Cost"]],
+    [need - 3 * drop - 1, ["Host", "Model", "Context used", "Cost"]],
+    [need - 4 * drop - 1, ["Model", "Context used", "Cost"]],
+    [need - 5 * drop - 1, ["Model", "Context used"]],
+    [need - 6 * drop - 1, ["Context used"]],
   ] as const
   for (const [room, left] of order) {
-    layOut(room, () => 100)
+    layOut("details", room, () => 100)
     renderConsole(allFacts())
-    expect(shownFacts()).toEqual(left)
+    expect(shownDetails()).toEqual(left)
     cleanup()
     vi.restoreAllMocks()
   }
 })
 
-it("drops a model that is wider than the row whole, never cut", () => {
-  layOut(300, (text) => (text === "opus" ? 585 : 100))
+it("says the context share as ctx once its bar has dropped", () => {
+  layOut("details", 400, () => 100)
   renderConsole(allFacts())
-
-  expect(shownFacts()).not.toContain("Model")
-  expect(shownFacts()).toEqual(["Context used"])
+  expect(screen.getByLabelText("Context used: 10%").textContent).toBe("ctx 10%")
 })
 
-it("limits the dock to a share of the window and scrolls it, so a long question keeps its answers in reach", () => {
-  const turn = aTurn({ state: "running", ended_at: null })
-  renderConsole(aSnapshot([{ ...turn, attention: [aPermissionStep(turn.id)] }]), "running")
-
-  const dock = screen.getByRole("region", { name: "Console dock" })
-  expect(dock.className).toContain("max-h-[45vh]")
-  expect(dock.className).toContain("overflow-y-auto")
-  // jsdom lays out nothing: the dock may shrink, so a short console keeps the
-  // composer and the status row. A browser probe of the built app measured it.
-  expect(dock.className).not.toContain("shrink-0")
+it("drops whole facts of a narrow row 1 in rank order where row 2 does not show: the cost, the model, the context, then the subagents", () => {
+  // A short transcript leaves row 2 out, and row 1 shows the model, the context and the cost.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100)
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      callback: ResizeObserverCallback
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback
+      }
+      observe() {
+        this.callback([], this as unknown as ResizeObserver)
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  const turn = aTurn()
+  const child = aSubagentStep(turn.id)
+  const snapshot = allFacts()
+  snapshot.subagents = [child]
+  // Four facts of 100 px and three gaps of 12 px. The row keeps a gap of 12 px after
+  // the state, and the icon and the word are 0 px wide here, with the gap of 6 px between them.
+  const need = 4 * 100 + 3 * 12 + 12 + 6
+  const facts = () =>
+    within(screen.getByRole("region", { name: "Session status" }))
+      .queryAllByRole("listitem")
+      .map((fact) => fact.getAttribute("aria-label")?.split(":")[0])
+  const order = [
+    [need, ["Subagents running", "Model", "Context used", "Cost"]],
+    [need - 1, ["Subagents running", "Model", "Context used"]],
+    [need - 112 - 1, ["Subagents running", "Context used"]],
+    [need - 224 - 1, ["Subagents running"]],
+    [need - 336 - 1, []],
+  ] as const
+  for (const [room, left] of order) {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.getAttribute("data-row") === "line" ? room : 0
+    })
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.parentElement?.getAttribute("aria-hidden") === "true" ? 100 : 0
+    })
+    renderConsole(snapshot)
+    expect(screen.queryByRole("region", { name: "Session details" })).toBeNull()
+    expect(facts()).toEqual(left)
+    cleanup()
+  }
 })
 
 it("shows waiting for you in the warning colour while a permission or a question is open", () => {
@@ -418,59 +517,58 @@ it("words the state as starting, idle, thinking, running with the tool, failed o
   expect(row.querySelector("[data-row=state]")?.textContent).toMatch(/^running npm test\d/)
 })
 
-it("links each running subagent and each subagent of the newest turn above the composer, and opens one in the transcript", async () => {
+it("links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab", async () => {
   const user = userEvent.setup()
   const older = aTurn()
   const newest = aTurn({ state: "running", ended_at: null, answer: [] })
   const stillRunning = aSubagentStep(older.id, { title: "Watch the build", state: "running" })
   const finishedOld = aSubagentStep(older.id, { title: "Old survey", state: "completed" })
   const ofNewest = aSubagentStep(newest.id, { title: "Explore the tests", state: "failed" })
-  const permission = aPermissionStep(newest.id)
   renderConsole(
     aSnapshot(
       [
         { ...older, steps: [stillRunning, finishedOld] },
-        { ...newest, steps: [ofNewest], attention: [permission] },
+        { ...newest, steps: [ofNewest] },
       ],
       { subagents: [stillRunning, finishedOld, ofNewest] },
     ),
     "running",
   )
 
-  const dock = screen.getByRole("region", { name: "Console dock" })
-  const strip = within(dock).getByRole("navigation", { name: "Subagents" })
+  const strip = screen.getByRole("navigation", { name: "Subagents" })
   expect(
     within(strip)
       .getAllByRole("button")
-      .map((link) => link.getAttribute("aria-label")),
-  ).toEqual(["Open subagent Watch the build", "Open subagent Explore the tests"])
+      .map((link) => link.getAttribute("aria-label") ?? link.textContent),
+  ).toEqual(["[main]", "Open subagent Watch the build", "Open subagent Explore the tests"])
   within(strip).getByRole("img", { name: "running" })
   within(strip).getByRole("img", { name: "failed" })
-  // The permission stays the block nearest to the composer.
-  expect(dock.lastElementChild?.getAttribute("aria-label")).toBe("Pending permission")
-  expect(strip.compareDocumentPosition(dock.lastElementChild as Element)).toBe(
-    Node.DOCUMENT_POSITION_FOLLOWING,
+  // The strip is under the transcript and above the input, and no dock is left.
+  expect(
+    transcript().compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  expect(strip.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByRole("region", { name: "Console dock" })).toBeNull()
+  expect(within(strip).getByRole("button", { name: "[main]" }).getAttribute("aria-current")).toBe(
+    "true",
   )
-  expect(within(strip).queryByRole("button", { name: "main" })).toBeNull()
 
   await user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
   expect(screen.queryByRole("dialog")).toBeNull()
   expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
   expect(screen.getByRole("log", { name: "Subagent transcript" })).toBeTruthy()
-  const back = within(strip).getByRole("button", { name: "main" })
-  expect(back).toBe(strip.firstElementChild)
-  expect(
-    within(strip)
-      .getByRole("button", { name: "Open subagent Explore the tests" })
-      .getAttribute("aria-current"),
-  ).toBe("true")
+  const link = within(strip).getByRole("button", { name: "Open subagent Explore the tests" })
+  expect(link.getAttribute("aria-current")).toBe("true")
+  expect(link.textContent).toBe("[Explore the tests]")
+  expect(within(strip).getByRole("button", { name: "main" })).toBe(strip.firstElementChild)
   expect(screen.queryByRole("log", { name: "Console transcript" })).toBeNull()
+  // Escape in a subagent tab shows main, and cancels nothing.
   fireEvent.keyDown(input(), { key: "Escape" })
   expect(screen.getByRole("log", { name: "Console transcript" })).toBeTruthy()
   expect(requests.filter((request) => request.path.endsWith("/cancel"))).toHaveLength(0)
   await user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
   await user.click(within(strip).getByRole("button", { name: "main" }))
-  expect(within(strip).queryByRole("button", { name: "main" })).toBeNull()
+  expect(screen.getByRole("log", { name: "Console transcript" })).toBeTruthy()
 })
 
 it("opens a subagent row in the transcript and keeps its content during a live read", async () => {
@@ -489,7 +587,7 @@ it("opens a subagent row in the transcript and keeps its content during a live r
   const composer = input()
   const status = screen.getByRole("region", { name: "Session status" })
   await user.click(
-    within(article(turn)).getByRole("button", { name: /Explore the tests.*Find the flaky test/ }),
+    within(article(turn)).getByRole("button", { name: "Open subagent Explore the tests" }),
   )
   const lane = screen.getByRole("log", { name: "Subagent transcript" })
   await within(lane).findByText("Child prompt")
@@ -584,28 +682,28 @@ it("keeps a separate scroll place for main and each subagent lane", async () => 
   expect(transcript().scrollTop).toBe(200)
 })
 
-it("shows no strip when no subagent runs or belongs to the newest turn, and keeps an older one in its row", async () => {
+it("links main and the newest subagent where none qualifies, and shows no strip in a session with no subagent", async () => {
   const older = aTurn()
   const newest = aTurn()
-  const old = aSubagentStep(older.id, { title: "Old survey", state: "completed" })
-  reply(`/trajectory/turns/${older.id}/steps`, Response.json({ steps: [old], earlier_steps: 0 }))
-  renderConsole(aSnapshot([{ ...older, steps: [old] }, newest], { subagents: [old] }))
+  const first = aSubagentStep(older.id, { title: "First survey", state: "completed" })
+  const old = aSubagentStep(older.id, {
+    id: anId(),
+    subagent_id: anId(),
+    title: "Old survey",
+    state: "completed",
+  })
+  renderConsole(aSnapshot([{ ...older, steps: [first, old] }, newest], { subagents: [first, old] }))
 
+  const strip = screen.getByRole("navigation", { name: "Subagents" })
+  expect(
+    within(strip)
+      .getAllByRole("button")
+      .map((link) => link.getAttribute("aria-label") ?? link.textContent),
+  ).toEqual(["[main]", "Open subagent Old survey"])
+  cleanup()
+
+  renderConsole(aSnapshot([aTurn()]))
   expect(screen.queryByRole("navigation", { name: "Subagents" })).toBeNull()
-  expect(screen.queryByRole("region", { name: "Console dock" })).toBeNull()
-  await userEvent.setup().click(activityLine(older))
-  await within(article(older)).findByText("Old survey")
-})
-
-it("counts no running subagent in the status row, and draws no bar of views for one", () => {
-  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
-  const child = aSubagentStep(turn.id)
-  renderConsole(aSnapshot([{ ...turn, steps: [child] }], { subagents: [child] }), "running")
-
-  const row = screen.getByRole("region", { name: "Session status" })
-  expect(row.textContent).not.toMatch(/subagent/)
-  expect(screen.queryByRole("tablist", { name: "Console views" })).toBeNull()
-  expect(within(article(turn)).getByText("Explore the tests")).toBeTruthy()
 })
 
 it("always shows a warning, an error and a compaction in their turn, and an info notice in the fold alone", async () => {
@@ -628,16 +726,15 @@ it("always shows a warning, an error and a compaction in their turn, and an info
   within(drawn).getByText("The agent crashed")
   expect(within(drawn).queryByText("Session started")).toBeNull()
 
-  await user.click(activityLine(turn))
+  await user.click(within(drawn).getByRole("button", { name: /^\d+ steps?$/ }))
 
-  const rows = await within(drawn).findByRole("list", { name: "Steps of the turn" })
+  const rows = await within(drawn).findByRole("list", { name: "Steps of the run" })
   await waitFor(() => within(rows).getByText("Session started"))
   expect(within(drawn).getAllByText("Rate limited · retrying")).toHaveLength(1)
   expect(within(drawn).getAllByText("Compacted the context")).toHaveLength(1)
 })
 
 it("marks an answered permission on the row of its call, with who decided", async () => {
-  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const allowed = aPermissionStep(turn.id, {
     state: "answered",
@@ -664,7 +761,7 @@ it("marks an answered permission on the row of its call, with who decided", asyn
   )
   renderConsole(aSnapshot([turn]))
 
-  await user.click(activityLine(turn))
+  await openTurn(turn)
 
   const rows = await within(article(turn)).findAllByRole("listitem")
   expect(rows.map((row) => row.textContent?.trim())).toEqual([
@@ -832,7 +929,7 @@ it("puts the place back once the open folds read their rows, not before", async 
   })
   reply(`/trajectory/turns/${turn.id}/steps`, page(), earlier(), page(), () => late.then(earlier))
   const view = renderConsole(aSnapshot([turn]))
-  fireEvent.click(activityLine(turn))
+  await openTurn(turn)
   await within(article(turn)).findByText("Run the tests")
   fireEvent.click(within(article(turn)).getByRole("button", { name: "Show 1 earlier" }))
   await within(article(turn)).findByText("Read the older rows")
@@ -893,8 +990,6 @@ it("counts the notices of a turn that its notices do not hold in one row, which 
   expect(requests.filter((one) => one.path.endsWith(`/turns/${turn.id}/steps`))).toEqual([])
   await user.click(within(drawn).getByRole("button", { name: "2 more notices" }))
 
-  expect(activityLine(turn).getAttribute("aria-expanded")).toBe("true")
-  await within(drawn).findByRole("list", { name: "Steps of the turn" })
   // The notice the turn's own list left out shows once its steps are read, once.
   await within(drawn).findByText("Pin fell back to sonnet")
   expect(within(drawn).getAllByText("Rate limited · retrying")).toHaveLength(1)
@@ -993,7 +1088,7 @@ it("marks only what a person or the AI allowed, or anything rejected, and says w
   )
   renderConsole(aSnapshot([turn]))
 
-  await user.click(activityLine(turn))
+  await openTurn(turn)
 
   const rows = await within(article(turn)).findAllByRole("listitem")
   expect(rows.map((row) => row.textContent?.replace(/\s+/g, " ").trim())).toEqual([
@@ -1101,7 +1196,9 @@ function aRun(
 }
 
 function runHead(): HTMLElement {
-  return within(transcript()).getByRole("button", { name: /^Tools/ })
+  const head = transcript().querySelector<HTMLElement>("[data-run-handle]")
+  if (!head) throw new Error("no run handle")
+  return head
 }
 
 it("brings back each open run, group and step detail through expand and collapse", async () => {

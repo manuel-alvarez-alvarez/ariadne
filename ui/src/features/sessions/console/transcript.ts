@@ -1,14 +1,4 @@
-/**
- * The shapes the turn console shares with its composer, its permission card
- * and its status row.
- */
-
-export interface PermissionOption {
-  id: string
-  name: string
-  /** `allow_once`, `allow_always`, `reject_once` or `reject_always`. */
-  kind?: string
-}
+/** The shapes the turn console shares with its composer. */
 
 /** A slash command the agent lists: an ACP `AvailableCommand`. */
 export interface AgentCommand {

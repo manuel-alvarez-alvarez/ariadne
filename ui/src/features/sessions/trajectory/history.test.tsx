@@ -4,9 +4,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { StepDto, TurnDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
 import { daemonFetch, renderScreen } from "@/test/harness"
-import { aMessageStep, aQuestionStep, aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
+import {
+  aMessageStep,
+  aQuestionStep,
+  aSnapshot,
+  aSubagentStep,
+  aToolStep,
+  aTurn,
+  text,
+} from "@/test/trajectory"
 import { consoleViewKey, updateViewState } from "../console/console-view-state"
-import { LaneTranscript } from "./lane-transcript"
+import { LaneTab } from "./lane-transcript"
 import { TrajectoryConsole } from "./trajectory-console"
 
 let enter: () => void
@@ -112,12 +120,13 @@ async function checkLeadingHistory(lane: string) {
     })
   } else {
     renderScreen(
-      <LaneTranscript
+      <LaneTab
         host="local"
         sessionId="history"
-        lane={lane}
+        viewKey="history"
+        subagent={aSubagentStep(turn.id, { subagent_id: lane, task: null })}
         live={{}}
-        now={turn.ended_at ?? turn.started_at}
+        active
       />,
     )
     await screen.findByText("Recent message 20")
@@ -129,9 +138,8 @@ async function checkLeadingHistory(lane: string) {
   await act(async () => release?.())
   await screen.findByRole("heading", { name: "Older heading" })
   screen.getByText("Older prose whole")
-  screen.getByText("Older question whole")
-  screen.getByText("Older option")
-  screen.getByText("Older answer")
+  // The answered question is one folded row of its answer.
+  expect(screen.getByRole("button", { name: /Answered/ }).textContent).toContain("Older answer")
   screen.getByText("Older last paragraph")
   expect(screen.queryByText("Loading the steps…")).toBeNull()
   expect(cursors).toEqual([id(8), id(5), id(2)])
@@ -145,6 +153,8 @@ async function checkLeadingHistory(lane: string) {
   for (const button of within(article).getAllByRole("button", { expanded: false }))
     fireEvent.click(button)
   await screen.findByRole("button", { name: /Before message/ })
+  screen.getByText("Older question whole")
+  screen.getByText("Older option")
   expect(cursors).toEqual([id(8), id(5), id(2)])
   if (lane === "main") {
     fireEvent.click(screen.getByRole("button", { name: "Find in transcript" }))
