@@ -44,6 +44,7 @@ import { parseUnifiedDiff } from "../../tasks/diff-parse"
 import { MediaBlocks } from "./content-blocks"
 import { type PermissionStep, permissionAnswer } from "./notices"
 import { detailFoldId, useRowFold } from "./row-folds"
+import { SideBySideDiff } from "./side-diff"
 import { StepRow } from "./step-row"
 import { contentText } from "./store"
 import { useStreamGrowth } from "./stream-growth"
@@ -415,7 +416,15 @@ function DiffFileView({ file, fold }: { file: DiffFileDetail; fold: boolean }) {
           <CopyIcon />
         </Button>
       </div>
-      <DiffEditor file={parsed} wrap />
+      <div className="@container">
+        {/* A narrow pane shows the current diff; a wide one shows both sides (015, rule 127). */}
+        <div className="@3xl:hidden">
+          <DiffEditor file={parsed} wrap />
+        </div>
+        <div className="hidden @3xl:block">
+          <SideBySideDiff file={parsed} />
+        </div>
+      </div>
       <FoldControl folded={folded} />
     </div>
   )

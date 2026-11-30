@@ -126,6 +126,7 @@ Regenerating the API types after a daemon change is covered in
 | `?` | the cheat sheet: this table, in the app |
 | `Escape` | closes the palette, then the topmost panel |
 | `⌘Esc` / `Ctrl+Esc` | leaves a focused console for the pane or the modal around it |
+| `?` in a console | the console's keys, by zone |
 
 In a session's console, Enter sends and Shift+Enter adds a line; the composer
 grows to six lines and then scrolls. Escape cancels a running turn, and `⌘Esc`
@@ -148,6 +149,56 @@ detail under its row. A pending permission shows its options under its call,
 and a click on an option answers it. A question shows its form in its
 message. A link of the strip opens a subagent as a tab, and Escape goes back
 to main. Ctrl-O has no action in this console.
+
+The console has the two zones of the terminal console: the input and the
+transcript. Escape from an idle, empty input gives the keys to the
+transcript, and Escape or a typed letter gives them back. In the transcript a
+cursor moves through the prompts, messages, questions, runs and steps, and
+each item it lands on shows in view. `?` in the transcript or in an empty
+input, or a click on `? keys` at the right of status row 1, lists every key:
+
+| Zone | Keys | What they do |
+|---|---|---|
+| Input | `Enter` | send the prompt |
+| Input | `Shift+Enter` | add a line |
+| Input | `↑ ↓` | box rows, then prompt history; the draft comes back |
+| Input | `Esc` | cancel the running turn; idle and empty, go to the transcript |
+| Input | `/` | open the slash commands |
+| Input | `↑ ↓ Enter` | pick and complete a slash command |
+| Input | `End` | in an empty box, follow the newest output |
+| Permission | `↑ ↓` | pick an option, from an empty box |
+| Permission | `1-9` | pick the option of that number |
+| Permission | `Enter` | answer with the picked option |
+| Permission | `click` | answer with that option |
+| Question | `↑ ↓ 1-9` | pick a choice |
+| Question | `Space` | check a multi-select choice |
+| Question | `Enter` | answer and advance |
+| Question | `click` | pick a choice |
+| Transcript | `↑ ↓ j k` | select messages, questions, runs, steps |
+| Transcript | `Enter →` | open the item in place |
+| Transcript | `←` | close the item, or go to its run |
+| Transcript | `r` | show the raw input and output of a call |
+| Transcript | `y` | copy the item |
+| Transcript | `Home End` | go to the first or the newest item; End follows |
+| Transcript | `Esc` | give the keys back to the input |
+| Transcript | `a letter` | give the keys back to the input and type it |
+| Prompts | `Alt+PgUp` | the previous prompt |
+| Prompts | `Alt+PgDn` | the next prompt |
+| Prompts | `click` | on the sticky prompt, the start of its turn |
+| Tabs | `Enter` | on a subagent row, open its tab |
+| Tabs | `Esc` | in a subagent tab, back to main |
+| Everywhere | `PgUp PgDn` | scroll the transcript by one view height |
+| Everywhere | `Tab` | the browser's focus order, never trapped |
+| Everywhere | `⌘Esc` | leave the console for the pane around it |
+| Everywhere | `Ctrl+F` | find text in the console |
+| Everywhere | `?` | open this list, from the transcript or an empty box |
+
+The prompt of the turn you read stays at the top of the transcript while its
+turn scrolls; click it to go to the start of its turn. The arrows beside Find
+go to the previous and the next prompt. On a wide pane an edit shows its old
+and new lines side by side; a narrow pane shows the diff in one column. A
+click on an image opens it at full size, and Escape closes it. Neither moves
+your place in the transcript.
 
 The two ⌘ chords answer to **either** modifier, on every platform: the app runs
 in a Tauri WebView and in a browser tab, and a chord that silently does nothing

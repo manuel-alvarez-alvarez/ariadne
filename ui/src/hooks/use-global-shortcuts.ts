@@ -124,6 +124,7 @@ export const SHORTCUT_HELP: readonly ShortcutHelp[] = [
     keys: shortcutLabel({ key: "Esc" }),
     what: "Leave a focused console for the pane or the modal around it",
   },
+  { keys: "? in a console", what: "The console's keys, by zone" },
 ]
 
 /**

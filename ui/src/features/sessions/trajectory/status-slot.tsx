@@ -38,7 +38,7 @@ const CONTEXT_DANGER = 95
 const BAR_CELLS = 8
 
 /** The rank at which each fact of row 1 leaves it: the highest first. */
-const ROW1 = { agents: 1 } as const
+const ROW1 = { agents: 1, keys: 2 } as const
 
 /** The rank at which each fact of row 2 leaves it: the highest first. */
 const ROW2 = {
@@ -59,6 +59,7 @@ export function TrajectoryStatus({
   waiting,
   agents,
   session,
+  onKeys,
 }: {
   status: SessionStatus
   turn?: { tool?: string; seconds?: number }
@@ -67,6 +68,8 @@ export function TrajectoryStatus({
   agents: number
   /** The session's state from the trajectory, once a snapshot said it. */
   session?: SessionState
+  /** Open the list of keys: `? keys` at the right edge of row 1. */
+  onKeys: () => void
 }) {
   const details = session ? detailFacts(session) : { left: [], right: [] }
   const second = details.left.length + details.right.length > 0
@@ -78,6 +81,21 @@ export function TrajectoryStatus({
       name: `Subagents running: ${agents}`,
       drop: ROW1.agents,
     })
+  facts.push({
+    key: "keys",
+    text: (
+      <button
+        type="button"
+        onClick={onKeys}
+        className="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        ? keys
+      </button>
+    ),
+    name: "Keys",
+    drop: ROW1.keys,
+    edge: true,
+  })
   return (
     <div data-status-rows className="shrink-0 space-y-0.5 border-t px-3 py-1">
       <StatusRow

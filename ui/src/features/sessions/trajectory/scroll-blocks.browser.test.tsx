@@ -88,7 +88,10 @@ it("keeps the head of an open run in place when the reader closes it while the v
   expect(jump()).toBeNull()
   const at = offset(head)
 
-  await userEvent.click(head)
+  // At the top of a following view the sticky prompt covers the head: the
+  // reader closes it with Enter, as a click would.
+  head.focus()
+  await userEvent.keyboard("{Enter}")
   await frames()
 
   expect(head.getAttribute("aria-expanded")).toBe("false")
