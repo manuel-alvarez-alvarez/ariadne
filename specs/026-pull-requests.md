@@ -41,6 +41,7 @@ tests:
   - crates/ariadne-store/src/skill_tests/operate.rs
   - crates/ariadne-store/src/skill_tests/template.rs
   - ui/src/features/pull-requests/pull-requests-page.test.tsx
+  - ui/src/features/pull-requests/hosts.test.tsx
   - ui/src/features/forge/forge-page.test.tsx
   - ui/src/features/forge/forge-hosts.test.tsx
   - ui/src/components/app-shell.test.tsx
@@ -564,6 +565,8 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `pull-requests-page.test.tsx::shows the Babysit pill Approved only when the forge approves the request, else Ongoing`.
 - The Review row comes before the Babysit row:
   `pull-requests-page.test.tsx::shows the Review row above the Babysit row when Ariadne does both`.
+- The Review row comes before the Babysit row when another host holds each:
+  `hosts.test.tsx::keeps the Review row above the Babysit row when the newest host only babysits`.
 - The Session column shows Open only for the session of the task that opened the request:
   `pull-requests-page.test.tsx::shows an Open link only for the session of the task that opened the request`.
 - With many hosts, each Review and Babysit row names its host:

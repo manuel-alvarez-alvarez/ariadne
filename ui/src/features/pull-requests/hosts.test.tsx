@@ -114,6 +114,45 @@ it("shows one row for the same request on two hosts, with the session link of ea
   errors.mockRestore()
 })
 
+it("keeps the Review row above the Babysit row when the newest host only babysits", async () => {
+  const repository = aRepository({ id: pull.repository_id, forge: aForge({ enabled: true }) })
+  stubHosts({
+    local: {
+      "/v1/repositories": [repository],
+      "/v1/pull-requests": {
+        pull_requests: [{ ...pull, review_asked: true, review_session_id: "review-42" }],
+        next_cursor: null,
+      },
+    },
+    box: {
+      "/v1/repositories": [repository],
+      "/v1/pull-requests": {
+        pull_requests: [
+          {
+            ...pull,
+            updated_at: "2026-10-08T01:00:00Z",
+            babysit_asked: true,
+            babysit_session_id: "keeper-42",
+          },
+        ],
+        next_cursor: null,
+      },
+    },
+  })
+  renderScreen(
+    <>
+      <HostPicker />
+      <PullRequestsPage />
+    </>,
+    { route: "/forge/pull-requests" },
+  )
+  const row = await screen.findByRole("row", { name: "Open #42 Fix widgets" })
+  await within(row).findByRole("link", { name: "Open the babysit session of #42 on box" })
+  await within(row).findByRole("link", { name: "Open the review session of #42 on local" })
+  const lines = [...row.querySelectorAll("[data-session-line]")]
+  expect(lines.map((line) => line.getAttribute("data-session-line"))).toEqual(["review", "babysit"])
+})
+
 it("shows the panel host label when a named host is listed", async () => {
   rememberHosts([BOX])
   stubHosts({

@@ -103,6 +103,9 @@ const SESSION_LINE = {
   author: { label: "Task", name: "the session" },
 } as const
 
+/** The order of the Session lines of one request, whatever host holds each. */
+const SESSION_KINDS = Object.keys(SESSION_LINE) as SessionLine["kind"][]
+
 /** The pill text and tone of a Session line. */
 function sessionPill(line: SessionLine): { text: string; tone?: string } {
   if (line.kind === "author") return { text: "Open" }
@@ -389,6 +392,8 @@ function sessionLines(
       ? [{ kind: "author" as const, host: each.host, to: to(each.session_id, each.host) }]
       : []),
   ])
+  // Review, Babysit, then Task, each kind in the hosts' order: the sort is stable.
+  lines.sort((a, b) => SESSION_KINDS.indexOf(a.kind) - SESSION_KINDS.indexOf(b.kind))
   return showHost
     ? lines
     : lines.filter((line, index) => lines.findIndex((each) => each.kind === line.kind) === index)
