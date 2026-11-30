@@ -114,7 +114,7 @@ impl Row {
 }
 
 impl App {
-    fn live_item_visible(&self) -> bool {
+    pub(super) fn live_item_visible(&self) -> bool {
         let Some((_, _, id)) = self.live_step() else {
             return true;
         };

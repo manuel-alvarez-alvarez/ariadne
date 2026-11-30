@@ -344,7 +344,7 @@ counts from output that does not say them (section 7).
 | Folded running turn | Pending calls keep their own blocks in turn order; the step cap never hides them |
 | Auto-approved | An ordinary tool step that folds with the run |
 | Selection | The oldest pending permission is live by default; cursor or click selects a call; input focus keeps it live |
-| Off screen | `◇ permission waiting` above the input; the first answer key or a click scrolls to the call |
+| Off screen | `◇ permission waiting` above the input; the first answer key, a click on it or on an option scrolls to the call |
 | Other pending permissions | Plain options under their call, without a picked mark |
 | Focused | `❯` on the option that allows once |
 | Lasting option | `· remembered` in yellow; keep the whole tag on its own row when it cannot follow the label |

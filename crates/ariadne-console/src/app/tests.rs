@@ -9527,6 +9527,39 @@ fn a_click_on_a_permission_option_answers_with_that_option() {
 }
 
 #[test]
+fn a_click_on_an_option_of_a_permission_with_its_call_offscreen_scrolls_it_back_first() {
+    let mut value = turn(
+        "t1",
+        "running",
+        json!({"attention": [permission()], "steps": [permission()]}),
+    );
+    value["answer"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
+    let mut app = app_with(vec![value]);
+    let (width, height) = (60, 11);
+    let mut screen = draw(&app, width, height);
+    // Scroll up until the options show and the call is above the view.
+    for _ in 0..200 {
+        if count(&screen, "1. Allow") == 1 && count(&screen, "cargo test") == 0 {
+            break;
+        }
+        app.event(wheel(MouseEventKind::ScrollUp));
+        screen = draw(&app, width, height);
+    }
+    assert_eq!(count(&screen, "cargo test"), 0, "{screen:#?}");
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "1. Allow"))),
+        Action::None,
+        "the call of the permission is out of view: {screen:#?}"
+    );
+    let screen = draw(&app, width, height);
+    assert_eq!(count(&screen, "cargo test"), 1, "{screen:#?}");
+    assert_eq!(
+        clicked(&mut app, click(row_of(&screen, "1. Allow"))),
+        Action::Send("yes".into())
+    );
+}
+
+#[test]
 fn a_click_on_an_option_while_two_permissions_wait_picks_it_and_sends_nothing() {
     let mut app = two_permission_calls();
     let screen = draw(&app, WIDTH, HEIGHT);

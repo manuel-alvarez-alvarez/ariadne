@@ -1893,6 +1893,12 @@ impl App {
             Choice::Permission(id, at, whole) => {
                 self.live_item = Some(id.clone());
                 self.picked = (id.clone(), Some(at));
+                // A permission whose call is out of view scrolls back first,
+                // as its keys do.
+                if !self.live_item_visible() {
+                    self.reveal_live_item();
+                    return Action::None;
+                }
                 // An answer names no request: with two pending, it cannot
                 // tell them apart, as Enter cannot.
                 if !whole || self.pending_permissions().len() > 1 {
