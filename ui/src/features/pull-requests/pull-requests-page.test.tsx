@@ -86,15 +86,118 @@ it("renders rows, updates from an event, and opens the floating panel", async ()
   expect(await screen.findByText("Unanswered comments")).toBeTruthy()
 })
 
-it("shows the Ariadne babysitting pill on a row a keeper session babysits by hand", async () => {
-  const row = { ...pull, role: "author", author_login: "me", babysit_asked: true }
+/** Render the table over one page of `rows`. */
+function renderRows(rows: (typeof pull)[]) {
   daemonFetch.mockImplementation(async (input) => {
     const path = new URL((input as Request).url).pathname
-    if (path === "/v1/pull-requests") return page([row])
+    if (path === "/v1/pull-requests") return page(rows)
     return jsonResponse([])
   })
-  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
-  expect(await screen.findByText("Ariadne babysitting")).toBeTruthy()
+  return renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+}
+
+/** The cell of `column` in the row of request `number`. */
+async function cellOf(number: number, column: string) {
+  const row = await screen.findByRole("row", { name: new RegExp(`^Open #${number} `) })
+  const headers = screen.getAllByRole("columnheader").map((header) => header.textContent)
+  return row.querySelectorAll("td")[headers.indexOf(column)] as HTMLElement
+}
+
+it("shows the CI, forge approval and request state blocks in that order in the Status column", async () => {
+  renderRows([
+    { ...pull, number: 1, checks: "pending", review_decision: "review_required", draft: true },
+    { ...pull, number: 2, checks: "success", review_decision: "approved" },
+    {
+      ...pull,
+      number: 3,
+      checks: "failure",
+      review_decision: "changes_requested",
+      state: "merged",
+    },
+    { ...pull, number: 4, checks: "none", review_decision: "none", state: "closed" },
+  ])
+  expect((await cellOf(1, "Status")).textContent).toBe("PendingReview requiredDraft")
+  expect((await cellOf(2, "Status")).textContent).toBe("PassingApprovedActive")
+  expect((await cellOf(3, "Status")).textContent).toBe("FailingChanges requestedMerged")
+  expect((await cellOf(4, "Status")).textContent).toBe("No checksNo decisionClosed")
+  expect((await cellOf(1, "Request")).textContent).not.toContain("Draft")
+})
+
+it("has no Ariadne review column and no Ariadne pill in the Request column", async () => {
+  renderRows([
+    {
+      ...pull,
+      review_asked: true,
+      review_session_id: "review-1",
+      babysit_asked: true,
+      babysit_session_id: "keeper-1",
+    },
+  ])
+  const request = await cellOf(42, "Request")
+  expect(request.textContent).not.toMatch(/Ariadne|Reviewing|Babysitting/)
+  expect(screen.queryByRole("columnheader", { name: "Ariadne review" })).toBeNull()
+})
+
+it("shows a Reviewing row linked to the review session while Ariadne reviews", async () => {
+  renderRows([
+    {
+      ...pull,
+      number: 1,
+      review_asked: true,
+      review_session_id: "review-1",
+      session_id: "review-1",
+    },
+    { ...pull, number: 2 },
+  ])
+  const link = await screen.findByRole("link", { name: "Open the review session of #1" })
+  expect(link.textContent).toBe("Reviewing")
+  expect(link.getAttribute("href")).toContain("session=review-1")
+  // The newest session is the review session, so there is no Open link.
+  expect((await cellOf(1, "Session")).textContent).toBe("Reviewing")
+  expect((await cellOf(2, "Session")).textContent).toBe("")
+})
+
+it("shows the Ariadne result of the current head on the Reviewing row", async () => {
+  const reviewing = { ...pull, review_asked: true, review_session_id: "review" }
+  renderRows([
+    { ...reviewing, number: 1, ariadne_review_result: "no_changes_required" },
+    { ...reviewing, number: 2, ariadne_review_result: "findings" },
+    { ...reviewing, number: 3, ariadne_review_result: "incomplete" },
+    { ...reviewing, number: 4, ariadne_review_result: null },
+  ])
+  expect((await cellOf(1, "Session")).textContent).toBe("ReviewingApproved")
+  expect((await cellOf(2, "Session")).textContent).toBe("ReviewingFindings")
+  expect((await cellOf(3, "Session")).textContent).toBe("ReviewingIncomplete")
+  expect((await cellOf(4, "Session")).textContent).toBe("Reviewing")
+})
+
+it("shows a Babysitting row linked to the babysit session while Ariadne babysits", async () => {
+  renderRows([
+    {
+      ...pull,
+      role: "author",
+      author_login: "me",
+      babysit_asked: true,
+      babysit_session_id: "keeper-1",
+      session_id: "keeper-1",
+    },
+  ])
+  const link = await screen.findByRole("link", { name: "Open the babysit session of #42" })
+  expect(link.textContent).toBe("Babysitting")
+  expect(link.getAttribute("href")).toContain("session=keeper-1")
+  expect((await cellOf(42, "Session")).textContent).toBe("Babysitting")
+})
+
+it("shows an Open link only for the session of the task that opened the request", async () => {
+  renderRows([
+    { ...pull, number: 1, role: "author", origin_task_id: "task-1", session_id: "author-1" },
+    // A review that stopped leaves its session the newest on the request.
+    { ...pull, number: 2, session_id: "review-old" },
+  ])
+  const open = await screen.findByRole("link", { name: "Open the session of #1" })
+  expect(open.textContent).toBe("Open")
+  expect(open.getAttribute("href")).toContain("session=author-1")
+  expect((await cellOf(2, "Session")).textContent).toBe("")
 })
 
 it("lists every open request by default, narrows to mine or to review requests, and adds none by hand", async () => {
@@ -169,7 +272,12 @@ it("filters and refreshes through the same routes as the CLI", async () => {
 })
 
 it("opens a request's session panel from its row and shows its unanswered comments", async () => {
-  const row = { ...pull, session_id: "01JSESS00000000000000PULL1" }
+  const row = {
+    ...pull,
+    role: "author",
+    origin_task_id: "task-1",
+    session_id: "01JSESS00000000000000PULL1",
+  }
   daemonFetch.mockImplementation(async (input) => {
     const path = new URL((input as Request).url).pathname
     if (path === "/v1/pull-requests") return page([row, { ...pull, id: "pull-7", number: 7 }])
@@ -374,18 +482,6 @@ it("groups repository requests alphabetically and orders numbers descending", as
   ).toEqual(["Open #12 Fix widgets", "Open #2 Fix widgets", "Open #90 Fix widgets"])
 })
 
-it("shows explicit missing checks and forge review state in one status column", async () => {
-  daemonFetch.mockImplementation(async (input) => {
-    if (new URL((input as Request).url).pathname === "/v1/pull-requests")
-      return page([{ ...pull, checks: "none", review_decision: "none" }])
-    return jsonResponse([])
-  })
-  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
-  expect(await screen.findByText("No checks")).toBeTruthy()
-  expect(screen.getByText("No forge review decision")).toBeTruthy()
-  expect(screen.getByRole("columnheader", { name: "Status" })).toBeTruthy()
-})
-
 it("offers row actions without opening the request panel", async () => {
   daemonFetch.mockImplementation(async (input) => {
     const path = new URL((input as Request).url).pathname
@@ -400,28 +496,6 @@ it("offers row actions without opening the request panel", async () => {
   await userEvent.click(screen.getByRole("menuitem", { name: /Start review/ }))
   expect(await screen.findByRole("dialog", { name: "Start an Ariadne review" })).toBeTruthy()
   expect(location.url).toBe("/forge/pull-requests")
-})
-
-it("shows explicit Ariadne results separately from forge approval", async () => {
-  daemonFetch.mockImplementation(async (input) => {
-    if (new URL((input as Request).url).pathname === "/v1/pull-requests")
-      return page([
-        {
-          ...pull,
-          number: 1,
-          review_decision: "approved",
-          ariadne_review_result: "no_changes_required",
-        },
-        { ...pull, number: 2, ariadne_review_result: "findings" },
-        { ...pull, number: 3, ariadne_review_result: "incomplete" },
-      ])
-    return jsonResponse([])
-  })
-  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
-  expect(await screen.findByText("Ariadne: no changes required")).toBeTruthy()
-  expect(screen.getByText("Ariadne: findings")).toBeTruthy()
-  expect(screen.getByText("Ariadne: incomplete review")).toBeTruthy()
-  expect(screen.getByText("Approved")).toBeTruthy()
 })
 
 it("shows action progress, blocks another submission, and reports errors on the row", async () => {

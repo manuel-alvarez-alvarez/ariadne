@@ -600,11 +600,47 @@ pub(crate) async fn pull_request_dto_of(
             });
         }
     }
+    // The review and keeper sessions are the row's own, whoever keeps the
+    // request. Each is named only while its ask stands, and only as the
+    // session of the operation that runs now: a session belongs to the
+    // operation that started it (029, 032), so one of a stopped operation
+    // is never the one a new ask runs.
+    let (review_session_id, babysit_session_id) = if row.review_asked || row.babysit_asked {
+        let seated = store
+            .list_sessions(SessionFilter {
+                pull_request_id: Some(row.id.clone()),
+                ..Default::default()
+            })
+            .await?;
+        use ariadne_core::workflow::PrOperation;
+        let current = |asked: bool, seat: Seat, operation: PrOperation| {
+            let task = operations
+                .iter()
+                .find(|each| each.operation == operation)
+                .map(|each| each.task_id.as_str());
+            asked
+                .then(|| {
+                    seated.iter().rfind(|session| {
+                        session.seat() == Some(seat) && session.task_id.as_deref() == task
+                    })
+                })
+                .flatten()
+                .map(|session| session.id.clone())
+        };
+        (
+            current(row.review_asked, Seat::Reviewer, PrOperation::Review),
+            current(row.babysit_asked, Seat::Keeper, PrOperation::Babysit),
+        )
+    } else {
+        (None, None)
+    };
     let result = store
         .pull_request_review_result(&row.id, &row.head_sha)
         .await?;
     let mut dto = pull_request_dto(row, session_id);
     dto.ariadne_review_result = result;
+    dto.review_session_id = review_session_id;
+    dto.babysit_session_id = babysit_session_id;
     dto.operations = operations;
     Ok(dto)
 }
@@ -629,6 +665,8 @@ pub(crate) fn pull_request_dto(
         review_requested: pull.review_requested,
         body: pull.body,
         session_id,
+        review_session_id: None,
+        babysit_session_id: None,
         id: Some(pull.id),
         repository_id: pull.repository_id,
         number: pull.number,
@@ -698,6 +736,8 @@ pub(crate) fn forge_pull_dto(
         babysit_effort: None,
         babysit_skills: Vec::new(),
         session_id: None,
+        review_session_id: None,
+        babysit_session_id: None,
 
         operations: Vec::new(),
     }

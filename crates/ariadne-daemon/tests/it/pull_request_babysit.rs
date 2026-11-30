@@ -638,6 +638,140 @@ async fn stopping_babysitting_keeps_a_dependabot_reviewer() {
     .await;
 }
 
+/// The route that asks for `seat`'s operation on request 1.
+fn ask_route(repo: &str, seat: Seat) -> String {
+    let route = match seat {
+        Seat::Keeper => "ariadne-babysit",
+        _ => "ariadne-review",
+    };
+    format!("/v1/repositories/{repo}/pull-requests/1/{route}")
+}
+
+/// The field of a request row that names `seat`'s session.
+fn session_field(seat: Seat) -> &'static str {
+    match seat {
+        Seat::Keeper => "babysit_session_id",
+        _ => "review_session_id",
+    }
+}
+
+/// The idle session of `seat` on a request, once its briefing turn has
+/// ended, other than any of `old`.
+async fn idle_seat(h: &Harness, id: &str, seat: Seat, old: &[&AgentSession]) -> AgentSession {
+    let mut found = None;
+    eventually(TIMEOUT, "a new idle session of the seat", async || {
+        found = sessions(h, id).await.into_iter().find(|s| {
+            s.seat() == Some(seat)
+                && s.status() == SessionStatus::Idle
+                && s.launched_at.is_some()
+                && old.iter().all(|o| o.id != s.id)
+        });
+        found.is_some()
+    })
+    .await;
+    found.unwrap()
+}
+
+/// A request row names its review session and its keeper session (026
+/// rule 11): neither with no ask, one with one ask, both with both, and
+/// each only as the session of the operation that runs now. Stopped and
+/// asked again on a held host, `seat` has no session yet, and the row
+/// names none rather than the stopped one; the new one once it starts.
+async fn a_row_names_only_the_session_of_the_current_operation(seat: Seat) {
+    use crate::host_load::{FULL, held, limits, push_limits};
+    let other = match seat {
+        Seat::Keeper => Seat::Reviewer,
+        _ => Seat::Keeper,
+    };
+    let stub = stub_forge_cli(json!([]));
+    let h = harness()
+        .timeouts(Timeouts {
+            cancel_grace: RUNS_OUT / 10,
+            forge_wake_debounce: RUNS_OUT / 100,
+            ..crate::host_load::timeouts()
+        })
+        .scheduler()
+        .forge_cli(&stub)
+        .host_load(FULL)
+        .await;
+    let (path, head) = checkout(&h);
+    stub.reprogram(script(&Shown {
+        author: "dependabot[bot]",
+        ..Shown::open(&head)
+    }));
+    let repo = repository(&h, &path).await;
+    h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
+    let list = format!("/v1/pull-requests?repo={repo}");
+    let mut row = Value::Null;
+    h.state.forge_poll.wake(&repo);
+    eventually(TIMEOUT, "the request in the list", async || {
+        row = h.pull_requests(&list).await.pop().unwrap_or_default();
+        row.is_object()
+    })
+    .await;
+    assert!(row["review_session_id"].is_null(), "{row}");
+    assert!(row["babysit_session_id"].is_null(), "{row}");
+
+    push_limits(&h, limits(None)).await;
+    held(&h, false).await;
+    let ask = |seat: Seat, asked: bool| {
+        let body = match asked {
+            true => json!({"asked": true, "model": PIN}),
+            false => json!({"asked": false}),
+        };
+        put_json(&ask_route(&repo, seat), body)
+    };
+    let asked: Value = h.json(ask(other, true), StatusCode::OK).await;
+    let id = asked["id"].as_str().unwrap().to_string();
+    let kept = idle_seat(&h, &id, other, &[]).await;
+    let row = h.pull_requests(&list).await.remove(0);
+    assert!(row[session_field(seat)].is_null(), "{row}");
+    assert_eq!(row[session_field(other)], kept.id.as_str());
+
+    let _: Value = h.json(ask(seat, true), StatusCode::OK).await;
+    let first = idle_seat(&h, &id, seat, &[]).await;
+    let row = h.pull_requests(&list).await.remove(0);
+    assert_eq!(row[session_field(seat)], first.id.as_str());
+    assert_eq!(row[session_field(other)], kept.id.as_str());
+
+    push_limits(&h, limits(Some(0.0))).await;
+    held(&h, true).await;
+    let _: Value = h.json(ask(seat, false), StatusCode::OK).await;
+    eventually(TIMEOUT, "the stopped session to end", async || {
+        !h.session_status(&first).await.is_live()
+    })
+    .await;
+    let _: Value = h.json(ask(seat, true), StatusCode::OK).await;
+    h.flush_scheduler().await;
+    assert!(
+        sessions(&h, &id)
+            .await
+            .iter()
+            .all(|s| s.seat() != Some(seat) || s.id == first.id),
+        "no new session starts on a held host"
+    );
+    let restarting = h.pull_requests(&list).await.remove(0);
+    assert!(restarting[session_field(seat)].is_null(), "{restarting}");
+    assert_eq!(restarting[session_field(other)], kept.id.as_str());
+
+    push_limits(&h, limits(None)).await;
+    held(&h, false).await;
+    let second = idle_seat(&h, &id, seat, &[&first]).await;
+    let row = h.pull_requests(&list).await.remove(0);
+    assert_eq!(row[session_field(seat)], second.id.as_str());
+    assert_eq!(row[session_field(other)], kept.id.as_str());
+}
+
+#[tokio::test]
+async fn a_row_names_only_the_review_session_of_the_current_review() {
+    a_row_names_only_the_session_of_the_current_operation(Seat::Reviewer).await;
+}
+
+#[tokio::test]
+async fn a_row_names_only_the_keeper_session_of_the_current_babysit() {
+    a_row_names_only_the_session_of_the_current_operation(Seat::Keeper).await;
+}
+
 /// Stopping before the keeper ever pushes leaves its worktree and its
 /// branch on disk: teardown must not throw away the only copy of a commit
 /// nobody has (032).

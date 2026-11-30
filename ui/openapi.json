@@ -9403,16 +9403,16 @@
             "$ref": "#/components/schemas/HostLimitDto",
             "description": "The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.",
             "default": {
-              "warn": 1,
-              "hold": 1.5
+              "warn": 2,
+              "hold": 3
             }
           },
           "memory_percent": {
             "$ref": "#/components/schemas/HostLimitDto",
             "description": "Memory used in %, at or over. Warn 85, hold 95.",
             "default": {
-              "warn": 80,
-              "hold": 90
+              "warn": 85,
+              "hold": 95
             }
           },
           "swap_used_gb": {
@@ -11111,6 +11111,13 @@
           "role"
         ],
         "properties": {
+          "ariadne_review_result": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Explicit review result for the current commit; absent until submitted."
+          },
           "author_login": {
             "type": "string"
           },
@@ -11130,6 +11137,13 @@
               "null"
             ],
             "description": "The pin the user picked for that keeper session."
+          },
+          "babysit_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session of the babysit that runs now on this request, while the\nuser asks Ariadne to babysit it (032); null otherwise, and null while\na new babysit waits for its session."
           },
           "babysit_skills": {
             "type": "array",
@@ -11234,6 +11248,13 @@
             "type": "boolean",
             "description": "Whether the request asks for the user's review (029)."
           },
+          "review_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The session of the review that runs now on this request, while the\nuser asks Ariadne to review it (029); null otherwise, and null while\na new review waits for its session."
+          },
           "review_skills": {
             "type": "array",
             "items": {
@@ -11270,13 +11291,6 @@
           },
           "url": {
             "type": "string"
-          },
-          "ariadne_review_result": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Explicit review result for the current commit; absent until submitted."
           }
         }
       },

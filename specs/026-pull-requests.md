@@ -1,7 +1,7 @@
 ---
 id: pull-requests
 status: current
-updated: 2026-11-29
+updated: 2026-11-30
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -24,6 +24,7 @@ tests:
   - crates/ariadne-daemon/tests/it/tunnel.rs
   - crates/ariadne-daemon/tests/it/kept_requests.rs
   - crates/ariadne-daemon/tests/it/pull_request_keep_retry.rs
+  - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
   - crates/ariadne-daemon/tests/it/scheduler_attention.rs
   - crates/ariadne-daemon/tests/it/adapters.rs
@@ -41,6 +42,7 @@ tests:
   - crates/ariadne-store/src/skill_tests/template.rs
   - ui/src/features/pull-requests/pull-requests-page.test.tsx
   - ui/src/features/forge/forge-page.test.tsx
+  - ui/src/features/forge/forge-hosts.test.tsx
   - ui/src/components/app-shell.test.tsx
   - ui/src/features/pull-requests/pull-request-panel.test.tsx
   - ui/src/routes/paths.test.ts
@@ -160,6 +162,9 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     It includes the request's fields, `failed_checks`, `behind_base`, `id`, `origin_task_id`, review ask, and `session_id`.
     For an origin task, `session_id` names the current column agent's newest session.
     Otherwise it names the newest review session on the request.
+    `review_session_id` names the session of the review operation that runs now, while the review is asked (029), and is null otherwise.
+    `babysit_session_id` names the session of the babysit operation that runs now, while the babysit is asked (032), and is null otherwise.
+    A session belongs to the operation that started it, so a stopped operation's session is never named: a new ask names none until its own session starts.
     A request nobody works on has a null `id`.
 
 ## The news
@@ -314,11 +319,20 @@ The screen sends the text to the daemon as `q`, which filters every request befo
 The table groups requests by forge hostname and owner/repository, alphabetically, with PR numbers descending. It recalculates this order after each page or refresh. A group count says `loaded` until all selected hosts finish all pages under the active filters. PR links reach the desktop opener without opening the panel. Cross-host identity includes the forge hostname, so matching repository names on different forges stay separate.
 
 The screen shows the first page, and loads the next page when the user scrolls near the end of the table.
-The Request column shows the linked number, title, and Draft, Ariadne reviewing or Ariadne babysitting pills.
+The Request column shows the linked number and the title, with no pill.
 Its second line shows the repository, author, and head and base branches.
-Status combines CI and the forge review decision, with explicit labels for missing or unknown states.
-Ariadne review shows the separate Ariadne reviewer result.
-Unanswered shows the unanswered comment count. Session links to the sessions. Updated shows the update age.
+Status shows three blocks, in this order:
+- CI: Pending, Passing, Failing or No checks.
+- Forge approval: Approved, Changes requested, Review required or No decision.
+- Request state: Draft for an open draft, Active for another open request, Merged or Closed.
+An unknown value gets an explicit "Unknown" label in its block.
+The table has no Ariadne review column.
+Unanswered shows the unanswered comment count. Updated shows the update age.
+Session shows one line for each piece of Ariadne work, each a link to its session panel:
+- Reviewing, while `review_session_id` names a review session. It also shows the Ariadne result for the current head (029 rule 19): Approved for `no_changes_required`, Findings or Incomplete. It shows no result when the current head has none.
+- Babysitting, while `babysit_session_id` names a keeper session.
+- Open, when `session_id` names the session of the task that opened the request. A review or keeper session gets no Open link.
+With no line, the Session column is empty. With many hosts, each line names its host (015 rule 74).
 Actions offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
 A click on a row, or Enter on it, opens the request's panel.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
@@ -530,8 +544,23 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `::offers Start babysit on a request of mine that no task keeps, and on no other request`,
   `::offers no Start babysit on a request that asks for my review`,
   `::offers no Start babysit on a request of mine a task already keeps`.
-- A row shows the Ariadne babysitting pill while a keeper session babysits it by hand:
-  `pull-requests-page.test.tsx::shows the Ariadne babysitting pill on a row a keeper session babysits by hand`.
+- The Status column shows the CI, forge approval and request state blocks in that order, with Draft out of the Request column:
+  `pull-requests-page.test.tsx::shows the CI, forge approval and request state blocks in that order in the Status column`.
+- The table has no Ariadne review column and the Request column has no Ariadne pill:
+  `pull-requests-page.test.tsx::has no Ariadne review column and no Ariadne pill in the Request column`.
+- The Session column shows a Reviewing line, linked to the review session, while Ariadne reviews, and is empty with no line:
+  `pull-requests-page.test.tsx::shows a Reviewing row linked to the review session while Ariadne reviews`.
+- The Reviewing line shows the Ariadne result of the current head, and none without one:
+  `pull-requests-page.test.tsx::shows the Ariadne result of the current head on the Reviewing row`.
+- The Session column shows a Babysitting line, linked to the keeper session, while Ariadne babysits:
+  `pull-requests-page.test.tsx::shows a Babysitting row linked to the babysit session while Ariadne babysits`.
+- The Session column shows Open only for the session of the task that opened the request:
+  `pull-requests-page.test.tsx::shows an Open link only for the session of the task that opened the request`.
+- With many hosts, each Reviewing and Babysitting line names its host:
+  `forge-hosts.test.tsx::names the host of each Reviewing and Babysitting row in the Session column`.
+- A request row names no session with no ask, one with one ask and both with both. Stopped and asked again, a seat's field names no session until the new operation's session starts, and then that one:
+  `pull_request_babysit.rs::a_row_names_only_the_review_session_of_the_current_review`,
+  `::a_row_names_only_the_keeper_session_of_the_current_babysit`.
 - Opening a task or session replaces the request panel and preserves list filters:
   `paths.test.ts::pull request panel navigation`.
 - A new comment by another login is told once by id to the `pr` agent of the task that opened the request; a failed check is told by name; the request has no session of its own:
@@ -640,7 +669,7 @@ raises no row and starts no session (029).
 - Confirmed GitHub conflicts differ from other restrictions:
   `forge/github/pulls.rs::tests::confirmed_conflicts_are_distinct_from_merge_restrictions`.
 
-- Repository groups, descending numbers, explicit status, row actions, and independent PR links: `pull-requests-page.test.tsx::groups repository requests alphabetically and orders numbers descending`, `::shows explicit missing checks and forge review state in one status column`, `::offers row actions without opening the request panel`, `::keeps PR links independent from row navigation and visible to the desktop opener`, `::shows action progress, blocks another submission, and reports errors on the row`, `hosts.test.tsx::keeps forge hostnames distinct while joining copies on Ariadne hosts`.
+- Repository groups, descending numbers, explicit status, row actions, and independent PR links: `pull-requests-page.test.tsx::groups repository requests alphabetically and orders numbers descending`, `::offers row actions without opening the request panel`, `::keeps PR links independent from row navigation and visible to the desktop opener`, `::shows action progress, blocks another submission, and reports errors on the row`, `hosts.test.tsx::keeps forge hostnames distinct while joining copies on Ariadne hosts`.
 
 ## Sources
 

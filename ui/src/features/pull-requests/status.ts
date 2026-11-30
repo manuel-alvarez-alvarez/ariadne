@@ -3,6 +3,25 @@
  * and in its panel alike. The table labels missing and unknown states explicitly.
  */
 
+/** What the table's CI block reads where it names a state the panel does not. */
+export const TABLE_CHECKS_LABEL: Record<string, string | undefined> = {
+  pending: "Pending",
+  none: "No checks",
+}
+
+/** The request's own state, the third block of the table's Status column. */
+export const REQUEST_STATE: Record<string, { label: string; tone?: string } | undefined> = {
+  draft: { label: "Draft" },
+  active: { label: "Active", tone: "bg-status-active-soft text-status-active-fg" },
+  merged: { label: "Merged", tone: "bg-status-review-soft text-status-review-fg" },
+  closed: { label: "Closed", tone: "bg-status-danger-soft text-status-danger-fg" },
+}
+
+/** Which {@link REQUEST_STATE} a request is in: an open one is a draft or active. */
+export function requestState(pull: { state: string; draft: boolean }): string {
+  return pull.state === "open" ? (pull.draft ? "draft" : "active") : pull.state
+}
+
 export const CHECKS: Record<string, { label: string; tone: string; dot: string } | undefined> = {
   success: {
     label: "Passing",
@@ -40,6 +59,13 @@ export const ARIADNE_REVIEWING = {
 export const ARIADNE_BABYSITTING = {
   label: "Ariadne babysitting",
   tone: "bg-status-review-soft text-status-review-fg",
+}
+
+/** The Ariadne result on the table's Reviewing row, for the current head. */
+export const REVIEWING_RESULT: Record<string, string | undefined> = {
+  no_changes_required: "Approved",
+  findings: "Findings",
+  incomplete: "Incomplete",
 }
 
 export const ARIADNE_RESULT: Record<string, string | undefined> = {

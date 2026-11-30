@@ -4,8 +4,9 @@
  * for their review. The author of the task that opened a request of the
  * user's keeps it (005).
  *
- * A row is the request and what it waits on: its checks, its review decision
- * and the threads nobody answered, then the session that works on it. The
+ * A row is the request and what it waits on: its checks, its review decision,
+ * its state and the threads nobody answered, then the sessions that work on
+ * it: a Reviewing row, a Babysitting row and the task's own session. The
  * repository, the author and the branches are the request's second line, so
  * the table reads at a glance without a column for each. The row holds an
  * Actions menu with the panel controls. A click on the row opens the panel.
@@ -17,8 +18,7 @@
  *
  * Under many hosts a request every host lists is one row, matched by its forge
  * repository and its number. The row reads the newest forge facts among them,
- * names the host of each Ariadne review and keeper, and links the session of
- * each host that has one.
+ * and its Session column names the host of each session it links.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -61,7 +61,14 @@ import { paths, sessionPanelFrom } from "@/routes/paths"
 import { PullRequestHeader } from "./pull-request-panel"
 import { pullRequestKey, usePullRequestLists } from "./queries"
 import { useRequestCopies } from "./review-hosts"
-import { ARIADNE_BABYSITTING, ARIADNE_RESULT, ARIADNE_REVIEWING, CHECKS, REVIEW } from "./status"
+import {
+  CHECKS,
+  REQUEST_STATE,
+  REVIEW,
+  REVIEWING_RESULT,
+  requestState,
+  TABLE_CHECKS_LABEL,
+} from "./status"
 
 /**
  * Whose requests the list holds: every open one of the repositories, the
@@ -75,6 +82,24 @@ const WHOSE = [
 
 /** The rows of one request, one per host that lists it, the newest first. */
 type Listing = HostRow<PullRequestDto>[]
+
+/**
+ * A line of the Session column: the review session, the keeper session, or
+ * the session of the task that opened the request, on one host.
+ */
+type SessionLine = {
+  kind: "review" | "babysit" | "author"
+  host: Host
+  to: ReturnType<typeof sessionPanelFrom>
+  /** The Ariadne result for the request's current head, on a review line. */
+  result?: string | null
+}
+
+const SESSION_LINE = {
+  review: { text: "Reviewing", name: "the review session" },
+  babysit: { text: "Babysitting", name: "the babysit session" },
+  author: { text: "Open", name: "the session" },
+} as const
 
 /** Whether Ariadne works on the request on its row's host. */
 function holdsWork(row: PullRequestDto): boolean {
@@ -97,7 +122,6 @@ function panelRow(listing: Listing): HostRow<PullRequestDto> {
 const COLUMNS = [
   { header: "Request", className: "min-w-72" },
   { header: "Status" },
-  { header: "Ariadne review" },
   { header: "Unanswered", className: "text-right" },
   { header: "Session" },
   { header: "Updated" },
@@ -258,25 +282,13 @@ export function PullRequestsPage() {
               ) : null}
               <PullRequestRow
                 row={row}
-                results={listing.filter(
-                  (each) => each.head_sha === row.head_sha && each.ariadne_review_result,
-                )}
                 repositoryPending={hostsPending || !repositories.isSettled}
                 repository={forgeName(
                   repositories.rows.find((r) => r.host === row.host && r.id === row.repository_id),
                 )}
-                reviews={listing.filter((each) => each.review_asked).map((each) => each.host)}
-                keepers={listing.filter((each) => each.babysit_asked).map((each) => each.host)}
                 showHost={showHost}
-                sessions={listing.flatMap((each) =>
-                  each.session_id
-                    ? [
-                        {
-                          host: each.host,
-                          to: sessionPanelFrom(pathname, search, each.session_id, each.host),
-                        },
-                      ]
-                    : [],
+                sessions={sessionLines(listing, row.head_sha, showHost, (id, host) =>
+                  sessionPanelFrom(pathname, search, id, host),
                 )}
                 onInspect={() =>
                   navigate(paths.pullRequest(pullRequestKey(opens), search, opens.host))
@@ -293,6 +305,42 @@ export function PullRequestsPage() {
       />
     </div>
   )
+}
+
+/**
+ * The Session column of one request: per host, the review session and the
+ * keeper session while each is asked, and the session of the task that
+ * opened it. With one host named nowhere, one line of each kind.
+ */
+function sessionLines(
+  listing: Listing,
+  headSha: string,
+  showHost: boolean,
+  to: (id: string, host: Host) => ReturnType<typeof sessionPanelFrom>,
+): SessionLine[] {
+  const lines = listing.flatMap((each): SessionLine[] => [
+    ...(each.review_session_id
+      ? [
+          {
+            kind: "review" as const,
+            host: each.host,
+            to: to(each.review_session_id, each.host),
+            result: each.head_sha === headSha ? each.ariadne_review_result : null,
+          },
+        ]
+      : []),
+    ...(each.babysit_session_id
+      ? [{ kind: "babysit" as const, host: each.host, to: to(each.babysit_session_id, each.host) }]
+      : []),
+    // `session_id` is the task author's session only on a request a task
+    // opened; on any other it is a review or keeper session.
+    ...(each.session_id && each.origin_task_id && each.role === "author"
+      ? [{ kind: "author" as const, host: each.host, to: to(each.session_id, each.host) }]
+      : []),
+  ])
+  return showHost
+    ? lines
+    : lines.filter((line, index) => lines.findIndex((each) => each.kind === line.kind) === index)
 }
 
 /** How close to the end of the table the next page starts to load. */
@@ -334,30 +382,24 @@ function NearEnd({
 
 function PullRequestRow({
   row,
-  results,
   repository,
   repositoryPending,
-  reviews,
-  keepers,
   showHost,
   sessions,
   onInspect,
 }: {
   /** The newest of the request's rows: its forge facts. */
   row: HostRow<PullRequestDto>
-  results: HostRow<PullRequestDto>[]
   repositoryPending: boolean
   repository: string
-  /** The hosts where Ariadne reviews the request, and where a keeper keeps it. */
-  reviews: Host[]
-  keepers: Host[]
-  /** Whether the row names the host of each review, keeper and session. */
+  /** Whether the row names the host of each session line. */
   showHost: boolean
-  sessions: { host: Host; to: ReturnType<typeof sessionPanelFrom> }[]
+  sessions: SessionLine[]
   onInspect: () => void
 }) {
   const checks = CHECKS[row.checks]
   const review = REVIEW[row.review_decision]
+  const state = REQUEST_STATE[requestState(row)]
   return (
     <TableRow
       onClick={(event) => {
@@ -375,27 +417,6 @@ function PullRequestRow({
           <span className="flex flex-wrap items-center gap-2">
             <PrLink url={row.url} number={row.number} context={row.title} className="font-medium" />
             <span className="font-medium">{row.title}</span>
-            {row.draft ? <StatusBadge size="sm" box="outlined" label="Draft" /> : null}
-            {(showHost ? reviews : reviews.slice(0, 1)).map((host) => (
-              <span key={`review-${host}`} data-work className="inline-flex items-center gap-1">
-                <StatusBadge
-                  size="sm"
-                  label={ARIADNE_REVIEWING.label}
-                  tone={ARIADNE_REVIEWING.tone}
-                />
-                {showHost ? <HostLabel host={host} /> : null}
-              </span>
-            ))}
-            {(showHost ? keepers : keepers.slice(0, 1)).map((host) => (
-              <span key={`keeper-${host}`} data-work className="inline-flex items-center gap-1">
-                <StatusBadge
-                  size="sm"
-                  label={ARIADNE_BABYSITTING.label}
-                  tone={ARIADNE_BABYSITTING.tone}
-                />
-                {showHost ? <HostLabel host={host} /> : null}
-              </span>
-            ))}
           </span>
           <span className="text-xs text-muted-foreground">
             {repositoryPending ? (
@@ -413,7 +434,7 @@ function PullRequestRow({
         <div className="flex flex-wrap gap-1">
           <StatusBadge
             size="sm"
-            label={checks?.label ?? (row.checks === "none" ? "No checks" : "Unknown checks")}
+            label={TABLE_CHECKS_LABEL[row.checks] ?? checks?.label ?? "Unknown checks"}
             tone={checks?.tone}
             dot={checks?.dot}
           />
@@ -421,25 +442,17 @@ function PullRequestRow({
             size="sm"
             label={
               review?.label ??
-              (row.review_decision === "none"
-                ? "No forge review decision"
-                : "Unknown forge review decision")
+              (row.review_decision === "none" ? "No decision" : "Unknown forge review decision")
             }
             tone={review?.tone}
           />
+          <StatusBadge
+            size="sm"
+            box={state?.tone ? "plain" : "outlined"}
+            label={state?.label ?? "Unknown state"}
+            tone={state?.tone}
+          />
         </div>
-      </TableCell>
-      <TableCell>
-        {results.length
-          ? results.map((each) => (
-              <span key={each.host} className="flex items-center gap-1">
-                {ARIADNE_RESULT[each.ariadne_review_result ?? ""] ?? "Ariadne: unknown result"}
-                {showHost ? <HostLabel host={each.host} /> : null}
-              </span>
-            ))
-          : reviews.length
-            ? "Ariadne: incomplete review"
-            : "Ariadne: not reviewed"}
       </TableCell>
       <TableCell
         className={
@@ -450,29 +463,41 @@ function PullRequestRow({
       >
         {row.unanswered_comments ?? 0}
       </TableCell>
-      {/* The session that works on the request: its own panel, over this
-          screen. */}
+      {/* The sessions that work on the request: each opens its own panel,
+          over this screen. */}
       <TableCell onClick={(event) => event.stopPropagation()}>
         {sessions.length > 0 ? (
-          <span className="flex flex-wrap items-center gap-2">
-            {sessions.map((session) => (
-              <Link
-                key={session.host}
-                to={session.to}
-                aria-label={
-                  showHost
-                    ? `Open the session of #${row.number} on ${session.host}`
-                    : `Open the session of #${row.number}`
-                }
-                className="text-sm underline-offset-3 hover:underline"
-              >
-                {showHost ? session.host : "Open"}
-              </Link>
-            ))}
+          <span className="flex flex-col gap-0.5">
+            {sessions.map((session) => {
+              const line = SESSION_LINE[session.kind]
+              return (
+                <span
+                  key={`${session.kind}-${session.host}`}
+                  data-session-line={session.kind}
+                  className="flex items-center gap-1.5"
+                >
+                  <Link
+                    to={session.to}
+                    aria-label={
+                      showHost
+                        ? `Open ${line.name} of #${row.number} on ${session.host}`
+                        : `Open ${line.name} of #${row.number}`
+                    }
+                    className="text-sm underline-offset-3 hover:underline"
+                  >
+                    {line.text}
+                  </Link>
+                  {showHost ? <HostLabel host={session.host} /> : null}
+                  {session.result ? (
+                    <span className="text-xs text-muted-foreground">
+                      {REVIEWING_RESULT[session.result] ?? "Unknown result"}
+                    </span>
+                  ) : null}
+                </span>
+              )
+            })}
           </span>
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        )}
+        ) : null}
       </TableCell>
       <TableCell className="text-muted-foreground">
         <When at={row.updated_at} format="age" label="updated" />

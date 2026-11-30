@@ -4495,16 +4495,16 @@ export interface components {
             /**
              * @description The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.
              * @default {
-             *       "warn": 1,
-             *       "hold": 1.5
+             *       "warn": 2,
+             *       "hold": 3
              *     }
              */
             load_per_core: components["schemas"]["HostLimitDto"];
             /**
              * @description Memory used in %, at or over. Warn 85, hold 95.
              * @default {
-             *       "warn": 80,
-             *       "hold": 90
+             *       "warn": 85,
+             *       "hold": 95
              *     }
              */
             memory_percent: components["schemas"]["HostLimitDto"];
@@ -5026,9 +5026,7 @@ export interface components {
             delete_merged_branches: boolean;
             delete_merged_worktrees: boolean;
             exhausted_patterns: string[];
-            /**
-             * @description The host limits. Always sent; the defaults where left out.
-             */
+            /** @description The host limits. Always sent; the defaults where left out. */
             host_limits?: components["schemas"]["HostLimitsDto"];
             log_filter: string;
             /** Format: int64 */
@@ -5119,6 +5117,8 @@ export interface components {
          *     Ariadne to review.
          */
         PullRequestDto: {
+            /** @description Explicit review result for the current commit; absent until submitted. */
+            ariadne_review_result?: string | null;
             author_login: string;
             /**
              * @description Whether the user asked Ariadne to keep this request of their own by
@@ -5128,6 +5128,12 @@ export interface components {
             babysit_effort?: string | null;
             /** @description The pin the user picked for that keeper session. */
             babysit_model?: string | null;
+            /**
+             * @description The session of the babysit that runs now on this request, while the
+             *     user asks Ariadne to babysit it (032); null otherwise, and null while
+             *     a new babysit waits for its session.
+             */
+            babysit_session_id?: string | null;
             /** @description The skills that keeper session loads beside `pr-babysit`. */
             babysit_skills?: string[];
             base_branch: string;
@@ -5175,6 +5181,12 @@ export interface components {
             review_model?: string | null;
             /** @description Whether the request asks for the user's review (029). */
             review_requested?: boolean;
+            /**
+             * @description The session of the review that runs now on this request, while the
+             *     user asks Ariadne to review it (029); null otherwise, and null while
+             *     a new review waits for its session.
+             */
+            review_session_id?: string | null;
             /** @description The skills that review loads beside `pr-reviewer`. */
             review_skills?: string[];
             /** @description `author` for a request of the user's, `reviewer` for any other. */
@@ -5197,8 +5209,6 @@ export interface components {
             /** @description When the forge last saw the request move. */
             updated_at: string;
             url: string;
-            /** @description Explicit review result for the current commit; absent until submitted. */
-            ariadne_review_result?: string | null;
         };
         /** @description An open request a search found that is not the user's own. */
         PullRequestMatchDto: {

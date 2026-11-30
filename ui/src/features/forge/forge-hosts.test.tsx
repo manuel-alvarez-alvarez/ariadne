@@ -500,36 +500,46 @@ it("shows one row for a request two hosts list, with the newest forge facts", as
   expect(within(row).queryByTitle("Host")).toBeNull()
 })
 
-it("names the host of each Ariadne review and each keeper on the one row", async () => {
+it("names the host of each Reviewing and Babysitting row in the Session column", async () => {
   stubHosts({
     local: {
       "/v1/repositories": [LOCAL_REPO],
-      "/v1/pull-requests": page([{ ...onLocal, review_asked: true }]),
+      "/v1/pull-requests": page([
+        { ...onLocal, review_asked: true, review_session_id: "review-local" },
+      ]),
     },
     box: {
       "/v1/repositories": [BOX_REPO],
-      "/v1/pull-requests": page([{ ...onBox, babysit_asked: true }]),
+      "/v1/pull-requests": page([
+        { ...onBox, babysit_asked: true, babysit_session_id: "keeper-box" },
+      ]),
     },
   })
   renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
 
   const row = await screen.findByRole("row", { name: "Open #42 New title" })
-  await waitFor(() => expect(within(row).getAllByTitle("Host")).toHaveLength(2))
-  const review = within(row).getByText("Ariadne reviewing").closest("[data-work]") as HTMLElement
-  const keeper = within(row).getByText("Ariadne babysitting").closest("[data-work]") as HTMLElement
-  expect(within(review).getByTitle("Host").textContent).toBe("local")
-  expect(within(keeper).getByTitle("Host").textContent).toBe("box")
+  const review = await within(row).findByRole("link", {
+    name: "Open the review session of #42 on local",
+  })
+  const keeper = within(row).getByRole("link", { name: "Open the babysit session of #42 on box" })
+  expect(review.textContent).toBe("Reviewing")
+  expect(keeper.textContent).toBe("Babysitting")
+  expect(within(review.parentElement as HTMLElement).getByTitle("Host").textContent).toBe("local")
+  expect(within(keeper.parentElement as HTMLElement).getByTitle("Host").textContent).toBe("box")
+  expect(keeper.getAttribute("href")).toContain("session=keeper-box")
+  expect(keeper.getAttribute("href")).toContain("host=box")
 })
 
-it("links the session of each host that has one, each on its host", async () => {
+it("links the task session of each host that has one, each on its host", async () => {
+  const kept = { role: "author", origin_task_id: "task-1" }
   stubHosts({
     local: {
       "/v1/repositories": [LOCAL_REPO],
-      "/v1/pull-requests": page([{ ...onLocal, session_id: "session-local" }]),
+      "/v1/pull-requests": page([{ ...onLocal, ...kept, session_id: "session-local" }]),
     },
     box: {
       "/v1/repositories": [BOX_REPO],
-      "/v1/pull-requests": page([{ ...onBox, session_id: "session-box" }]),
+      "/v1/pull-requests": page([{ ...onBox, ...kept, session_id: "session-box" }]),
     },
   })
   renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
@@ -548,7 +558,9 @@ it("opens the panel on the host that holds Ariadne work", async () => {
     local: { "/v1/repositories": [LOCAL_REPO], "/v1/pull-requests": page([onLocal]) },
     box: {
       "/v1/repositories": [BOX_REPO],
-      "/v1/pull-requests": page([{ ...onBox, review_asked: true }]),
+      "/v1/pull-requests": page([
+        { ...onBox, review_asked: true, review_session_id: "review-box" },
+      ]),
     },
   })
   const view = renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
