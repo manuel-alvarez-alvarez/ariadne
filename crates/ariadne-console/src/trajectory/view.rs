@@ -102,6 +102,20 @@ impl View {
         !self.session.status.is_live() && self.session.running_turn_id.is_none()
     }
 
+    /// The options of the newest permission that waits, if one does.
+    pub fn waiting_permission(&self) -> Option<&ariadne_api::trajectory::PermissionStepDto> {
+        self.turns
+            .iter()
+            .rev()
+            .flat_map(|turn| turn.attention.iter().chain(turn.steps.iter().rev()))
+            .find_map(|step| match step {
+                StepDto::Permission(permission) if permission.state == PermissionState::Pending => {
+                    Some(permission)
+                }
+                _ => None,
+            })
+    }
+
     /// Apply one update. An update that does not follow the view's revision
     /// changes nothing and is a [`Gap`].
     pub fn apply(&mut self, update: TrajectoryUpdateDto) -> Result<Vec<Touched>, Gap> {
@@ -558,7 +572,7 @@ mod tests {
                 json!({"attention": [pending.clone()], "steps": [pending]}),
             )],
         ));
-        assert_eq!(view.turn("t1").unwrap().attention.len(), 1);
+        assert_eq!(view.waiting_permission().unwrap().id, "p1");
 
         view.apply(update(
             1,
@@ -570,5 +584,6 @@ mod tests {
         .unwrap();
 
         assert!(view.turn("t1").unwrap().attention.is_empty());
+        assert!(view.waiting_permission().is_none());
     }
 }
