@@ -329,3 +329,25 @@ it("sends no prompt on an Enter that ends a text composition", async () => {
   expect(posts.filter((one) => one.path.endsWith("/console/input"))).toEqual([])
   expect((input() as HTMLTextAreaElement).value).toBe("こんにちは")
 })
+
+it("makes the request live that the cursor starts on when the transcript takes the keys", async () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const older = aPermissionStep(turn.id)
+  const newer = aPermissionStep(turn.id)
+  const callOf = (permission: typeof older) =>
+    aToolStep(turn.id, { status: "pending", ended_at: null, tool_call_id: permission.tool_call_id })
+  // A turn's attention lists the newest first.
+  renderConsole(
+    aSnapshot([{ ...turn, steps: [callOf(older), callOf(newer)], attention: [newer, older] }]),
+    "running",
+  )
+  const block = (step: { id: string }) =>
+    transcript().querySelector(`[data-item="permission:${step.id}"]`) as HTMLElement
+  expect(block(older).hasAttribute("data-live")).toBe(true)
+
+  // The keys come to the transcript: the cursor starts on its newest item, the newer request.
+  act(() => transcript().focus())
+  expect(cursorKey()).toBe(`permission:${newer.id}`)
+  expect(block(newer).hasAttribute("data-live")).toBe(true)
+  expect(block(older).hasAttribute("data-live")).toBe(false)
+})

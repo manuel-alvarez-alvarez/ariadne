@@ -73,6 +73,8 @@ export function useTranscriptCursor({
       current.current = next
       setCursor(next)
       at = next
+      // The item the cursor moves to in place of a gone one is an item it lands on.
+      if (next !== null) latest.current.onCursor(next)
     }
     drawn.current = keys
     for (const old of log.querySelectorAll(`[${CURSOR_ATTRIBUTE}]`))
@@ -172,6 +174,8 @@ export function useTranscriptCursor({
     if (last === undefined) return
     current.current = last
     setCursor(last)
+    // The item the cursor starts on is an item it lands on: a request there becomes live.
+    latest.current.onCursor(last)
   }, [box])
 
   const element = useCallback(() => {

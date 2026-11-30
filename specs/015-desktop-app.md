@@ -2079,12 +2079,15 @@ history and the `?` overlay (rules 120 to 124).
     stream update that grows nothing in the frame after it is drawn marks
     nothing later. A change above the view, a change that adds nothing under
     it, a page of older turns, the reader's own read and the reader's own
-    scroll add no mark. A click on `Jump to latest` returns to follow, and
-    clears the mark
+    scroll add no mark. A read the reader asked for, as Raw that opens,
+    adds no mark also when a read of the stream answers in the same frames
+    (`ScrollEngine.noteReader`). A click on `Jump to latest` returns to
+    follow, and clears the mark
     (`ui/src/features/sessions/trajectory/scroll-output.browser.test.tsx::shows New output under a held view, and a click on it follows again`,
     `::marks New output when an open step detail under the view grows from a late read`,
     `::marks New output when a raw result open under the view grows from a new revision`,
     `::does not mark New output when the reader opens Raw again at a new revision`,
+    `::does not mark New output when the stream's read of a step and the reader's Raw read answer together`,
     `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`).
 96f. A step detail that the reader opened stays open, and in place, when its
     step ends. Its open state is the console's, not the row's
@@ -2764,11 +2767,14 @@ content blocks that are not text.
      the first row, Up moves back through the prompt history, the prompts of
      the loaded turns and the prompts sent here. At the last row, Down moves
      forward, and after the newest prompt the draft comes back. A request
-     that the cursor lands on becomes live (rule 89c), and the guards of
+     that the cursor lands on becomes live (rule 89c): by a move, by a click,
+     where the cursor starts when the transcript takes the keys, and where it
+     moves when its item goes. The guards of
      rule 89e hold for each key: with two requests waiting, a key of the
      input answers neither
      (`ui/src/features/sessions/trajectory/console-keys.test.tsx::walks the prompt history with Up and Down once the caret is on the first or the last row, and brings the draft back`,
-     `::makes the request the cursor lands on live, and the input's keys then answer nothing while two wait`).
+     `::makes the request the cursor lands on live, and the input's keys then answer nothing while two wait`,
+     `::makes the request live that the cursor starts on when the transcript takes the keys`).
 124. `?` in the transcript or in an empty input, and a click on `? keys` in
      status row 1, open one overlay that lists every key by zone
      (`trajectory/console-keys.ts`). In an input with text, `?` is typed.

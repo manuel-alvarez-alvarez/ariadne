@@ -47,7 +47,7 @@ import { detailFoldId, useRowFold } from "./row-folds"
 import { SideBySideDiff } from "./side-diff"
 import { StepRow } from "./step-row"
 import { contentText } from "./store"
-import { useStreamGrowth } from "./stream-growth"
+import { useReaderGrowth, useStreamGrowth } from "./stream-growth"
 
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
@@ -160,6 +160,8 @@ function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; st
   // The read that answers a revision of the stream is output even as the first.
   const superseded = raw && step.detail_rev !== rawOpenedAt.current && !rawRead.isPlaceholderData
   useStreamGrowth(superseded ? rawRead.data : undefined, true)
+  // Raw that the reader opens grows by the reader's own action.
+  useReaderGrowth(raw && !superseded ? rawRead.data : undefined)
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">

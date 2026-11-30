@@ -146,6 +146,9 @@ export class ScrollEngine {
   private under = 0
   /** The next resize comes from the stream, and can be new output. */
   private streamed = false
+  /** A read the reader asked for drew within the last frames (`noteReader`). */
+  private readerDrew = false
+  private readerNotes = 0
   /** Counts the stream's notes, so that only the newest one expires its flag. */
   private notes = 0
   /** A held head waits for the rows its block loads: a box that fits does not follow. */
@@ -234,12 +237,35 @@ export class ScrollEngine {
    * reader's own change after it is not new output.
    */
   noteStream() {
+    // The reader's own read drew in this moment: the growth is the reader's.
+    if (this.readerDrew) return
     this.streamed = true
     const note = ++this.notes
     if (typeof requestAnimationFrame === "undefined") return
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         if (note === this.notes) this.streamed = false
+      }),
+    )
+  }
+
+  /**
+   * A read the reader asked for, as Raw that opens, drew now: the growth that
+   * the next frame lays out is the reader's, even where a read of the stream
+   * answers in the same moment. A stream note in those frames counts for
+   * nothing, so the `New output` mark never follows the reader's own action.
+   */
+  noteReader = () => {
+    this.streamed = false
+    this.readerDrew = true
+    const note = ++this.readerNotes
+    if (typeof requestAnimationFrame === "undefined") {
+      this.readerDrew = false
+      return
+    }
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (note === this.readerNotes) this.readerDrew = false
       }),
     )
   }

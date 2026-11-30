@@ -10,6 +10,9 @@ import { createContext, useContext, useLayoutEffect, useRef } from "react"
 /** Call it before a block grows from the stream; outside a transcript it does nothing. */
 export const StreamGrowthContext = createContext<() => void>(() => {})
 
+/** Call it when a read the reader asked for draws; outside a transcript it does nothing. */
+export const ReaderGrowthContext = createContext<() => void>(() => {})
+
 /**
  * Tell the transcript when `value` changes from one read to the next. The
  * first read is the reader's own, as when a detail opens, and is not output,
@@ -23,4 +26,15 @@ export function useStreamGrowth(value: unknown, first = false) {
     if ((first || last.current !== undefined) && last.current !== value) note()
     last.current = value
   }, [value, first, note])
+}
+
+/**
+ * Tell the transcript when a read the reader asked for draws `value`, as Raw
+ * that opens: its growth is the reader's, not new output (015, rule 96e).
+ */
+export function useReaderGrowth(value: unknown) {
+  const note = useContext(ReaderGrowthContext)
+  useLayoutEffect(() => {
+    if (value !== undefined) note()
+  }, [value, note])
 }

@@ -25,6 +25,7 @@ import { useDragGuard } from "./drag-guard"
 import { ViewKeyContext } from "./row-folds"
 import type { ScrollEngine } from "./scroll-engine"
 import { StickyPrompt } from "./sticky-prompt"
+import { ReaderGrowthContext } from "./stream-growth"
 
 export function TranscriptBox({
   engine,
@@ -112,7 +113,11 @@ export function TranscriptBox({
         }}
       >
         <div ref={rows} className="space-y-3">
-          <ViewKeyContext.Provider value={viewKey}>{children}</ViewKeyContext.Provider>
+          <ViewKeyContext.Provider value={viewKey}>
+            <ReaderGrowthContext.Provider value={engine.noteReader}>
+              {children}
+            </ReaderGrowthContext.Provider>
+          </ViewKeyContext.Provider>
         </div>
         {/* The room a held block needs where the rows under it are too short. */}
         <div ref={spacer} aria-hidden />
