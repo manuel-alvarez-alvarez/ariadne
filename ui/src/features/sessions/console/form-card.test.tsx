@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The answer bar of a question an agent asks with its own tool, drawn above
- * the composer from `GET .../questions`, and answered on the question's own
- * route. The question itself is a message of the transcript.
+ * The form of a question an agent asks with its own tool, drawn in the
+ * question's message from `GET .../questions`, and answered on the question's
+ * own route.
  */
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
@@ -95,27 +95,29 @@ function renderConsole(attention = true) {
   return source
 }
 
-const card = () => screen.getByRole("region", { name: "Answer bar" })
-const opened = () => screen.findByRole("region", { name: "Answer bar" })
+const card = () => screen.getByRole("region", { name: "Question form" })
+const opened = () => screen.findByRole("region", { name: "Question form" })
 
-it("draws an open question once in the transcript, and answers it from a bar above the composer", async () => {
+it("draws an open question once in the transcript, and holds its form in its message", async () => {
   renderConsole()
-  const bar = await opened()
+  const form = await opened()
   const transcript = screen.getByRole("log", { name: "Console transcript" })
 
-  expect(within(transcript).getAllByRole("region", { name: "Question message" })).toHaveLength(1)
+  const message = within(transcript).getByRole("region", { name: "Question message" })
+  expect(message.contains(form)).toBe(true)
+  // The form does not take the keys from the input when it opens.
+  expect(form.contains(document.activeElement)).toBe(false)
   expect(screen.getAllByText("Which database?")).toHaveLength(1)
-  expect(within(bar).queryByText("Which database should I use?")).toBeNull()
-  expect(bar.querySelector("time")).toBeNull()
+  expect(within(form).queryByText("Which database should I use?")).toBeNull()
+  expect(form.querySelector("time")).toBeNull()
   expect(
-    within(bar)
+    within(form)
       .getAllByRole("button")
       .map((one) => one.textContent),
   ).toEqual(["1Postgres The server one", "2SQLite ", "Skip", "Dismiss"])
-  const dock = screen.getByRole("region", { name: "Console dock" })
-  expect(dock.contains(bar)).toBe(true)
-  const composer = screen.getByRole("textbox", { name: "Message the agent" })
-  expect(dock.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // No dock and no bar above the input repeat the question.
+  expect(screen.queryByRole("region", { name: "Console dock" })).toBeNull()
+  expect(screen.queryByRole("region", { name: "Answer bar" })).toBeNull()
 })
 
 it("shows the position and the short title of a question in a form of several", async () => {
@@ -293,7 +295,7 @@ const CLAUDE = {
   },
 }
 
-it("draws every question of a form in the transcript, and keeps it after its own answer", async () => {
+it("answers a form in its message, and folds it to one row that opens to every question of the form", async () => {
   listed = [
     {
       id: "Q1",
@@ -324,29 +326,15 @@ it("draws every question of a form in the transcript, and keeps it after its own
     source.succeed()
     source.emit("snapshot", aSnapshot([{ ...segmented, attention: [step] }]))
   })
-  await opened()
-  const message = () =>
-    within(screen.getByRole("log", { name: "Console transcript" })).getByRole("region", {
-      name: "Question message",
-    })
-  const drawn = () => {
-    const box = within(message())
-    expect(box.getByText("storage").tagName).toBe("STRONG")
-    expect(box.getByText("extras").tagName).toBe("EM")
-    expect(box.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
-      "PostgresRecommendedShared",
-      "SQLite",
-      "CIRuns the checks",
-    ])
-    expect(message().textContent).not.toContain("(Recommended)")
-  }
-  drawn()
+  const transcript = () => screen.getByRole("log", { name: "Console transcript" })
+  const message = () => within(transcript()).getByRole("region", { name: "Question message" })
+  const form = within(await opened())
+  expect(message().contains(card())).toBe(true)
 
-  const bar = within(card())
-  fireEvent.change(bar.getByRole("textbox"), { target: { value: "Redis" } })
-  fireEvent.keyDown(bar.getByRole("textbox"), { key: "Enter" })
-  fireEvent.click(bar.getByRole("checkbox", { name: /CI/ }))
-  fireEvent.click(bar.getByRole("button", { name: "Send" }))
+  fireEvent.change(form.getByRole("textbox"), { target: { value: "Redis" } })
+  fireEvent.keyDown(form.getByRole("textbox"), { key: "Enter" })
+  fireEvent.click(form.getByRole("checkbox", { name: /CI/ }))
+  fireEvent.click(form.getByRole("button", { name: "Send" }))
   await waitFor(() =>
     expect(posts).toEqual([
       {
@@ -362,9 +350,73 @@ it("draws every question of a form in the transcript, and keeps it after its own
   act(() => {
     source.emit("snapshot", aSnapshot([{ ...segmented, shown: [answered] }], { rev: 2 }))
   })
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Answer bar" })).toBeNull())
-  drawn()
-  within(screen.getByRole("log", { name: "Console transcript" })).getByText(
-    "question_0_custom: Redis",
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Question form" })).toBeNull())
+  const row = within(transcript()).getByRole("button", { name: /Answered/ })
+  expect(row.textContent).toContain("question_0_custom: Redis")
+  fireEvent.click(row)
+  const box = within(message())
+  expect(box.getByText("storage").tagName).toBe("STRONG")
+  expect(box.getByText("extras").tagName).toBe("EM")
+  expect(box.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
+    "1.Postgres recommendedShared",
+    "2.SQLite",
+    "1.CIRuns the checks",
+  ])
+  expect(message().textContent).not.toContain("(Recommended)")
+  expect(
+    within(transcript()).getAllByRole("region", { name: "User message" }).at(-1)?.textContent,
+  ).toBe("question_0_custom: Redis")
+})
+
+it("keeps the step and the answers of each form when another question is live, and back", async () => {
+  listed = [
+    {
+      id: "Q1",
+      session_id: SESSION_ID,
+      message: "First?",
+      schema: SCHEMA,
+      created_at: "2026-11-25T10:00:00Z",
+    },
+    {
+      id: "Q2",
+      session_id: SESSION_ID,
+      message: "Second?",
+      schema: SCHEMA,
+      created_at: "2026-11-25T10:00:01Z",
+    },
+  ]
+  const turn = aTurn({ state: "running", ended_at: null })
+  const first = aQuestionStep(turn.id, { request_id: "Q1", question: "First question" })
+  const second = aQuestionStep(turn.id, { request_id: "Q2", question: "Second question" })
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", aSnapshot([{ ...turn, attention: [second, first] }]))
+  })
+  const transcript = () => screen.getByRole("log", { name: "Console transcript" })
+  const message = (text: string) =>
+    within(transcript()).getByText(text).closest('[data-item^="question:"]') as HTMLElement
+
+  // The oldest question is live: its form moves to its second step.
+  fireEvent.click(within(await opened()).getByRole("button", { name: /SQLite/ }))
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("2 of 3Extras")
+  fireEvent.click(within(card()).getByRole("checkbox", { name: /Docs/ }))
+
+  // The second question is live, and holds its own form from its start.
+  fireEvent.click(within(message("Second question")).getByText("Second question"))
+  expect(
+    within(message("Second question")).getByRole("region", { name: "Question form" }),
+  ).toBeTruthy()
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("1 of 3Database")
+  expect(
+    within(message("First question")).queryByRole("region", { name: "Question form" }),
+  ).toBeNull()
+
+  // The first comes back where it was, with its answers.
+  fireEvent.click(within(message("First question")).getByText("First question"))
+  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("2 of 3Extras")
+  expect(within(card()).getByRole("checkbox", { name: /Docs/ }).getAttribute("aria-checked")).toBe(
+    "true",
   )
+  expect(posts).toEqual([])
 })

@@ -609,10 +609,10 @@ Out:
 - Desktop forms: `ui/src/features/sessions/trajectory/question-message.test.tsx`
   ("draws every field of a closed form from the trajectory alone", "reopens a %s form with multiple choices and its custom field");
   `ui/src/features/sessions/trajectory/step-detail.test.tsx`
-  ("opens the whole step beside the conversation on a panel of 880 px or wider") checks a subagent form.
+  ("draws the steps and every field of a closed form of a subagent in its tab") checks a subagent form.
 - Legacy hosts: `ariadne_console::app::tests::a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message`;
   `ui/src/features/sessions/trajectory/question-message.test.tsx`
-  ("draws a question in turn order as a message with the header Question, its choices and the Recommended mark").
+  ("draws an open question in turn order as a message with the head ◇ Question, its numbered choices and the recommended tag").
 
 1. The facts of an event, its lane, and the daemon's own allow
    (rules 2, 3): `event_facts.rs::the_facts_hold_what_a_read_counts_by`,

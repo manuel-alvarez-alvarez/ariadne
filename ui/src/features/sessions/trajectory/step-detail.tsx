@@ -14,21 +14,19 @@
  * - a search and a fetch show the query or the URL, and the result;
  * - any other call shows its content blocks.
  *
- * A subagent step opens to its own steps, from the steps route of its turn,
- * each a row that opens in place. Its row has a cancel control where the
- * agent permits it.
+ * A subagent step is one summary row that opens the subagent's tab (008,
+ * rule 53). Its row has a cancel control where the agent permits it.
  *
  * The controls come first and the content second, so they are in reach with
  * no scroll through a long text. Each code section has one frame and its own
  * Copy. A long text shows a part of its lines and a control that shows the
- * rest in place (`fold`); the full view shows it whole. `Open` shows the step
- * whole in the full view, and `Raw` reads the call again with `raw=true` and
+ * rest in place (`fold`). `Raw` reads the call again with `raw=true` and
  * shows the raw input and the raw output: no raw data shows without it.
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { BracesIcon, CopyIcon, Maximize2Icon } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { BracesIcon, CopyIcon } from "lucide-react"
+import { useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
@@ -44,21 +42,16 @@ import { wholeJson } from "@/lib/whole-json"
 import { DiffEditor } from "../../tasks/diff-editor"
 import { parseUnifiedDiff } from "../../tasks/diff-parse"
 import { MediaBlocks } from "./content-blocks"
-import { useChildSteps, useFullView } from "./full-view-context"
 import { type PermissionStep, permissionAnswer } from "./notices"
 import { detailFoldId, useRowFold } from "./row-folds"
-import { mergeInOrder } from "./run-order"
 import { StepRow } from "./step-row"
-import { childSteps, contentText } from "./store"
+import { contentText } from "./store"
 import { useStreamGrowth } from "./stream-growth"
 
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
 type ToolDetail = NonNullable<Awaited<ReturnType<typeof readDetail>>>["detail"]
 type DiffFileDetail = Extract<ToolDetail, { type: "diff" }>["files"][number]
-
-/** How many steps of a subagent its detail reads. */
-const SUBAGENT_STEPS = 200
 
 export function StepDetail({
   host,
@@ -77,7 +70,7 @@ export function StepDetail({
   const [open, toggle] = useRowFold(detailFoldId(step.id))
   const answer = permission ? permissionAnswer(permission) : undefined
   return (
-    <div>
+    <div data-item={`step:${step.id}`}>
       <div className="flex min-w-0 items-center gap-1">
         <StepRow step={step} now={now} permission={permission} open={open} onToggle={toggle} />
         {step.type === "subagent" && step.can_cancel ? (
@@ -95,64 +88,30 @@ export function StepDetail({
               {answer}
             </p>
           ) : null}
-          <StepBody host={host} sessionId={sessionId} step={step} now={now} />
+          <StepBody host={host} sessionId={sessionId} step={step} />
         </div>
       ) : null}
     </div>
   )
 }
 
-/** The content of a step by its kind, then its controls. `full` is the full view's. */
-export function StepBody({
-  host,
-  sessionId,
-  step,
-  now,
-  full = false,
-}: {
-  host: Host
-  sessionId: string
-  step: StepDto
-  now: string
-  full?: boolean
-}) {
-  if (step.type === "tool_call")
-    return <ToolBody host={host} sessionId={sessionId} step={step} full={full} />
-  if (step.type === "subagent")
-    return <SubagentBody host={host} sessionId={sessionId} step={step} now={now} full={full} />
+/** The content of a step by its kind. */
+function StepBody({ host, sessionId, step }: { host: Host; sessionId: string; step: StepDto }) {
+  if (step.type === "tool_call") return <ToolBody host={host} sessionId={sessionId} step={step} />
+  // A subagent opens its tab, not a detail.
+  if (step.type === "subagent") return null
   return (
     <div className="space-y-1.5">
-      <Controls step={step} full={full} />
-      <PlainBody host={host} step={step} fold={!full} />
+      <PlainBody host={host} step={step} fold />
     </div>
   )
 }
 
-/** `Open` and, for a tool call, `Raw`: above the content. */
-function Controls({
-  step,
-  full,
-  raw,
-  onRaw,
-}: {
-  step: StepDto
-  full: boolean
-  raw?: boolean
-  onRaw?: () => void
-}) {
-  const view = useFullView()
-  const open = !full && view !== null
-  if (!open && !onRaw) return null
+/** `Raw` of a tool call, above the content. */
+function Controls({ raw, onRaw }: { raw?: boolean; onRaw?: () => void }) {
+  if (!onRaw) return null
   return (
     <div className="flex items-center gap-1">
-      {open ? (
-        <IconButton
-          size="icon-xs"
-          icon={<Maximize2Icon />}
-          label="Open"
-          onClick={(event) => view.show(step, event.currentTarget)}
-        />
-      ) : null}
       {onRaw ? (
         <IconButton
           size="icon-xs"
@@ -175,17 +134,7 @@ function readDetail(host: Host, sessionId: string, itemId: string, raw: boolean)
   )
 }
 
-function ToolBody({
-  host,
-  sessionId,
-  step,
-  full,
-}: {
-  host: Host
-  sessionId: string
-  step: ToolStep
-  full: boolean
-}) {
+function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; step: ToolStep }) {
   const [raw, setRaw] = useState(false)
   const detail = useQuery({
     queryKey: qk.sessions.trajectoryItem(host, sessionId, step.id, step.detail_rev, false),
@@ -213,9 +162,9 @@ function ToolBody({
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">
-      <Controls step={step} full={full} raw={raw} onRaw={() => setRaw((was) => !was)} />
+      <Controls raw={raw} onRaw={() => setRaw((was) => !was)} />
       {detail.data ? (
-        <DetailView host={host} detail={detail.data.detail} input={input} fold={!full} />
+        <DetailView host={host} detail={detail.data.detail} input={input} fold />
       ) : detail.isError ? (
         <ReadError what="the detail" error={detail.error} />
       ) : (
@@ -224,18 +173,8 @@ function ToolBody({
       {raw ? (
         rawRead.data ? (
           <>
-            <Section
-              name="raw input"
-              code={json(rawRead.data.raw?.input)}
-              language="json"
-              fold={!full}
-            />
-            <Section
-              name="raw output"
-              code={json(rawRead.data.raw?.output)}
-              language="json"
-              fold={!full}
-            />
+            <Section name="raw input" code={json(rawRead.data.raw?.input)} language="json" fold />
+            <Section name="raw output" code={json(rawRead.data.raw?.output)} language="json" fold />
           </>
         ) : rawRead.isError ? (
           <ReadError what="the raw data" error={rawRead.error} />
@@ -370,7 +309,7 @@ function Section({
   firstLine?: number
   /** Hide untrusted markers and highlight what they enclose (rule 114). */
   marked?: boolean
-  /** Show a part of a long text and a control for the rest; the full view shows it whole. */
+  /** Show a part of a long text and a control for the rest. */
   fold: boolean
   /** Which end of a long text the fold keeps: an output keeps its end. */
   keep?: "start" | "end"
@@ -482,164 +421,7 @@ function DiffFileView({ file, fold }: { file: DiffFileDetail; fold: boolean }) {
   )
 }
 
-/** The steps of a subagent, each a row that opens in place. */
-function readSubagentSteps(host: Host, sessionId: string, step: SubagentStep, before?: string) {
-  return unwrap(
-    api(host).GET("/v1/sessions/{id}/trajectory/turns/{turn_id}/steps", {
-      params: {
-        path: { id: sessionId, turn_id: step.turn_id },
-        query: {
-          subagent: step.subagent_id,
-          limit: SUBAGENT_STEPS,
-          ...(before === undefined ? {} : { before }),
-        },
-      },
-    }),
-  )
-}
-
-/** The older pages of a subagent's steps that `Show N earlier` read, and how many remain before them. */
-interface OlderSteps {
-  steps: StepDto[]
-  earlier: number
-}
-
-/**
- * The steps of a subagent, each a row that opens in place. The newest page
- * is read again at each new step of the subagent, and the live version of a
- * step that the stream brought wins over the page's, so a running child
- * call shows its new `detail_rev`. `Show N earlier` reads the page before
- * the first row.
- */
-function SubagentBody({
-  host,
-  sessionId,
-  step,
-  now,
-  full,
-}: {
-  host: Host
-  sessionId: string
-  step: SubagentStep
-  now: string
-  full: boolean
-}) {
-  const live = useChildSteps()
-  const newest = useQuery({
-    queryKey: qk.sessions.subagentSteps(
-      host,
-      sessionId,
-      step.turn_id,
-      step.subagent_id,
-      step.activity.steps,
-    ),
-    queryFn: () => readSubagentSteps(host, sessionId, step),
-    placeholderData: keepPreviousData,
-  })
-  const [older, setOlder] = useState<OlderSteps | null>(null)
-  const [olderLoad, setOlderLoad] = useState<{ loading: boolean; error?: unknown }>({
-    loading: false,
-  })
-  // Each newest page read stays: a step that a newer page moves past stays a row.
-  const [held, setHeld] = useState<StepDto[]>([])
-  useEffect(() => {
-    if (newest.data) setHeld((now) => mergeInOrder(now, newest.data.steps))
-  }, [newest.data])
-  const read = useMemo(
-    () => mergeInOrder(older?.steps ?? [], held, newest.data?.steps ?? []),
-    [older, held, newest.data],
-  )
-  const steps = useMemo(
-    () => withLive(read, childSteps(live, step.turn_id, step.subagent_id)),
-    [read, live, step.turn_id, step.subagent_id],
-  )
-  // The daemon counts the steps before the first of its page: a row shown
-  // before that one is not still to read.
-  const base = older
-    ? { first: older.steps[0]?.id, earlier: older.earlier }
-    : {
-        first: newest.data?.steps[0]?.id,
-        earlier: newest.data?.earlier_steps ?? 0,
-      }
-  const before = base.first
-  const shownBefore =
-    before === undefined
-      ? 0
-      : Math.max(
-          0,
-          steps.findIndex((one) => one.id === before),
-        )
-  const earlier = Math.max(0, base.earlier - shownBefore)
-
-  async function loadEarlier() {
-    setOlderLoad({ loading: true })
-    try {
-      const page = await readSubagentSteps(host, sessionId, step, steps[0]?.id)
-      setOlder((held) => ({
-        steps: [...page.steps, ...(held?.steps ?? [])],
-        earlier: page.earlier_steps,
-      }))
-      setOlderLoad({ loading: false })
-    } catch (error) {
-      setOlderLoad({ loading: false, error })
-    }
-  }
-
-  return (
-    <div className="space-y-1.5">
-      {step.task ? (
-        <div className="rounded-md border border-border/60 px-2 py-1 text-sm">
-          <Markdown>{step.task}</Markdown>
-        </div>
-      ) : null}
-      {newest.data ? (
-        <>
-          {earlier > 0 ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={olderLoad.loading}
-              onClick={() => void loadEarlier()}
-              className="font-mono text-muted-foreground"
-            >
-              Show {earlier} earlier
-            </Button>
-          ) : null}
-          {olderLoad.error ? <ReadError what="the earlier steps" error={olderLoad.error} /> : null}
-          {steps.length > 0 ? (
-            <ul aria-label={`Steps of ${step.title}`} className="space-y-0.5">
-              {steps.map((one) => (
-                <li key={one.id}>
-                  <StepDetail host={host} sessionId={sessionId} step={one} now={now} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="px-2 font-mono text-xs text-muted-foreground">No steps yet.</p>
-          )}
-        </>
-      ) : newest.isError ? (
-        <ReadError what="the steps" error={newest.error} />
-      ) : (
-        <Loading what="the steps" />
-      )}
-      <Controls step={step} full={full} />
-    </div>
-  )
-}
-
-/**
- * The steps read, at their live version where the stream has one. A live
- * step newer than the first row read joins them. An older one belongs to an
- * earlier page, which `Show N earlier` reads.
- */
-function withLive(read: StepDto[], live: StepDto[]): StepDto[] {
-  const shared = live.findIndex((one) => read.some((step) => step.id === one.id))
-  // A live step before the first row read, which that row shares, is older than the page.
-  const newer = shared > 0 && read[0]?.id === live[shared]?.id ? live.slice(shared) : live
-  return mergeInOrder(read, newer)
-}
-
+/** The control that cancels a running subagent, where the agent permits it. */
 function CancelSubagent({
   host,
   sessionId,

@@ -1,26 +1,49 @@
-import { api, unwrap } from "@/api"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { readViewState, updateViewState } from "../console/console-view-state"
-import { LegacyTurnView } from "./legacy-turn-view"
-/** Ordered whole messages and questions, separated by collapsible tool runs. */
+/**
+ * One turn of the transcript, in the blocks of the terminal console (008,
+ * rules 41, 42, 55, 56 and 59):
+ *
+ * - a divider with the start of the turn as `HH:MM`, its duration once it
+ *   ended, and how it ended where it did not end well;
+ * - the seat brief as one folded row, `System instructions · N lines`;
+ * - the prompt, with its actor;
+ * - the messages and the questions of the turn, whole, in turn order, with
+ *   each run of steps between them as one handle that says what the run did;
+ * - the running calls, the failed calls and the calls that wait on a
+ *   permission under the handle of their run, outside its fold, and the
+ *   picker of a pending permission under the row of its call;
+ * - the errors, the warnings and the compactions of the turn, whatever the
+ *   fold, and a finished plan that the turn last changed.
+ *
+ * A turn that the daemon sent with no segments splits its steps at each
+ * message and question (`run-summary.ts`), so it still shows.
+ *
+ * Each block that the transcript cursor of the terminal console selects has
+ * a stable key in the DOM, `data-item`: the prompt, the brief, each message,
+ * question, run, open step and notice.
+ */
 
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
-import { memo, type ReactNode, useEffect, useRef, useState } from "react"
+import { memo, type ReactNode, type RefObject, useEffect, useRef, useState } from "react"
 
-import type { Host, QuestionDto, StepDto, TurnDto } from "@/api"
+import { api, type Host, type QuestionDto, type StepDto, type TurnDto, unwrap } from "@/api"
+import { Markdown } from "@/components/markdown"
 import { Button } from "@/components/ui/button"
-import { describeError, formatClock } from "@/lib/format"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { cn, describeError } from "@/lib/format"
 
 import { MessageBox } from "../console/blocks"
+import { readViewState, updateViewState } from "../console/console-view-state"
 import { elapsed } from "../console/elapsed"
 import { MediaBlocks } from "./content-blocks"
+import { type PermissionStep, useRequests } from "./live-request"
 import {
+  type PermissionStep as AnsweredStep,
   answeredPermissions,
   isNotice,
   NoticeLine,
-  type PermissionStep,
   permissionOf,
 } from "./notices"
+import { PermissionBlock } from "./permission-block"
 import { type Plan, PlanLine, planFoldId } from "./plan"
 import { QuestionMessage } from "./question-message"
 import {
@@ -32,9 +55,9 @@ import {
   useViewKey,
 } from "./row-folds"
 import { mergeInOrder, placeShown, runSteps } from "./run-order"
+import { runDiff, runLabel, segmentsOf } from "./run-summary"
 import { StepDetail } from "./step-detail"
 import { groupSteps, type ToolStep } from "./step-groups"
-import { StateIcon } from "./step-icons"
 import { GroupRow } from "./step-row"
 import { contentText, promptText, type StepPage } from "./store"
 
@@ -47,18 +70,19 @@ interface TurnViewProps {
   host: Host
   sessionId: string
   turn: TurnDto
-  /** The steps the steps route gave for the open fold. */
+  /** The steps the steps route gave for the turn. */
   page?: StepPage
   load: PageLoad
+  /** Whether the turn's own fold is open: it reads every step of a turn with no segments. */
   open: boolean
   /** Now, as an ISO instant, for the clock of what still runs. */
   now: string
   /** The finished plans that this turn last changed. */
   plans: readonly Plan[]
-  /** The open folds of the console, by id: a plan's checklist among them. */
+  /** The open folds of the console, by id: runs, briefs, long prompts and plans among them. */
   folds: Readonly<Record<string, boolean>>
-  /** Open or close the fold of a turn, or of a plan's checklist, by its id. */
-  onToggle: (id: string) => void
+  /** Open or close a fold by its id; `shown` is whether it shows open now. */
+  onToggle: (id: string, shown?: boolean) => void
   onEarlier: (turnId: string, before?: string) => void
   /** Every form of a question the console has read, by question id. */
   forms?: Readonly<Record<string, QuestionDto>>
@@ -66,20 +90,57 @@ interface TurnViewProps {
 
 const NO_FORMS: Readonly<Record<string, QuestionDto>> = {}
 
-export const TurnView = memo(function TurnView(props: TurnViewProps) {
-  return props.turn.segments.length ? (
-    <SegmentedTurnView {...props} />
-  ) : (
-    <LegacyTurnView {...props} />
-  )
-})
+type Run = Extract<TurnDto["segments"][number], { type: "run" }>
 
-const SegmentedTurnView = memo(function SegmentedTurnView({
+/** The start of a turn as the local time of day, `HH:MM`. */
+function clockTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")
+}
+
+const ENDINGS: Partial<Record<TurnDto["state"], { mark: string; word: string; tone: string }>> = {
+  failed: { mark: "✗", word: "failed", tone: "text-status-danger-fg" },
+  cancelled: { mark: "⊘", word: "cancelled", tone: "text-muted-foreground" },
+  interrupted: { mark: "⊘", word: "interrupted", tone: "text-muted-foreground" },
+}
+
+/** True while a block is in view, once: a block out of view reads nothing. */
+function useSeen<T extends Element>(): [RefObject<T | null>, boolean] {
+  const root = useRef<T>(null)
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const element = root.current
+    if (!element || seen) return
+    if (typeof IntersectionObserver === "undefined") {
+      setSeen(true)
+      return
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) setSeen(true)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [seen])
+  return [root, seen]
+}
+
+/** The lane of a permission's call: its own lane, else the subagent that asked, else main. */
+function permissionLane(step: PermissionStep): string {
+  return step.lane !== "main" ? step.lane : (step.subagent?.id ?? "main")
+}
+
+function isPendingPermission(step: StepDto): step is PermissionStep {
+  return step.type === "permission" && step.state === "pending"
+}
+
+export const TurnView = memo(function TurnView({
   host,
   sessionId,
   turn,
   page,
   load,
+  open,
   now,
   plans,
   folds,
@@ -87,31 +148,27 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
   onEarlier,
   forms = NO_FORMS,
 }: TurnViewProps) {
-  const root = useRef<HTMLElement>(null)
-  const [visible, setVisible] = useState(false)
-  useEffect(() => {
-    const element = root.current
-    if (!element) return
-    if (typeof IntersectionObserver === "undefined") {
-      setVisible(true)
-      return
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) setVisible(true)
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+  const [root, visible] = useSeen<HTMLElement>()
+  const running = turn.state === "running"
   const steps = placeShown(
     mergeInOrder(page?.steps ?? [], turn.steps, turn.attention),
     turn.shown ?? [],
     turn.segments,
   ).filter((step) => step.lane === turn.lane)
   const byId = new Map(steps.map((step) => [step.id, step]))
-  const { segments, loaded, history } = expandHistory(turn.segments, steps)
+  // A turn with no segments splits the steps it holds, as the terminal console does.
+  const derived = turn.segments.length === 0
+  const base = derived
+    ? segmentsOf(
+        steps.filter((step) => !isPendingPermission(step)),
+        running,
+      )
+    : turn.segments
+  const { segments, loaded, history } = expandHistory(base, steps)
   const missing =
-    Boolean(history) ||
-    turn.segments.some((segment) => segment.type !== "run" && !byId.has(segment.id))
+    !derived &&
+    (Boolean(history) ||
+      turn.segments.some((segment) => segment.type !== "run" && !byId.has(segment.id)))
   const before = history?.before ?? undefined
   useEffect(() => {
     if (visible && missing && load.state === "idle") {
@@ -119,29 +176,118 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
       else onEarlier(turn.id, before)
     }
   }, [visible, missing, load.state, onEarlier, turn.id, before])
+
+  // A pending permission draws in the lane of its call: under the row of its
+  // call where a run of this turn holds the call, else as a block of its own
+  // at the end of the turn. A subagent's permission draws in its tab.
+  const requests = useRequests()
+  const pending = [...turn.attention, ...(requests?.pending ?? [])]
+    .filter(isPendingPermission)
+    .filter(
+      (step, at, all) =>
+        (step.turn_id === turn.id || turn.attention.includes(step)) &&
+        permissionLane(step) === turn.lane &&
+        all.findIndex((one) => one.id === step.id) === at,
+    )
+  const byCall = new Map(pending.map((step) => [step.tool_call_id, step]))
+  const drawn = new Set<string>()
+  for (const segment of segments)
+    if (segment.type === "run")
+      for (const step of runSteps(steps, segment, segments))
+        if (step.type === "tool_call" && byCall.has(step.tool_call_id)) drawn.add(step.tool_call_id)
+  const apart = pending.filter((step) => !drawn.has(step.tool_call_id))
+
+  // A run of a turn with no segments opens with the turn: the reader asked to read its steps.
+  const runOpen = (id: string) => folds[id] ?? (derived && open)
+
+  const prompt = turn.prompt
+  // A turn of no segments and no message shows its answer as the agent's message.
+  const answer =
+    derived && !steps.some((step) => step.type === "message") && turn.answer.length > 0
+      ? turn.answer
+      : []
+  // Steps the console does not hold yet: one row reads them.
+  const unread =
+    derived && !page && turn.activity.steps > steps.filter((step) => step.type !== "message").length
+  // The count of attention and notices reads the steps of the turn: a turn
+  // with no segments opens to them.
+  const read = open || page !== undefined
+  const readAll = () => (derived ? onToggle(turn.id, open) : onEarlier(turn.id))
+  const ending = ENDINGS[turn.state]
+  const took = turn.ended_at ? elapsed(turn.started_at, turn.ended_at) : undefined
   return (
     <article
       ref={root}
       data-turn-id={turn.id}
       data-block-id={turn.id}
-      aria-label={`Turn ${formatClock(turn.started_at)}`}
-      className="group/turn space-y-2"
+      aria-label={`Turn ${clockTime(turn.started_at)}`}
+      className="space-y-2"
     >
-      <div className="flex items-center gap-2 border-t pt-2 group-first/turn:border-t-0 group-first/turn:pt-0 font-mono text-xs text-muted-foreground">
-        <StateIcon state={turn.state} />
-        <time dateTime={turn.started_at}>{formatClock(turn.started_at)}</time>
-        {turn.ended_at ? <span>{elapsed(turn.started_at, turn.ended_at)}</span> : null}
+      <div
+        data-turn-divider
+        className="flex items-center gap-2 font-mono text-xs text-foreground before:h-px before:w-3 before:bg-border after:h-px after:flex-1 after:bg-border"
+      >
+        <time dateTime={turn.started_at}>{clockTime(turn.started_at)}</time>
+        {took ? <span>· {took}</span> : null}
+        {ending ? (
+          <span className={ending.tone}>
+            · {ending.mark} {ending.word}
+          </span>
+        ) : null}
       </div>
-      {turn.prompt?.brief ? <MessageBox actor="System" text={turn.prompt.brief} /> : null}
-      {turn.prompt ? (
-        <MessageBox
-          actor={turn.prompt.source === "daemon" ? "Developer" : "User"}
-          text={
-            turn.prompt.source === "daemon"
-              ? (turn.prompt.text ?? contentText(turn.prompt.content))
-              : promptText(turn.prompt)
-          }
+      {prompt?.brief ? (
+        <BriefRow
+          id={turn.id}
+          text={prompt.brief}
+          open={folds[`brief:${turn.id}`] === true}
+          onToggle={() => onToggle(`brief:${turn.id}`)}
         />
+      ) : null}
+      {prompt ? (
+        <div data-item={`prompt:${turn.id}`}>
+          <MessageBox
+            actor={prompt.source === "daemon" ? "Developer" : "User"}
+            text={
+              prompt.source === "daemon"
+                ? (prompt.text ?? contentText(prompt.content))
+                : promptText(prompt)
+            }
+            fold={{
+              open: folds[`prompt:${turn.id}`] === true,
+              onToggle: () => onToggle(`prompt:${turn.id}`),
+            }}
+          />
+        </div>
+      ) : null}
+      {unread || (derived && (open || page !== undefined)) ? (
+        // Reads the steps of the turn, and opens or closes the runs they split into.
+        <button
+          type="button"
+          data-turn-steps
+          aria-expanded={open}
+          onClick={() => onToggle(turn.id, open)}
+          className={cn(HANDLE, "text-muted-foreground")}
+        >
+          {open ? (
+            <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
+          ) : (
+            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+          )}
+          <span>
+            {turn.activity.steps} {turn.activity.steps === 1 ? "step" : "steps"}
+          </span>
+        </button>
+      ) : null}
+      {derived && page && page.earlier > 0 ? (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={load.state !== "idle"}
+          onClick={() => onEarlier(turn.id)}
+          className="font-mono text-muted-foreground"
+        >
+          Show {page.earlier} earlier
+        </Button>
       ) : null}
       {segments.map((segment) => {
         if (segment.type === "run")
@@ -152,11 +298,15 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
               sessionId={sessionId}
               turn={turn}
               run={segment}
+              segments={segments}
               steps={steps}
-              complete={loaded.has(segment.id) || segment.messages + segment.questions > 0}
+              complete={
+                derived || loaded.has(segment.id) || segment.messages + segment.questions > 0
+              }
               now={now}
-              open={folds[segment.id] === true}
-              onToggle={() => onToggle(segment.id)}
+              open={runOpen(segment.id)}
+              onToggle={() => onToggle(segment.id, runOpen(segment.id))}
+              pending={byCall}
             />
           )
         const step = byId.get(segment.id)
@@ -164,22 +314,37 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
           <TranscriptStep key={segment.id} host={host} step={step} forms={forms} />
         ) : null
       })}
+      {answer.length > 0 ? (
+        <div data-item={`answer:${turn.id}`}>
+          <MessageBox actor="Assistant" text={contentText(answer)}>
+            <MediaBlocks host={host} blocks={answer} />
+          </MessageBox>
+        </div>
+      ) : null}
       {missing ? <LoadLine load={load.state === "idle" ? { state: "loading" } : load} /> : null}
+      {!missing && (derived || open) ? <LoadLine load={load} /> : null}
+      {apart.map((step) => (
+        <PermissionBlock key={step.id} step={step} />
+      ))}
       {turn.attention
         .filter((step) => step.type === "error")
         .map((step) => (
-          <StepDetail key={step.id} host={host} sessionId={sessionId} step={step} now={now} />
+          <div key={step.id} data-item={`step:${step.id}`}>
+            <StepDetail host={host} sessionId={sessionId} step={step} now={now} />
+          </div>
         ))}
       {turn.notices.filter(isNotice).map((step) => (
-        <NoticeLine key={step.id} step={step} />
+        <div key={step.id} data-item={`notice:${step.id}`}>
+          <NoticeLine step={step} />
+        </div>
       ))}
       {turn.attention_more > 0 ? (
-        <Button size="xs" variant="ghost" onClick={() => onEarlier(turn.id)}>
+        <Button size="xs" variant="ghost" aria-expanded={read} onClick={readAll}>
           {turn.attention_more} more need attention
         </Button>
       ) : null}
       {turn.notices_more > 0 ? (
-        <Button size="xs" variant="ghost" onClick={() => onEarlier(turn.id)}>
+        <Button size="xs" variant="ghost" aria-expanded={read} onClick={readAll}>
           {turn.notices_more} more notices
         </Button>
       ) : null}
@@ -195,6 +360,44 @@ const SegmentedTurnView = memo(function SegmentedTurnView({
   )
 })
 
+/** The look of a row that opens a block: a run handle, the brief, a folded question. */
+const HANDLE =
+  "flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left font-mono text-xs text-foreground outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+
+/** The seat brief: one folded row that opens to its whole text. */
+function BriefRow({
+  id,
+  text,
+  open,
+  onToggle,
+}: {
+  id: string
+  text: string
+  open: boolean
+  onToggle: () => void
+}) {
+  const lines = text.split("\n").length
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon
+  return (
+    <section aria-label="System instructions" data-item={`brief:${id}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className={cn(HANDLE, "text-muted-foreground")}
+      >
+        <Chevron aria-hidden className="size-3.5 shrink-0" />
+        <span>System instructions · {lines === 1 ? "1 line" : `${lines} lines`}</span>
+      </button>
+      {open ? (
+        <div className="mt-1 max-w-[100ch] pl-6">
+          <Markdown>{text}</Markdown>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
 function TranscriptStep({
   host,
   step,
@@ -206,7 +409,7 @@ function TranscriptStep({
 }) {
   if (step.type === "message")
     return (
-      <div data-step-id={step.id}>
+      <div data-step-id={step.id} data-item={`message:${step.id}`}>
         <MessageBox actor="Assistant" text={contentText(step.content)}>
           <MediaBlocks host={host} blocks={step.content} />
         </MessageBox>
@@ -216,7 +419,6 @@ function TranscriptStep({
   return null
 }
 
-type Run = Extract<TurnDto["segments"][number], { type: "run" }>
 /** Expand a fully read leading history into its messages, questions and intervening runs. */
 function expandHistory(segments: TurnDto["segments"], ordered: readonly StepDto[]) {
   const loaded = new Set<string>()
@@ -266,26 +468,38 @@ function expandHistory(segments: TurnDto["segments"], ordered: readonly StepDto[
   return { segments: expanded, loaded, history }
 }
 
+/** A step that stays under the handle of its closed run: it runs, it failed, or it waits on a person. */
+function staysOut(step: StepDto, pending: ReadonlyMap<string, PermissionStep>): boolean {
+  if (step.type === "tool_call")
+    return step.status === "running" || step.status === "failed" || pending.has(step.tool_call_id)
+  return step.type === "subagent" && (!step.state || step.state === "running")
+}
+
 function RunView({
   host,
   sessionId,
   turn,
   run,
+  segments,
   steps,
   complete = false,
   now,
   open,
   onToggle,
+  pending,
 }: {
   host: Host
   sessionId: string
   turn: TurnDto
   run: Run
+  segments: TurnDto["segments"]
   complete?: boolean
   steps: StepDto[]
   now: string
   open: boolean
   onToggle: () => void
+  /** The pending permissions of the turn, by the tool call each asks about. */
+  pending: ReadonlyMap<string, PermissionStep>
 }) {
   // A pane mounted again draws the steps the run read before at once, so the
   // reader's place holds the same rows, and reads them again behind them.
@@ -298,10 +512,15 @@ function RunView({
     () => viewKey !== null && readViewState(viewKey).runReads[run.id] !== undefined,
   )
   const [attempt, setAttempt] = useState(0)
+  const [root, seen] = useSeen<HTMLDivElement>()
   const openRows = useOpenRows()
+  const requests = useRequests()
+  // A run with a failed call is read once it comes into view, so a closed run
+  // shows the call that failed.
+  const wanted = open || (run.failed > 0 && seen)
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry repeats the read
   useEffect(() => {
-    if (!open || complete) return
+    if (!wanted || complete) return
     let active = true
     async function fetchRun() {
       if (!loaded) setLoad({ state: "loading" })
@@ -350,14 +569,18 @@ function RunView({
     return () => {
       active = false
     }
-  }, [open, host, sessionId, turn.id, turn.lane, run.id, run.before, attempt, complete])
+  }, [wanted, host, sessionId, turn.id, turn.lane, run.id, run.before, attempt, complete])
   const merged = mergeInOrder(
     read,
     runSteps(
       steps.filter((step) => step.lane === turn.lane),
       run,
-      turn.segments,
+      segments,
     ),
+  )
+  // An answered permission is a mark on the row of its call, and no row of its own (rule 56).
+  const calls = new Set(
+    merged.flatMap((step) => (step.type === "tool_call" ? [step.tool_call_id] : [])),
   )
   const rows = merged.filter(
     (step) =>
@@ -365,19 +588,22 @@ function RunView({
       step.type !== "question" &&
       !isNotice(step) &&
       step.type !== "error" &&
-      !isPending(step),
+      !(step.type === "permission" && (step.state === "pending" || calls.has(step.tool_call_id))),
   )
   // A step that ends while the reader has its detail open below the closed
   // run stays there, open, until the run opens or the reader closes it.
   const heldKey = heldFoldId(run.id)
   const heldIds = openRows[heldKey]
   const held = typeof heldIds === "string" ? heldIds.split(" ") : []
-  const live = rows.filter(
-    (step) =>
-      (step.type === "tool_call" && step.status === "running") ||
-      (step.type === "subagent" && (!step.state || step.state === "running")) ||
-      (!open && held.includes(step.id) && openRows[detailFoldId(step.id)] === true),
-  )
+  // An open run shows every step in its order; a closed one keeps what runs,
+  // what failed and what waits on a person under its handle.
+  const live = open
+    ? []
+    : rows.filter(
+        (step) =>
+          staysOut(step, pending) ||
+          (held.includes(step.id) && openRows[detailFoldId(step.id)] === true),
+      )
   const holding = live
     .flatMap((step) => (openRows[detailFoldId(step.id)] === true ? [step.id] : []))
     .join(" ")
@@ -389,40 +615,59 @@ function RunView({
       updateViewState(viewKey, { rowFolds: { ...kept, [heldKey]: holding } })
   }, [viewKey, heldKey, holding])
   const folded = rows.filter((step) => !live.includes(step))
+  // The console holds every step of the run: the handle says what it did.
+  const all = merged.length > 0 && merged.length >= run.steps ? merged : undefined
+  const label = runLabel(run, all)
   const counts = [
-    [run.completed, "done"],
-    [run.failed, "failed"],
-    [run.cancelled, "cancelled"],
-    [run.interrupted, "interrupted"],
-    [run.running, "running"],
+    [run.failed, "failed", "text-status-danger-fg"],
+    [run.cancelled + run.interrupted, "cancelled", "text-muted-foreground"],
+    [run.running, "running", "text-status-active-fg"],
   ] as const
-  // No tool call counts, the console knows every step of the run, and each
-  // one is a thought. A closed run not yet read is named `Tools`.
-  const thinking =
-    counts.every(([count]) => count === 0) &&
-    run.messages + run.questions === 0 &&
-    merged.length > 0 &&
-    merged.length >= run.steps &&
-    merged.every((step) => step.type === "thought")
-  const answered = answeredPermissions([...read, ...steps])
+  const diff = runDiff(merged)
+  // A call finds the answer of its permission by its exact permission id,
+  // from any source; by its tool call id only where the permission is of its
+  // own turn and lane. The daemon keeps a subagent's permission in main, so
+  // a tool call id that main and a subagent share, or that a later turn takes
+  // again, finds no other call's answer.
+  const permissions = [...(requests?.answers ?? []), ...read, ...steps].filter(
+    (step): step is PermissionStep => step.type === "permission",
+  )
+  const answered = answeredPermissions(
+    permissions.filter((one) => one.turn_id === turn.id && permissionLane(one) === turn.lane),
+  )
+  for (const [key, one] of answeredPermissions(permissions))
+    if (key.startsWith("permission:") && !answered.has(key)) answered.set(key, one)
   return (
-    <div data-run-id={run.id} className="space-y-2">
+    <div ref={root} data-run-id={run.id} data-item={`run:${run.id}`} className="space-y-2">
       <Collapsible open={open} onOpenChange={onToggle}>
-        <CollapsibleTrigger className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-xs text-muted-foreground outline-none hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+        <CollapsibleTrigger data-run-handle className={HANDLE}>
           {open ? (
             <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
           ) : (
             <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
           )}
-          <span>{thinking ? "Thinking" : "Tools"}</span>
+          <span data-run-label title={label} className="min-w-0 truncate">
+            {label}
+          </span>
           {counts
             .filter(([count]) => count > 0)
-            .map(([count, label]) => (
-              <span key={label}>
-                {count} {label}
+            .map(([count, word, tone]) => (
+              <span key={word} className={cn("shrink-0", tone)}>
+                · {count} {word}
               </span>
             ))}
-          <span>{elapsed(run.started_at, run.ended_at ?? now) ?? "0s"}</span>
+          <span
+            data-run-tail
+            className="ml-auto flex shrink-0 gap-1.5 pl-2 tabular-nums text-muted-foreground"
+          >
+            {diff.added + diff.removed > 0 ? (
+              <span>
+                <span className="text-diff-add-fg">+{diff.added}</span>{" "}
+                <span className="text-diff-remove-fg">-{diff.removed}</span>
+              </span>
+            ) : null}
+            <span>{elapsed(run.started_at, run.ended_at ?? now) ?? "0s"}</span>
+          </span>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-2 pt-2 empty:pt-0">
           {loaded || complete ? (
@@ -433,11 +678,13 @@ function RunView({
               steps={folded}
               now={now}
               answered={answered}
+              pending={pending}
             />
           ) : null}
           <LoadLine load={load} />
         </CollapsibleContent>
       </Collapsible>
+      {!open && load.state === "error" ? <LoadLine load={load} /> : null}
       {merged
         .filter(
           (step) =>
@@ -446,7 +693,7 @@ function RunView({
             !turn.attention.some((one) => one.id === step.id),
         )
         .map((step) => (
-          <div key={step.id}>
+          <div key={step.id} data-item={`notice:${step.id}`}>
             {isNotice(step) ? (
               <NoticeLine step={step} />
             ) : (
@@ -461,6 +708,7 @@ function RunView({
         steps={live}
         now={now}
         answered={answered}
+        pending={pending}
       />
     </div>
   )
@@ -468,7 +716,8 @@ function RunView({
 
 /**
  * The rows of the steps shown, with each run of read and search calls folded
- * into one group row (`step-groups.ts`).
+ * into one group row (`step-groups.ts`). A call that waits on a permission
+ * has its picker under its row.
  */
 function StepRows({
   label,
@@ -477,28 +726,34 @@ function StepRows({
   steps,
   now,
   answered,
+  pending,
 }: {
   label: string
   host: Host
   sessionId: string
   steps: readonly StepDto[]
   now: string
-  answered: ReadonlyMap<string, PermissionStep>
+  answered: ReadonlyMap<string, AnsweredStep>
+  pending: ReadonlyMap<string, PermissionStep>
 }) {
   if (steps.length === 0) return null
-  const row = (step: StepDto) => (
-    <li key={step.id}>
-      <StepDetail
-        host={host}
-        sessionId={sessionId}
-        step={step}
-        now={now}
-        permission={markOf(step, answered)}
-      />
-    </li>
-  )
+  const row = (step: StepDto) => {
+    const asks = step.type === "tool_call" ? pending.get(step.tool_call_id) : undefined
+    return (
+      <li key={step.id} className="space-y-2">
+        <StepDetail
+          host={host}
+          sessionId={sessionId}
+          step={step}
+          now={now}
+          permission={markOf(step, answered)}
+        />
+        {asks ? <PermissionBlock step={asks} /> : null}
+      </li>
+    )
+  }
   return (
-    <ul aria-label={label} className="space-y-2">
+    <ul aria-label={label} className="space-y-2 pl-4">
       {groupSteps(steps).map((entry) =>
         entry.type === "step" ? (
           row(entry.step)
@@ -517,10 +772,10 @@ function StepRows({
 function StepGroup({ steps, children }: { steps: readonly ToolStep[]; children: ReactNode }) {
   const [open, toggle] = useRowFold(groupFoldId(steps[0]?.id ?? ""))
   return (
-    <div>
+    <div data-item={`group:${steps[0]?.id ?? ""}`}>
       <GroupRow steps={steps} open={open} onToggle={toggle} />
       {open ? (
-        <ul aria-label="Steps of the group" className="mt-2 ml-4 space-y-2">
+        <ul aria-label="Steps of the group" className="mt-2 space-y-2 pl-4">
           {children}
         </ul>
       ) : null}
@@ -531,13 +786,9 @@ function StepGroup({ steps, children }: { steps: readonly ToolStep[]; children: 
 /** The answered permission of a call's row, for its mark. */
 function markOf(
   step: StepDto,
-  answered: ReadonlyMap<string, PermissionStep>,
-): PermissionStep | undefined {
+  answered: ReadonlyMap<string, AnsweredStep>,
+): AnsweredStep | undefined {
   return step.type === "tool_call" ? permissionOf(step, answered) : undefined
-}
-
-function isPending(step: StepDto): boolean {
-  return step.type === "permission" && step.state === "pending"
 }
 
 function LoadLine({ load }: { load: PageLoad }) {

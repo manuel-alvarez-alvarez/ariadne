@@ -556,10 +556,10 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
 - Desktop forms: `ui/src/features/sessions/trajectory/question-message.test.tsx`
   ("draws every field of a closed form from the trajectory alone", "reopens a %s form with multiple choices and its custom field");
   `ui/src/features/sessions/trajectory/step-detail.test.tsx`
-  ("opens the whole step beside the conversation on a panel of 880 px or wider") checks a subagent form.
+  ("draws the steps and every field of a closed form of a subagent in its tab") checks a subagent form.
 - Legacy hosts: `ariadne_console::app::tests::a_question_is_a_message_with_each_choice_its_recommended_tag_and_its_answer_as_a_user_message`;
   `ui/src/features/sessions/trajectory/question-message.test.tsx`
-  ("draws a question in turn order as a message with the header Question, its choices and the Recommended mark").
+  ("draws an open question in turn order as a message with the head ◇ Question, its numbered choices and the recommended tag").
 
 1. Launch ids are unique (`crates/ariadne-daemon/tests/it/resume.rs::every_launch_of_a_session_reports_under_a_new_id`), and stale reports cannot change later work (`events.rs::an_event_from_a_launch_the_session_has_moved_past_changes_nothing`).
 2. Kill and resume keep the session row and conversation (`crates/ariadne-daemon/tests/it/acp_runtime.rs::killing_an_acp_session_kills_its_agent_process`, `::resuming_an_acp_author_replaces_the_agent_and_keeps_the_session`).

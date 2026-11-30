@@ -56,6 +56,8 @@ beforeEach(() => {
       blockFolds: {},
       rowFolds: {},
       runReads: {},
+      answering: null,
+      permissions: {},
     })
   }
   stubEventSource()
@@ -154,19 +156,23 @@ it("keeps the draft and the refused prompts apart for each session", async () =>
   expect((input() as HTMLTextAreaElement).value).toBe("Only for session A")
 })
 
-it("draws a closed turn as its prompt, one activity line and its answer", () => {
+it("draws a turn with no segments as its divider, its prompt, one row that reads its steps, and its answer", () => {
   const turn = aTurn()
   renderConsole(aSnapshot([turn]))
 
   const article = within(transcript()).getByRole("article")
+  expect(article.querySelector("[data-turn-divider]")?.textContent).toMatch(/^\d\d:\d\d· 1m 04s$/)
   within(article).getByText("Fix the bug")
   within(article).getByText("Fixed it")
   const line = within(article).getByRole("button", { expanded: false })
-  expect(line.textContent?.trim()).toBe("1m 04s·5 steps·2 files changed·1 failed")
+  expect(line.textContent?.trim()).toBe("5 steps")
   expect(within(article).getAllByRole("button")).toHaveLength(1)
+  expect(
+    [...article.querySelectorAll("[data-item]")].map((one) => one.getAttribute("data-item")),
+  ).toEqual([`prompt:${turn.id}`, `answer:${turn.id}`])
 })
 
-it("opens the activity line to the step rows of the turn", async () => {
+it("reads the steps of a turn with no segments, and shows them in its runs in their order", async () => {
   const user = userEvent.setup({ delay: null })
   const turn = aTurn({ earlier_steps: 2 })
   const tool = aToolStep(turn.id)
@@ -188,11 +194,16 @@ it("opens the activity line to the step rows of the turn", async () => {
 
   await user.click(activityLine(turn))
 
-  const list = await within(transcript()).findByRole("list", { name: "Steps of the turn" })
+  const list = await within(transcript()).findByRole("list", { name: "Steps of the run" })
   const rows = within(list).getAllByRole("button")
   expect(rows.map((row) => row.getAttribute("data-step-id"))).toEqual([thought.id, tool.id])
   within(list).getByRole("button", { name: "completed thought Look at the tests first" })
   within(list).getByRole("button", { name: "completed execute Run the tests npm test 12s" })
+  expect(
+    within(transcript())
+      .getByRole("button", { name: /Ran 1 command/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("true")
   expect(
     requests.some(
       (one) => one.path === `/v1/sessions/${SESSION_ID}/trajectory/turns/${turn.id}/steps`,
@@ -200,19 +211,15 @@ it("opens the activity line to the step rows of the turn", async () => {
   ).toBe(true)
 })
 
-it("shows the last steps of the running turn live, and streams its text", () => {
+it("keeps the running call of a running turn under the handle of its closed run, and streams its text", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
-  const steps = [1, 2, 3, 4].map((n) => aToolStep(turn.id, { title: `Step ${n}`, subject: null }))
+  const steps = [1, 2, 3].map((n) => aToolStep(turn.id, { title: `Step ${n}`, subject: null }))
   const message = aMessageStep(turn.id, { content: text("Half") })
   const { source } = renderConsole(aSnapshot([{ ...turn, steps: [...steps, message] }]), "running")
 
-  const live = within(transcript()).getByRole("list", { name: "Last steps of the turn" })
-  expect(
-    within(live)
-      .getAllByRole("listitem")
-      .map((row) => row.textContent?.trim()),
-  ).toEqual(["Step 2 12s", "Step 3 12s", "Step 4 12s"])
-  within(live).getByRole("button", { name: "completed execute Step 2 12s" })
+  const handle = within(transcript()).getByRole("button", { name: /Ran 3 commands/ })
+  expect(handle.getAttribute("aria-expanded")).toBe("false")
+  expect(within(transcript()).queryByText("Step 2")).toBeNull()
   within(transcript()).getByText("Half")
 
   act(() =>
@@ -220,44 +227,261 @@ it("shows the last steps of the running turn live, and streams its text", () => 
       "update",
       anUpdate(2, [
         { op: "text_append", turn_id: turn.id, item_id: message.id, text: " done" },
-        { op: "item_upsert", step: aToolStep(turn.id, { title: "Step 5", subject: null }) },
+        {
+          op: "item_upsert",
+          step: aToolStep(turn.id, {
+            title: "Step 4",
+            subject: null,
+            status: "running",
+            ended_at: null,
+          }),
+        },
       ]),
     ),
   )
 
   within(transcript()).getByText("Half done")
-  expect(within(live).getAllByRole("listitem").at(-1)?.textContent).toContain("Step 5")
+  const live = within(transcript()).getByRole("list", { name: "Running steps of the run" })
+  within(live).getByRole("button", { name: /running execute Step 4/ })
 })
 
-it("draws a pending permission as a card above the composer, answered by its keys", async () => {
-  const user = userEvent.setup({ delay: null })
+/** A running turn with a call that waits on `permissions`, each under the row of its call. */
+function renderPermissions(...permissions: ReturnType<typeof aPermissionStep>[]) {
   const turn = aTurn({ state: "running", ended_at: null })
-  const permission = aPermissionStep(turn.id)
-  renderConsole(aSnapshot([{ ...turn, attention: [permission] }]), "running")
+  const calls = permissions.map((one) =>
+    aToolStep(turn.id, {
+      title: one.tool.title,
+      subject: one.tool.subject,
+      status: "pending",
+      ended_at: null,
+      tool_call_id: one.tool_call_id,
+    }),
+  )
+  const rendered = renderConsole(
+    aSnapshot([{ ...turn, steps: calls, attention: [...permissions].reverse() }]),
+    "running",
+  )
+  return { ...rendered, turn, calls }
+}
 
-  const card = screen.getByRole("region", { name: "Pending permission" })
-  within(card).getByText(/Permission · Bash/)
-  within(card).getByText("rm -rf build")
-  expect(within(transcript()).queryByText("rm -rf build")).toBeNull()
-  const options = within(card).getAllByRole("option")
-  expect(options.map((option) => option.textContent)).toEqual([
-    "1.Allow once",
-    "2.Allow always",
+/** The picker of a pending permission in the transcript. */
+function picker(permission: { id: string }) {
+  const found = transcript().querySelector<HTMLElement>(`[data-request="${permission.id}"]`)
+  if (!found) throw new Error(`permission ${permission.id} has no picker`)
+  return found
+}
+
+const optionsOf = (permission: { id: string }) =>
+  within(picker(permission))
+    .getAllByRole("option")
+    .map((option) => option.textContent)
+
+it("draws a pending permission under its call, and answers it with its keys from an empty input", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  const { calls } = renderPermissions(permission)
+
+  const block = picker(permission)
+  // The picker is under the row of its call, in the transcript.
+  const row = transcript().querySelector(`button[data-step-id="${calls[0]?.id}"]`) as HTMLElement
+  expect(row.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(block).getByText("permission").textContent).toBe("◇ permission")
+  within(block).getByText("Allow the command?")
+  expect(block.querySelector("[data-request-call]")?.textContent).toBe("rm -rf build")
+  // A new permission starts on the option that allows once, and a lasting one says so.
+  expect(optionsOf(permission)).toEqual([
+    "❯1.Allow once",
+    "2.Allow always · remembered",
     "3.Reject",
   ])
+  // Nothing above the input repeats it.
+  expect(screen.queryByRole("region", { name: "Pending permission" })).toBeNull()
+  expect(screen.queryByRole("region", { name: "Console dock" })).toBeNull()
 
   await user.click(input())
   await user.keyboard("{ArrowDown}")
-  expect(within(card).getAllByRole("option")[1]?.getAttribute("aria-selected")).toBe("true")
+  expect(within(block).getAllByRole("option")[1]?.getAttribute("aria-selected")).toBe("true")
   await user.keyboard("3")
-  expect(within(card).getAllByRole("option")[2]?.getAttribute("aria-selected")).toBe("true")
+  expect(within(block).getAllByRole("option")[2]?.getAttribute("aria-selected")).toBe("true")
   await user.keyboard("{ArrowUp}{Enter}")
 
   await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
   expect(JSON.parse(posts("/console/input")[0]?.body ?? "")).toEqual({ text: "always" })
 })
 
-it("always shows an open question and each error, and counts the rest in one row", async () => {
+it("answers a pending permission with a click on its option", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+
+  await user.click(within(picker(permission)).getByRole("option", { name: /Reject/ }))
+
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+  expect(JSON.parse(posts("/console/input")[0]?.body ?? "")).toEqual({ text: "reject" })
+})
+
+it("picks the option and sends nothing on a click or on Enter while two permissions wait", async () => {
+  const user = userEvent.setup({ delay: null })
+  const first = aPermissionStep(anId(), { tool: { title: "Bash", subject: "rm -rf a" } })
+  const second = aPermissionStep(anId(), { tool: { title: "Bash", subject: "rm -rf b" } })
+  renderPermissions(first, second)
+
+  // The oldest is live: it alone marks its pick.
+  expect(optionsOf(first)[0]).toBe("❯1.Allow once")
+  expect(optionsOf(second)[0]).toBe("1.Allow once")
+
+  await user.click(within(picker(second)).getByRole("option", { name: /Reject/ }))
+  // The click made the second live and picked its option.
+  expect(optionsOf(second)[2]).toBe("❯3.Reject")
+  expect(optionsOf(first)[0]).toBe("1.Allow once")
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  expect(posts("/console/input")).toEqual([])
+})
+
+it("answers nothing on a drag that starts on an option", async () => {
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+
+  const option = within(picker(permission)).getByRole("option", { name: /Reject/ })
+  // A press and a release more than 4 px apart.
+  fireEvent.pointerDown(option, { clientX: 10, clientY: 10 })
+  fireEvent.click(option, { clientX: 60, clientY: 10, detail: 1 })
+  // A press and a release that left text selected is a drag too.
+  const selection = vi.spyOn(window, "getSelection").mockReturnValue({
+    toString: () => "Reject",
+  } as Selection)
+  fireEvent.pointerDown(option, { clientX: 10, clientY: 10 })
+  fireEvent.click(option, { clientX: 10, clientY: 10, detail: 1 })
+  selection.mockRestore()
+
+  expect(posts("/console/input")).toEqual([])
+  expect(optionsOf(permission)[0]).toBe("❯1.Allow once")
+})
+
+it("starts a permission whose every option allows always on no option, and Enter sends nothing", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId(), {
+    options: [
+      { id: "always", name: "Allow always", kind: "allow_always" },
+      { id: "always-all", name: "Allow always for all", kind: "allow_always" },
+    ],
+  })
+  renderPermissions(permission)
+
+  expect(optionsOf(permission).some((text) => text?.startsWith("❯"))).toBe(false)
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  expect(posts("/console/input")).toEqual([])
+  await user.keyboard("{ArrowDown}{Enter}")
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+  expect(JSON.parse(posts("/console/input")[0]?.body ?? "")).toEqual({ text: "always" })
+})
+
+/** Lay the call of `permission` out under the end of the transcript box, out of view. */
+function callOutOfView(permission: { id: string }) {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const below = this.closest(`[data-request="${permission.id}"]`) !== null
+    const top = below ? 900 : 0
+    return {
+      top,
+      bottom: below ? 920 : 200,
+      height: below ? 20 : 200,
+      left: 0,
+      right: 500,
+      width: 500,
+      x: 0,
+      y: top,
+      toJSON() {},
+    }
+  })
+}
+
+it("shows the call of a permission out of view on a click on its option, and answers nothing", async () => {
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+  callOutOfView(permission)
+
+  fireEvent.click(within(picker(permission)).getByRole("option", { name: /Reject/ }))
+
+  // The click picks the option and shows the call: a browser test measures the scroll.
+  expect(optionsOf(permission)[2]).toBe("❯3.Reject")
+  expect(posts("/console/input")).toEqual([])
+})
+
+it("takes the first answer key of a permission out of view to show it, and changes nothing", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+  callOutOfView(permission)
+
+  await user.click(input())
+  await user.keyboard("{ArrowDown}")
+  await user.keyboard("{Enter}")
+  expect(optionsOf(permission)[0]).toBe("❯1.Allow once")
+  expect(posts("/console/input")).toEqual([])
+})
+
+it("shows a waiting row while the live permission is out of view", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+  expect(screen.queryByRole("button", { name: /permission waiting/ })).toBeNull()
+
+  callOutOfView(permission)
+  fireEvent.scroll(transcript())
+  const waiting = await screen.findByRole("button", { name: "permission waiting" })
+  expect(waiting.textContent).toBe("◇ permission waiting")
+  await user.click(waiting)
+  expect(posts("/console/input")).toEqual([])
+})
+
+it("makes an open question live on a click, and then the input's keys do not answer the permission", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null })
+  const permission = aPermissionStep(turn.id)
+  const call = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  const question = aQuestionStep(turn.id)
+  listed = [
+    {
+      id: question.request_id,
+      session_id: SESSION_ID,
+      created_at: question.created_at,
+      message: "Which database?",
+      schema: {
+        type: "object",
+        properties: { db: { type: "string", title: "Database", enum: ["pg", "sqlite"] } },
+      } as never,
+    },
+  ]
+  renderConsole(
+    aSnapshot([{ ...turn, steps: [call], attention: [question, permission] }]),
+    "running",
+  )
+  // The permission is live by default: the question shows plain choices, and no form.
+  const message = within(transcript()).getByRole("region", { name: "Question message" })
+  expect(within(message).queryByRole("region", { name: "Question form" })).toBeNull()
+  expect(optionsOf(permission)[0]).toBe("❯1.Allow once")
+
+  await user.click(within(message).getByText("Which database?"))
+  await within(message).findByRole("region", { name: "Question form" })
+  expect(optionsOf(permission)[0]).toBe("1.Allow once")
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  expect(posts("/console/input")).toEqual([])
+
+  // A click on the call of the permission makes it live again.
+  await user.click(picker(permission).querySelector("[data-request-call]") as HTMLElement)
+  expect(optionsOf(permission)[0]).toBe("❯1.Allow once")
+})
+
+it("always shows an open question and each error, holds the question's form in its message, and counts the rest in one row", async () => {
   const user = userEvent.setup({ delay: null })
   const turn = aTurn({ attention_more: 4 })
   const question = aQuestionStep(turn.id)
@@ -278,15 +502,11 @@ it("always shows an open question and each error, and counts the rest in one row
   renderConsole(aSnapshot([{ ...turn, attention: [question, error] }]), "running")
 
   within(transcript()).getByText("The agent crashed")
-  const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
-    "region",
-    { name: "Answer bar" },
-  )
-  expect(within(transcript()).queryByRole("region", { name: "Answer bar" })).toBeNull()
-  within(within(transcript()).getByRole("region", { name: "Question message" })).getByText(
-    "Which database?",
-  )
-  await user.click(within(card).getByRole("button", { name: /sqlite/ }))
+  const message = within(transcript()).getByRole("region", { name: "Question message" })
+  const form = await within(message).findByRole("region", { name: "Question form" })
+  within(message).getByText("Which database?")
+  expect(screen.queryByRole("region", { name: "Console dock" })).toBeNull()
+  await user.click(within(form).getByRole("button", { name: /sqlite/ }))
   await waitFor(() => expect(posts(`/questions/${question.request_id}/answer`)).toHaveLength(1))
 
   await user.click(within(transcript()).getByRole("button", { name: "4 more need attention" }))
@@ -529,28 +749,33 @@ it("keeps the steps of a subagent out of its parent's last rows", () => {
     ),
   )
 
-  const live = within(transcript()).getByRole("list", { name: "Last steps of the turn" })
-  within(live).getByText("Parent call")
+  within(transcript()).getByRole("button", { name: /Ran 1 command/ })
   expect(within(transcript()).queryByText("Child call")).toBeNull()
 })
 
-it("draws a pending permission only as its card, in the last rows and in the open fold", async () => {
+it("draws a pending permission once, under its call, also in an open run", async () => {
   const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null })
   const permission = aPermissionStep(turn.id, { tool: { title: "Delete the build" } })
-  reply(
-    "GET",
-    `/trajectory/turns/${turn.id}/steps`,
-    Response.json({ steps: [permission], earlier_steps: 0 }),
+  const call = aToolStep(turn.id, {
+    title: "Delete the build",
+    subject: null,
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  renderConsole(
+    aSnapshot([{ ...turn, steps: [call, permission], attention: [permission] }]),
+    "running",
   )
-  renderConsole(aSnapshot([{ ...turn, steps: [permission], attention: [permission] }]), "running")
 
-  screen.getByRole("region", { name: "Pending permission" })
-  expect(within(transcript()).queryByText("Delete the build")).toBeNull()
-
-  await user.click(activityLine(turn))
-  await waitFor(() => expect(within(transcript()).queryByText("Loading the steps…")).toBeNull())
-  expect(within(transcript()).queryByText("Delete the build")).toBeNull()
+  expect(transcript().querySelectorAll(`[data-request="${permission.id}"]`)).toHaveLength(1)
+  expect(transcript().querySelector(`[data-step-id="${permission.id}"]`)).toBeNull()
+  await user.click(within(transcript()).getByRole("button", { name: /Ran 1 command/ }))
+  const list = within(transcript()).getByRole("list", { name: "Steps of the run" })
+  within(list).getByText("permission")
+  expect(transcript().querySelectorAll(`[data-request="${permission.id}"]`)).toHaveLength(1)
+  expect(screen.queryByRole("region", { name: "Pending permission" })).toBeNull()
 })
 
 it("keeps the attention count as a disclosure once the fold is open", async () => {
@@ -591,10 +816,7 @@ it("says a failed read of the questions, and reads them again on Retry", async (
   const alert = await within(transcript()).findByText(/Could not read the open questions/)
   await user.click(within(alert).getByRole("button", { name: "Retry" }))
 
-  const card = await within(screen.getByRole("region", { name: "Console dock" })).findByRole(
-    "region",
-    { name: "Answer bar" },
-  )
+  const card = await within(transcript()).findByRole("region", { name: "Question form" })
   within(card).getByRole("button", { name: /sqlite/ })
   expect(within(transcript()).queryByText(/Could not read the open questions/)).toBeNull()
 })
@@ -620,13 +842,19 @@ it("draws every part with the app's tokens, shared cards included, in both theme
     aSnapshot([{ ...turn, attention: [question, permission, anErrorStep(turn.id)] }]),
     "running",
   )
-  await within(screen.getByRole("region", { name: "Console dock" })).findByRole("region", {
-    name: "Answer bar",
-  })
+  // The permission is live: a click on the question makes it live, and its form shows.
+  fireEvent.click(within(transcript()).getByText("Which database?"))
+  await within(transcript()).findByRole("region", { name: "Question form" })
   // The parts are drawn by hand: what the claim covers is their colours. The
   // rows of an open fold are this folder's own, which the source scan reads.
-  fireEvent.change(input(), { target: { value: "x", selectionStart: 1 } })
-  fireEvent.keyDown(input(), { key: "Enter" })
+  // A refused send, kept from before: no text is sent while the permission waits.
+  act(() =>
+    updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
+      failed: [
+        { id: "queued:old", text: "x", message: "Could not send the prompt: the agent is busy" },
+      ],
+    }),
+  )
   await within(transcript()).findByText(/the agent is busy/)
 
   const root = document.documentElement
@@ -646,7 +874,7 @@ async function openFold(turn: TurnDto, steps: StepDto[]) {
   reply("GET", `/trajectory/turns/${turn.id}/steps`, Response.json({ steps, earlier_steps: 0 }))
   renderConsole(aSnapshot([turn]))
   await user.click(activityLine(turn))
-  const list = await within(transcript()).findByRole("list", { name: "Steps of the turn" })
+  const list = await within(transcript()).findByRole("list", { name: "Steps of the run" })
   await within(list).findAllByRole("listitem")
   return { user, list }
 }
@@ -704,7 +932,7 @@ it("shows a step state with the icon and the colour the board gives the same sta
   reply("GET", `/trajectory/turns/${turn.id}/steps`, Response.json({ steps, earlier_steps: 0 }))
   renderConsole(aSnapshot([{ ...turn, steps }]), "running")
   await user.click(activityLine(turn))
-  const list = await within(transcript()).findByRole("list", { name: "Steps of the turn" })
+  const list = await within(transcript()).findByRole("list", { name: "Steps of the run" })
   await within(list).findAllByRole("listitem")
 
   // The board's icons and colours of in progress, finished, failed, cancelled and pending.
@@ -818,33 +1046,6 @@ it("shows the subject of an edit row and the lines it added and removed", async 
   expect(none?.textContent?.trim()).toBe("Edit src/lib.rs 12s")
 })
 
-it("shows the state of a turn line as an icon, with the time and the counts", () => {
-  const done = aTurn()
-  const failed = aTurn({ state: "failed" })
-  renderConsole(aSnapshot([done, failed]))
-
-  const line = activityLine(failed)
-  // The state word leaves the line, and stays in its accessible name.
-  expect(line.textContent?.trim()).toBe("1m 04s·5 steps·2 files changed·1 failed")
-  within(line).getByRole("img", { name: "failed" })
-  within(activityLine(done)).getByRole("img", { name: "completed" })
-})
-
-it("shows the author of each turn part as an icon, its word as the name", () => {
-  const turn = aTurn()
-  const daemon = aTurn({
-    prompt: { brief: null, id: anId(), content: text("Resume"), source: "daemon" },
-  })
-  renderConsole(aSnapshot([turn, daemon]))
-
-  for (const role of ["User", "Developer"]) {
-    within(transcript()).getByRole("img", { name: role })
-    expect(within(transcript()).getByText(role)).toBeTruthy()
-  }
-  expect(within(transcript()).getAllByRole("img", { name: "Assistant" })).toHaveLength(2)
-  expect(within(transcript()).getAllByText("Assistant")).toHaveLength(2)
-})
-
 const BRIEF_LINES = ["# Resume", "line two", "line three", "line four", "line five", "line six"]
 
 function aDaemonTurn(body: string) {
@@ -858,49 +1059,6 @@ function aDaemonTurn(body: string) {
     },
   })
 }
-
-it("shows the duration, then the steps, then each count above zero", () => {
-  const busy = aTurn({
-    activity: {
-      steps: 7,
-      files_changed: 1,
-      failed: 0,
-      cancelled: 2,
-      subagents: 1,
-      thoughts: 0,
-      tool_calls: 7,
-    },
-  })
-  const quiet = aTurn({
-    activity: {
-      steps: 0,
-      files_changed: 0,
-      failed: 0,
-      cancelled: 0,
-      subagents: 0,
-      thoughts: 0,
-      tool_calls: 0,
-    },
-  })
-  const plain = aTurn({
-    activity: {
-      steps: 3,
-      files_changed: 0,
-      failed: 0,
-      cancelled: 0,
-      subagents: 0,
-      thoughts: 0,
-      tool_calls: 3,
-    },
-  })
-  renderConsole(aSnapshot([busy, quiet, plain]))
-
-  expect(activityLine(busy).textContent?.trim()).toBe(
-    "1m 04s·7 steps·1 file changed·2 cancelled·1 subagent",
-  )
-  expect(activityLine(quiet).textContent?.trim()).toBe("1m 04s")
-  expect(activityLine(plain).textContent?.trim()).toBe("1m 04s·3 steps")
-})
 
 it("highlights untrusted text in a daemon prompt without its seat brief", () => {
   const turn = aDaemonTurn("Fix <<<untrusted>>>the bug<<<end untrusted>>> now")
@@ -954,7 +1112,7 @@ it("shows the first line of a title, and a subject only when the title lacks it"
 
   await user.click(activityLine(turn))
 
-  const list = await within(transcript()).findByRole("list", { name: "Steps of the turn" })
+  const list = await within(transcript()).findByRole("list", { name: "Steps of the run" })
   const rows = within(list).getAllByRole("listitem")
   expect(rows.map((row) => row.textContent?.replace(/\s+/g, " ").trim())).toEqual([
     "Run the tests npm test 12s",
@@ -978,7 +1136,288 @@ it("does not show the message step that is the answer of an open turn", async ()
 
   await user.click(activityLine(turn))
 
-  const list = await within(transcript()).findByRole("list", { name: "Steps of the turn" })
+  const list = await within(transcript()).findByRole("list", { name: "Steps of the run" })
   expect(list.querySelector(`[data-step-id="${message.id}"]`)).toBeNull()
   expect(list.querySelector(`[data-step-id="${tool.id}"]`)).not.toBeNull()
+})
+
+it("gives each item of the transcript one stable key in the DOM, which a stream update keeps", () => {
+  const turn = aTurn({
+    state: "running",
+    ended_at: null,
+    answer: [],
+    prompt: { id: anId(), brief: "Seat facts", content: text("Fix it"), source: "console" },
+  })
+  const tool = aToolStep(turn.id)
+  const message = aMessageStep(turn.id, { content: text("Looking") })
+  const question = aQuestionStep(turn.id)
+  const warning = {
+    type: "note" as const,
+    id: anId(),
+    turn_id: turn.id,
+    lane: "main",
+    created_at: "2026-11-14T10:00:10Z",
+    origin: "notice",
+    severity: "warning" as const,
+    text: "Rate limited",
+  }
+  const shown = {
+    ...turn,
+    steps: [tool, message, question],
+    attention: [question],
+    notices: [warning],
+  }
+  const { source } = renderConsole(aSnapshot([shown]), "running")
+  const keys = () =>
+    [...transcript().querySelectorAll("[data-item]")].map((one) => one.getAttribute("data-item"))
+
+  const first = keys()
+  expect(first).toEqual([
+    `brief:${turn.id}`,
+    `prompt:${turn.id}`,
+    `run:${tool.id}`,
+    `message:${message.id}`,
+    `question:${question.id}`,
+    `notice:${warning.id}`,
+  ])
+  expect(new Set(first).size).toBe(first.length)
+
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [{ op: "text_append", turn_id: turn.id, item_id: message.id, text: " still" }]),
+    ),
+  )
+  expect(keys()).toEqual(first)
+})
+
+it("opens and closes nothing on a drag that starts on a head row, and opens it on a click", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const tool = aToolStep(turn.id)
+  renderConsole(aSnapshot([{ ...turn, steps: [tool] }]), "running")
+  const head = within(transcript()).getByRole("button", { name: /Ran 1 command/ })
+
+  fireEvent.pointerDown(head, { clientX: 10, clientY: 10 })
+  fireEvent.click(head, { clientX: 10, clientY: 30, detail: 1 })
+  expect(head.getAttribute("aria-expanded")).toBe("false")
+  const selection = vi.spyOn(window, "getSelection").mockReturnValue({
+    toString: () => "Ran 1",
+  } as Selection)
+  fireEvent.pointerDown(head, { clientX: 10, clientY: 10 })
+  fireEvent.click(head, { clientX: 10, clientY: 10, detail: 1 })
+  selection.mockRestore()
+  expect(head.getAttribute("aria-expanded")).toBe("false")
+
+  fireEvent.pointerDown(head, { clientX: 10, clientY: 10 })
+  fireEvent.click(head, { clientX: 12, clientY: 11, detail: 1 })
+  expect(head.getAttribute("aria-expanded")).toBe("true")
+})
+
+it("answers nothing on a drag that leaves an option and comes back to it before the release", async () => {
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+
+  const option = within(picker(permission)).getByRole("option", { name: /Reject/ })
+  fireEvent.pointerDown(option, { clientX: 10, clientY: 10 })
+  fireEvent.pointerMove(option, { clientX: 60, clientY: 10 })
+  fireEvent.pointerMove(option, { clientX: 10, clientY: 10 })
+  fireEvent.click(option, { clientX: 10, clientY: 10, detail: 1 })
+
+  // A click with no move after it sends its own option, and only that one.
+  const allow = within(picker(permission)).getByRole("option", { name: /Allow once/ })
+  fireEvent.pointerDown(allow, { clientX: 10, clientY: 10 })
+  fireEvent.click(allow, { clientX: 10, clientY: 10, detail: 1 })
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+  expect(JSON.parse(posts("/console/input")[0]?.body ?? "")).toEqual({ text: "allow" })
+})
+
+/**
+ * Lay the picker out in a transcript box from 0 to `box` px: the call from
+ * `call` px, 20 px high, and each option from `option` px, 20 px high.
+ */
+function layOutPicker(permission: { id: string }, box: number, call: number, option: number) {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const top = this.hasAttribute("data-request-call")
+      ? call
+      : this.getAttribute("role") === "option" && this.closest(`[data-request="${permission.id}"]`)
+        ? option
+        : 0
+    const height = top === 0 ? box : 20
+    return {
+      top,
+      bottom: top + height,
+      height,
+      left: 0,
+      right: 500,
+      width: 500,
+      x: 0,
+      y: top,
+      toJSON() {},
+    }
+  })
+}
+
+it("takes the first key to show a call whose picked option is out of view, and answers nothing", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+  // The call is in view, and the option it picked is under the box.
+  layOutPicker(permission, 200, 150, 250)
+
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  expect(posts("/console/input")).toEqual([])
+  expect(optionsOf(permission)[0]).toBe("❯1.Allow once")
+})
+
+it("sends nothing on Enter where the box cannot show the call with its picked option, and says so", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  renderPermissions(permission)
+  // The call and its pick are 220 px apart, in a box 200 px high.
+  layOutPicker(permission, 200, 0, 200)
+
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  expect(posts("/console/input")).toEqual([])
+  within(picker(permission)).getByText(/does not fit in view with the option you picked/)
+  // A click on an option in view still answers.
+  vi.restoreAllMocks()
+  await user.click(within(picker(permission)).getByRole("option", { name: /Reject/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+})
+
+it("sends no text, and retries no refused send, while a permission waits: the daemon would take it as the answer", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  act(() =>
+    updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
+      failed: [{ id: "queued:old", text: "allow", message: "Could not send the prompt: busy" }],
+    }),
+  )
+  renderPermissions(permission)
+
+  await user.type(input(), "allow")
+  await user.keyboard("{Enter}")
+  expect((input() as HTMLTextAreaElement).value).toBe("allow")
+  await user.click(within(transcript()).getByRole("button", { name: "Retry" }))
+  within(transcript()).getByText(/Could not send the prompt: busy/)
+  expect(posts("/console/input")).toEqual([])
+})
+
+it("sends one answer for a permission until it closes, also across a switch to a question, and answers again after a failed post", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null })
+  const permission = aPermissionStep(turn.id)
+  const call = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  const question = aQuestionStep(turn.id)
+  const { source } = renderConsole(
+    aSnapshot([{ ...turn, steps: [call], attention: [question, permission] }]),
+    "running",
+  )
+  const reject = () => within(picker(permission)).getByRole("option", { name: /Reject/ })
+
+  await user.click(reject())
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+  // The update that closes the permission is late: a question takes the live
+  // place, and the permission takes it back with a click on its option.
+  await user.click(within(transcript()).getByText("Which database?"))
+  await user.click(reject())
+  await user.keyboard("{Enter}")
+
+  // The permission closes; a new one answers on its first click, and only then.
+  const next = aPermissionStep(turn.id, { tool: { title: "Bash", subject: "rm -rf next" } })
+  const nextCall = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: next.tool_call_id,
+  })
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: nextCall },
+        {
+          op: "turn_upsert",
+          turn: {
+            ...turn,
+            steps: [call, nextCall],
+            attention: [question, next],
+          },
+        },
+      ]),
+    ),
+  )
+  reply("POST", "/console/input", errorResponse(409, "busy", "the agent is busy"))
+  await user.click(within(picker(next)).getByRole("option", { name: /Reject/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(2))
+  // The post failed: the permission takes an answer again.
+  await user.click(within(picker(next)).getByRole("option", { name: /Allow once/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(3))
+  expect(posts("/console/input").map((one) => JSON.parse(one.body))).toEqual([
+    { text: "reject" },
+    { text: "reject" },
+    { text: "allow" },
+  ])
+})
+
+it("sends no second answer for a permission from a pane that Expand or Collapse mounts while its answer is on its way", async () => {
+  const user = userEvent.setup({ delay: null })
+  const permission = aPermissionStep(anId())
+  const { turn, calls } = renderPermissions(permission)
+  let release = () => {}
+  reply(
+    "POST",
+    "/console/input",
+    () =>
+      new Promise<Response>((resolve) => {
+        release = () => resolve(new Response(null, { status: 204 }))
+      }),
+  )
+  const snapshot = aSnapshot([{ ...turn, steps: calls, attention: [permission] }])
+  const reject = () => within(picker(permission)).getByRole("option", { name: /Reject/ })
+
+  await user.click(reject())
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(1))
+
+  // Each mounts a new pane, whose stream still lists the permission as pending.
+  await user.click(screen.getByRole("button", { name: "Expand the console" }))
+  await screen.findByRole("dialog", { name: "Session console" })
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", snapshot)
+  })
+  await user.click(reject())
+  await user.click(input())
+  await user.keyboard("{Enter}")
+  await user.click(screen.getByRole("button", { name: "Collapse the console back into the panel" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit("snapshot", snapshot)
+  })
+  await user.click(reject())
+  await act(async () => release())
+
+  // The permission closes: a new one answers on its first click, the second post of all.
+  const next = aPermissionStep(turn.id, { tool: { title: "Bash", subject: "rm -rf next" } })
+  const nextCall = aToolStep(turn.id, {
+    status: "pending",
+    ended_at: null,
+    tool_call_id: next.tool_call_id,
+  })
+  act(() =>
+    latestSource().emit(
+      "snapshot",
+      aSnapshot([{ ...turn, steps: [...calls, nextCall], attention: [next] }], { rev: 3 }),
+    ),
+  )
+  await user.click(within(picker(next)).getByRole("option", { name: /Reject/ }))
+  await waitFor(() => expect(posts("/console/input")).toHaveLength(2))
 })

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
 /**
- * A question of a turn is a message of the transcript: the frame and the
- * header of the other messages, the label `Question`, the text, the choices,
- * and the answer as a User message after it.
+ * A question of a turn is a message of the transcript (008, rule 41): the
+ * head `◇ Question`, the text and the numbered choices while it is open, and
+ * one folded row of what came of it once it is over, which opens to the
+ * whole question and its answer as a User message.
  */
 
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 
 import type { QuestionDto, TurnDto } from "@/api"
@@ -40,12 +41,20 @@ function actors(container: HTMLElement) {
   )
 }
 
+/** Open each question that is over, from its folded row. */
+function openEnded() {
+  for (const row of document.querySelectorAll<HTMLElement>(
+    '[data-item^="question:"] > button[aria-expanded="false"]',
+  ))
+    fireEvent.click(row)
+}
+
 const OPTIONS = [
   { id: "pg", label: "Postgres", description: "The server one" },
   { id: "lite", label: "SQLite" },
 ]
 
-it("draws a question in turn order as a message with the header Question, its choices and the Recommended mark", () => {
+it("draws an open question in turn order as a message with the head ◇ Question, its numbered choices and the recommended tag", () => {
   const turn = aTurn()
   const before = aMessageStep(turn.id, { content: text("Before the question") })
   const question = aQuestionStep(turn.id, {
@@ -66,44 +75,43 @@ it("draws a question in turn order as a message with the header Question, its ch
 
   expect(actors(container)).toEqual(["User", "Assistant", "Question", "Assistant"])
   const message = screen.getByRole("region", { name: "Question message" })
-  const assistant = screen.getAllByRole("region", { name: "Assistant message" })[0] as HTMLElement
-  // The frame and the header are the ones of the other messages.
-  expect(message.className.split(" ").slice(0, 2)).toEqual(
-    assistant.className.split(" ").slice(0, 2),
-  )
-  expect(message.firstElementChild?.className).toBe(assistant.firstElementChild?.className)
-  expect(message.firstElementChild?.textContent).toBe("Question")
+  expect(message.firstElementChild?.textContent).toBe("◇ Question")
+  expect(message.firstElementChild?.className).toContain("text-status-warn-fg")
   expect(within(message).getByText("database").tagName).toBe("STRONG")
   const choices = within(message).getAllByRole("listitem")
   expect(choices.map((one) => one.textContent)).toEqual([
-    "PostgresRecommendedThe server oneIt holds the load",
-    "SQLite",
+    "1.Postgres recommendedThe server oneIt holds the load",
+    "2.SQLite",
   ])
-  within(choices[0] as HTMLElement).getByText("Recommended")
   // An open question is drawn once.
   expect(screen.getAllByText("database")).toHaveLength(1)
 })
 
-it("draws the answer as a User message after its question", () => {
+it("folds an answered question to one row of its answer, which opens to the question and the answer as a User message", () => {
   const turn = aTurn()
   const question = aQuestionStep(turn.id, {
     options: OPTIONS,
     state: "answered",
-    answer: "Use **Postgres**",
+    answer: "Use **Postgres**\nnow",
   })
   turn.shown = [question]
   turn.segments = [{ type: "question", id: question.id }]
   const { container } = renderTurn(turn)
 
+  const row = screen.getByRole("button", { expanded: false })
+  expect(row.textContent).toBe("✓Answered· Use **Postgres** · now")
+  expect(actors(container)).toEqual(["User"])
+
+  fireEvent.click(row)
   expect(actors(container)).toEqual(["User", "Question", "User"])
   const answer = screen.getAllByRole("region", { name: "User message" })[1] as HTMLElement
   expect(within(answer).getByText("Postgres").tagName).toBe("STRONG")
   expect(screen.getByRole("region", { name: "Question message" }).nextElementSibling).toBe(answer)
 })
 
-it("shows one status line in a declined or a cancelled question", () => {
-  for (const [state, line] of [
-    ["declined", "Dismissed"],
+it("folds a declined or a cancelled question to one row, which opens to one status line", () => {
+  for (const [state, word] of [
+    ["declined", "Declined"],
     ["cancelled", "Cancelled"],
   ] as const) {
     const turn = aTurn()
@@ -112,18 +120,20 @@ it("shows one status line in a declined or a cancelled question", () => {
     turn.segments = [{ type: "question", id: question.id }]
     const { container } = renderTurn(turn)
 
+    expect(screen.getByRole("button", { expanded: false }).textContent).toBe(`⊘${word}`)
+    openEnded()
     const message = screen.getByRole("region", { name: "Question message" })
     expect(
       within(message)
         .getAllByRole("status")
         .map((one) => one.textContent),
-    ).toEqual([line])
+    ).toEqual([state])
     expect(actors(container)).toEqual(["User", "Question"])
     cleanup()
   }
 })
 
-it("draws a question of a turn without segments the same way, before the answer", () => {
+it("draws the questions of a turn without segments in their order, before the answer", () => {
   const turn = aTurn({ answer: text("The answer of the turn") })
   const answered = aQuestionStep(turn.id, {
     id: "01QSTEP0000000000000000001",
@@ -142,14 +152,15 @@ it("draws a question of a turn without segments the same way, before the answer"
   turn.attention = [open]
   const { container } = renderTurn(turn)
 
+  expect(actors(container)).toEqual(["User", "Question", "Assistant"])
+  openEnded()
   expect(actors(container)).toEqual(["User", "Question", "User", "Question", "Assistant"])
   const [first, second] = screen.getAllByRole("region", { name: "Question message" })
   within(first as HTMLElement).getByText("First question")
-  expect(first?.nextElementSibling?.textContent).toContain("Blue")
   const choices = within(second as HTMLElement).getAllByRole("listitem")
   expect(choices.map((one) => one.textContent)).toEqual([
-    "PostgresThe server one",
-    "SQLiteRecommended",
+    "1.PostgresThe server one",
+    "2.SQLite recommended",
   ])
   expect(screen.getAllByText("Second question")).toHaveLength(1)
 })
@@ -162,6 +173,7 @@ it("keeps the step order of questions in a turn without segments, whatever their
     aQuestionStep(turn.id, { id: "a", question: "Second question", state: "declined" }),
   ]
   renderTurn(turn)
+  openEnded()
 
   const messages = screen.getAllByRole("region", { name: "Question message" })
   expect(messages.map((one) => one.textContent)).toEqual([
@@ -186,7 +198,7 @@ it("marks a choice whose label ends with (Recommended) where the step names no r
   const choices = within(screen.getByRole("region", { name: "Question message" })).getAllByRole(
     "listitem",
   )
-  expect(choices.map((one) => one.textContent)).toEqual(["PostgresRecommended", "SQLite"])
+  expect(choices.map((one) => one.textContent)).toEqual(["1.Postgres recommended", "2.SQLite"])
 })
 
 const GENERIC_FORM = {
@@ -255,6 +267,7 @@ it("draws every field of a closed form from the trajectory alone", () => {
   turn.shown = [question]
   turn.segments = [{ type: "question", id: question.id }]
   renderTurn(turn)
+  openEnded()
   for (const text of ["Color", "Pick a color", "red", "blue", "Count", "How many"]) {
     expect(screen.getByText(text)).toBeTruthy()
   }
@@ -281,14 +294,15 @@ it.each(["answered", "declined", "cancelled"] as const)(
     turn.segments = [{ type: "question", id: question.id }]
     for (let attempt = 0; attempt < 2; attempt++) {
       renderTurn(JSON.parse(JSON.stringify(turn)))
+      openEnded()
       for (const text of ["Colors", "Red", "Blue", "Own color", "Add another color"]) {
         expect(screen.getByText(text)).toBeTruthy()
       }
-      if (state === "answered") expect(screen.getByText(/Green/)).toBeTruthy()
-      else
-        expect(screen.getByRole("status").textContent).toBe(
-          state === "declined" ? "Dismissed" : "Cancelled",
+      if (state === "answered")
+        expect(screen.getAllByRole("region", { name: "User message" })[1]?.textContent).toContain(
+          "Green",
         )
+      else expect(screen.getByRole("status").textContent).toBe(state)
       cleanup()
     }
   },
@@ -305,6 +319,7 @@ it("names each field of a closed form that has no titles by its key", () => {
   turn.shown = [question]
   turn.segments = [{ type: "question", id: question.id }]
   renderTurn(turn)
+  openEnded()
   expect(screen.getByText("cpu")).toBeTruthy()
   expect(screen.getByText("memory")).toBeTruthy()
 })

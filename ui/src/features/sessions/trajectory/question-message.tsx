@@ -1,30 +1,36 @@
 /**
- * A question the agent asks, as a message of the transcript: the frame and
- * the header of the other messages under the label `Question`, the question
- * as Markdown, and each choice with its description. A form the console has
- * read adds each of its questions. The trajectory form supplies closed forms. The recommended choice has a
- * `Recommended` mark and the agent's reason. The answer is a User
- * message after it, and a declined or cancelled question has one status
- * line. The answer bar above the composer answers an open one.
+ * A question the agent asks, as a message of the transcript (008, rules 38
+ * and 41).
+ *
+ * An open question is a message with the head `◇ Question`: the question as
+ * Markdown, then each choice with its description and the `recommended` tag.
+ * The live question (`live-request.ts`) holds its form in its message, read
+ * from the session's open questions, and answers on the question's own
+ * route. Other open questions show their choices as a plain numbered list,
+ * and a click on one makes it live.
+ *
+ * A question that is over is one folded row of what came of it: `✓ Answered
+ * · <answer>`, `⊘ Declined` or `⊘ Cancelled`. Opened, it shows the whole
+ * question and its choices, then its answer as a User message, or one status
+ * line.
  */
 
-import type { Host, QuestionDto, StepDto } from "@/api"
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
+
+import type { QuestionDto, StepDto } from "@/api"
 import { Markdown } from "@/components/markdown"
-import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/format"
 
 import { MessageBox } from "../console/blocks"
 import { FormCard } from "../console/form-card"
 import { choiceLabel, formFields, formQuestions, questionSteps } from "../console/form-questions"
+import { requestItem, useRequests } from "./live-request"
+import { useRowFold } from "./row-folds"
 
 type QuestionStep = Extract<StepDto, { type: "question" }>
 
-/** Recolours the marker of the shared answer bar with the app's token, in both themes. */
+/** Recolours the marker of the shared form with the app's token, in both themes. */
 const QUESTION_MARKER = "[&_.text-purple-500]:text-question-fg"
-
-const CLOSED: Partial<Record<QuestionStep["state"], string>> = {
-  declined: "Dismissed",
-  cancelled: "Cancelled",
-}
 
 /** One choice as the transcript draws it, with the `(Recommended)` suffix read off its label. */
 interface Choice {
@@ -92,77 +98,131 @@ function partsOf(step: QuestionStep, form: QuestionDto | undefined): Part[] {
   ]
 }
 
-export function QuestionMessage({ step, form }: { step: QuestionStep; form?: QuestionDto }) {
-  const closed = CLOSED[step.state]
-  return (
-    <div data-step-id={step.id} className="space-y-2">
-      <MessageBox actor="Question" text={step.question}>
-        {partsOf(step, form).map((part) => (
-          <div key={part.key} className="mt-1">
-            {part.title ? <strong className="block">{part.title}</strong> : null}
-            {part.description ? <Markdown>{part.description}</Markdown> : null}
-            {part.choices.length > 0 ? (
-              <ul aria-label="Choices" className="mt-1 space-y-1">
-                {part.choices.map((choice) => (
-                  <li
-                    key={choice.id}
-                    className="rounded px-2 py-1 ring-1 ring-inset ring-border/60"
-                  >
-                    <span className="font-medium">{choice.label}</span>
-                    {choice.recommended ? (
-                      <Badge variant="secondary" className="ml-2">
-                        Recommended
-                      </Badge>
-                    ) : null}
-                    {choice.description ? (
-                      <span className="block text-muted-foreground">{choice.description}</span>
-                    ) : null}
-                    {choice.reason ? (
-                      <span className="block text-muted-foreground italic">{choice.reason}</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ))}
-        {closed ? (
-          <p role="status" className="mt-1 font-mono text-xs text-muted-foreground">
-            {closed}
-          </p>
-        ) : null}
-      </MessageBox>
-      {step.state === "answered" && step.answer ? (
-        <MessageBox actor="User" text={step.answer} />
+/** The questions of a message, each with its numbered choices. */
+function Parts({ parts }: { parts: Part[] }) {
+  return parts.map((part) => (
+    <div key={part.key} className="mt-1">
+      {part.title ? <strong className="block">{part.title}</strong> : null}
+      {part.description ? <Markdown>{part.description}</Markdown> : null}
+      {part.choices.length > 0 ? (
+        <ol aria-label="Choices" className="mt-1 space-y-0.5 font-mono text-xs">
+          {part.choices.map((choice, index) => (
+            <li key={choice.id} className="flex gap-2">
+              <span className="shrink-0 text-muted-foreground">{index + 1}.</span>
+              <span className="min-w-0">
+                <span className="text-foreground">{choice.label}</span>
+                {choice.recommended ? <span className="text-primary"> recommended</span> : null}
+                {choice.description ? (
+                  <span className="block text-muted-foreground">{choice.description}</span>
+                ) : null}
+                {choice.reason ? (
+                  <span className="block text-muted-foreground italic">{choice.reason}</span>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ol>
       ) : null}
+    </div>
+  ))
+}
+
+const ENDED: Record<Exclude<QuestionStep["state"], "open">, { mark: string; word: string }> = {
+  answered: { mark: "✓", word: "Answered" },
+  declined: { mark: "⊘", word: "Declined" },
+  cancelled: { mark: "⊘", word: "Cancelled" },
+}
+
+export function QuestionMessage({ step, form }: { step: QuestionStep; form?: QuestionDto }) {
+  if (step.state !== "open") return <EndedQuestion step={step} form={form} />
+  return <OpenQuestion step={step} form={form} />
+}
+
+function OpenQuestion({ step, form }: { step: QuestionStep; form?: QuestionDto }) {
+  const requests = useRequests()
+  const key = { kind: "question", id: step.id } as const
+  const live = requests?.live?.kind === "question" && requests.live.id === step.id
+  const listed = requests?.questions.find((one) => one.id === step.request_id)
+  const card = live && listed ? formQuestions([], [listed])[0] : undefined
+  return (
+    <div
+      data-step-id={step.id}
+      data-item={requestItem(key)}
+      data-live={live || undefined}
+      onClickCapture={() => {
+        if (!live) requests?.select(key)
+      }}
+    >
+      <MessageBox actor="Question" text={step.question}>
+        {card && requests ? (
+          <div className={cn("mt-1", QUESTION_MARKER)}>
+            <FormCard
+              host={requests.host}
+              sessionId={requests.sessionId}
+              question={card}
+              live={requests.open}
+              autoFocus={false}
+              draft={requests.drafts.get(card.id)}
+              onDraft={(draft) => requests.drafts.set(card.id, draft)}
+            />
+          </div>
+        ) : (
+          <Parts parts={partsOf(step, form)} />
+        )}
+      </MessageBox>
     </div>
   )
 }
 
-/**
- * The answer bar of an open question, with its form from the session's open
- * questions. It answers on the question's own route. Until the form is read
- * it draws nothing: the transcript shows the question.
- */
-export function AnswerBar({
-  host,
-  sessionId,
-  step,
-  live,
-  questions,
-}: {
-  host: Host
-  sessionId: string
-  step: QuestionStep
-  live: boolean
-  questions: readonly QuestionDto[]
-}) {
-  const listed = questions.find((one) => one.id === step.request_id)
-  const form = listed ? formQuestions([], [listed])[0] : undefined
-  if (!form) return null
+function EndedQuestion({ step, form }: { step: QuestionStep; form?: QuestionDto }) {
+  const [open, toggle] = useRowFold(`question:${step.id}`)
+  const ended = ENDED[step.state as keyof typeof ENDED]
+  const answer =
+    step.state === "answered" && step.answer
+      ? step.answer
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .join(" · ")
+      : ""
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon
   return (
-    <div className={QUESTION_MARKER}>
-      <FormCard host={host} sessionId={sessionId} question={form} live={live} />
+    <div data-step-id={step.id} data-item={`question:${step.id}`} className="space-y-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={toggle}
+        className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left font-mono text-xs outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span
+          aria-hidden
+          className={step.state === "answered" ? "text-status-done-fg" : "text-muted-foreground"}
+        >
+          {ended.mark}
+        </span>
+        <span className="shrink-0">{ended.word}</span>
+        {answer ? (
+          <span title={answer} className="min-w-0 truncate text-muted-foreground">
+            · {answer}
+          </span>
+        ) : null}
+      </button>
+      {open ? (
+        <>
+          <MessageBox actor="Question" text={step.question}>
+            <Parts parts={partsOf(step, form)} />
+            {step.state !== "answered" ? (
+              <p role="status" className="mt-1 font-mono text-xs text-muted-foreground">
+                {step.state}
+              </p>
+            ) : null}
+          </MessageBox>
+          {step.state === "answered" && step.answer ? (
+            <MessageBox actor="User" text={step.answer} />
+          ) : null}
+        </>
+      ) : null}
     </div>
   )
 }

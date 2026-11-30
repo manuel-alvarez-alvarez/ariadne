@@ -2,21 +2,23 @@
 
 /** The text of the steps that carry it whole, drawn by its kind (spec 015 rule 118). */
 
-import { screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { expect, it } from "vitest"
 
 import type { StepDto } from "@/api"
 import { renderScreen } from "@/test/harness"
 import { anErrorStep, anId, aPermissionStep } from "@/test/trajectory"
 
-import { PermissionCard } from "./permission-card"
-import { StepBody } from "./step-detail"
+import { PermissionBlock } from "./permission-block"
+import { StepDetail } from "./step-detail"
 
 const TURN = "01JTURN00000000000000000001"
 
+/** Draw a step and open its detail under its row. */
 function drawn(step: StepDto) {
-  renderScreen(<StepBody host="local" sessionId="s" step={step} now="2026-11-14T10:01:00Z" />)
-  return document.body
+  renderScreen(<StepDetail host="local" sessionId="s" step={step} now="2026-11-14T10:01:00Z" />)
+  fireEvent.click(document.querySelector("button[data-step-id]") as HTMLElement)
+  return document.querySelector("[data-step-detail]") as HTMLElement
 }
 
 it("draws a note as Markdown", () => {
@@ -58,16 +60,7 @@ it("draws the permission question as Markdown, in its step and in its card", () 
   const step = aPermissionStep(TURN, { question: "Allow **this** call?" })
   const body = drawn(step)
   expect(body.querySelector("strong")?.textContent).toBe("this")
-  renderScreen(
-    <PermissionCard
-      step={step}
-      selected={0}
-      answering={null}
-      onSelect={() => {}}
-      onAnswer={() => {}}
-      onKeyDown={() => false}
-    />,
-  )
+  renderScreen(<PermissionBlock step={step} />)
   expect(screen.getAllByText("this")).toHaveLength(2)
 })
 
@@ -78,16 +71,7 @@ it("draws the permission question as Markdown when it equals the tool title", ()
     tool: { ...base.tool, title: "Allow **this** call?" },
     question: "Allow **this** call?",
   }
-  renderScreen(
-    <PermissionCard
-      step={step}
-      selected={0}
-      answering={null}
-      onSelect={() => {}}
-      onAnswer={() => {}}
-      onKeyDown={() => false}
-    />,
-  )
+  renderScreen(<PermissionBlock step={step} />)
   expect(screen.getByText("this").tagName).toBe("STRONG")
   expect(document.body.textContent).not.toContain("**")
 })

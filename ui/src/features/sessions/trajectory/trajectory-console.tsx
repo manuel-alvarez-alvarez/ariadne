@@ -1,24 +1,33 @@
 /**
- * The turn console: a session drawn from the daemon's trajectory (040) as
- * turns, each a prompt, one activity line and an answer. The session view
- * opens it in place of the console of today behind a hidden URL parameter.
+ * The turn console: a session drawn from the daemon's trajectory (040), in
+ * the layout and the blocks of the terminal console (008, rules 41 to 57).
+ * From top to bottom, at every width: the header, the transcript, the strip
+ * of subagent links, the plan line, the input and two status rows. Only the
+ * transcript scrolls.
  *
  * The daemon folds the events: this pane applies its snapshot and its
  * updates (`store.ts`) and folds nothing. A snapshot, the one a reconnect
  * brings included, replaces the state, so no item shows two times.
  *
- * The composer is the one of today: it sends, queues, cancels, retries and
- * edits a prompt, and lists the agent's slash commands. A pending
- * permission is a card above it, in the dock; Up, Down, 1 to 9 and Enter
- * answer it from the card and from an empty composer. Escape inside the
- * console closes the slash-command list, else cancels a running turn.
+ * The transcript region holds tabs: the main transcript, and each subagent
+ * that a link of the strip or its summary row opened. Each tab is a scroll
+ * box with its own engine (`transcript-box.tsx`), so each keeps its own
+ * place. The input always sends to the session. Escape in a subagent tab
+ * shows main again.
+ *
+ * A pending permission draws its picker under its call, and an open question
+ * holds its form in its message. One request is live (`live-request.ts`): the
+ * oldest pending permission, else the oldest open question, unless a click
+ * made another one live. Up, Down, 1 to 9 and Enter answer the live
+ * permission from an empty input. While the live request is out of view, a
+ * waiting row shows it on a click, and the first answer key only shows it. A
+ * click on an option answers through the guards of 008, rule 48: with two or
+ * more pending it only picks, and with its call out of view it only shows
+ * the call.
  *
  * A scroll to the top loads the older whole turns. The transcript moves
  * only when the reader moves it, or while the view follows the newest
- * output at the end (`scroll-engine.ts`): content that loads above, a step
- * that ends and a block that opens or closes keep the rows in view where they
- * were. `Jump to latest` shows once the reader scrolls away, marked `New
- * output` once new content arrives under the view.
+ * output at the end (`scroll-engine.ts`).
  *
  * Expand opens the console in a modal, and Collapse brings it back. Each
  * mounts a new pane, as a change of tab does, so the pane keeps its view in
@@ -29,7 +38,7 @@
  */
 
 import { skipToken, useQuery } from "@tanstack/react-query"
-import { ArrowDownIcon, Maximize2Icon, Minimize2Icon, RotateCcwIcon } from "lucide-react"
+import { Maximize2Icon, Minimize2Icon, RotateCcwIcon } from "lucide-react"
 import {
   type KeyboardEvent,
   useCallback,
@@ -38,7 +47,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react"
 import { toast } from "sonner"
 
@@ -51,7 +59,9 @@ import {
   qk,
   type SessionDto,
   type SessionStatus,
+  type StepDto,
   type TrajectorySnapshotDto,
+  type TurnDto,
   unwrap,
 } from "@/api"
 import { IconButton } from "@/components/icon-button"
@@ -71,6 +81,7 @@ import {
   updateViewState,
   watchViewState,
 } from "../console/console-view-state"
+import type { FormDraft } from "../console/form-card"
 import { listQuestions } from "../console/form-questions"
 import {
   elapsedSeconds,
@@ -79,17 +90,23 @@ import {
   HistoryLine,
   StreamStatusLine,
 } from "../console/status"
-import type { PermissionOption } from "../console/transcript"
 import { SwitchSessionDialog, useResumeAction } from "../session-actions"
 import { isLiveStatus } from "../session-display"
-import { TrajectoryDock } from "./dock-slot"
 import { TrajectoryFind } from "./find-slot"
-import { StepWorkspace } from "./full-view"
-import { PermissionCard } from "./permission-card"
+import { LaneContext, type Lanes } from "./lane-context"
+import { LaneTab, laneViewKey } from "./lane-transcript"
+import {
+  firstPick,
+  liveRequest,
+  type PermissionStep,
+  type RequestKey,
+  type Requests,
+  RequestsContext,
+  requestItem,
+} from "./live-request"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
-import { AnswerBar } from "./question-message"
-import { ViewKeyContext } from "./row-folds"
 import { runSteps } from "./run-order"
+import { segmentsOf } from "./run-summary"
 import { ScrollEngine, type ScrollPlace } from "./scroll-engine"
 import { ConsoleSubtitle, TrajectoryStatus } from "./status-slot"
 import { groupSteps } from "./step-groups"
@@ -105,16 +122,18 @@ import {
   pendingPermissions,
   prependTurns,
   queuePrompt,
+  type StepPage,
   shownTurns,
   type TrajectoryState,
 } from "./store"
 import { StreamGrowthContext } from "./stream-growth"
-import { stripSubagents } from "./subagent-strip"
+import { runningSubagents, SubagentStrip, stripSubagents } from "./subagent-strip"
 import {
   type ConsoleStreamStatus,
   TrajectoryStream,
   trajectoryStreamUrl,
 } from "./trajectory-stream"
+import { TranscriptBox } from "./transcript-box"
 import { type PageLoad, TurnView } from "./turn-view"
 
 /** Numbers the sends of every console, so a refused send never shares an id with a new one. */
@@ -126,6 +145,10 @@ const TOP_SLACK_PX = 8
 const IDLE: PageLoad = { state: "idle" }
 
 const NO_PLANS: readonly Plan[] = []
+
+const NO_STEPS: Readonly<Record<string, StepDto>> = {}
+
+type SubagentStep = Extract<StepDto, { type: "subagent" }>
 
 type ConsoleProps = {
   /** The host the session runs on: its stream and every post go there. */
@@ -175,11 +198,13 @@ export function TrajectoryConsole({ autoFocus, className, ...props }: ConsolePro
   )
 }
 
-/** Open folds from the kept fold preferences: a fold is open where it is kept unfolded. */
+/**
+ * Open folds from the kept fold preferences: a fold is open where it is kept
+ * unfolded, and closed where it is kept folded. A fold with no preference is
+ * not in the record, so its block decides.
+ */
 function openFolds(blockFolds: Record<string, boolean>): Record<string, boolean> {
-  return Object.fromEntries(
-    Object.entries(blockFolds).flatMap(([id, folded]) => (folded ? [] : [[id, true]])),
-  )
+  return Object.fromEntries(Object.entries(blockFolds).map(([id, folded]) => [id, !folded]))
 }
 
 function TrajectoryPane({
@@ -232,20 +257,48 @@ function TrajectoryPane({
   }
   // A send that fails after this pane replaced another lands in the retained
   // state, and this pane follows it.
+  // So does an answer on its way, and each permission the session showed.
   useEffect(() => {
-    const read = () => setFailed(readViewState(key).failed)
+    const read = () => {
+      const kept = readViewState(key)
+      setFailed(kept.failed)
+      setAnswering(kept.answering ?? null)
+      setSeen(kept.permissions ?? NO_STEPS)
+    }
     read()
     return watchViewState(key, read)
   }, [key])
-  const [selected, setSelected] = useState(0)
-  const [answering, setAnswering] = useState<string | null>(null)
+  /** The draft of each question's form, by question id. */
+  const drafts = useRef(new Map<string, FormDraft>())
+  /** The permission whose Enter was refused, because the box cannot show its call with its pick. */
+  const [blocked, setBlocked] = useState<string | null>(null)
+  /** The pick of each pending permission, by step id; a new one starts on `firstPick`. */
+  const [picks, setPicks] = useState<Readonly<Record<string, number>>>({})
+  /**
+   * The answer on its way: the permission it answers and the option. It holds
+   * every other answer back until that permission closes or the post fails:
+   * the daemon has one receiver, so a second post would answer something else.
+   */
+  const [answering, setAnswering] = useState<{ permission: string; option: string } | null>(
+    () => readViewState(key).answering ?? null,
+  )
+  /** Each permission step the session showed, by id: a subagent's call finds its answer here. */
+  const [seen, setSeen] = useState<Readonly<Record<string, StepDto>>>(
+    () => readViewState(key).permissions ?? NO_STEPS,
+  )
+  /** The request a click made live, while it is open. */
+  const [chosen, setChosen] = useState<RequestKey>()
+  /** The subagents opened as tabs, and the one that shows: none for main. */
+  const [lanes, setLanes] = useState<SubagentStep[]>([])
+  const [tab, setTab] = useState<string | null>(null)
+  const tabRef = useRef(tab)
+  tabRef.current = tab
+  /** The live request is out of view of the tab that shows. */
+  const [away, setAway] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [switchOpen, setSwitchOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
   const root = useRef<HTMLDivElement>(null)
-  const log = useRef<HTMLDivElement>(null)
-  const rows = useRef<HTMLDivElement>(null)
-  const spacer = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const caret = useRef<number | null>(null)
   /** The place a pane mounted again puts back, once it loaded back to the oldest turn kept. */
@@ -257,7 +310,6 @@ function TrajectoryPane({
     restore.current = keptRestore(readViewState(key))
   }
   const engine = engineRef.current
-  const scroll = useSyncExternalStore(engine.subscribe, engine.state)
   /** True from a stream update until the transcript is drawn with it. */
   const streamed = useRef(false)
   /** A block that grows from the stream after its update, such as a step detail read again. */
@@ -307,6 +359,11 @@ function TrajectoryPane({
     setQuestionsError(null)
     asked.current.clear()
     setHistory({ state: "idle" })
+    setLanes([])
+    setTab(null)
+    setChosen(undefined)
+    setPicks({})
+    drafts.current.clear()
     generation.current += 1
     if (baseUrl === null) {
       setStreamStatus("reconnecting")
@@ -386,22 +443,51 @@ function TrajectoryPane({
   }, [startedAt])
 
   const permissions = live ? pendingPermissions(state) : []
-  const pending = permissions.at(-1)
-  const dockQuestions = openQuestions(state)
-  const pendingId = pending?.id
-  // A new permission starts on its first option, with nobody answering it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new permission resets the pick
+  const questionSteps = openQuestions(state)
+  const liveKey = liveRequest(chosen, permissions, questionSteps)
+  const livePermission =
+    liveKey?.kind === "permission" ? permissions.find((one) => one.id === liveKey.id) : undefined
+  const pickOf = (step: PermissionStep) => picks[step.id] ?? firstPick(step.options)
+  const pick = livePermission ? pickOf(livePermission) : -1
+  // An answer on its way holds until its permission closes, whatever is live.
+  // It ends once a snapshot came and no longer lists its permission as pending.
+  const answered =
+    answering !== null &&
+    sessionState !== undefined &&
+    !permissions.some((one) => one.id === answering.permission)
   useEffect(() => {
-    setSelected(0)
-    setAnswering(null)
-  }, [pendingId])
+    if (answered) updateViewState(keyRef.current, { answering: null })
+  }, [answered])
+
+  // Each permission the session shows is kept, at its newest version: the
+  // stream's over a page read, and a closed one over a pending one, as a page
+  // that answers late can hold a permission from before its answer.
+  useEffect(() => {
+    const kept = readViewState(keyRef.current).permissions ?? NO_STEPS
+    const next: Record<string, StepDto> = { ...kept }
+    let changed = false
+    const take = (step: StepDto) => {
+      if (step.type !== "permission") return
+      const held = next[step.id]
+      if (held === step) return
+      if (held?.type === "permission" && held.state !== "pending" && step.state === "pending")
+        return
+      next[step.id] = step
+      changed = true
+    }
+    for (const turn of state.turns) for (const step of state.pages[turn.id]?.steps ?? []) take(step)
+    for (const turn of state.turns)
+      for (const step of [...turn.steps, ...turn.attention]) take(step)
+    if (changed) updateViewState(keyRef.current, { permissions: next })
+  }, [state.turns, state.pages])
 
   const commands = (sessionState?.commands ?? []).map((command) => ({
     name: command.name,
     description: command.description,
     hint: command.hint ?? undefined,
   }))
-  const suggestions = live && !pending && !dismissed ? suggest(commands, draft, cursor) : undefined
+  const suggestions =
+    live && !livePermission && !dismissed ? suggest(commands, draft, cursor) : undefined
   const pickedSuggestion = Math.min(suggested, Math.max((suggestions?.length ?? 1) - 1, 0))
 
   // A stream update is drawn: what it grows under a held view is new output.
@@ -411,18 +497,6 @@ function TrajectoryPane({
     streamed.current = false
     engine.noteStream()
   }, [engine, state])
-
-  // The engine watches the transcript box while it is drawn. A new session
-  // draws a new box.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new key draws a new box
-  useLayoutEffect(() => {
-    engine.attach(log.current, rows.current, spacer.current)
-    return () => engine.attach(null, null, null)
-  }, [engine, key])
-
-  function jumpToLatest() {
-    engine.follow()
-  }
 
   const loadOlder = useCallback(async () => {
     // The page starts at the history read whole, not at an older turn the
@@ -474,8 +548,7 @@ function TrajectoryPane({
   // puts the reader's place back, so the place holds the same turns.
   useLayoutEffect(() => {
     const back = restore.current
-    const el = log.current
-    if (!back || !el || !state.session) return
+    if (!back || tab !== null || !state.session) return
     // Wait for the open folds to take up their space.
     const read = shownTurns(state).every(
       (turn) => !open[turn.id] || (state.pages[turn.id] && loads[turn.id]?.state === "idle"),
@@ -554,18 +627,73 @@ function TrajectoryPane({
     }
   }, [state, open, loads, loadSteps])
 
-  /** Open or close a fold, a turn's or a plan's, and keep it for this session. */
-  const toggleFold = useCallback((id: string) => {
+  /**
+   * Open or close a fold, a turn's, a run's or a plan's, and keep it for this
+   * session. `shown` is whether the block shows it open now, where its block
+   * opens it by default.
+   */
+  const toggleFold = useCallback((id: string, shown?: boolean) => {
     setOpen((current) => {
-      const opened = !current[id]
+      const opened = !(shown ?? current[id] === true)
       const kept = readViewState(keyRef.current).blockFolds
       updateViewState(keyRef.current, { blockFolds: { ...kept, [id]: !opened } })
       return { ...current, [id]: opened }
     })
   }, [])
 
+  /**
+   * Show a tab, main (`null`) or a subagent's, then do `then` once its box is
+   * shown and its place is back.
+   */
+  const showTab = useCallback((tab: string | null, then: () => void) => {
+    if (tabRef.current === tab) {
+      then()
+      return
+    }
+    setTab(tab)
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => then())
+    else setTimeout(then)
+  }, [])
+  const showMain = useCallback((then: () => void) => showTab(null, then), [showTab])
+
+  /** The scroll engine of each subagent tab, by subagent id. */
+  const laneEngines = useRef(new Map<string, ScrollEngine>())
+  const laneEngine = useCallback((subagentId: string) => {
+    let found = laneEngines.current.get(subagentId)
+    if (!found) {
+      found = new ScrollEngine(laneViewKey(keyRef.current, subagentId))
+      laneEngines.current.set(subagentId, found)
+    }
+    return found
+  }, [])
+
+  const [laneData, setLaneData] = useState<{
+    turns: TurnDto[]
+    pages: Record<string, StepPage>
+  } | null>(null)
+  const onLaneLoaded = useCallback(
+    (turns: TurnDto[], pages: Record<string, StepPage>) => setLaneData({ turns, pages }),
+    [],
+  )
+  const laneReveal = useRef<((id: string) => void) | null>(null)
+  useEffect(() => {
+    if (tab === null) setLaneData(null)
+  }, [tab])
+
   const revealMatch = useCallback(
     (id: string) => {
+      const laneId = tabRef.current
+      if (laneId !== null) {
+        laneReveal.current?.(id)
+        requestAnimationFrame(() =>
+          laneEngine(laneId).reveal(
+            laneData?.turns.some((turn) => id.startsWith(`${turn.id}:`))
+              ? `data-turn-id=${id.slice(0, id.indexOf(":"))}`
+              : `data-step-id=${id}`,
+          ),
+        )
+        return
+      }
       const state = latest.current
       const turn = state.turns.find(
         (turn) =>
@@ -583,10 +711,17 @@ function TrajectoryPane({
       const blocks = { ...kept.blockFolds, [turn.id]: false }
       const rows = { ...kept.rowFolds }
       const steps = foldSteps(turn, state.pages[turn.id]).steps
-      for (const segment of turn.segments) {
+      // A turn with no segments splits its steps as the transcript draws it.
+      const segments = turn.segments.length
+        ? turn.segments
+        : segmentsOf(
+            steps.filter((step) => step.type !== "permission" || step.state !== "pending"),
+            turn.state === "running",
+          )
+      for (const segment of segments) {
         if (
           segment.type === "run" &&
-          runSteps(steps, segment, turn.segments).some((step) => step.id === id)
+          runSteps(steps, segment, segments).some((step) => step.id === id)
         )
           blocks[segment.id] = false
       }
@@ -605,19 +740,21 @@ function TrajectoryPane({
       updateViewState(key, { blockFolds: blocks, rowFolds: rows })
       setOpen(openFolds(blocks))
       // The match shows once its folds open and their rows load.
-      engine.reveal(
-        id.startsWith(`${turn.id}:`) ? `data-turn-id=${turn.id}` : `data-step-id=${id}`,
-        (node) => {
-          for (const old of log.current?.querySelectorAll("[data-find-match]") ?? []) {
-            old.removeAttribute("data-find-match")
-            old.classList.remove("ring-2", "ring-ring")
-          }
-          node.setAttribute("data-find-match", "true")
-          node.classList.add("ring-2", "ring-ring")
-        },
+      showMain(() =>
+        engine.reveal(
+          id.startsWith(`${turn.id}:`) ? `data-turn-id=${turn.id}` : `data-step-id=${id}`,
+          (node) => {
+            for (const old of root.current?.querySelectorAll("[data-find-match]") ?? []) {
+              old.removeAttribute("data-find-match")
+              old.classList.remove("ring-2", "ring-ring")
+            }
+            node.setAttribute("data-find-match", "true")
+            node.classList.add("ring-2", "ring-ring")
+          },
+        ),
       )
     },
-    [engine],
+    [engine, showMain, laneEngine, laneData],
   )
 
   const earlierSteps = useCallback(
@@ -688,15 +825,30 @@ function TrajectoryPane({
     updateViewState(owner, { failed: change(readViewState(owner).failed) })
   }
 
+  /**
+   * True where a permission waits: the daemon takes any text sent then as the
+   * answer of the permission (text that names no option cancels it), so no
+   * text is sent past the guards of 008, rule 48. It says so, and the text stays.
+   */
+  function heldForPermission(): boolean {
+    if (permissions.length === 0) return false
+    toast.error("A permission waits for an answer", {
+      description: "Answer it in the transcript first: text sent now would answer it.",
+    })
+    return true
+  }
+
   function send() {
     const text = draft
     if (!live || text.trim().length === 0) return
+    if (heldForPermission()) return
     edit("", 0)
     dispatch(text)
     field.current?.focus()
   }
 
   function retry(one: FailedSend) {
+    if (heldForPermission()) return
     changeFailed(keyRef.current, (now) => now.filter((other) => other.id !== one.id))
     dispatch(one.text)
   }
@@ -729,27 +881,164 @@ function TrajectoryPane({
     )
   }, [host, sessionId])
 
-  function answer(option: PermissionOption) {
-    setAnswering(option.id)
-    post(option.id).catch((error) => {
-      setAnswering(null)
+  function answer(permission: string, optionId: string) {
+    // Kept with the session, so a pane mounted again holds it too.
+    const owner = keyRef.current
+    updateViewState(owner, { answering: { permission, option: optionId } })
+    post(optionId).catch((error) => {
+      if (readViewState(owner).answering?.permission === permission)
+        updateViewState(owner, { answering: null })
       toast.error("Could not answer the permission", { description: describeError(error) })
     })
   }
 
-  /** The permission's keys: Up, Down and 1 to 9 select, Enter answers. True when taken. */
+  /** The box of the tab that shows. */
+  function shownBox(): HTMLElement | null {
+    return root.current?.querySelector<HTMLElement>('[role="log"][data-active]') ?? null
+  }
+
+  /** Where a request is drawn in the tab that shows: the box, and its call or its message. */
+  function placeOf(request: RequestKey) {
+    const box = shownBox()
+    const item = box?.querySelector(`[data-item="${CSS.escape(requestItem(request))}"]`)
+    if (!box || !item) return undefined
+    const target =
+      request.kind === "permission" ? (item.querySelector("[data-request-call]") ?? item) : item
+    return { item, at: target.getBoundingClientRect(), view: box.getBoundingClientRect() }
+  }
+
+  /**
+   * Whether the live permission's call and its picked option fit the box
+   * together (`tall` where they cannot), and whether both are in view now.
+   */
+  function pickFit(request: RequestKey, picked: number): "in" | "away" | "tall" {
+    const place = placeOf(request)
+    if (!place) return "away"
+    const { item, at, view } = place
+    const option = picked >= 0 ? item.querySelectorAll('[role="option"]')[picked] : undefined
+    const bottom = Math.max(at.bottom, option?.getBoundingClientRect().bottom ?? at.bottom)
+    if (bottom - at.top > view.height + 1) return "tall"
+    return at.top >= view.top - 1 && bottom <= view.bottom + 1 ? "in" : "away"
+  }
+
+  /** The tab a request draws in: the lane of its call, else main. */
+  function laneOfRequest(request: RequestKey): string | null {
+    const step =
+      request.kind === "permission"
+        ? permissions.find((one) => one.id === request.id)
+        : questionSteps.find((one) => one.id === request.id)
+    if (!step) return null
+    const lane =
+      step.lane !== "main"
+        ? step.lane
+        : step.type === "permission"
+          ? (step.subagent?.id ?? "main")
+          : "main"
+    return lane === "main" ? null : lane
+  }
+
+  /** True where the call of a permission is taller than the box, so it can never be whole in it. */
+  function tallCall(request: RequestKey): boolean {
+    const place = placeOf(request)
+    return place !== undefined && place.at.height > place.view.height + 1
+  }
+
+  /**
+   * Whether a request is in view of the tab that shows: for a permission, its
+   * call, whole, or a part of it where the call is taller than the box; for a
+   * question, any part of its message.
+   */
+  function inView(request: RequestKey): boolean {
+    const place = placeOf(request)
+    if (!place) return false
+    const { at, view } = place
+    if (request.kind === "question" || tallCall(request))
+      return at.bottom > view.top && at.top < view.bottom
+    return at.top >= view.top - 1 && at.bottom <= view.bottom + 1
+  }
+
+  /**
+   * Show a request in the tab of its call, near the top of the box: the call
+   * of a permission, so its picked option shows under it, else the message
+   * of a question.
+   */
+  function reveal(request: RequestKey) {
+    const target =
+      request.kind === "permission"
+        ? `data-request-call=${request.id}`
+        : `data-item=${requestItem(request)}`
+    const lane = laneOfRequest(request)
+    if (lane === null) {
+      showMain(() => engine.reveal(target))
+      return
+    }
+    const subagent =
+      lanes.find((one) => one.subagent_id === lane) ??
+      state.subagents.find((one) => one.subagent_id === lane)
+    if (!subagent) {
+      showMain(() => engine.reveal(target))
+      return
+    }
+    setLanes((now) =>
+      now.some((one) => one.subagent_id === lane)
+        ? now
+        : [...now, { ...subagent, type: "subagent" } as SubagentStep],
+    )
+    showTab(lane, () => laneEngine(lane).reveal(target))
+  }
+
+  /**
+   * A click on an option of a pending permission (008, rule 48): it makes the
+   * permission live and picks the option. With two or more pending it sends
+   * nothing, and with its call out of view it shows the call and sends
+   * nothing. Else it answers with the option.
+   */
+  function choose(step: PermissionStep, index: number) {
+    const key = { kind: "permission", id: step.id } as const
+    setChosen(key)
+    setPicks((now) => ({ ...now, [step.id]: index }))
+    if (permissions.length >= 2) return
+    // A call taller than the box is never whole in it: a click on an option in view answers.
+    if (!tallCall(key) && !inView(key)) {
+      reveal(key)
+      return
+    }
+    const option = step.options[index]
+    if (option && answering === null) answer(step.id, option.id)
+  }
+
+  /**
+   * The live permission's keys from an empty input: Up, Down and 1 to 9 pick,
+   * Enter answers. While the permission is out of view, the first of them only
+   * shows it. With two or more pending, Enter sends nothing. True when taken.
+   */
   function pickKey(event: KeyboardEvent): boolean {
-    if (!pending || answering !== null || pending.options.length === 0) return false
-    const count = pending.options.length
-    if (event.key === "ArrowUp") setSelected((index) => (index + count - 1) % count)
-    else if (event.key === "ArrowDown") setSelected((index) => (index + 1) % count)
-    else if (/^[1-9]$/.test(event.key) && Number(event.key) <= count)
-      setSelected(Number(event.key) - 1)
-    else if (event.key === "Enter") {
-      const option = pending.options[selected]
-      if (option) answer({ id: option.id, name: option.name })
-    } else return false
+    const step = livePermission
+    if (!step || answering !== null || step.options.length === 0) return false
+    const count = step.options.length
+    const digit = /^[1-9]$/.test(event.key) && Number(event.key) <= count
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown" && event.key !== "Enter" && !digit)
+      return false
     event.preventDefault()
+    const key = { kind: "permission", id: step.id } as const
+    const fit = pickFit(key, pick)
+    if (fit === "away") {
+      reveal(key)
+      return true
+    }
+    const set = (index: number) => {
+      setBlocked(null)
+      setPicks((now) => ({ ...now, [step.id]: index }))
+    }
+    if (event.key === "ArrowUp") set(pick <= 0 ? count - 1 : pick - 1)
+    else if (event.key === "ArrowDown") set(pick < 0 ? 0 : (pick + 1) % count)
+    else if (digit) set(Number(event.key) - 1)
+    // Enter never answers a call that the box cannot show with its pick.
+    else if (fit === "tall") setBlocked(step.id)
+    else if (permissions.length < 2) {
+      const option = step.options[pick]
+      if (option) answer(step.id, option.id)
+    }
     return true
   }
 
@@ -784,12 +1073,21 @@ function TrajectoryPane({
   }
 
   // Escape is claimed on the console's own element, before the pane around it hears of it.
-  const escapeKeys = useRef({ running, cancel, suggesting: false, dismiss: () => {} })
+  const escapeKeys = useRef({
+    running,
+    cancel,
+    suggesting: false,
+    dismiss: () => {},
+    lane: false,
+    closeLane: () => {},
+  })
   escapeKeys.current = {
     running,
     cancel,
     suggesting: suggestions !== undefined,
     dismiss: () => setDismissed(true),
+    lane: tab !== null,
+    closeLane: () => setTab(null),
   }
   useEffect(() => {
     const el = root.current
@@ -809,7 +1107,9 @@ function TrajectoryPane({
           ?.focus()
         return
       }
+      // Escape in a subagent tab shows main, and cancels nothing.
       if (escapeKeys.current.suggesting) escapeKeys.current.dismiss()
+      else if (escapeKeys.current.lane) escapeKeys.current.closeLane()
       else if (escapeKeys.current.running) escapeKeys.current.cancel()
     }
     el.addEventListener("keydown", onKey)
@@ -839,11 +1139,7 @@ function TrajectoryPane({
   )
 
   const nowIso = new Date(now).toISOString()
-  const waiting =
-    pending !== undefined ||
-    state.turns.some((turn) =>
-      turn.attention.some((step) => step.type === "question" && step.state === "open"),
-    )
+  const waiting = permissions.length > 0 || questionSteps.length > 0
   const shown = shownTurns(state)
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
@@ -851,6 +1147,74 @@ function TrajectoryPane({
   const runningTool = runningTurn?.steps.findLast(
     (step) => step.type === "tool_call" && (step.status === "running" || step.status === "pending"),
   )
+
+  const lane = lanes.find((one) => one.subagent_id === tab)
+  const lanesValue = useMemo<Lanes>(
+    () => ({
+      lane,
+      showLane: (step) => {
+        setLanes((now) =>
+          now.some((one) => one.subagent_id === step.subagent_id) ? now : [...now, step],
+        )
+        setTab(step.subagent_id)
+      },
+      closeLane: () => setTab(null),
+    }),
+    [lane],
+  )
+
+  const answers = useMemo(
+    () =>
+      Object.values(seen).filter(
+        (step): step is PermissionStep => step.type === "permission" && step.state === "answered",
+      ),
+    [seen],
+  )
+  const requests: Requests = {
+    host,
+    sessionId,
+    open: live,
+    live: liveKey,
+    pending: permissions,
+    pick,
+    answering,
+    answers: answers,
+    blocked,
+    drafts: drafts.current,
+    questions,
+    select: setChosen,
+    choose,
+  }
+
+  // The live request out of view of the tab that shows has a waiting row: on
+  // each drawing, on each scroll of a tab and on each change of its rows.
+  const liveItem = liveKey ? requestItem(liveKey) : undefined
+  const checkAway = useRef(() => {})
+  checkAway.current = () => setAway(liveKey !== undefined && !inView(liveKey))
+  // Each drawing can move the request.
+  useLayoutEffect(() => checkAway.current())
+  useEffect(() => {
+    const element = root.current
+    if (!element || liveItem === undefined) return
+    // A scroll checks once a frame; with no frames to wait for, at once.
+    const frames = typeof requestAnimationFrame === "function"
+    let frame = 0
+    const onScroll = () => {
+      if (!frames) return checkAway.current()
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => checkAway.current())
+    }
+    element.addEventListener("scroll", onScroll, true)
+    // A tab can draw the request after the pane did, as a subagent's lane
+    // that loads: a change of the rows checks again.
+    const rows = typeof MutationObserver === "undefined" ? null : new MutationObserver(onScroll)
+    rows?.observe(element, { childList: true, subtree: true })
+    return () => {
+      if (frames) cancelAnimationFrame(frame)
+      element.removeEventListener("scroll", onScroll, true)
+      rows?.disconnect()
+    }
+  }, [liveItem])
 
   return (
     <div
@@ -861,7 +1225,7 @@ function TrajectoryPane({
         className,
       )}
     >
-      <div className="relative flex items-center gap-3 border-b px-3 py-1.5 font-mono text-xs text-muted-foreground">
+      <div className="relative flex shrink-0 items-center gap-3 border-b px-3 py-1.5 font-mono text-xs text-muted-foreground">
         <div className="flex min-w-0 flex-1 flex-col">
           <span role="status" className="flex min-w-0 items-center gap-3">
             <StreamStatusLine status={streamStatus} error={streamError} />
@@ -869,8 +1233,8 @@ function TrajectoryPane({
           <ConsoleSubtitle title={sessionState?.title} />
         </div>
         <TrajectoryFind
-          turns={shown}
-          pages={state.pages}
+          turns={tab !== null && laneData ? laneData.turns : shown}
+          pages={tab !== null && laneData ? laneData.pages : state.pages}
           forms={forms}
           older={state.hasOlder}
           loading={history.state === "loading"}
@@ -894,128 +1258,107 @@ function TrajectoryPane({
           </Button>
         ) : null}
       </div>
-      <HistoryLine history={history} onRetry={() => void loadOlder()} />
-      <StepWorkspace
-        key={key}
-        host={host}
-        sessionId={sessionId}
-        trajectory={state}
-        className="relative flex min-h-0 flex-1 flex-col"
-        footer={
-          <TrajectoryDock subagents={strip}>
+      <LaneContext.Provider value={lanesValue}>
+        <RequestsContext.Provider value={requests}>
+          {/* The transcript, the strip and the plan share the height the input leaves. */}
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <TranscriptBox
+                engine={engine}
+                viewKey={key}
+                active={tab === null}
+                label="Console transcript"
+                onScroll={(box) => {
+                  if (box.scrollTop <= TOP_SLACK_PX) void loadOlder()
+                }}
+              >
+                <HistoryLine history={history} onRetry={() => void loadOlder()} />
+                <StreamGrowthContext.Provider value={noteStreamed}>
+                  {shown.map((turn) => (
+                    <TurnView
+                      key={turn.id}
+                      host={host}
+                      sessionId={sessionId}
+                      turn={turn}
+                      page={state.pages[turn.id]}
+                      load={loads[turn.id] ?? IDLE}
+                      open={open[turn.id] === true}
+                      now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
+                      plans={finished.get(turn.id) ?? NO_PLANS}
+                      folds={open}
+                      onToggle={toggleFold}
+                      onEarlier={earlierSteps}
+                      forms={forms}
+                    />
+                  ))}
+                  {state.queued.map((prompt) => (
+                    <div key={prompt.id} data-block="prompt">
+                      <PromptBox text={prompt.text} queued />
+                    </div>
+                  ))}
+                  {questionsError ? (
+                    <div
+                      role="alert"
+                      className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
+                    >
+                      Could not read the open questions: {questionsError}
+                      <IconButton
+                        size="icon-xs"
+                        icon={<RotateCcwIcon />}
+                        label="Retry"
+                        onClick={readQuestions}
+                      />
+                    </div>
+                  ) : null}
+                  {failed.map((one) => (
+                    <FailedMessage
+                      key={one.id}
+                      one={one}
+                      onRetry={() => retry(one)}
+                      onEdit={() => editFailed(one)}
+                    />
+                  ))}
+                </StreamGrowthContext.Provider>
+              </TranscriptBox>
+              {lanes.map((one) => (
+                <LaneTab
+                  key={one.subagent_id}
+                  engine={laneEngine(one.subagent_id)}
+                  host={host}
+                  sessionId={sessionId}
+                  viewKey={key}
+                  subagent={one}
+                  live={state.children}
+                  active={tab === one.subagent_id}
+                  onLoaded={tab === one.subagent_id ? onLaneLoaded : undefined}
+                  revealRef={tab === one.subagent_id ? laneReveal : undefined}
+                />
+              ))}
+              {away && liveKey ? (
+                <button
+                  type="button"
+                  data-waiting-row
+                  onClick={() => reveal(liveKey)}
+                  className="absolute bottom-2 left-3 cursor-pointer rounded-md border border-status-warn/60 bg-background px-2 py-1 font-mono text-xs text-status-warn-fg shadow-md hover:bg-muted"
+                >
+                  <span aria-hidden>◇ </span>
+                  {liveKey.kind} waiting
+                </button>
+              ) : null}
+            </div>
+            <SubagentStrip subagents={strip} />
             {docked ? (
               <PlanLine
                 plan={docked}
                 open={open[planFoldId(docked)] === true}
                 onToggle={() => toggleFold(planFoldId(docked))}
+                className="max-h-[50%] shrink-0 overflow-hidden border-t px-3 py-0.5"
+                windowed
               />
             ) : null}
-            {pending ? (
-              <PermissionCard
-                step={pending}
-                selected={selected}
-                answering={answering}
-                onSelect={setSelected}
-                onAnswer={answer}
-                onKeyDown={pickKey}
-              />
-            ) : null}
-            {dockQuestions.map((step) => (
-              <AnswerBar
-                key={step.id}
-                host={host}
-                sessionId={sessionId}
-                step={step}
-                live={live}
-                questions={questions}
-              />
-            ))}
-          </TrajectoryDock>
-        }
-      >
-        <div
-          ref={log}
-          role="log"
-          aria-label="Console transcript"
-          className="min-h-0 flex-1 overflow-y-auto px-3 py-2 [overflow-anchor:none]"
-          onScroll={(event) => {
-            engine.scrolled()
-            if (event.currentTarget.scrollTop <= TOP_SLACK_PX) void loadOlder()
-          }}
-          onClickCapture={(event) => {
-            // A block the reader opens or closes keeps its head row in place,
-            // and so does a text whose folded lines the reader shows.
-            const target = event.target as Element
-            const head =
-              target.closest("[aria-expanded]") ??
-              target.closest("[data-fold-control]")?.closest("[data-section]")
-            if (head && event.currentTarget.contains(head)) engine.hold(head)
-          }}
-        >
-          <div ref={rows} className="space-y-3">
-            <ViewKeyContext.Provider value={key}>
-              <StreamGrowthContext.Provider value={noteStreamed}>
-                {shown.map((turn) => (
-                  <TurnView
-                    key={turn.id}
-                    host={host}
-                    sessionId={sessionId}
-                    turn={turn}
-                    page={state.pages[turn.id]}
-                    load={loads[turn.id] ?? IDLE}
-                    open={open[turn.id] === true}
-                    now={turn.state === "running" ? nowIso : (turn.ended_at ?? turn.started_at)}
-                    plans={finished.get(turn.id) ?? NO_PLANS}
-                    folds={open}
-                    onToggle={toggleFold}
-                    onEarlier={earlierSteps}
-                    forms={forms}
-                  />
-                ))}
-                {state.queued.map((prompt) => (
-                  <div key={prompt.id} data-block="prompt">
-                    <PromptBox text={prompt.text} queued />
-                  </div>
-                ))}
-                {questionsError ? (
-                  <div
-                    role="alert"
-                    className="flex items-center gap-2 rounded-md border border-status-danger/40 px-3 py-1 font-mono text-xs text-status-danger-fg"
-                  >
-                    Could not read the open questions: {questionsError}
-                    <IconButton
-                      size="icon-xs"
-                      icon={<RotateCcwIcon />}
-                      label="Retry"
-                      onClick={readQuestions}
-                    />
-                  </div>
-                ) : null}
-                {failed.map((one) => (
-                  <FailedMessage
-                    key={one.id}
-                    one={one}
-                    onRetry={() => retry(one)}
-                    onEdit={() => editFailed(one)}
-                  />
-                ))}
-              </StreamGrowthContext.Provider>
-            </ViewKeyContext.Provider>
           </div>
-          {/* The room a held block needs where the rows under it are too short. */}
-          <div ref={spacer} aria-hidden />
-        </div>
-        {scroll.following ? null : (
-          <IconButton
-            variant="secondary"
-            icon={<ArrowDownIcon />}
-            label="Jump to latest"
-            mark={scroll.newOutput ? "New output" : undefined}
-            onClick={jumpToLatest}
-            className="absolute right-3 bottom-2 shadow-md"
-          />
-        )}
-      </StepWorkspace>
+        </RequestsContext.Provider>
+      </LaneContext.Provider>
       <Composer
         fieldRef={field}
         menu={menu}
@@ -1046,6 +1389,7 @@ function TrajectoryPane({
             : undefined
         }
         waiting={waiting}
+        agents={runningSubagents(state).length}
         session={sessionState}
       />
       {session ? (

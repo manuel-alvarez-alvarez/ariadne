@@ -13,11 +13,20 @@ import type { StepDto, TurnDto } from "@/api"
 import { CodeBlock } from "@/components/code-block"
 import { formatClock } from "@/lib/format"
 import { daemonFetch } from "@/test/harness"
-import { aMessageStep, anId, aSubagentStep, aToolStep, aTurn, text } from "@/test/trajectory"
-import { MessageBox, PermissionPicker } from "../console/blocks"
+import {
+  aMessageStep,
+  anId,
+  aPermissionStep,
+  aSubagentStep,
+  aToolStep,
+  aTurn,
+  text,
+} from "@/test/trajectory"
+import { MessageBox } from "../console/blocks"
 import { Composer } from "../console/composer"
-import { FullViewContext } from "./full-view-context"
+import { LaneContext } from "./lane-context"
 import { NoticeLine } from "./notices"
+import { PermissionBlock } from "./permission-block"
 import { PlanLine } from "./plan"
 import { StepRow } from "./step-row"
 import { SubagentStrip } from "./subagent-strip"
@@ -84,7 +93,7 @@ it("gives a step row, a group row, a run handle and a plan row one height, width
   turn.segments = [aRun(reads[0]?.id ?? "", { steps: 2, completed: 2 })]
   daemonFetch.mockResolvedValue(Response.json({ steps: reads, earlier_steps: 0 }))
   renderTurn(turn, { folds: { [reads[0]?.id ?? ""]: true } })
-  expectHeadRow(screen.getByRole("button", { name: /Tools/ }))
+  expectHeadRow(document.querySelector("button[data-run-handle]"))
   await waitFor(() => expect(document.querySelector("button[data-step-group]")).not.toBeNull())
   expectHeadRow(document.querySelector("button[data-step-group]"))
   const step = aToolStep(turn.id)
@@ -118,7 +127,7 @@ it("draws one chevron on a row that opens a block, and none on a row that opens 
   expect(chevrons(plain.container)).toBe(0)
 })
 
-it("labels a run of thoughts only Thinking, and any other run Tools", () => {
+it("labels a run with no call Thinking, and a run whose steps are not read by its count of calls", () => {
   const turn = aTurn()
   const thought: StepDto = {
     type: "thought",
@@ -133,28 +142,39 @@ it("labels a run of thoughts only Thinking, and any other run Tools", () => {
   turn.steps = [thought]
   turn.segments = [
     aRun(thought.id, { completed: 0, before: tool.id }),
-    aRun(tool.id, { id: tool.id }),
+    aRun(tool.id, { id: tool.id, steps: 4, completed: 3, failed: 1 }),
   ]
-  daemonFetch.mockResolvedValue(Response.json({ steps: [thought, tool], earlier_steps: 0 }))
-  renderTurn({ ...turn, steps: [thought, tool] })
-  const handles = screen.getAllByRole("button", { expanded: false })
-  expect(handles[0]?.textContent).toMatch(/^Thinking/)
-  expect(handles[1]?.textContent).toMatch(/^Tools/)
-})
-
-it("labels a closed run Tools while its steps are not read", () => {
-  const turn = aTurn()
-  const id = anId()
-  turn.steps = []
-  turn.segments = [aRun(id, { completed: 0 })]
-  daemonFetch.mockResolvedValue(Response.json({ steps: [], earlier_steps: 0 }))
+  daemonFetch.mockResolvedValue(Response.json({ steps: [thought], earlier_steps: 0 }))
   renderTurn(turn)
-  const handle = screen.getByRole("button", { expanded: false })
-  expect(handle.textContent).toMatch(/^Tools/)
+  const handles = [...document.querySelectorAll("button[data-run-handle]")]
+  expect(handles[0]?.textContent).toMatch(/^Thinking/)
+  // The console holds no step of the second run: the handle counts its calls.
+  expect(handles[1]?.querySelector("[data-run-label]")?.textContent).toBe("4 tools")
+  expect(handles[1]?.textContent).toContain("· 1 failed")
 })
 
-it("separates the blocks of a turn by one gap, at one left edge, with no divider on the first turn", () => {
-  const turn = aTurn()
+it("puts the lines an edit changed and the time of a run in one column at the right edge", () => {
+  const turn = aTurn({ state: "running", ended_at: null })
+  const edit = aToolStep(turn.id, {
+    kind: "edit",
+    title: "Edit src/a.rs",
+    status: "running",
+    ended_at: null,
+    diff_stat: { added: 24, removed: 6, files: 1 },
+  })
+  turn.steps = [edit]
+  turn.segments = [aRun(edit.id, { completed: 0, running: 1, ended_at: null })]
+  renderTurn(turn, { now: "2026-11-14T10:00:18Z" })
+  const handle = document.querySelector("button[data-run-handle]")
+  expect(handle?.querySelector("[data-run-label]")?.textContent).toBe("Edited 1 file")
+  expect(handle?.textContent).toContain("· 1 running")
+  const tail = handle?.querySelector("[data-run-tail]")
+  expect(classes(tail ?? null)).toContain("ml-auto")
+  expect(tail?.textContent).toBe("+24 -618s")
+})
+
+it("separates the blocks of a turn by one gap, at one left edge, under a divider on each turn", () => {
+  const turn = aTurn({ started_at: "2026-11-14T10:00:00Z", ended_at: "2026-11-14T10:01:04Z" })
   const message = aMessageStep(turn.id, { content: text("Hello") })
   const tool = aToolStep(turn.id)
   turn.shown = [message]
@@ -163,10 +183,13 @@ it("separates the blocks of a turn by one gap, at one left edge, with no divider
   const article = screen.getByRole("article")
   expect(classes(article)).toContain("space-y-2")
   expect(classes(container.querySelector("[data-run-id]"))).toContain("space-y-2")
-  const divider = article.querySelector("time")?.parentElement ?? null
-  expect(classes(divider)).toContain("border-t")
-  expect(classes(divider)).toContain("group-first/turn:border-t-0")
-  expect(classes(article)).toContain("group/turn")
+  // The divider says the local time of day of the start, and the duration.
+  const divider = article.querySelector("[data-turn-divider]")
+  const start = new Date(turn.started_at)
+  const clock = [start.getHours(), start.getMinutes()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":")
+  expect(divider?.textContent).toBe(`${clock}· 1m 04s`)
   const notice = render(
     <NoticeLine
       step={{
@@ -184,37 +207,67 @@ it("separates the blocks of a turn by one gap, at one left edge, with no divider
   expect(classes(notice.container.firstElementChild)).not.toContain("ml-4")
 })
 
-it("frames the System message and the Assistant message differently", () => {
+it("says on the divider how a turn ended where it did not end well", () => {
+  for (const [state, said] of [
+    ["failed", "✗ failed"],
+    ["cancelled", "⊘ cancelled"],
+    ["interrupted", "⊘ interrupted"],
+  ] as const) {
+    const view = renderTurn(aTurn({ state }))
+    expect(view.container.querySelector("[data-turn-divider]")?.textContent).toContain(said)
+    view.unmount()
+  }
+  const done = renderTurn(aTurn())
+  expect(done.container.querySelector("[data-turn-divider]")?.textContent).not.toMatch(/[✗⊘]/)
+})
+
+it("marks each actor by its edge, and gives only a Developer and a Question a head row", () => {
   render(
     <>
-      <MessageBox actor="System" text="brief" />
+      <MessageBox actor="User" text="typed" />
+      <MessageBox actor="Developer" text="sent by the daemon" />
       <MessageBox actor="Assistant" text="answer" />
+      <MessageBox actor="Question" text="which?" />
     </>,
   )
-  const system = classes(document.querySelector('[data-actor="System"]'))
-  const assistant = classes(document.querySelector('[data-actor="Assistant"]'))
-  expect(system.find((name) => name.startsWith("bg-"))).toBeTruthy()
-  expect(assistant.find((name) => name.startsWith("bg-"))).toBeUndefined()
-  expect(system).toContain("border-l-2")
-  expect(assistant).not.toContain("border-l-2")
+  const look = (actor: string) => document.querySelector(`[data-actor="${actor}"]`)
+  expect(classes(look("User"))).toContain("border-primary")
+  expect(classes(look("Developer"))).toContain("border-status-active")
+  expect(classes(look("Assistant"))).toContain("border-transparent")
+  // Every body starts at the same column.
+  for (const actor of ["User", "Developer", "Assistant", "Question"])
+    expect(classes(look(actor))).toContain("pl-2.5")
+  expect(look("User")?.textContent).toBe("typed")
+  expect(look("Assistant")?.textContent).toBe("answer")
+  expect(look("Developer")?.textContent).toBe("Developersent by the daemon")
+  expect(look("Question")?.textContent).toBe("◇ Questionwhich?")
+})
+
+it("wraps the prose of a message at 100 characters at most", () => {
+  render(<MessageBox actor="Assistant" text="A long answer" />)
+  const body = screen.getByText("A long answer").closest(".max-w-\\[100ch\\]")
+  expect(body).not.toBeNull()
+})
+
+it("shows a long prompt's first 8 lines and a row that shows it whole", () => {
+  const lines = Array.from({ length: 20 }, (_, at) => `line ${at + 1}`).join("\n")
+  const toggle = vi.fn()
+  const view = render(
+    <MessageBox actor="User" text={lines} fold={{ open: false, onToggle: toggle }} />,
+  )
+  const more = screen.getByRole("button", { name: "… 12 more lines" })
+  expect(view.container.textContent).toContain("line 8")
+  expect(view.container.textContent).not.toContain("line 9")
+  fireEvent.click(more)
+  expect(toggle).toHaveBeenCalledOnce()
+  view.rerender(<MessageBox actor="User" text={lines} fold={{ open: true, onToggle: toggle }} />)
+  expect(view.container.textContent).toContain("line 20")
 })
 
 it("draws option numbers and code line numbers at the full muted colour", () => {
-  const picker = render(
-    <PermissionPicker
-      options={[
-        { id: "a", name: "Allow", kind: "allow_once" },
-        { id: "b", name: "Deny", kind: "reject_once" },
-      ]}
-      selected={0}
-      answering={null}
-      onSelect={() => {}}
-      onAnswer={() => {}}
-      onKeyDown={() => false}
-    />,
-  )
+  const picker = render(<PermissionBlock step={aPermissionStep(anId())} />)
   expect(picker.container.innerHTML).not.toMatch(/opacity-\d|text-muted-foreground\/\d/)
-  const second = picker.container.querySelectorAll('[role="option"]')[1]?.firstElementChild
+  const second = picker.container.querySelectorAll('[role="option"]')[1]?.children[1]
   expect(classes(second ?? null)).toContain("text-muted-foreground")
   picker.unmount()
   const code = render(<CodeBlock code={"a\nb"} language="text" firstLine={1} />)
@@ -228,8 +281,8 @@ it("fires a click on a run handle once to open it", () => {
   turn.segments = [aRun(tool.id)]
   const onToggle = vi.fn()
   renderTurn(turn, { onToggle })
-  fireEvent.click(screen.getByRole("button", { name: /Tools/ }))
-  expect(onToggle).toHaveBeenCalledWith(tool.id)
+  fireEvent.click(screen.getByRole("button", { name: /1 tool/ }))
+  expect(onToggle).toHaveBeenCalledWith(tool.id, false)
 })
 
 it("draws the description and the hint of a command at the full muted colour", () => {
@@ -285,7 +338,7 @@ it("puts the one gap between an open run handle and its steps", async () => {
   expect(classes(content)).toContain("empty:pt-0")
 })
 
-it("draws no empty list, so an open run with nothing folded and a closed run add no gap", async () => {
+it("draws no empty list, so a closed run with nothing outside its fold adds no gap", async () => {
   const turn = aTurn({ state: "running", ended_at: null })
   const tool = aToolStep(turn.id, { status: "running", ended_at: null })
   turn.steps = [tool]
@@ -303,14 +356,14 @@ it("draws no empty list, so an open run with nothing folded and a closed run add
   const closedDone = renderTurn(done)
   expect(closedDone.container.querySelectorAll("ul")).toHaveLength(0)
   closedDone.unmount()
-  // Open, every step still running: the content holds no list, so it has no padding.
+  // Open: every step shows in the fold, in its order, and nothing stays under the handle.
   const open = renderTurn(turn, { folds: { [tool.id]: true } })
   await waitFor(() =>
     expect(open.container.querySelector("[data-slot=collapsible-content]")).not.toBeNull(),
   )
   const content = open.container.querySelector("[data-slot=collapsible-content]")
-  expect(content?.querySelectorAll("ul")).toHaveLength(0)
-  expect(content?.children).toHaveLength(0)
+  expect(content?.querySelectorAll("ul")).toHaveLength(1)
+  expect(screen.queryByRole("list", { name: "Running steps of the run" })).toBeNull()
 })
 
 it("shows the whole step title on hover and keeps its clock time", () => {
@@ -345,9 +398,9 @@ it("shows the whole current plan entry on hover", () => {
 it("shows the whole subagent link on hover and in its accessible name", () => {
   const agent = aSubagentStep(anId(), { title: "Inspect every source file" })
   render(
-    <FullViewContext.Provider value={{ show: () => {}, close: () => {}, showLane: () => {} }}>
+    <LaneContext.Provider value={{ showLane: () => {}, closeLane: () => {} }}>
       <SubagentStrip subagents={[agent]} />
-    </FullViewContext.Provider>,
+    </LaneContext.Provider>,
   )
   expect(
     screen.getByRole("button", { name: "Open subagent Inspect every source file" }),

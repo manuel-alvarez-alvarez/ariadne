@@ -129,8 +129,8 @@ Regenerating the API types after a daemon change is covered in
 
 In a session's console, Enter sends and Shift+Enter adds a line; the composer
 grows to six lines and then scrolls. Escape cancels a running turn, and `⌘Esc`
-leaves the console. Up, Down and the number keys pick an option of a pending
-permission, and Enter answers it. The plus menu beside the composer searches the
+leaves the console. Up, Down and the number keys pick an option of the pending
+permission that waits first, from an empty input, and Enter answers it. The plus menu beside the composer searches the
 agent's slash commands and offers Switch agent/model, Resume once the session
 has ended, and Copy loaded transcript, which copies the prompt and the answer
 of each turn the console has loaded. A command from the menu
@@ -139,11 +139,15 @@ A message the daemon refuses stays in the console with Retry and Edit. A
 console keeps each session's draft, scroll place and open turns while you expand it,
 collapse it or change tabs, until the app restarts.
 
-A turn is your prompt, one activity line and the answer. Click the activity line
-to read the steps of the turn, and a step to read its detail under its row.
-`Open` shows the whole step beside the conversation when the panel has enough
-space, or in a drawer when narrow. Escape closes the full view and returns focus
-to the step. Ctrl-O has no action in this console.
+The console has the layout of the terminal console: the transcript, the strip
+of subagent links, the plan line, the input and two status rows, and only the
+transcript scrolls. A turn starts with a divider, then your prompt, and the
+agent's messages and questions with each run of steps between them as one
+handle. Click a handle to read the steps of the run, and a step to read its
+detail under its row. A pending permission shows its options under its call,
+and a click on an option answers it. A question shows its form in its
+message. A link of the strip opens a subagent as a tab, and Escape goes back
+to main. Ctrl-O has no action in this console.
 
 The two ⌘ chords answer to **either** modifier, on every platform: the app runs
 in a Tauri WebView and in a browser tab, and a chord that silently does nothing

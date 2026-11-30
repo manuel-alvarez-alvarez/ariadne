@@ -8,7 +8,7 @@
 
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, expect, it, vi } from "vitest"
+import { beforeEach, expect, it } from "vitest"
 
 import type { ContentBlockDto, StepDto, TurnDto } from "@/api"
 import { latestSource, stubEventSource } from "@/test/event-source"
@@ -25,6 +25,7 @@ import {
   text,
 } from "@/test/trajectory"
 
+import { consoleViewKey, updateViewState } from "../console/console-view-state"
 import { TrajectoryConsole } from "./trajectory-console"
 
 const SESSION_ID = "01JSESSDETAIL0000000000001"
@@ -40,7 +41,11 @@ let details: Record<string, { detail: unknown; raw?: { input: unknown; output: u
 let subagentSteps: Record<string, StepDto[]> = {}
 /** How many steps of a subagent one page of the steps route holds. */
 let pageSize = 200
-let resize: (width: number) => void
+/** The turns of a subagent's lane, by subagent id, where a test gives them whole. */
+let laneTurns: Record<string, TurnDto[]> = {}
+/** The steps of the main lane of a turn, by turn id, and a read the test holds back. */
+let mainSteps: Record<string, StepDto[]> = {}
+let mainHeld: Promise<void> | undefined
 
 beforeEach(() => {
   stubEventSource()
@@ -48,7 +53,16 @@ beforeEach(() => {
   details = {}
   subagentSteps = {}
   pageSize = 200
-  resize = () => {}
+  laneTurns = {}
+  mainSteps = {}
+  mainHeld = undefined
+  // The console keeps an answer on its way and the permissions it saw per session.
+  updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
+    answering: null,
+    permissions: {},
+    rowFolds: {},
+    blockFolds: {},
+  })
   daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
@@ -73,11 +87,16 @@ beforeEach(() => {
       })
     }
     const subagent = url.searchParams.get("subagent")
+    const given = subagent ? laneTurns[subagent] : undefined
+    if (url.pathname.endsWith("/trajectory") && given) return Response.json(aSnapshot(given))
     if (url.pathname.endsWith("/trajectory") && subagent) {
+      // The route's envelope (040): the header of the main turn, its lane,
+      // prompt, answer and attention, around the steps and segments of the lane.
       const steps = subagentSteps[subagent] ?? []
       const turn = aTurn({
         id: steps[0]?.turn_id,
-        lane: subagent,
+        lane: "main",
+        attention: [anErrorStep(steps[0]?.turn_id ?? "", { text: "A main error" })],
         steps,
         state: "running",
         ended_at: null,
@@ -109,6 +128,11 @@ beforeEach(() => {
       }
       return Response.json(aSnapshot([turn]))
     }
+    const mainTurn = url.pathname.match(/\/turns\/([^/]+)\/steps$/)?.[1]
+    if (mainTurn && !subagent && mainSteps[mainTurn]) {
+      await mainHeld
+      return Response.json({ steps: mainSteps[mainTurn], earlier_steps: 0 })
+    }
     if (url.pathname.endsWith("/steps")) {
       // The newest page before `before`, as the daemon pages a lane.
       const before = url.searchParams.get("before")
@@ -123,30 +147,7 @@ beforeEach(() => {
   })
 })
 
-/** Measure the console panel as `width` CSS pixels wide. */
-function stubPanelWidth() {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      callback: ResizeObserverCallback
-      constructor(callback: ResizeObserverCallback) {
-        this.callback = callback
-      }
-      observe(target: Element) {
-        if (target.hasAttribute("data-step-workspace"))
-          resize = (width) =>
-            this.callback(
-              [{ target, contentRect: { width } } as ResizeObserverEntry],
-              this as unknown as ResizeObserver,
-            )
-      }
-      unobserve() {}
-      disconnect() {}
-    },
-  )
-}
-
-/** A running turn whose steps show live under its activity line. */
+/** A turn whose steps show as the rows of its open run. */
 function renderTurn(
   steps: (turnId: string) => StepDto[],
   options: { status?: "running" | "idle"; answer?: ContentBlockDto[] } = {},
@@ -165,7 +166,16 @@ function renderTurn(
     source.succeed()
     source.emit("snapshot", aSnapshot([turn]))
   })
+  openRuns()
   return { source, turn }
+}
+
+/** Open each closed run of the transcript, so its finished steps show as rows. */
+function openRuns() {
+  for (const handle of document.querySelectorAll<HTMLElement>(
+    '[data-run-handle][aria-expanded="false"]',
+  ))
+    fireEvent.click(handle)
 }
 
 function transcript() {
@@ -421,10 +431,6 @@ it("shows an image inline in a message and in a detail, and audio and resources 
       .map((image) => image.getAttribute("src"))
   expect(images()).toEqual([`${DAEMON}${blob}`])
 
-  // The turn ended, so its fold is closed: open it to the step row.
-  requests.length = 0
-  fireEvent.click(within(transcript()).getByRole("button", { name: /1 failed/ }))
-  await waitFor(() => row(tool))
   fireEvent.click(row(tool))
   const detail = detailOf(tool) as HTMLElement
   // The step's detail comes before the answer of its turn.
@@ -466,7 +472,7 @@ it("reads the detail of an open running call again at each new detail_rev", asyn
   expect(itemReads(tool)).toHaveLength(2)
 })
 
-it("draws a subagent step with its title, task, state, time and step count, opens it to its steps, and cancels it", async () => {
+it("draws a subagent step as one summary row that opens its tab, and cancels it", async () => {
   const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   let inner = {} as ToolStep
@@ -485,16 +491,28 @@ it("draws a subagent step with its title, task, state, time and step count, open
     within(line).getByText(fact)
   for (const word of ["subagent", "running"]) within(line).getByRole("img", { name: word })
   expect(line.textContent).toMatch(/\d+m \d+s|\d+s/)
+  // The row does not open in place.
+  expect(line.hasAttribute("aria-expanded")).toBe(false)
 
-  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
-  const detail = detailOf(subagent) as HTMLElement
-  const steps = await within(detail).findByRole("list", { name: "Steps of Explore the tests" })
+  await user.click(line)
+  const lane = await screen.findByRole("log", { name: "Subagent transcript" })
+  // The tab takes the transcript region: main is hidden.
+  expect(screen.queryByRole("log", { name: "Console transcript" })).toBeNull()
   const read = requests.find((one) => one.query.get("subagent") === subagent.subagent_id)
-  expect(read?.path).toBe(`/v1/sessions/${SESSION_ID}/trajectory/turns/${subagent.turn_id}/steps`)
-  // A step of the subagent opens in place too.
-  await user.click(within(steps).getByRole("button", { name: /Run one test/ }))
-  await within(steps).findByText("passed")
+  expect(read?.path).toBe(`/v1/sessions/${SESSION_ID}/trajectory`)
+  // A step of the subagent opens in place in its tab.
+  await user.click(await within(lane).findByRole("button", { name: /Ran 1 command/ }))
+  // The tab draws the lane: nothing of the main turn's header, which the route sends around it.
+  for (const text of ["Fix the bug", "Fixed it", "A main error"])
+    expect(within(lane).queryByText(text)).toBeNull()
+  // A run of the lane reads its steps with the lane's own query.
+  expect(
+    requests.filter((one) => one.path.endsWith("/steps")).every((one) => one.query.get("subagent")),
+  ).toBe(true)
+  await user.click(within(lane).getByRole("button", { name: /Run one test/ }))
+  await within(lane).findByText("passed")
 
+  await user.click(screen.getByRole("button", { name: "main" }))
   await user.click(
     within(transcript()).getByRole("button", { name: "Cancel the subagent Explore the tests" }),
   )
@@ -517,172 +535,7 @@ it("offers no cancel on a subagent the agent does not let cancel", () => {
   expect(within(transcript()).queryByRole("button", { name: /Cancel the subagent/ })).toBeNull()
 })
 
-it("opens the whole step beside the conversation on a panel of 880 px or wider", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup({ delay: null })
-  let subagent = aSubagentStep("none")
-  renderTurn((turnId) => {
-    subagent = aSubagentStep(turnId)
-    return [subagent]
-  })
-  subagentSteps[subagent.subagent_id] = [
-    aToolStep(subagent.turn_id, { lane: subagent.subagent_id, title: "Run one test" }),
-    aQuestionStep(subagent.turn_id, {
-      lane: subagent.subagent_id,
-      state: "answered",
-      answer: "Lane answer",
-      form: {
-        properties: {
-          pick: { type: "string", title: "Lane pick", enum: ["Lane blue", "Lane red"] },
-          count: { type: "number", title: "Lane count" },
-        },
-      },
-    }),
-  ]
-  act(() => resize(1000))
-
-  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
-  await user.click(within(detailOf(subagent) as HTMLElement).getByRole("button", { name: "Open" }))
-  const view = screen.getByRole("complementary", { name: "Full view" })
-  await user.click(await within(view).findByRole("button", { name: /Tools/ }))
-  expect(transcript().contains(view)).toBe(false)
-  // The subagent's whole work: its steps, in the full view.
-  await within(view).findByRole("button", { name: /Run one test/ })
-  for (const text of ["Lane pick", "Lane blue", "Lane red", "Lane count", "Lane answer"]) {
-    await within(view).findByText(text)
-  }
-  expect(screen.queryByRole("dialog")).toBeNull()
-})
-
-it("opens the whole step in a drawer on a panel narrower than 880 px", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup({ delay: null })
-  let tool = {} as ToolStep
-  renderTurn((turnId) => {
-    tool = aToolStep(turnId)
-    return [tool]
-  })
-  details[tool.id] = {
-    detail: { type: "command", command: "npm test", output: "the whole output", truncated: false },
-  }
-  act(() => resize(600))
-
-  await user.click(row(tool))
-  const detail = detailOf(tool) as HTMLElement
-  await within(detail).findByText("the whole output")
-  await user.click(within(detail).getByRole("button", { name: "Open" }))
-  const drawer = await screen.findByRole("dialog", { name: "Run the tests" })
-  await within(drawer).findByText("the whole output")
-  expect(within(drawer).queryByRole("button", { name: "Open" })).toBeNull()
-  expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
-  // The drawer does not scroll: its header and Close sit outside the box that does.
-  expect(drawer.className).toContain("overflow-hidden")
-  const close = within(drawer).getByRole("button", { name: "Close the full view" })
-  expect(close.closest(".overflow-y-auto")).toBeNull()
-})
-
-it("closes the full view on Escape and does not cancel the running turn", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup({ delay: null })
-  let tool = {} as ToolStep
-  renderTurn(
-    (turnId) => {
-      tool = aToolStep(turnId, { status: "running", ended_at: null })
-      return [tool]
-    },
-    { status: "running" },
-  )
-  details[tool.id] = { detail: { type: "command", command: "npm test", truncated: false } }
-  act(() => resize(1000))
-
-  await user.click(row(tool))
-  const open = within(detailOf(tool) as HTMLElement).getByRole("button", { name: "Open" })
-  await user.click(open)
-  const view = screen.getByRole("complementary", { name: "Full view" })
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      within(view).getByRole("button", { name: "Close the full view" }),
-    ),
-  )
-
-  await user.keyboard("{Escape}")
-  expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
-  expect(document.activeElement).toBe(open)
-  expect(requests.filter((one) => one.path.endsWith("/console/cancel"))).toEqual([])
-
-  // Escape elsewhere in the console still cancels the turn.
-  await user.keyboard("{Escape}")
-  await waitFor(() =>
-    expect(requests.filter((one) => one.path.endsWith("/console/cancel"))).toHaveLength(1),
-  )
-})
-
-it("shows the newest progress of a running call in the full view", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup({ delay: null })
-  let tool = {} as ToolStep
-  const { source } = renderTurn((turnId) => {
-    tool = aToolStep(turnId, { status: "running", ended_at: null })
-    return [tool]
-  })
-  details[tool.id] = {
-    detail: { type: "command", command: "npm test", output: "first line", truncated: false },
-  }
-  act(() => resize(1000))
-  await user.click(row(tool))
-  await user.click(within(detailOf(tool) as HTMLElement).getByRole("button", { name: "Open" }))
-  const view = screen.getByRole("complementary", { name: "Full view" })
-  await within(view).findByText("first line")
-
-  details[tool.id] = {
-    detail: { type: "command", command: "npm test", output: "second line", truncated: false },
-  }
-  act(() =>
-    source.emit("update", anUpdate(2, [{ op: "item_upsert", step: { ...tool, detail_rev: 2 } }])),
-  )
-  await within(view).findByText("second line")
-})
-
-function rawToggle(root: HTMLElement): HTMLElement {
-  return within(root).getByRole("button", { name: "Raw" })
-}
-
-it("starts each step the full view shows afresh, with Raw off", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup({ delay: null })
-  let first = {} as ToolStep
-  let second = {} as ToolStep
-  renderTurn((turnId) => {
-    first = aToolStep(turnId, { title: "First call" })
-    second = aToolStep(turnId, { title: "Second call" })
-    return [first, second]
-  })
-  details[first.id] = {
-    detail: { type: "command", command: "first", truncated: false },
-    raw: { input: { from: "first-raw" }, output: null },
-  }
-  details[second.id] = {
-    detail: { type: "command", command: "second", truncated: false },
-    raw: { input: { from: "second-raw" }, output: null },
-  }
-  act(() => resize(1000))
-
-  await user.click(row(first))
-  await user.click(within(detailOf(first) as HTMLElement).getByRole("button", { name: "Open" }))
-  const view = screen.getByRole("complementary", { name: "Full view" })
-  await user.click(rawToggle(view))
-  await within(view).findByText(/first-raw/)
-
-  await user.click(row(second))
-  await user.click(within(detailOf(second) as HTMLElement).getByRole("button", { name: "Open" }))
-  await waitFor(() =>
-    expect(section(view, "command").querySelector("code")?.textContent).toBe("second"),
-  )
-  expect(rawToggle(view).getAttribute("aria-pressed")).toBe("false")
-  expect(within(view).queryByText(/-raw/)).toBeNull()
-})
-
-it("shows the new progress of a subagent's running call while its step count holds", async () => {
+it("shows the new progress of a subagent's running call in its tab", async () => {
   const user = userEvent.setup({ delay: null })
   let subagent = aSubagentStep("none")
   const { source } = renderTurn((turnId) => {
@@ -700,12 +553,10 @@ it("shows the new progress of a subagent's running call while its step count hol
     detail: { type: "command", command: "npm test one", output: "first line", truncated: false },
   }
 
-  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
-  const steps = await within(detailOf(subagent) as HTMLElement).findByRole("list", {
-    name: "Steps of Explore the tests",
-  })
-  await user.click(within(steps).getByRole("button", { name: /Run one test/ }))
-  await within(steps).findByText("first line")
+  await user.click(row(subagent))
+  const lane = await screen.findByRole("log", { name: "Subagent transcript" })
+  await user.click(await within(lane).findByRole("button", { name: /Run one test/ }))
+  await within(lane).findByText("first line")
 
   details[inner.id] = {
     detail: { type: "command", command: "npm test one", output: "second line", truncated: false },
@@ -713,171 +564,7 @@ it("shows the new progress of a subagent's running call while its step count hol
   act(() =>
     source.emit("update", anUpdate(2, [{ op: "item_upsert", step: { ...inner, detail_rev: 2 } }])),
   )
-  await within(steps).findByText("second line")
-  // The subagent's own count did not move, so its steps were read once.
-  expect(requests.filter((one) => one.query.get("subagent") === subagent.subagent_id)).toHaveLength(
-    1,
-  )
-})
-
-it("reads the earlier steps of a subagent with Show N earlier", async () => {
-  const user = userEvent.setup({ delay: null })
-  pageSize = 2
-  let subagent = aSubagentStep("none")
-  renderTurn((turnId) => {
-    subagent = aSubagentStep(turnId, { activity: { ...aSubagentStep(turnId).activity, steps: 3 } })
-    return [subagent]
-  })
-  const [oldest, middle, newest] = ["Oldest call", "Middle call", "Newest call"].map((title) =>
-    aToolStep(subagent.turn_id, { lane: subagent.subagent_id, title }),
-  ) as [ToolStep, ToolStep, ToolStep]
-  subagentSteps[subagent.subagent_id] = [oldest, middle, newest]
-
-  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
-  const detail = detailOf(subagent) as HTMLElement
-  const steps = await within(detail).findByRole("list", { name: "Steps of Explore the tests" })
-  expect(within(steps).queryByRole("button", { name: /Oldest call/ })).toBeNull()
-
-  await user.click(within(detail).getByRole("button", { name: "Show 1 earlier" }))
-  await within(steps).findByRole("button", { name: /Oldest call/ })
-  expect(
-    within(steps)
-      .getAllByRole("button")
-      .map((button) => button.textContent?.match(/(?:Oldest|Middle|Newest) call/)?.[0]),
-  ).toEqual(["Oldest call", "Middle call", "Newest call"])
-  expect(requests.at(-1)?.query.get("before")).toBe(middle.id)
-  expect(within(detail).queryByRole("button", { name: /earlier/ })).toBeNull()
-})
-
-it("keeps the keyboard in the full view when an Open inside it shows another step, and gives it back to the first Open", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup({ delay: null })
-  let subagent = aSubagentStep("none")
-  renderTurn(
-    (turnId) => {
-      subagent = aSubagentStep(turnId)
-      return [subagent]
-    },
-    { status: "running" },
-  )
-  const inner = aToolStep(subagent.turn_id, { lane: subagent.subagent_id, title: "Run one test" })
-  subagentSteps[subagent.subagent_id] = [inner]
-  details[inner.id] = { detail: { type: "command", command: "npm test one", truncated: false } }
-  act(() => resize(1000))
-
-  screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }).focus()
-  await user.keyboard("{Enter}")
-  const open = within(detailOf(subagent) as HTMLElement).getByRole("button", { name: "Open" })
-  open.focus()
-  await user.keyboard("{Enter}")
-  const view = screen.getByRole("complementary", { name: "Full view" })
-  const close = within(view).getByRole("button", { name: "Close the full view" })
-  await waitFor(() => expect(document.activeElement).toBe(close))
-
-  await user.click(await within(view).findByRole("button", { name: /Tools/ }))
-
-  // Down the subagent's work by keyboard, to the Open of one of its steps.
-  const innerRow = await within(view).findByRole("button", { name: /Run one test/ })
-  innerRow.focus()
-  await user.keyboard("{Enter}")
-  const innerOpen = await waitFor(() => {
-    const found = within(innerRow.closest("li") as HTMLElement).getAllByRole("button", {
-      name: "Open",
-    })[0]
-    if (!found) throw new Error("no Open yet")
-    return found
-  })
-  innerOpen.focus()
-  await user.keyboard("{Enter}")
-  await waitFor(() =>
-    expect(section(view, "command").querySelector("code")?.textContent).toBe("npm test one"),
-  )
-  expect(document.activeElement).toBe(close)
-
-  await user.keyboard("{Escape}")
-  expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
-  expect(document.activeElement).toBe(open)
-  expect(requests.filter((one) => one.path.endsWith("/console/cancel"))).toEqual([])
-})
-
-it("keeps showing child tool progress after its inline subagent collapses", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup({ delay: null })
-  let subagent = aSubagentStep("none")
-  const { source } = renderTurn((turnId) => {
-    subagent = aSubagentStep(turnId)
-    return [subagent]
-  })
-  const child = aToolStep(subagent.turn_id, {
-    lane: subagent.subagent_id,
-    status: "running",
-    ended_at: null,
-  })
-  subagentSteps[subagent.subagent_id] = [child]
-  details[child.id] = {
-    detail: { type: "command", command: "npm test", output: "before collapse", truncated: false },
-  }
-  act(() => resize(880))
-  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
-  await waitFor(() => row(child))
-  await user.click(row(child))
-  await user.click(within(detailOf(child) as HTMLElement).getByRole("button", { name: "Open" }))
-  const view = screen.getByRole("complementary", { name: "Full view" })
-  await within(view).findByText("before collapse")
-
-  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
-  expect(detailOf(subagent)).toBeNull()
-  details[child.id] = {
-    detail: { type: "command", command: "npm test", output: "after collapse", truncated: false },
-  }
-  act(() =>
-    source.emit("update", anUpdate(2, [{ op: "item_upsert", step: { ...child, detail_rev: 2 } }])),
-  )
-  await within(view).findByText("after collapse")
-})
-
-it("returns focus to the step row when Escape closes a drawer whose opener disappeared", async () => {
-  const user = userEvent.setup({ delay: null })
-  let tool = {} as ToolStep
-  renderTurn(
-    (turnId) => {
-      tool = aToolStep(turnId)
-      return [tool]
-    },
-    { status: "running" },
-  )
-  details[tool.id] = { detail: { type: "command", command: "npm test", truncated: false } }
-  const stepRow = row(tool)
-  await user.click(stepRow)
-  const open = within(detailOf(tool) as HTMLElement).getByRole("button", { name: "Open" })
-  await user.click(open)
-  await screen.findByRole("dialog", { name: tool.title })
-
-  // Collapse the inline detail while the modal is open to unmount its opener.
-  fireEvent.click(stepRow)
-  expect(open.isConnected).toBe(false)
-  await user.keyboard("{Escape}")
-  await waitFor(() => expect(document.activeElement).toBe(stepRow))
-  expect(screen.queryByRole("dialog")).toBeNull()
-  expect(requests.filter((one) => one.path.endsWith("/console/cancel"))).toEqual([])
-})
-
-it("opens a subagent's steps in the scroll of the transcript, with no box of its own", async () => {
-  const user = userEvent.setup({ delay: null })
-  let subagent = aSubagentStep("none")
-  renderTurn((turnId) => {
-    subagent = aSubagentStep(turnId)
-    return [subagent]
-  })
-  subagentSteps[subagent.subagent_id] = [
-    aToolStep(subagent.turn_id, { lane: subagent.subagent_id }),
-  ]
-
-  await user.click(screen.getByRole("button", { name: `Toggle details of ${subagent.title}` }))
-
-  const detail = detailOf(subagent) as HTMLElement
-  expect(detail.className).not.toContain("max-h-")
-  expect(detail.className).not.toContain("overflow")
+  await within(lane).findByText("second line")
 })
 
 it("draws output that parses whole as JSON indented and coloured, and the rest as Markdown", async () => {
@@ -1146,8 +833,7 @@ it("folds a long permission question to its first 24 lines and shows the rest in
   expect(detail.textContent).toContain("ask 30")
 })
 
-it("puts Open and Raw before the content, and shows a long text whole in the full view", async () => {
-  stubPanelWidth()
+it("puts Raw before the content", async () => {
   const user = userEvent.setup()
   let tool = {} as ToolStep
   renderTurn((turnId) => {
@@ -1157,20 +843,14 @@ it("puts Open and Raw before the content, and shows a long text whole in the ful
   details[tool.id] = {
     detail: { type: "command", command: "make", output: lines(40, "out"), truncated: false },
   }
-  act(() => resize(1000))
 
   await user.click(row(tool))
   const detail = detailOf(tool) as HTMLElement
   await waitFor(() => section(detail, "output"))
-  const open = within(detail).getByRole("button", { name: "Open" })
   const raw = within(detail).getByRole("button", { name: "Raw" })
   const first = section(detail, "command")
-  for (const control of [open, raw])
-    expect(control.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  await user.click(open)
-  const view = screen.getByRole("complementary", { name: "Full view" })
-  await waitFor(() => expect(section(view, "output").textContent).toContain("out 1\n"))
-  expect(within(view).queryByRole("button", { name: /Show \d+ lines/ })).toBeNull()
+  expect(raw.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(detail).queryByRole("button", { name: "Open" })).toBeNull()
 })
 
 it("wraps a long line of a Markdown fallback block", async () => {
@@ -1213,21 +893,379 @@ it("closes nothing on a click in an open body, and closes on a click of the head
   expect(detailOf(tool)).toBeNull()
 })
 
-it("closes a step full view when a subagent row replaces main", async () => {
-  stubPanelWidth()
-  const user = userEvent.setup()
-  let tool = {} as ToolStep
-  let child = aSubagentStep("none")
+it("draws the steps and every field of a closed form of a subagent in its tab", async () => {
+  const user = userEvent.setup({ delay: null })
+  let subagent = aSubagentStep("none")
   renderTurn((turnId) => {
-    tool = aToolStep(turnId)
-    child = aSubagentStep(turnId)
-    return [tool, child]
+    subagent = aSubagentStep(turnId)
+    return [subagent]
   })
-  act(() => resize(1000))
-  await user.click(row(tool))
-  await user.click(within(detailOf(tool) as HTMLElement).getByRole("button", { name: "Open" }))
-  expect(screen.getByRole("complementary", { name: "Full view" })).toBeTruthy()
-  await user.click(row(child))
-  expect(screen.getByRole("log", { name: "Subagent transcript" })).toBeTruthy()
-  expect(screen.queryByRole("complementary", { name: "Full view" })).toBeNull()
+  subagentSteps[subagent.subagent_id] = [
+    aToolStep(subagent.turn_id, { lane: subagent.subagent_id, title: "Run one test" }),
+    aQuestionStep(subagent.turn_id, {
+      lane: subagent.subagent_id,
+      state: "answered",
+      answer: "Lane answer",
+      form: {
+        properties: {
+          pick: { type: "string", title: "Lane pick", enum: ["Lane blue", "Lane red"] },
+          count: { type: "number", title: "Lane count" },
+        },
+      },
+    }),
+  ]
+
+  await user.click(row(subagent))
+  const lane = await screen.findByRole("log", { name: "Subagent transcript" })
+  // The subagent's whole work: its steps, then its question, which opens to its form.
+  await user.click(await within(lane).findByRole("button", { name: /Ran 1 command/ }))
+  await within(lane).findByRole("button", { name: /Run one test/ })
+  await user.click(within(lane).getByRole("button", { name: /Answered/ }))
+  for (const text of ["Lane pick", "Lane blue", "Lane red", "Lane count", "Lane answer"])
+    await within(lane).findByText(text)
+  expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+it("reads the steps of a subagent's turn with no segments when the reader opens it, and its earlier steps", async () => {
+  const user = userEvent.setup({ delay: null })
+  pageSize = 2
+  let subagent = aSubagentStep("none")
+  renderTurn((turnId) => {
+    subagent = aSubagentStep(turnId)
+    return [subagent]
+  })
+  const lane = subagent.subagent_id
+  const [oldest, middle, newest] = ["Oldest call", "Middle call", "Newest call"].map((title) =>
+    aToolStep(subagent.turn_id, { lane, title }),
+  ) as [ToolStep, ToolStep, ToolStep]
+  subagentSteps[lane] = [oldest, middle, newest]
+  // The lane's turn, in the route's envelope, holds no steps and no segments:
+  // its steps are read on request.
+  laneTurns[lane] = [
+    aTurn({ id: subagent.turn_id, earlier_steps: 3, steps: [], segments: [], answer: [] }),
+  ]
+
+  await user.click(row(subagent))
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  await user.click(await within(box).findByRole("button", { name: "3 steps" }))
+  await within(box).findByRole("button", { name: /Middle call/ })
+  expect(within(box).queryByRole("button", { name: /Oldest call/ })).toBeNull()
+  const reads = () =>
+    requests.filter((one) => one.path.endsWith("/steps") && one.query.get("subagent") === lane)
+  expect(reads().map((one) => one.query.get("before"))).toEqual([null])
+
+  await user.click(within(box).getByRole("button", { name: "Show 1 earlier" }))
+  await within(box).findByRole("button", { name: /Oldest call/ })
+  expect(reads().map((one) => one.query.get("before"))).toEqual([null, middle.id])
+})
+
+it("draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null })
+  const subagent = aSubagentStep(turn.id)
+  const lane = subagent.subagent_id
+  const permission = aPermissionStep(turn.id, {
+    subagent: { id: lane, title: subagent.title },
+    tool: { title: "Bash", subject: "rm -rf lane", kind: "execute" },
+  })
+  const call = aToolStep(turn.id, {
+    lane,
+    title: "Bash",
+    subject: "rm -rf lane",
+    status: "pending",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+  })
+  subagentSteps[lane] = [call]
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  const source = latestSource()
+  act(() => {
+    source.succeed()
+    source.emit(
+      "snapshot",
+      aSnapshot([{ ...turn, steps: [subagent], attention: [permission] }], {
+        subagents: [subagent],
+      }),
+    )
+  })
+
+  // Main does not draw it: the call is in the subagent's lane, out of view.
+  expect(transcript().querySelector(`[data-request="${permission.id}"]`)).toBeNull()
+  await user.click(await screen.findByRole("button", { name: "permission waiting" }))
+
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  const block = await waitFor(() => {
+    const found = box.querySelector<HTMLElement>(`[data-request="${permission.id}"]`)
+    if (!found) throw new Error("no picker in the lane yet")
+    return found
+  })
+  const callRow = box.querySelector(`button[data-step-id="${call.id}"]`) as HTMLElement
+  expect(callRow.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // In view in its tab, it answers on a click.
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "permission waiting" })).toBeNull(),
+  )
+  await user.click(within(block).getByRole("option", { name: /Reject/ }))
+  await waitFor(() =>
+    expect(
+      requests
+        .filter((one) => one.method === "POST" && one.path.endsWith("/console/input"))
+        .map((one) => JSON.parse(one.body)),
+    ).toEqual([{ text: "reject" }]),
+  )
+})
+
+it("marks the answer of a subagent's permission on its call in the tab, after the update and after a later snapshot", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null })
+  const subagent = aSubagentStep(turn.id)
+  const lane = subagent.subagent_id
+  const permission = aPermissionStep(turn.id, {
+    subagent: { id: lane, title: subagent.title },
+    tool: { title: "Bash", subject: "rm -rf lane", kind: "execute" },
+  })
+  const call = aToolStep(turn.id, {
+    lane,
+    title: "Bash",
+    subject: "rm -rf lane",
+    status: "running",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+    permission: permission.id,
+  })
+  subagentSteps[lane] = [call]
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  const source = latestSource()
+  const main = (attention: StepDto[], steps: StepDto[] = [subagent]) =>
+    aSnapshot([{ ...turn, steps, attention }], { subagents: [subagent] })
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", main([permission]))
+  })
+  await user.click(row(subagent))
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  await waitFor(() => expect(box.querySelector(`[data-request="${permission.id}"]`)).not.toBeNull())
+  const callRow = () => box.querySelector<HTMLElement>(`button[data-step-id="${call.id}"]`)
+
+  // The daemon keeps the permission in main, answered; the lane's route sends no permission.
+  const answered = {
+    ...permission,
+    state: "answered" as const,
+    answer: { option_id: "reject", label: "Reject", decided_by: "console" },
+  }
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: answered },
+        { op: "turn_upsert", turn: { ...turn, steps: [subagent, answered], attention: [] } },
+      ]),
+    ),
+  )
+  await waitFor(() => expect(box.querySelector(`[data-request="${permission.id}"]`)).toBeNull())
+  expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
+
+  // A later snapshot, as a reconnect sends, holds no step of the permission any more.
+  act(() => {
+    source.emit("snapshot", main([], [subagent]))
+  })
+  expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
+})
+
+/** A running turn whose subagent asked `permission` for `call` of its lane, in the route's envelope. */
+function subagentAsks(turnOverrides: Partial<TurnDto> = {}) {
+  const turn = aTurn({ state: "running", ended_at: null, ...turnOverrides })
+  const subagent = aSubagentStep(turn.id)
+  const lane = subagent.subagent_id
+  const permission = aPermissionStep(turn.id, {
+    subagent: { id: lane, title: subagent.title },
+    tool: { title: "Bash", subject: "rm -rf lane", kind: "execute" },
+  })
+  const call = aToolStep(turn.id, {
+    lane,
+    title: "Bash",
+    subject: "rm -rf lane",
+    status: "running",
+    ended_at: null,
+    tool_call_id: permission.tool_call_id,
+    permission: permission.id,
+  })
+  const answered = {
+    ...permission,
+    state: "answered" as const,
+    answer: { option_id: "reject", label: "Reject", decided_by: "console" },
+  }
+  return { turn, subagent, lane, permission, call, answered }
+}
+
+it("matches an answer to a call of a later turn only by its permission id, where the tool call id comes again", async () => {
+  const user = userEvent.setup({ delay: null })
+  const first = subagentAsks({ state: "completed", ended_at: "2026-11-14T10:01:04Z" })
+  const second = aTurn({ state: "running", ended_at: null })
+  // The later turn's call of the same lane takes the same tool call id, and asked nothing.
+  const again = aToolStep(second.id, {
+    lane: first.lane,
+    title: "Run it again",
+    subject: "rm -rf again",
+    status: "running",
+    ended_at: null,
+    tool_call_id: first.call.tool_call_id,
+  })
+  laneTurns[first.lane] = [
+    aTurn({
+      id: first.turn.id,
+      steps: [first.call],
+      segments: [{ ...aRunOf(first.call), completed: 0, running: 1, ended_at: null }],
+    }),
+    aTurn({
+      id: second.id,
+      state: "running",
+      ended_at: null,
+      steps: [again],
+      segments: [{ ...aRunOf(again), completed: 0, running: 1, ended_at: null }],
+    }),
+  ]
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit(
+      "snapshot",
+      aSnapshot(
+        [
+          { ...first.turn, steps: [first.subagent, first.answered], attention: [] },
+          { ...second, steps: [] },
+        ],
+        { subagents: [first.subagent] },
+      ),
+    )
+  })
+  await user.click(row(first.subagent))
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  const mark = (step: StepDto) =>
+    box.querySelector(`button[data-step-id="${step.id}"]`)?.querySelector("[data-permission-mark]")
+      ?.textContent ?? null
+  await waitFor(() => expect(mark(first.call)).toBe("✗ Reject · you"))
+  expect(box.querySelector(`button[data-step-id="${again.id}"]`)).not.toBeNull()
+  expect(mark(again)).toBeNull()
+})
+
+it("keeps the answer of a subagent's permission when a page read before the answer lands after it", async () => {
+  const user = userEvent.setup({ delay: null })
+  const asks = subagentAsks({ segments: [], activity: { ...aTurn().activity, steps: 9 } })
+  subagentSteps[asks.lane] = [asks.call]
+  // The main steps of the turn, read while the permission still waited, answer late.
+  mainSteps[asks.turn.id] = [asks.subagent, asks.permission]
+  let release = () => {}
+  mainHeld = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  const source = latestSource()
+  act(() => {
+    source.succeed()
+    source.emit(
+      "snapshot",
+      aSnapshot([{ ...asks.turn, steps: [asks.subagent], attention: [asks.permission] }], {
+        subagents: [asks.subagent],
+      }),
+    )
+  })
+  await user.click(within(transcript()).getByRole("button", { name: "9 steps" }))
+  act(() =>
+    source.emit(
+      "update",
+      anUpdate(2, [
+        { op: "item_upsert", step: asks.answered },
+        {
+          op: "turn_upsert",
+          turn: { ...asks.turn, steps: [asks.subagent, asks.answered], attention: [] },
+        },
+      ]),
+    ),
+  )
+  await act(async () => release())
+  await waitFor(() =>
+    expect(
+      requests.some(
+        (one) => one.path.endsWith(`/turns/${asks.turn.id}/steps`) && !one.query.get("subagent"),
+      ),
+    ).toBe(true),
+  )
+
+  await user.click(
+    screen.getAllByRole("button", {
+      name: `Open subagent ${asks.subagent.title}`,
+    })[0] as HTMLElement,
+  )
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  await waitFor(() =>
+    expect(
+      box
+        .querySelector(`button[data-step-id="${asks.call.id}"]`)
+        ?.querySelector("[data-permission-mark]")?.textContent,
+    ).toBe("✗ Reject · you"),
+  )
+})
+
+/** A run segment of one step, from that step. */
+function aRunOf(step: StepDto): Extract<TurnDto["segments"][number], { type: "run" }> {
+  return {
+    type: "run",
+    id: step.id,
+    before: null,
+    steps: 1,
+    completed: 1,
+    failed: 0,
+    cancelled: 0,
+    interrupted: 0,
+    running: 0,
+    messages: 0,
+    questions: 0,
+    started_at: "2026-11-14T10:00:00Z",
+    ended_at: "2026-11-14T10:00:17Z",
+  }
+}
+
+it("keeps a subagent's answer off a call of main that shares its tool call id in the same turn", async () => {
+  const user = userEvent.setup({ delay: null })
+  const asks = subagentAsks()
+  // Main runs a call of the same tool call id, which asked nothing itself.
+  const mainCall = aToolStep(asks.turn.id, {
+    title: "Run in main",
+    subject: "rm -rf main",
+    status: "running",
+    ended_at: null,
+    tool_call_id: asks.call.tool_call_id,
+  })
+  subagentSteps[asks.lane] = [asks.call]
+  renderScreen(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />)
+  act(() => {
+    latestSource().succeed()
+    latestSource().emit(
+      "snapshot",
+      aSnapshot(
+        [
+          {
+            ...asks.turn,
+            // The daemon keeps the subagent's answered permission in main's steps.
+            steps: [mainCall, asks.subagent, asks.answered],
+            attention: [],
+          },
+        ],
+        { subagents: [asks.subagent] },
+      ),
+    )
+  })
+  const mark = (root: HTMLElement, step: StepDto) => {
+    const found = root.querySelector(`button[data-step-id="${step.id}"]`)
+    if (!found) throw new Error(`step ${step.id} has no row`)
+    return found.querySelector("[data-permission-mark]")?.textContent ?? null
+  }
+
+  expect(mark(transcript(), mainCall)).toBeNull()
+  await user.click(row(asks.subagent))
+  const box = await screen.findByRole("log", { name: "Subagent transcript" })
+  await waitFor(() => expect(mark(box, asks.call)).toBe("✗ Reject · you"))
+  await user.click(screen.getByRole("button", { name: "main" }))
+  expect(mark(transcript(), mainCall)).toBeNull()
 })
