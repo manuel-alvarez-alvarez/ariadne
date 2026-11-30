@@ -11,7 +11,7 @@ use ratatui::text::Line;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::{Action, App, Item};
+use super::{Action, App, Choice, Item};
 
 /// A place in the transcript: a line of the whole transcript and a column
 /// of the transcript area.
@@ -30,6 +30,8 @@ pub(super) struct Selection {
     head: Place,
     dragged: bool,
     click: Option<Click>,
+    /// The option of a picker the press was on, which the release picks.
+    choice: Option<Choice>,
     /// The width of the transcript when the press came. A transcript of
     /// another width wraps its lines anew, so the places mean nothing.
     width: u16,
@@ -73,15 +75,23 @@ impl App {
         })
     }
 
-    /// A press on the cell `column`, `row` of the transcript, on `click`: a
-    /// selection starts there. The click acts at the release, so a drag that
-    /// starts on a head opens and closes nothing.
-    pub(super) fn press(&mut self, column: u16, row: u16, click: Option<Click>) {
+    /// A press on the cell `column`, `row` of the transcript, on `click` and
+    /// on the option `choice`: a selection starts there. The click acts at
+    /// the release, so a drag that starts on a head or an option opens,
+    /// closes and answers nothing.
+    pub(super) fn press(
+        &mut self,
+        column: u16,
+        row: u16,
+        click: Option<Click>,
+        choice: Option<Choice>,
+    ) {
         self.selection = self.place(column, row).map(|at| Selection {
             anchor: at,
             head: at,
             dragged: false,
             click,
+            choice,
             width: self.layout.borrow().area.width,
         });
     }
@@ -110,12 +120,14 @@ impl App {
             selection.head = (line, column);
             selection.dragged = true;
             selection.click = None;
+            selection.choice = None;
         }
     }
 
     /// The release of the button: the text of a drag goes to the clipboard,
     /// and the selection stays drawn until a new click or a key. A press
-    /// with no drag is a click on the item it was on, and selects no text.
+    /// with no drag is a click on the option or else the item it was on,
+    /// and selects no text.
     pub(super) fn release(&mut self) -> Action {
         match self.selection.take() {
             // The transcript wrapped anew since the press: the selection
@@ -127,6 +139,10 @@ impl App {
                 self.selection = Some(selection);
                 Action::Copy(text)
             }
+            Some(Selection {
+                choice: Some(choice),
+                ..
+            }) => self.choose(choice),
             Some(Selection {
                 click: Some(click), ..
             }) => {

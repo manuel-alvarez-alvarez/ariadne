@@ -334,7 +334,7 @@ counts from output that does not say them (section 7).
 | Declined or cancelled | `▸ ⊘ Declined`, `▸ ⊘ Cancelled` |
 | Expanded | the whole question, its choices and the answer |
 | Narrow | the transcript scrolls through the whole picker |
-| Keys | Up, Down, 1 to 9, Space, Tab, Enter, Esc declines |
+| Keys | Up, Down, 1 to 9, Space, Tab, Enter, Esc declines; a click on a choice acts as its number or Space |
 
 ### Permission request (rule 48)
 
@@ -349,6 +349,7 @@ counts from output that does not say them (section 7).
 | Focused | `❯` on the option that allows once |
 | Lasting option | `· remembered` in yellow; keep the whole tag on its own row when it cannot follow the label |
 | From a subagent | `· asked by subagent <name>` after the question |
+| Click | A click on an option answers with it; with two pending, it only picks |
 | Resolved | a mark in the tail of the row of its call: none for `auto` or a learned rule, a dim `✓` for the AI or you, a red `✗` for a rejection |
 | Keys | Up, Down, 1 to 9, Enter |
 
