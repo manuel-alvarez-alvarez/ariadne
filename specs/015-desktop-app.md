@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-11-30
+updated: 2026-12-01
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -2430,14 +2430,20 @@ content blocks that are not text.
      subagent (rule 89b), which reads its lane with
      `GET /v1/sessions/{id}/trajectory?subagent=<id>` and shows the live steps
      of the lane (`children`) over what it read, so a running call of a
-     subagent shows new progress. Where `can_cancel` is true, the row has a
+     subagent shows new progress. The tab reads the lane again at each live
+     step of the lane and at each change of the subagent's state, end or
+     activity, as the stream holds it now. A snapshot of the stream that
+     drops the live steps therefore never brings back a read from before
+     the lane's first step, and the subagent's last answer stays in its tab.
+     Where `can_cancel` is true, the row has a
      Cancel control that posts `{"subagent_id"}` to
      `POST /v1/sessions/{id}/console/cancel`. Where it is false, the row has
      none
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::draws a subagent step as one summary row that opens its tab, and cancels it`,
      `::offers no cancel on a subagent the agent does not let cancel`,
      `::shows the new progress of a subagent's running call in its tab`,
-     `ui/src/features/sessions/trajectory/console-state.test.tsx::opens a subagent row in the transcript and keeps its content during a live read`).
+     `ui/src/features/sessions/trajectory/console-state.test.tsx::opens a subagent row in the transcript and keeps its content during a live read`,
+     `::reads a subagent tab again after a new snapshot, not the read from before its first step`).
 107. Removed: the console has no `Open` and no full view of a step. A step
      shows its detail under its row (rule 100), and a long text shows whole
      in place from its fold control
