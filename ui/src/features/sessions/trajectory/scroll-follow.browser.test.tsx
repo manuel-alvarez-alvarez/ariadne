@@ -175,6 +175,23 @@ it("follows again once the reader scrolls back to the end", async () => {
   expect(fromEnd()).toBeLessThan(1)
 })
 
+it("keeps following output after scrolling back to the end manually", async () => {
+  const { running } = await runningSession()
+  await scrollBy(-300)
+  expect(jump()).not.toBeNull()
+
+  const box = transcript()
+  box.scrollTop = box.scrollHeight
+  await frames()
+  expect(jump()).toBeNull()
+
+  for (let index = 0; index < 3; index += 1) {
+    await streamStep(running)
+    expect(jump()).toBeNull()
+    expect(fromEnd()).toBeLessThan(1)
+  }
+})
+
 it("keeps the place of a reader whose scroll the box has not told of when output arrives", async () => {
   const { running } = await runningSession()
   const box = transcript()
