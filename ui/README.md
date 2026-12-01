@@ -186,7 +186,6 @@ the chords above, under one heading for each zone:
 | Transcript | `a letter` | give the keys back to the input and type it |
 | Prompts | `Alt+PgUp` | the previous prompt |
 | Prompts | `Alt+PgDn` | the next prompt |
-| Prompts | `click` | on the sticky prompt, the start of its turn |
 | Tabs | `Enter` | on a subagent row, open its tab |
 | Tabs | `Esc` | in a subagent tab, back to main |
 | Everywhere | `PgUp PgDn` | scroll the transcript by one view height |
@@ -195,8 +194,7 @@ the chords above, under one heading for each zone:
 | Everywhere | `Ctrl+F` | find text in the console |
 | Everywhere | `?` | open this list, from the transcript or an empty box |
 
-The prompt of the turn you read stays at the top of the transcript while its
-turn scrolls; click it to go to the start of its turn. The arrows beside Find
+The arrows beside Find
 go to the previous and the next prompt. On a wide pane an edit shows its old
 and new lines side by side; a narrow pane shows the diff in one column. A
 click on an image opens it at full size, and Escape closes it. Neither moves

@@ -26,7 +26,6 @@ import { readViewState } from "../console/console-view-state"
 import { useDragGuard } from "./drag-guard"
 import { ViewKeyContext } from "./row-folds"
 import type { ScrollEngine } from "./scroll-engine"
-import { StickyPrompt } from "./sticky-prompt"
 import { ReaderGrowthContext } from "./stream-growth"
 
 /** The keys that scroll a box that has the focus, and whether each moves it up. */
@@ -148,7 +147,6 @@ export function TranscriptBox({
         {/* The room a held block needs where the rows under it are too short. */}
         <div ref={spacer} aria-hidden />
       </div>
-      <StickyPrompt engine={engine} active={active} box={log} rows={rows} />
       {active && !scroll.following ? (
         <IconButton
           variant="secondary"

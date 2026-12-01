@@ -64,7 +64,6 @@ export const CONSOLE_KEYS: readonly KeyGroup[] = [
     keys: [
       { keys: "Alt+PgUp", what: "the previous prompt" },
       { keys: "Alt+PgDn", what: "the next prompt" },
-      { keys: "click", what: "on the sticky prompt, the start of its turn" },
     ],
   },
   {
