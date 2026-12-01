@@ -32,10 +32,6 @@
  * the box clamping it. A spacer under the rows, outside what the observer
  * watches, gives a held block the room it needs where the rows under it are
  * too short, so the padding never loops with the observer.
- *
- * Something can cover the top of the box, as the sticky prompt does: the
- * box's `inset` is the height it covers. The engine finds its anchor and
- * shows a block under the inset, so a covered block never holds the place.
  */
 
 import { readViewState, updateViewState } from "../console/console-view-state"
@@ -121,8 +117,6 @@ type Anchor = {
   keyOffset: number
   /** The share of the block above the box, put back while a restored box lays out. */
   share?: number
-  /** A reveal showed the block: a cover that comes moves it under itself. */
-  revealed?: boolean
 }
 
 /** The key of a block, by the first attribute that names it. */
@@ -202,8 +196,6 @@ export class ScrollEngine {
   } | null = null
   /** Called after each measure, with whether the rows fit the box. */
   onMeasure: ((fits: boolean) => void) | null = null
-  /** The height that something covers at the top of the box: the anchor and a shown block sit under it. */
-  inset: () => number = () => 0
 
   constructor(key: string) {
     this.key = key
@@ -408,8 +400,7 @@ export class ScrollEngine {
   }
 
   /**
-   * Show a block in view, by its key, near the top of the box, under its
-   * inset. With `near`, a block already in view stays, and one out of view
+   * Show a block in view, by its key, near the top of the box. With `near`, a block already in view stays, and one out of view
    * moves the least that shows it: to the top edge from above, to the bottom
    * edge from under. A block not drawn yet, as a row whose fold opens and
    * loads, shows once it is drawn; `shown` is then called with it.
@@ -422,26 +413,9 @@ export class ScrollEngine {
     this.measure()
   }
 
-  /**
-   * What covers the top of the box now has `height`. A block that a reveal
-   * showed, and that the cover now hides in part, moves to just under it. A
-   * place the reader scrolled to stays where it is.
-   */
-  covered(height: number) {
-    const anchor = this.anchor
-    if (this.current.following || !(anchor?.revealed || this.opening) || !anchor?.node) return
-    this.frame = null
-    if (this.offsetOf(anchor.node) >= height) return
-    // An opened head goes on the first row under the cover, as a move up stops there.
-    anchor.offset = this.opening ? height : height + SHOWN_AT_PX
-    anchor.keyOffset = anchor.offset
-    anchor.share = undefined
-    this.measure()
-  }
-
   /** Where `reveal` puts a block, from the top of the box. */
   landing(): number {
-    return this.inset() + SHOWN_AT_PX
+    return SHOWN_AT_PX
   }
 
   /** Move by one view height, up or down. A move to the end follows. */
@@ -641,8 +615,7 @@ export class ScrollEngine {
     if (!box || !content) return
     const rect = box.getBoundingClientRect()
     this.frame = frameOf(box, rect)
-    // The block under what covers the top of the box holds the place.
-    const line = rect.top + this.inset()
+    const line = rect.top
     const x = rect.left + rect.width / 2
     const probes = typeof document.elementFromPoint === "function" ? PROBES : 0
     for (let probe = 0; probe < probes; probe += 1) {
@@ -686,8 +659,8 @@ export class ScrollEngine {
     if (!node) return
     this.revealing = null
     this.headHeld = true
-    const offset = revealing.near ? this.nearOffset(node) : this.inset() + SHOWN_AT_PX
-    this.anchor = { node, key: revealing.key, offset, keyOffset: offset, revealed: true }
+    const offset = revealing.near ? this.nearOffset(node) : SHOWN_AT_PX
+    this.anchor = { node, key: revealing.key, offset, keyOffset: offset }
     revealing.shown?.(node)
   }
 
@@ -696,48 +669,18 @@ export class ScrollEngine {
     const box = this.box
     if (!box) return SHOWN_AT_PX
     this.frame = null
-    const inset = this.inset()
     const rect = node.getBoundingClientRect()
     const top = this.toBox(rect.top - this.boxFrame().top)
     const view = box.clientHeight
     const height = this.toBox(rect.height)
-    const tall = height > view - inset - 2 * SHOWN_AT_PX
-    if (top >= inset && top < view && (top + height <= view || tall)) return top
-    if (top < inset || tall) return inset + SHOWN_AT_PX
+    const tall = height > view - 2 * SHOWN_AT_PX
+    if (top >= 0 && top < view && (top + height <= view || tall)) return top
+    if (top < 0 || tall) return SHOWN_AT_PX
     return view - height - SHOWN_AT_PX
   }
 
-  /**
-   * The deepest block that matches `selector` at the top of the view, under
-   * the inset: found with the bounded search of a scroll, never by a read of
-   * each row.
-   */
-  blockAtTop(selector: string): Element | null {
-    const box = this.box
-    const content = this.content
-    if (!box || !content) return null
-    const rect = box.getBoundingClientRect()
-    // `topOf` reads from this top, so a caller measures no box again.
-    this.frame = frameOf(box, rect)
-    const line = rect.top + this.inset()
-    const x = rect.left + rect.width / 2
-    if (typeof document.elementFromPoint === "function") {
-      for (let probe = 0; probe < PROBES; probe += 1) {
-        const hit = document.elementFromPoint(x, line + 1 + probe * PROBE_STEP_PX)
-        const found = hit && content.contains(hit) ? hit.closest(selector) : null
-        if (found && content.contains(found)) return found
-      }
-    }
-    return this.crossing(line, selector)
-  }
-
-  /** The top of `node`, from the top of the box as `blockAtTop` last read it. */
-  topOf(node: Element): number {
-    return this.offsetOf(node)
-  }
-
-  /** The top-level block that crosses `line` by halves, and the block of `selector` around or in it. */
-  private crossing(line: number, selector?: string): Element | null {
+  /** The top-level block that crosses `line`, found by halves. */
+  private crossing(line: number): Element | null {
     const content = this.content
     if (!content) return null
     const blocks = content.children
@@ -754,10 +697,7 @@ export class ScrollEngine {
         high = middle - 1
       }
     }
-    if (!found || !selector) return found
-    return found.matches(selector)
-      ? found
-      : (found.closest(selector) ?? found.querySelector(selector))
+    return found
   }
 
   /** Watch the size of `node` where it is a block, and of each block in it. */
@@ -831,7 +771,7 @@ export class ScrollEngine {
     const block = head.closest("[data-section]") === head ? head : head.closest(OPENED)
     if (!box || !block || !box.contains(block)) return at
     const tall = this.toBox(block.getBoundingClientRect().bottom - head.getBoundingClientRect().top)
-    return Math.min(at, Math.max(this.inset(), box.clientHeight - tall))
+    return Math.min(at, Math.max(0, box.clientHeight - tall))
   }
 
   /** The height of the spacer that shows in the view: the rest of it is out of view. */

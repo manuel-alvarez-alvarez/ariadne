@@ -2091,7 +2091,7 @@ history and the `?` overlay (rules 120 to 124).
 96d. A block that the reader opens keeps its head row in place where its
     body fits under that row in the view. Where the body does not fit, the
     view moves up by the least that shows the last row of the body, and the
-    move stops when the head row is on the first row of the view, under the sticky prompt where one covers the top. This also
+    move stops when the head row is on the first row of the view. This also
     holds where the body arrives after the open, as the steps of a run that
     the open reads. A body that arrives after the reader moved the view does
     not move the view. A block that the reader closes keeps its head row in
@@ -2787,7 +2787,7 @@ content blocks that are not text.
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,
     `ui/src/features/goals/goal-board.test.tsx::gives the row of a task held by a host over capacity the daemon's wait reason in its description`).
 
-#### The keys, the sticky prompt, and wide diffs
+#### The keys, the transcript top, and wide diffs
 
 120. The console has the two zones of 008, rule 43: the input and the
      transcript. The transcript is one tab stop, and Tab keeps the
@@ -2810,8 +2810,7 @@ content blocks that are not text.
      first and the newest item, and End follows. It starts on the newest
      item. Enter and Right open the item in place, and Left closes it, or
      goes to its run. A click on an item moves the cursor to it. A cursor
-     move shows its item in view, with the least move, and never under the
-     sticky prompt of rule 125
+     move shows its item in view, with the least move
      (`ui/src/features/sessions/trajectory/console-keys.test.tsx::moves the cursor through the items with Down, Up, j and k, from the newest item the keys come with`,
      `::opens the item at the cursor with Enter and Right, and closes it with Left`,
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows in view each item a cursor move lands on`).
@@ -2844,14 +2843,11 @@ content blocks that are not text.
      `::names the console's overlay in the cheat sheet and in the README's chord table`,
      `::lists in the cheat sheet each key of the overlay, zone by zone, in its order`,
      `ui/src/components/keyboard-shortcuts-dialog.test.tsx::lists every key of a session's console, zone by zone, as the console's ? overlay does`).
-125. The prompt of the turn in view stays at the top of the transcript while
-     its turn scrolls, as one line, once the turn's own prompt row is above
-     the top. A click on it shows the start of its turn. The engine of rule
-     96a takes the height of the bar as a cover: its anchor is the block
-     under the bar, and a block that a reveal showed moves under the bar
-     when the bar comes
-     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the prompt of the turn in view at the top, and a click on it shows the start of its turn`,
-     `::holds the block under the sticky prompt, not the block the bar covers, while the covered block grows`,
+125. Nothing covers the top of the transcript. A turn's prompt row scrolls
+     away with its turn, and the first row of the view is the row of the
+     transcript there. The anchor of rule 96a and a block that a reveal
+     shows sit at the top of the view
+     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::draws nothing over the top of the transcript: a turn's prompt row scrolls away with its turn`,
      `::shows in view each item a cursor move lands on`).
 126. The previous-prompt and next-prompt controls of the header, and
      Alt+PgUp and Alt+PgDn, show the start of the previous or the next
@@ -2866,7 +2862,7 @@ content blocks that are not text.
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one`,
      `ui/src/features/sessions/trajectory/console-keys.test.tsx::opens an image at full size and closes it with Escape`,
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`,
-     `::shows an edit's diff from the first row under the sticky prompt when it does not fit, in a held view`).
+     `::shows an edit's diff from the first row of the view when it does not fit, in a held view`).
 
 ## Acceptance criteria
 

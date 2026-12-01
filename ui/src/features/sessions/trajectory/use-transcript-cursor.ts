@@ -117,11 +117,10 @@ export function useTranscriptCursor({
       if (!log || !element) return
       const view = log.getBoundingClientRect()
       const at = element.getBoundingClientRect()
-      const top = view.top + latest.current.engine().inset()
-      const fits = at.top >= top && at.bottom <= view.bottom
-      const tall = at.height > view.height - latest.current.engine().inset()
+      const fits = at.top >= view.top && at.bottom <= view.bottom
+      const tall = at.height > view.height
       // An item in view stays; a tall one is in view where its top is.
-      if (fits || (tall && at.top >= top && at.top < view.bottom)) return
+      if (fits || (tall && at.top >= view.top && at.top < view.bottom)) return
       latest.current.engine().reveal(`data-item=${key}`, undefined, true)
     },
     [box],

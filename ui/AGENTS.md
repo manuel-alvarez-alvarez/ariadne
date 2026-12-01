@@ -692,9 +692,6 @@ shell's chords never hear them:
   source text that `y` copies.
 - `prompt-history.ts` holds the prompt history of the input and the caret
   rows that decide when Up and Down leave the box's rows.
-- `sticky-prompt.tsx` draws the prompt of the turn in view over the top of
-  the transcript. The engine takes its height as `inset`, and `covered`
-  moves a revealed block from under it.
 - `side-diff.tsx` draws an edit side by side on a pane at least 48rem wide;
   a narrower pane keeps `DiffEditor`. `content-blocks.tsx` opens an image at
   full size in a dialog.
