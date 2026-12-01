@@ -431,7 +431,7 @@ same binary also serves (013).
     host-owned write (`repo add`, `repo update`, `repo rm`,
     `permissions ai set`); and local only. `forge tunnel on|off`,
     `models rank|enable|disable` and `dashboard set|rm|reset` are local only:
-    `local` writes them and syncs them to every host (037, rule 125).
+    `local` writes them and syncs them to every host (037, rule 126).
 46. With `all`, the CLI reads a list from each ready host at the same time,
     and prints one list in registry order (rule 46a). A host that is not
     ready, has no endpoint or fails gets one warning on stderr, and the list

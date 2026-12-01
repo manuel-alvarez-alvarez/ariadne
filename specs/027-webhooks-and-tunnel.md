@@ -216,7 +216,7 @@ A disabled integration has no worker, regardless of its retained hook status.
     The desktop settings dialog shows the switch, a description of what the tunnel does, and its state: up with the
     URL, down with the error, or off. The switch is written when flipped, not on the daemon URL
     field's Save.
-26. A daemon that holds hosts pushes its tunnel switch to each ready host (spec 037, rule 122).
+26. A daemon that holds hosts pushes its tunnel switch to each ready host (spec 037, rule 123).
     The host's switch is written as rule 18 states, and the host opens or closes its own channel
     and registers its own hooks. `tunnel_channel`, `tunnel_host`, `webhook_public_url`,
     `webhook_listen` and every hook secret stay with the daemon that holds them.

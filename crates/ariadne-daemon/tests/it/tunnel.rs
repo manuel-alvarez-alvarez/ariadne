@@ -1257,8 +1257,8 @@ async fn a_proxy_in_the_environment_never_carries_the_post_to_the_listener() {
     .await;
 }
 
-/// A local daemon switches its tunnel on and the host follows (037, rules 122
-/// and 124). The host opens its own channel and registers its own hook with
+/// A local daemon switches its tunnel on and the host follows (037, rules 123
+/// and 125). The host opens its own channel and registers its own hook with
 /// its own secret. What leaves the local daemon is the switch alone: no
 /// channel name and no hook secret.
 #[tokio::test]

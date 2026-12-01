@@ -126,7 +126,7 @@ orchestrator decides (003).
 22. The desktop app checks the shape of a pin before a submit, and leaves
     which agents exist to the daemon.
 23. `PUT /v1/models/sync` takes the ranks and disabled flags that another
-    daemon pushes (spec 037, rule 119). Unlike rules 17 and 21, it stores an
+    daemon pushes (spec 037, rule 120). Unlike rules 17 and 21, it stores an
     id that the catalog does not carry. The catalog list is unchanged by it.
     It refuses a body that turns off the last catalog entry left on.
 
