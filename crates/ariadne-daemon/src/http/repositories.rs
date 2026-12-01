@@ -34,13 +34,25 @@ pub(super) async fn create(
     State(state): State<AppState>,
     Json(req): Json<CreateRepositoryRequest>,
 ) -> ApiResult<(StatusCode, Json<RepositoryDto>)> {
+    register(state, req, None).await
+}
+
+/// Register the checkout `req` names. Its forge is `known` where the caller
+/// has verified it, else what the checkout's remote reads.
+async fn register(
+    state: AppState,
+    req: CreateRepositoryRequest,
+    known: Option<forge::Detected>,
+) -> ApiResult<(StatusCode, Json<RepositoryDto>)> {
     if req.permission_mode == Some(PermissionMode::Ai) {
         ai_needs_the_model(&state).await?;
     }
     let path = repo_path(&req.path)?;
     let base_branch = resolve_base_branch(&path, req.base_branch.as_deref()).await?;
-    let cfg = &state.launcher.cfg;
-    let detected = forge::detect(cfg, &path).await;
+    let detected = match known {
+        Some(known) => Some(known),
+        None => forge::detect(&state.launcher.cfg, &path).await,
+    };
     let row = forge::merged("", None, detected.as_ref());
     let row = forge_asked(&state, "", row, req.forge.as_ref()).await?;
     // One transaction: a forge the store refuses leaves no repository.
@@ -69,11 +81,13 @@ pub(super) async fn create(
 #[utoipa::path(post, path = "/v1/repositories/clone", tag = "repositories",
     request_body = CloneRepositoryRequest,
     responses(
+        (status = 200, body = RepositoryDto, description = "the checkout was already registered on the branch"),
         (status = 201, body = RepositoryDto),
         (status = 400, description = "a name or URL that cannot be used, \
                                       or a branch the checkout does not have"),
         (status = 409, description = "the destination holds other content, \
-                                      or this path and base branch are already registered"),
+                                      a path on the way is no real directory, \
+                                      or `gh` is not signed in to the forge host"),
         (status = 502, description = "Git could not clone from the remote")
     ))]
 pub(super) async fn clone(
@@ -81,10 +95,34 @@ pub(super) async fn clone(
     Json(req): Json<CloneRepositoryRequest>,
 ) -> ApiResult<(StatusCode, Json<RepositoryDto>)> {
     use crate::hosts::CloneRefusal;
-    let path = crate::hosts::clone_into_workspace(
-        &state.launcher.cfg.native_home,
+    let repo = forge::Remote {
+        host: req.forge_host.to_lowercase(),
+        owner: req.owner.to_lowercase(),
+        name: req.name.to_lowercase(),
+    };
+    let cfg = &state.launcher.cfg;
+    // A host other than github.com is GitHub Enterprise only where `gh` is
+    // signed in to it: without that, each later read of the forge would
+    // drop the checkout's forge, and no repository would pair with it.
+    if repo.host != "github.com"
+        && ForgeClient::new(cfg, forge::ForgeKind::Github)
+            .auth_status(&repo.host)
+            .await
+            .is_err()
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "forge_signed_out",
+            format!(
+                "the forge CLI of this host is not signed in to {host}; run `gh auth login --hostname {host}` on this host, then retry",
+                host = repo.host
+            ),
+        ));
+    }
+    let cloned = crate::hosts::clone_into_workspace(
+        &cfg.native_home,
         &req,
-        crate::timeouts::Timeouts::default().repository_clone,
+        state.hosts.timeouts().repository_clone,
     )
     .await
     .map_err(|refusal| match refusal {
@@ -94,16 +132,35 @@ pub(super) async fn clone(
             ApiError::new(StatusCode::BAD_GATEWAY, "clone_failed", message)
         }
     })?;
-    create(
-        State(state),
-        Json(CreateRepositoryRequest {
+    let path = cloned.path.display().to_string();
+    // A checkout this host already registered on the branch keeps its
+    // registration, and reads its forge again.
+    if let Some(existing) = state
+        .store
+        .list_repositories()
+        .await?
+        .into_iter()
+        .find(|r| r.path == path && r.base_branch == req.base_branch)
+    {
+        let repository = forge::redetect(&state.store, cfg, existing).await?;
+        return Ok((StatusCode::OK, Json(repository_dto(repository))));
+    }
+    let known = forge::Detected {
+        kind: forge::ForgeKind::Github,
+        remote: cloned.remote,
+        repo,
+    };
+    register(
+        state,
+        CreateRepositoryRequest {
             default_workflow: None,
-            path: path.display().to_string(),
+            path,
             base_branch: Some(req.base_branch),
             description: None,
             permission_mode: None,
             forge: None,
-        }),
+        },
+        Some(known),
     )
     .await
 }

@@ -9170,6 +9170,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description the checkout was already registered on the branch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryDto"];
+                };
+            };
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9185,7 +9194,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the destination holds other content, or this path and base branch are already registered */
+            /** @description the destination holds other content, a path on the way is no real directory, or `gh` is not signed in to the forge host */
             409: {
                 headers: {
                     [name: string]: unknown;

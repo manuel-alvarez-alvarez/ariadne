@@ -3867,6 +3867,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "the checkout was already registered on the branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryDto"
+                }
+              }
+            }
+          },
           "201": {
             "content": {
               "application/json": {
@@ -3880,7 +3890,7 @@
             "description": "a name or URL that cannot be used, or a branch the checkout does not have"
           },
           "409": {
-            "description": "the destination holds other content, or this path and base branch are already registered"
+            "description": "the destination holds other content, a path on the way is no real directory, or `gh` is not signed in to the forge host"
           },
           "502": {
             "description": "Git could not clone from the remote"

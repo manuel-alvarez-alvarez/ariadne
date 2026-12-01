@@ -845,13 +845,26 @@ picker, the Hosts screen and one stream per host — is spec
      It sends `POST /v1/repositories/clone` to the host, with the URL, the base branch and the forge repository.
      It also sends the `known_hosts` lines of rule 63 for an SSH remote.
      The host runs the clone with its own Git, for an `ssh` host and for a `direct` host alike.
+     A forge host other than `github.com` needs `gh` signed in to it on the host, or the route answers `409`
+     with the code `forge_signed_out` and clones nothing. Without that sign-in, each later read of the forge
+     (spec 025) would drop the forge of the checkout, and no repository could pair with it.
      The destination is `~/workspace/<name>` in the home of the host user. `<name>` is the forge repository name.
+     `~/workspace` and the destination must not be symbolic links. A link answers `409` and nothing is written through it.
      The clone takes the history of the Git remote, and no local edit, untracked file or worktree.
-     It goes to a staging directory first, so a failed clone leaves no partial checkout at the destination.
+     It goes to a private staging directory of its own in `~/workspace` first. The clone removes only that directory.
+     The clone is published only where the destination is still free. It never replaces content that appeared meanwhile.
+     Git runs in a process group of its own, bounded by `Timeouts::repository_clone`.
+     The group ends, and is reaped, when the clone ends, runs past its bound, or its request is cut off.
+     The `known_hosts` lines are trusted only by the clone and the later fetches of its checkout:
+     they go to `.git/ariadne-known-hosts`, which `core.sshCommand` of the checkout names.
+     The user's own `~/.ssh/known_hosts` is not written. A `GIT_SSH_COMMAND` of the host daemon is kept as it is.
      A destination that holds a checkout of the same forge repository is registered. Nothing is cloned there.
+     The remote that names it must be the remote the forge is read from: `origin`, else the only remote.
      A destination that holds other content answers `409`. Nothing in that directory changes.
      A failed clone answers `502` and names its cause as rule 63 does.
-     The host registers the checkout on the base branch and answers `201` with the `RepositoryDto`.
+     The host registers the checkout on the base branch, with the forge repository of the request on the remote
+     it verified, and answers `201` with the `RepositoryDto`. A checkout it already registered on that branch
+     reads its forge again and answers `200`.
      The new checkout then pairs by rule 26, and takes its settings and learned permissions (rule 27).
      A refused clone fails the push of the repositories (rule 25). The error names `repository <owner>/<name>` and the reason.
      The push is tried again as rule 25 says. The other repositories still take their clone and their settings.
@@ -874,6 +887,13 @@ picker, the Hosts screen and one stream per host — is spec
   `host_sync.rs::a_repository_takes_the_local_settings_by_forge_and_a_missing_one_is_listed` proves that a
   repository with no forge remote stays listed while the host is `in_sync`.
   `hosts/clone.rs::tests::a_name_that_leaves_the_workspace_is_refused` proves the destination name check.
+  `host_sync.rs::a_host_whose_forge_cli_is_signed_out_of_an_enterprise_host_clones_nothing` proves the sign-in check.
+  `host_sync.rs::a_symbolic_link_for_the_workspace_fails_the_push_and_nothing_is_written_through_it` proves the link refusal.
+  `host_sync.rs::a_checkout_whose_origin_names_another_repository_is_not_taken` proves the remote rule of a reused checkout.
+  `host_sync.rs::the_keys_of_a_clone_are_trusted_by_its_checkout_and_not_by_the_user` proves the scoped trust.
+  `host_sync.rs::a_clone_cut_off_by_its_bound_ends_its_processes_and_is_tried_again` proves the end of the process group,
+  no staging left, and the retry. The first clone test proves that host files at a staging-like name stay.
+  `hosts/clone.rs::tests::a_failed_clone_reads_as_its_cause` proves the cause of a failed clone.
 
 - Rules 112 and 113: `host_load::the_health_and_the_local_host_carry_the_latest_sample_of_the_machine`
   and `host_load::a_daemon_with_no_sample_gives_null_stats_and_no_hold`.

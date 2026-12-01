@@ -11,6 +11,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use ariadne_api::repositories::CloneRepositoryRequest;
+use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 use url::Url;
@@ -234,15 +236,22 @@ pub(crate) enum CloneRefusal {
     /// The request names no usable repository.
     Invalid(String),
     /// The destination holds something other than a checkout of the
-    /// repository. Nothing in it changed.
+    /// repository, or a path on the way to it is no real directory. Nothing
+    /// in it changed.
     Taken(String),
     /// Git could not clone, or the clone could not run.
     Failed(String),
 }
 
-/// The destination of a clone of `request`: `~/workspace/<name>` in
-/// `home`, the home of the user this daemon runs as.
-fn workspace_destination(home: &Path, name: &str) -> Result<PathBuf, CloneRefusal> {
+/// A checkout in the workspace, and the remote its forge is read from.
+pub(crate) struct Cloned {
+    pub(crate) path: PathBuf,
+    pub(crate) remote: String,
+}
+
+/// The workspace and the destination of a clone of `name`:
+/// `~/workspace/<name>` in `home`, the home of the user this daemon runs as.
+fn workspace_destination(home: &Path, name: &str) -> Result<(PathBuf, PathBuf), CloneRefusal> {
     let plain = !name.is_empty()
         && name != "."
         && name != ".."
@@ -255,129 +264,328 @@ fn workspace_destination(home: &Path, name: &str) -> Result<PathBuf, CloneRefusa
             "{name:?} is not a repository name a directory can take"
         )));
     }
-    Ok(home.join("workspace").join(name))
+    let workspace = home.join("workspace");
+    let destination = workspace.join(name);
+    Ok((workspace, destination))
 }
 
-/// Whether `path` is the top of a Git work tree with a remote on the forge
-/// repository `request` names.
-async fn holds_the_repository(path: &Path, request: &CloneRepositoryRequest) -> bool {
-    let git = |args: &[&str]| {
-        let mut command = Command::new("git");
-        command.arg("-C").arg(path).args(args);
-        command
-    };
-    let limit = Duration::from_secs(10);
-    let Some(top) = output(&mut git(&["rev-parse", "--show-toplevel"]), limit).await else {
-        return false;
-    };
-    let same_top = match (Path::new(top.trim()).canonicalize(), path.canonicalize()) {
-        (Ok(top), Ok(path)) => top == path,
-        _ => false,
-    };
-    if !same_top {
-        return false;
+/// Make sure `workspace` is a real directory, and create it where it is
+/// absent. A symbolic link is refused: a clone through it would write
+/// outside the workspace.
+fn real_workspace(workspace: &Path) -> Result<(), CloneRefusal> {
+    let shown = workspace.display();
+    match std::fs::symlink_metadata(workspace) {
+        Ok(found) if found.file_type().is_symlink() => Err(CloneRefusal::Taken(format!(
+            "{shown} is a symbolic link; the sync clones only into a real directory. Replace the link with a directory, then retry"
+        ))),
+        Ok(found) if found.is_dir() => Ok(()),
+        Ok(_) => Err(CloneRefusal::Taken(format!(
+            "{shown} is not a directory; the sync never changes it. Remove or move it, then retry"
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match std::fs::create_dir(workspace) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    real_workspace(workspace)
+                }
+                Err(error) => Err(CloneRefusal::Failed(format!(
+                    "clone failed: cannot create {shown}: {error}"
+                ))),
+            }
+        }
+        Err(error) => Err(CloneRefusal::Failed(format!(
+            "clone failed: cannot read {shown}: {error}"
+        ))),
     }
-    let Some(remotes) = output(&mut git(&["remote"]), limit).await else {
-        return false;
-    };
-    for remote in remotes.lines() {
-        let key = format!("remote.{remote}.url");
-        let Some(url) = output(&mut git(&["config", "--get", &key]), limit).await else {
-            continue;
-        };
-        if let Some(found) = crate::forge::Remote::parse(&url)
-            && found.host.eq_ignore_ascii_case(&request.forge_host)
-            && found.owner.eq_ignore_ascii_case(&request.owner)
-            && found.name.eq_ignore_ascii_case(&request.name)
-        {
-            return true;
+}
+
+/// The remote of the checkout at `path` that names the forge repository of
+/// `request`: the one the forge is read from (`origin`, else the only
+/// remote), so the registration and each later read of the forge agree.
+/// None where `path` is no top of a work tree, or that remote names another
+/// repository.
+async fn holds_the_repository(path: &Path, request: &CloneRepositoryRequest) -> Option<String> {
+    let mut top = Command::new("git");
+    top.arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--show-toplevel"]);
+    let top = output(&mut top, Duration::from_secs(10)).await?;
+    if Path::new(top.trim()).canonicalize().ok()? != path.canonicalize().ok()? {
+        return None;
+    }
+    let (remote, found) = crate::forge::checkout_remote(path).await?;
+    (found.host.eq_ignore_ascii_case(&request.forge_host)
+        && found.owner.eq_ignore_ascii_case(&request.owner)
+        && found.name.eq_ignore_ascii_case(&request.name))
+    .then_some(remote)
+}
+
+/// The word [`clone_failure`] reads, from what a failed `git clone` wrote
+/// to stderr.
+fn failure_word(stderr: &str) -> &'static str {
+    let lower = stderr.to_lowercase();
+    if stderr.contains("Host key verification failed") {
+        "host-key"
+    } else if [
+        "permission denied",
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+    ]
+    .iter()
+    .any(|said| lower.contains(said))
+    {
+        "authentication"
+    } else if stderr
+        .lines()
+        .any(|line| line.contains("Remote branch ") && line.contains(" not found"))
+    {
+        "branch"
+    } else {
+        "remote"
+    }
+}
+
+/// The `ssh` command that trusts the keys in `file` as well as the user's
+/// own `known_hosts`, for this clone and the later fetches of its checkout.
+fn trusting(file: &Path) -> String {
+    format!(
+        "ssh -o {}",
+        quote(&format!(
+            "UserKnownHostsFile=\"{}\" ~/.ssh/known_hosts ~/.ssh/known_hosts2",
+            file.display()
+        ))
+    )
+}
+
+/// The process group of a running clone. Dropped while armed, it kills the
+/// group, so a request that is cut off leaves no Git process behind.
+struct Group(Option<Pid>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            let _ = kill_process_group(group, Signal::KILL);
         }
     }
-    false
 }
 
-/// Put a checkout of `request` at `~/workspace/<name>` of `home`, and answer
-/// its path. A checkout of the same forge repository that is already there
-/// is kept, and nothing is cloned. Any other content there refuses the clone
-/// and stays as it is. A clone goes to a staging directory beside the
-/// destination first, so a clone that fails or is cut off leaves no partial
-/// checkout at the destination.
+/// Kill the group of `child`, reap `child`, and wait until no process of
+/// the group is left, for at most five seconds.
+async fn end_group(group: Pid, child: &mut tokio::process::Child) {
+    let _ = kill_process_group(group, Signal::KILL);
+    let _ = child.wait().await;
+    let gone = async {
+        loop {
+            match test_kill_process_group(group) {
+                Err(rustix::io::Errno::SRCH) => return,
+                Err(rustix::io::Errno::INTR) => continue,
+                Ok(()) | Err(rustix::io::Errno::PERM) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(_) => return,
+            }
+        }
+    };
+    let _ = timeout(Duration::from_secs(5), gone).await;
+}
+
+/// Run `command` in a process group of its own for at most `limit`. Answers
+/// whether it succeeded and what it wrote to stderr. Each process of the
+/// group has ended when this returns, also after the limit.
+async fn run_group(command: &mut Command, limit: Duration) -> Result<(bool, String), String> {
+    command
+        .process_group(0)
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "git".to_owned()
+        } else {
+            format!("cannot start git: {error}")
+        }
+    })?;
+    let group = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(Pid::from_raw)
+        .ok_or("the clone has no process id")?;
+    let mut armed = Group(Some(group));
+    let mut stderr = child.stderr.take().expect("a piped stderr");
+    let mut said = Vec::new();
+    let finished = timeout(limit, async {
+        let (_, status) = tokio::join!(stderr.read_to_end(&mut said), child.wait());
+        status
+    })
+    .await;
+    end_group(group, &mut child).await;
+    armed.0 = None;
+    match finished {
+        Ok(Ok(status)) => Ok((
+            status.success(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )),
+        Ok(Err(error)) => Err(format!("cannot wait for git: {error}")),
+        Err(_) => Err(format!("the clone did not finish in {limit:?}")),
+    }
+}
+
+/// Put a checkout of `request` at `~/workspace/<name>` of `home`.
+///
+/// A checkout of the same forge repository that is already there is kept,
+/// and nothing is cloned. Any other content there refuses the clone and
+/// stays as it is. A clone goes to a private staging directory of its own
+/// beside the destination, and is published only where the destination is
+/// still free: it never replaces what another process put there. Git runs
+/// with `home` as its home, in a process group that ends with the clone,
+/// also after `limit` or when the caller drops this.
+///
+/// The `known_hosts` lines of the request are trusted only by this clone and
+/// the later fetches of its checkout, through a file in its `.git`
+/// directory and `core.sshCommand`. The user's own `known_hosts` is not
+/// written.
 pub(crate) async fn clone_into_workspace(
     home: &Path,
     request: &CloneRepositoryRequest,
     limit: Duration,
-) -> Result<PathBuf, CloneRefusal> {
-    let destination = workspace_destination(home, &request.name)?;
+) -> Result<Cloned, CloneRefusal> {
+    let (workspace, destination) = workspace_destination(home, &request.name)?;
     let url = request.url.trim();
     if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_control) {
         return Err(CloneRefusal::Invalid(
             "the Git remote URL is not usable".into(),
         ));
     }
-    let shown = destination.display().to_string();
-    if std::fs::symlink_metadata(&destination).is_ok() {
-        if holds_the_repository(&destination, request).await {
-            return Ok(destination);
-        }
-        return Err(CloneRefusal::Taken(format!(
-            "{shown} already exists and is not a checkout of {}/{}; the sync never changes it. Remove or move it, then retry",
-            request.owner, request.name
-        )));
-    }
-    let workspace = destination.parent().expect("a workspace directory");
-    let staging = workspace.join(format!(".{}.ariadne-clone", request.name));
-    let ssh = ssh_host(url);
-    let lookup = ssh.as_ref().map(SshHost::lookup).unwrap_or_default();
-    let known = request.known_hosts.as_deref().unwrap_or_default();
+    let known = request.known_hosts.as_deref().unwrap_or_default().trim();
     // Each line is one `known_hosts` entry; a control character could end it early.
     if known.lines().any(|line| line.chars().any(char::is_control)) {
         return Err(CloneRefusal::Invalid(
             "a known_hosts line is not usable".into(),
         ));
     }
-    let script = format!(
-        r#"set -eu
-umask 077
-export GIT_TERMINAL_PROMPT=0
-export GIT_SSH_COMMAND="${{GIT_SSH_COMMAND:-ssh -oBatchMode=yes}}"
-command -v git >/dev/null 2>&1 || {{ echo git; exit 0; }}
-staging={staging}
-destination={destination}
-mkdir -p -- {workspace}
-rm -rf -- "$staging"
-{trust}log="$staging.log"
-{clone}if [ -e "$destination" ] || [ -L "$destination" ]; then
-    rm -rf -- "$staging"
-    echo destination
-    exit 0
-fi
-mv -- "$staging" "$destination"
-echo cloned
-"#,
-        staging = quote(&staging.display().to_string()),
-        destination = quote(&shown),
-        workspace = quote(&workspace.display().to_string()),
-        trust = trust_lines(known, &lookup),
-        clone = clone_lines(&request.base_branch, url, "\"$staging\""),
-    );
-    let mut command = Command::new("sh");
-    command.arg("-c").arg(&script).env("HOME", home);
-    let outcome = output(&mut command, limit)
-        .await
-        .ok_or_else(|| CloneRefusal::Failed("clone failed: the clone did not finish".into()))?;
-    match outcome.lines().last().unwrap_or_default().trim() {
-        "cloned" => Ok(destination),
-        "destination" => Err(CloneRefusal::Taken(format!(
-            "{shown} appeared during the clone; the sync never changes it. Remove or move it, then retry"
-        ))),
-        outcome => Err(CloneRefusal::Failed(clone_failure(
-            outcome,
+    let shown = destination.display().to_string();
+    real_workspace(&workspace)?;
+    match std::fs::symlink_metadata(&destination) {
+        Ok(found) => {
+            if !found.file_type().is_symlink()
+                && let Some(remote) = holds_the_repository(&destination, request).await
+            {
+                return Ok(Cloned {
+                    path: destination,
+                    remote,
+                });
+            }
+            return Err(CloneRefusal::Taken(format!(
+                "{shown} already exists and is not a checkout of {}/{}; the sync never changes it. Remove or move it, then retry",
+                request.owner, request.name
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(CloneRefusal::Failed(format!(
+                "clone failed: cannot read {shown}: {error}"
+            )));
+        }
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(&format!(".{}.ariadne-clone-", request.name))
+        .tempdir_in(&workspace)
+        .map_err(|error| {
+            CloneRefusal::Failed(format!(
+                "clone failed: cannot make a staging directory: {error}"
+            ))
+        })?;
+    let checkout = staging.path().join("checkout");
+    let ssh = ssh_host(url);
+    let trusted = (ssh.is_some() && !known.is_empty()).then(|| staging.path().join("known_hosts"));
+    let mut git = Command::new("git");
+    git.args([
+        "clone",
+        "--no-local",
+        "--branch",
+        &request.base_branch,
+        "--",
+        url,
+    ])
+    .arg(&checkout)
+    .env("HOME", home)
+    .env("GIT_TERMINAL_PROMPT", "0");
+    // A command the user set for Git is theirs: it is kept as it is.
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        let command = match &trusted {
+            Some(file) => {
+                std::fs::write(file, format!("{known}\n")).map_err(|error| {
+                    CloneRefusal::Failed(format!(
+                        "clone failed: cannot write the trusted keys: {error}"
+                    ))
+                })?;
+                format!("{} -o BatchMode=yes", trusting(file))
+            }
+            None => "ssh -o BatchMode=yes".to_owned(),
+        };
+        git.env("GIT_SSH_COMMAND", command);
+    }
+    let failed = |word: &str| {
+        CloneRefusal::Failed(clone_failure(
+            word,
             &shown,
             &request.base_branch,
             ssh.as_ref(),
             url,
-        ))),
+        ))
+    };
+    match run_group(&mut git, limit).await {
+        Ok((true, _)) => {}
+        Ok((false, said)) => return Err(failed(failure_word(&said))),
+        Err(word) if word == "git" => return Err(failed("git")),
+        Err(reason) => return Err(CloneRefusal::Failed(format!("clone failed: {reason}"))),
     }
+    if let Some(file) = &trusted
+        && std::env::var_os("GIT_SSH_COMMAND").is_none()
+    {
+        let kept = checkout.join(".git/ariadne-known-hosts");
+        let published = destination.join(".git/ariadne-known-hosts");
+        let mut config = Command::new("git");
+        config
+            .arg("-C")
+            .arg(&checkout)
+            .args(["config", "core.sshCommand", &trusting(&published)]);
+        let configured = std::fs::copy(file, &kept).is_ok()
+            && output(&mut config, Duration::from_secs(10)).await.is_some();
+        if !configured {
+            return Err(CloneRefusal::Failed(
+                "clone failed: cannot keep the trusted keys in the checkout".into(),
+            ));
+        }
+    }
+    // Publish without replacing: the destination is made here, and is
+    // replaced only while it is still the empty directory this made.
+    match std::fs::create_dir(&destination) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(CloneRefusal::Taken(format!(
+                "{shown} appeared during the clone; the sync never changes it. Remove or move it, then retry"
+            )));
+        }
+        Err(error) => {
+            return Err(CloneRefusal::Failed(format!(
+                "clone failed: cannot create {shown}: {error}"
+            )));
+        }
+    }
+    if let Err(error) = std::fs::rename(&checkout, &destination) {
+        // Removes the directory only while it is still empty, as made here.
+        let _ = std::fs::remove_dir(&destination);
+        return Err(CloneRefusal::Taken(format!(
+            "{shown} changed during the clone ({error}); the sync never changes it. Remove or move it, then retry"
+        )));
+    }
+    Ok(Cloned {
+        path: destination,
+        remote: "origin".into(),
+    })
 }
 
 #[cfg(test)]
@@ -450,10 +658,35 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_clone_reads_as_its_cause() {
+        assert_eq!(
+            failure_word("Host key verification failed.\nfatal: Could not read"),
+            "host-key"
+        );
+        assert_eq!(
+            failure_word("git@x: Permission denied (publickey)."),
+            "authentication"
+        );
+        assert_eq!(
+            failure_word(
+                "fatal: could not read Username for 'https://x': terminal prompts disabled"
+            ),
+            "authentication"
+        );
+        assert_eq!(
+            failure_word(
+                "warning: Could not find remote branch x to clone.\nfatal: Remote branch x not found in upstream origin"
+            ),
+            "branch"
+        );
+        assert_eq!(failure_word("fatal: repository not found"), "remote");
+    }
+
+    #[test]
     fn a_name_that_leaves_the_workspace_is_refused() {
         let home = Path::new("/home/me");
         assert_eq!(
-            workspace_destination(home, "widgets").unwrap(),
+            workspace_destination(home, "widgets").unwrap().1,
             Path::new("/home/me/workspace/widgets")
         );
         for name in ["", ".", "..", "a/b", "-x", "a b"] {

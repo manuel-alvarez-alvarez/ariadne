@@ -508,7 +508,7 @@ impl HarnessBuilder {
         std::fs::write(
             config.native_home.join(".gitconfig"),
             format!(
-                "[url \"{}/\"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n",
+                "[url \"{}/\"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n\tinsteadOf = ssh://git@github.com/\n",
                 dir.path().join("forge").display()
             ),
         )

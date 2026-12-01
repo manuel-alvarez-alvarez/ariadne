@@ -274,10 +274,17 @@ When a host has no checkout of a local repository with a forge remote, the
 host clones it and registers it. You do not do a manual step:
 
 - The clone goes to `~/workspace/<repository>` in the home of the host user.
+  `~/workspace` must be a real directory, not a symbolic link.
+- For a forge host other than `github.com`, sign in `gh` to that host on the
+  host first. Until then the host clones nothing, and the error says so.
 - The host clones from the Git remote with its own Git. The clone gets the
   history of the remote. It gets no local edit, untracked file or worktree.
 - If that directory already holds a checkout of the same forge repository,
-  the host registers it and clones nothing.
+  the host registers it and clones nothing. Its `origin` remote, or its only
+  remote, must name that repository.
+- For an SSH remote, the host trusts the keys that this machine trusts for the
+  Git host. Only the new checkout trusts them, through its `core.sshCommand`.
+  The host's `~/.ssh/known_hosts` does not change.
 - If that directory holds other content, the push fails and the directory
   does not change. Move or remove the directory, or add the repository to a
   different destination with `ariadne host setup`.

@@ -170,9 +170,7 @@ pub struct Detected {
 /// `gh` is signed in to it. None where there is no such remote, its URL names
 /// no repository, or `gh` does not know the host.
 pub async fn detect(cfg: &Config, checkout: &Path) -> Option<Detected> {
-    let remote = remote_name(checkout).await?;
-    let url = git(checkout, &["remote", "get-url", &remote]).await?;
-    let repo = Remote::parse(&url)?;
+    let (remote, repo) = checkout_remote(checkout).await?;
     let kind = match repo.host.as_str() {
         "github.com" => ForgeKind::Github,
         host => {
@@ -184,6 +182,14 @@ pub async fn detect(cfg: &Config, checkout: &Path) -> Option<Detected> {
         }
     };
     Some(Detected { kind, remote, repo })
+}
+
+/// The remote [`detect`] reads on a checkout, and the repository its URL
+/// names: `origin`, or the one remote where there is no `origin`.
+pub async fn checkout_remote(checkout: &Path) -> Option<(String, Remote)> {
+    let remote = remote_name(checkout).await?;
+    let url = git(checkout, &["remote", "get-url", &remote]).await?;
+    Some((remote, Remote::parse(&url)?))
 }
 
 /// Detect a repository's forge again and write what changed: a row for a
