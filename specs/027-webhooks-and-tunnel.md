@@ -116,12 +116,12 @@ The session task's tests prove that rule for a prompt.
     While a rate limit pauses the worker (026 rule 6), it reads `rate limited until <RFC 3339 time>` instead, whatever delivered the wake that found it.
     The poll worker writes it after every fetch, and only a change publishes `repository_updated`.
     `repo inspect` prints the same fields, and missing values appear as `-`.
-    The repositories table's Webhook column shows one pill per enabled integration.
+    The repositories table's Forge column shows one webhook pill per enabled integration, under `owner/name`.
     With the tunnel switched on the pill reads `smee`: green while the hook is `live` and the last fetch worked,
     red otherwise, with the tunnel, hook and fetch errors in its tooltip, or the hook URL while green.
     With the tunnel switched off it reads `polling`: green while the last fetch worked, with how to turn the tunnel on
     in Settings in its tooltip, and red with the fetch error otherwise.
-    A disabled integration shows `-`.
+    A disabled integration shows `-` in place of the pill.
     A repository whose webhook is off (rule 22) reads `polling` whatever the tunnel does: green while the last fetch worked,
     with a tooltip that says the webhook is off for this repository and gives its interval.
     A rights refusal with the switch on reads `polling` whatever the tunnel does: amber while the last fetch worked,

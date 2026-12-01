@@ -80,9 +80,14 @@ it("draws an open question in turn order as a message with the head ◇ Question
   expect(within(message).getByText("database").tagName).toBe("STRONG")
   const choices = within(message).getAllByRole("listitem")
   expect(choices.map((one) => one.textContent)).toEqual([
-    "1.Postgres recommendedThe server oneIt holds the load",
-    "2.SQLite",
+    "1Postgres recommendedThe server oneIt holds the load",
+    "2SQLite",
   ])
+  expect(
+    within(message)
+      .getAllByText(/^[12]$/)
+      .map((k) => k.tagName),
+  ).toEqual(["KBD", "KBD"])
   // An open question is drawn once.
   expect(screen.getAllByText("database")).toHaveLength(1)
 })
@@ -159,8 +164,8 @@ it("draws the questions of a turn without segments in their order, before the an
   within(first as HTMLElement).getByText("First question")
   const choices = within(second as HTMLElement).getAllByRole("listitem")
   expect(choices.map((one) => one.textContent)).toEqual([
-    "1.PostgresThe server one",
-    "2.SQLite recommended",
+    "1PostgresThe server one",
+    "2SQLite recommended",
   ])
   expect(screen.getAllByText("Second question")).toHaveLength(1)
 })
@@ -198,7 +203,7 @@ it("marks a choice whose label ends with (Recommended) where the step names no r
   const choices = within(screen.getByRole("region", { name: "Question message" })).getAllByRole(
     "listitem",
   )
-  expect(choices.map((one) => one.textContent)).toEqual(["1.Postgres recommended", "2.SQLite"])
+  expect(choices.map((one) => one.textContent)).toEqual(["1Postgres recommended", "2SQLite"])
 })
 
 const GENERIC_FORM = {

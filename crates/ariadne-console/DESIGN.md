@@ -26,7 +26,7 @@ changed the design:
    fold.
 2. OpenCode's quiet level summarises a run as "3 commands, 1 edit, 4 reads"
    (**V**, [o2]). The run handle of this console does the same from the
-   kinds of its calls.
+   kinds of its calls. Its fold glyph and label draw dim, like the `… N more lines` hint, to show that the row opens.
 3. Pop-up permission dialogs hide the context, and users approve blind
    (**V**, [r10], [c17]). This console puts the picker under its call in the transcript.
    The call and the decision stay together.

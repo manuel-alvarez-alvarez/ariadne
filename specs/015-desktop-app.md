@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-11-30
+updated: 2026-12-01
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -420,6 +420,14 @@ Out: the daemon endpoints themselves (012).
     Each question occupies one step, in the console body font and size.
     For a form of several questions, the form also shows the position and the short title of the question.
     Large numbered choice rows show titles and descriptions.
+    A single choice shows its number as one small muted keycap (`console/choice-key.tsx`)
+    in front of its label, in the form and in the choice list of rule 94a.
+    The keycap has a fixed width and tabular digits, so all labels start at one column,
+    and it aligns to the first line of the label. A multi-select choice keeps its check box.
+    (`ui/src/features/sessions/console/choice-key.browser.test.tsx::starts every label of the form at one column and keeps the keycap on the first line`,
+    `::starts every label of the choice list at one column and keeps the keycap on the first line`,
+    `::reads on a selected choice button in the light theme`,
+    `::reads on a selected choice button in the dark theme`).
     A case-insensitive "(Recommended)" title suffix becomes a Recommended badge.
     A recommended choice and a selected choice look different: only a selected choice has the filled style.
     A single pick advances, or sends immediately on the last step.
@@ -856,15 +864,14 @@ Out: the daemon endpoints themselves (012).
     the border colour when the card has none. The rows of one goal are
     adjacent, in a named group (`<goal>: Tasks`), so their segments join into
     one rail. A gap separates one group from the next. A task with no goal is
-    a group of one row, with its own segment. Its row names its host by
-    rule 74, as a goal line does.
+    a group of one row, with its own segment. Each task row names its host
+    by rule 74, in a goal or not, and a goal line names none.
     From 33.9rem wide up, the board never scrolls sideways. Below 33.9rem it
     scrolls sideways and cuts no column. It is a CSS container, so its own width
     decides the columns, and a pinned inspector narrows it like a narrow
     window. Below 60rem the step names hide, below 54rem the last activity,
     below 48rem the host, and below 42rem the PR link. A hidden column takes
-    no width, and a goal line's host label hides with the host column. The
-    title, the state, the step dots and the tokens stay at every board width
+    no width. The title, the state, the step dots and the tokens stay at every board width
     the app draws, and a title that does not fit ends in an ellipsis. The
     narrowest such board is 33.9rem: the window is at least 900px wide, and a
     pinned inspector needs a 72rem window and leaves 48rem beside it. The
@@ -883,8 +890,8 @@ Out: the daemon endpoints themselves (012).
     Each goal has one goal line above its rows, visible at rest, with no
     hover and no focus. The line has no background, no border and no dashed
     line, and the board draws no frame around the rows of a goal. The goal
-    line is: a fold chevron, the title as a link to `?goal=`, the host label
-    by rule 74, the status, `done/total`, the orchestrator attention badge,
+    line is: a fold chevron, the title as a link to `?goal=`, the status,
+    `done/total`, the orchestrator attention badge,
     and the goal's token figure in the token column, directly above the
     token figures of its rows. The keyboard reaches the chevron and the
     link. The title's tooltip gives the full title, each repository as
@@ -1256,8 +1263,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `local`.
 57. `useHostLists` runs one list query per selected host. It returns the rows
     tagged with `host`, and one error per host that failed.
-58. The goals board merges the goals of the selected hosts, and each goal
-    names its host by rule 74. A goal of a host whose tasks did not load, or
+58. The goals board merges the goals of the selected hosts, and each task
+    row names its host by rule 74. A goal of a host whose tasks did not load, or
     have not loaded yet, says "Tasks are not loaded" and never "No tasks". The board also follows rule 80. A goal's panel
     opens on its host, with its tasks and orchestrator sessions read there. A
     goal lives on one host. The goal dialog has no host select: its model
@@ -1358,19 +1365,25 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     reason in place of the card, with no skeleton. A device change sends
     `PUT /v1/permissions/ai` with `device` alone to that host. The switch,
     thresholds, flavour and test panel are `local`'s card only.
-67. The repositories table has a Hosts column. For each named host it says
-    whether the host has a checkout of the repository or lacks one, from
-    `sync.missing_repositories`. Until the host's first sync completes
-    (`sync.state` is `pending`) it says pending, since the list is empty then
-    and says nothing about a checkout. It says the same "waiting for host" as
-    rule 65 for a host the app cannot reach. A repository with no forge is
-    always in the host's `missing_repositories`, since a checkout is matched
-    by forge; the table says "no forge to match by" for it, not "no
-    checkout". With only `local` listed the table has no
-    Hosts column. The forge tunnel switch is `local`'s
+67. The repositories table has a Hosts column. For each named host it shows one
+    host pill, in a row that wraps. A host with a checkout shows at full colour
+    with a check icon, from `sync.missing_repositories`. Until the host's first
+    sync completes (`sync.state` is `pending`) the pill is dimmed with a muted
+    icon, since the list is empty then and says nothing about a checkout. A
+    host the app cannot reach reads "waiting for host" as in rule 65. A
+    repository with no forge is always in the host's `missing_repositories`,
+    since a checkout is matched by forge; its pill is dimmed and reads "no forge
+    to match by", not "no checkout". The tooltip and the accessible name of each
+    pill give that reason: checkout, no checkout, no forge to match by, or the
+    sync label. With only `local` listed the table has no Hosts column, and a
+    skeleton shows while the hosts load. The forge tunnel switch is `local`'s
     (`ui/src/features/repositories/repositories-page.test.tsx::says which hosts hold a checkout of each repository and which lack one`,
     `::shows a host as pending, not as holding a checkout, until its first sync completes`,
-    `::reads a pending sync of a host the app cannot reach as waiting for host`).
+    `::reads a pending sync of a host the app cannot reach as waiting for host`,
+    `::says a repository with no forge has none to match a checkout by, not that it has no checkout`,
+    `::shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps`,
+    `::has no Hosts column when only local is listed`,
+    `::shows a skeleton in the Hosts column while the hosts load`).
 68. The agents screen reads the agents and models of the selected hosts. One tab
     holds one agent id. Its panel has a chip per host that has the agent where
     rule 74 shows the host on rows. A flag edit, a model switch and a rank apply to
@@ -1868,8 +1881,9 @@ history and the `?` overlay (rules 120 to 124).
     `Thinking`, unless the console holds its steps and none is a thought: then
     it counts its steps. The failed, cancelled and running counts follow, and
     the added and removed lines of its edits and its elapsed time are one
-    column at the right edge
-    (`ui/src/features/sessions/trajectory/run-summary.test.ts::says Explored for reads and searches alone, and counts the distinct paths a read read`,
+    column at the right edge. The chevron and the label draw in `text-muted-foreground`, as the `… N more lines` button does; the failed, cancelled and running counts, the line counts and the time keep their own colors
+    (`ui/src/features/sessions/trajectory/layout.test.tsx::gives a step row, a group row, a run handle and a plan row one height, width, hover and focus ring`,
+    `ui/src/features/sessions/trajectory/run-summary.test.ts::says Explored for reads and searches alone, and counts the distinct paths a read read`,
     `::says the verbs in order where the run did more than read`,
     `::counts the calls of a run whose steps the console does not hold`,
     `::says Thinking for a run with no call, and counts the steps of one with no thought`,
@@ -1941,7 +1955,7 @@ history and the `?` overlay (rules 120 to 124).
     (`trajectory/question-message.tsx`). An open question is a message with
     the head `◇ Question` in the warning colour and the body indent of the
     other messages. It shows the question text as Markdown, then each choice,
-    numbered, with its description. For a form elicitation (rule 22f), the
+    numbered with the keycap of rule 22f, with its description. For a form elicitation (rule 22f), the
     message also shows each question of the form: its short title where the
     form has several, its field description as Markdown, and its choices.
     The console keeps each form that a read of
@@ -2021,25 +2035,50 @@ history and the `?` overlay (rules 120 to 124).
 96a. The transcript keeps the reader's place with an engine of two states
     (`trajectory/scroll-engine.ts`), after the terminal console's model (008,
     rule 46). The view follows the end, or it holds one block at its offset
-    from the top of the box. In follow, the view stays at the end while output
-    streams. The macOS webview (WKWebView) has no CSS scroll anchoring, so the
-    engine does it in script, and the box sets `overflow-anchor: none` so that
-    a browser with scroll anchoring does not move it a second time
-    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::follows the end while output streams`).
-96b. A scroll up by the reader leaves follow, by any whole pixel, by the
-    scroll bar or by the wheel. A change of the offset under 1 CSS pixel is the
-    box rounding its offset, and is not a scroll. A move up to the new end of
-    rows that shrank is the box clamping its offset, and is not a scroll
-    either. A move up to a place above that end is the reader's scroll, also
-    where the rows shrank in the same frame. The end of a box can round to a whole pixel on either side of it,
-    as at a zoom of 90%: the engine follows wherever the box stops when it
-    asks for the end. A scroll that the box has not reported yet when output
-    arrives leaves follow too, where it is 2 CSS pixels or more from the end.
-    The view follows again when the reader scrolls down to less than 2 CSS
-    pixels from the end, or when the rows fit the box. That end is the end
+    from the top of the box. A view at the end follows new output while the
+    reader does not scroll, also in the docked session panel. The macOS
+    webview (WKWebView) has no CSS scroll anchoring, so the engine does it in
+    script, and the box sets `overflow-anchor: none` so that a browser with
+    scroll anchoring does not move it a second time
+    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::follows the end while output streams`,
+    `ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::moves the view only with the wheel in the docked panel while output streams`).
+96b. While the reader scrolls, the view moves only in the direction of that
+    scroll. It does not go back to the end and does not jitter. This holds
+    while the agent writes output and in a session with no output, in
+    Chromium and in WebKit, and in the real height chain of the session
+    panel: the docked pane, its body, the session view, its tabs and the
+    console. The cause of the fight that this rule ends: a box that scrolls
+    off the main thread tells of a wheel scroll after the next resize, and in
+    follow that resize pinned the end and undid the reader's move. In WebKit
+    a stream that grew on each frame kept the view at the end against each
+    turn of the wheel. A move under 1 CSS pixel, as a wheel turn of 1 px at a
+    zoom of 110%, was taken for the box rounding its offset, and the next
+    resize pinned the end too. So a wheel turn or a scroll key (`ArrowUp`,
+    `PageUp`, `Home`, `Shift` and space) that moves up leaves follow before
+    the box scrolls, where the box can move up. The engine writes the offset
+    only where it is 1 CSS pixel or more from where it must be, so it never
+    drops the part of a pixel that the reader moved. A scroll up by the
+    reader also leaves follow by the offset, by any whole pixel, by the scroll
+    bar. A change of the offset under 1 CSS pixel is the box rounding its
+    offset, and is not a scroll. A move up to the new end of rows that shrank
+    is the box clamping its offset, and is not a scroll either. A move up to
+    a place above that end is the reader's scroll, also where the rows shrank
+    in the same frame. The end of a box can round to a whole pixel on either
+    side of it, as at a zoom of 90%: the engine follows wherever the box stops
+    when it asks for the end. A scroll that the box has not reported yet when
+    output arrives leaves follow too, where it is 2 CSS pixels or more from
+    the end. The view follows again when the reader scrolls down to less than
+    2 CSS pixels from the end, or when the rows fit the box. That end is the end
     the reader scrolled to: rows that grow in the same frame, as the output of
-    a running tool, do not keep the view in hold
-    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
+    a running tool, do not keep the view in hold. A wheel turn or a
+    key while a kept place waits for its rows (rule 99h) ends the wait: the
+    reader's place stays, and the kept place is not put back over it
+    (`ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::moves the view only with the wheel in the docked panel while output streams`,
+    `::moves the view only with the wheel in the docked panel in a quiet session`,
+    `::leaves follow on a wheel turn of less than one pixel while output streams`,
+    `::leaves follow when a key scrolls the box up while output streams`,
+    `::keeps the reader's place when the kept place still waits for its rows`,
+    `ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
     `::leaves follow when the reader scrolls up as the rows under the view shrink`,
     `::leaves follow when the reader scrolls up by two pixels`,
     `::leaves follow when the wheel turns up`,
@@ -2050,30 +2089,45 @@ history and the `?` overlay (rules 120 to 124).
 96c. In hold, the anchor is the deepest block or part of a turn that crosses
     the top edge of the box when the reader scrolls. A block is a row with a
     `data-step-detail`, `data-step-group`, `data-step-id`, `data-run-id` or
-    `data-turn-id` attribute, or a child of a turn. The anchor keeps its
-    offset while content above or below it changes: output under it, a turn
-    above it that grows, older turns that load above the view, and a block
-    above it that shrinks in the frame where a block under it grows by as much,
-    which leaves the rows as tall as they were
-    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::holds the block at the top while output arrives under it and a turn above it grows`,
+    `data-turn-id` attribute, or a child of a turn. A held view keeps its
+    place while the reader does not scroll. The anchor keeps its offset while
+    content above or below it changes: output under it, a turn above it that
+    grows, older turns that load above the view, and a block above it that
+    shrinks in the frame where a block under it grows by as much, which leaves
+    the rows as tall as they were
+    (`ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::holds the place once the wheel stops while output streams, in the docked panel`,
+    `ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::holds the block at the top while output arrives under it and a turn above it grows`,
     `::holds the block at the top while a block above it shrinks and one under it grows by as much`,
     `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`).
-96d. A block that the reader opens or closes keeps its head row at the same
-    place on the screen, in each state. A click on a control with
-    `aria-expanded` in the transcript holds that control: a run handle, a
-    group row, a step row, the row that reads the steps of a turn, a plan line or a count row. A
-    click on the control that shows the folded lines of a text
-    (`data-fold-control`) holds the head of its section. The head stays while
-    the rows of its block load, also where they first fit the box. Where the
-    rows under a closed block are too short to keep the place, a spacer under
-    the rows gives the room. The spacer is outside what the engine observes,
-    so it cannot loop with the observer. It goes once it is out of view. The
-    view follows again only when the reader goes back to the end
-    (`ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens, loads and closes at the end`,
+96d. A block that the reader opens keeps its head row in place where its
+    body fits under that row in the view. Where the body does not fit, the
+    view moves up by the least that shows the last row of the body, and the
+    move stops when the head row is on the first row of the view. This also
+    holds where the body arrives after the open, as the steps of a run that
+    the open reads. A body that arrives after the reader moved the view does
+    not move the view. A block that the reader closes keeps its head row in
+    place, in each state. A click on a control with `aria-expanded` in the
+    transcript is the head: a run handle, a group row, a step row, the row
+    that reads the steps of a turn, a plan line or a count row. The control
+    opens the block where `aria-expanded` is false, and closes it where it is
+    true. A click on the control that shows the folded lines of a text
+    (`data-fold-control`) opens the section of that text, and the head is
+    the section. The block of a head is its item (`data-item`), else its
+    turn, and the block of a section is the section. Where the rows under a
+    closed block are too short to keep the place, a spacer under the rows
+    gives the room. The spacer is outside what the engine observes, so it
+    cannot loop with the observer. It goes once it is out of view. A view
+    that follows again keeps the part of the spacer that is in view, so a
+    return to the end does not pull the view back: the next output fills it
+    first. The view follows again only when the reader goes back to the end
+    (`ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens when its steps fit under it`,
+    `::moves the view up by the least that shows the last step of a run whose steps load after it opens`,
+    `::stops the move with the head on the first row of the view when the steps do not fit`,
+    `::puts the head of a folded output on the first row of the view when its lines do not fit, at the end and held`,
+    `::does not move the view when the steps arrive after the reader moved it`,
     `::keeps the head of an open run in place when the reader closes it while the view follows`,
-    `::keeps the head of a turn's activity in place as it opens and closes in a held view`,
-    `::keeps the head of a folded output in place when the reader shows its lines, at the end and held`,
-    `::keeps the head of a run in place while its steps load and fill a box they did not fill`).
+    `::keeps the head of a turn's activity in place as it closes in a held view`,
+    `::keeps the view where the reader left the end after a close, as the wheel goes back down to the end`).
 96e. `Jump to latest` shows while the view holds. It carries the mark `New
     output` only when a stream update made the content under the view grow by
     more than 2 CSS pixels. Growth that the stream brings late counts too: an
@@ -2102,7 +2156,9 @@ history and the `?` overlay (rules 120 to 124).
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::keeps a step detail the reader opened open when its step ends`,
     `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps a step detail the reader opened open and in place when its step ends`).
 96g. The engine measures only when a block resizes, as its `ResizeObserver`
-    reports, and on the reader's scroll. The observer watches the box, the
+    reports, and on the reader's scroll. It reads the place of a block in the
+    pixels of the box's offset: a CSS zoom around the box makes the window's
+    pixels differ from them in Chromium. The observer watches the box, the
     rows as a whole, and each block; a `MutationObserver` adds the blocks that
     are drawn and drops the ones that go, and reads no layout. A render alone
     reads no row. A scroll finds its anchor with a bounded search, never by a
@@ -2433,14 +2489,20 @@ content blocks that are not text.
      subagent (rule 89b), which reads its lane with
      `GET /v1/sessions/{id}/trajectory?subagent=<id>` and shows the live steps
      of the lane (`children`) over what it read, so a running call of a
-     subagent shows new progress. Where `can_cancel` is true, the row has a
+     subagent shows new progress. The tab reads the lane again at each live
+     step of the lane and at each change of the subagent's state, end or
+     activity, as the stream holds it now. A snapshot of the stream that
+     drops the live steps therefore never brings back a read from before
+     the lane's first step, and the subagent's last answer stays in its tab.
+     Where `can_cancel` is true, the row has a
      Cancel control that posts `{"subagent_id"}` to
      `POST /v1/sessions/{id}/console/cancel`. Where it is false, the row has
      none
      (`ui/src/features/sessions/trajectory/step-detail.test.tsx::draws a subagent step as one summary row that opens its tab, and cancels it`,
      `::offers no cancel on a subagent the agent does not let cancel`,
      `::shows the new progress of a subagent's running call in its tab`,
-     `ui/src/features/sessions/trajectory/console-state.test.tsx::opens a subagent row in the transcript and keeps its content during a live read`).
+     `ui/src/features/sessions/trajectory/console-state.test.tsx::opens a subagent row in the transcript and keeps its content during a live read`,
+     `::reads a subagent tab again after a new snapshot, not the read from before its first step`).
 107. Removed: the console has no `Open` and no full view of a step. A step
      shows its detail under its row (rule 100), and a long text shows whole
      in place from its fold control
@@ -2736,7 +2798,7 @@ content blocks that are not text.
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,
     `ui/src/features/goals/goal-board.test.tsx::gives the row of a task held by a host over capacity the daemon's wait reason in its description`).
 
-#### The keys, the sticky prompt, and wide diffs
+#### The keys, the transcript top, and wide diffs
 
 120. The console has the two zones of 008, rule 43: the input and the
      transcript. The transcript is one tab stop, and Tab keeps the
@@ -2759,8 +2821,7 @@ content blocks that are not text.
      first and the newest item, and End follows. It starts on the newest
      item. Enter and Right open the item in place, and Left closes it, or
      goes to its run. A click on an item moves the cursor to it. A cursor
-     move shows its item in view, with the least move, and never under the
-     sticky prompt of rule 125
+     move shows its item in view, with the least move
      (`ui/src/features/sessions/trajectory/console-keys.test.tsx::moves the cursor through the items with Down, Up, j and k, from the newest item the keys come with`,
      `::opens the item at the cursor with Enter and Right, and closes it with Left`,
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows in view each item a cursor move lands on`).
@@ -2793,14 +2854,11 @@ content blocks that are not text.
      `::names the console's overlay in the cheat sheet and in the README's chord table`,
      `::lists in the cheat sheet each key of the overlay, zone by zone, in its order`,
      `ui/src/components/keyboard-shortcuts-dialog.test.tsx::lists every key of a session's console, zone by zone, as the console's ? overlay does`).
-125. The prompt of the turn in view stays at the top of the transcript while
-     its turn scrolls, as one line, once the turn's own prompt row is above
-     the top. A click on it shows the start of its turn. The engine of rule
-     96a takes the height of the bar as a cover: its anchor is the block
-     under the bar, and a block that a reveal showed moves under the bar
-     when the bar comes
-     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the prompt of the turn in view at the top, and a click on it shows the start of its turn`,
-     `::holds the block under the sticky prompt, not the block the bar covers, while the covered block grows`,
+125. Nothing covers the top of the transcript. A turn's prompt row scrolls
+     away with its turn, and the first row of the view is the row of the
+     transcript there. The anchor of rule 96a and a block that a reveal
+     shows sit at the top of the view
+     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::draws nothing over the top of the transcript: a turn's prompt row scrolls away with its turn`,
      `::shows in view each item a cursor move lands on`).
 126. The previous-prompt and next-prompt controls of the header, and
      Alt+PgUp and Alt+PgDn, show the start of the previous or the next
@@ -2815,7 +2873,7 @@ content blocks that are not text.
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one`,
      `ui/src/features/sessions/trajectory/console-keys.test.tsx::opens an image at full size and closes it with Escape`,
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`,
-     `::keeps the scroll place when an edit opens its diff in a held view`).
+     `::shows an edit's diff from the first row of the view when it does not fit, in a held view`).
 
 ## Acceptance criteria
 
@@ -2886,10 +2944,13 @@ content blocks that are not text.
 
 - Each goal-less task is a group of one row, in no goal's group
   (`ui/src/features/goals/goal-board.test.tsx::draws each goal-less task as a group of one row, in no goal's group`).
-- A goal-less task's row names its host by rule 74, as a goal line does, `local`
-  included. Where the goals name no host, the row names none for a task that runs on its own host
-  (`ui/src/features/goals/goal-board.test.tsx::names a goal-less task's host in its row, as a goal line names its goal's`;
+- A goal-less task's row names its host by rule 74, as a goal's task row does, `local`
+  included. Where the rows name no host, the row names none for a task that runs on its own host
+  (`ui/src/features/goals/goal-board.test.tsx::names a goal-less task's host in its row, as a goal's task row does`;
   `::names no host on a goal-less task's row while the goals name none`).
+- Each task row of a goal names its host by rule 74, `local` included, and
+  the goal line names no host
+  (`ui/src/features/goals/goal-board.test.tsx::names the host in each task row of a goal, and none on the goal line`).
 - A goal-less task's row names the host that lists it, not the task's own `local`
   (`ui/src/features/goals/goal-board.test.tsx::names the host that lists a goal-less task, not the task's own host`).
 - A far goal-less task that its source and its worker both list is on the board once
@@ -2943,12 +3004,12 @@ content blocks that are not text.
   `::keeps the host on rows when a named host goes down`,
   `::counts a saved pick the daemon no longer lists as All`,
   `::shows no host on rows or panels with only local listed`).
-- The goals on the board follow rule 74
-  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each goal naming its host`,
-  `::reads only the picked host, and names no host on its goals`,
-  `::names each goal's host under a saved pick the daemon no longer lists`,
-  `::keeps the host of the goals that stay when a named host goes down`,
-  `::names no host on the goals with only local listed`).
+- The task rows of the goals on the board follow rule 74
+  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each task row naming its host and no goal line`,
+  `::reads only the picked host, and names no host on its goals or tasks`,
+  `::names each task's host under a saved pick the daemon no longer lists`,
+  `::keeps the host of the tasks that stay when a named host goes down`,
+  `::names no host on the goals or tasks with only local listed`).
 - The goals board and the sessions screen say which hosts are absent or
   still loading (rule 80)
   (`ui/src/features/goals/hosts.test.tsx::says which listed host is not shown and why`,
@@ -3409,9 +3470,10 @@ content blocks that are not text.
   `::keeps each daemon's and each session's state apart`,
   `::keeps a named host's state when its address changes, and gives the host's reason while it is down`,
   `::holds one open stream for the console shown, and none once it is hidden`).
-- The transcript follows the end, or holds one block at its offset. A block
-  in view keeps its place when content loads above it and when a block opens
-  or closes. `New output` marks only new content under the view, and an open
+- The transcript follows the end, or holds one block at its offset, and
+  moves only with the reader's scroll. A block in view keeps its place when
+  content loads above it and when a block closes, and a block that opens
+  shows its body with the least move. `New output` marks only new content under the view, and an open
   step detail stays open when its step ends. The engine measures on a resize
   and on a scroll, never on a render (rules 96a to 96g). A pane mounted again
   brings back each open run, group and step detail, and the block at the top
@@ -3421,8 +3483,9 @@ content blocks that are not text.
   `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
   `::leaves follow when the reader scrolls up as the rows under the view shrink`,
   `::holds the block at the top while a block above it shrinks and one under it grows by as much`,
-  `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens, loads and closes at the end`,
+  `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::moves the view up by the least that shows the last step of a run whose steps load after it opens`,
   `::keeps the head of an open run in place when the reader closes it while the view follows`,
+  `ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::moves the view only with the wheel in the docked panel while output streams`,
   `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`,
   `ui/src/features/sessions/trajectory/scroll-output.browser.test.tsx::shows New output under a held view, and a click on it follows again`,
   `ui/src/features/sessions/trajectory/console-state.test.tsx::brings back each open run, group and step detail through expand and collapse`,
@@ -3630,8 +3693,7 @@ content blocks that are not text.
   container width: step names, then last activity, host and PR link, all
   four at a pinned inspector's width; the title, state, step dots and tokens
   stay, and the title ends in an ellipsis
-  (`ui/src/features/goals/goal-board.test.tsx::hides whole columns by the board's own width: step names, then activity, host and PR link`,
-  `::hides a goal's host on its goal line with the host column`).
+  (`ui/src/features/goals/goal-board.test.tsx::hides whole columns by the board's own width: step names, then activity, host and PR link`).
 - The state, the step dots and the tokens never shrink below their content,
   the step column's floor being the widest dots of any workflow, folded or
   not; only the title gives up its width
@@ -3836,8 +3898,8 @@ content blocks that are not text.
   (`ui/src/api/host-lists.test.tsx::tags each host's rows with the host, and reports the host that failed on its own`,
   `::keeps the other hosts' rows when one host answers with an error`); the
   board, the panel, the dialog and the attention round trip
-  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each goal naming its host`,
-  `::reads only the picked host, and names no host on its goals`,
+  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each task row naming its host and no goal line`,
+  `::reads only the picked host, and names no host on its goals or tasks`,
   `::opens a goal's panel on the host its link names`,
   `::shows a question a remote host's stream delivers, and answers it on that host`,
   `ui/src/features/goals/create-goal-hosts.test.tsx::defaults the goal dialog to the picked host, and reads that host only`,

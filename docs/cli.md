@@ -579,8 +579,7 @@ comes back at the end. PgUp and PgDn scroll by one screen from either zone,
 and End in an empty input follows the live output again. Press `?`, or
 click `? keys` at the right of the first status row, to list every key.
 
-The prompt of the turn you read stays at the top of the transcript; click
-it to go to the start of its turn. The arrows beside Find, or Alt+PgUp and
+The arrows beside Find, or Alt+PgUp and
 Alt+PgDn, go to the previous and the next prompt. A wide console shows an
 edit with its old and new lines side by side. Click an image to see it at
 full size, and press Escape to close it. Your place in the transcript stays

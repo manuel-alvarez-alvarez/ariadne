@@ -1574,7 +1574,7 @@ function TrajectoryPane({
                   host={host}
                   sessionId={sessionId}
                   viewKey={key}
-                  subagent={one}
+                  subagent={currentSubagent(one, state.subagents)}
                   live={state.children}
                   active={tab === one.subagent_id}
                   onLoaded={tab === one.subagent_id ? onLaneLoaded : undefined}
@@ -1652,6 +1652,18 @@ function TrajectoryPane({
       ) : null}
     </div>
   )
+}
+
+/**
+ * The subagent of an open tab as the stream holds it now: a tab keeps the
+ * subagent it opened on, and its state, end and activity change after that.
+ */
+function currentSubagent(
+  opened: SubagentStep,
+  subagents: TrajectoryState["subagents"],
+): SubagentStep {
+  const now = subagents.find((one) => one.subagent_id === opened.subagent_id)
+  return now ? ({ ...now, type: "subagent" } as SubagentStep) : opened
 }
 
 /** The loaded turns as text: each prompt and answer, oldest first. */

@@ -246,19 +246,22 @@ it("sizes the dots floor to an unfolded workflow of five steps", async () => {
   expect(list.style.getPropertyValue("--board-dots")).toBe("10.125rem")
 })
 
-it("hides a goal's host on its goal line with the host column", async () => {
+it("names the host in each task row of a goal, and none on the goal line", async () => {
   const goal = aGoal({ title: GOAL_TITLE })
-  stubDaemon([aTask({ goal_id: goal.id, title: "Hosted", host: "worker" })])
+  stubDaemon([
+    aTask({ id: "here", goal_id: goal.id, title: "Here", host: "local" }),
+    aTask({ id: "there", goal_id: goal.id, title: "There", host: "worker" }),
+  ])
   board([goal], { showHost: true })
 
-  const row = (await screen.findByText("Hosted")).closest("[data-task-row]") as HTMLElement
+  const host = async (title: string) =>
+    (await screen.findByText(title)).closest("[data-task-row]")?.querySelector("[data-column=host]")
+      ?.textContent
+  expect(await host("Here")).toBe("local")
+  expect(await host("There")).toBe("worker")
   const line = document.querySelector("[data-goal-line]") as HTMLElement
-  const hides = (node: Element) =>
-    node.className.match(/@max-\[[\d.]+rem\]\/board:hidden/)?.[0] ?? null
-  const rowHost = row.querySelector("[data-column=host]") as HTMLElement
-  const goalHost = within(line).getByText("local")
-  expect(hides(rowHost)).not.toBeNull()
-  expect(hides(goalHost)).toBe(hides(rowHost))
+  expect(within(line).queryByTitle("Host")).toBeNull()
+  expect(within(line).queryByText("local")).toBeNull()
 })
 
 it("hides whole columns by the board's own width: step names, then activity, host and PR link", async () => {
@@ -443,7 +446,7 @@ it("draws each goal-less task as a group of one row, in no goal's group", async 
   expect(screen.getByRole("heading", { name: "Tasks (3)" })).toBeTruthy()
 })
 
-it("names a goal-less task's host in its row, as a goal line names its goal's", async () => {
+it("names a goal-less task's host in its row, as a goal's task row does", async () => {
   stubDaemon([aTask({ id: "n1", goal_id: null, title: "Loose here", host: "local", steps: [] })])
   board([], { showHost: true })
 

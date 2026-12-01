@@ -640,7 +640,7 @@ function RunView({
   return (
     <div ref={root} data-run-id={run.id} data-item={`run:${run.id}`} className="space-y-2">
       <Collapsible open={open} onOpenChange={onToggle}>
-        <CollapsibleTrigger data-run-handle className={HANDLE}>
+        <CollapsibleTrigger data-run-handle className={cn(HANDLE, "text-muted-foreground")}>
           {open ? (
             <ChevronDownIcon aria-hidden className="size-3.5 shrink-0" />
           ) : (

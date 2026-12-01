@@ -1,5 +1,5 @@
 /**
- * The keys, the sticky prompt, and a diff or an image that opens, with real
+ * The keys, the transcript top, and a diff or an image that opens, with real
  * layout (spec 015, rules 120, 121 and 125 to 127). Proven in
  * Chromium and WebKit: each test mounts the console in a box of 560 by 480
  * CSS pixels (`@/test/browser-console`).
@@ -21,11 +21,10 @@ import {
   offset,
   row,
   scrollBy,
-  stream,
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
-import { aMessageStep, aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
+import { aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
 
 /** Turns with a prompt of their own and an answer taller than the box. */
 function tallTurns(count: number): TurnDto[] {
@@ -58,20 +57,11 @@ function prompt(turn: TurnDto): HTMLElement {
   return found
 }
 
-function sticky(): HTMLElement | null {
-  return transcript().parentElement?.querySelector<HTMLElement>("[data-sticky-prompt]") ?? null
-}
-
-/** The height the sticky prompt covers at the top of the box, or 0. */
-function cover(): number {
-  return sticky()?.getBoundingClientRect().height ?? 0
-}
-
-/** Whether `element` shows whole or in part below what covers the top of the box. */
+/** Whether `element` shows whole or in part in the box. */
 function inView(element: Element): boolean {
   const top = offset(element)
   const bottom = top + element.getBoundingClientRect().height
-  return bottom > cover() && top < transcript().clientHeight
+  return bottom > 0 && top < transcript().clientHeight
 }
 
 it("shows in view each item a cursor move lands on", async () => {
@@ -98,11 +88,11 @@ it("shows in view each item a cursor move lands on", async () => {
   expect(inView(cursor())).toBe(true)
   expect(fromEnd()).toBeLessThan(1)
 
-  // Going up, each item shows whole under the sticky prompt, never under the bar.
+  // Going up, each item shows from its top row.
   for (let step = 0; step < 6; step += 1) {
     await userEvent.keyboard("{ArrowUp}")
     await frames()
-    expect(offset(cursor())).toBeGreaterThanOrEqual(cover() - 1)
+    expect(offset(cursor())).toBeGreaterThanOrEqual(-1)
     expect(inView(cursor())).toBe(true)
   }
 })
@@ -149,35 +139,23 @@ it("returns the view to follow on End in an empty input, and moves the caret onl
   expect((input() as HTMLTextAreaElement).selectionStart).toBe("draft".length)
 })
 
-it("keeps the prompt of the turn in view at the top, and a click on it shows the start of its turn", async () => {
+it("draws nothing over the top of the transcript: a turn's prompt row scrolls away with its turn", async () => {
   stubDaemon()
   const turns = tallTurns(4)
   mountConsole(aSnapshot(turns))
   await frames()
   const second = turns[1] as TurnDto
-  const third = turns[2] as TurnDto
 
   // The prompt of the second turn scrolls above the top; its answer fills the view.
   await scrollBy(offset(prompt(second)) + 200)
   await frames()
-  expect(sticky()?.getAttribute("data-sticky-prompt")).toBe(second.id)
-  expect(sticky()?.textContent).toContain("Prompt 2")
-  expectNear(sticky()?.getBoundingClientRect().top ?? -1, transcript().getBoundingClientRect().top)
+  expect(offset(prompt(second))).toBeLessThan(0)
 
-  // Its turn scrolls on, and the bar stays on it, until the next turn's prompt reaches the top.
-  await scrollBy(200)
-  expect(sticky()?.getAttribute("data-sticky-prompt")).toBe(second.id)
-  await scrollBy(offset(prompt(third)) + 40)
-  await frames()
-  expect(sticky()?.getAttribute("data-sticky-prompt")).toBe(third.id)
-
-  await userEvent.click(
-    screen.getByRole("button", { name: /Show the start of the turn: Prompt 3/ }),
-  )
-  await frames()
-  expect(inView(prompt(third))).toBe(true)
-  expect(offset(prompt(third))).toBeGreaterThanOrEqual(cover() - 1)
-  expect(offset(prompt(third))).toBeLessThan(transcript().clientHeight / 4)
+  // The first row of the view is the turn's own answer, not a copy of its prompt.
+  const box = transcript().getBoundingClientRect()
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + 2)
+  expect(top && article(second).contains(top)).toBe(true)
+  expect(screen.queryByRole("button", { name: /Show the start of the turn/ })).toBeNull()
 })
 
 it("jumps to the previous prompt and the next prompt with Alt+PgUp, Alt+PgDn and the header controls", async () => {
@@ -208,44 +186,6 @@ it("jumps to the previous prompt and the next prompt with Alt+PgUp, Alt+PgDn and
   await frames()
   expect(inView(prompt(third))).toBe(true)
   expect(offset(prompt(third))).toBeLessThan(transcript().clientHeight / 4)
-})
-
-it("holds the block under the sticky prompt, not the block the bar covers, while the covered block grows", async () => {
-  stubDaemon()
-  const earlier = tallTurns(2)
-  const base = aTurn({
-    prompt: { brief: null, id: "covered", content: text("Prompt 3"), source: "console" },
-    answer: text("Done"),
-  })
-  const covered = aMessageStep(base.id, { content: text(`Covered\n\n${lines(10)}`) })
-  const under = aMessageStep(base.id, { content: text(`Under\n\n${lines(10)}`) })
-  const turn = { ...base, steps: [covered, under] }
-  mountConsole(aSnapshot([...earlier, turn, ...tallTurns(2)]))
-  await frames()
-  const item = (step: StepDto) => {
-    const found = transcript().querySelector<HTMLElement>(`[data-item="message:${step.id}"]`)
-    if (!found) throw new Error(`step ${step.id} is not drawn`)
-    return found
-  }
-  // The prompt of the turn scrolls above the top, and the bar shows.
-  await scrollBy(offset(prompt(turn)) + 40)
-  await frames()
-  expect(sticky()?.getAttribute("data-sticky-prompt")).toBe(turn.id)
-  // The end of the first message sits under the bar, and the second crosses its lower edge.
-  await scrollBy(offset(item(under)) - cover() + 6)
-  await frames()
-  expect(sticky()?.getAttribute("data-sticky-prompt")).toBe(turn.id)
-  expect(offset(item(covered)) + item(covered).getBoundingClientRect().height).toBeGreaterThan(0)
-  const at = offset(item(under))
-  expect(at).toBeLessThan(cover())
-  expect(at + item(under).getBoundingClientRect().height).toBeGreaterThan(cover())
-
-  // The covered message grows by ten lines.
-  await stream([
-    { op: "item_upsert", step: { ...covered, content: text(`Covered\n\n${lines(20)}`) } },
-  ])
-
-  expectNear(offset(item(under)), at)
 })
 
 it("keeps the scroll place when an image opens at full size and closes", async () => {
@@ -281,7 +221,7 @@ it("keeps the scroll place when an image opens at full size and closes", async (
   expectNear(place(), at)
 })
 
-it("keeps the scroll place when an edit opens its diff in a held view", async () => {
+it("shows an edit's diff from the first row of the view when it does not fit, in a held view", async () => {
   const replies = stubDaemon()
   const turns = tallTurns(3)
   const base = aTurn()
@@ -322,8 +262,10 @@ it("keeps the scroll place when an edit opens its diff in a held view", async ()
     .poll(() => transcript().querySelector(`[data-step-detail="${edit.id}"] .cm-content`))
     .not.toBeNull()
   await frames()
-  expectNear(offset(row(edit)), at)
-  expectNear(transcript().scrollTop, top)
+  // The diff is taller than the view: the head moves up to the first row of the view.
+  expectNear(offset(row(edit)), 0)
+  expect(transcript().scrollTop).toBeGreaterThan(top)
+  expect(at).toBeGreaterThan(1)
 })
 
 it("shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one", async () => {

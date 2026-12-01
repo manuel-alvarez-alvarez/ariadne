@@ -647,6 +647,57 @@ it("opens a subagent row in the transcript and keeps its content during a live r
   expect(within(lane).getByText("Child prompt")).toBeTruthy()
 })
 
+it("reads a subagent tab again after a new snapshot, not the read from before its first step", async () => {
+  const user = userEvent.setup({ delay: null })
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const started = aSubagentStep(turn.id, {
+    activity: { ...aSubagentStep(turn.id).activity, steps: 0, tool_calls: 0 },
+  })
+  const laneTurn = aLaneTurn(started.subagent_id, "The flaky test is in the scheduler")
+  const message = laneTurn.steps[0] as StepDto
+  // The tab opens before the lane has a step: the route holds no turn of it.
+  reply(
+    "/trajectory",
+    Response.json(aSnapshot([])),
+    Response.json(aSnapshot([laneTurn])),
+    Response.json(aSnapshot([laneTurn])),
+  )
+  // As in the app (`createQueryClient`): a read does not go stale by itself,
+  // and one that nothing observes is kept for five minutes.
+  const { queryClient } = renderScreen(
+    <TrajectoryConsole host="local" sessionId={SESSION_ID} status="running" />,
+    {
+      seed: (client) =>
+        client.setDefaultOptions({
+          queries: { retry: false, staleTime: Number.POSITIVE_INFINITY, gcTime: 5 * 60_000 },
+        }),
+    },
+  )
+  const source = latestSource()
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", aSnapshot([{ ...turn, steps: [started] }], { subagents: [started] }))
+  })
+  await user.click(
+    within(article(turn)).getByRole("button", { name: "Open subagent Explore the tests" }),
+  )
+  const lane = screen.getByRole("log", { name: "Subagent transcript" })
+  await within(lane).findByLabelText("Subagent turns")
+  act(() => source.emit("update", anUpdate(2, [{ op: "item_upsert", step: message }])))
+  await within(lane).findByText("The flaky test is in the scheduler")
+  // The stream opens again on a snapshot, which holds the subagent as it
+  // ended and no live step of its lane.
+  const ended = { ...started, state: "completed", ended_at: "2026-11-14T10:01:00Z" }
+  act(() =>
+    source.emit(
+      "snapshot",
+      aSnapshot([{ ...turn, steps: [ended] }], { rev: 3, subagents: [ended] }),
+    ),
+  )
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  expect(within(lane).getByText("The flaky test is in the scheduler")).toBeTruthy()
+})
+
 it("keeps a separate scroll place for main and each subagent lane", async () => {
   const user = userEvent.setup()
   const turn = aTurn()

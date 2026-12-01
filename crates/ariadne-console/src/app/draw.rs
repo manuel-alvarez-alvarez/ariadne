@@ -8,13 +8,15 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Clear, Paragraph};
+use serde_json::Value;
 
 use ariadne_api::trajectory::{
     CompactionStatus, ContentBlockDto, MAIN_LANE, NoteSeverity, PermissionOptionDto,
-    PermissionState, PermissionStepDto, QuestionState, StepDto, SubagentStepDto, ToolCallStatus,
-    ToolDetailDto, TurnDto, TurnState,
+    PermissionState, PermissionStepDto, QuestionState, QuestionStepDto, StepDto, SubagentStepDto,
+    ToolCallStatus, ToolDetailDto, TurnDto, TurnState,
 };
 
+use crate::fields;
 use crate::markdown;
 use crate::theme::{
     self, ACCENT, ACTIVE, ADDED, Actor, CANCELLED, DAEMON, DIM, FAIL, FRAME, ICON, PICKED, PROMPT,
@@ -125,23 +127,23 @@ impl App {
             usize::from(layout.area.height).saturating_sub(usize::from(layout.sign.is_some()));
         let matches =
             |item: &Option<Item>| matches!(item, Some(Item::Step { step, .. }) if step == &id);
-        if !self.question_has_keys() {
-            let mut positions = layout
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| matches(item));
-            return positions.next().is_some_and(|(first, _)| {
-                let last = positions.next_back().map_or(first, |(at, _)| at);
-                first >= layout.top && last < layout.top + height
-            });
-        }
-        layout
+        let mut positions = layout
             .items
             .iter()
-            .skip(layout.top)
-            .take(height)
-            .any(matches)
+            .enumerate()
+            .filter(|(_, item)| matches(item));
+        // A live item with no row in this layout, as on another tab, is out of view.
+        let Some((first, _)) = positions.next() else {
+            return false;
+        };
+        let last = positions.next_back().map_or(first, |(at, _)| at);
+        let view = layout.top..layout.top + height;
+        // An item taller than the view is never whole in it: its first row
+        // in view is as far as a scroll to it can go.
+        match last - first >= height {
+            true => view.contains(&first),
+            false => view.contains(&first) && view.contains(&last),
+        }
     }
 
     /// Draw the whole screen.
@@ -215,9 +217,10 @@ impl App {
         self.layout.borrow_mut().strip = (strip_area.y, links.unwrap_or_default());
         self.draw_transcript(frame, transcript_area);
         self.layout.borrow_mut().item_waiting = None;
-        if self.live_step().is_some() && !self.live_item_visible() && transcript_area.height > 0 {
+        if self.live_waits() && !self.live_item_visible() && transcript_area.height > 0 {
             let mut smaller = transcript_area;
             smaller.height -= 1;
+            frame.render_widget(Clear, transcript_area);
             self.draw_transcript(frame, smaller);
             let y = transcript_area.y + transcript_area.height - 1;
             self.layout.borrow_mut().item_waiting = Some(y);
@@ -294,6 +297,39 @@ impl App {
             && let Some(head) = blocks.start(&Block::Item(item))
         {
             top = head.saturating_sub(row);
+        }
+        // The body of a block that the reader opened shows, also where it
+        // came after the open. A view that the head row holds moves up only
+        // as far as the head row allows.
+        let unfolding = self.unfold.borrow().clone();
+        if let Some((item, row)) = unfolding
+            && let Some(head) = blocks.start(&Block::Item(item.clone()))
+        {
+            // The body is the rows up to the next block that is not a part
+            // of the item.
+            let end = (head + 1..total)
+                .find(|at| {
+                    let row = &rows[*at];
+                    row.block.is_some()
+                        && row.item.as_ref() != Some(&item)
+                        && !row.parents.contains(&item)
+                })
+                .unwrap_or(total);
+            let held = head.saturating_sub(row);
+            let fit = |room: usize| held.max(head.min(end.saturating_sub(room)));
+            top = fit(height);
+            if height > 1 && self.new_lines_below(&blocks, top, height) {
+                top = fit(height - 1);
+            }
+            let loading = rows[head..end].iter().any(|row| {
+                row.line
+                    .spans
+                    .iter()
+                    .any(|span| span.content.contains("reading the "))
+            });
+            if !loading {
+                self.unfold.replace(None);
+            }
         }
         if self.reveal_item.replace(false)
             && let Some((_, _, id)) = self.live_step()
@@ -2350,22 +2386,9 @@ impl App {
                     let open = self.open.contains(item);
                     gap(rows);
                     let (mark, style, said) = match question.state {
-                        QuestionState::Answered => (
-                            theme::CALL_DONE,
-                            SUCCESS,
-                            std::iter::once("Answered")
-                                .chain(
-                                    question
-                                        .answer
-                                        .as_deref()
-                                        .unwrap_or_default()
-                                        .lines()
-                                        .map(str::trim)
-                                        .filter(|line| !line.is_empty()),
-                                )
-                                .collect::<Vec<_>>()
-                                .join(theme::SEPARATOR),
-                        ),
+                        QuestionState::Answered => {
+                            (theme::CALL_DONE, SUCCESS, answered_said(question))
+                        }
                         QuestionState::Declined => (CANCELLED, DIM, "Declined".to_string()),
                         _ => (CANCELLED, DIM, "Cancelled".to_string()),
                     };
@@ -2511,6 +2534,150 @@ fn failed(step: &&StepDto) -> bool {
     matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed)
 }
 
+/// What the row of an answered question says: each field's header with its
+/// answer. Without a header, the question's first line stands for it. A
+/// field id never shows.
+fn answered_said(question: &QuestionStepDto) -> String {
+    let title = question_title(question);
+    let form = question
+        .form
+        .as_ref()
+        .map(|schema| fields::form_fields(schema, &title))
+        .unwrap_or_default();
+    let lines = match question.answers.as_ref().and_then(Value::as_object) {
+        Some(answers) if !answers.is_empty() => structured_lines(&form, answers, &title),
+        _ => legacy_lines(
+            question.answer.as_deref().unwrap_or_default(),
+            &form,
+            &title,
+        ),
+    };
+    std::iter::once("Answered".to_string())
+        .chain(lines)
+        .collect::<Vec<_>>()
+        .join(theme::SEPARATOR)
+}
+
+/// The first line of a question's text, without its bold marks.
+fn question_title(question: &QuestionStepDto) -> String {
+    question
+        .question
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .replace("**", "")
+}
+
+/// Each answered field with its header. A form that gives no answer for any
+/// field falls back to the question's title.
+fn structured_lines(
+    form: &[fields::FormField],
+    answers: &serde_json::Map<String, Value>,
+    title: &str,
+) -> Vec<String> {
+    let headed: Vec<String> = fields::questions(form)
+        .iter()
+        .filter_map(|field| {
+            let custom = fields::companion(form, field)
+                .and_then(|custom| answers.get(&custom.key))
+                .filter(|value| !value.is_null());
+            let chosen = answers.get(&field.key).filter(|value| !value.is_null());
+            // A list of choices keeps its picks beside the custom text; a
+            // single choice gives way to it.
+            let text = match (chosen, custom) {
+                (Some(picks @ Value::Array(_)), Some(custom)) => {
+                    let picks = answer_text(picks);
+                    match picks.is_empty() {
+                        true => answer_text(custom),
+                        false => format!("{picks}, {}", answer_text(custom)),
+                    }
+                }
+                (_, Some(custom)) => answer_text(custom),
+                (Some(chosen), None) => answer_text(chosen),
+                (None, None) => return None,
+            };
+            let header = match field.title.is_empty() {
+                true => title,
+                false => &field.title,
+            };
+            Some(labelled(header, &text))
+        })
+        .collect();
+    match headed.is_empty() {
+        true => answers
+            .values()
+            .map(|value| labelled(title, &answer_text(value)))
+            .collect(),
+        false => headed,
+    }
+}
+
+/// The answer text of a legacy answer, one line each. A line that starts with
+/// a field's key, or with a field id, takes that field's header in place of
+/// the key. Any other line takes the one field's header, else the title.
+fn legacy_lines(answer: &str, form: &[fields::FormField], title: &str) -> Vec<String> {
+    let owner = |key: &str| {
+        let owner = key.strip_suffix("_custom").unwrap_or(key);
+        form.iter().find(|field| field.key == owner)
+    };
+    let header_of = |key: &str| {
+        owner(key)
+            .map(|field| field.title.as_str())
+            .filter(|header| !header.is_empty())
+            .unwrap_or(title)
+            .to_string()
+    };
+    let lone = match form {
+        [only] if !only.title.is_empty() => only.title.clone(),
+        _ => title.to_string(),
+    };
+    answer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.split_once(": ") {
+            Some((key, rest)) if owner(key).is_some() || is_field_id(key) => {
+                labelled(&header_of(key), rest)
+            }
+            _ => labelled(&lone, line),
+        })
+        .collect()
+}
+
+/// Whether `key` is an id the agent gives a field: `question_` and a number,
+/// with or without the `_custom` companion's suffix.
+fn is_field_id(key: &str) -> bool {
+    key.strip_prefix("question_")
+        .map(|rest| rest.strip_suffix("_custom").unwrap_or(rest))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `text` after its header, or `text` alone where there is no header.
+fn labelled(header: &str, text: &str) -> String {
+    match header.is_empty() {
+        true => text.to_string(),
+        false => format!("{header}: {text}"),
+    }
+}
+
+/// An accepted value in words: text as it is, a list joined by commas.
+fn answer_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_string)
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        other => other.to_string(),
+    }
+}
+
 /// `count` of `one`, or of `many` where it is not one.
 fn counted(count: usize, one: &str, many: &str) -> String {
     match count {
@@ -2616,8 +2783,8 @@ fn run_handle(
     };
     let mut spans = vec![
         Span::raw("  "),
-        Span::styled(if open { UNFOLDED } else { FOLDED }, Style::new()),
-        Span::raw(said),
+        Span::styled(if open { UNFOLDED } else { FOLDED }, DIM),
+        Span::styled(said, DIM),
     ];
     for (count, name, style) in [
         (run.failed, "failed", FAIL),

@@ -22,6 +22,7 @@ import { Markdown } from "@/components/markdown"
 import { cn } from "@/lib/format"
 
 import { MessageBox } from "../console/blocks"
+import { ChoiceKey } from "../console/choice-key"
 import { FormCard } from "../console/form-card"
 import { choiceLabel, formFields, formQuestions, questionSteps } from "../console/form-questions"
 import { requestItem, useRequests } from "./live-request"
@@ -108,8 +109,8 @@ function Parts({ parts }: { parts: Part[] }) {
         <ol aria-label="Choices" className="mt-1 space-y-0.5 font-mono text-xs">
           {part.choices.map((choice, index) => (
             <li key={choice.id} className="flex gap-2">
-              <span className="shrink-0 text-muted-foreground">{index + 1}.</span>
-              <span className="min-w-0">
+              <ChoiceKey n={index + 1} />
+              <span className="min-w-0 pt-0.5">
                 <span className="text-foreground">{choice.label}</span>
                 {choice.recommended ? <span className="text-primary"> recommended</span> : null}
                 {choice.description ? (

@@ -77,7 +77,7 @@ export function LaneTab({
         <LaneTranscript
           host={host}
           sessionId={sessionId}
-          lane={subagent.subagent_id}
+          subagent={subagent}
           viewKey={key}
           live={live}
           now={new Date().toISOString()}
@@ -95,7 +95,7 @@ export function LaneTab({
 function LaneTranscript({
   host,
   sessionId,
-  lane,
+  subagent,
   viewKey,
   live,
   now,
@@ -106,7 +106,7 @@ function LaneTranscript({
 }: {
   host: Host
   sessionId: string
-  lane: string
+  subagent: SubagentStep
   /** The transcript key of the lane: its group and detail folds are kept under it. */
   viewKey: string
   live: Record<string, StepDto>
@@ -118,12 +118,21 @@ function LaneTranscript({
   onLoaded?: (turns: TurnDto[], pages: Record<string, StepPage>) => void
   revealRef?: { current: ((id: string) => void) | null }
 }) {
+  const lane = subagent.subagent_id
   const laneLive = useMemo(
     () => Object.values(live).filter((step) => step.lane === lane),
     [live, lane],
   )
+  // The lane is read again at each live step of it, and at each change of
+  // the subagent: its activity, its state, its end. A new snapshot of the
+  // stream holds no live step, so the subagent as it is now keeps the key
+  // from going back to a read from before the lane's first step.
+  const { state, ended_at, activity } = subagent
   const snapshot = useQuery({
-    queryKey: qk.sessions.trajectoryLane(host, sessionId, lane, laneLive),
+    queryKey: qk.sessions.trajectoryLane(host, sessionId, lane, {
+      subagent: { state, ended_at, activity },
+      live: laneLive,
+    }),
     placeholderData: keepPreviousData,
     queryFn: () =>
       unwrap(

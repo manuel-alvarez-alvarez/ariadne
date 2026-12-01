@@ -467,6 +467,9 @@ pub struct App {
     scroll: RefCell<Option<Anchor>>,
     /// The item whose head row the next draw keeps on this screen row.
     pin: RefCell<Option<(Item, usize)>>,
+    /// The block the reader opened, and the screen row of its head, until
+    /// its body shows whole or the reader moves the view (rule 46).
+    unfold: RefCell<Option<(Item, usize)>>,
     /// The end of the transcript when the view left it.
     left_at: RefCell<Option<scroll::Tail>>,
     /// The items of the transcript as the last settle saw them, so that a
@@ -503,6 +506,11 @@ pub struct App {
     forms: HashMap<String, QuestionDto>,
     /// The questions the host was asked about once already.
     asked_questions: HashSet<String>,
+    /// The questions whose answer the console sent. They stay open in the
+    /// trajectory until the daemon has taken the answer, and wait no more.
+    answered_questions: HashSet<String>,
+    /// The permissions whose answer the console sent, with the option sent.
+    answered_permissions: HashMap<String, String>,
     question_failures: u8,
     /// The prompts sent that no turn holds yet, oldest first.
     pending: VecDeque<String>,
@@ -564,6 +572,7 @@ impl App {
             host: None,
             scroll: RefCell::new(None),
             pin: RefCell::new(None),
+            unfold: RefCell::new(None),
             left_at: RefCell::new(None),
             seen_items: Vec::new(),
             reveal: Cell::new(false),
@@ -582,6 +591,8 @@ impl App {
             reveal_item: Cell::new(false),
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
+            answered_questions: HashSet::new(),
+            answered_permissions: HashMap::new(),
             question_failures: 0,
             pending: VecDeque::new(),
             known: HashSet::new(),
@@ -904,6 +915,28 @@ impl App {
         }
     }
 
+    /// The answer of an open question is on its way: it waits no more.
+    fn answer_sent(&mut self, request_id: &str) {
+        self.answered_questions.insert(request_id.to_string());
+        self.layout.borrow_mut().item_waiting = None;
+    }
+
+    /// The answer of a pending permission goes out as `sent`, its id and the
+    /// option: the permission waits no more.
+    fn permission_sent(&mut self, sent: Option<(String, String)>) -> Action {
+        let Some((id, option)) = sent else {
+            return Action::None;
+        };
+        self.answered_permissions.insert(id, option.clone());
+        self.layout.borrow_mut().item_waiting = None;
+        Action::Send(option)
+    }
+
+    /// The answer of a question did not arrive: it waits again.
+    fn answer_refused(&mut self, request_id: &str) {
+        self.answered_questions.remove(request_id);
+    }
+
     /// Something the console sent did not arrive, or something it read did
     /// not come. It is said under the transcript.
     pub fn failed(&mut self, text: &str) {
@@ -912,6 +945,7 @@ impl App {
 
     /// The post of `sent` was refused: a prompt it was is no longer pending.
     fn refused(&mut self, sent: &str, reason: &str) {
+        self.answered_permissions.retain(|_, option| option != sent);
         if let Some(at) = self.pending.iter().rposition(|pending| pending == sent) {
             self.pending.remove(at);
         }
@@ -1208,6 +1242,17 @@ impl App {
         permissions
     }
 
+    /// Whether the live question or permission still waits for an answer:
+    /// one whose answer is sent waits no more, though it stays drawn.
+    fn live_waits(&self) -> bool {
+        match self.question_has_keys() {
+            true => self.question().is_some(),
+            false => self
+                .permission()
+                .is_some_and(|p| !self.answered_permissions.contains_key(&p.id)),
+        }
+    }
+
     fn live_step(&self) -> Option<(String, String, String)> {
         if !self.question_has_keys()
             && let Some(p) = self.permission()
@@ -1250,7 +1295,10 @@ impl App {
             .iter()
             .flat_map(|turn| self.held_steps(&turn.id))
             .filter_map(|step| match step {
-                StepDto::Question(question) if question.state == QuestionState::Open => {
+                StepDto::Question(question)
+                    if question.state == QuestionState::Open
+                        && !self.answered_questions.contains(&question.request_id) =>
+                {
                     Some(question)
                 }
                 _ => None,
@@ -1432,6 +1480,7 @@ impl App {
             && self.input.is_empty()
             && self.question().is_none()
         {
+            self.unfold.replace(None);
             self.follow();
             return Action::None;
         }
@@ -1492,10 +1541,10 @@ impl App {
                     if !self.answerable.get() || self.pending_permissions().len() > 1 {
                         return Action::None;
                     }
-                    return match picked.and_then(|at| permission.options.get(at)) {
-                        Some(option) => Action::Send(option.id.clone()),
-                        None => Action::None,
-                    };
+                    let sent = picked
+                        .and_then(|at| permission.options.get(at))
+                        .map(|option| (permission.id.clone(), option.id.clone()));
+                    return self.permission_sent(sent);
                 }
                 _ => {}
             }
@@ -1612,6 +1661,7 @@ impl App {
                 // opening it, so Left folds either.
                 Some(cursor) if self.open.contains(&cursor) || self.whole.contains(&cursor) => {
                     self.pin(&cursor);
+                    self.unfold.replace(None);
                     self.open.remove(&cursor);
                     self.whole.remove(&cursor);
                 }
@@ -1638,10 +1688,12 @@ impl App {
                 _ => {}
             },
             KeyCode::Home => {
+                self.unfold.replace(None);
                 self.cursor = self.end(false);
                 self.reveal.set(true);
             }
             KeyCode::End => {
+                self.unfold.replace(None);
                 self.cursor = self.end(true);
                 self.follow();
             }
@@ -1664,6 +1716,7 @@ impl App {
 
     /// Move the cursor to the next item, or the one before it.
     fn walk(&mut self, down: bool) {
+        self.unfold.replace(None);
         let items = self.items();
         let at = self
             .cursor
@@ -1680,7 +1733,7 @@ impl App {
     }
 
     fn open_item(&mut self, item: Item) {
-        self.pin(&item);
+        self.unfold(&item);
         self.open.insert(item);
         self.settle();
         self.reveal.set(true);
@@ -1691,6 +1744,7 @@ impl App {
             self.show(Some(tab));
         } else if self.open.contains(&item) {
             self.pin(&item);
+            self.unfold.replace(None);
             self.open.remove(&item);
             self.whole.remove(&item);
         } else {
@@ -1805,6 +1859,7 @@ impl App {
                 }
                 // A click on the sign of new lines returns to the end.
                 if self.layout.borrow().sign == Some(mouse.row) {
+                    self.unfold.replace(None);
                     self.follow();
                     return Action::None;
                 }
@@ -1846,6 +1901,7 @@ impl App {
         self.cursor = Some(item.clone());
         self.activate_item();
         if more {
+            self.unfold(&item);
             self.whole.insert(item);
         } else if head {
             self.toggle(item);
@@ -1874,10 +1930,12 @@ impl App {
                 if !whole || self.pending_permissions().len() > 1 {
                     return Action::None;
                 }
-                self.permission()
+                let sent = self
+                    .permission()
                     .filter(|permission| permission.id == id)
                     .and_then(|permission| permission.options.get(at))
-                    .map_or(Action::None, |option| Action::Send(option.id.clone()))
+                    .map(|option| (id, option.id.clone()));
+                self.permission_sent(sent)
             }
             Choice::Question(id, at) => self.form_click(id, at),
         }
@@ -2093,7 +2151,9 @@ where
                     question_id,
                     answer,
                 } => {
+                    app.answer_sent(&question_id);
                     if let Err(reason) = host.answer(&question_id, answer).await {
+                        app.answer_refused(&question_id);
                         app.failed(&reason);
                     }
                 }
