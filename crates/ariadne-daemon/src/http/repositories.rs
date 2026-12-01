@@ -121,8 +121,10 @@ pub(super) async fn clone(
     }
     let cloned = crate::hosts::clone_into_workspace(
         &cfg.native_home,
+        &cfg.run_dir.join("clones"),
         &req,
-        state.hosts.timeouts().repository_clone,
+        cfg.ssh_bin.as_deref(),
+        state.hosts.timeouts(),
     )
     .await
     .map_err(|refusal| match refusal {

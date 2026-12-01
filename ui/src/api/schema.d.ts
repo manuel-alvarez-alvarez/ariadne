@@ -3618,15 +3618,18 @@ export interface components {
             /** @description The forge host of the repository, such as `github.com`. */
             forge_host: string;
             /**
-             * @description `known_hosts` lines for the SSH host of `url`. The daemon adds them
-             *     to `~/.ssh/known_hosts` unless that file already knows the host.
+             * @description `known_hosts` lines for the SSH host of `url`. Only the clone and the
+             *     later fetches of its checkout trust them, through
+             *     `.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no
+             *     `known_hosts` file of the user.
              */
             known_hosts?: string | null;
             /** @description The repository name: the last part of the destination. */
             name: string;
             owner: string;
             /**
-             * @description The Git remote URL to clone from.
+             * @description The Git remote URL to clone from. It must name the forge repository
+             *     below, over the network: no local path or `file://` URL.
              * @example git@github.com:acme/widgets.git
              */
             url: string;

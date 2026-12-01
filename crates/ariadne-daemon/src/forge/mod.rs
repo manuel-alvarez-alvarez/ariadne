@@ -184,11 +184,19 @@ pub async fn detect(cfg: &Config, checkout: &Path) -> Option<Detected> {
     Some(Detected { kind, remote, repo })
 }
 
-/// The remote [`detect`] reads on a checkout, and the repository its URL
-/// names: `origin`, or the one remote where there is no `origin`.
+/// The remote [`detect`] reads on a checkout, and the repository its
+/// configured URL names: `origin`, or the one remote where there is no
+/// `origin`.
 pub async fn checkout_remote(checkout: &Path) -> Option<(String, Remote)> {
     let remote = remote_name(checkout).await?;
-    let url = git(checkout, &["remote", "get-url", &remote]).await?;
+    // The URL as the checkout configures it, before any `insteadOf` of the
+    // machine: a rewrite to a mirror names no forge, yet the forge is the
+    // same.
+    let url = git(
+        checkout,
+        &["config", "--get", &format!("remote.{remote}.url")],
+    )
+    .await?;
     Some((remote, Remote::parse(&url)?))
 }
 
@@ -328,9 +336,10 @@ async fn remote_name(checkout: &Path) -> Option<String> {
 
 /// What a git command printed, trimmed, or None where it failed.
 async fn git(checkout: &Path, args: &[&str]) -> Option<String> {
+    // The checkout is the working directory, not `-C`: a path through an
+    // open descriptor (`/proc/self/fd/N`) holds until Git starts, not after.
     let output = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(checkout)
+        .current_dir(checkout)
         .args(args)
         .kill_on_drop(true)
         .output()

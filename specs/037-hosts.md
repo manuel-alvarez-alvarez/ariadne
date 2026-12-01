@@ -845,26 +845,35 @@ picker, the Hosts screen and one stream per host — is spec
      It sends `POST /v1/repositories/clone` to the host, with the URL, the base branch and the forge repository.
      It also sends the `known_hosts` lines of rule 63 for an SSH remote.
      The host runs the clone with its own Git, for an `ssh` host and for a `direct` host alike.
+     The host refuses with `400`, before any clone, a URL that does not name the forge repository of the request
+     over the network (spec 025, rule 3): another repository, a local path or a `file://` URL.
      A forge host other than `github.com` needs `gh` signed in to it on the host, or the route answers `409`
      with the code `forge_signed_out` and clones nothing. Without that sign-in, each later read of the forge
      (spec 025) would drop the forge of the checkout, and no repository could pair with it.
      The destination is `~/workspace/<name>` in the home of the host user. `<name>` is the forge repository name.
-     `~/workspace` and the destination must not be symbolic links. A link answers `409` and nothing is written through it.
-     The clone takes the history of the Git remote, and no local edit, untracked file or worktree.
-     It goes to a private staging directory of its own in `~/workspace` first. The clone removes only that directory.
-     The clone is published only where the destination is still free. It never replaces content that appeared meanwhile.
-     Git runs in a process group of its own, bounded by `Timeouts::repository_clone`.
-     The group ends, and is reaped, when the clone ends, runs past its bound, or its request is cut off.
-     The `known_hosts` lines are trusted only by the clone and the later fetches of its checkout:
-     they go to `.git/ariadne-known-hosts`, which `core.sshCommand` of the checkout names.
-     The user's own `~/.ssh/known_hosts` is not written. A `GIT_SSH_COMMAND` of the host daemon is kept as it is.
+     `~/workspace` must be a real directory. A symbolic link answers `409`, and nothing is written through it.
+     The host opens `~/workspace` once, and each later step acts on that directory through its descriptor.
+     The clone goes to a private staging directory of its own: under the daemon's `run/clones` where a rename
+     reaches the workspace from there, else in the workspace. The attempt removes only its own staging directory.
+     The clone is published with a rename that never replaces what is at the destination (`renameat2` with
+     `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL` on macOS). Content that appeared there meanwhile answers `409`.
+     A workspace path that names another directory once the clone ends answers `409`. Nothing is published.
+     Git runs in a process group of its own, bounded by `Timeouts::repository_clone`. The group is killed when the
+     clone ends, runs past its bound, or its request is cut off. Its leader is reaped, and the attempt waits
+     `Timeouts::repository_clone_end` for the group to be gone. A group still there then fails the attempt
+     and keeps its staging directory.
+     The default SSH command of the clone is the daemon's `ssh_bin` with `BatchMode=yes`,
+     `StrictHostKeyChecking=yes` and `UpdateHostKeys=no`: it refuses an unknown host key and writes no
+     `known_hosts` file. The `known_hosts` lines of the request are trusted only by the clone and the later
+     fetches of its checkout: they go to `.git/ariadne-known-hosts`, which `core.sshCommand` of the checkout names,
+     with the same policy. A `GIT_SSH_COMMAND` of the host daemon is kept as it is.
      A destination that holds a checkout of the same forge repository is registered. Nothing is cloned there.
      The remote that names it must be the remote the forge is read from: `origin`, else the only remote.
      A destination that holds other content answers `409`. Nothing in that directory changes.
      A failed clone answers `502` and names its cause as rule 63 does.
-     The host registers the checkout on the base branch, with the forge repository of the request on the remote
-     it verified, and answers `201` with the `RepositoryDto`. A checkout it already registered on that branch
-     reads its forge again and answers `200`.
+     Before it publishes a clone, the host checks that the forge read from the clone names the repository.
+     It registers the checkout on the base branch with that forge, and answers `201` with the `RepositoryDto`.
+     A checkout it already registered on that branch reads its forge again and answers `200`.
      The new checkout then pairs by rule 26, and takes its settings and learned permissions (rule 27).
      A refused clone fails the push of the repositories (rule 25). The error names `repository <owner>/<name>` and the reason.
      The push is tried again as rule 25 says. The other repositories still take their clone and their settings.
@@ -894,6 +903,12 @@ picker, the Hosts screen and one stream per host — is spec
   `host_sync.rs::a_clone_cut_off_by_its_bound_ends_its_processes_and_is_tried_again` proves the end of the process group,
   no staging left, and the retry. The first clone test proves that host files at a staging-like name stay.
   `hosts/clone.rs::tests::a_failed_clone_reads_as_its_cause` proves the cause of a failed clone.
+  `host_sync.rs::a_clone_whose_url_names_another_source_is_refused_before_it_starts` proves the URL check.
+  `host_sync.rs::a_checkout_whose_git_rewrites_its_url_to_a_mirror_keeps_its_forge` proves the forge through a rewrite.
+  `host_sync.rs::the_ssh_of_a_clone_refuses_unknown_keys_and_writes_no_known_hosts` proves the SSH policy.
+  `host_sync.rs::a_workspace_replaced_during_the_clone_is_not_followed` and
+  `::an_empty_directory_made_at_the_destination_during_the_clone_is_not_replaced` prove the anchored publication.
+  `hosts/clone.rs::tests::an_attempt_cut_off_ends_its_processes_and_removes_its_staging` proves the cut-off request.
 
 - Rules 112 and 113: `host_load::the_health_and_the_local_host_carry_the_latest_sample_of_the_machine`
   and `host_load::a_daemon_with_no_sample_gives_null_stats_and_no_hold`.

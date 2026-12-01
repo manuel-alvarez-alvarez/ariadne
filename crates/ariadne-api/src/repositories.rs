@@ -181,7 +181,8 @@ pub struct CreateRepositoryRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloneRepositoryRequest {
-    /// The Git remote URL to clone from.
+    /// The Git remote URL to clone from. It must name the forge repository
+    /// below, over the network: no local path or `file://` URL.
     #[schema(example = "git@github.com:acme/widgets.git")]
     pub url: String,
     /// The branch to check out and register.
@@ -191,8 +192,10 @@ pub struct CloneRepositoryRequest {
     pub owner: String,
     /// The repository name: the last part of the destination.
     pub name: String,
-    /// `known_hosts` lines for the SSH host of `url`. The daemon adds them
-    /// to `~/.ssh/known_hosts` unless that file already knows the host.
+    /// `known_hosts` lines for the SSH host of `url`. Only the clone and the
+    /// later fetches of its checkout trust them, through
+    /// `.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no
+    /// `known_hosts` file of the user.
     #[serde(default)]
     pub known_hosts: Option<String>,
 }

@@ -7030,7 +7030,7 @@
               "string",
               "null"
             ],
-            "description": "`known_hosts` lines for the SSH host of `url`. The daemon adds them\nto `~/.ssh/known_hosts` unless that file already knows the host."
+            "description": "`known_hosts` lines for the SSH host of `url`. Only the clone and the\nlater fetches of its checkout trust them, through\n`.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no\n`known_hosts` file of the user."
           },
           "name": {
             "type": "string",
@@ -7041,7 +7041,7 @@
           },
           "url": {
             "type": "string",
-            "description": "The Git remote URL to clone from.",
+            "description": "The Git remote URL to clone from. It must name the forge repository\nbelow, over the network: no local path or `file://` URL.",
             "example": "git@github.com:acme/widgets.git"
           }
         },

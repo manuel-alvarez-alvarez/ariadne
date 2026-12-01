@@ -284,7 +284,10 @@ host clones it and registers it. You do not do a manual step:
   remote, must name that repository.
 - For an SSH remote, the host trusts the keys that this machine trusts for the
   Git host. Only the new checkout trusts them, through its `core.sshCommand`.
-  The host's `~/.ssh/known_hosts` does not change.
+  The clone refuses a host key that nothing trusts, and the host's
+  `~/.ssh/known_hosts` does not change.
+- The clone URL must name the forge repository. A Git `insteadOf` rewrite on
+  the host, for example to a mirror, keeps the forge of the checkout.
 - If that directory holds other content, the push fails and the directory
   does not change. Move or remove the directory, or add the repository to a
   different destination with `ariadne host setup`.

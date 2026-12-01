@@ -1744,3 +1744,220 @@ async fn a_clone_cut_off_by_its_bound_ends_its_processes_and_is_tried_again() {
     .await;
     until_in_sync(&local).await;
 }
+
+#[tokio::test]
+async fn a_clone_whose_url_names_another_source_is_refused_before_it_starts() {
+    let far = harness().await;
+    far.forge_origin("acme/gadgets");
+    far.forge_origin("acme/other");
+    let source = far.forge_origin("acme/local");
+    for url in [
+        "https://github.com/acme/other.git".to_string(),
+        source.display().to_string(),
+        format!("file://{}", source.display()),
+    ] {
+        let (status, body) = far
+            .send(post_json(
+                "/v1/repositories/clone",
+                json!({
+                    "url": url,
+                    "base_branch": "main",
+                    "forge_host": "github.com",
+                    "owner": "acme",
+                    "name": "gadgets",
+                }),
+            ))
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{url}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+    assert!(!workspace(&far, "gadgets").exists());
+    let all: Vec<RepositoryDto> = far.get("/v1/repositories").await;
+    assert!(all.is_empty());
+}
+
+#[tokio::test]
+async fn a_checkout_whose_git_rewrites_its_url_to_a_mirror_keeps_its_forge() {
+    let (far, local, _dir) = far_and_local().await;
+    let mirror = far.forge_origin("mirrors/gadgets");
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(far.git_repo("existing"), &destination).unwrap();
+    // The rewrite is the checkout's own, so every Git of the host reads it:
+    // the clone, the registration and each later settings update.
+    sh(
+        &destination,
+        &format!(
+            "git remote add origin https://github.com/acme/gadgets.git && \
+             git config 'url.{}.insteadOf' https://github.com/acme/gadgets.git",
+            mirror.display()
+        ),
+    );
+    forge_repository(
+        &local,
+        "gadgets-here",
+        "acme/gadgets",
+        json!({"description": "Local words."}),
+    )
+    .await;
+    local.state.hosts.start();
+
+    let registered = eventually_some(TIMEOUT, "the checkout registered", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    eventually(TIMEOUT, "the host in sync with nothing missing", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::InSync && sync.missing_repositories.is_empty()
+    })
+    .await;
+    let after: RepositoryDto = far
+        .get(&format!("/v1/repositories/{}", registered.id))
+        .await;
+    assert_eq!(after.description.as_deref(), Some("Local words."));
+    let forge = after.forge.expect("the settings update kept the forge");
+    assert_eq!(
+        (forge.owner.as_str(), forge.name.as_str()),
+        ("acme", "gadgets")
+    );
+}
+
+#[tokio::test]
+async fn the_ssh_of_a_clone_refuses_unknown_keys_and_writes_no_known_hosts() {
+    let stub = crate::common::ssh::stub_ssh(json!({}));
+    let far = harness().ssh(&stub).await;
+    let (status, _) = far
+        .send(post_json(
+            "/v1/repositories/clone",
+            json!({
+                "url": "ssh://git@github.com:2222/acme/gadgets.git",
+                "base_branch": "main",
+                "forge_host": "github.com",
+                "owner": "acme",
+                "name": "gadgets",
+            }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let run = stub
+        .runs()
+        .into_iter()
+        .find(|run| run.args.iter().any(|arg| arg == "git@github.com"))
+        .expect("Git ran the daemon's ssh");
+    for policy in [
+        "BatchMode=yes",
+        "StrictHostKeyChecking=yes",
+        "UpdateHostKeys=no",
+    ] {
+        assert!(
+            run.args.iter().any(|arg| arg == policy),
+            "{policy}: {:?}",
+            run.args
+        );
+    }
+    assert!(!far.launcher.cfg.native_home.join(".ssh").exists());
+    assert!(!workspace(&far, "gadgets").exists());
+}
+
+/// A far daemon whose Git, while `hold` exists, holds each clone in the
+/// hook that packs what it sends, and writes `started` once it does.
+async fn far_with_held_clones() -> (Harness, PathBuf, PathBuf) {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    far.forge_origin("acme/gadgets");
+    let hold = far.at("hold");
+    let started = far.at("started");
+    let hook = far.at("pack-hook.sh");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nif [ -e '{hold}' ]; then\n  touch '{started}'\n  while [ -e '{hold}' ]; do sleep 0.05; done\nfi\nexec \"$@\"\n",
+            hold = hold.display(),
+            started = started.display()
+        ),
+    )
+    .unwrap();
+    sh(&far.at(""), &format!("chmod +x '{}'", hook.display()));
+    let gitconfig = far.launcher.cfg.native_home.join(".gitconfig");
+    let mut config = std::fs::read_to_string(&gitconfig).unwrap();
+    config.push_str(&format!(
+        "[uploadpack]\n\tpackObjectsHook = {}\n",
+        hook.display()
+    ));
+    std::fs::write(&gitconfig, config).unwrap();
+    std::fs::write(&hold, "").unwrap();
+    (far, hold, started)
+}
+
+#[tokio::test]
+async fn a_workspace_replaced_during_the_clone_is_not_followed() {
+    let (far, hold, started) = far_with_held_clones().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve(&far, listener);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    eventually(TIMEOUT, "the clone held", || async { started.exists() }).await;
+    let path = far.launcher.cfg.native_home.join("workspace");
+    let moved = far.launcher.cfg.native_home.join("workspace-moved");
+    let elsewhere = far.at("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    std::fs::remove_file(&hold).unwrap();
+
+    eventually(TIMEOUT, "the push failed", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 0);
+    let clones = far.launcher.cfg.run_dir.join("clones");
+    eventually(TIMEOUT, "the staging directory removed", || async {
+        std::fs::read_dir(&clones).unwrap().count() == 0
+    })
+    .await;
+    assert!(
+        registered_at(&far, &workspace(&far, "gadgets"))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_empty_directory_made_at_the_destination_during_the_clone_is_not_replaced() {
+    let (far, hold, started) = far_with_held_clones().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve(&far, listener);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    eventually(TIMEOUT, "the clone held", || async { started.exists() }).await;
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir(&destination).unwrap();
+    std::fs::remove_file(&hold).unwrap();
+
+    let error = eventually_some(TIMEOUT, "the push failed", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(
+        error.contains("appeared during the clone") || error.contains("already exists"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 0);
+    eventually(TIMEOUT, "no staging directory left", || async {
+        workspace_entries(&far) == ["gadgets"]
+    })
+    .await;
+}

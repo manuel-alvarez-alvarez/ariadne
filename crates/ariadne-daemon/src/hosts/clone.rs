@@ -346,40 +346,41 @@ fn failure_word(stderr: &str) -> &'static str {
     }
 }
 
-/// The `ssh` command that trusts the keys in `file` as well as the user's
-/// own `known_hosts`, for this clone and the later fetches of its checkout.
-fn trusting(file: &Path) -> String {
-    format!(
-        "ssh -o {}",
-        quote(&format!(
-            "UserKnownHostsFile=\"{}\" ~/.ssh/known_hosts ~/.ssh/known_hosts2",
-            file.display()
-        ))
-    )
-}
-
-/// The process group of a running clone. Dropped while armed, it kills the
-/// group, so a request that is cut off leaves no Git process behind.
-struct Group(Option<Pid>);
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        if let Some(group) = self.0 {
-            let _ = kill_process_group(group, Signal::KILL);
-        }
+/// The `ssh` command of a clone and of the later fetches of its checkout:
+/// `ssh_bin` in batch mode, with `trusted` read beside the user's own
+/// `known_hosts`. It refuses a host key that no file knows, and writes no
+/// `known_hosts` file, whatever the user's `ssh` configuration says.
+fn ssh_command(ssh_bin: &str, trusted: Option<&Path>) -> String {
+    let mut command = format!(
+        "{} -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no",
+        quote(ssh_bin)
+    );
+    if let Some(file) = trusted {
+        command.push_str(&format!(
+            " -o {}",
+            quote(&format!(
+                "UserKnownHostsFile=\"{}\" ~/.ssh/known_hosts ~/.ssh/known_hosts2",
+                file.display()
+            ))
+        ));
     }
+    command
 }
 
-/// Kill the group of `child`, reap `child`, and wait until no process of
-/// the group is left, for at most five seconds.
-async fn end_group(group: Pid, child: &mut tokio::process::Child) {
+/// End `group`: kill it, then wait until no process of it is left, for at
+/// most `bound`. Answers whether it ended in time.
+async fn end_group(group: Pid, child: Option<&mut tokio::process::Child>, bound: Duration) -> bool {
     let _ = kill_process_group(group, Signal::KILL);
-    let _ = child.wait().await;
     let gone = async {
+        // The leader stays in the group until it is reaped.
+        if let Some(child) = child {
+            let _ = child.wait().await;
+        }
         loop {
             match test_kill_process_group(group) {
                 Err(rustix::io::Errno::SRCH) => return,
                 Err(rustix::io::Errno::INTR) => continue,
+                // macOS reports EPERM for a group of zombies only.
                 Ok(()) | Err(rustix::io::Errno::PERM) => {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
@@ -387,32 +388,208 @@ async fn end_group(group: Pid, child: &mut tokio::process::Child) {
             }
         }
     };
-    let _ = timeout(Duration::from_secs(5), gone).await;
+    timeout(bound, gone).await.is_ok()
 }
 
-/// Run `command` in a process group of its own for at most `limit`. Answers
-/// whether it succeeded and what it wrote to stderr. Each process of the
-/// group has ended when this returns, also after the limit.
-async fn run_group(command: &mut Command, limit: Duration) -> Result<(bool, String), String> {
-    command
-        .process_group(0)
+/// One clone attempt: its process group while Git runs, and its staging
+/// directory in the verified workspace. Dropped before [`Attempt::finish`]
+/// — a request that is cut off — it still ends the group within its bound,
+/// then removes the staging directory.
+struct Attempt {
+    group: Option<Pid>,
+    workspace: Option<Workspace>,
+    staging: String,
+    bound: Duration,
+}
+
+impl Attempt {
+    /// End the group, then remove the staging directory. Fails where the
+    /// group outlives its bound: the staging directory then stays, since a
+    /// process can still write to it.
+    async fn finish(mut self) -> Result<(), String> {
+        let group = self.group.take();
+        let workspace = self.workspace.take();
+        cleanup(group, workspace, &self.staging, self.bound).await
+    }
+}
+
+async fn cleanup(
+    group: Option<Pid>,
+    workspace: Option<Workspace>,
+    staging: &str,
+    bound: Duration,
+) -> Result<(), String> {
+    if let Some(group) = group
+        && !end_group(group, None, bound).await
+    {
+        tracing::warn!(
+            group = group.as_raw_pid(),
+            "a clone process group outlived its bound"
+        );
+        return Err(format!(
+            "the processes of the clone did not end within {bound:?}"
+        ));
+    }
+    if let Some(workspace) = workspace {
+        workspace.remove(staging);
+    }
+    Ok(())
+}
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        let group = self.group.take();
+        let workspace = self.workspace.take();
+        if group.is_none() && workspace.is_none() {
+            return;
+        }
+        if let Some(group) = group {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+        let staging = std::mem::take(&mut self.staging);
+        let bound = self.bound;
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    let _ = cleanup(group, workspace, &staging, bound).await;
+                });
+            }
+            Err(_) => {
+                if let Some(workspace) = workspace {
+                    workspace.remove(&staging);
+                }
+            }
+        }
+    }
+}
+
+/// The workspace directory as it was verified: an open descriptor, so each
+/// later step acts on that directory even where its path changes.
+struct Workspace {
+    path: PathBuf,
+    dir: std::os::fd::OwnedFd,
+}
+
+impl Workspace {
+    fn open(path: &Path) -> Result<Self, CloneRefusal> {
+        use rustix::fs::{CWD, Mode, OFlags, openat};
+        let dir = openat(
+            CWD,
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| {
+            CloneRefusal::Taken(format!(
+                "{} is no real directory ({error}); the sync clones only into a real directory",
+                path.display()
+            ))
+        })?;
+        Ok(Self {
+            path: path.to_owned(),
+            dir,
+        })
+    }
+
+    /// A path that names `name` in the verified directory. On Linux it goes
+    /// through the descriptor, so it holds even where the workspace path
+    /// now names something else. Elsewhere it is the path itself, checked
+    /// by [`Self::unmoved`] before each step that writes.
+    fn at(&self, name: &str) -> PathBuf {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            PathBuf::from(format!("/proc/self/fd/{}", self.dir.as_raw_fd())).join(name)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.path.join(name)
+        }
+    }
+
+    /// Whether the workspace path still names the verified directory.
+    fn unmoved(&self) -> bool {
+        let (Ok(now), Ok(then)) = (rustix::fs::lstat(&self.path), rustix::fs::fstat(&self.dir))
+        else {
+            return false;
+        };
+        now.st_dev == then.st_dev && now.st_ino == then.st_ino
+    }
+
+    /// Make a staging directory of this attempt's own, private to the user.
+    fn staging(&self, name: &str) -> Result<String, CloneRefusal> {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        for _ in 0..8 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or_default();
+            let staging = format!(".{name}.ariadne-clone-{}-{nanos:09}", std::process::id());
+            match rustix::fs::mkdirat(&self.dir, staging.as_str(), rustix::fs::Mode::RWXU) {
+                Ok(()) => return Ok(staging),
+                Err(rustix::io::Errno::EXIST) => continue,
+                Err(error) => {
+                    return Err(CloneRefusal::Failed(format!(
+                        "clone failed: cannot make a staging directory: {error}"
+                    )));
+                }
+            }
+        }
+        Err(CloneRefusal::Failed(
+            "clone failed: cannot make a staging directory".into(),
+        ))
+    }
+
+    /// Remove this attempt's staging directory, in the verified directory
+    /// only.
+    fn remove(&self, staging: &str) {
+        if cfg!(target_os = "linux") || self.unmoved() {
+            let _ = std::fs::remove_dir_all(self.at(staging));
+        } else {
+            tracing::warn!(
+                workspace = %self.path.display(),
+                staging,
+                "the workspace moved during a clone; its staging directory stays"
+            );
+        }
+    }
+
+    /// Move `from` in the verified directory `stage` to `name` in this one,
+    /// only where nothing is at `name`.
+    fn publish(&self, stage: &Workspace, from: &str, name: &str) -> rustix::io::Result<()> {
+        rustix::fs::renameat_with(
+            &stage.dir,
+            from,
+            &self.dir,
+            name,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+    }
+}
+
+/// Run `git` in a process group of its own for at most `limit`, as part of
+/// `attempt`. Answers whether it succeeded and what it wrote to stderr.
+async fn run_git(
+    attempt: &mut Attempt,
+    git: &mut Command,
+    limit: Duration,
+) -> Result<(bool, String), String> {
+    git.process_group(0)
         .kill_on_drop(true)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|error| {
+    let mut child = git.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             "git".to_owned()
         } else {
             format!("cannot start git: {error}")
         }
     })?;
-    let group = child
+    attempt.group = child
         .id()
         .and_then(|id| i32::try_from(id).ok())
-        .and_then(Pid::from_raw)
-        .ok_or("the clone has no process id")?;
-    let mut armed = Group(Some(group));
+        .and_then(Pid::from_raw);
     let mut stderr = child.stderr.take().expect("a piped stderr");
     let mut said = Vec::new();
     let finished = timeout(limit, async {
@@ -420,8 +597,15 @@ async fn run_group(command: &mut Command, limit: Duration) -> Result<(bool, Stri
         status
     })
     .await;
-    end_group(group, &mut child).await;
-    armed.0 = None;
+    if let Some(group) = attempt.group {
+        if !end_group(group, Some(&mut child), attempt.bound).await {
+            return Err(format!(
+                "the processes of the clone did not end within {:?}",
+                attempt.bound
+            ));
+        }
+        attempt.group = None;
+    }
     match finished {
         Ok(Ok(status)) => Ok((
             status.success(),
@@ -432,31 +616,46 @@ async fn run_group(command: &mut Command, limit: Duration) -> Result<(bool, Stri
     }
 }
 
+/// Whether `url` reaches the forge repository of `request` over the network:
+/// a URL that a forge names, and no local path or `file://` URL.
+fn names_the_forge(url: &str, request: &CloneRepositoryRequest) -> bool {
+    crate::forge::Remote::parse(url).is_some_and(|found| {
+        found.host.eq_ignore_ascii_case(&request.forge_host)
+            && found.owner.eq_ignore_ascii_case(&request.owner)
+            && found.name.eq_ignore_ascii_case(&request.name)
+    })
+}
+
 /// Put a checkout of `request` at `~/workspace/<name>` of `home`.
 ///
-/// A checkout of the same forge repository that is already there is kept,
-/// and nothing is cloned. Any other content there refuses the clone and
-/// stays as it is. A clone goes to a private staging directory of its own
-/// beside the destination, and is published only where the destination is
-/// still free: it never replaces what another process put there. Git runs
-/// with `home` as its home, in a process group that ends with the clone,
-/// also after `limit` or when the caller drops this.
+/// The URL must name the forge repository of the request. A checkout of
+/// that repository already at the destination is kept, and nothing is
+/// cloned. Any other content there refuses the clone and stays as it is.
+///
+/// Every step acts on the workspace directory as verified, through its open
+/// descriptor: the clone goes to a staging directory of its own there, and
+/// is published with a rename that never replaces what is at the
+/// destination. Git runs with `home` as its home, in a process group that
+/// ends with the attempt, also after `limit` or when the caller drops this.
 ///
 /// The `known_hosts` lines of the request are trusted only by this clone and
-/// the later fetches of its checkout, through a file in its `.git`
-/// directory and `core.sshCommand`. The user's own `known_hosts` is not
-/// written.
+/// the later fetches of its checkout, through `.git/ariadne-known-hosts` and
+/// `core.sshCommand`. That command refuses an unknown host key and writes
+/// no `known_hosts` file.
 pub(crate) async fn clone_into_workspace(
     home: &Path,
+    staging_root: &Path,
     request: &CloneRepositoryRequest,
-    limit: Duration,
+    ssh_bin: Option<&str>,
+    timeouts: &crate::timeouts::Timeouts,
 ) -> Result<Cloned, CloneRefusal> {
-    let (workspace, destination) = workspace_destination(home, &request.name)?;
+    let (workspace_path, destination) = workspace_destination(home, &request.name)?;
     let url = request.url.trim();
-    if url.is_empty() || url.starts_with('-') || url.chars().any(char::is_control) {
-        return Err(CloneRefusal::Invalid(
-            "the Git remote URL is not usable".into(),
-        ));
+    if url.starts_with('-') || url.chars().any(char::is_control) || !names_the_forge(url, request) {
+        return Err(CloneRefusal::Invalid(format!(
+            "the Git remote URL does not name {}/{} on {}",
+            request.owner, request.name, request.forge_host
+        )));
     }
     let known = request.known_hosts.as_deref().unwrap_or_default().trim();
     // Each line is one `known_hosts` entry; a control character could end it early.
@@ -466,66 +665,94 @@ pub(crate) async fn clone_into_workspace(
         ));
     }
     let shown = destination.display().to_string();
-    real_workspace(&workspace)?;
-    match std::fs::symlink_metadata(&destination) {
+    real_workspace(&workspace_path)?;
+    let workspace = Workspace::open(&workspace_path)?;
+    let taken = || {
+        CloneRefusal::Taken(format!(
+            "{shown} already exists and is not a checkout of {}/{}; the sync never changes it. Remove or move it, then retry",
+            request.owner, request.name
+        ))
+    };
+    match rustix::fs::statat(
+        &workspace.dir,
+        request.name.as_str(),
+        rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+    ) {
         Ok(found) => {
-            if !found.file_type().is_symlink()
-                && let Some(remote) = holds_the_repository(&destination, request).await
-            {
+            let directory = rustix::fs::FileType::from_raw_mode(found.st_mode)
+                == rustix::fs::FileType::Directory;
+            if directory && let Some(remote) = holds_the_repository(&destination, request).await {
                 return Ok(Cloned {
                     path: destination,
                     remote,
                 });
             }
-            return Err(CloneRefusal::Taken(format!(
-                "{shown} already exists and is not a checkout of {}/{}; the sync never changes it. Remove or move it, then retry",
-                request.owner, request.name
-            )));
+            return Err(taken());
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(rustix::io::Errno::NOENT) => {}
         Err(error) => {
             return Err(CloneRefusal::Failed(format!(
                 "clone failed: cannot read {shown}: {error}"
             )));
         }
     }
-    let staging = tempfile::Builder::new()
-        .prefix(&format!(".{}.ariadne-clone-", request.name))
-        .tempdir_in(&workspace)
-        .map_err(|error| {
+    // Git writes through the absolute path of its directory, so a clone
+    // staged in the workspace would follow a workspace replaced meanwhile.
+    // The private staging root of this daemon is used where a rename can
+    // reach the workspace from it, else the workspace itself.
+    let root = std::fs::create_dir_all(staging_root)
+        .ok()
+        .and_then(|()| Workspace::open(staging_root).ok())
+        .filter(|root| {
+            matches!(
+                (rustix::fs::fstat(&root.dir), rustix::fs::fstat(&workspace.dir)),
+                (Ok(a), Ok(b)) if a.st_dev == b.st_dev
+            )
+        });
+    let stage = match root {
+        Some(root) => root,
+        None => Workspace::open(&workspace_path)?,
+    };
+    let staging = stage.staging(&request.name)?;
+    let mut attempt = Attempt {
+        group: None,
+        workspace: None,
+        staging: staging.clone(),
+        bound: timeouts.repository_clone_end,
+    };
+    let here = stage.at(&staging);
+    let stage_path = stage.path.clone();
+    attempt.workspace = Some(stage);
+    let ssh = ssh_host(url);
+    let trusting = ssh.is_some() && !known.is_empty();
+    // `ssh` reads the keys by path once Git runs it: the path of the
+    // verified directory. Written through its descriptor.
+    let trusted = trusting.then(|| stage_path.join(&staging).join("known_hosts"));
+    if trusting {
+        std::fs::write(here.join("known_hosts"), format!("{known}\n")).map_err(|error| {
             CloneRefusal::Failed(format!(
-                "clone failed: cannot make a staging directory: {error}"
+                "clone failed: cannot write the trusted keys: {error}"
             ))
         })?;
-    let checkout = staging.path().join("checkout");
-    let ssh = ssh_host(url);
-    let trusted = (ssh.is_some() && !known.is_empty()).then(|| staging.path().join("known_hosts"));
-    let mut git = Command::new("git");
-    git.args([
-        "clone",
-        "--no-local",
-        "--branch",
-        &request.base_branch,
-        "--",
-        url,
-    ])
-    .arg(&checkout)
-    .env("HOME", home)
-    .env("GIT_TERMINAL_PROMPT", "0");
+    }
+    let ssh_bin = ssh_bin.unwrap_or("ssh");
     // A command the user set for Git is theirs: it is kept as it is.
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        let command = match &trusted {
-            Some(file) => {
-                std::fs::write(file, format!("{known}\n")).map_err(|error| {
-                    CloneRefusal::Failed(format!(
-                        "clone failed: cannot write the trusted keys: {error}"
-                    ))
-                })?;
-                format!("{} -o BatchMode=yes", trusting(file))
-            }
-            None => "ssh -o BatchMode=yes".to_owned(),
-        };
-        git.env("GIT_SSH_COMMAND", command);
+    let ours = std::env::var_os("GIT_SSH_COMMAND").is_none();
+    let mut git = Command::new("git");
+    git.current_dir(&here)
+        .args([
+            "clone",
+            "--no-local",
+            "--branch",
+            &request.base_branch,
+            "--",
+            url,
+            "checkout",
+        ])
+        .env("HOME", home)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    if ours {
+        git.env("GIT_SSH_COMMAND", ssh_command(ssh_bin, trusted.as_deref()));
     }
     let failed = |word: &str| {
         CloneRefusal::Failed(clone_failure(
@@ -536,23 +763,83 @@ pub(crate) async fn clone_into_workspace(
             url,
         ))
     };
-    match run_group(&mut git, limit).await {
-        Ok((true, _)) => {}
-        Ok((false, said)) => return Err(failed(failure_word(&said))),
-        Err(word) if word == "git" => return Err(failed("git")),
-        Err(reason) => return Err(CloneRefusal::Failed(format!("clone failed: {reason}"))),
-    }
-    if let Some(file) = &trusted
-        && std::env::var_os("GIT_SSH_COMMAND").is_none()
-    {
+    let outcome = run_git(&mut attempt, &mut git, timeouts.repository_clone).await;
+    let result = match outcome {
+        Ok((true, _)) => {
+            keep(
+                &attempt,
+                &workspace,
+                home,
+                request,
+                &staging,
+                trusted.as_deref(),
+                ssh_bin,
+                ours,
+                &shown,
+            )
+            .await
+        }
+        Ok((false, said)) => Err(failed(failure_word(&said))),
+        Err(word) if word == "git" => Err(failed("git")),
+        Err(reason) => Err(CloneRefusal::Failed(format!("clone failed: {reason}"))),
+    };
+    let finished = attempt.finish().await;
+    let remote = result?;
+    finished.map_err(|reason| CloneRefusal::Failed(format!("clone failed: {reason}")))?;
+    Ok(Cloned {
+        path: destination,
+        remote,
+    })
+}
+
+/// Check the finished clone in the staging directory of `attempt`, keep the
+/// trusted keys in it, and publish it at the destination. Answers the remote
+/// its forge is read from.
+#[allow(clippy::too_many_arguments)]
+async fn keep(
+    attempt: &Attempt,
+    workspace: &Workspace,
+    home: &Path,
+    request: &CloneRepositoryRequest,
+    staging: &str,
+    trusted: Option<&Path>,
+    ssh_bin: &str,
+    ours: bool,
+    shown: &str,
+) -> Result<String, CloneRefusal> {
+    let stage = attempt
+        .workspace
+        .as_ref()
+        .expect("the verified staging root");
+    let checkout = stage.at(staging).join("checkout");
+    // The remote the forge is read from must name the repository, as each
+    // later read of it will.
+    let remote = match crate::forge::checkout_remote(&checkout).await {
+        Some((remote, found))
+            if found.host.eq_ignore_ascii_case(&request.forge_host)
+                && found.owner.eq_ignore_ascii_case(&request.owner)
+                && found.name.eq_ignore_ascii_case(&request.name) =>
+        {
+            remote
+        }
+        _ => {
+            return Err(CloneRefusal::Failed(format!(
+                "clone failed: the clone's remote does not name {}/{}",
+                request.owner, request.name
+            )));
+        }
+    };
+    if let (Some(_), true) = (trusted, ours) {
+        let file = stage.at(staging).join("known_hosts");
+        let destination = home.join("workspace").join(&request.name);
         let kept = checkout.join(".git/ariadne-known-hosts");
-        let published = destination.join(".git/ariadne-known-hosts");
         let mut config = Command::new("git");
-        config
-            .arg("-C")
-            .arg(&checkout)
-            .args(["config", "core.sshCommand", &trusting(&published)]);
-        let configured = std::fs::copy(file, &kept).is_ok()
+        config.current_dir(&checkout).args([
+            "config",
+            "core.sshCommand",
+            &ssh_command(ssh_bin, Some(&destination.join(".git/ariadne-known-hosts"))),
+        ]);
+        let configured = std::fs::copy(&file, &kept).is_ok()
             && output(&mut config, Duration::from_secs(10)).await.is_some();
         if !configured {
             return Err(CloneRefusal::Failed(
@@ -560,32 +847,23 @@ pub(crate) async fn clone_into_workspace(
             ));
         }
     }
-    // Publish without replacing: the destination is made here, and is
-    // replaced only while it is still the empty directory this made.
-    match std::fs::create_dir(&destination) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(CloneRefusal::Taken(format!(
-                "{shown} appeared during the clone; the sync never changes it. Remove or move it, then retry"
-            )));
-        }
-        Err(error) => {
-            return Err(CloneRefusal::Failed(format!(
-                "clone failed: cannot create {shown}: {error}"
-            )));
-        }
-    }
-    if let Err(error) = std::fs::rename(&checkout, &destination) {
-        // Removes the directory only while it is still empty, as made here.
-        let _ = std::fs::remove_dir(&destination);
+    if !workspace.unmoved() {
         return Err(CloneRefusal::Taken(format!(
-            "{shown} changed during the clone ({error}); the sync never changes it. Remove or move it, then retry"
+            "{} changed during the clone; the sync never follows it. Make it a real directory again, then retry",
+            workspace.path.display()
         )));
     }
-    Ok(Cloned {
-        path: destination,
-        remote: "origin".into(),
-    })
+    match workspace.publish(stage, &format!("{staging}/checkout"), &request.name) {
+        Ok(()) => Ok(remote),
+        Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => {
+            Err(CloneRefusal::Taken(format!(
+                "{shown} appeared during the clone; the sync never changes it. Remove or move it, then retry"
+            )))
+        }
+        Err(error) => Err(CloneRefusal::Failed(format!(
+            "clone failed: cannot publish {shown}: {error}"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -655,6 +933,73 @@ mod tests {
         );
         assert!(message.contains("git.example"), "{message}");
         assert!(!message.contains("token"), "{message}");
+    }
+
+    /// Poll `done` every 10 ms for at most 10 seconds.
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what} did not happen");
+    }
+
+    fn alive(pid: &str) -> bool {
+        let pid = pid
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .and_then(Pid::from_raw)
+            .unwrap();
+        rustix::process::test_kill_process(pid).is_ok()
+    }
+
+    /// A request cut off while Git runs drops its attempt: the whole
+    /// process group ends, and the staging directory goes.
+    #[tokio::test]
+    async fn an_attempt_cut_off_ends_its_processes_and_removes_its_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let notes = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open(root.path()).unwrap();
+        let staging = workspace.staging("widgets").unwrap();
+        let mut attempt = Attempt {
+            group: None,
+            workspace: Some(workspace),
+            staging: staging.clone(),
+            bound: Duration::from_secs(5),
+        };
+        let pids = notes.path().join("pids");
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(format!(
+            "sleep 1000 & echo $! > '{p}.tmp'; echo $$ >> '{p}.tmp'; mv '{p}.tmp' '{p}'; wait",
+            p = pids.display()
+        ));
+        {
+            let run = run_git(&mut attempt, &mut command, Duration::from_secs(600));
+            tokio::pin!(run);
+            loop {
+                tokio::select! {
+                    _ = &mut run => panic!("the command ended on its own"),
+                    () = tokio::time::sleep(Duration::from_millis(10)) => {
+                        if pids.exists() { break }
+                    }
+                }
+            }
+        }
+        drop(attempt);
+        let started = std::fs::read_to_string(&pids).unwrap();
+        let started: Vec<&str> = started.lines().collect();
+        assert_eq!(started.len(), 2);
+        until("the end of the group", || {
+            started.iter().all(|pid| !alive(pid))
+        })
+        .await;
+        until("the removal of the staging directory", || {
+            !root.path().join(&staging).exists()
+        })
+        .await;
     }
 
     #[test]
