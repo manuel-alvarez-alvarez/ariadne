@@ -585,7 +585,7 @@ impl Pusher<'_> {
             Push::Models => self.models().await,
             Push::Dashboard(dashboard) => self.dashboard(dashboard).await,
             Push::DashboardDeleted(name) => self
-                .delete(&format!("/v1/dashboards/{name}"))
+                .delete(&format!("/v1/dashboards/{}", path_segment(name)))
                 .await
                 .map_err(|error| format!("dashboard {name}: {error}")),
             Push::Tunnel(enabled) => self.tunnel(*enabled).await,
@@ -1060,7 +1060,7 @@ impl Pusher<'_> {
             return self
                 .client
                 .post_json::<DashboardDto, _>(
-                    &format!("/v1/dashboards/{name}/reset"),
+                    &format!("/v1/dashboards/{}/reset", path_segment(name)),
                     &serde_json::json!({}),
                 )
                 .await
@@ -1075,7 +1075,7 @@ impl Pusher<'_> {
             document: dashboard.document.clone(),
         };
         self.upsert::<DashboardDto, _, _>(
-            &format!("/v1/dashboards/{name}"),
+            &format!("/v1/dashboards/{}", path_segment(name)),
             &update,
             "/v1/dashboards",
             &create,
@@ -1180,9 +1180,38 @@ pub(super) fn pair(local: Vec<RepositoryDto>, mut remote: Vec<RepositoryDto>) ->
         .collect()
 }
 
+/// A name written by a user is free text: `#`, `?`, `/` and a space must reach
+/// the host as data in one path segment, never as a fragment, a query or a
+/// second segment. Everything outside the unreserved set (RFC 3986 §2.3) is
+/// escaped.
+fn path_segment(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                out.push('%');
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 0xf) as usize] as char);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_segment_escapes_everything_that_is_not_unreserved() {
+        assert_eq!(path_segment("victim#other"), "victim%23other");
+        assert_eq!(path_segment("a b/c?d"), "a%20b%2Fc%3Fd");
+        assert_eq!(path_segment("plain-name_1.~"), "plain-name_1.~");
+    }
     use ariadne_api::repositories::{ForgeDto, WebhookDto};
     use ariadne_core::{ForgeKind, PermissionMode};
 
