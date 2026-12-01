@@ -21,6 +21,7 @@ import {
   offset,
   row,
   scrollBy,
+  scrollToShow,
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
@@ -247,6 +248,7 @@ it("shows an edit's diff from the first row of the view when it does not fit, in
   await frames()
   const handle = article(middle).querySelector<HTMLElement>("[data-run-handle]")
   if (!handle) throw new Error("the turn has no run")
+  await scrollToShow(handle)
   await userEvent.click(handle)
   await expect
     .poll(() => transcript().querySelector(`button[data-step-id="${edit.id}"]`))

@@ -11,6 +11,7 @@ import { userEvent } from "vitest/browser"
 import type { TurnDto } from "@/api"
 import {
   article,
+  dragScrollBar,
   expectNear,
   filler,
   frames,
@@ -27,7 +28,7 @@ import {
   transcript,
   turnAtTop,
 } from "@/test/browser-console"
-import { aSnapshot, aTurn, text } from "@/test/trajectory"
+import { aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
 
 import { ScrollEngine } from "./scroll-engine"
 
@@ -92,7 +93,7 @@ it("leaves follow when the reader scrolls up as the rows under the view shrink",
   expect(fromEnd()).toBeLessThan(1)
   const box = transcript()
   const height = box.scrollHeight
-  box.scrollTop -= 100
+  dragScrollBar(box, box.scrollTop - 100)
   const top = box.scrollTop
   const held = turnAtTop([...earlier, last])
 
@@ -104,6 +105,48 @@ it("leaves follow when the reader scrolls up as the rows under the view shrink",
   expectNear(box.scrollTop, top)
   expectNear(offset(article(held.turn)), held.at)
   expect(fromEnd()).toBeGreaterThan(20)
+})
+
+it("keeps following when the box moves its offset up by itself, with no input of the reader", async () => {
+  const { running } = await runningSession()
+  const box = transcript()
+
+  // WebKit moves the offset of the box up as rows are drawn, and tells of it
+  // as a scroll: no wheel turn, key or press made it.
+  box.scrollTop -= 200
+  await frames()
+  expect(fromEnd()).toBeLessThan(1)
+  expect(jump()).toBeNull()
+
+  // The same move in the frame where output grows the rows.
+  box.scrollTop -= 200
+  await streamStep(running)
+  expect(fromEnd()).toBeLessThan(1)
+  expect(jump()).toBeNull()
+
+  // The view still follows the next output.
+  await streamStep(running)
+  expect(fromEnd()).toBeLessThan(1)
+})
+
+it("leaves follow when the keyboard moves the focus to a row above the view", async () => {
+  stubDaemon()
+  const turns = filler()
+  const first = turns[0] as TurnDto
+  const step = aToolStep(first.id)
+  mountConsole(aSnapshot([{ ...first, steps: [step], segments: [] }, ...turns.slice(1)]))
+  await frames()
+  expect(fromEnd()).toBeLessThan(1)
+  const target = transcript().querySelector<HTMLElement>("button")
+  if (!target) throw new Error("no row to focus")
+  expect(offset(target)).toBeLessThan(0)
+
+  target.focus()
+  await frames()
+
+  expect(jump()).not.toBeNull()
+  expect(offset(target)).toBeGreaterThanOrEqual(-1)
+  expect(offset(target)).toBeLessThan(transcript().clientHeight)
 })
 
 it("leaves follow when the reader scrolls up by two pixels", async () => {
@@ -126,7 +169,7 @@ it("leaves follow when the reader scrolls up by one whole pixel", async () => {
   const { running } = await runningSession()
   const box = transcript()
   const end = box.scrollTop
-  box.scrollTop = end - 1
+  dragScrollBar(box, end - 1)
   await frames()
   expect(box.scrollTop).toBe(end - 1)
   expect(jump()).not.toBeNull()
@@ -159,7 +202,7 @@ it("keeps following where a zoom rounds the end of the box", async () => {
 
   await scrollBy(-100)
   expect(jump()).not.toBeNull()
-  transcript().scrollTop = transcript().scrollHeight
+  dragScrollBar(transcript(), transcript().scrollHeight)
   await frames()
   expect(jump()).toBeNull()
 })
@@ -168,7 +211,7 @@ it("follows again once the reader scrolls back to the end", async () => {
   await scrollBy(-300)
   expect(jump()).not.toBeNull()
 
-  transcript().scrollTop = transcript().scrollHeight
+  dragScrollBar(transcript(), transcript().scrollHeight)
   await frames()
   expect(jump()).toBeNull()
   await streamStep(running)
@@ -183,7 +226,7 @@ it("follows again when the reader reaches the end as a running tool adds a row",
   // The reader reaches the end, and a step of the running tool arrives before
   // the box tells of the scroll: the end moves past where the reader stopped.
   const box = transcript()
-  box.scrollTop = box.scrollHeight
+  dragScrollBar(box, box.scrollHeight)
   await streamStep(running)
   expect(jump()).toBeNull()
   expect(fromEnd()).toBeLessThan(1)
@@ -198,7 +241,7 @@ it("follows again when the reader reaches the end as a running tool adds a row",
 it("keeps the place of a reader whose scroll the box has not told of when output arrives", async () => {
   const { running } = await runningSession()
   const box = transcript()
-  box.scrollTop -= 100
+  dragScrollBar(box, box.scrollTop - 100)
   const top = box.scrollTop
   // The stream comes before the box tells of the scroll, which a frame brings.
   await streamStep(running)

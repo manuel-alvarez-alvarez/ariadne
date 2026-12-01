@@ -618,7 +618,12 @@ no switch and no URL parameter. It lives in
   with a bounded search of up to six points under the top edge, else by
   halves over the turns, never by a read of each row. Any whole pixel up by
   the reader leaves follow, and so does a wheel turn or a scroll key up
-  before the box moves. It writes the offset only where it is 1 px or more
+  before the box moves. In follow, a move up with no input of the reader (a
+  wheel turn or key up, a page up, a press in the box, or the focus moving
+  into it) is the box's own, as WebKit makes as rows are drawn, and the end
+  is pinned again. A browser test moves the box as the reader with
+  `dragScrollBar` or `scrollBy`; a bare write of `scrollTop` is the box's own
+  move. It writes the offset only where it is 1 px or more
   from where it must be. Call its operations, not the box's `scrollTop`:
   `follow`, `hold` a block that closes, `open` a block, `input` for the
   reader's wheel and keys, `reveal` a block, `page` by one view height,
@@ -879,11 +884,12 @@ not only the scaffolding CLI.
 
 ### The dashboard package overrides
 
-`ui/dashboard/package.json` has one nested override to fix a high-severity advisory in a transitive dependency. The top-level `zod` override (`^4.6.7`) stays; the `@perses-dev/*` 0.55.1 set no longer needs nested `zod` overrides:
+`ui/dashboard/package.json` has two nested overrides to fix high-severity advisories in transitive dependencies. The top-level `zod` override (`^4.6.7`) stays; the `@perses-dev/*` 0.55.1 set no longer needs nested `zod` overrides:
 
 | Package | Override | Advisory IDs | Reason |
 | --- | --- | --- | --- |
 | `@module-federation/dts-plugin` | `undici` → `^7.30.1` | GHSA-xjj6-f33q-929c, GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472 | `dts-plugin` pins undici to 7.29.1; override forces 7.30.1 in that chain only; `jsdom`'s undici stays on 8.x |
+| `@module-federation/dts-plugin` | `ws` → `^8.23.0` | GHSA-37g9-w4hg-h9qr | `dts-plugin` pins ws to 8.21.3; override forces 8.23 or later in that chain only |
 
 ## The dashboard package
 
