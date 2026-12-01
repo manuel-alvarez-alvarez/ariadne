@@ -1334,3 +1334,292 @@ async fn incompatible_skill_api_reports_upgrade_and_recovers() {
     until_in_sync(&local).await;
     assert!(skill_on(&far, "bundle").await.is_some());
 }
+
+/// A dashboard document named `name` whose title is `title`.
+fn dashboard_document(name: &str, title: &str) -> serde_json::Value {
+    json!({"kind": "Dashboard", "metadata": {"name": name}, "spec": {"title": title}})
+}
+
+/// The document title of dashboard `name` on `h`, or `None` without it.
+async fn dashboard_title(h: &Harness, name: &str) -> Option<serde_json::Value> {
+    let (status, body) = h.send(get(&format!("/v1/dashboards/{name}"))).await;
+    (status == StatusCode::OK).then(|| {
+        let found: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        found["document"]["spec"]["title"].clone()
+    })
+}
+
+/// The webhook switch and the poll interval of repository `id` on `h`.
+async fn forge_of(h: &Harness, id: &str) -> (bool, Option<u32>) {
+    let repository: RepositoryDto = h.get(&format!("/v1/repositories/{id}")).await;
+    let forge = repository.forge.unwrap();
+    (forge.webhook_enabled, forge.poll_interval_minutes)
+}
+
+/// The tunnel switch of `h`.
+async fn tunnel_switch(h: &Harness) -> bool {
+    h.get::<ariadne_api::repositories::ForgeTunnelDto>("/v1/forge/tunnel")
+        .await
+        .enabled
+}
+
+/// A model id that no catalog of the far daemon carries.
+const MODEL: &str = "unlisted:big-model";
+
+/// Local ranks and disabled models reach the host, a clear removes them,
+/// and what only the host has stays. The host stores an entry for a model it
+/// does not list and its model list is unchanged.
+#[tokio::test]
+async fn model_ranks_and_disabled_models_follow_local_and_leave_host_only_ones() {
+    use ariadne_core::models::ModelRank;
+    let (far, local, _dir) = far_and_local().await;
+    far.store
+        .set_model_rank("unlisted:host-only", Some(ModelRank::Local))
+        .await
+        .unwrap();
+    far.store
+        .set_model_enabled("unlisted:host-off", false)
+        .await
+        .unwrap();
+    let before: Vec<String> = far
+        .get::<Vec<ariadne_api::models::ModelDto>>("/v1/models")
+        .await
+        .into_iter()
+        .map(|model| model.id)
+        .collect();
+    local
+        .store
+        .set_model_rank(MODEL, Some(ModelRank::Frontier))
+        .await
+        .unwrap();
+    local.store.set_model_enabled(MODEL, false).await.unwrap();
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the full push of the models", || async {
+        far.store.model_ranks().await.unwrap().get(MODEL) == Some(&ModelRank::Frontier)
+            && far.store.disabled_models().await.unwrap().contains(MODEL)
+    })
+    .await;
+    let listed: Vec<String> = far
+        .get::<Vec<ariadne_api::models::ModelDto>>("/v1/models")
+        .await
+        .into_iter()
+        .map(|model| model.id)
+        .collect();
+    assert_eq!(listed, before, "an unlisted model joins no list");
+
+    local
+        .store
+        .set_model_rank(MODEL, Some(ModelRank::Fast))
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the changed rank on the host", || async {
+        far.store.model_ranks().await.unwrap().get(MODEL) == Some(&ModelRank::Fast)
+    })
+    .await;
+    local.store.set_model_rank(MODEL, None).await.unwrap();
+    local.store.set_model_enabled(MODEL, true).await.unwrap();
+    eventually(TIMEOUT, "the cleared model on the host", || async {
+        !far.store.model_ranks().await.unwrap().contains_key(MODEL)
+            && !far.store.disabled_models().await.unwrap().contains(MODEL)
+    })
+    .await;
+    assert_eq!(
+        far.store
+            .model_ranks()
+            .await
+            .unwrap()
+            .get("unlisted:host-only"),
+        Some(&ModelRank::Local)
+    );
+    assert!(
+        far.store
+            .disabled_models()
+            .await
+            .unwrap()
+            .contains("unlisted:host-off")
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// Dashboards go on the full push and on each change, a local delete removes
+/// the host's, and a dashboard only the host has stays.
+#[tokio::test]
+async fn dashboards_follow_local_and_leave_host_only_ones() {
+    let (far, local, _dir) = far_and_local().await;
+    let on = |name: &'static str, title: &'static str| {
+        post_json(
+            "/v1/dashboards",
+            json!({"name": name, "document": dashboard_document(name, title)}),
+        )
+    };
+    let _: serde_json::Value = far.json(on("far-only", "host"), StatusCode::CREATED).await;
+    let _: serde_json::Value = local.json(on("shared", "one"), StatusCode::CREATED).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the dashboard on the host", || async {
+        dashboard_title(&far, "shared").await == Some(json!("one"))
+    })
+    .await;
+    let _: serde_json::Value = local
+        .json(
+            put_json(
+                "/v1/dashboards/shared",
+                json!({"document": dashboard_document("shared", "two")}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the changed dashboard on the host", || async {
+        dashboard_title(&far, "shared").await == Some(json!("two"))
+    })
+    .await;
+    let (status, _) = local.send(delete("/v1/dashboards/shared")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    eventually(TIMEOUT, "the dashboard gone from the host", || async {
+        dashboard_title(&far, "shared").await.is_none()
+    })
+    .await;
+    assert_eq!(dashboard_title(&far, "far-only").await, Some(json!("host")));
+    local.state.hosts.shutdown().await;
+}
+
+/// `ai_failure_diagnosis` is portable, and the host applies it live.
+#[tokio::test]
+async fn ai_failure_diagnosis_reaches_the_host_and_applies_there() {
+    let (far, local, _dir) = far_and_local().await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert!(!far.launcher.cfg.live_settings().ai_failure_diagnosis);
+    let source = local.launcher.cfg.root.join("config.toml");
+    let hosts = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, format!("ai_failure_diagnosis = true\n{hosts}")).unwrap();
+    eventually(TIMEOUT, "the setting on the host", || async {
+        let status: serde_json::Value = far.get("/v1/config/sync").await;
+        status["configuration"]["ai_failure_diagnosis"] == true
+            && far.launcher.cfg.live_settings().ai_failure_diagnosis
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// The webhook switch and the poll interval of a paired repository go with
+/// the repository push, and only where they differ.
+#[tokio::test]
+async fn a_repository_takes_the_webhook_switch_and_the_poll_interval() {
+    let (far, local, _dir) = far_and_local().await;
+    let mine = forge_repository(
+        &local,
+        "mine",
+        "acme/widgets",
+        json!({"forge": {"webhook": false, "poll_interval_minutes": 15}}),
+    )
+    .await;
+    let theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the settings on the host", || async {
+        forge_of(&far, &theirs.id).await == (false, Some(15))
+    })
+    .await;
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"forge": {"webhook": true, "poll_interval_minutes": null}}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the changed settings on the host", || async {
+        forge_of(&far, &theirs.id).await == (true, None)
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// The local tunnel switch reaches the host on the full push and on each
+/// change. The host keeps its own channel: the channel of this daemon never
+/// goes.
+#[tokio::test]
+async fn the_tunnel_switch_reaches_the_host_without_a_channel() {
+    let (far, local, _dir) = far_and_local().await;
+    local
+        .store
+        .keep_tunnel_channel("local-secret-channel")
+        .await
+        .unwrap();
+    let _: ariadne_api::repositories::ForgeTunnelDto = local
+        .json(
+            put_json("/v1/forge/tunnel", json!({"enabled": true})),
+            StatusCode::OK,
+        )
+        .await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the switch on the host", || async {
+        tunnel_switch(&far).await
+    })
+    .await;
+    let _: ariadne_api::repositories::ForgeTunnelDto = local
+        .json(
+            put_json("/v1/forge/tunnel", json!({"enabled": false})),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the switch off on the host", || async {
+        !tunnel_switch(&far).await
+    })
+    .await;
+    assert_eq!(
+        far.store.forge_settings().await.unwrap().tunnel_channel,
+        None,
+        "the host holds no channel of this daemon"
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A push the host refuses makes the host `failed` with the reason, and the
+/// retry lands it once the host takes it.
+#[tokio::test]
+async fn a_refused_model_push_fails_the_host_and_is_tried_again() {
+    use ariadne_core::models::ModelRank;
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let refuse = Arc::new(AtomicBool::new(true));
+    let router = far.router.clone().layer(axum::middleware::from_fn({
+        let refuse = refuse.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let refuse = refuse.clone();
+            async move {
+                if request.uri().path() == "/v1/models/sync" && refuse.load(Ordering::SeqCst) {
+                    return StatusCode::CONFLICT.into_response();
+                }
+                next.run(request).await
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    local
+        .store
+        .set_model_rank(MODEL, Some(ModelRank::Balanced))
+        .await
+        .unwrap();
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the refused push failed", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::Failed
+            && sync
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("model settings"))
+    })
+    .await;
+    refuse.store(false, Ordering::SeqCst);
+    until_in_sync(&local).await;
+    assert_eq!(
+        far.store.model_ranks().await.unwrap().get(MODEL),
+        Some(&ModelRank::Balanced)
+    );
+    local.state.hosts.shutdown().await;
+}

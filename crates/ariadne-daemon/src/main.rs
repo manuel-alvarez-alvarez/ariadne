@@ -198,7 +198,7 @@ async fn main() -> Result<()> {
     );
     ai_permissions.ensure_device().await;
     let failure_diagnosis = ariadne_daemon::failure_diagnosis::FailureDiagnosis::new(
-        config.ai_failure_diagnosis,
+        config.clone(),
         ai_permissions.clone(),
         store.clone(),
         ariadne_daemon::timeouts::Timeouts::default().failure_diagnosis_decision,

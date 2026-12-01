@@ -560,8 +560,9 @@ impl HarnessBuilder {
         );
         ai_permissions.ensure_device().await;
         let exhausted_patterns = config.exhausted_patterns.clone();
+        let config = Arc::new(config);
         let failure_diagnosis = ariadne_daemon::failure_diagnosis::FailureDiagnosis::new(
-            config.ai_failure_diagnosis,
+            config.clone(),
             ai_permissions.clone(),
             store.clone(),
             self.timeouts.failure_diagnosis_decision,
@@ -570,7 +571,6 @@ impl HarnessBuilder {
             Some(deadline) => failure_diagnosis.with_manual_deadline(deadline),
             None => failure_diagnosis,
         };
-        let config = Arc::new(config);
         let mut acp = ariadne_daemon::acp::AcpRuntime::with_transcripts(
             store.clone(),
             self.timeouts,

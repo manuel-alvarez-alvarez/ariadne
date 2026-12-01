@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-11-30
+updated: 2026-12-01
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -220,14 +220,20 @@ picker, the Hosts screen and one stream per host — is spec
 23. When a host becomes `ready`, the daemon pushes, in order: every skill
     (`PUT /v1/skills/{name}`, else `POST /v1/skills` on a 404), every workflow
     (the same with the workflow routes), the repositories (rule 26), every
-    learned permission (rule 27) and the AI permission settings (rule 28).
+    learned permission (rule 27), the model ranks and disabled models
+    (rule 119), every dashboard (rule 120), the tunnel switch (rule 122),
+    the AI permission settings (rule 28) and the portable configuration
+    (rule 64).
     Each item is a push of its own (rule 25). A host item with the same name
     or key is overwritten. An item that only the host has stays as it is.
     The host is `in_sync` when every push has landed.
 24. After that, each local domain event of those items is pushed as it
     happens: a created or updated skill or workflow as in rule 23, a deleted
     one with `DELETE` (a 404 counts as done), and any repository event
-    with rule 26. The host is `pending` while a push runs. A bus that lags
+    with rule 26. A dashboard event is pushed as rule 120 states, and a
+    `forge_settings_updated` event as rule 122. Each host check reads the
+    model ranks and disabled models again, and pushes them where they moved
+    (rule 119). The host is `pending` while a push runs. A bus that lags
     is answered with the whole push of rule 23 again.
 25. A failed push makes the host `failed`, with the reason of the last
     failure in `error`, while any push stays failed. A failed push holds back
@@ -246,7 +252,8 @@ picker, the Hosts screen and one stream per host — is spec
     For each match the daemon sends `PUT /v1/repositories/{id}` with the
     local `default_workflow`, `description` (empty for none),
     `permission_mode`, and `base_branch` and `forge.enabled` where they
-    differ. The host keeps its own `path`. A local repository with no match
+    differ, and the forge `webhook` switch and `poll_interval_minutes` where
+    they differ (spec 027, rule 22). The host keeps its own `path`. A local repository with no match
     is in `missing_repositories`. Nothing is registered on the host, and a
     missing checkout leaves `state` as it is.
 27. A learned permission is pushed with `POST /v1/permissions/learned` on
@@ -268,6 +275,40 @@ picker, the Hosts screen and one stream per host — is spec
     flavour: a different flavour makes the host pick its best device.
 29. Writes go to the local daemon. Nothing is read back from a host into
     this daemon.
+119. The model ranks and the disabled models are pushed with
+    `PUT /v1/models/sync`, whose body is `{ models: [{ id, rank?, enabled? }] }`.
+    A `rank` of `null` clears the rank; an absent field changes nothing. A full
+    push sends each rank and each disabled model of the local daemon. After
+    that, each host check compares both with what the host last took, and sends
+    each entry that moved: a changed rank, a cleared rank, a model turned off,
+    and a model turned on again. The route stores an id that the host's catalog
+    does not carry, so the entry takes effect when the model appears, and the
+    host's `GET /v1/models` lists only its own catalog, as before. It still
+    refuses (409) a body that turns off the last model of that catalog. A rank
+    or a disabled entry that only the host has stays.
+120. Each dashboard is pushed with `PUT /v1/dashboards/{name}`, else
+    `POST /v1/dashboards` on a 404, from its document. A shipped dashboard
+    whose document is the default is pushed as `POST /v1/dashboards/{name}/reset`.
+    A deleted dashboard is `DELETE` (a 404 counts as done), and stays pending
+    across recovery as rule 25 states. A dashboard that only the host has stays.
+121. The forge `webhook` switch and `poll_interval_minutes` of a repository
+    go with the repository push of rule 26, and so with each repository event.
+122. The local tunnel switch is pushed with `PUT /v1/forge/tunnel { enabled }`
+    on the full push and on each change of the switch. A `forge_settings_updated`
+    that changes no switch pushes nothing. The host then opens or closes its
+    own tunnel (spec 027, rule 18).
+123. A push of rules 119 to 122 that the host refuses is a failed push with its
+    reason in `error`, and rule 25 retries it. The reasons start with
+    `model settings`, `dashboard NAME` and `tunnel switch`.
+124. No smee channel name and no hook secret leaves the local daemon. A host
+    whose switch is on uses its own channel (`tunnel_channel` of its own
+    `forge_settings`) and registers its own hook for each enabled repository.
+    `webhook_public_url`, `webhook_listen`, `tunnel_host` and `tunnel_channel`
+    stay the settings of the host.
+125. The CLI refuses `models rank`, `models enable`, `models disable`,
+    `dashboard set`, `dashboard rm`, `dashboard reset` and
+    `forge tunnel on|off` with `--host NAME` or `--host all`: `local` writes
+    them and syncs them (spec 014, rule 45).
 
 43. Skill pushes include the registered document and a complete supporting-file snapshot.
     Paths stay within the destination skill directory. Nested paths and executable bits survive transfer.
@@ -492,7 +533,10 @@ picker, the Hosts screen and one stream per host — is spec
     `GET` on that path returns `ConfigSyncDto`, with `state`, `error`, and `configuration`.
     The portable fields are `delete_merged_branches`, `delete_merged_worktrees`, `auto_switch`,
     `exhausted_patterns`, `log_filter`, the three `telemetry_*_days` values, `acp_registry_url`,
-    `acp_agents`, and explicitly stored `agent_flags`.
+    `acp_agents`, explicitly stored `agent_flags`, and `ai_failure_diagnosis`.
+    The host applies `ai_failure_diagnosis` live: its next failed session
+    reads the pushed value, with no restart. A body without the field reads
+    as `false`.
     Source defaults participate. Worker-only agents and flag entries remain.
     Paths, listeners, origins, webhook addresses, hardware choices, sleep prevention,
     executable locations, hosts, and other settings remain the worker's.
@@ -1081,6 +1125,19 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_refused_repository_holds_back_no_other_repository`,
   `::a_newer_push_of_an_item_ends_its_older_failed_push`,
   `ssh_forward.rs::a_forward_to_a_socket_path_comes_up_and_goes_down`).
+- Rules 119 and 123
+  (`host_sync.rs::model_ranks_and_disabled_models_follow_local_and_leave_host_only_ones`,
+  `::a_refused_model_push_fails_the_host_and_is_tried_again`).
+- Rule 120
+  (`host_sync.rs::dashboards_follow_local_and_leave_host_only_ones`).
+- Rule 64, `ai_failure_diagnosis`
+  (`host_sync.rs::ai_failure_diagnosis_reaches_the_host_and_applies_there`).
+- Rules 26 and 121
+  (`host_sync.rs::a_repository_takes_the_webhook_switch_and_the_poll_interval`).
+- Rules 122 and 124
+  (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`).
+- Rule 125 (`hosts.rs::tests::every_command_declares_one_kind`,
+  `::a_tunnel_switch_is_a_synced_setting_and_the_bare_tunnel_a_read`).
 - Rule 26
   (`host_sync.rs::a_repository_takes_the_local_settings_by_forge_and_a_missing_one_is_listed`,
   `src/hosts/sync.rs::a_repository_pairs_by_forge_and_prefers_its_own_base_branch`,

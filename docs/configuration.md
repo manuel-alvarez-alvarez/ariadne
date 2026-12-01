@@ -267,6 +267,25 @@ An item with the same name on the host is overwritten. An item that only the
 host has stays as it is. After that, each local create, change or delete is
 pushed as it happens.
 
+The push also carries these settings of `local`, with no restart of the host:
+
+- The model ranks and the disabled models. The host stores an entry for a
+  model it does not list. Its model list does not change, and the entry takes
+  effect when the model appears. A rank that you clear on `local` is cleared
+  on the host. A rank or a disabled model that only the host has stays.
+- Each dashboard. A dashboard that you delete on `local` is deleted on the host.
+  A dashboard that only the host has stays.
+- For each repository the host has, the webhook switch and the poll interval.
+- The tunnel switch (`ariadne forge tunnel on|off`). The host then opens or
+  closes its own smee.io channel and registers its own hooks. The channel name
+  and the hook secrets never leave `local`. `webhook_public_url`,
+  `webhook_listen`, `tunnel_host` and `tunnel_channel` stay the settings of
+  each host.
+- `ai_failure_diagnosis`, as part of the portable configuration below.
+
+A host that refuses one of these pushes is `failed`, with the reason in
+`error`. The daemon tries the push again as for any other failed push.
+
 A repository matches by its forge: the same `owner/repo` on the same forge.
 The host keeps its own checkout path. The daemon does not clone or register
 a repository on a host. A local repository with no checkout there is listed
@@ -284,7 +303,7 @@ under `sync.missing_repositories`, and the host stays `in_sync`.
   it keeps a skill that one of its own workflows still names.
 
 The daemon also sends portable configuration from its `config.toml` and explicit agent flags.
-This includes `[host_limits]`.
+This includes `[host_limits]` and `ai_failure_diagnosis`.
 Host checks detect later changes automatically.
 Cleanup policies, model switching, logging, and telemetry retention update on the worker immediately.
 An existing retention job uses the new cutoff on its next pass.

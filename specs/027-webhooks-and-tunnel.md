@@ -1,10 +1,11 @@
 ---
 id: webhooks-and-tunnel
 status: current
-updated: 2026-11-28
+updated: 2026-12-01
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/webhooks.rs
   - crates/ariadne-daemon/tests/it/forge_rate_limit.rs
   - crates/ariadne-daemon/tests/it/forge_host_limit.rs
@@ -215,6 +216,10 @@ A disabled integration has no worker, regardless of its retained hook status.
     The desktop settings dialog shows the switch, a description of what the tunnel does, and its state: up with the
     URL, down with the error, or off. The switch is written when flipped, not on the daemon URL
     field's Save.
+26. A daemon that holds hosts pushes its tunnel switch to each ready host (spec 037, rule 122).
+    The host's switch is written as rule 18 states, and the host opens or closes its own channel
+    and registers its own hooks. `tunnel_channel`, `tunnel_host`, `webhook_public_url`,
+    `webhook_listen` and every hook secret stay with the daemon that holds them.
 21. The shutdown signal closes the tunnel and the webhook listener at once.
     The HTTP drain comes after. Open event streams end with the shutdown, so they do not hold it (016, rule 21).
 
@@ -341,6 +346,8 @@ A disabled integration has no worker, regardless of its retained hook status.
 - The settings dialog describes the tunnel, shows its state, and its switch sets it:
   `settings-dialog.test.tsx::SettingsDialog > says what the tunnel is for, shows its state, and its switch turns it off and on`,
   `::says why a tunnel that is on is down`.
+- Rule 26: the local switch reaches the host, and no channel goes with it
+  (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`).
 - `forge_settings_updated` replaces the cached tunnel:
   `dispatch.test.ts::replaces the cached tunnel whole, so a screen that read up reads off`.
 

@@ -72,3 +72,36 @@ pub struct EffortDto {
     /// Whether this is what the agent runs the model at when none is passed.
     pub default: bool,
 }
+
+/// Body of `PUT /v1/models/sync`: the ranks and disabled flags another daemon
+/// pushes (037). Unlike the two routes above, it takes an id that this
+/// daemon's catalog does not carry: the entry waits for the model to appear.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncModelsRequest {
+    pub models: Vec<SyncModelEntry>,
+}
+
+/// One model of a [`SyncModelsRequest`]. A field that is absent stays as it is.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SyncModelEntry {
+    pub id: String,
+    /// The new rank; `null` clears it. Absent = unchanged.
+    #[serde(
+        default,
+        deserialize_with = "present_rank",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<ModelRank>, nullable = true)]
+    pub rank: Option<Option<ModelRank>>,
+    /// Whether the model is on. Absent = unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+fn present_rank<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<ModelRank>>, D::Error> {
+    Option::<ModelRank>::deserialize(d).map(Some)
+}

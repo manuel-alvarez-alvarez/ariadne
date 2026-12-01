@@ -38,7 +38,7 @@ policy, none of which this changes or informs.
 
 ## Behavior
 
-1. `ai_failure_diagnosis` (`config.toml`, default `false`) turns the
+1. `ai_failure_diagnosis` (`config.toml`, default `false`, and portable: spec 037, rule 64) turns the
    feature on. Off, nothing in this spec runs: `crate::acp` behaves exactly
    as 021 describes alone.
 2. On a failed prompt, once `acp.rs` has built the `session.error` payload —

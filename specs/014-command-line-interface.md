@@ -429,7 +429,9 @@ same binary also serves (013).
     `models show`, `skill get`, `skill inspect`, `workflow show`); a stream
     (`events`, `session logs`, `task logs`, `daemon logs`); a write; a
     host-owned write (`repo add`, `repo update`, `repo rm`,
-    `permissions ai set`); and local only. `forge tunnel on|off` is a write.
+    `permissions ai set`); and local only. `forge tunnel on|off`,
+    `models rank|enable|disable` and `dashboard set|rm|reset` are local only:
+    `local` writes them and syncs them to every host (037, rule 125).
 46. With `all`, the CLI reads a list from each ready host at the same time,
     and prints one list in registry order (rule 46a). A host that is not
     ready, has no endpoint or fails gets one warning on stderr, and the list
@@ -956,7 +958,7 @@ lists all four values. Add a CLI parser test before relying on this coverage.
 - Each command path declares one kind, rule 45
   (`hosts.rs::tests::every_command_declares_one_kind`,
   `::reads_that_every_host_answers_are_not_writes`,
-  `::a_tunnel_switch_is_a_write_and_the_bare_tunnel_a_read`).
+  `::a_tunnel_switch_is_a_synced_setting_and_the_bare_tunnel_a_read`).
 - Registry routing and guards hold, rules 44, 46, 47 to 48a and 50
   (`tests/hosts.rs::named_hosts_and_guards_use_the_local_registry`,
   `::each_command_takes_the_hosts_of_its_kind`).

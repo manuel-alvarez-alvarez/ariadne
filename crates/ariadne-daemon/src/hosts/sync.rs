@@ -9,22 +9,27 @@
 //! as the host stays `ready`, and holds back no other push. Nothing is ever read back from the host into this
 //! daemon: writes go to the local daemon, and flow one way.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ariadne_api::dashboards::{CreateDashboardRequest, DashboardDto, UpdateDashboardRequest};
 use ariadne_api::hosts::{
     ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncState,
 };
+use ariadne_api::models::{SyncModelEntry, SyncModelsRequest};
 use ariadne_api::permissions::{
     AiPermissionsStatusDto, Flavour, LearnedPermissionDto, LearnedPermissionLevel,
     LearnedPermissionsResponse, RecordLearnedPermissionRequest, UpdateAiPermissionsRequest,
 };
-use ariadne_api::repositories::{ForgeUpdate, RepositoryDto, UpdateRepositoryRequest};
+use ariadne_api::repositories::{
+    ForgeTunnelDto, ForgeUpdate, RepositoryDto, SetTunnelRequest, UpdateRepositoryRequest,
+};
 use ariadne_api::skills::{CreateSkillRequest, SkillDto, SkillFile, UpdateSkillRequest};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::workflows::{CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto};
 use ariadne_client::{Client, ClientError};
+use ariadne_core::models::ModelRank;
 use axum::http::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
@@ -33,7 +38,9 @@ use tracing::warn;
 
 use super::Inner;
 use crate::bus::BusEvent;
-use crate::http::convert::{learned_permission_dto, repository_dto, skill_dto, workflow_dto};
+use crate::http::convert::{
+    dashboard_dto, learned_permission_dto, repository_dto, skill_dto, workflow_dto,
+};
 
 /// The longest wait between two tries of one push.
 const BACKOFF_CAP: Duration = Duration::from_secs(60);
@@ -62,6 +69,8 @@ pub(super) async fn after_registration(hosts: &super::Hosts, name: &str) -> Resu
         client: super::client_for(&endpoint),
         last_ai: None,
         last_config: None,
+        last_tunnel: None,
+        models_sent: Default::default(),
         config_attempt: None,
         pending_restart: false,
         pairs: None,
@@ -92,6 +101,14 @@ enum Push {
     LearnedDeleted(LearnedPermissionDto),
     Ai(AiChoice),
     Config,
+    /// The ranks and disabled flags of the models, diffed against what the
+    /// host last took. Read afresh when pushed.
+    Models,
+    Dashboard(DashboardDto),
+    DashboardDeleted(String),
+    /// The local tunnel switch. Only the switch goes: the host opens its own
+    /// channel and registers its own hooks (027).
+    Tunnel(bool),
 }
 
 /// The item a push is about: a later push of the same item replaces a
@@ -105,13 +122,19 @@ enum Item<'a> {
     Learned(&'a str, &'a str, LearnedPermissionLevel, &'a str),
     Ai,
     Config,
+    Models,
+    Dashboard(&'a str),
+    Tunnel,
 }
 
 impl Push {
     fn is_deletion(&self) -> bool {
         matches!(
             self,
-            Self::SkillDeleted(_) | Self::WorkflowDeleted(_) | Self::LearnedDeleted(_)
+            Self::SkillDeleted(_)
+                | Self::WorkflowDeleted(_)
+                | Self::LearnedDeleted(_)
+                | Self::DashboardDeleted(_)
         )
     }
 
@@ -128,6 +151,10 @@ impl Push {
             }
             Push::Ai(_) => Item::Ai,
             Push::Config => Item::Config,
+            Push::Models => Item::Models,
+            Push::Dashboard(dashboard) => Item::Dashboard(&dashboard.name),
+            Push::DashboardDeleted(name) => Item::Dashboard(name),
+            Push::Tunnel(_) => Item::Tunnel,
         }
     }
 }
@@ -188,6 +215,8 @@ pub(super) async fn run(
             client: super::client_for(&endpoint),
             last_ai: None,
             last_config: None,
+            last_tunnel: None,
+            models_sent: Default::default(),
             config_attempt: None,
             pending_restart: false,
             pairs: None,
@@ -311,6 +340,13 @@ impl Pushes {
             | DomainEvent::LearnedPermissionUpdated(row) => Push::Learned(row.clone()),
             DomainEvent::LearnedPermissionDeleted(row) => Push::LearnedDeleted(row.clone()),
             DomainEvent::AiPermissionsUpdated(status) => Push::Ai(AiChoice::from(status)),
+            DomainEvent::DashboardCreated(dashboard) | DomainEvent::DashboardUpdated(dashboard) => {
+                Push::Dashboard(dashboard.clone())
+            }
+            DomainEvent::DashboardDeleted(dashboard) => {
+                Push::DashboardDeleted(dashboard.name.clone())
+            }
+            DomainEvent::ForgeSettingsUpdated(tunnel) => Push::Tunnel(tunnel.enabled),
             _ => return,
         };
         self.pending_deletions
@@ -421,6 +457,13 @@ impl Pushes {
     }
 }
 
+/// The ranks and the disabled models of this daemon.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct ModelSettings {
+    ranks: BTreeMap<String, ModelRank>,
+    disabled: BTreeSet<String>,
+}
+
 /// Pushes to one `ready` host.
 struct Pusher<'a> {
     inner: &'a Inner,
@@ -430,6 +473,10 @@ struct Pusher<'a> {
     /// every step of an install, which changes no choice.
     last_ai: Option<AiChoice>,
     last_config: Option<PortableConfigDto>,
+    /// The tunnel switch the host last took.
+    last_tunnel: Option<bool>,
+    /// The model ranks and disabled models the host last took.
+    models_sent: ModelSettings,
     config_attempt: Option<Result<PortableConfigDto, String>>,
     pending_restart: bool,
     /// The local repository ids paired with the host's, as the last push
@@ -452,6 +499,16 @@ impl Pusher<'_> {
         {
             pushes.supersede(&Push::Config);
             pushes.queue.push_back(Push::Config);
+        }
+        if let Ok(local) = self.local_models().await
+            && local != self.models_sent
+            && !pushes.queue.iter().any(|push| push.item() == Item::Models)
+            && !pushes
+                .failed
+                .iter()
+                .any(|(push, _)| push.item() == Item::Models)
+        {
+            pushes.queue.push_back(Push::Models);
         }
         let _guard = crate::agents::SKILLS_SYNC_LOCK.lock().await;
         let Ok(skills) = self.inner.store.list_skills().await else {
@@ -517,6 +574,13 @@ impl Pusher<'_> {
             }
             Push::Ai(choice) => self.ai(choice).await,
             Push::Config => self.config().await,
+            Push::Models => self.models().await,
+            Push::Dashboard(dashboard) => self.dashboard(dashboard).await,
+            Push::DashboardDeleted(name) => self
+                .delete(&format!("/v1/dashboards/{name}"))
+                .await
+                .map_err(|error| format!("dashboard {name}: {error}")),
+            Push::Tunnel(enabled) => self.tunnel(*enabled).await,
         }
     }
 
@@ -549,6 +613,14 @@ impl Pusher<'_> {
                 .then_some((settings.allow_threshold, settings.deny_threshold)),
             flavour,
         }));
+        pushes.push(Push::Models);
+        self.models_sent = ModelSettings::default();
+        for dashboard in store.list_dashboards().await.map_err(local)? {
+            pushes.push(Push::Dashboard(dashboard_dto(dashboard)));
+        }
+        let tunnel = store.forge_settings().await.map_err(local)?.tunnel_enabled;
+        self.last_tunnel = None;
+        pushes.push(Push::Tunnel(tunnel));
         pushes.push(Push::Config);
         Ok(pushes)
     }
@@ -728,7 +800,25 @@ impl Pusher<'_> {
                 });
                 continue;
             };
-            let enabled = local.forge.as_ref().map(|forge| forge.enabled);
+            // Sent only where it moves: turning the integration on asks the
+            // host's forge CLI who is signed in.
+            let forge = local.forge.as_ref().and_then(|local| {
+                let host = remote.forge.as_ref();
+                let update = ForgeUpdate {
+                    enabled: (Some(local.enabled) != host.map(|forge| forge.enabled))
+                        .then_some(local.enabled),
+                    webhook: (Some(local.webhook_enabled)
+                        != host.map(|forge| forge.webhook_enabled))
+                    .then_some(local.webhook_enabled),
+                    poll_interval_minutes: (Some(local.poll_interval_minutes)
+                        != host.map(|forge| forge.poll_interval_minutes))
+                    .then_some(local.poll_interval_minutes),
+                };
+                (update.enabled.is_some()
+                    || update.webhook.is_some()
+                    || update.poll_interval_minutes.is_some())
+                .then_some(update)
+            });
             let request = UpdateRepositoryRequest {
                 default_workflow: Some(local.default_workflow.clone()),
                 path: None,
@@ -739,14 +829,7 @@ impl Pusher<'_> {
                 // An empty description clears the host's.
                 description: Some(local.description.clone().unwrap_or_default()),
                 permission_mode: Some(local.permission_mode),
-                // Sent only where it moves: turning the integration on asks
-                // the host's forge CLI who is signed in.
-                forge: (enabled != remote.forge.as_ref().map(|forge| forge.enabled)).then_some(
-                    ForgeUpdate {
-                        enabled,
-                        ..Default::default()
-                    },
-                ),
+                forge,
             };
             if let Err(error) = self
                 .client
@@ -899,6 +982,102 @@ impl Pusher<'_> {
             }
             other => other,
         }
+    }
+
+    async fn local_models(&self) -> Result<ModelSettings, ariadne_store::StoreError> {
+        Ok(ModelSettings {
+            ranks: self.inner.store.model_ranks().await?,
+            disabled: self.inner.store.disabled_models().await?,
+        })
+    }
+
+    /// Send each rank and disabled flag that moved since the host last took
+    /// them, and each one local has, on a full push. A rank or a flag that
+    /// local cleared goes as a clear. What only the host has stays.
+    async fn models(&mut self) -> Result<(), String> {
+        let now = self
+            .local_models()
+            .await
+            .map_err(|error| format!("reading the local store: {error}"))?;
+        let before = &self.models_sent;
+        let ids: BTreeSet<&String> = now
+            .ranks
+            .keys()
+            .chain(&now.disabled)
+            .chain(before.ranks.keys())
+            .chain(&before.disabled)
+            .collect();
+        let models: Vec<SyncModelEntry> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let rank = now.ranks.get(id).copied();
+                let off = now.disabled.contains(id);
+                let entry = SyncModelEntry {
+                    id: id.clone(),
+                    rank: (rank != before.ranks.get(id).copied()).then_some(rank),
+                    enabled: (off != before.disabled.contains(id)).then_some(!off),
+                };
+                (entry.rank.is_some() || entry.enabled.is_some()).then_some(entry)
+            })
+            .collect();
+        if !models.is_empty() {
+            self.client
+                .send_no_content(
+                    Method::PUT,
+                    "/v1/models/sync",
+                    Some(&SyncModelsRequest { models }),
+                )
+                .await
+                .map_err(|error| format!("model settings: {error}"))?;
+        }
+        self.models_sent = now;
+        Ok(())
+    }
+
+    /// Write the dashboard's document over the host's, or create it there.
+    /// A shipped dashboard that is at its default resets the host's.
+    async fn dashboard(&self, dashboard: &DashboardDto) -> Result<(), String> {
+        let name = &dashboard.name;
+        let failed = |error: ClientError| format!("dashboard {name}: {error}");
+        if dashboard.builtin && dashboard.document_is_default {
+            return self
+                .client
+                .post_json::<DashboardDto, _>(
+                    &format!("/v1/dashboards/{name}/reset"),
+                    &serde_json::json!({}),
+                )
+                .await
+                .map(drop)
+                .map_err(failed);
+        }
+        let update = UpdateDashboardRequest {
+            document: dashboard.document.clone(),
+        };
+        let create = CreateDashboardRequest {
+            name: name.clone(),
+            document: dashboard.document.clone(),
+        };
+        self.upsert::<DashboardDto, _, _>(
+            &format!("/v1/dashboards/{name}"),
+            &update,
+            "/v1/dashboards",
+            &create,
+        )
+        .await
+        .map_err(failed)
+    }
+
+    /// Send the tunnel switch. The host opens or closes its own channel.
+    async fn tunnel(&mut self, enabled: bool) -> Result<(), String> {
+        if self.last_tunnel == Some(enabled) {
+            return Ok(());
+        }
+        self.client
+            .put_json::<ForgeTunnelDto, _>("/v1/forge/tunnel", &SetTunnelRequest { enabled })
+            .await
+            .map_err(|error| format!("tunnel switch: {error}"))?;
+        self.last_tunnel = Some(enabled);
+        Ok(())
     }
 
     async fn ai(&mut self, choice: &AiChoice) -> Result<(), String> {

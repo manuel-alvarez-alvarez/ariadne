@@ -74,7 +74,8 @@ pub struct FailureDiagnosis {
 }
 
 struct Inner {
-    enabled: bool,
+    /// Read live: a pushed portable configuration moves it (037).
+    config: Arc<crate::config::Config>,
     ai_permissions: AiPermissions,
     store: Store,
     timeout: Duration,
@@ -103,14 +104,14 @@ impl Drop for BusyGuard {
 
 impl FailureDiagnosis {
     pub fn new(
-        enabled: bool,
+        config: Arc<crate::config::Config>,
         ai_permissions: AiPermissions,
         store: Store,
         timeout: Duration,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
-                enabled,
+                config,
                 ai_permissions,
                 store,
                 timeout,
@@ -142,7 +143,7 @@ impl FailureDiagnosis {
         message: String,
         data: Option<Value>,
     ) {
-        if !self.inner.enabled {
+        if !self.inner.config.live_settings().ai_failure_diagnosis {
             return;
         }
         let Some(error_event_id) = error_event_id else {
