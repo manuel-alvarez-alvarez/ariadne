@@ -866,10 +866,12 @@ picker, the Hosts screen and one stream per host — is spec
      to end; nothing else removes its source.
      Publication checks that the workspace path still names the verified directory before the rename, after a
      copy, and after the rename. A changed path answers `409`, and nothing is registered.
-     A removal empties a staging directory through its own descriptor, so no content of another directory is
-     removed. It then removes the name only while that name still names the same directory. POSIX has no
-     removal of a name by identity: in the instant between that check and the removal, a same-user process
-     that puts an empty directory at that name in `run/clones` or the workspace can lose that empty directory.
+     A staging directory is a slot `.<name>.ariadne-clone-<n>`: in `run/clones`, and for a copy in
+     `~/workspace/.ariadne-clones`. An attempt takes the first slot that is a real directory, is empty, and is
+     free of another attempt's exclusive `flock`, and makes the slot where none is there. It holds the lock
+     until it ends. Its cleanup removes only what it put in the slot, through the slot's descriptor. A slot is
+     never removed, so no directory that another process put at its name is lost. A full slot that an ended
+     daemon left stays as it is, and a later attempt takes another one.
      The clone is published with a rename that never replaces what is at the destination (`renameat2` with
      `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL` on macOS). Content that appeared there meanwhile answers `409`.
      A workspace path that names another directory once the clone ends answers `409`. Nothing is published.
@@ -927,6 +929,7 @@ picker, the Hosts screen and one stream per host — is spec
   `::an_empty_directory_made_at_the_destination_during_the_clone_is_not_replaced` prove the anchored publication.
   `hosts/clone.rs::tests::an_attempt_cut_off_ends_its_processes_and_removes_its_staging` proves the cut-off request.
   `hosts/clone.rs::tests::a_staging_directory_replaced_meanwhile_is_not_removed` proves the bound removal.
+  `hosts/clone.rs::tests::a_staging_slot_is_taken_only_when_free_and_empty_and_never_removed` proves the slots.
   `hosts/clone.rs::tests::a_rename_across_file_systems_falls_back_to_a_copy_with_a_clean_checkout` proves the
   fallback on `EXDEV`, exact modes, links and a clean Git status, through a rename seam that answers `EXDEV`.
   `hosts/clone.rs::tests::a_workspace_moved_during_the_copy_is_not_published` proves the check after a copy.

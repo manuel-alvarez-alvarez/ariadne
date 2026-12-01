@@ -1918,8 +1918,10 @@ async fn a_workspace_replaced_during_the_clone_is_not_followed() {
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
     assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 0);
     let clones = far.launcher.cfg.run_dir.join("clones");
-    eventually(TIMEOUT, "the staging directory removed", || async {
-        std::fs::read_dir(&clones).unwrap().count() == 0
+    eventually(TIMEOUT, "the staging directory emptied", || async {
+        std::fs::read_dir(&clones)
+            .unwrap()
+            .all(|slot| std::fs::read_dir(slot.unwrap().path()).unwrap().count() == 0)
     })
     .await;
     assert!(

@@ -522,8 +522,24 @@ impl Workspace {
     }
 }
 
-/// The staging directory of one attempt in the private staging root, held
-/// open: each write and the removal act on this directory alone, whatever
+/// The most staging slots of one repository in one root: one per attempt
+/// that runs at once, and those that an ended daemon left full.
+const STAGING_SLOTS: usize = 64;
+
+/// Whether `dir` holds no entry.
+fn is_empty(dir: &OwnedFd) -> rustix::io::Result<bool> {
+    for entry in rustix::fs::Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name != b"." && name != b".." {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The staging directory of one attempt, held open and locked: each write
+/// and the removal of its content act on this directory alone, whatever
 /// later takes its name.
 struct Staging {
     root: Workspace,
@@ -532,35 +548,43 @@ struct Staging {
 }
 
 impl Staging {
-    /// Make a staging directory of the attempt's own in `root`, private to
-    /// the user.
+    /// Take a staging directory for this attempt in `root`: the first slot
+    /// `.<repository>.ariadne-clone-<n>` that is a real directory, empty, and
+    /// free of another attempt's lock. A slot is made where none is there.
+    /// The attempt holds the slot's lock until it ends. A slot is never
+    /// removed, so no directory another process put at its name is lost.
     fn make(root: Workspace, repository: &str) -> Result<Self, CloneRefusal> {
-        use std::time::{SystemTime, UNIX_EPOCH};
         let failed = |error: rustix::io::Errno| {
             CloneRefusal::Failed(format!(
-                "clone failed: cannot make a staging directory in {}: {error}",
+                "clone failed: cannot take a staging directory in {}: {error}",
                 root.path.display()
             ))
         };
-        for _ in 0..8 {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or_default();
-            let name = format!(
-                ".{repository}.ariadne-clone-{}-{nanos:09}",
-                std::process::id()
-            );
+        for slot in 0..STAGING_SLOTS {
+            let name = format!(".{repository}.ariadne-clone-{slot}");
             match rustix::fs::mkdirat(&root.dir, name.as_str(), rustix::fs::Mode::RWXU) {
-                Ok(()) => {
-                    let dir = open_directory(&root.dir, name.as_str()).map_err(failed)?;
-                    return Ok(Self { root, name, dir });
-                }
-                Err(rustix::io::Errno::EXIST) => continue,
+                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
                 Err(error) => return Err(failed(error)),
             }
+            // A link or a file at the name is not a slot: it stays as it is.
+            let Ok(dir) = open_directory(&root.dir, name.as_str()) else {
+                continue;
+            };
+            if rustix::fs::flock(&dir, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+                .is_err()
+            {
+                continue;
+            }
+            // What an attempt that did not end left is not this attempt's.
+            if !is_empty(&dir).map_err(failed)? {
+                continue;
+            }
+            return Ok(Self { root, name, dir });
         }
-        Err(failed(rustix::io::Errno::EXIST))
+        Err(CloneRefusal::Failed(format!(
+            "clone failed: no free staging directory in {}; remove the stale ones there, then retry",
+            root.path.display()
+        )))
     }
 
     /// The path a child process works in. On Linux it goes through the
@@ -610,30 +634,12 @@ impl Staging {
         Ok(bytes)
     }
 
-    /// Remove what this directory holds, through its descriptor, then its
-    /// name in the root, only while that name still names this directory.
+    /// Remove what this attempt put in its staging directory, through its
+    /// descriptor, and free the slot. The slot itself stays, for a later
+    /// attempt: a name is never removed.
     fn remove(self) {
         if let Err(error) = remove_tree(&self.dir) {
             tracing::warn!(staging = %self.path().display(), %error, "cannot empty a staging directory");
-            return;
-        }
-        let ours = match (
-            rustix::fs::statat(
-                &self.root.dir,
-                self.name.as_str(),
-                rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
-            ),
-            rustix::fs::fstat(&self.dir),
-        ) {
-            (Ok(now), Ok(then)) => same_file(&now, &then),
-            _ => false,
-        };
-        if ours {
-            let _ = rustix::fs::unlinkat(
-                &self.root.dir,
-                self.name.as_str(),
-                rustix::fs::AtFlags::REMOVEDIR,
-            );
         }
     }
 }
@@ -704,6 +710,10 @@ impl From<rustix::io::Errno> for Unpublished {
     }
 }
 
+/// The directory of the workspace that holds the staging slots of a copy
+/// across file systems.
+const COPY_SLOTS: &str = ".ariadne-clones";
+
 /// Publish the checkout of `staging` at `name` in `workspace`, then remove
 /// `staging`. One operation owns both, so the source is never removed while
 /// a copy of it runs.
@@ -752,9 +762,14 @@ fn copy_and_publish(
     name: &str,
     rename: &Rename,
 ) -> Result<(), Unpublished> {
+    // The slots of a copy are in one hidden directory of the workspace.
+    match rustix::fs::mkdirat(&workspace.dir, COPY_SLOTS, rustix::fs::Mode::RWXU) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(error) => return Err(Unpublished::Failed(error)),
+    }
     let target = Workspace {
-        path: workspace.path.clone(),
-        dir: rustix::io::dup(&workspace.dir)?,
+        path: workspace.path.join(COPY_SLOTS),
+        dir: open_directory(&workspace.dir, COPY_SLOTS)?,
     };
     let copy =
         Staging::make(target, name).map_err(|_| Unpublished::Failed(rustix::io::Errno::IO))?;
@@ -1296,7 +1311,8 @@ mod tests {
         for pid in &started {
             assert!(!alive(pid), "process {pid} outlived the attempt");
         }
-        assert!(!root.path().join(&name).exists());
+        assert!(slots_empty(root.path()), "the attempt's content goes");
+        assert!(root.path().join(&name).is_dir(), "the slot stays");
     }
 
     /// The removal of a staging directory removes only that directory: a
@@ -1363,6 +1379,20 @@ mod tests {
         )
     }
 
+    /// Whether each entry of `dir`, and of its `.ariadne-clones`, is an
+    /// empty staging slot.
+    fn slots_empty(dir: &Path) -> bool {
+        std::fs::read_dir(dir).unwrap().all(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == COPY_SLOTS {
+                return slots_empty(&entry.path());
+            }
+            name.contains(".ariadne-clone-")
+                && std::fs::read_dir(entry.path()).unwrap().count() == 0
+        })
+    }
+
     fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
@@ -1399,8 +1429,12 @@ mod tests {
             std::fs::read_link(copied.join("link")).unwrap(),
             Path::new("plain.txt")
         );
-        assert_eq!(names(place.path()), ["widgets"], "no copy staging is left");
-        assert!(names(stage.path()).is_empty(), "the source staging goes");
+        assert_eq!(names(place.path()), [COPY_SLOTS, "widgets"]);
+        assert!(
+            slots_empty(&place.path().join(COPY_SLOTS)),
+            "no copy is left"
+        );
+        assert!(slots_empty(stage.path()), "the source goes");
     }
 
     /// A workspace moved while the copy runs is not published into, and
@@ -1422,9 +1456,9 @@ mod tests {
             publish_owned(staging, &workspace, "widgets", &*rename),
             Err(Unpublished::Moved)
         );
-        assert!(names(&moved).is_empty(), "{:?}", names(&moved));
+        assert!(slots_empty(&moved), "{:?}", names(&moved));
         assert!(!path.exists());
-        assert!(names(stage.path()).is_empty());
+        assert!(slots_empty(stage.path()));
     }
 
     /// A publication whose request is cut off during the copy still ends:
@@ -1470,8 +1504,37 @@ mod tests {
         assert_eq!(published, Ok(()));
         let copied = place.path().join("widgets");
         assert_eq!(git(&copied, &["status", "--porcelain"]), "");
-        assert_eq!(names(place.path()), ["widgets"]);
-        assert!(names(stage.path()).is_empty());
+        assert_eq!(names(place.path()), [COPY_SLOTS, "widgets"]);
+        assert!(slots_empty(&place.path().join(COPY_SLOTS)));
+        assert!(slots_empty(stage.path()));
+    }
+
+    /// A slot that is locked by another attempt, full, or no directory is
+    /// skipped and stays as it is. A freed slot is taken again.
+    #[test]
+    fn a_staging_slot_is_taken_only_when_free_and_empty_and_never_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let open = || Workspace::open(root.path()).unwrap();
+        let held = Staging::make(open(), "widgets").unwrap();
+        assert_eq!(held.name, ".widgets.ariadne-clone-0");
+        std::fs::create_dir(root.path().join(".widgets.ariadne-clone-1")).unwrap();
+        std::fs::write(root.path().join(".widgets.ariadne-clone-1/left"), "x").unwrap();
+        std::os::unix::fs::symlink("/tmp", root.path().join(".widgets.ariadne-clone-2")).unwrap();
+        let next = Staging::make(open(), "widgets").unwrap();
+        assert_eq!(next.name, ".widgets.ariadne-clone-3");
+        next.write("mine", b"x").unwrap();
+        next.remove();
+        held.remove();
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".widgets.ariadne-clone-1/left")).unwrap(),
+            "x"
+        );
+        assert!(root.path().join(".widgets.ariadne-clone-2").is_symlink());
+        assert!(root.path().join(".widgets.ariadne-clone-3").is_dir());
+        assert_eq!(
+            Staging::make(open(), "widgets").unwrap().name,
+            ".widgets.ariadne-clone-0"
+        );
     }
 
     #[test]
