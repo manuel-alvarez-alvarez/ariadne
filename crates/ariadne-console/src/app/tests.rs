@@ -932,22 +932,23 @@ fn a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows() {
     let mut app = app_with(many_and_a_brief());
     let head = row_of(&draw(&app, WIDTH, HEIGHT), "» daemon");
 
+    // The brief does not fit below its head row: the head row is the first.
     clicked(&mut app, click(head));
     let open = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(row_of(&open, "» daemon"), head, "{open:#?}");
+    assert_eq!(row_of(&open, "» daemon"), 0, "{open:#?}");
     assert!(open.iter().any(|row| row.contains("brief line 1")));
 
-    clicked(&mut app, click(head));
+    clicked(&mut app, click(0));
     let closed = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(row_of(&closed, "» daemon"), head, "{closed:#?}");
+    assert_eq!(row_of(&closed, "» daemon"), 0, "{closed:#?}");
 
     // The click left the keys with the transcript, the cursor on the head.
     app.event(key(KeyCode::Enter));
     let by_key = draw(&app, WIDTH, HEIGHT);
     assert_eq!(app.cursor, Some(Item::Prompt("t21".into())));
-    assert_eq!(row_of(&by_key, "» daemon"), head, "{by_key:#?}");
+    assert_eq!(row_of(&by_key, "» daemon"), 0, "{by_key:#?}");
     app.event(key(KeyCode::Left));
-    assert_eq!(row_of(&draw(&app, WIDTH, HEIGHT), "» daemon"), head);
+    assert_eq!(row_of(&draw(&app, WIDTH, HEIGHT), "» daemon"), 0);
 }
 
 /// Twenty turns whose answers wrap to more lines at a narrower width.
@@ -9734,5 +9735,346 @@ fn a_click_on_the_live_question_answers_it_while_a_permission_waits() {
     assert!(
         matches!(&action, Action::Answer { question_id, .. } if question_id == "q1"),
         "{action:?}"
+    );
+}
+
+/// Nineteen turns, then one whose single run holds `steps` commands.
+fn many_and_a_run(steps: usize) -> Vec<Value> {
+    a_run_and_turns_after(steps, 0)
+}
+
+/// As [`many_and_a_run`], and `after` turns of four rows after the run.
+fn a_run_and_turns_after(steps: usize, after: usize) -> Vec<Value> {
+    let mut run = one_run();
+    run["steps"] = json!(steps);
+    run["completed"] = json!(steps);
+    let mut turns: Vec<Value> = many().into_iter().take(19).collect();
+    turns.push(turn(
+        "t20",
+        "completed",
+        json!({"prompt": {"id": "t20", "source": "console", "prompt_kind": null,
+                          "content": [{"type": "text", "text": "prompt 20"}]},
+               "segments": [run]}),
+    ));
+    turns.extend((1..=after).map(|n| done(&format!("t2{n}"), &format!("after {n}"), "later")));
+    turns
+}
+
+/// The run of [`many_and_a_run`], and the read of its `steps`.
+fn the_run() -> Item {
+    Item::Run {
+        turn: "t20".into(),
+        lane: MAIN_LANE.into(),
+        first: "c1".into(),
+    }
+}
+
+fn run_steps(steps: usize) -> reads::Read {
+    let steps = (1..=steps)
+        .map(|n| {
+            let id = if n == 1 {
+                "c1".to_string()
+            } else {
+                format!("c{n}")
+            };
+            serde_json::from_value(call(&id, "t20", &format!("Cmd {n}"), "completed")).unwrap()
+        })
+        .collect();
+    reads::Read::Run(the_run(), Ok(steps))
+}
+
+fn pressed(app: &mut App, events: Vec<TermEvent>) {
+    for event in events {
+        match event {
+            TermEvent::Mouse(_) => {
+                clicked(app, event);
+            }
+            event => {
+                app.event(event);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_opened_block_keeps_its_head_row_when_its_body_fits_below_it() {
+    for way in ["Enter", "Right", "a click", "Ctrl-O"] {
+        let mut app = app_with(a_run_and_turns_after(2, 1));
+        let before = draw(&app, WIDTH, HEIGHT);
+        let at = row_of(&before, "▸ 2 tools");
+        // The body is there at the open.
+        app.took(run_steps(2));
+        match way {
+            "a click" => pressed(&mut app, vec![click(at)]),
+            "Ctrl-O" => pressed(&mut app, vec![ctrl('o')]),
+            _ => {
+                pressed(&mut app, vec![key(KeyCode::Tab)]);
+                while app.cursor != Some(the_run()) {
+                    app.event(key(KeyCode::Up));
+                    draw(&app, WIDTH, HEIGHT);
+                }
+                let code = if way == "Enter" {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Right
+                };
+                app.event(key(code));
+            }
+        }
+        let screen = draw(&app, WIDTH, HEIGHT);
+        assert_eq!(row_of(&screen, "▾ "), at, "{way}: {screen:#?}");
+        assert!(
+            screen.iter().any(|row| row.contains("Cmd 2 subject")),
+            "{way}: {screen:#?}"
+        );
+    }
+}
+
+#[test]
+fn an_opened_block_moves_up_to_show_its_body_and_stops_with_its_head_row_first() {
+    for way in ["Enter", "Right", "a click", "Ctrl-O"] {
+        for (steps, first) in [(6, false), (40, true)] {
+            let mut app = app_with(many_and_a_run(steps));
+            let before = draw(&app, WIDTH, HEIGHT);
+            let at = before.iter().rposition(|row| row.contains("▸ ")).unwrap() as u16;
+            let events = match way {
+                "a click" => vec![click(at)],
+                "Ctrl-O" => vec![ctrl('o')],
+                "Right" => vec![key(KeyCode::Tab), key(KeyCode::Right)],
+                _ => vec![key(KeyCode::Tab), key(KeyCode::Enter)],
+            };
+            pressed(&mut app, events);
+            // The body arrives after the open.
+            let reading = draw(&app, WIDTH, HEIGHT);
+            assert!(
+                reading.iter().any(|row| row.contains("reading the steps…")),
+                "{reading:#?}"
+            );
+            app.took(run_steps(steps));
+            let screen = draw(&app, WIDTH, HEIGHT);
+            match first {
+                true => assert!(
+                    screen[0].contains("▾ Ran 40 commands"),
+                    "{way}: {screen:#?}"
+                ),
+                false => {
+                    // The last of the six steps is on the last row of the
+                    // view, and the head row is six rows above it.
+                    assert_eq!(
+                        row_of(&screen, "Cmd 6 subject"),
+                        ZONE_ROWS as u16 - 1,
+                        "{way}: {screen:#?}"
+                    );
+                    assert_eq!(
+                        row_of(&screen, "▾ "),
+                        ZONE_ROWS as u16 - 7,
+                        "{way}: {screen:#?}"
+                    );
+                    assert!(row_of(&screen, "▾ ") < at, "{way}: {screen:#?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_body_that_arrives_after_the_reader_moved_the_view_does_not_move_it() {
+    let mut app = app_with(many_and_a_run(6));
+    pressed(&mut app, vec![ctrl('o')]);
+    draw(&app, WIDTH, HEIGHT);
+    app.event(wheel(MouseEventKind::ScrollUp));
+    let moved = draw(&app, WIDTH, HEIGHT);
+    app.took(run_steps(6));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        screen[..ZONE_ROWS - 3],
+        moved[..ZONE_ROWS - 3],
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn the_sign_of_new_lines_does_not_hide_the_last_row_of_an_opened_body() {
+    let mut app = app_with(a_run_and_turns_after(6, 1));
+    draw(&app, WIDTH, HEIGHT);
+    app.event(wheel(MouseEventKind::ScrollUp));
+    draw(&app, WIDTH, HEIGHT);
+    app.frame(Frame::Update(update(
+        2,
+        json!([{"op": "turn_upsert", "turn": done("t22", "prompt 22", "answer 22")}]),
+    )));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen[ZONE_ROWS - 1].contains("new lines below"),
+        "{screen:#?}"
+    );
+    clicked(&mut app, click(row_of(&screen, "▸ 6 tools")));
+    app.took(run_steps(6));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen[..ZONE_ROWS - 1]
+            .iter()
+            .any(|row| row.contains("Cmd 6 subject")),
+        "{screen:#?}"
+    );
+}
+
+#[test]
+fn a_block_the_reader_closes_keeps_its_head_row() {
+    let mut app = app_with(many_and_a_run(6));
+    pressed(&mut app, vec![ctrl('o')]);
+    app.took(run_steps(6));
+    let open = draw(&app, WIDTH, HEIGHT);
+    let at = row_of(&open, "▾ Ran 6 commands");
+    clicked(&mut app, click(at));
+    assert_eq!(row_of(&draw(&app, WIDTH, HEIGHT), "▸ Ran 6"), at);
+}
+
+/// The run of [`many_and_a_run`] open, its one step selected and closed.
+fn a_step_selected() -> App {
+    let mut app = app_with(many_and_a_run(1));
+    pressed(&mut app, vec![ctrl('o')]);
+    app.took(run_steps(1));
+    pressed(&mut app, vec![key(KeyCode::Tab), key(KeyCode::Down)]);
+    assert_eq!(
+        app.cursor,
+        Some(Item::Step {
+            turn: "t20".into(),
+            step: "c1".into()
+        })
+    );
+    draw(&app, WIDTH, HEIGHT);
+    app
+}
+
+fn the_detail(raw: bool) -> reads::Read {
+    let output: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    let (id, detail) = detail_of(
+        "c1",
+        "execute",
+        json!({"type":"command","command":"cargo test","output":output,"exit_code":0,"truncated":false}),
+    );
+    reads::Read::Detail(id, raw, Box::new(Ok(detail)))
+}
+
+#[test]
+fn an_opened_step_shows_its_detail_by_each_way_to_open_it() {
+    for way in ["Enter", "Right", "a click", "r"] {
+        let mut app = a_step_selected();
+        let before = draw(&app, WIDTH, HEIGHT);
+        let events = match way {
+            "a click" => vec![click(row_of(&before, "Cmd 1 subject"))],
+            "r" => vec![key(KeyCode::Char('r'))],
+            "Right" => vec![key(KeyCode::Right)],
+            _ => vec![key(KeyCode::Enter)],
+        };
+        pressed(&mut app, events);
+        let reading = draw(&app, WIDTH, HEIGHT);
+        assert!(
+            reading.iter().any(|row| row.contains("reading the ")),
+            "{way}: {reading:#?}"
+        );
+        app.took(the_detail(way == "r"));
+        let screen = draw(&app, WIDTH, HEIGHT);
+        // The detail takes the rows under the head to the last row of the
+        // view: twenty rows with the output, ten with the raw view.
+        let (head, last, tail) = match way {
+            "r" => (9, 17, "\"exit\": 0"),
+            _ => (0, 18, "exit 0"),
+        };
+        assert_eq!(row_of(&screen, "Cmd 1 subject"), head, "{way}: {screen:#?}");
+        assert_eq!(row_of(&screen, tail), last, "{way}: {screen:#?}");
+    }
+}
+
+#[test]
+fn a_click_on_the_more_lines_row_moves_the_view_up_to_show_the_whole_detail() {
+    let mut app = a_step_selected();
+    // A tall screen: the opened detail fits at the first open, and the
+    // whole detail does not fit below the head row.
+    let height = 40;
+    let before = draw(&app, WIDTH, height);
+    clicked(&mut app, click(row_of(&before, "Cmd 1 subject")));
+    app.took(the_detail(false));
+    let open = draw(&app, WIDTH, height);
+    clicked(&mut app, click(row_of(&open, "more lines")));
+    let whole = draw(&app, WIDTH, height);
+    assert_eq!(count(&whole, "more lines"), 0, "{whole:#?}");
+    // Thirty-six rows of detail do not fit under the head in thirty-six
+    // rows: the head is first, and the last shown row is `exit 0`.
+    assert_eq!(row_of(&whole, "Cmd 1 subject"), 0, "{whole:#?}");
+    assert_eq!(row_of(&whole, "exit 0"), 35, "{whole:#?}");
+
+    // A screen of fifty-six rows holds them: the blank row that ends the
+    // detail is the last row, and the head is thirty-six rows above it.
+    let mut app = a_step_selected();
+    let tall = 60;
+    let before = draw(&app, WIDTH, tall);
+    clicked(&mut app, click(row_of(&before, "Cmd 1 subject")));
+    app.took(the_detail(false));
+    let open = draw(&app, WIDTH, tall);
+    clicked(&mut app, click(row_of(&open, "more lines")));
+    let whole = draw(&app, WIDTH, tall);
+    assert_eq!(row_of(&whole, "exit 0"), 54, "{whole:#?}");
+    assert_eq!(row_of(&whole, "Cmd 1 subject"), 19, "{whole:#?}");
+}
+
+#[test]
+fn a_fitting_body_that_arrives_after_the_open_keeps_the_head_row() {
+    for way in ["Enter", "Right", "a click", "Ctrl-O"] {
+        let mut app = app_with(a_run_and_turns_after(2, 1));
+        let before = draw(&app, WIDTH, HEIGHT);
+        let at = row_of(&before, "▸ 2 tools");
+        match way {
+            "a click" => pressed(&mut app, vec![click(at)]),
+            "Ctrl-O" => pressed(&mut app, vec![ctrl('o')]),
+            _ => {
+                pressed(&mut app, vec![key(KeyCode::Tab)]);
+                while app.cursor != Some(the_run()) {
+                    app.event(key(KeyCode::Up));
+                    draw(&app, WIDTH, HEIGHT);
+                }
+                let code = if way == "Enter" {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Right
+                };
+                app.event(key(code));
+            }
+        }
+        let reading = draw(&app, WIDTH, HEIGHT);
+        assert_eq!(row_of(&reading, "▾ "), at, "{way}: {reading:#?}");
+        assert!(
+            reading.iter().any(|row| row.contains("reading the steps…")),
+            "{way}"
+        );
+        app.took(run_steps(2));
+        let screen = draw(&app, WIDTH, HEIGHT);
+        assert_eq!(row_of(&screen, "▾ "), at, "{way}: {screen:#?}");
+        assert_eq!(
+            row_of(&screen, "Cmd 2 subject"),
+            at + 2,
+            "{way}: {screen:#?}"
+        );
+    }
+}
+
+#[test]
+fn end_from_the_empty_input_box_drops_a_pending_open_while_the_steps_load() {
+    let mut app = app_with(a_run_and_turns_after(2, 0));
+    draw(&app, WIDTH, HEIGHT);
+    pressed(&mut app, vec![ctrl('o')]);
+    let reading = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        reading.iter().any(|row| row.contains("reading the steps…")),
+        "{reading:#?}"
+    );
+    app.frame(snap(2, a_run_and_turns_after(2, 5)));
+    draw(&app, WIDTH, HEIGHT);
+    app.event(key(KeyCode::End));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row.contains("after 5")),
+        "{screen:#?}"
     );
 }

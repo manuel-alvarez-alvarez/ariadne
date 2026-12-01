@@ -161,6 +161,14 @@ impl App {
         }
     }
 
+    /// Keep the head row of `item` on its screen row, as `pin` does, and
+    /// show the body of the block at the draws that follow, until it shows
+    /// or the reader moves the view.
+    pub(super) fn unfold(&self, item: &Item) {
+        self.pin(item);
+        self.unfold.replace(self.pin.borrow().clone());
+    }
+
     /// Scroll a screen up or down.
     pub(super) fn page(&mut self, down: bool) {
         let page = usize::from(self.layout.borrow().area.height.saturating_sub(1)).max(1);
@@ -170,6 +178,7 @@ impl App {
     /// Scroll `lines` up or down from the screen the reader sees. A view
     /// that reaches the end follows what comes.
     pub(super) fn scroll_by(&mut self, lines: usize, down: bool) {
+        self.unfold.replace(None);
         let layout = self.layout.borrow();
         let bottom = layout.bottom();
         // The view as the next draw shows it: a scroll since the last draw

@@ -297,6 +297,39 @@ impl App {
         {
             top = head.saturating_sub(row);
         }
+        // The body of a block that the reader opened shows, also where it
+        // came after the open. A view that the head row holds moves up only
+        // as far as the head row allows.
+        let unfolding = self.unfold.borrow().clone();
+        if let Some((item, row)) = unfolding
+            && let Some(head) = blocks.start(&Block::Item(item.clone()))
+        {
+            // The body is the rows up to the next block that is not a part
+            // of the item.
+            let end = (head + 1..total)
+                .find(|at| {
+                    let row = &rows[*at];
+                    row.block.is_some()
+                        && row.item.as_ref() != Some(&item)
+                        && !row.parents.contains(&item)
+                })
+                .unwrap_or(total);
+            let held = head.saturating_sub(row);
+            let fit = |room: usize| held.max(head.min(end.saturating_sub(room)));
+            top = fit(height);
+            if height > 1 && self.new_lines_below(&blocks, top, height) {
+                top = fit(height - 1);
+            }
+            let loading = rows[head..end].iter().any(|row| {
+                row.line
+                    .spans
+                    .iter()
+                    .any(|span| span.content.contains("reading the "))
+            });
+            if !loading {
+                self.unfold.replace(None);
+            }
+        }
         if self.reveal_item.replace(false)
             && let Some((_, _, id)) = self.live_step()
             && let Some(at) = rows.iter().position(|row| {
