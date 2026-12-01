@@ -32,6 +32,8 @@ declare module "vitest/internal/browser" {
   interface BrowserCommands {
     /** Real mouse input by the driver (`vitest.browser.config.ts`). */
     pointer: (steps: PointerStep[]) => Promise<void>
+    /** Real touch input by the driver, in Chromium alone. */
+    touch: (steps: { type: "start" | "move" | "end"; x: number; y: number }[]) => Promise<void>
   }
 }
 
@@ -388,6 +390,27 @@ export async function scrollToShow(element: Element) {
 export async function scrollBy(by: number) {
   await dragScrollBar(transcript(), transcript().scrollTop + by)
   await frames()
+}
+
+/**
+ * The reader puts a finger on the middle of `box` and moves it down by `by`
+ * CSS pixels before lifting it: the browser scrolls the box up natively. In
+ * Chromium alone, as the driver gives touch there.
+ */
+export async function touchDrag(box: Element, by: number) {
+  const at = box.getBoundingClientRect()
+  const x = at.left + at.width / 2
+  const y = at.top + at.height / 3
+  const steps = 10
+  await commands.touch([
+    { type: "start", x, y },
+    ...Array.from({ length: steps }, (_, step) => ({
+      type: "move" as const,
+      x,
+      y: y + ((step + 1) * by) / steps,
+    })),
+    { type: "end", x, y: y + by },
+  ])
 }
 
 /**

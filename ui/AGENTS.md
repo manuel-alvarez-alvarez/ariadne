@@ -622,10 +622,13 @@ no switch and no URL parameter. It lives in
   of the rows (a `MutationObserver`) and each resize, before the frame
   paints. Only the reader's input stops or starts the follow: a wheel turn
   or a key up stops it before the box moves, as its wheel listener is not
-  passive. A move with no wheel turn, scroll key, press or `Tab` into the
-  box changes no follow state: in follow the end comes back. A plain click
-  grants nothing after its release; a press under which the box moved, as
-  on the scroll bar, does. `New output` comes from the
+  passive. A move with no input of the reader changes no follow state: in
+  follow the end comes back. A press or a touch on the box makes a move the
+  reader's while it lasts. For 500 ms after it, a wheel turn or a scroll key
+  grants a move in its own direction only; `Tab` into the box, a touch that
+  ends, and a press under which the box moved grant either direction. A
+  plain click grants nothing. A native touch scroll cancels its pointer, so
+  the module follows the touch events, not the pointer. `New output` comes from the
   stream's updates, never from measured pixels. The place of each transcript
   key stays in `console-view-state.ts`. WKWebView has no CSS scroll
   anchoring, so do not rely on `overflow-anchor`. The UI takes no scroll
@@ -634,7 +637,8 @@ no switch and no URL parameter. It lives in
   `transcript-hold` and `transcript-restore` (`.browser.test.tsx`). They move
   the view with real input: the wheel (`turnWheel`), keys, and the mouse
   through the `pointer` command of `vitest.browser.config.ts` (`pointer`,
-  `dragScrollBar` and `dragOver` in `src/test/browser-console.tsx`). The
+  `dragScrollBar` and `dragOver` in `src/test/browser-console.tsx`), and
+  native touch through its `touch` command (`touchDrag`), in Chromium alone. The
   headless browsers draw no scroll bar, so `dragScrollBar` presses and
   releases the real mouse on the edge of the box and moves the box between
   the two. A bare write of `scrollTop` in a test is the box's own move.

@@ -31,6 +31,7 @@ import {
   streamNow,
   streamStep,
   stubDaemon,
+  touchDrag,
   transcript,
   turnAtTop,
   turnWheel,
@@ -168,6 +169,29 @@ it.runIf(server.browser === "chromium")(
   },
 )
 
+it.runIf(server.browser === "chromium")(
+  "stops the follow on a touch that scrolls the view up",
+  async () => {
+    const { running } = await runningSession()
+
+    // The native scroll takes the touch over and cancels its pointer before the box moves.
+    await touchDrag(transcript(), 150)
+    // The fling of the touch goes on after the finger lifts: wait for the box to rest.
+    let rested = 0
+    for (let frame = 0; frame < 90 && rested < 3; frame += 1) {
+      const last = transcript().scrollTop
+      await frames(1)
+      rested = transcript().scrollTop === last ? rested + 1 : 0
+    }
+    expect(jump()).not.toBeNull()
+    expect(fromEnd()).toBeGreaterThan(50)
+
+    const top = transcript().scrollTop
+    await streamStep(running)
+    expectNear(transcript().scrollTop, top)
+  },
+)
+
 it("stops the follow when the reader opens a block or moves the cursor", async () => {
   const replies = stubDaemon()
   // Made in order: each id sorts after the ones made before it.
@@ -239,6 +263,22 @@ it("keeps the follow when the box moves up by itself just after a click on the t
   await dragOver(paragraph, 0)
   streamNow([{ op: "item_upsert", step: aToolStep(running.id) }])
   box.scrollTop -= 200
+  await frames()
+
+  expect(fromEnd()).toBeLessThan(1)
+  expect(jump()).toBeNull()
+})
+
+it("keeps the follow when a row takes the focus by itself just after a wheel turn down at the end", async () => {
+  await runningSession()
+  const box = transcript()
+
+  // A turn down at the end moves nothing, and gives no move up to the reader.
+  await turnWheel(100, 1, 2)
+  expect(fromEnd()).toBeLessThan(1)
+  const row = box.querySelector<HTMLElement>("article button")
+  if (!row) throw new Error("no row to focus")
+  row.focus()
   await frames()
 
   expect(fromEnd()).toBeLessThan(1)

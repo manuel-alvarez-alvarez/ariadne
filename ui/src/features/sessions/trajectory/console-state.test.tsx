@@ -134,12 +134,16 @@ function sizeLog(log: HTMLElement, state: { height: () => number; top: number })
 
 /**
  * The reader scrolls `log` to `top` with the wheel: only the reader's input
- * leaves the follow (spec 015, rule 96b). jsdom moves no box, so the test
- * sets the offset that the wheel turn gives.
+ * leaves the follow (spec 015, rule 96b), and a wheel turn makes a move in
+ * its own direction the reader's (rule 96c). jsdom moves no box and pins no
+ * end, so the reader first turns up to leave the follow, as from the end,
+ * then turns in the direction of the move, and the test sets the offset.
  */
 function readerScroll(log: HTMLElement, top: number) {
+  const from = log.scrollTop
   log.scrollTop = top
   fireEvent.wheel(log, { deltaY: -1 })
+  fireEvent.wheel(log, { deltaY: top < from ? -1 : 1 })
   fireEvent.scroll(log)
 }
 

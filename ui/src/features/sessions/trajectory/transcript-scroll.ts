@@ -134,8 +134,13 @@ export class TranscriptScroll {
   private revealing: { key: string; near: boolean; shown?: (node: Element) => void } | null = null
   /** A press of the reader in the box, from its start, and whether the box moved under it. */
   private press: { x: number; y: number; scrolled: boolean } | null = null
-  /** Until this time (`performance.now()`), a move of the box is the reader's. */
-  private readerUntil = 0
+  /**
+   * Until these times (`performance.now()`), a move of the box up, or down,
+   * is the reader's. A wheel turn or a key grants its own direction only.
+   */
+  private readerUntil = { up: 0, down: 0 }
+  /** A touch of the reader is on the box: the browser scrolls it natively, in either direction. */
+  private touching = false
   /** When the reader last pressed Tab: a focus that moves into the box then is the reader's. */
   private tabAt = Number.NEGATIVE_INFINITY
   /** Told when the reader's scroll comes within one view height of the top, or the rows fit the view. */
@@ -188,7 +193,8 @@ export class TranscriptScroll {
     this.load()
     // The reader's input on the last transcript does not move this one.
     this.press = null
-    this.readerUntil = 0
+    this.readerUntil = { up: 0, down: 0 }
+    this.touching = false
     this.tabAt = Number.NEGATIVE_INFINITY
     if (this.box) {
       this.top = this.box.scrollTop
@@ -282,6 +288,9 @@ export class TranscriptScroll {
     box.addEventListener("pointerdown", this.pressed, { signal })
     box.addEventListener("pointermove", this.dragged, { signal })
     box.addEventListener("focusin", this.focused, { signal })
+    box.addEventListener("touchstart", this.touched, { signal, passive: true })
+    window.addEventListener("touchend", this.untouched, { signal, capture: true })
+    window.addEventListener("touchcancel", this.untouched, { signal, capture: true })
     window.addEventListener("pointerup", this.released, { signal, capture: true })
     window.addEventListener("pointercancel", this.released, { signal, capture: true })
     window.addEventListener("keydown", this.tab, { signal, capture: true })
@@ -290,7 +299,7 @@ export class TranscriptScroll {
   private wheel = (event: WheelEvent) => {
     // A pinch is a zoom, not a scroll.
     if (event.deltaY === 0 || event.ctrlKey) return
-    this.readerUntil = performance.now() + READER_MS
+    this.grant(event.deltaY < 0 ? "up" : "down")
     if (event.deltaY < 0) this.leaveUp()
   }
 
@@ -298,7 +307,7 @@ export class TranscriptScroll {
     const up = event.key === " " ? event.shiftKey : SCROLL_KEYS[event.key]
     const target = event.target as Element
     if (up === undefined || target.closest("input, textarea, select, [contenteditable]")) return
-    this.readerUntil = performance.now() + READER_MS
+    this.grant(up ? "up" : "down")
     if (up) this.leaveUp()
   }
 
@@ -311,8 +320,7 @@ export class TranscriptScroll {
    * into view: the reader's move. A focus that a script gives is not.
    */
   private focused = () => {
-    const now = performance.now()
-    if (now - this.tabAt < READER_MS) this.readerUntil = now + READER_MS
+    if (performance.now() - this.tabAt < READER_MS) this.grant("both")
   }
 
   private pressed = (event: PointerEvent) => {
@@ -330,7 +338,29 @@ export class TranscriptScroll {
     this.press = null
     // A press that moved the box, as on the scroll bar, can tell of its last
     // move after the release. A plain click moved nothing, and grants nothing.
-    if (press.scrolled) this.readerUntil = performance.now() + READER_MS
+    if (press.scrolled) this.grant("both")
+  }
+
+  /**
+   * A touch on the box: a native touch scroll takes the gesture over and
+   * cancels the pointer before the box moves, so the touch itself, and its
+   * fling after it ends, is the reader's.
+   */
+  private touched = () => {
+    this.touching = true
+  }
+
+  private untouched = () => {
+    if (!this.touching) return
+    this.touching = false
+    this.grant("both")
+  }
+
+  /** The reader's input moves the box in `way` for a moment from now. */
+  private grant(way: "up" | "down" | "both") {
+    const until = performance.now() + READER_MS
+    if (way !== "down") this.readerUntil.up = until
+    if (way !== "up") this.readerUntil.down = until
   }
 
   /** True where a press moved more than 4 px and selected text in the box (rule 96i). */
@@ -352,8 +382,10 @@ export class TranscriptScroll {
     this.stop("reader scroll up")
   }
 
-  private readerActive(): boolean {
-    return this.press !== null || performance.now() < this.readerUntil
+  /** True where a move of the box up, or down, is the reader's. */
+  private readerActive(up: boolean): boolean {
+    if (this.press !== null || this.touching) return true
+    return performance.now() < (up ? this.readerUntil.up : this.readerUntil.down)
   }
 
   // ── The measures ────────────────────────────────────────────────────────
@@ -386,12 +418,12 @@ export class TranscriptScroll {
     const box = this.box
     if (!box) return
     const top = box.scrollTop
-    const reader = this.readerActive()
+    const up = top < this.top
+    const reader = this.readerActive(up)
     // A move under 1 px with no input of the reader is the box rounding its
     // offset. The reader's move counts at any size (rule 96b).
     if (top === this.top || (!reader && Math.abs(top - this.top) < SAME_PX)) return
     if (this.press) this.press.scrolled = true
-    const up = top < this.top
     // The end the reader scrolled to, by the rows of the last measure: rows
     // that grew in the same frame moved the end past it.
     const was = this.height - box.clientHeight - top
