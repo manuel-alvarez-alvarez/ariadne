@@ -424,6 +424,10 @@ Out: the daemon endpoints themselves (012).
     in front of its label, in the form and in the choice list of rule 94a.
     The keycap has a fixed width and tabular digits, so all labels start at one column,
     and it aligns to the first line of the label. A multi-select choice keeps its check box.
+    (`ui/src/features/sessions/console/choice-key.browser.test.tsx::starts every label of the form at one column and keeps the keycap on the first line`,
+    `::starts every label of the choice list at one column and keeps the keycap on the first line`,
+    `::reads on a selected choice button in the light theme`,
+    `::reads on a selected choice button in the dark theme`).
     A case-insensitive "(Recommended)" title suffix becomes a Recommended badge.
     A recommended choice and a selected choice look different: only a selected choice has the filled style.
     A single pick advances, or sends immediately on the last step.
