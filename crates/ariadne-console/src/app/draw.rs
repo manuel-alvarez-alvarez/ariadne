@@ -127,23 +127,23 @@ impl App {
             usize::from(layout.area.height).saturating_sub(usize::from(layout.sign.is_some()));
         let matches =
             |item: &Option<Item>| matches!(item, Some(Item::Step { step, .. }) if step == &id);
-        if !self.question_has_keys() {
-            let mut positions = layout
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| matches(item));
-            return positions.next().is_some_and(|(first, _)| {
-                let last = positions.next_back().map_or(first, |(at, _)| at);
-                first >= layout.top && last < layout.top + height
-            });
-        }
-        layout
+        let mut positions = layout
             .items
             .iter()
-            .skip(layout.top)
-            .take(height)
-            .any(matches)
+            .enumerate()
+            .filter(|(_, item)| matches(item));
+        // A live item with no row in this layout, as on another tab, is out of view.
+        let Some((first, _)) = positions.next() else {
+            return false;
+        };
+        let last = positions.next_back().map_or(first, |(at, _)| at);
+        let view = layout.top..layout.top + height;
+        // An item taller than the view is never whole in it: its first row
+        // in view is as far as a scroll to it can go.
+        match last - first >= height {
+            true => view.contains(&first),
+            false => view.contains(&first) && view.contains(&last),
+        }
     }
 
     /// Draw the whole screen.
@@ -217,9 +217,10 @@ impl App {
         self.layout.borrow_mut().strip = (strip_area.y, links.unwrap_or_default());
         self.draw_transcript(frame, transcript_area);
         self.layout.borrow_mut().item_waiting = None;
-        if self.live_step().is_some() && !self.live_item_visible() && transcript_area.height > 0 {
+        if self.live_waits() && !self.live_item_visible() && transcript_area.height > 0 {
             let mut smaller = transcript_area;
             smaller.height -= 1;
+            frame.render_widget(Clear, transcript_area);
             self.draw_transcript(frame, smaller);
             let y = transcript_area.y + transcript_area.height - 1;
             self.layout.borrow_mut().item_waiting = Some(y);

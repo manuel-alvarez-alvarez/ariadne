@@ -334,7 +334,18 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Tests: `ariadne-console::app::tests::permission_call_selection_and_offscreen_keys_use_the_shared_live_item`,
     `::the_live_permission_reveals_in_the_lane_of_its_call`.
     An open question takes answers in its transcript message (rule 38).
-    While the live question is off screen, a row above the input shows `◇ question waiting`.
+    While a row of the live question is out of view, a row above the input shows `◇ question waiting`. The same holds for a row of the live permission.
+    The row shows only then: while the whole live question or permission is in view, no waiting row shows.
+    An item taller than the transcript is never whole in view. Its first row in view ends the waiting row, so the key that scrolls to it is not asked twice.
+    The waiting row takes the last row of the transcript. The rows above it are drawn one time: no row shows twice, and no row holds characters of two lines.
+    The waiting row goes when the answer is sent, before the daemon holds the answer. A sent question takes no more keys. A sent permission stays drawn with its pick until the daemon marks it.
+    A question whose answer was refused waits again.
+    A live question or permission with no row in the open tab, as on a subagent tab, is out of view.
+    Tests: `ariadne-console::app::tests::a_waiting_question_draws_each_transcript_line_one_time`,
+    `::a_question_waits_while_any_of_its_rows_is_out_of_view_and_not_while_all_are_in`,
+    `::an_answer_that_is_sent_ends_the_waiting_line_and_the_input_hint`,
+    `::a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view`,
+    `::a_question_waits_while_a_subagent_tab_hides_it`.
     For a question that owns the keys (rule 38), the first answer key scrolls it into view.
     This key does not change the answer.
     The next key acts on the question. Typed text still comes from the input box.
@@ -353,7 +364,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Where the rule, the whole call and the picked option do not fit, the picker shows the rule, the start of the call and `the call does not fit · a taller terminal answers it` in the warning colour. Enter then sends nothing.
     The permission takes the keys of rule 12: Up, Down and a number pick, and Enter sends the option.
     Failed question reads retry at most three times per snapshot; a reconnect permits another attempt.
-    With a loaded question that owns the keys, the input placeholder says `Enter answers the question`.
+    With a loaded question that owns the keys, the input placeholder says `Enter answers the question`. It shows only while a question waits for an answer: once the answer is sent, the placeholder is the ordinary one.
     The question is the form of rule 38. The console reads its form from `GET /v1/sessions/{id}/questions`.
 49. The input zone holds the input box, the prompt history, the slash commands, the queued prompts and Ctrl-C.
     On a truncated trajectory, the host reads the prompt history through the pages of older turns of the trajectory (040), at most four pages of 50 turns.
