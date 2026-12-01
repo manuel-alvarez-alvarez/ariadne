@@ -2255,6 +2255,15 @@ impl Harness {
         .unwrap();
     }
 
+    /// The revision of the last fleet state this daemon made, as the store
+    /// keeps it (041).
+    pub(crate) async fn stored_fleet_revision(&self) -> i64 {
+        sqlx::query_scalar("SELECT fleet_revision FROM daemon_identity WHERE singleton = 1")
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+
     /// Name `host` as the host that runs `task`, as a far task does (037),
     /// without a push to that host.
     pub(crate) async fn task_runs_on_host(&self, task: &Task, host: &str) {

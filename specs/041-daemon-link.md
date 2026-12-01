@@ -524,6 +524,7 @@ marks of its part. The last of the three build tasks to land also sets
 - Rule 45: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks`.
 - Rule 46: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles`.
 - Rules 47 and 48: `fleet_state.rs::a_fleet_change_is_pushed_once_for_each_settle`
+  `::a_slow_push_does_not_mark_a_newer_revision_as_sent`,
   and `::a_change_outside_the_fleet_state_sends_no_push`.
 - Rule 49: `fleet_state.rs::a_failed_fleet_push_retries_with_the_newest_content`.
 - Rule 50: `fleet_state.rs::the_fleet_push_works_on_a_host_without_a_link_stream_or_a_digest`.

@@ -55,7 +55,8 @@ struct Work {
 
 /// What one push to one host ended in.
 enum Ended {
-    Sent,
+    /// The host took this revision: the one the push carried.
+    Sent(u64),
     /// The host does not take a fleet state: it has no part C.
     Unsupported,
     Failed(String),
@@ -178,12 +179,12 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
                 }
                 slot.in_flight = false;
                 match ended {
-                    Ended::Sent => {
+                    Ended::Sent(sent) => {
                         slot.failures = 0;
                         // The next push to this host starts a settle after
                         // this one ended, so two pushes are never closer.
                         slot.retry_at = Some(Instant::now() + settle);
-                        slot.sent = current.as_ref().map(|(_, revision)| *revision);
+                        slot.sent = Some(sent);
                     }
                     Ended::Unsupported => slot.unsupported = true,
                     Ended::Failed(error) => {
@@ -345,7 +346,7 @@ async fn push(client: &Client, state: &FleetStateDto) -> Ended {
         .put_json::<serde_json::Value, _>("/v1/fleet", state)
         .await
     {
-        Ok(_) => Ended::Sent,
+        Ok(_) => Ended::Sent(state.revision),
         Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {
             Ended::Unsupported
         }

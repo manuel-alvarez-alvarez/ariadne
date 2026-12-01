@@ -4,7 +4,7 @@
 //! wire that records and can refuse what the source sends, and the source,
 //! whose one `direct` host `far` is that port.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,9 @@ struct Wire {
     puts: Arc<Mutex<Vec<(Instant, Value)>>>,
     /// How many of the next pushes to refuse with `503`.
     refuse: Arc<AtomicUsize>,
+    /// While set, the next push waits at the wire for `release`.
+    hold: Arc<AtomicBool>,
+    release: Arc<tokio::sync::Notify>,
     /// How many times the source read the capabilities.
     protocol_reads: Arc<AtomicUsize>,
     /// The capabilities to answer, in place of the host's own.
@@ -81,6 +84,9 @@ fn serve(host: &Harness, listener: tokio::net::TcpListener, wire: &Wire) {
                         .lock()
                         .unwrap()
                         .push((Instant::now(), serde_json::from_slice(&bytes).unwrap()));
+                    if wire.hold.swap(false, Ordering::SeqCst) {
+                        wire.release.notified().await;
+                    }
                     let refused = wire
                         .refuse
                         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -616,4 +622,34 @@ async fn a_changed_fleet_state_publishes_fleet_updated() {
     };
     assert_eq!(state.source.daemon_id, "s");
     assert_eq!(state.revision, 1);
+}
+
+#[tokio::test]
+async fn a_slow_push_does_not_mark_a_newer_revision_as_sent() {
+    let (host, source, wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    wire.hold.store(true, Ordering::SeqCst);
+    source.state.hosts.start();
+    eventually(TIMEOUT, "the first push to wait at the wire", || async {
+        wire.count() == 1
+    })
+    .await;
+    let carried = wire.bodies()[0]["revision"].as_i64().unwrap();
+    // A newer content, read while the first push is still in flight.
+    source.task_on(&goal, &repo, "Newer", test_pin()).await;
+    eventually(TIMEOUT, "the source to keep a newer revision", || async {
+        source.stored_fleet_revision().await > carried
+    })
+    .await;
+    wire.release.notify_one();
+    let state = eventually_some(TIMEOUT, "the newer content on the host", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        state
+            .tasks
+            .iter()
+            .any(|t| t.title == "Newer")
+            .then_some(state)
+    })
+    .await;
+    assert!(state.revision > carried as u64);
 }
