@@ -857,10 +857,15 @@ picker, the Hosts screen and one stream per host — is spec
      workspace. `run/clones` must be a real directory, or the clone fails with `502` and writes nothing in the
      workspace. The attempt holds its staging directory open, and writes its own files through that
      descriptor. Child processes reach it through the descriptor on Linux, and by its path in `run/clones`
-     elsewhere. Where `run/clones` is on another file system than `~/workspace`, the finished clone is copied
+     elsewhere. Where the rename of the finished clone into the workspace answers `EXDEV`, the clone is copied
      into a staging directory of its own made in the verified workspace, through descriptors only: no link is
-     followed, a link is copied as a link, and file modes are kept. The copy is then published as below, and its
-     staging directory goes in each case.
+     followed, a link is copied as a link, and each file and directory takes the exact mode of its source, so
+     Git sees a clean checkout. The copy is then published as below, and its staging directory goes in each case.
+     One blocking operation owns the staging directory of the clone from its publication on: it renames or
+     copies, publishes, and removes both staging directories. A request cut off meanwhile leaves that operation
+     to end; nothing else removes its source.
+     Publication checks that the workspace path still names the verified directory before the rename, after a
+     copy, and after the rename. A changed path answers `409`, and nothing is registered.
      A removal empties a staging directory through its own descriptor, so no content of another directory is
      removed. It then removes the name only while that name still names the same directory. POSIX has no
      removal of a name by identity: in the instant between that check and the removal, a same-user process
@@ -922,7 +927,10 @@ picker, the Hosts screen and one stream per host — is spec
   `::an_empty_directory_made_at_the_destination_during_the_clone_is_not_replaced` prove the anchored publication.
   `hosts/clone.rs::tests::an_attempt_cut_off_ends_its_processes_and_removes_its_staging` proves the cut-off request.
   `hosts/clone.rs::tests::a_staging_directory_replaced_meanwhile_is_not_removed` proves the bound removal.
-  `hosts/clone.rs::tests::a_copied_checkout_keeps_its_files_modes_and_links` proves the copy across file systems.
+  `hosts/clone.rs::tests::a_rename_across_file_systems_falls_back_to_a_copy_with_a_clean_checkout` proves the
+  fallback on `EXDEV`, exact modes, links and a clean Git status, through a rename seam that answers `EXDEV`.
+  `hosts/clone.rs::tests::a_workspace_moved_during_the_copy_is_not_published` proves the check after a copy.
+  `hosts/clone.rs::tests::a_publication_cut_off_during_the_copy_still_publishes_whole` proves the ownership.
   `host_sync.rs::a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing` proves the staging root rule.
   `host_sync.rs::a_remote_with_several_urls_is_cloned_from_its_first` and
   `::a_checkout_whose_first_url_names_another_repository_is_not_taken` prove the first URL.
