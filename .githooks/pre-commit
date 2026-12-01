@@ -74,7 +74,12 @@ else
                 ;;
             dashboard)
                 run_dashboard=1
-                dashboard_files[${#dashboard_files[@]}]="${f#ui/dashboard/}"
+                # Biome ignores npm's lockfile, and an explicit check of an
+                # ignored path is an error, so leave it for typecheck alone.
+                case "${f#ui/dashboard/}" in
+                    package-lock.json) ;;
+                    *) dashboard_files[${#dashboard_files[@]}]="${f#ui/dashboard/}" ;;
+                esac
                 ;;
             tauri) run_tauri=1 ;;
         esac
