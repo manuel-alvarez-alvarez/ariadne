@@ -39,6 +39,7 @@ mod clone;
 pub(crate) use clone::{CloneRefusal, clone_into_workspace};
 mod setup;
 pub(crate) use setup::{DiscardError, SkipError};
+mod fleet;
 mod sync;
 
 /// The longest wait between two starts of one forward.
@@ -243,6 +244,11 @@ impl Hosts {
             let events = self.0.events.subscribe();
             let inner = self.0.clone();
             tasks.push(tokio::spawn(sync::run(inner, index, events)));
+        }
+        // The root of the hosts has none of its own: its children hold them.
+        if self.0.cfg.hosts.is_empty() {
+            let events = self.0.events.subscribe();
+            tasks.push(tokio::spawn(fleet::run(self.clone(), events)));
         }
         let mut asked = self.0.asked.lock().unwrap();
         for (index, (_, host)) in self.0.cfg.hosts.iter().enumerate() {

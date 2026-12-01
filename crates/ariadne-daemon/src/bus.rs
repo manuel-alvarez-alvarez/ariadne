@@ -154,6 +154,11 @@ impl EventBus {
         self.publish(unscoped(DomainEvent::HostDeleted(host)));
     }
 
+    /// Publish the fleet state a source pushed to this host (041).
+    pub fn fleet_updated(&self, state: ariadne_api::fleet::FleetStateDto) {
+        self.publish(unscoped(DomainEvent::FleetUpdated(state)));
+    }
+
     pub fn host_updated(&self, host: ariadne_api::hosts::HostDto) {
         self.publish(unscoped(DomainEvent::HostUpdated(host)));
     }

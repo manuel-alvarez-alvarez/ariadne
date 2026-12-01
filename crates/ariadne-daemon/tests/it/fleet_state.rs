@@ -1,0 +1,619 @@
+//! The read-only fleet state that a source pushes to each host (041, part C).
+//!
+//! Two harness daemons: the host, served on a loopback TCP port behind a
+//! wire that records and can refuse what the source sends, and the source,
+//! whose one `direct` host `far` is that port.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::common::{
+    Harness, QUIET, RUNS_OUT, TIMEOUT, assert_quiet, eventually, eventually_some, get, harness,
+    next_event, put_json, roomy_hardware, test_pin,
+};
+use ariadne_api::fleet::{FleetStateDto, FleetStatesResponse, ReceivedFleetStateDto};
+use ariadne_api::hosts::{HostDto, SyncState};
+use ariadne_api::stream::DomainEvent;
+use ariadne_core::GoalStatus;
+use ariadne_daemon::timeouts::Timeouts;
+use ariadne_store::{Store, TaskUpdate};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use serde_json::{Value, json};
+
+/// The shortest wait between two pushes in these tests.
+const SETTLE: Duration = RUNS_OUT;
+
+/// What stands in front of the host: it records each `PUT /v1/fleet`, and it
+/// can refuse some of them or name other capabilities.
+#[derive(Clone, Default)]
+struct Wire {
+    /// Each push that reached the wire: when, and its body.
+    puts: Arc<Mutex<Vec<(Instant, Value)>>>,
+    /// How many of the next pushes to refuse with `503`.
+    refuse: Arc<AtomicUsize>,
+    /// How many times the source read the capabilities.
+    protocol_reads: Arc<AtomicUsize>,
+    /// The capabilities to answer, in place of the host's own.
+    capabilities: Arc<Mutex<Option<Vec<String>>>>,
+}
+
+impl Wire {
+    fn bodies(&self) -> Vec<Value> {
+        self.puts
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, b)| b.clone())
+            .collect()
+    }
+
+    fn count(&self) -> usize {
+        self.puts.lock().unwrap().len()
+    }
+}
+
+fn serve(host: &Harness, listener: tokio::net::TcpListener, wire: &Wire) {
+    let wire = wire.clone();
+    let router = host.router.clone().layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let wire = wire.clone();
+            async move {
+                let path = request.uri().path().to_string();
+                if path == "/v1/remote-tasks/protocol" {
+                    wire.protocol_reads.fetch_add(1, Ordering::SeqCst);
+                }
+                if path == "/v1/remote-tasks/protocol"
+                    && let Some(capabilities) = wire.capabilities.lock().unwrap().clone()
+                {
+                    return axum::Json(json!({
+                        "capabilities": capabilities,
+                        "protocol": "remote-tasks-v1",
+                        "daemon_id": "host",
+                    }))
+                    .into_response();
+                }
+                if path == "/v1/fleet" && request.method() == axum::http::Method::PUT {
+                    let (parts, body) = request.into_parts();
+                    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                    wire.puts
+                        .lock()
+                        .unwrap()
+                        .push((Instant::now(), serde_json::from_slice(&bytes).unwrap()));
+                    let refused = wire
+                        .refuse
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok();
+                    if refused {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    let request = axum::extract::Request::from_parts(parts, bytes.into());
+                    return next.run(request).await;
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+}
+
+/// A source whose host `far` is `endpoint`. Its hosts are not started.
+async fn source(endpoint: &str) -> (Harness, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("host-fixture.toml"),
+        format!("[hosts.far]\nendpoint = \"{endpoint}\"\n"),
+    )
+    .unwrap();
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    let h = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(Timeouts {
+            host_sync_retry: SETTLE,
+            fleet_settle: SETTLE,
+            host_unanswered: TIMEOUT,
+            host_check: RUNS_OUT / 10,
+            ..Timeouts::default()
+        })
+        .await;
+    (h, dir)
+}
+
+/// The host behind a wire, and a source that points at it.
+async fn pair() -> (Harness, Harness, Wire, tempfile::TempDir) {
+    let host = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let wire = Wire::default();
+    serve(&host, listener, &wire);
+    let (source, dir) = source(&format!("http://{address}")).await;
+    (host, source, wire, dir)
+}
+
+async fn states(host: &Harness) -> Vec<ReceivedFleetStateDto> {
+    host.get::<FleetStatesResponse>("/v1/fleet").await.states
+}
+
+/// The state the host keeps of the source, once it keeps one.
+async fn state_of_source(host: &Harness) -> ReceivedFleetStateDto {
+    eventually_some(TIMEOUT, "the host to keep a fleet state", || async {
+        states(host).await.into_iter().next()
+    })
+    .await
+}
+
+fn keys(value: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    keys
+}
+
+fn names(keys: &[&str]) -> Vec<String> {
+    keys.iter().map(|k| (*k).to_string()).collect()
+}
+
+#[tokio::test]
+async fn an_old_host_gets_no_fleet_push() {
+    let (_host, source, wire, _dir) = pair().await;
+    *wire.capabilities.lock().unwrap() = Some(vec!["goal-less-tasks-v1".into()]);
+    let (_, repo) = source.goal().await;
+    source.state.hosts.start();
+    // The source asks for the capabilities before it pushes: once it has
+    // read them, a push would follow at once.
+    eventually(TIMEOUT, "the source to read the capabilities", || async {
+        wire.protocol_reads.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+    assert_quiet(async || assert_eq!(wire.count(), 0)).await;
+    // Nor does a later change send one.
+    let _ = source.goal_on(&repo, test_pin()).await;
+    assert_quiet(async || assert_eq!(wire.count(), 0)).await;
+}
+
+#[tokio::test]
+async fn a_ready_host_gets_the_fleet_state_of_its_source() {
+    let (host, source, wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    let local_task = source
+        .task_on(&goal, &repo, "Build it here", test_pin())
+        .await;
+    let far_task = source
+        .task_on(&goal, &repo, "Build it there", test_pin())
+        .await;
+    source.task_runs_on_host(&far_task, "far").await;
+    source.state.hosts.start();
+    let kept = state_of_source(&host).await;
+    let state = kept.state;
+    assert_eq!(
+        state.source.daemon_id,
+        source.store.daemon_id().await.unwrap()
+    );
+    assert_eq!(state.source.version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(state.you, "far");
+    assert!(state.revision >= 1);
+    assert_eq!(
+        state
+            .hosts
+            .iter()
+            .map(|h| h.name.as_str())
+            .collect::<Vec<_>>(),
+        ["local", "far"]
+    );
+    assert_eq!(state.goals.len(), 1);
+    assert_eq!(state.goals[0].id, goal.id);
+    assert_eq!(state.goals[0].title, "Ship the UI");
+    assert_eq!(state.goals[0].status, GoalStatus::Planning);
+    let host_of = |id: &str| {
+        state
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap_or_else(|| panic!("task {id} in the fleet state"))
+            .host
+            .clone()
+    };
+    assert_eq!(host_of(&local_task.id), "local");
+    assert_eq!(host_of(&far_task.id), "far");
+    assert_eq!(state.tasks.len(), 2);
+    assert!(!state.truncated);
+    // The host stamps the time of receipt. The source does not send it.
+    assert!(chrono::DateTime::parse_from_rfc3339(&kept.received_at).is_ok());
+    assert!(wire.bodies().iter().all(|b| b.get("received_at").is_none()));
+}
+
+#[tokio::test]
+async fn a_restarted_source_with_an_earlier_clock_sends_a_higher_revision() {
+    // A restart is a new open of the same database. The revision is a
+    // counter in the store, so no clock decides it.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.db");
+    let store = Store::open(&path).await.unwrap();
+    let first = store.fleet_revision("one").await.unwrap();
+    assert_eq!(store.fleet_revision("one").await.unwrap(), first);
+    drop(store);
+    let reopened = Store::open(&path).await.unwrap();
+    assert_eq!(reopened.fleet_revision("one").await.unwrap(), first);
+    let second = reopened.fleet_revision("two").await.unwrap();
+    assert_eq!(second, first + 1);
+}
+
+#[tokio::test]
+async fn the_fleet_state_carries_no_raw_stats_paths_or_session_content() {
+    let (host, source, wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    let _ = source.task_on(&goal, &repo, "A task", test_pin()).await;
+    source.state.hosts.start();
+    let _ = state_of_source(&host).await;
+    let body = wire.bodies().pop().unwrap();
+    assert_eq!(
+        keys(&body),
+        names(&[
+            "goals",
+            "hosts",
+            "revision",
+            "source",
+            "tasks",
+            "truncated",
+            "you"
+        ])
+    );
+    assert_eq!(keys(&body["source"]), names(&["daemon_id", "version"]));
+    assert_eq!(
+        keys(&body["hosts"][0]),
+        names(&[
+            "color",
+            "held",
+            "held_reason",
+            "kind",
+            "name",
+            "pressure",
+            "status",
+            "sync_state"
+        ])
+    );
+    assert_eq!(keys(&body["goals"][0]), names(&["id", "status", "title"]));
+    assert_eq!(
+        keys(&body["tasks"][0]),
+        names(&["goal_id", "host", "id", "status", "title"])
+    );
+}
+
+#[tokio::test]
+async fn an_ended_goal_leaves_the_fleet_state_with_its_tasks() {
+    let (host, source, _wire, _dir) = pair().await;
+    let (ended, repo) = source.goal().await;
+    let _ = source
+        .task_on(&ended, &repo, "Ends with its goal", test_pin())
+        .await;
+    let open = source.goal_on(&repo, test_pin()).await;
+    let _ = source.task_on(&open, &repo, "Stays", test_pin()).await;
+    source.state.hosts.start();
+    let first = state_of_source(&host).await.state;
+    assert_eq!(first.goals.len(), 2);
+    assert_eq!(first.tasks.len(), 2);
+    source
+        .store
+        .set_goal_status(&ended.id, GoalStatus::Cancelled)
+        .await
+        .unwrap();
+    let after = eventually_some(TIMEOUT, "the ended goal to leave", || async {
+        let state = state_of_source(&host).await.state;
+        (state.goals.len() == 1).then_some(state)
+    })
+    .await;
+    assert_eq!(after.goals[0].id, open.id);
+    assert_eq!(after.tasks.len(), 1);
+    assert_eq!(after.tasks[0].title, "Stays");
+}
+
+#[tokio::test]
+async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
+    let (host, source, _wire, _dir) = pair().await;
+    let (first, repo) = source.goal().await;
+    for _ in 0..100 {
+        source.goal_on(&repo, test_pin()).await;
+    }
+    let long = "x".repeat(300);
+    for i in 0..501 {
+        let title = if i == 500 {
+            long.clone()
+        } else {
+            format!("task {i}")
+        };
+        source.task_on(&first, &repo, &title, test_pin()).await;
+    }
+    source.state.hosts.start();
+    let state = state_of_source(&host).await.state;
+    assert_eq!(state.goals.len(), 100);
+    assert_eq!(state.tasks.len(), 500);
+    assert!(state.truncated);
+    // The goal and the task that changed first are the ones left out.
+    assert!(state.goals.iter().all(|g| g.id != first.id));
+    assert!(state.tasks.iter().all(|t| t.title != "task 0"));
+    let cut = state
+        .tasks
+        .iter()
+        .find(|t| t.title.starts_with("xxx"))
+        .unwrap();
+    assert_eq!(cut.title.chars().count(), 120);
+}
+
+#[tokio::test]
+async fn a_fleet_change_is_pushed_once_for_each_settle() {
+    let (host, source, wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    source.state.hosts.start();
+    let _ = state_of_source(&host).await;
+    let before = wire.count();
+    let mut last = String::new();
+    for i in 0..8 {
+        last = format!("burst {i}");
+        source.task_on(&goal, &repo, &last, test_pin()).await;
+    }
+    eventually(TIMEOUT, "the newest content on the host", || async {
+        states(&host).await[0]
+            .state
+            .tasks
+            .iter()
+            .any(|t| t.title == last)
+    })
+    .await;
+    let puts = wire.puts.lock().unwrap().clone();
+    let burst = &puts[before..];
+    assert!(
+        burst.len() < 8,
+        "a burst of 8 changes sent {} pushes",
+        burst.len()
+    );
+    for pair in puts.windows(2) {
+        assert!(
+            pair[1].0 - pair[0].0 >= SETTLE - Duration::from_millis(50),
+            "two pushes came within a settle"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_change_outside_the_fleet_state_sends_no_push() {
+    let (host, source, wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    let task = source.task_on(&goal, &repo, "Same title", test_pin()).await;
+    source.state.hosts.start();
+    // The sync of the host is part of the content: wait for it to settle.
+    let first = eventually_some(TIMEOUT, "the host in sync in its fleet state", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        let far = state.hosts.iter().find(|h| h.name == "far")?;
+        (far.sync_state == SyncState::InSync).then_some(state)
+    })
+    .await;
+    let before = wire.count();
+    // The description is no field of the fleet state.
+    source
+        .store
+        .update_task(
+            &task.id,
+            TaskUpdate {
+                description: Some("another description".into()),
+                ..TaskUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    // A change that the state holds, as the proof that the one before it
+    // was seen and sent nothing: the pusher takes the changes in order.
+    source
+        .store
+        .update_task(
+            &task.id,
+            TaskUpdate {
+                title: Some("Another title".into()),
+                ..TaskUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    let after = eventually_some(TIMEOUT, "the new title on the host", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        state
+            .tasks
+            .iter()
+            .any(|t| t.title == "Another title")
+            .then_some(state)
+    })
+    .await;
+    assert_eq!(wire.count(), before + 1);
+    assert_eq!(after.revision, first.revision + 1);
+}
+
+#[tokio::test]
+async fn a_failed_fleet_push_retries_with_the_newest_content() {
+    let (host, source, wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    wire.refuse.store(2, Ordering::SeqCst);
+    source.state.hosts.start();
+    eventually(TIMEOUT, "the first push to be refused", || async {
+        wire.count() >= 1
+    })
+    .await;
+    // A newer content, while the failed push waits for its retry.
+    source.task_on(&goal, &repo, "Newest", test_pin()).await;
+    let state = eventually_some(TIMEOUT, "the retry to reach the host", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        state
+            .tasks
+            .iter()
+            .any(|t| t.title == "Newest")
+            .then_some(state)
+    })
+    .await;
+    assert!(wire.count() >= 3);
+    let last = wire.bodies().pop().unwrap();
+    assert_eq!(last["revision"], json!(state.revision));
+    // The failure moved no `sync.state`.
+    let hosts: Vec<HostDto> = source.get("/v1/hosts").await;
+    assert_ne!(hosts[1].sync.state, SyncState::Failed);
+    assert!(hosts[1].sync.error.is_none());
+}
+
+#[tokio::test]
+async fn the_fleet_push_works_on_a_host_without_a_link_stream_or_a_digest() {
+    let (host, source, wire, _dir) = pair().await;
+    *wire.capabilities.lock().unwrap() = Some(vec!["fleet-state-v1".into()]);
+    let _ = source.goal().await;
+    source.state.hosts.start();
+    let state = state_of_source(&host).await.state;
+    assert_eq!(state.goals.len(), 1);
+}
+
+#[tokio::test]
+async fn an_older_revision_changes_nothing() {
+    let host = harness().await;
+    let state = |revision: u64, title: &str| FleetStateDto {
+        source: ariadne_api::fleet::FleetSourceDto {
+            daemon_id: "source-one".into(),
+            version: "1.0.0".into(),
+        },
+        revision,
+        you: "far".into(),
+        hosts: vec![],
+        goals: vec![ariadne_api::fleet::FleetGoalDto {
+            id: "g".into(),
+            title: title.into(),
+            status: GoalStatus::Active,
+        }],
+        tasks: vec![],
+        truncated: false,
+    };
+    let put = |s: &FleetStateDto| put_json("/v1/fleet", serde_json::to_value(s).unwrap());
+    let five: ReceivedFleetStateDto = host.json(put(&state(5, "five")), StatusCode::OK).await;
+    let mut events = host.bus.subscribe();
+    let older: ReceivedFleetStateDto = host.json(put(&state(4, "four")), StatusCode::OK).await;
+    let equal: ReceivedFleetStateDto = host.json(put(&state(5, "again")), StatusCode::OK).await;
+    assert_eq!(older.state.goals[0].title, "five");
+    assert_eq!(equal.state.goals[0].title, "five");
+    // A push of the same revision does not move the time of receipt.
+    assert_eq!(equal.received_at, five.received_at);
+    assert_eq!(states(&host).await.len(), 1);
+    assert_eq!(states(&host).await[0].state.revision, 5);
+    // A second source keeps a state of its own.
+    let mut other = state(1, "other");
+    other.source.daemon_id = "source-two".into();
+    let _: ReceivedFleetStateDto = host.json(put(&other), StatusCode::OK).await;
+    let kept = states(&host).await;
+    assert_eq!(
+        kept.iter()
+            .map(|s| s.state.source.daemon_id.as_str())
+            .collect::<Vec<_>>(),
+        ["source-one", "source-two"]
+    );
+    // The refused pushes published nothing.
+    let seen = tokio::time::timeout(
+        QUIET,
+        next_event(&mut events, |e| matches!(e.event, DomainEvent::FleetUpdated(ref f) if f.source.daemon_id == "source-one")),
+    )
+    .await;
+    assert!(seen.is_err());
+}
+
+#[tokio::test]
+async fn a_restarted_host_keeps_its_fleet_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let pushed = FleetStateDto {
+        source: ariadne_api::fleet::FleetSourceDto {
+            daemon_id: "source-one".into(),
+            version: "1.0.0".into(),
+        },
+        revision: 7,
+        you: "far".into(),
+        hosts: vec![],
+        goals: vec![],
+        tasks: vec![],
+        truncated: false,
+    };
+    let first = ariadne_daemon::fleet::FleetStates::open(home);
+    assert!(first.list().states.is_empty());
+    let (kept, changed) = first.put(pushed.clone()).unwrap();
+    assert!(changed);
+    drop(first);
+    let restarted = ariadne_daemon::fleet::FleetStates::open(home);
+    let after = restarted.list().states;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].state, pushed);
+    assert_eq!(after[0].received_at, kept.received_at);
+    assert!(home.join("fleet.json").exists());
+}
+
+#[tokio::test]
+async fn the_fleet_route_is_read_only_for_agents() {
+    let host = harness().await;
+    let body = json!({
+        "source": {"daemon_id": "s", "version": "1"}, "revision": 1, "you": "far",
+        "hosts": [], "goals": [], "tasks": [], "truncated": false
+    });
+    // A request with a session header is refused.
+    let request = axum::http::Request::builder()
+        .method("PUT")
+        .uri("/v1/fleet")
+        .header("content-type", "application/json")
+        .header(ariadne_api::SESSION_HEADER, "some-session")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap();
+    let (status, _) = host.send(request).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(states(&host).await.is_empty());
+    // No other method writes it.
+    for method in ["POST", "PATCH", "DELETE"] {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri("/v1/fleet")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let (status, _) = host.send(request).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+    }
+    // It answers an empty list where no source has pushed.
+    let (status, bytes) = host.send(get("/v1/fleet")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"states": []})
+    );
+}
+
+#[tokio::test]
+async fn openapi_carries_the_fleet_routes() {
+    let h = harness().await;
+    let value: Value = h.get("/api-docs/openapi.json").await;
+    assert!(value["paths"]["/v1/fleet"]["get"].is_object());
+    assert!(value["paths"]["/v1/fleet"]["put"].is_object());
+    assert!(value["components"]["schemas"]["FleetStateDto"].is_object());
+    assert!(value["components"]["schemas"]["ReceivedFleetStateDto"].is_object());
+}
+
+#[tokio::test]
+async fn a_changed_fleet_state_publishes_fleet_updated() {
+    let host = harness().await;
+    let mut events = host.bus.subscribe();
+    let body = json!({
+        "source": {"daemon_id": "s", "version": "1"}, "revision": 1, "you": "far",
+        "hosts": [], "goals": [], "tasks": [], "truncated": false
+    });
+    let _: ReceivedFleetStateDto = host.json(put_json("/v1/fleet", body), StatusCode::OK).await;
+    let event = next_event(&mut events, |e| {
+        matches!(e.event, DomainEvent::FleetUpdated(_))
+    })
+    .await;
+    assert_eq!(event.event.kind(), "fleet_updated");
+    assert!(event.goal_id.is_none() && event.task_id.is_none());
+    let DomainEvent::FleetUpdated(state) = event.event else {
+        unreachable!()
+    };
+    assert_eq!(state.source.daemon_id, "s");
+    assert_eq!(state.revision, 1);
+}

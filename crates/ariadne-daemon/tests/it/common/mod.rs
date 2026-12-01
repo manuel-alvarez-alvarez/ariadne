@@ -671,6 +671,7 @@ impl HarnessBuilder {
             reply_locks: Default::default(),
             source_posts: Default::default(),
             closing: Default::default(),
+            fleet: Arc::new(ariadne_daemon::fleet::FleetStates::open(&launcher.cfg.root)),
             trajectories: Default::default(),
         };
         // Lazy: most tests never write behind the store's back, and a
@@ -2252,6 +2253,17 @@ impl Harness {
         .execute(&self.db)
         .await
         .unwrap();
+    }
+
+    /// Name `host` as the host that runs `task`, as a far task does (037),
+    /// without a push to that host.
+    pub(crate) async fn task_runs_on_host(&self, task: &Task, host: &str) {
+        sqlx::query("UPDATE tasks SET host = ? WHERE id = ?")
+            .bind(host)
+            .bind(&task.id)
+            .execute(&self.db)
+            .await
+            .unwrap();
     }
 
     /// Move the task row onto `step`: the rest of the move
