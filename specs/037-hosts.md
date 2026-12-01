@@ -16,6 +16,7 @@ tests:
   - crates/ariadne-daemon/tests/it/portable_config.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
+  - crates/ariadne-daemon/tests/it/tunnel.rs
   - crates/ariadne-daemon/tests/it/host_health.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
@@ -1137,8 +1138,13 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::ai_failure_diagnosis_reaches_the_host_and_applies_there`).
 - Rules 26 and 121
   (`host_sync.rs::a_repository_takes_the_webhook_switch_and_the_poll_interval`).
-- Rules 122 and 124
+- Rule 122
   (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`).
+- Rule 124: the host opens its own channel and registers its own hook and secret,
+  and the payload holds the switch alone
+  (`tunnel.rs::a_host_with_the_tunnel_on_opens_its_own_channel_and_registers_its_own_hook`).
+- Rule 23, the order of the full push
+  (`host_sync.rs::the_full_push_sends_the_settings_in_the_stated_order`).
 - Rule 125 (`hosts.rs::tests::every_command_declares_one_kind`,
   `::a_tunnel_switch_is_a_synced_setting_and_the_bare_tunnel_a_read`).
 - Rule 26

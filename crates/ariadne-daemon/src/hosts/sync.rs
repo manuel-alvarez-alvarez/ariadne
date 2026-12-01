@@ -595,7 +595,8 @@ impl Pusher<'_> {
     /// A push of each item, in the order one item can need another: skills
     /// before the workflows that name them, workflows before the
     /// repositories that default to them, and repositories before their
-    /// learned permissions.
+    /// learned permissions. The settings follow in the order of spec 037,
+    /// rule 23: models, dashboards, tunnel, AI permissions, configuration.
     async fn everything(&mut self) -> Result<Vec<Push>, String> {
         let store = &self.inner.store;
         let local = |error: ariadne_store::StoreError| format!("reading the local store: {error}");
@@ -610,6 +611,14 @@ impl Pusher<'_> {
         for row in store.list_learned_permissions(None).await.map_err(local)? {
             pushes.push(Push::Learned(learned_permission_dto(row)));
         }
+        pushes.push(Push::Models);
+        self.models_resend = true;
+        for dashboard in store.list_dashboards().await.map_err(local)? {
+            pushes.push(Push::Dashboard(dashboard_dto(dashboard)));
+        }
+        let tunnel = store.forge_settings().await.map_err(local)?.tunnel_enabled;
+        self.last_tunnel = None;
+        pushes.push(Push::Tunnel(tunnel));
         let settings = store.ai_permission_settings().await.map_err(local)?;
         let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
             .map_err(|error| format!("reading the local AI flavour: {error}"))?;
@@ -621,14 +630,6 @@ impl Pusher<'_> {
                 .then_some((settings.allow_threshold, settings.deny_threshold)),
             flavour,
         }));
-        pushes.push(Push::Models);
-        self.models_resend = true;
-        for dashboard in store.list_dashboards().await.map_err(local)? {
-            pushes.push(Push::Dashboard(dashboard_dto(dashboard)));
-        }
-        let tunnel = store.forge_settings().await.map_err(local)?.tunnel_enabled;
-        self.last_tunnel = None;
-        pushes.push(Push::Tunnel(tunnel));
         pushes.push(Push::Config);
         Ok(pushes)
     }

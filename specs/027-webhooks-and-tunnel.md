@@ -347,7 +347,8 @@ A disabled integration has no worker, regardless of its retained hook status.
   `settings-dialog.test.tsx::SettingsDialog > says what the tunnel is for, shows its state, and its switch turns it off and on`,
   `::says why a tunnel that is on is down`.
 - Rule 26: the local switch reaches the host, and no channel goes with it
-  (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`).
+  (`host_sync.rs::the_tunnel_switch_reaches_the_host_without_a_channel`,
+  `tunnel.rs::a_host_with_the_tunnel_on_opens_its_own_channel_and_registers_its_own_hook`).
 - `forge_settings_updated` replaces the cached tunnel:
   `dispatch.test.ts::replaces the cached tunnel whole, so a screen that read up reads off`.
 

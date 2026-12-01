@@ -1676,3 +1676,54 @@ async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
     .await;
     local.state.hosts.shutdown().await;
 }
+
+/// The full push sends the settings in the order of rule 23: models,
+/// dashboards, the tunnel switch, the AI permissions, then the configuration.
+#[tokio::test]
+async fn the_full_push_sends_the_settings_in_the_stated_order() {
+    use ariadne_core::models::ModelRank;
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let router = far.router.clone().layer(axum::middleware::from_fn({
+        let seen = seen.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let seen = seen.clone();
+            async move {
+                if request.method() != axum::http::Method::GET {
+                    seen.lock().unwrap().push(format!(
+                        "{} {}",
+                        request.method(),
+                        request.uri().path()
+                    ));
+                }
+                next.run(request).await
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    local
+        .store
+        .set_model_rank(MODEL, Some(ModelRank::Fast))
+        .await
+        .unwrap();
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let seen = seen.lock().unwrap().clone();
+    let at = |prefix: &str| {
+        seen.iter()
+            .position(|request| request.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix} in {seen:?}"))
+    };
+    let order = [
+        at("PUT /v1/models/sync"),
+        at("POST /v1/dashboards/"),
+        at("PUT /v1/forge/tunnel"),
+        at("PUT /v1/permissions/ai"),
+        at("PUT /v1/config/sync"),
+    ];
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
+    local.state.hosts.shutdown().await;
+}
