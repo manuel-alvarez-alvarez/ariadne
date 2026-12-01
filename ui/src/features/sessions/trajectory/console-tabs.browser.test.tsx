@@ -103,7 +103,7 @@ it("keeps one place for each tab", async () => {
   const mainTop = transcript().scrollTop
 
   await open("Explore the tests")
-  dragScrollBar(laneBox(), laneBox().scrollTop - 150)
+  await dragScrollBar(laneBox(), laneBox().scrollTop - 150)
   await frames(2)
   const laneTop = laneBox().scrollTop
 
@@ -130,10 +130,10 @@ it("follows the end of a tab at its end, and sends the input to the session from
   await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "Carry on" }])
 })
 
-it("marks New output in a held subagent tab when the stream grows its lane, and follows again on a click", async () => {
+it("marks New output in a held subagent tab when the agent writes in its lane, and follows again on a click", async () => {
   const { replies, open, first } = await withTabs()
   await open("Explore the tests")
-  dragScrollBar(laneBox(), laneBox().scrollTop - 150)
+  await dragScrollBar(laneBox(), laneBox().scrollTop - 150)
   // The tab holds once its box tells of the reader's scroll.
   await expect.poll(() => jump()).not.toBeNull()
   expect(jump()?.textContent).not.toContain("New output")
@@ -169,7 +169,7 @@ it("marks New output in a held subagent tab when the stream grows its lane, and 
 it("puts the place of a tab back in a pane mounted again", async () => {
   const { open, snapshot } = await withTabs()
   await open("Explore the tests")
-  dragScrollBar(laneBox(), laneBox().scrollTop - 150)
+  await dragScrollBar(laneBox(), laneBox().scrollTop - 150)
   await expect.poll(() => jump()).not.toBeNull()
   const laneTop = laneBox().scrollTop
 

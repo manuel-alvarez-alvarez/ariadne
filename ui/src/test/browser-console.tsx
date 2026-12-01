@@ -10,7 +10,7 @@ import { act, render, screen } from "@testing-library/react"
 import { useState } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { expect } from "vitest"
-import { userEvent } from "vitest/browser"
+import { commands, userEvent } from "vitest/browser"
 import type { StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
 import { DockedPane, PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -24,6 +24,16 @@ import { aSession } from "./fixtures"
 import { anId, anUpdate, aSnapshot, aSubagentStep, aToolStep, aTurn, text } from "./trajectory"
 
 const DAEMON = "http://127.0.0.1:7676"
+
+/** One step of real mouse input, at a point in CSS pixels of the test's window. */
+type PointerStep = { type: "move" | "down" | "up"; x: number; y: number }
+
+declare module "vitest/internal/browser" {
+  interface BrowserCommands {
+    /** Real mouse input by the driver (`vitest.browser.config.ts`). */
+    pointer: (steps: PointerStep[]) => Promise<void>
+  }
+}
 
 export const SESSION_ID = "01JSESSBROWSER000000000001"
 /** A second session the same console can show. */
@@ -141,6 +151,7 @@ export function mountConsole(snapshot: TrajectorySnapshotDto, status: "running" 
       failed: [],
       scrollTop: 0,
       following: true,
+      newOutput: false,
       oldest: undefined,
       anchor: undefined,
       blockFolds: {},
@@ -174,6 +185,7 @@ export function mountDocked(snapshot: TrajectorySnapshotDto, status: "running" |
     failed: [],
     scrollTop: 0,
     following: true,
+    newOutput: false,
     oldest: undefined,
     anchor: undefined,
     blockFolds: {},
@@ -333,11 +345,6 @@ export function turnAtTop(turns: TurnDto[]): { turn: TurnDto; at: number } {
   throw new Error("no turn crosses the top edge")
 }
 
-/** The share of a turn above the top edge of the box. */
-export function shareAbove(turn: TurnDto): number {
-  return -offset(article(turn)) / article(turn).getBoundingClientRect().height
-}
-
 /**
  * The same place on the screen: WebKit keeps a whole-pixel scroll offset
  * under rows laid out in fractions of a pixel, so a place can round by 1 px.
@@ -346,35 +353,70 @@ export function expectNear(actual: number, expected: number) {
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1)
 }
 
+/** Real mouse input, by the driver. */
+export function pointer(steps: PointerStep[]): Promise<void> {
+  return commands.pointer(steps)
+}
+
 /**
- * The reader drags the scroll bar of `box` to `top`: a press in the box, the
- * move, and the release. Only the reader's input moves a view that follows
- * away from the end, so a bare write of the offset is the box's own move.
+ * The reader drags the scroll bar of `box` to `top`, with a real press and a
+ * real release of the mouse on the right edge of the box. The headless
+ * browsers draw no scroll bar, so the test moves the box between the two.
+ * Only the reader's input moves a view that follows away from the end, so a
+ * bare write of the offset is the box's own move.
  */
-export function dragScrollBar(box: HTMLElement, top: number) {
-  box.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+export async function dragScrollBar(box: HTMLElement, top: number) {
+  const edge = box.getBoundingClientRect()
+  const x = edge.right - 3
+  const y = edge.top + edge.height / 2
+  await pointer([
+    { type: "move", x, y },
+    { type: "down", x, y },
+  ])
   box.scrollTop = top
-  window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))
+  await frames(1)
+  await pointer([{ type: "up", x, y }])
 }
 
 /** The reader drags the scroll bar until `element` shows at the top of the transcript. */
 export async function scrollToShow(element: Element) {
-  dragScrollBar(transcript(), transcript().scrollTop + offset(element))
+  await dragScrollBar(transcript(), transcript().scrollTop + offset(element))
   await frames()
 }
 
 /** The reader scrolls the box by `by` CSS pixels, by its scroll bar. */
 export async function scrollBy(by: number) {
-  dragScrollBar(transcript(), transcript().scrollTop + by)
+  await dragScrollBar(transcript(), transcript().scrollTop + by)
   await frames()
+}
+
+/**
+ * The reader presses the mouse on `element`, near its top left, and drags it
+ * `by` CSS pixels to the right before the release: over text, a selection.
+ */
+export async function dragOver(element: Element, by: number) {
+  const at = element.getBoundingClientRect()
+  const x = at.left + 2
+  const y = at.top + Math.min(8, at.height / 2)
+  await pointer([
+    { type: "move", x, y },
+    { type: "down", x, y },
+    { type: "move", x: x + by, y },
+    { type: "up", x: x + by, y },
+  ])
 }
 
 let rev = 1
 
-/** The stream sends the ops of one new revision. */
-export async function stream(ops: Parameters<typeof anUpdate>[1]) {
+/** The stream sends the ops of one new revision, and the test does not wait for a frame. */
+export function streamNow(ops: Parameters<typeof anUpdate>[1]) {
   rev += 1
   act(() => latestSource().emit("update", anUpdate(rev, ops)))
+}
+
+/** The stream sends the ops of one new revision. */
+export async function stream(ops: Parameters<typeof anUpdate>[1]) {
+  streamNow(ops)
   await frames()
 }
 

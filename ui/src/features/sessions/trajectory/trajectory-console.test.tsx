@@ -625,6 +625,8 @@ it("loads older turns at the top", async () => {
   sizeLog(transcript(), state)
   fireEvent.scroll(transcript())
 
+  // The reader's wheel turn up leaves the follow, and the box reaches the top.
+  fireEvent.wheel(transcript(), { deltaY: -300 })
   state.top = 0
   fireEvent.scroll(transcript())
 
@@ -644,10 +646,12 @@ it("reads older turns from the history it holds, not from an old turn the stream
   const { source } = renderConsole(aSnapshot([newest], { has_older: true }))
   const state = { height: () => 1000, top: 300 }
   sizeLog(transcript(), state)
+  fireEvent.scroll(transcript())
 
   act(() => source.emit("update", anUpdate(2, [{ op: "turn_upsert", turn: old }])))
   expect(within(transcript()).queryByText("old answer")).toBeNull()
 
+  fireEvent.wheel(transcript(), { deltaY: -300 })
   state.top = 0
   fireEvent.scroll(transcript())
 

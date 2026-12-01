@@ -10,8 +10,9 @@
  * the daemon's address, so two daemons, or two sessions, never share a draft.
  *
  * `blockFolds` holds one fold preference per turn, run or plan id, and
- * `rowFolds` the open groups and step details. `scrollTop`, `anchor` and
- * `following` hold the reader's place, and `runReads` the steps each opened
+ * `rowFolds` the open groups and step details. `scrollTop`, `anchor`,
+ * `following` and `newOutput` hold the reader's place
+ * (`trajectory/transcript-scroll.ts`), and `runReads` the steps each opened
  * run read, so a pane mounted again draws them at once. Write them with
  * `updateViewState`; a fold with no preference starts closed. `answering`
  * holds the answer of a permission on its way, and `permissions` each
@@ -30,19 +31,18 @@ export type FailedSend = {
 
 type ConsoleViewState = {
   draft: string
-  /** The scroll box's offset from the top when the reader last scrolled. */
+  /** The scroll box's offset, held where no block holds the place. */
   scrollTop: number
   /** The oldest turn id the console had loaded; a pane mounted again loads back to it. */
   oldest: string | undefined
   /** The count of steps before the oldest loaded page of each turn. */
   turnEarlier?: Record<string, number>
-  /**
-   * The row at the top of the reader's view, its offset from the top of the
-   * box, and the share of it above the box where its top is above.
-   */
-  anchor?: { key: string; offset: number; share?: number }
-  /** True while the reader is at the newest output. */
+  /** The block at the top of the reader's view, by its key, and its offset from the top of the box. */
+  anchor?: { key: string; offset: number }
+  /** True while the view follows the newest output. */
   following: boolean
+  /** True where the agent wrote output after the follow stopped: the `New output` mark. */
+  newOutput?: boolean
   /** A fold preference per turn, run or plan id; a fold with none starts closed. */
   blockFolds: Record<string, boolean>
   /**

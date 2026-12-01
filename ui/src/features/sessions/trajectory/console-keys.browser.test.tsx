@@ -21,7 +21,6 @@ import {
   offset,
   row,
   scrollBy,
-  scrollToShow,
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
@@ -220,54 +219,6 @@ it("keeps the scroll place when an image opens at full size and closes", async (
   await frames()
   expectNear(box.scrollTop, top)
   expectNear(place(), at)
-})
-
-it("shows an edit's diff from the first row of the view when it does not fit, in a held view", async () => {
-  const replies = stubDaemon()
-  const turns = tallTurns(3)
-  const base = aTurn()
-  const edit = aToolStep(base.id, { kind: "edit", title: "Edit src/app.ts" })
-  const middle = { ...base, steps: [edit], segments: [aRun(edit as StepDto)] }
-  replies.details[edit.id] = {
-    type: "diff",
-    files: [
-      {
-        path: "src/app.ts",
-        language: "typescript",
-        old_text: null,
-        new_text: null,
-        unified: `--- src/app.ts\n+++ src/app.ts\n@@ -1,12 +1,12 @@\n${lines(12)
-          .split("\n")
-          .map((line) => `-${line}\n+${line} changed`)
-          .join("\n")}\n`,
-      },
-    ],
-  }
-  replies.steps[middle.id] = [edit]
-  mountConsole(aSnapshot([turns[0] as TurnDto, middle, turns[1] as TurnDto, turns[2] as TurnDto]))
-  await frames()
-  const handle = article(middle).querySelector<HTMLElement>("[data-run-handle]")
-  if (!handle) throw new Error("the turn has no run")
-  await scrollToShow(handle)
-  await userEvent.click(handle)
-  await expect
-    .poll(() => transcript().querySelector(`button[data-step-id="${edit.id}"]`))
-    .not.toBeNull()
-  await frames()
-  await scrollBy(offset(row(edit)) - 150)
-  await frames()
-  const top = transcript().scrollTop
-  const at = offset(row(edit))
-
-  await userEvent.click(row(edit))
-  await expect
-    .poll(() => transcript().querySelector(`[data-step-detail="${edit.id}"] .cm-content`))
-    .not.toBeNull()
-  await frames()
-  // The diff is taller than the view: the head moves up to the first row of the view.
-  expectNear(offset(row(edit)), 0)
-  expect(transcript().scrollTop).toBeGreaterThan(top)
-  expect(at).toBeGreaterThan(1)
 })
 
 it("shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one", async () => {

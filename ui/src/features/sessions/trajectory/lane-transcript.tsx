@@ -1,14 +1,13 @@
 /**
  * The tab of a subagent in the transcript region (008, rule 53): its task,
  * then its turns with the blocks of the main transcript. The tab keeps its
- * own place under a transcript key of its own (`transcript-box.tsx`), and
- * tells its engine when the stream grows the lane, so a held view marks
- * `New output`. A turn of the lane with no segments reads its steps when the
- * reader opens it, and its earlier steps on `Show N earlier`.
+ * own place under a transcript key of its own (`transcript-box.tsx`). A turn
+ * of the lane with no segments reads its steps when the reader opens it, and
+ * its earlier steps on `Show N earlier`.
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api, type Host, qk, type StepDto, type TurnDto, unwrap } from "@/api"
 import { Skeleton } from "@/components/ui/skeleton"
 import { describeError } from "@/lib/format"
@@ -17,11 +16,10 @@ import { readViewState, updateViewState } from "../console/console-view-state"
 import { isNotice } from "./notices"
 import { runSteps } from "./run-order"
 import { segmentsOf } from "./run-summary"
-import { ScrollEngine } from "./scroll-engine"
 import { groupSteps } from "./step-groups"
 import { childSteps, foldSteps, type StepPage } from "./store"
-import { StreamGrowthContext } from "./stream-growth"
 import { TranscriptBox } from "./transcript-box"
+import { TranscriptScroll } from "./transcript-scroll"
 import { type PageLoad, TurnView } from "./turn-view"
 
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
@@ -31,7 +29,7 @@ export function laneViewKey(viewKey: string, subagentId: string): string {
   return `${viewKey}\nlane:${subagentId}`
 }
 
-/** A subagent's tab: its own scroll box and engine, shown while `active`. */
+/** A subagent's tab: its own scroll box and scroll, shown while `active`. */
 export function LaneTab({
   host,
   sessionId,
@@ -39,7 +37,7 @@ export function LaneTab({
   subagent,
   live,
   active,
-  engine: given,
+  scroll: given,
   onLoaded,
   revealRef,
 }: {
@@ -50,43 +48,30 @@ export function LaneTab({
   subagent: SubagentStep
   live: Record<string, StepDto>
   active: boolean
-  /** The engine of the tab, where the console keeps one to show a request in it. */
-  engine?: ScrollEngine
+  /** The scroll of the tab, where the console keeps one to show a request in it. */
+  scroll?: TranscriptScroll
   /** Told with the turns and pages the lane holds, for Find. */
   onLoaded?: (turns: TurnDto[], pages: Record<string, StepPage>) => void
   /** Set to a function that opens the folds around a step of the lane. */
   revealRef?: { current: ((id: string) => void) | null }
 }) {
   const key = laneViewKey(viewKey, subagent.subagent_id)
-  const own = useRef<ScrollEngine | null>(null)
-  own.current ??= given ?? new ScrollEngine(key)
-  const engine = given ?? own.current
-  const noteStream = useCallback(() => engine.noteStream(), [engine])
-  const [ready, setReady] = useState(false)
+  const own = useRef<TranscriptScroll | null>(null)
+  own.current ??= given ?? new TranscriptScroll(key)
+  const scroll = given ?? own.current
   return (
-    <TranscriptBox
-      engine={engine}
-      viewKey={key}
-      active={active}
-      label="Subagent transcript"
-      restoreFirst
-      ready={ready}
-    >
-      <StreamGrowthContext.Provider value={noteStream}>
-        {subagent.task ? <MessageBox actor="Developer" text={subagent.task} /> : null}
-        <LaneTranscript
-          host={host}
-          sessionId={sessionId}
-          subagent={subagent}
-          viewKey={key}
-          live={live}
-          now={new Date().toISOString()}
-          onGrow={noteStream}
-          onReady={() => setReady(true)}
-          onLoaded={onLoaded}
-          revealRef={revealRef}
-        />
-      </StreamGrowthContext.Provider>
+    <TranscriptBox scroll={scroll} viewKey={key} active={active} label="Subagent transcript">
+      {subagent.task ? <MessageBox actor="Developer" text={subagent.task} /> : null}
+      <LaneTranscript
+        host={host}
+        sessionId={sessionId}
+        subagent={subagent}
+        viewKey={key}
+        live={live}
+        now={new Date().toISOString()}
+        onLoaded={onLoaded}
+        revealRef={revealRef}
+      />
     </TranscriptBox>
   )
 }
@@ -99,8 +84,6 @@ function LaneTranscript({
   viewKey,
   live,
   now,
-  onGrow,
-  onReady,
   onLoaded,
   revealRef,
 }: {
@@ -111,10 +94,6 @@ function LaneTranscript({
   viewKey: string
   live: Record<string, StepDto>
   now: string
-  /** Told when the stream changed the lane, once the change is drawn. */
-  onGrow: () => void
-  /** Told once the turns of the lane are drawn. */
-  onReady: () => void
   onLoaded?: (turns: TurnDto[], pages: Record<string, StepPage>) => void
   revealRef?: { current: ((id: string) => void) | null }
 }) {
@@ -177,17 +156,7 @@ function LaneTranscript({
     },
     [host, sessionId, lane, pages],
   )
-  // A live step of the lane, and the lane read again after it, are the
-  // stream's: what they grow under a held view is new output.
   const shownData = snapshot.data
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each change of the lane is a drawing
-  useLayoutEffect(() => {
-    if (shownData) onGrow()
-  }, [laneLive, shownData])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the lane is ready once, when it is drawn
-  useLayoutEffect(() => {
-    if (shownData) onReady()
-  }, [shownData])
   const laneTurns = useMemo(
     () => shownData?.turns.map((turn) => laneTurn(turn, lane, childSteps(live, turn.id, lane))),
     [shownData, live, lane],
