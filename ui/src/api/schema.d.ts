@@ -2281,6 +2281,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/repositories/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clone a forge repository into `~/workspace/<name>` and register it.
+         * @description A checkout of the same forge repository that is already at the
+         *     destination is registered, and nothing is cloned. Any other content there
+         *     refuses the request and stays as it is (037, rule 119).
+         */
+        post: operations["repositories_clone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/repositories/{id}": {
         parameters: {
             query?: never;
@@ -3607,6 +3629,33 @@ export interface components {
             kind: "release";
             repository: string;
             tag: string;
+        };
+        /**
+         * @description A clone of a forge repository into `~/workspace/<name>` of the daemon's
+         *     user, and its registration. A host takes it from the sync of a
+         *     repository it has no checkout of (037, rule 119).
+         */
+        CloneRepositoryRequest: {
+            /** @description The branch to check out and register. */
+            base_branch: string;
+            /** @description The forge host of the repository, such as `github.com`. */
+            forge_host: string;
+            /**
+             * @description `known_hosts` lines for the SSH host of `url`. Only the clone and the
+             *     later fetches of its checkout trust them, through
+             *     `.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no
+             *     `known_hosts` file of the user.
+             */
+            known_hosts?: string | null;
+            /** @description The repository name: the last part of the destination. */
+            name: string;
+            owner: string;
+            /**
+             * @description The Git remote URL to clone from. It must name the forge repository
+             *     below, over the network: no local path or `file://` URL.
+             * @example git@github.com:acme/widgets.git
+             */
+            url: string;
         };
         CommandDetailDto: {
             /** @description The whole command, else the call's title. */
@@ -9173,6 +9222,59 @@ export interface operations {
             };
             /** @description this path and base branch are already registered, `ai` was asked for while the AI permission model is off, or the forge integration cannot be enabled */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    repositories_clone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloneRepositoryRequest"];
+            };
+        };
+        responses: {
+            /** @description the checkout was already registered on the branch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryDto"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryDto"];
+                };
+            };
+            /** @description a name or URL that cannot be used, or a branch the checkout does not have */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the destination holds other content, a path on the way is no real directory, or `gh` is not signed in to the forge host */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Git could not clone from the remote */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

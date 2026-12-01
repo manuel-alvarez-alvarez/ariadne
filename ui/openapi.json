@@ -3876,6 +3876,56 @@
         }
       }
     },
+    "/v1/repositories/clone": {
+      "post": {
+        "tags": [
+          "repositories"
+        ],
+        "summary": "Clone a forge repository into `~/workspace/<name>` and register it.",
+        "description": "A checkout of the same forge repository that is already at the\ndestination is registered, and nothing is cloned. Any other content there\nrefuses the request and stays as it is (037, rule 119).",
+        "operationId": "clone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloneRepositoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "the checkout was already registered on the branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryDto"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "a name or URL that cannot be used, or a branch the checkout does not have"
+          },
+          "409": {
+            "description": "the destination holds other content, a path on the way is no real directory, or `gh` is not signed in to the forge host"
+          },
+          "502": {
+            "description": "Git could not clone from the remote"
+          }
+        }
+      }
+    },
     "/v1/repositories/{id}": {
       "get": {
         "tags": [
@@ -6983,6 +7033,47 @@
           }
         ],
         "description": "Binaries on the daemon machine, or assets from an explicitly selected release."
+      },
+      "CloneRepositoryRequest": {
+        "type": "object",
+        "description": "A clone of a forge repository into `~/workspace/<name>` of the daemon's\nuser, and its registration. A host takes it from the sync of a\nrepository it has no checkout of (037, rule 119).",
+        "required": [
+          "url",
+          "base_branch",
+          "forge_host",
+          "owner",
+          "name"
+        ],
+        "properties": {
+          "base_branch": {
+            "type": "string",
+            "description": "The branch to check out and register."
+          },
+          "forge_host": {
+            "type": "string",
+            "description": "The forge host of the repository, such as `github.com`."
+          },
+          "known_hosts": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`known_hosts` lines for the SSH host of `url`. Only the clone and the\nlater fetches of its checkout trust them, through\n`.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no\n`known_hosts` file of the user."
+          },
+          "name": {
+            "type": "string",
+            "description": "The repository name: the last part of the destination."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The Git remote URL to clone from. It must name the forge repository\nbelow, over the network: no local path or `file://` URL.",
+            "example": "git@github.com:acme/widgets.git"
+          }
+        },
+        "additionalProperties": false
       },
       "CommandDetailDto": {
         "type": "object",

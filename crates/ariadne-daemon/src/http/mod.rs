@@ -168,7 +168,7 @@ impl AppState {
         workflows::delete, workflows::reset, workflows::parse,
         hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
         dashboards::create, dashboards::list, dashboards::get, dashboards::update, dashboards::delete, dashboards::reset,
-        repositories::create, repositories::list, repositories::get,
+        repositories::create, repositories::clone, repositories::list, repositories::get,
         repositories::update, repositories::delete,
         forge::detect, forge::get_tunnel, forge::set_tunnel,
         issues::list, issues::get,
@@ -392,6 +392,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/repositories",
             post(repositories::create).get(repositories::list),
         )
+        .route("/v1/repositories/clone", post(repositories::clone))
         .route(
             "/v1/repositories/{id}",
             get(repositories::get)

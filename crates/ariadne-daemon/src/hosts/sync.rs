@@ -2,7 +2,8 @@
 //!
 //! One task per configured host. When the host is `ready` it pushes every
 //! skill, workflow and learned permission, the AI permission settings and the
-//! settings of each repository the host has a checkout of. After that it
+//! settings of each repository the host has a checkout of. The host clones
+//! and registers each forge repository it lacks first. After that it
 //! pushes each local change as the bus carries it. Every push goes through
 //! the host's own API, so the host checks it as it checks any other write.
 //! A failed push is tried again on its own with a capped backoff for as long
@@ -10,6 +11,7 @@
 //! daemon: writes go to the local daemon, and flow one way.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +25,8 @@ use ariadne_api::permissions::{
     LearnedPermissionsResponse, RecordLearnedPermissionRequest, UpdateAiPermissionsRequest,
 };
 use ariadne_api::repositories::{
-    ForgeTunnelDto, ForgeUpdate, RepositoryDto, SetTunnelRequest, UpdateRepositoryRequest,
+    CloneRepositoryRequest, ForgeTunnelDto, ForgeUpdate, RepositoryDto, SetTunnelRequest,
+    UpdateRepositoryRequest,
 };
 use ariadne_api::skills::{CreateSkillRequest, SkillDto, SkillFile, UpdateSkillRequest};
 use ariadne_api::stream::DomainEvent;
@@ -37,6 +40,7 @@ use tokio::time::{Instant, sleep_until};
 use tracing::warn;
 
 use super::Inner;
+use super::clone::{known_host_entries, ssh_host};
 use crate::bus::BusEvent;
 use crate::http::convert::{
     dashboard_dto, learned_permission_dto, repository_dto, skill_dto, workflow_dto,
@@ -45,8 +49,13 @@ use crate::http::convert::{
 /// The longest wait between two tries of one push.
 const BACKOFF_CAP: Duration = Duration::from_secs(60);
 
+/// How much longer than its own clone bound the sync waits for a host to
+/// answer a clone.
+const CLONE_ANSWER: Duration = Duration::from_secs(60);
+
 /// Reapply settings and permissions after an explicit repository population.
 /// A connection that is not ready gets the normal initial push when it connects.
+/// It clones nothing: the sync task of the host clones what is still missing.
 pub(super) async fn after_registration(hosts: &super::Hosts, name: &str) -> Result<(), String> {
     let owner = hosts
         .0
@@ -67,6 +76,8 @@ pub(super) async fn after_registration(hosts: &super::Hosts, name: &str) -> Resu
         inner: &owner.0,
         index,
         client: super::client_for(&endpoint),
+        clone_client: None,
+        registered: Vec::new(),
         last_ai: None,
         last_config: None,
         last_tunnel: None,
@@ -217,6 +228,11 @@ pub(super) async fn run(
             inner: &inner,
             index,
             client: super::client_for(&endpoint),
+            clone_client: Some(
+                super::client_for(&endpoint)
+                    .with_request_timeout(inner.timeouts.repository_clone + CLONE_ANSWER),
+            ),
+            registered: Vec::new(),
             last_ai: None,
             last_config: None,
             last_tunnel: None,
@@ -404,7 +420,15 @@ impl Pushes {
         // The item's older failed push is spent: this one carries the newer
         // state, and a retry of the older would write it back over this.
         self.supersede(&push);
-        match pusher.push(&push).await {
+        let result = pusher.push(&push).await;
+        // A repository the host has just registered takes its learned
+        // permissions, also when another repository failed.
+        for row in pusher.registered_rows().await.into_iter().rev() {
+            let learned = Push::Learned(row);
+            self.supersede(&learned);
+            self.queue.push_front(learned);
+        }
+        match result {
             Ok(()) if push.is_deletion() => self
                 .pending_deletions
                 .retain(|pending| pending.item() != push.item()),
@@ -475,6 +499,12 @@ struct Pusher<'a> {
     inner: &'a Inner,
     index: usize,
     client: Client,
+    /// The client that asks the host for a clone, with a request timeout
+    /// that covers the clone. `None` where this push clones nothing.
+    clone_client: Option<Client>,
+    /// The local ids of the repositories the last push of the repositories
+    /// registered on the host: their learned permissions go next.
+    registered: Vec<String>,
     /// The AI choice the host last took: the status event also moves with
     /// every step of an install, which changes no choice.
     last_ai: Option<AiChoice>,
@@ -566,10 +596,7 @@ impl Pusher<'_> {
                 .delete(&format!("/v1/workflows/{name}"))
                 .await
                 .map_err(|error| format!("workflow {name}: {error}")),
-            Push::Repositories => {
-                self.pairs = Some(self.repositories().await?);
-                Ok(())
-            }
+            Push::Repositories => self.repositories().await,
             Push::Learned(row) => {
                 let pairs = self.paired().await?;
                 self.learned(row, &pairs).await?;
@@ -789,24 +816,43 @@ impl Pusher<'_> {
         Ok((ids, pairs))
     }
 
-    /// Push the settings of each paired repository, and record the local
-    /// ones the host has no checkout of. Answers the local id of each
-    /// paired repository with the host's id for it.
-    async fn repositories(&self) -> Result<HashMap<String, String>, String> {
-        let (ids, pairs) = self.pairs().await?;
-        let mut missing = Vec::new();
-        // A host may refuse one repository's settings: the others still go,
-        // and the missing checkouts are still recorded.
+    /// Register each forge repository the host has no checkout of, then push
+    /// the settings of each paired repository, and record the local ones the
+    /// host still lacks. Keeps the local id of each paired repository with
+    /// the host's id for it.
+    async fn repositories(&mut self) -> Result<(), String> {
+        let (mut ids, mut pairs) = self.pairs().await?;
+        self.inner.set_sync(self.index, |sync| {
+            sync.missing_repositories = missing(&pairs)
+        });
+        // A host may refuse one repository's clone or settings: the others
+        // still go, and the missing checkouts are still recorded.
         let mut refused = Vec::new();
+        let mut cloned = false;
+        for Pair { local, remote } in &pairs {
+            if remote.is_some() {
+                continue;
+            }
+            match self.clone(local).await {
+                Ok(done) => cloned |= done,
+                Err(error) => refused.push(error),
+            }
+        }
+        if cloned {
+            // The new checkouts pair as any other does (rule 26).
+            let before = ids;
+            (ids, pairs) = self.pairs().await?;
+            self.registered = ids
+                .keys()
+                .filter(|id| !before.contains_key(*id))
+                .cloned()
+                .collect();
+            self.inner.set_sync(self.index, |sync| {
+                sync.missing_repositories = missing(&pairs)
+            });
+        }
         for Pair { local, remote } in &pairs {
             let Some(remote) = remote else {
-                missing.push(MissingRepositoryDto {
-                    id: local.id.clone(),
-                    forge: local
-                        .forge
-                        .as_ref()
-                        .map(|forge| format!("{}/{}", forge.owner, forge.name)),
-                });
                 continue;
             };
             // Sent only where it moves: turning the integration on asks the
@@ -848,14 +894,86 @@ impl Pusher<'_> {
                 refused.push(format!("repository {}: {error}", local.id));
             }
         }
-        self.inner
-            .set_sync(self.index, |sync| sync.missing_repositories = missing);
         self.count_skipped(&ids).await?;
+        self.pairs = Some(ids);
         if refused.is_empty() {
-            Ok(ids)
+            Ok(())
         } else {
             Err(refused.join("; "))
         }
+    }
+
+    /// Ask the host to clone `local` into its workspace and register it
+    /// (rule 119). Answers whether the host registered it. A repository with
+    /// no forge remote is left alone: it stays missing, and nothing fails.
+    async fn clone(&self, local: &RepositoryDto) -> Result<bool, String> {
+        let (Some(client), Some(forge)) = (&self.clone_client, &local.forge) else {
+            return Ok(false);
+        };
+        let Some(url) = crate::forge::configured_url(Path::new(&local.path), &forge.remote).await
+        else {
+            return Ok(false);
+        };
+        let names_the_forge = crate::forge::Remote::parse(&url).is_some_and(|remote| {
+            remote.host.eq_ignore_ascii_case(&forge.host)
+                && remote.owner.eq_ignore_ascii_case(&forge.owner)
+                && remote.name.eq_ignore_ascii_case(&forge.name)
+        });
+        if !names_the_forge {
+            return Ok(false);
+        }
+        let known_hosts = match ssh_host(&url) {
+            Some(host) => {
+                let entries = known_host_entries(
+                    self.inner.cfg.ssh_bin.as_deref(),
+                    self.inner.timeouts.worker_setup_command,
+                    &host,
+                )
+                .await;
+                (!entries.is_empty()).then_some(entries)
+            }
+            None => None,
+        };
+        let request = CloneRepositoryRequest {
+            url,
+            base_branch: local.base_branch.clone(),
+            forge_host: forge.host.clone(),
+            owner: forge.owner.clone(),
+            name: forge.name.clone(),
+            known_hosts,
+        };
+        let named = format!("repository {}/{}", forge.owner, forge.name);
+        match client
+            .post_json::<RepositoryDto, _>("/v1/repositories/clone", &request)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(ClientError::Api { status, .. })
+                if status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED =>
+            {
+                Err(format!(
+                    "{named}: the host cannot clone a repository; update the host, or add the repository with `ariadne host setup`"
+                ))
+            }
+            Err(ClientError::Api { message, .. }) => Err(format!("{named}: {message}")),
+            Err(error) => Err(format!("{named}: {error}")),
+        }
+    }
+
+    /// The local learned permissions of the repositories the last push of
+    /// the repositories registered on the host. Takes the list.
+    async fn registered_rows(&mut self) -> Vec<LearnedPermissionDto> {
+        let registered = std::mem::take(&mut self.registered);
+        if registered.is_empty() {
+            return Vec::new();
+        }
+        let Ok(rows) = self.inner.store.list_learned_permissions(None).await else {
+            return Vec::new();
+        };
+        rows.into_iter()
+            .filter(|row| registered.contains(&row.repository_id))
+            .map(learned_permission_dto)
+            .collect()
     }
 
     /// Record how many local learned permissions are on a repository the
@@ -1124,6 +1242,21 @@ fn sent_again_without_limits(error: &ClientError, limits: &HostLimitsDto) -> boo
     *limits == HostLimitsDto::default()
         && matches!(error, ClientError::Api { code, message, .. }
             if code == "invalid_request" && message.contains("unknown field `host_limits`"))
+}
+
+/// The local repositories with no pair: those the host lacks.
+fn missing(pairs: &[Pair]) -> Vec<MissingRepositoryDto> {
+    pairs
+        .iter()
+        .filter(|pair| pair.remote.is_none())
+        .map(|Pair { local, .. }| MissingRepositoryDto {
+            id: local.id.clone(),
+            forge: local
+                .forge
+                .as_ref()
+                .map(|forge| format!("{}/{}", forge.owner, forge.name)),
+        })
+        .collect()
 }
 
 fn not_found(error: &ClientError) -> bool {

@@ -501,6 +501,18 @@ impl HarnessBuilder {
         }
         let mut config = Config::load(Some(home)).unwrap();
         config.native_home = dir.path().join("native-home");
+        // A host clones with this home (037, rule 119). No clone reaches a
+        // real forge: a GitHub URL reads as a bare repository under `forge/`
+        // of the harness, which `Harness::forge_origin` makes.
+        std::fs::create_dir_all(&config.native_home).unwrap();
+        std::fs::write(
+            config.native_home.join(".gitconfig"),
+            format!(
+                "[url \"{}/\"]\n\tinsteadOf = https://github.com/\n\tinsteadOf = git@github.com:\n\tinsteadOf = ssh://git@github.com/\n",
+                dir.path().join("forge").display()
+            ),
+        )
+        .unwrap();
         ariadne_daemon::agents::sync_skills(&store, &config.skills_dir, &config.native_home)
             .await
             .unwrap();
@@ -1332,6 +1344,15 @@ pub(crate) async fn with_forge_enabled(h: &Harness, repo: &Repository, enabled: 
 }
 
 impl Harness {
+    /// The bare repository a clone of `https://github.com/<owner_name>.git`
+    /// on this harness reads, with the history of [`Self::git_repo`].
+    pub(crate) fn forge_origin(&self, owner_name: &str) -> PathBuf {
+        let origin = self.at(&format!("forge/{owner_name}.git"));
+        std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
+        copy_tree(&git_remote_template(), &origin);
+        origin
+    }
+
     /// A toy git repo under the harness directory: `main` at one commit, and a
     /// `next` branch one commit ahead of it, checked out on `main`.
     pub(crate) fn git_repo(&self, name: &str) -> PathBuf {
