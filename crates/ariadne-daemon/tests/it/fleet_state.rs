@@ -13,7 +13,7 @@ use crate::common::{
     next_event, put_json, roomy_hardware, test_pin,
 };
 use ariadne_api::fleet::{FleetStateDto, FleetStatesResponse, ReceivedFleetStateDto};
-use ariadne_api::hosts::{HostDto, SyncState};
+use ariadne_api::hosts::{HostDto, HostStatus, SyncState};
 use ariadne_api::stream::DomainEvent;
 use ariadne_core::GoalStatus;
 use ariadne_daemon::timeouts::Timeouts;
@@ -33,6 +33,8 @@ struct Wire {
     puts: Arc<Mutex<Vec<(Instant, Value)>>>,
     /// How many of the next pushes to refuse with `503`.
     refuse: Arc<AtomicUsize>,
+    /// While set, the health check of the host answers `503`.
+    health_off: Arc<AtomicBool>,
     /// While set, the next push waits at the wire for `release`.
     hold: Arc<AtomicBool>,
     release: Arc<tokio::sync::Notify>,
@@ -64,6 +66,9 @@ fn serve(host: &Harness, listener: tokio::net::TcpListener, wire: &Wire) {
             let wire = wire.clone();
             async move {
                 let path = request.uri().path().to_string();
+                if path == "/v1/health" && wire.health_off.load(Ordering::SeqCst) {
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
                 if path == "/v1/remote-tasks/protocol" {
                     wire.protocol_reads.fetch_add(1, Ordering::SeqCst);
                 }
@@ -652,4 +657,34 @@ async fn a_slow_push_does_not_mark_a_newer_revision_as_sent() {
     })
     .await;
     assert!(state.revision > carried as u64);
+}
+
+#[tokio::test]
+async fn a_host_that_returns_to_ready_gets_a_push_for_that_ready() {
+    let (host, source, wire, _dir) = pair().await;
+    let _ = source.goal().await;
+    source.state.hosts.start();
+    let _ = state_of_source(&host).await;
+    let before = wire.count();
+    let status = async || {
+        let hosts: Vec<HostDto> = source.get("/v1/hosts").await;
+        hosts[1].status
+    };
+    // The host goes down and comes back at the same endpoint, at once after
+    // the first push.
+    wire.health_off.store(true, Ordering::SeqCst);
+    source.state.hosts.reconnect("far").await.unwrap();
+    eventually(TIMEOUT, "the host down", || async {
+        status().await == HostStatus::Down
+    })
+    .await;
+    wire.health_off.store(false, Ordering::SeqCst);
+    eventually(TIMEOUT, "the host ready again", || async {
+        status().await == HostStatus::Ready
+    })
+    .await;
+    eventually(TIMEOUT, "a push for the new ready", || async {
+        wire.count() > before
+    })
+    .await;
 }
