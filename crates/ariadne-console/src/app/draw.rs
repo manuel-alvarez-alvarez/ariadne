@@ -2545,16 +2545,29 @@ fn structured_lines(
     let headed: Vec<String> = fields::questions(form)
         .iter()
         .filter_map(|field| {
-            let custom = fields::companion(form, field);
-            let value = custom
+            let custom = fields::companion(form, field)
                 .and_then(|custom| answers.get(&custom.key))
-                .or_else(|| answers.get(&field.key))
-                .filter(|value| !value.is_null())?;
+                .filter(|value| !value.is_null());
+            let chosen = answers.get(&field.key).filter(|value| !value.is_null());
+            // A list of choices keeps its picks beside the custom text; a
+            // single choice gives way to it.
+            let text = match (chosen, custom) {
+                (Some(picks @ Value::Array(_)), Some(custom)) => {
+                    let picks = answer_text(picks);
+                    match picks.is_empty() {
+                        true => answer_text(custom),
+                        false => format!("{picks}, {}", answer_text(custom)),
+                    }
+                }
+                (_, Some(custom)) => answer_text(custom),
+                (Some(chosen), None) => answer_text(chosen),
+                (None, None) => return None,
+            };
             let header = match field.title.is_empty() {
                 true => title,
                 false => &field.title,
             };
-            Some(labelled(header, &answer_text(value)))
+            Some(labelled(header, &text))
         })
         .collect();
     match headed.is_empty() {

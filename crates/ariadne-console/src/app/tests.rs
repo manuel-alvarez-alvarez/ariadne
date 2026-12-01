@@ -5440,6 +5440,26 @@ fn each_field_of_an_answered_question_row_shows_its_header_with_its_answer() {
 }
 
 #[test]
+fn an_answered_multi_select_row_keeps_its_picks_beside_the_custom_text() {
+    let folded = answered_row(
+        "Pick checks",
+        json!({"type": "object", "properties": {
+            "question_0": {"type": "array", "title": "Checks",
+                "items": {"anyOf": [{"const": "fmt", "title": "Format"}]}},
+            "question_0_custom": {"type": "string", "title": "Other"}
+        }}),
+        json!({"question_0": ["fmt"], "question_0_custom": "security"}),
+        "question_0: fmt\nquestion_0_custom: security",
+    );
+
+    assert_eq!(
+        rows_from(&folded, "▸ ✓ Answered", 1),
+        ["▸ ✓ Answered · Checks: fmt, security"],
+        "{folded:#?}"
+    );
+}
+
+#[test]
 fn a_structured_field_with_an_empty_title_shows_the_question_text_before_its_answer() {
     let folded = answered_row(
         "Pick a base",
