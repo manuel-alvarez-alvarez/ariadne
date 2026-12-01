@@ -618,7 +618,12 @@ no switch and no URL parameter. It lives in
   with a bounded search of up to six points under the top edge, else by
   halves over the turns, never by a read of each row. Any whole pixel up by
   the reader leaves follow, and so does a wheel turn or a scroll key up
-  before the box moves. It writes the offset only where it is 1 px or more
+  before the box moves. In follow, a move up with no input of the reader (a
+  wheel turn or key up, a page up, a press in the box, or the focus moving
+  into it) is the box's own, as WebKit makes as rows are drawn, and the end
+  is pinned again. A browser test moves the box as the reader with
+  `dragScrollBar` or `scrollBy`; a bare write of `scrollTop` is the box's own
+  move. It writes the offset only where it is 1 px or more
   from where it must be. Call its operations, not the box's `scrollTop`:
   `follow`, `hold` a block that closes, `open` a block, `input` for the
   reader's wheel and keys, `reveal` a block, `page` by one view height,

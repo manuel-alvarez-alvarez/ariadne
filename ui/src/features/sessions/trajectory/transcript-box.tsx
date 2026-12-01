@@ -11,7 +11,8 @@
  * closes a block holds that block's head in place. A click on a control that
  * opens one, or that shows the folded lines of a text, holds the head and
  * shows as much of the body as the view can (`ScrollEngine.open`). A wheel
- * turn and a scroll key tell the engine before the box moves.
+ * turn and a scroll key tell the engine before the box moves, and so does a
+ * press in the box, as on its scroll bar, and the focus that moves into it.
  * `Jump to latest` shows while the view holds, marked `New output` once new
  * content arrives under it.
  */
@@ -118,7 +119,11 @@ export function TranscriptBox({
             return
           engine.input(up)
         }}
-        onPointerDownCapture={guard.onPointerDown}
+        onFocusCapture={() => engine.focused()}
+        onPointerDownCapture={(event) => {
+          engine.press()
+          guard.onPointerDown(event)
+        }}
         onPointerMoveCapture={guard.onPointerMove}
         onClickCapture={(event) => {
           // A drag answers nothing, and opens and closes nothing.

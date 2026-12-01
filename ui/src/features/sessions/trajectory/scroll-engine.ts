@@ -21,7 +21,11 @@
  * move under 1 px, as a wheel turn at a zoom of 110%, did not count as a
  * scroll, and the next resize pinned the end too. The engine writes the
  * offset only where it is 1 px or more from where it must be: a write of the
- * same offset drops the part of a pixel that the reader moved.
+ * same offset drops the part of a pixel that the reader moved. In follow, a
+ * move up counts only after the reader's input: a wheel turn or key up, a page
+ * up, a press in the box, as on its scroll bar, or the focus moving into it.
+ * WebKit also moves the offset up by itself as rows are drawn, with no input,
+ * and tells of that as a scroll; the engine pins the end again.
  *
  * The engine measures only when a block resizes, as its `ResizeObserver` on
  * the box, the rows and each block tells, and on the reader's scroll; never
@@ -69,6 +73,13 @@ const END_SLACK_PX = 2
 
 /** A change of the offset under this is the box rounding it, not a scroll. */
 const SAME_PX = 1
+
+/**
+ * How long after the reader's input a move up of the box is still the
+ * reader's: a box that scrolls off the main thread, as WebKit's does, tells of
+ * a scroll by the scroll bar after the press ends.
+ */
+const READER_GRACE_MS = 500
 
 /**
  * The growth under the view, in CSS pixels, that counts as new output. A box
@@ -183,6 +194,16 @@ export class ScrollEngine {
   private opening = false
   /** The reader moved while a kept place waited: the reader's place wins over it. */
   private readerFirst = false
+  /** A press of the reader in the box is down: the scroll bar, a touch, or a drag. */
+  private pressed = false
+  /** Until this time (`performance.now()`), a move up of the box can be the reader's. */
+  private readerUntil = 0
+  /** Ends a press of the reader wherever the pointer is released. */
+  private release = () => {
+    if (!this.pressed) return
+    this.pressed = false
+    this.readerUntil = performance.now() + READER_GRACE_MS
+  }
   /**
    * A kept place waits for the pane to load back to it (`restore`): until
    * then a measure and a scroll leave the place alone.
@@ -214,6 +235,11 @@ export class ScrollEngine {
     this.rowsWatch?.disconnect()
     this.rowsWatch = null
     this.watched.clear()
+    if (this.box) {
+      window.removeEventListener("pointerup", this.release, true)
+      window.removeEventListener("pointercancel", this.release, true)
+    }
+    this.pressed = false
     this.box = box
     this.content = content
     this.spacer = spacer
@@ -222,6 +248,8 @@ export class ScrollEngine {
     if (!box || !content) return
     this.top = box.scrollTop
     this.height = box.scrollHeight
+    window.addEventListener("pointerup", this.release, true)
+    window.addEventListener("pointercancel", this.release, true)
     if (typeof ResizeObserver === "undefined") return
     // The box, the rows as a whole, and each block: a block above the anchor
     // that shrinks while one under it grows leaves the rows as tall as they
@@ -366,6 +394,8 @@ export class ScrollEngine {
    */
   input(up: boolean) {
     this.frame = null
+    // Only an input that moves up can move the box up.
+    if (up) this.readerUntil = performance.now() + READER_GRACE_MS
     const box = this.box
     if (!box || box.clientHeight === 0) return
     if (this.waiting) {
@@ -380,6 +410,28 @@ export class ScrollEngine {
     this.pickAnchor()
     this.under = this.measureUnder()
     this.keep()
+  }
+
+  /**
+   * The reader pressed in the box: on the scroll bar, with a touch, or to
+   * drag over the text. Until the press ends, and a moment after, a move up
+   * of the box is the reader's and leaves follow.
+   */
+  press() {
+    this.pressed = true
+  }
+
+  /**
+   * The keyboard moved to a part of the box, as with Tab: the box scrolls it
+   * into view, and a move up of that scroll is the reader's.
+   */
+  focused() {
+    this.readerUntil = performance.now() + READER_GRACE_MS
+  }
+
+  /** True while a move up of the box can be the reader's own. */
+  private readerActive(): boolean {
+    return this.pressed || performance.now() < this.readerUntil
   }
 
   private holdHead(block: Element | string, opening: boolean) {
@@ -423,6 +475,7 @@ export class ScrollEngine {
     const box = this.box
     if (!box) return
     const step = Math.max(box.clientHeight - PAGE_OVERLAP_PX, box.clientHeight / 2)
+    if (!down) this.readerUntil = performance.now() + READER_GRACE_MS
     box.scrollTop += down ? step : -step
     this.scrolled()
   }
@@ -510,6 +563,14 @@ export class ScrollEngine {
       this.height = box.scrollHeight
       return
     }
+    // In follow, a move up that no input of the reader made is the box's own:
+    // the end goes back to where the view follows.
+    if (this.boxMovedUp(top)) {
+      this.top = top
+      this.pin()
+      this.keep()
+      return
+    }
     // Any move up leaves follow, a whole pixel included. A move under one
     // pixel is the box rounding its offset, and returned before this.
     this.readerMoved(top < this.top)
@@ -530,9 +591,13 @@ export class ScrollEngine {
     // A reader's scroll the box has not told of yet comes first.
     // A move up as the rows resize can be the box that rounds its end again:
     // it leaves follow only away from the end.
+    // In follow, a move up that no input of the reader made is the box's own,
+    // and the pin under this puts the end back.
     const top = box.scrollTop
-    if (Math.abs(top - this.top) >= SAME_PX && !this.clamped(top))
-      this.readerMoved(top < this.top && this.gap() >= END_SLACK_PX)
+    if (Math.abs(top - this.top) >= SAME_PX && !this.clamped(top)) {
+      if (this.boxMovedUp(top)) this.top = top
+      else this.readerMoved(top < this.top && this.gap() >= END_SLACK_PX)
+    }
     const streamed = this.streamed
     this.streamed = false
     if (this.current.following) {
@@ -757,6 +822,16 @@ export class ScrollEngine {
     const box = this.box
     if (!box || top >= this.top || box.scrollHeight >= this.height) return false
     return this.gap() < SAME_PX
+  }
+
+  /**
+   * True where the view follows and the box moved up to `top` with no input
+   * of the reader: no wheel turn, scroll key, page or press. WebKit moves the
+   * offset of a box up by itself as rows are drawn, and tells of it as a
+   * scroll, also where the rows grow in the same frame.
+   */
+  private boxMovedUp(top: number): boolean {
+    return this.current.following && top < this.top && !this.readerActive()
   }
 
   /** The distance from the end of the box, which rounding can make negative. */

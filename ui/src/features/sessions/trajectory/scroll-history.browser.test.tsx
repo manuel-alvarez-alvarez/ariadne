@@ -12,6 +12,7 @@ import { userEvent } from "vitest/browser"
 import type { TurnDto } from "@/api"
 import {
   article,
+  dragScrollBar,
   expectNear,
   filler,
   frames,
@@ -44,7 +45,7 @@ it("keeps the view in place while older turns load above it", async () => {
   mountConsole(aSnapshot(turns, { has_older: true }))
   await frames()
 
-  transcript().scrollTop = 0
+  dragScrollBar(transcript(), 0)
   await frames()
   const first = turns[0] as TurnDto
   const at = offset(article(first))
@@ -77,7 +78,7 @@ it("puts the place back after a change of tab and a return to the session", asyn
   const turns = filler(10)
   mountConsole(aSnapshot(turns))
   await frames()
-  transcript().scrollTop = 333
+  dragScrollBar(transcript(), 333)
   await frames()
   const held = turnAtTop(turns)
 
@@ -98,7 +99,7 @@ it("puts the same part of the block at the top through Expand and Collapse", asy
   const turns = filler(10)
   mountConsole(aSnapshot(turns))
   await frames()
-  transcript().scrollTop = 333
+  dragScrollBar(transcript(), 333)
   await frames()
   const held = turnAtTop(turns)
   const share = shareAbove(held.turn)
@@ -123,7 +124,7 @@ it("keeps a restored block at its offset while output grows it", async () => {
   const turns = filler(10)
   mountConsole(aSnapshot(turns))
   await frames()
-  transcript().scrollTop = 333
+  dragScrollBar(transcript(), 333)
   await frames()
   const held = turnAtTop(turns)
   expect(held.at).toBeLessThan(0)
@@ -146,12 +147,12 @@ it("puts the place back once a new pane loads back the older turns", async () =>
   replies.older.push(page, page)
   mountConsole(aSnapshot(turns, { has_older: true }))
   await frames()
-  transcript().scrollTop = 0
+  dragScrollBar(transcript(), 0)
   await expect
     .poll(() => transcript().querySelector(`[data-turn-id="${older[0]?.id}"]`))
     .not.toBeNull()
   await frames()
-  transcript().scrollTop = 120
+  dragScrollBar(transcript(), 120)
   await frames()
   const held = turnAtTop(older)
 
@@ -171,7 +172,7 @@ it("puts the place back once the open folds of a new pane read their rows", asyn
   replies.steps[folded.id] = Array.from({ length: 10 }, () => aToolStep(folded.id))
   mountConsole(aSnapshot(turns))
   await frames()
-  transcript().scrollTop = 0
+  dragScrollBar(transcript(), 0)
   await frames()
   await userEvent.click(within(article(folded)).getAllByRole("button")[0] as HTMLElement)
   await expect.poll(() => article(folded).querySelectorAll("[data-step-id]").length).toBe(10)

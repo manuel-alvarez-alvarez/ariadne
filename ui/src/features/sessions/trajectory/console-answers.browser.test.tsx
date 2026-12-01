@@ -11,6 +11,7 @@ import { userEvent } from "vitest/browser"
 
 import {
   aRun,
+  dragScrollBar,
   filler,
   frames,
   holdBack,
@@ -68,8 +69,8 @@ it("shows the call of a permission out of view on a click on its option, and ans
   const { replies, block, callRow } = await permissionFirst()
   // The reader scrolls the call just above the top edge, with the options still in view.
   const box = transcript()
-  box.scrollTop = 0
-  box.scrollTop = callRow.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 2
+  dragScrollBar(box, 0)
+  dragScrollBar(box, callRow.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 2)
   await frames(2)
   expect(place(callRow)).toBe("above")
   const reject = within(block).getByRole("option", { name: /Reject/ })
@@ -86,11 +87,11 @@ it("shows the call of a permission out of view on a click on its option, and ans
 
 it("shows a waiting row while the live permission is out of view, and a click on it shows the permission", async () => {
   const { replies, callRow } = await permissionFirst()
-  transcript().scrollTop = 0
+  dragScrollBar(transcript(), 0)
   await frames(2)
   expect(screen.queryByRole("button", { name: "permission waiting" })).toBeNull()
 
-  transcript().scrollTop = transcript().scrollHeight
+  dragScrollBar(transcript(), transcript().scrollHeight)
   await frames(2)
   expect(place(callRow)).toBe("above")
   const waiting = await screen.findByRole("button", { name: "permission waiting" })
@@ -113,7 +114,7 @@ it("answers with one click on an option in view where the call is taller than th
     transcript().getBoundingClientRect().height,
   )
   // The reader brings the options into view: the call cannot be whole in the box.
-  transcript().scrollTop = 0
+  dragScrollBar(transcript(), 0)
   await frames(2)
   const reject = within(block).getByRole("option", { name: /Reject/ })
   await scrollBy(
