@@ -467,6 +467,9 @@ pub struct App {
     scroll: RefCell<Option<Anchor>>,
     /// The item whose head row the next draw keeps on this screen row.
     pin: RefCell<Option<(Item, usize)>>,
+    /// The block the reader opened, and the screen row of its head, until
+    /// its body shows whole or the reader moves the view (rule 46).
+    unfold: RefCell<Option<(Item, usize)>>,
     /// The end of the transcript when the view left it.
     left_at: RefCell<Option<scroll::Tail>>,
     /// The items of the transcript as the last settle saw them, so that a
@@ -569,6 +572,7 @@ impl App {
             host: None,
             scroll: RefCell::new(None),
             pin: RefCell::new(None),
+            unfold: RefCell::new(None),
             left_at: RefCell::new(None),
             seen_items: Vec::new(),
             reveal: Cell::new(false),
@@ -1476,6 +1480,7 @@ impl App {
             && self.input.is_empty()
             && self.question().is_none()
         {
+            self.unfold.replace(None);
             self.follow();
             return Action::None;
         }
@@ -1656,6 +1661,7 @@ impl App {
                 // opening it, so Left folds either.
                 Some(cursor) if self.open.contains(&cursor) || self.whole.contains(&cursor) => {
                     self.pin(&cursor);
+                    self.unfold.replace(None);
                     self.open.remove(&cursor);
                     self.whole.remove(&cursor);
                 }
@@ -1682,10 +1688,12 @@ impl App {
                 _ => {}
             },
             KeyCode::Home => {
+                self.unfold.replace(None);
                 self.cursor = self.end(false);
                 self.reveal.set(true);
             }
             KeyCode::End => {
+                self.unfold.replace(None);
                 self.cursor = self.end(true);
                 self.follow();
             }
@@ -1708,6 +1716,7 @@ impl App {
 
     /// Move the cursor to the next item, or the one before it.
     fn walk(&mut self, down: bool) {
+        self.unfold.replace(None);
         let items = self.items();
         let at = self
             .cursor
@@ -1724,7 +1733,7 @@ impl App {
     }
 
     fn open_item(&mut self, item: Item) {
-        self.pin(&item);
+        self.unfold(&item);
         self.open.insert(item);
         self.settle();
         self.reveal.set(true);
@@ -1735,6 +1744,7 @@ impl App {
             self.show(Some(tab));
         } else if self.open.contains(&item) {
             self.pin(&item);
+            self.unfold.replace(None);
             self.open.remove(&item);
             self.whole.remove(&item);
         } else {
@@ -1849,6 +1859,7 @@ impl App {
                 }
                 // A click on the sign of new lines returns to the end.
                 if self.layout.borrow().sign == Some(mouse.row) {
+                    self.unfold.replace(None);
                     self.follow();
                     return Action::None;
                 }
@@ -1890,6 +1901,7 @@ impl App {
         self.cursor = Some(item.clone());
         self.activate_item();
         if more {
+            self.unfold(&item);
             self.whole.insert(item);
         } else if head {
             self.toggle(item);

@@ -179,7 +179,18 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The step's recommended option and a "(Recommended)" suffix (rule 38) both mark a choice so.
     Tests: `ariadne-console::app::tests::a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix`,
     `::the_live_picker_shows_the_agents_recommendation_reason`.
-    A question that is over is one folded row of what came of it: `▸ ✓ Answered · <answer>`, with each line of the answer after a separator, or `▸ ⊘ Declined` or `▸ ⊘ Cancelled`.
+    A question that is over is one folded row of what came of it: `▸ ✓ Answered · <header>: <answer>`, with each field of an accepted form after a separator, or `▸ ⊘ Declined` or `▸ ⊘ Cancelled`.
+    The header is the field's title, and where the question has no header or its title is empty, the question's first line. A field id such as `question_0` never shows in the row. A multi-select field keeps its picks beside its custom text.
+    A legacy answer with no structured values takes the same headers: a line that starts with a field's key or id takes that field's header in place of the key, and any other line takes the one field's header, else the question's first line.
+    Tests: `ariadne-console::app::tests::an_answered_question_row_shows_the_header_before_the_answer_and_no_field_id`,
+    `::an_answered_question_without_a_header_shows_its_question_text_before_the_answer`,
+    `::each_field_of_an_answered_question_row_shows_its_header_with_its_answer`,
+    `::a_structured_field_with_an_empty_title_shows_the_question_text_before_its_answer`,
+    `::an_answered_multi_select_row_keeps_its_picks_beside_the_custom_text`,
+    `::a_legacy_answer_text_row_shows_the_header_before_the_answer`,
+    `::a_legacy_answer_text_row_without_a_header_shows_the_question_text_before_the_answer`,
+    `::a_legacy_answer_text_row_never_shows_a_field_id`,
+    `::a_closed_form_draws_every_field_from_the_trajectory`.
     Enter or a click opens it to the whole question and its choices. An answered question then shows its answer as a User message, and a declined or a cancelled one shows one status line, `declined` or `cancelled`, in its body.
     The live question takes answers in its transcript picker (rules 38 and 48).
     Tests: `ariadne-console::app::tests::segments_show_whole_messages_and_a_separate_run_handle`,
@@ -289,7 +300,12 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A transcript scrolled to its end follows the new lines.
     A view that does not follow keeps the blocks on its screen at their rows. Lines that come or go above the view do not move it: a read of older steps, and a step that goes into a closed run.
     Each wheel notch and page key moves the view from the screen that the reader sees, also after a block closes.
-    A block that the reader opens or closes keeps its head row on the same screen row, also while the view follows.
+    A block that the reader opens keeps its head row on its screen row when its body fits below that row in the view.
+    When the body does not fit, the view moves up until the last body row shows, and stops when the head row is on the first row of the view.
+    This holds where the body arrives after the open, for example after `reading the steps…` or `reading the detail…`, unless the reader moved the view first.
+    This holds for Enter, Right, a click on the head, Ctrl-O, `r`, and a click on the `N more lines` row.
+    The sign `↓ new lines below` does not hide the last body row of the block.
+    A block that the reader closes keeps its head row on its screen row, also while the view follows.
     When new lines come at the end below a view that does not follow, the last row of the transcript shows a sign. End, or a click on the sign, returns to the newest line. End does this in the transcript zone, and in the input zone while the box is empty.
 47. A resize draws the whole screen again from the view, at the new size. No line is lost. The top item of the view stays at the top.
     The margin of rule 41 holds at each size, and the screen still fits 60 columns by 24 rows.
@@ -563,6 +579,14 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
   `crates/ariadne-daemon/tests/it/trajectory.rs::a_closed_form_survives_a_daemon_trajectory_restart` checks fresh daemon HTTP state.
 - Terminal forms: `ariadne_console::app::tests::a_single_form_field_does_not_repeat_the_question_message`;
   `::reopened_forms_keep_multi_select_custom_fields_and_closed_states`;
+  `::an_answered_question_row_shows_the_header_before_the_answer_and_no_field_id`;
+  `::an_answered_question_without_a_header_shows_its_question_text_before_the_answer`;
+  `::each_field_of_an_answered_question_row_shows_its_header_with_its_answer`;
+  `::a_structured_field_with_an_empty_title_shows_the_question_text_before_its_answer`;
+  `::an_answered_multi_select_row_keeps_its_picks_beside_the_custom_text`;
+  `::a_legacy_answer_text_row_shows_the_header_before_the_answer`;
+  `::a_legacy_answer_text_row_without_a_header_shows_the_question_text_before_the_answer`;
+  `::a_legacy_answer_text_row_never_shows_a_field_id`;
   `::a_subagent_lane_uses_whole_messages_questions_and_run_folds`.
 - Desktop forms: `ui/src/features/sessions/trajectory/question-message.test.tsx`
   ("draws every field of a closed form from the trajectory alone", "reopens a %s form with multiple choices and its custom field");
@@ -600,7 +624,7 @@ Number selection and question navigation use
 29. Rule 43: `ariadne-console::app::tests::tab_gives_the_keys_to_the_transcript_and_tab_escape_or_a_typed_character_gives_them_back`.
 30. Rule 44: `ariadne-console::app::tests::enter_sends_the_prompt_and_it_shows_queued_until_a_turn_holds_it`, `::up_and_down_move_through_the_rows_then_through_the_prompt_history`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::ctrl_o_opens_and_closes_the_newest_turn`, `::escape_cancels_the_running_turn`, `::a_slash_opens_the_session_commands_and_tab_completes_the_pick`.
 31. Rule 45: `ariadne-console::app::tests::the_cursor_walks_turns_and_steps_with_the_arrows_and_j_and_k`, `::enter_and_right_open_the_item_and_left_closes_it_or_goes_to_its_turn`, `::home_and_end_go_to_the_first_and_the_newest_turn`, `::y_copies_the_item_at_the_cursor_to_the_clipboard`, `ariadne-cli::commands::console::app::tests::y_puts_the_text_on_the_clipboard_through_osc_52`, `::the_cursor_marks_the_block_across_the_width_and_keeps_colour`. The cursor on a changed stream and Left: `ariadne-console::app::tests::the_cursor_stays_on_its_item_as_the_stream_changes_and_goes_to_the_nearest_drawn_item`, `::left_on_a_step_with_no_run_above_it_keeps_the_cursor_on_a_drawn_item`.
-32. Rule 46: `ariadne-console::app::tests::the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::after_a_block_closes_the_next_wheel_notch_or_page_key_moves_the_view_at_once`, `::a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows`, `::a_read_of_older_steps_keeps_the_top_item_of_the_view_in_place`, `::a_step_that_moves_into_a_closed_run_above_the_view_keeps_the_view_in_place`, `::a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_them`, `::the_cursor_stays_above_the_new_lines_sign_as_down_moves_it`. The daemon terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`,
+32. Rule 46: `ariadne-console::app::tests::the_wheel_scrolls_in_both_zones_and_a_click_opens_or_closes_an_item`, `::page_up_and_page_down_scroll_the_transcript_and_the_end_follows`, `::after_a_block_closes_the_next_wheel_notch_or_page_key_moves_the_view_at_once`, `::a_block_opened_or_closed_keeps_its_head_row_also_while_the_view_follows`, `::an_opened_block_keeps_its_head_row_when_its_body_fits_below_it`, `::an_opened_block_moves_up_to_show_its_body_and_stops_with_its_head_row_first`, `::an_opened_step_shows_its_detail_by_each_way_to_open_it`, `::a_click_on_the_more_lines_row_moves_the_view_up_to_show_the_whole_detail`, `::the_sign_of_new_lines_does_not_hide_the_last_row_of_an_opened_body`, `::a_fitting_body_that_arrives_after_the_open_keeps_the_head_row`, `::a_body_that_arrives_after_the_reader_moved_the_view_does_not_move_it`, `::a_block_the_reader_closes_keeps_its_head_row`, `::end_from_the_empty_input_box_drops_a_pending_open_while_the_steps_load`, `::a_read_of_older_steps_keeps_the_top_item_of_the_view_in_place`, `::a_step_that_moves_into_a_closed_run_above_the_view_keeps_the_view_in_place`, `::a_sign_shows_new_lines_below_the_view_and_end_or_a_click_on_it_returns_to_them`, `::the_cursor_stays_above_the_new_lines_sign_as_down_moves_it`. The daemon terminal route: `crates/ariadne-daemon/tests/it/acp_terminal.rs::a_click_message_opens_and_closes_the_run_under_it`,
     `::a_body_click_keeps_the_daemon_terminal_step_open`.
 33. Rule 47: `ariadne-console::app::tests::a_resize_draws_the_whole_screen_again_and_loses_no_line`, `::the_screen_on_an_ansi_terminal_reads_back_as_the_test_backend_draws_it`, `::a_resize_keeps_the_top_item_of_the_view_at_the_top`, `::the_transcript_has_a_margin_of_one_column_on_each_side`.
 34. Rule 48: `ariadne-console::app::tests::a_pending_permission_shows_under_its_call_and_enter_sends_the_picked_option`, `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`, `::escape_declines_the_open_question`, `::question_reads_retry_after_failure_and_reconnect`, `::the_selected_permission_option_stays_visible_after_resize_and_answers`, `::the_active_question_and_choice_stay_visible_after_resize_and_answer`, `::a_short_screen_keeps_the_selected_choice_in_the_transcript`, `::a_permission_whose_every_option_lasts_starts_with_no_pick_and_enter_sends_nothing`, `::a_short_permission_bar_keeps_the_call_when_a_lasting_tag_wraps`, `::enter_answers_no_permission_whose_call_and_pick_the_bar_cannot_show`, `::a_narrow_permission_picker_keeps_the_lasting_tag_inside_the_width`, `::a_form_of_several_questions_shows_the_position_and_title_in_the_live_picker`, `::a_question_whose_form_is_still_read_shows_the_rule_and_a_reading_line`, `::a_text_field_shows_where_to_type_in_the_live_picker`. A click on an option: `::a_click_on_a_permission_option_answers_with_that_option`, `::a_click_on_an_option_while_two_permissions_wait_picks_it_and_sends_nothing`, `::a_click_on_an_option_of_a_permission_with_its_call_offscreen_scrolls_it_back_first`, `::a_click_on_a_single_choice_answers_the_question`, `::a_click_on_a_choice_of_a_form_answers_checks_and_picks_as_its_keys_do`, `::a_click_on_a_choice_with_text_in_the_box_only_picks_it`, `::a_click_on_the_live_question_answers_it_while_a_permission_waits`.
