@@ -242,7 +242,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::a_closed_run_keeps_a_failed_read_on_its_own_row_beside_a_running_read`,
     `::a_run_of_steps_with_no_call_and_no_thought_counts_its_steps`,
     `::a_run_with_only_thoughts_is_labelled_thinking`,
-    `::run_handles_and_turn_dividers_draw_at_full_contrast`,
+    `::a_run_handle_draws_dim_and_a_turn_divider_at_full_contrast`,
     `::an_open_detail_has_one_blank_line_before_and_after_it`,
     `::enter_arrows_and_a_click_control_a_run`,
     `::an_open_run_pages_from_its_cursor_and_stops_at_its_first_step`,
