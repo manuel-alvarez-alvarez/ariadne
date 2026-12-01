@@ -864,7 +864,9 @@ function TrajectoryPane({
     setSent((now) => [...now, text])
     const id = `queued:${sendCount}`
     setState((current) => queuePrompt(current, text, id))
+    // The prompt shows at the end of main, and the tab that shows goes to its end too.
     scroll.follow("send")
+    if (tabRef.current !== null) laneScroll(tabRef.current).follow("send")
     // A failure can land after the pane is gone: it goes to the retained state.
     const owner = keyRef.current
     post(text).catch((error) => {

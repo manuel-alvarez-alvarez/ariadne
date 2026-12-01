@@ -130,6 +130,22 @@ it("follows the end of a tab at its end, and sends the input to the session from
   await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "Carry on" }])
 })
 
+it("moves a held subagent tab to its end and follows on a send of a prompt", async () => {
+  const { replies, open } = await withTabs()
+  await open("Explore the tests")
+  await dragScrollBar(laneBox(), laneBox().scrollTop - 150)
+  await expect.poll(() => jump()).not.toBeNull()
+  expect(atEnd(laneBox())).toBe(false)
+
+  const input = screen.getByRole("textbox", { name: "Message the agent" })
+  await userEvent.fill(input, "Carry on")
+  await userEvent.keyboard("{Enter}")
+  await expect.poll(() => posted(replies, "/console/input")).toEqual([{ text: "Carry on" }])
+  await frames(2)
+  expect(atEnd(laneBox())).toBe(true)
+  expect(jump()).toBeNull()
+})
+
 it("marks New output in a held subagent tab when the agent writes in its lane, and follows again on a click", async () => {
   const { replies, open, first } = await withTabs()
   await open("Explore the tests")

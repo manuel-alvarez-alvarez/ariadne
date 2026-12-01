@@ -132,10 +132,12 @@ export class TranscriptScroll {
   private closing = false
   /** A block to show once it is drawn. */
   private revealing: { key: string; near: boolean; shown?: (node: Element) => void } | null = null
-  /** A press of the reader in the box, from its start. */
-  private press: { x: number; y: number } | null = null
-  /** Until this time (`performance.now()`), a move up of the box is the reader's. */
+  /** A press of the reader in the box, from its start, and whether the box moved under it. */
+  private press: { x: number; y: number; scrolled: boolean } | null = null
+  /** Until this time (`performance.now()`), a move of the box is the reader's. */
   private readerUntil = 0
+  /** When the reader last pressed Tab: a focus that moves into the box then is the reader's. */
+  private tabAt = Number.NEGATIVE_INFINITY
   /** Told when the reader's scroll comes within one view height of the top, or the rows fit the view. */
   onTop: (() => void) | null = null
 
@@ -187,6 +189,7 @@ export class TranscriptScroll {
     // The reader's input on the last transcript does not move this one.
     this.press = null
     this.readerUntil = 0
+    this.tabAt = Number.NEGATIVE_INFINITY
     if (this.box) {
       this.top = this.box.scrollTop
       this.height = this.box.scrollHeight
@@ -278,6 +281,7 @@ export class TranscriptScroll {
     box.addEventListener("keydown", this.keyDown, { signal })
     box.addEventListener("pointerdown", this.pressed, { signal })
     box.addEventListener("pointermove", this.dragged, { signal })
+    box.addEventListener("focusin", this.focused, { signal })
     window.addEventListener("pointerup", this.released, { signal, capture: true })
     window.addEventListener("pointercancel", this.released, { signal, capture: true })
     window.addEventListener("keydown", this.tab, { signal, capture: true })
@@ -298,13 +302,21 @@ export class TranscriptScroll {
     if (up) this.leaveUp()
   }
 
-  /** Tab moves the focus, and the box scrolls the focused row into view: the reader's move. */
   private tab = (event: KeyboardEvent) => {
-    if (event.key === "Tab") this.readerUntil = performance.now() + READER_MS
+    if (event.key === "Tab") this.tabAt = performance.now()
+  }
+
+  /**
+   * Tab moved the focus into the box, and the box scrolls the focused row
+   * into view: the reader's move. A focus that a script gives is not.
+   */
+  private focused = () => {
+    const now = performance.now()
+    if (now - this.tabAt < READER_MS) this.readerUntil = now + READER_MS
   }
 
   private pressed = (event: PointerEvent) => {
-    this.press = { x: event.clientX, y: event.clientY }
+    this.press = { x: event.clientX, y: event.clientY, scrolled: false }
   }
 
   private dragged = (event: PointerEvent) => {
@@ -312,10 +324,13 @@ export class TranscriptScroll {
   }
 
   private released = (event: PointerEvent) => {
-    if (!this.press) return
+    const press = this.press
+    if (!press) return
     if (this.selects(event)) this.stop("select")
     this.press = null
-    this.readerUntil = performance.now() + READER_MS
+    // A press that moved the box, as on the scroll bar, can tell of its last
+    // move after the release. A plain click moved nothing, and grants nothing.
+    if (press.scrolled) this.readerUntil = performance.now() + READER_MS
   }
 
   /** True where a press moved more than 4 px and selected text in the box (rule 96i). */
@@ -358,6 +373,8 @@ export class TranscriptScroll {
     this.sync(true)
     if (this.current.following) this.pin()
     else this.holdAnchor()
+    // The end as the rows stand now: a later scroll to the old end is not at the end.
+    this.height = box.scrollHeight
     if (box.scrollHeight <= box.clientHeight) this.onTop?.()
   }
 
@@ -369,21 +386,32 @@ export class TranscriptScroll {
     const box = this.box
     if (!box) return
     const top = box.scrollTop
-    if (Math.abs(top - this.top) < SAME_PX) return
+    const reader = this.readerActive()
+    // A move under 1 px with no input of the reader is the box rounding its
+    // offset. The reader's move counts at any size (rule 96b).
+    if (top === this.top || (!reader && Math.abs(top - this.top) < SAME_PX)) return
+    if (this.press) this.press.scrolled = true
     const up = top < this.top
-    // The end the reader scrolled to: rows that grew in the same frame moved the end past it.
+    // The end the reader scrolled to, by the rows of the last measure: rows
+    // that grew in the same frame moved the end past it.
     const was = this.height - box.clientHeight - top
     const shrank = box.scrollHeight < this.height
     this.top = top
     this.height = box.scrollHeight
     // Rows that shrank under the offset clamp it: nobody moved the view.
     if (up && shrank && this.gap() < SAME_PX) return
-    // A move with no input of the reader is the box's own (rule 96c): a move
-    // up in follow, and a move that the rows made in hold. The measure puts
-    // the end or the block back. A scroll event in hold is the reader's, so
-    // the view never fights a scroll that came with no input it could see.
-    if (!this.readerActive() && (this.current.following ? up : layout)) {
-      if (this.current.following) this.pin()
+    if (!reader) {
+      // A move with no input of the reader changes no follow state (rules
+      // 96c and 96d). In follow, the end comes back. In hold, the measure
+      // puts back the block that the rows moved; a scroll event keeps the
+      // place where the box went, so the view never fights a scroll whose
+      // input it could not see.
+      if (this.current.following) {
+        if (up) this.pin()
+      } else if (!layout) {
+        this.pick()
+        this.keep()
+      }
       return
     }
     this.readerMoved(up, was)

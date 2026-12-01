@@ -62,7 +62,10 @@ it("shows Jump to latest while the view does not follow, and New output once the
   await frames(10)
   expect(jump()?.textContent).not.toContain("New output")
 
-  await streamStep(running)
+  // An event of the agent that grows no row marks it too: the mark is no measure of pixels.
+  const height = transcript().scrollHeight
+  await stream([{ op: "turn_upsert", turn: running }])
+  expect(transcript().scrollHeight).toBe(height)
   expect(jump()?.textContent).toContain("New output")
 
   await userEvent.click(jump() as HTMLElement)

@@ -620,10 +620,12 @@ no switch and no URL parameter. It lives in
   `state` and `subscribe`. The view follows the end, or holds the deepest
   block with a key at its top edge at its offset. It measures on each change
   of the rows (a `MutationObserver`) and each resize, before the frame
-  paints. Only the reader's input stops the follow: a wheel turn or a key up
-  stops it before the box moves, as its wheel listener is not passive. A
-  move up with no wheel turn, key, press or `Tab` of the reader is the box's
-  own, and the view goes back to the end. `New output` comes from the
+  paints. Only the reader's input stops or starts the follow: a wheel turn
+  or a key up stops it before the box moves, as its wheel listener is not
+  passive. A move with no wheel turn, scroll key, press or `Tab` into the
+  box changes no follow state: in follow the end comes back. A plain click
+  grants nothing after its release; a press under which the box moved, as
+  on the scroll bar, does. `New output` comes from the
   stream's updates, never from measured pixels. The place of each transcript
   key stays in `console-view-state.ts`. WKWebView has no CSS scroll
   anchoring, so do not rely on `overflow-anchor`. The UI takes no scroll

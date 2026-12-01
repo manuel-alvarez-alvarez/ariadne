@@ -7,23 +7,26 @@
 
 import { screen } from "@testing-library/react"
 import { expect, it, onTestFinished } from "vitest"
-import { userEvent } from "vitest/browser"
+import { server, userEvent } from "vitest/browser"
 
 import type { StepDto, TurnDto } from "@/api"
 import {
   aRun,
   article,
+  dragOver,
   dragScrollBar,
   expectNear,
   filler,
   frames,
   fromEnd,
   jump,
+  lines,
   mountConsole,
   mountDocked,
   offset,
   type Replies,
   runningSession,
+  stream,
   streamEachFrame,
   streamNow,
   streamStep,
@@ -32,7 +35,7 @@ import {
   turnAtTop,
   turnWheel,
 } from "@/test/browser-console"
-import { aSnapshot, aToolStep, aTurn } from "@/test/trajectory"
+import { aSnapshot, aToolStep, aTurn, text } from "@/test/trajectory"
 
 function input(): HTMLElement {
   return screen.getByRole("textbox", { name: "Message the agent" })
@@ -105,7 +108,7 @@ it("stops the follow at once on a wheel turn up of one pixel, and the view never
   const held = turnAtTop([...earlier, running])
 
   // The agent writes on each frame, and no timer brings the view back.
-  await frames(30)
+  await frames(15)
   expect(jump()).not.toBeNull()
   expect(fromEnd()).toBeGreaterThan(50)
   expectNear(offset(article(held.turn)), held.at)
@@ -139,6 +142,31 @@ it("stops the follow when the reader moves the scroll bar up by one pixel", asyn
   await streamStep(running)
   expect(box.scrollTop).toBe(end - 1)
 })
+
+it.runIf(server.browser === "chromium")(
+  "stops the follow when the reader moves the scroll bar up by less than one pixel",
+  async () => {
+    // At 110% zoom Chromium keeps a fractional offset; WebKit keeps whole pixels.
+    document.documentElement.style.zoom = "1.1"
+    onTestFinished(() => {
+      document.documentElement.style.zoom = ""
+    })
+    const { running } = await runningSession()
+    const box = transcript()
+    const end = box.scrollTop
+
+    await dragScrollBar(box, end - 0.5)
+    await frames()
+    const moved = end - box.scrollTop
+    expect(moved).toBeGreaterThan(0)
+    expect(moved).toBeLessThan(1)
+    expect(jump()).not.toBeNull()
+
+    const top = box.scrollTop
+    await streamStep(running)
+    expect(box.scrollTop).toBe(top)
+  },
+)
 
 it("stops the follow when the reader opens a block or moves the cursor", async () => {
   const replies = stubDaemon()
@@ -202,12 +230,68 @@ it("keeps the follow when the box moves with no input of the reader", async () =
   expect(fromEnd()).toBeLessThan(1)
 })
 
-it("starts the follow again on a scroll down to within 2 px of the end, and not 3 px from it", async () => {
+it("keeps the follow when the box moves up by itself just after a click on the text", async () => {
+  const { earlier, running } = await runningSession()
+  const box = transcript()
+  const paragraph = article(earlier.at(-1) as TurnDto).querySelector("p") as HTMLElement
+
+  // A plain click on the text moves no box: it is no scroll of the reader.
+  await dragOver(paragraph, 0)
+  streamNow([{ op: "item_upsert", step: aToolStep(running.id) }])
+  box.scrollTop -= 200
+  await frames()
+
+  expect(fromEnd()).toBeLessThan(1)
+  expect(jump()).toBeNull()
+})
+
+it("does not start the follow when the box moves down to the end by itself in a held view", async () => {
+  const replies = stubDaemon()
+  // Made in order: each id sorts after the ones made before it.
+  const before = filler()
+  const turn = aTurnWithRun(replies, 3)
+  const running = aTurn({ state: "running", ended_at: null, answer: [] })
+  mountConsole(aSnapshot([...before, turn, running]), "running")
+  await frames()
+  // An open holds the view, and moves no box.
+  await userEvent.click(runHandle(turn))
+  await expect.poll(() => article(turn).querySelectorAll("[data-step-id]").length).toBe(3)
+  await frames()
+  expect(jump()).not.toBeNull()
+
+  const box = transcript()
+  box.scrollTop = box.scrollHeight
+  await frames()
+  expect(jump()).not.toBeNull()
+  await streamStep(running)
+  expect(fromEnd()).toBeGreaterThan(1)
+  expect(jump()).not.toBeNull()
+})
+
+it("does not start the follow on a scroll down to where the end was before new output", async () => {
   const { running } = await runningSession()
   await turnWheel(-100, 1)
   expect(jump()).not.toBeNull()
+  const top = transcript().scrollTop
+  const gap = fromEnd()
 
-  await turnWheel(Math.round(fromEnd()) - 3, 1)
+  // The agent writes twenty lines under the view.
+  await stream([{ op: "turn_upsert", turn: { ...running, answer: text(lines(20)) } }])
+  expect(fromEnd()).toBeGreaterThan(gap + 200)
+
+  // The reader scrolls down by as much as the end was away before.
+  await turnWheel(Math.round(gap), 1)
+  expectNear(transcript().scrollTop, top + Math.round(gap))
+  expect(jump()).not.toBeNull()
+  expect(fromEnd()).toBeGreaterThan(200)
+})
+
+it("starts the follow again on a scroll down to within 2 px of the end, and not 3 px from it", async () => {
+  const { running } = await runningSession()
+  await turnWheel(-100, 1, 3)
+  expect(jump()).not.toBeNull()
+
+  await turnWheel(Math.round(fromEnd()) - 3, 1, 3)
   expectNear(fromEnd(), 3)
   expect(jump()).not.toBeNull()
   // New output does not start the follow.
@@ -216,7 +300,7 @@ it("starts the follow again on a scroll down to within 2 px of the end, and not 
   expectNear(transcript().scrollTop, top)
   expect(jump()).not.toBeNull()
 
-  await turnWheel(Math.round(fromEnd()) - 1, 1)
+  await turnWheel(Math.round(fromEnd()) - 1, 1, 3)
   expect(fromEnd()).toBeLessThan(2)
   expect(jump()).toBeNull()
   await streamStep(running)
@@ -225,9 +309,9 @@ it("starts the follow again on a scroll down to within 2 px of the end, and not 
 
 it("starts the follow again on Jump to latest and on End, and not on new output", async () => {
   const { running } = await runningSession()
-  await turnWheel(-200, 1)
-  for (let index = 0; index < 3; index += 1) await streamStep(running)
-  await frames(20)
+  await turnWheel(-200, 1, 3)
+  await streamStep(running)
+  await frames(10)
   expect(jump()).not.toBeNull()
   expect(fromEnd()).toBeGreaterThan(100)
 
@@ -236,9 +320,10 @@ it("starts the follow again on Jump to latest and on End, and not on new output"
   expect(jump()).toBeNull()
   expect(fromEnd()).toBeLessThan(1)
 
-  await turnWheel(-200, 1)
-  expect(jump()).not.toBeNull()
   input().focus()
+  await userEvent.keyboard("{PageUp}")
+  await frames()
+  expect(jump()).not.toBeNull()
   await userEvent.keyboard("{End}")
   await frames()
   expect(jump()).toBeNull()

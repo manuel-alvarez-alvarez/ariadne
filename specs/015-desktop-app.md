@@ -2047,31 +2047,43 @@ history and the `?` overlay (rules 120 to 124).
     a prompt jump and the out-of-view permission row. A view that follows is
     at the end, and there a close always leaves the transcript too short to
     hold its head: the view rests at the end and follows (rule 96g). There
-    is no distance
-    threshold. After the follow stops, the view never returns to the end by
-    itself
+    is no distance threshold: a move of the reader under 1 CSS pixel stops
+    the follow too. After the follow stops, the view never returns to the
+    end by itself
     (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::stops the follow at once on a wheel turn up of one pixel, and the view never returns to the end by itself`,
     `::stops the follow on PageUp, ArrowUp and Home`,
     `::stops the follow when the reader moves the scroll bar up by one pixel`,
+    `::stops the follow when the reader moves the scroll bar up by less than one pixel`,
     `::stops the follow when the reader opens a block or moves the cursor`,
     `ui/src/features/sessions/trajectory/transcript-hold.browser.test.tsx::rests at the end and follows where a close leaves the transcript too short to hold the head`).
     The headless browsers draw no scroll bar and give no touch move, so the
     scroll bar test presses and releases the real mouse on the edge of the
     box and moves the box between the two. No test moves the box by touch.
 96c. Nothing else stops the follow. A move of the box that the reader did
-    not make keeps the follow: a move up with no wheel turn, key, press or
-    `Tab` of the reader, as WebKit makes when a form in the transcript takes
-    the focus, and a change of the view height. The view goes back to the
-    end at once
-    (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::keeps the follow when the box moves with no input of the reader`).
+    not make keeps the follow, and the view goes back to the end at once: a
+    move as WebKit makes when a form in the transcript takes the focus, and
+    a change of the view height. The reader's move is one that comes with a
+    wheel turn or a scroll key in the box, a press in the box, `Tab` into
+    the box, or up to 500 ms after one of them, as a box that scrolls off
+    the main thread tells of a move late. A press counts after its release
+    only where the box moved under it, as on the scroll bar: a plain click
+    on the text grants nothing
+    (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::keeps the follow when the box moves with no input of the reader`,
+    `::keeps the follow when the box moves up by itself just after a click on the text`).
 96d. Resume follow. Only these causes start the follow again: a scroll down
     by the reader that comes within 2 CSS pixels of the end, `Jump to
     latest`, the End key (rules 120 and 121), and a send of a prompt (rule
-    96f). The end that counts is the end the reader scrolled to, also where
-    the rows grow in the same frame. No timer and no new output starts the
-    follow
+    96f). The end that counts is the end of the rows as the last change of
+    the rows left them: rows that grow in the same frame as the reader's
+    scroll do not keep the view held, and a scroll to where the end was
+    before new output is not at the end. No timer, no new output and no move
+    of the box without the reader's input starts the follow. In a held view,
+    such a move keeps the place where the box went, so the view never fights
+    a scroll whose input it could not see
     (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::starts the follow again on a scroll down to within 2 px of the end, and not 3 px from it`,
-    `::starts the follow again on Jump to latest and on End, and not on new output`).
+    `::starts the follow again on Jump to latest and on End, and not on new output`,
+    `::does not start the follow on a scroll down to where the end was before new output`,
+    `::does not start the follow when the box moves down to the end by itself in a held view`).
 96e. Hold. While the view does not follow, the block at the top edge of the
     view keeps its offset from the top of the box. The block is the deepest
     element with a key (`data-item`, `data-step-detail`, `data-step-group`,
@@ -2086,8 +2098,10 @@ history and the `?` overlay (rules 120 to 124).
     `::holds the block at the top when the view height changes`,
     `::loads a page of older turns once the reader's scroll comes within one view height of the top, and holds the top block as it arrives`).
 96f. Send. A send of a prompt moves the view to the end and starts the
-    follow
-    (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::moves the view to the end and follows on a send of a prompt`).
+    follow: the main transcript, where the prompt shows, and the subagent
+    tab that shows
+    (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::moves the view to the end and follows on a send of a prompt`,
+    `ui/src/features/sessions/trajectory/console-tabs.browser.test.tsx::moves a held subagent tab to its end and follows on a send of a prompt`).
 96g. Open and close. The head that the reader clicked keeps its place when
     its block opens and when it closes. The view makes no move to show the
     body, and there is no spacer under the rows. A head is a control with
@@ -2105,7 +2119,8 @@ history and the `?` overlay (rules 120 to 124).
     It carries the mark `New output` when the agent wrote output after the
     follow stopped. The mark comes from the agent's events: a stream update
     that upserts a turn, upserts a step or appends text marks the tab of its
-    lane, main or a subagent's. Measured pixels give no mark. A late read of
+    lane, main or a subagent's, also where it grows no row. Measured pixels
+    give no mark. A late read of
     old detail gives no mark, such as a step detail, Raw or a page of older
     turns. A click on `Jump to latest` starts the follow and clears the mark
     (`ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`,
