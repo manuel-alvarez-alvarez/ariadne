@@ -268,9 +268,28 @@ host has stays as it is. After that, each local create, change or delete is
 pushed as it happens.
 
 A repository matches by its forge: the same `owner/repo` on the same forge.
-The host keeps its own checkout path. The daemon does not clone or register
-a repository on a host. A local repository with no checkout there is listed
-under `sync.missing_repositories`, and the host stays `in_sync`.
+The host keeps its own checkout path.
+
+When a host has no checkout of a local repository with a forge remote, the
+host clones it and registers it. You do not do a manual step:
+
+- The clone goes to `~/workspace/<repository>` in the home of the host user.
+- The host clones from the Git remote with its own Git. The clone gets the
+  history of the remote. It gets no local edit, untracked file or worktree.
+- If that directory already holds a checkout of the same forge repository,
+  the host registers it and clones nothing.
+- If that directory holds other content, the push fails and the directory
+  does not change. Move or remove the directory, or add the repository to a
+  different destination with `ariadne host setup`.
+- A failed clone makes the host `failed`. The error names the repository and
+  the reason. The daemon tries the clone again, and the other pushes continue.
+- After the registration, the repository gets its settings and its learned
+  permissions.
+
+The repository stays under `sync.missing_repositories` until its registration
+is complete. A local repository with no forge remote stays there, and the host
+stays `in_sync`. The sync never deletes a checkout or a registration on a host.
+The rules are in [spec 037, rule 119](../specs/037-hosts.md).
 
 `GET /v1/hosts` shows the push on each host's `sync`:
 

@@ -6,7 +6,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
 use ariadne_api::repositories::{
-    CreateRepositoryRequest, ForgeUpdate, RepositoryDto, UpdateRepositoryRequest,
+    CloneRepositoryRequest, CreateRepositoryRequest, ForgeUpdate, RepositoryDto,
+    UpdateRepositoryRequest,
 };
 use ariadne_core::PermissionMode;
 use ariadne_store::{NewRepository, RepositoryUpdate, SetForgeIntegration};
@@ -58,6 +59,53 @@ pub(super) async fn create(
         .await?;
     state.forge_poll.changed(&repository.id).await;
     Ok((StatusCode::CREATED, Json(repository_dto(repository))))
+}
+
+/// Clone a forge repository into `~/workspace/<name>` and register it.
+///
+/// A checkout of the same forge repository that is already at the
+/// destination is registered, and nothing is cloned. Any other content there
+/// refuses the request and stays as it is (037, rule 119).
+#[utoipa::path(post, path = "/v1/repositories/clone", tag = "repositories",
+    request_body = CloneRepositoryRequest,
+    responses(
+        (status = 201, body = RepositoryDto),
+        (status = 400, description = "a name or URL that cannot be used, \
+                                      or a branch the checkout does not have"),
+        (status = 409, description = "the destination holds other content, \
+                                      or this path and base branch are already registered"),
+        (status = 502, description = "Git could not clone from the remote")
+    ))]
+pub(super) async fn clone(
+    State(state): State<AppState>,
+    Json(req): Json<CloneRepositoryRequest>,
+) -> ApiResult<(StatusCode, Json<RepositoryDto>)> {
+    use crate::hosts::CloneRefusal;
+    let path = crate::hosts::clone_into_workspace(
+        &state.launcher.cfg.native_home,
+        &req,
+        crate::timeouts::Timeouts::default().repository_clone,
+    )
+    .await
+    .map_err(|refusal| match refusal {
+        CloneRefusal::Invalid(message) => ApiError::bad_request(message),
+        CloneRefusal::Taken(message) => ApiError::conflict(message),
+        CloneRefusal::Failed(message) => {
+            ApiError::new(StatusCode::BAD_GATEWAY, "clone_failed", message)
+        }
+    })?;
+    create(
+        State(state),
+        Json(CreateRepositoryRequest {
+            default_workflow: None,
+            path: path.display().to_string(),
+            base_branch: Some(req.base_branch),
+            description: None,
+            permission_mode: None,
+            forge: None,
+        }),
+    )
+    .await
 }
 
 /// List repositories.

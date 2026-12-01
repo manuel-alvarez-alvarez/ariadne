@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-11-30
+updated: 2026-12-01
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -11,7 +11,7 @@ tests:
   - ui/scripts/host-events.test.mjs
   - crates/ariadne-client/src/endpoint.rs
   - crates/ariadne-daemon/tests/it/hosts.rs
-  - crates/ariadne-daemon/src/hosts/setup/repositories.rs
+  - crates/ariadne-daemon/src/hosts/clone.rs
   - crates/ariadne-daemon/tests/it/ssh_forward.rs
   - crates/ariadne-daemon/tests/it/portable_config.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
@@ -247,8 +247,9 @@ picker, the Hosts screen and one stream per host — is spec
     local `default_workflow`, `description` (empty for none),
     `permission_mode`, and `base_branch` and `forge.enabled` where they
     differ. The host keeps its own `path`. A local repository with no match
-    is in `missing_repositories`. Nothing is registered on the host, and a
-    missing checkout leaves `state` as it is.
+    is in `missing_repositories` until its registration is complete. A local
+    repository with a forge remote gets a match through rule 119. One with no
+    forge remote stays in `missing_repositories` and leaves `state` as it is.
 27. A learned permission is pushed with `POST /v1/permissions/learned` on
     the host repository its repository matches (rule 26). The route writes
     the whole row; a row with the same repository, tool name, level and key
@@ -484,7 +485,7 @@ picker, the Hosts screen and one stream per host — is spec
     Setup refuses unrelated existing destination directories.
     Completed clone and registration checkpoints survive retries.
     Registration invokes the normal host synchronization for settings and learned permissions.
-    Automatic enrollment of later repositories and movement of existing checkouts remain outside scope.
+    The sync registers later repositories by rule 119. Movement of existing checkouts remains outside scope.
 
 ### Portable daemon configuration
 
@@ -836,7 +837,43 @@ picker, the Hosts screen and one stream per host — is spec
      stats shows `-` in each. The MCP tool `list_hosts` gives `stats`,
      `pressure` (the worst level), `held` and `held_reason` of each host.
 
+### Clone of a missing repository
+
+119. The push of the repositories (rule 26) clones each local repository that has a forge remote and no match.
+     The local daemon reads the URL of the forge remote, `remote.<remote>.url`, as the checkout configures it.
+     It sends nothing when that URL does not name the forge repository of the row.
+     It sends `POST /v1/repositories/clone` to the host, with the URL, the base branch and the forge repository.
+     It also sends the `known_hosts` lines of rule 63 for an SSH remote.
+     The host runs the clone with its own Git, for an `ssh` host and for a `direct` host alike.
+     The destination is `~/workspace/<name>` in the home of the host user. `<name>` is the forge repository name.
+     The clone takes the history of the Git remote, and no local edit, untracked file or worktree.
+     It goes to a staging directory first, so a failed clone leaves no partial checkout at the destination.
+     A destination that holds a checkout of the same forge repository is registered. Nothing is cloned there.
+     A destination that holds other content answers `409`. Nothing in that directory changes.
+     A failed clone answers `502` and names its cause as rule 63 does.
+     The host registers the checkout on the base branch and answers `201` with the `RepositoryDto`.
+     The new checkout then pairs by rule 26, and takes its settings and learned permissions (rule 27).
+     A refused clone fails the push of the repositories (rule 25). The error names `repository <owner>/<name>` and the reason.
+     The push is tried again as rule 25 says. The other repositories still take their clone and their settings.
+     A host that does not know the route answers `404` or `405`. The error then tells the user to update the host.
+     A local repository created while the host is `ready` reaches it through rule 24, with no restart.
+     The sync never deletes a checkout or a registration on a host.
+     The push of rule 63 after setup clones nothing: the sync task of the host clones what is still missing.
+
 ## Acceptance criteria
+
+- Rule 119: `host_sync.rs::a_missing_forge_repository_is_cloned_into_the_host_workspace_with_its_settings`
+  proves the clone on a `direct` host, its destination, the remote history with no local edit or untracked file,
+  and the settings and learned permission after it.
+  `ssh_forward.rs::an_ssh_host_clones_a_missing_forge_repository_through_the_forward` proves the clone on an `ssh` host.
+  `host_sync.rs::a_new_local_repository_reaches_the_ready_host_with_no_restart` proves a later repository.
+  `host_sync.rs::a_checkout_of_the_same_repository_at_the_destination_is_registered_and_not_cloned` proves the reuse.
+  `host_sync.rs::other_content_at_the_destination_fails_the_push_and_holds_back_no_other_clone` proves the refusal,
+  the unchanged directory, and the clone of another repository.
+  `host_sync.rs::a_failed_clone_names_its_repository_and_is_tried_again` proves the error, the listed repository and the retry.
+  `host_sync.rs::a_repository_takes_the_local_settings_by_forge_and_a_missing_one_is_listed` proves that a
+  repository with no forge remote stays listed while the host is `in_sync`.
+  `hosts/clone.rs::tests::a_name_that_leaves_the_workspace_is_refused` proves the destination name check.
 
 - Rules 112 and 113: `host_load::the_health_and_the_local_host_carry_the_latest_sample_of_the_machine`
   and `host_load::a_daemon_with_no_sample_gives_null_stats_and_no_hold`.
@@ -992,7 +1029,7 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts.rs::repository_setup_reports_a_missing_source_remote` proves the missing-remote step failure.
   `hosts.rs::repository_setup_reports_worker_git_authentication_failure` proves failure after a worker receives an HTTP authentication challenge.
   `hosts.rs::repository_setup_copies_this_machines_host_key_to_the_worker` proves the host key copy, the untrusted-key failure, the retry and the repository name in step titles.
-  `hosts/setup/repositories.rs::tests` proves which remotes are SSH, the `known_hosts` lookup name, and that a failure never shows URL credentials.
+  `hosts/clone.rs::tests` proves which remotes are SSH, the `known_hosts` lookup name, and that a failure never shows URL credentials.
   `add-machine.test.tsx` proves selection and destination editing.
   `hosts.rs::worker_setup_and_status_show_each_completed_step_and_failure` proves CLI selection and progress.
 
@@ -1256,6 +1293,7 @@ Desktop proof: `ui/src/features/hosts/add-machine.test.tsx::reviews the plan in 
 `crates/ariadne-client/src/endpoint.rs`, `crates/ariadne-api/src/hosts.rs`,
 `crates/ariadne-daemon/src/config.rs`,
 `crates/ariadne-daemon/src/hosts.rs`, `crates/ariadne-daemon/src/hosts/sync.rs`,
+`crates/ariadne-daemon/src/hosts/clone.rs`, `crates/ariadne-daemon/src/http/repositories.rs`,
 `crates/ariadne-daemon/src/host_load.rs`,
 `crates/ariadne-daemon/src/timeouts.rs`,
 `crates/ariadne-daemon/src/http/hosts.rs`,

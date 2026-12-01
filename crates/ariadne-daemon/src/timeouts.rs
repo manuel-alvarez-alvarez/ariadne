@@ -39,6 +39,10 @@ pub struct Timeouts {
     pub ssh_forward_poll: Duration,
     /// Bound each SSH setup command, including release verification.
     pub worker_setup_command: Duration,
+    /// Bound the clone a host runs for the sync of a repository it has no
+    /// checkout of (037, rule 119). The sync waits this long and a minute
+    /// more for the answer.
+    pub repository_clone: Duration,
     /// Bound the Rust installation and the release build of a source build
     /// on a worker (037, rule 46).
     pub worker_source_build: Duration,
@@ -223,6 +227,7 @@ impl Default for Timeouts {
             ssh_forward_end: Duration::from_secs(5),
             ssh_forward_poll: Duration::from_millis(10),
             worker_setup_command: Duration::from_secs(120),
+            repository_clone: Duration::from_secs(600),
             worker_source_build: Duration::from_secs(3600),
             worker_runtime_install: Duration::from_secs(600),
             ssh_probe_interval: Duration::from_millis(200),

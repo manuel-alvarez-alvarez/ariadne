@@ -35,6 +35,8 @@ use crate::bus::EventBus;
 use crate::config::Config;
 use crate::timeouts::Timeouts;
 
+mod clone;
+pub(crate) use clone::{CloneRefusal, clone_into_workspace};
 mod setup;
 pub(crate) use setup::{DiscardError, SkipError};
 mod sync;
