@@ -879,11 +879,12 @@ not only the scaffolding CLI.
 
 ### The dashboard package overrides
 
-`ui/dashboard/package.json` has one nested override to fix a high-severity advisory in a transitive dependency. The top-level `zod` override (`^4.6.7`) stays; the `@perses-dev/*` 0.55.1 set no longer needs nested `zod` overrides:
+`ui/dashboard/package.json` has nested overrides under `@module-federation/dts-plugin` to fix high-severity advisories in its pinned dependencies. The top-level `zod` override (`^4.6.7`) stays; the `@perses-dev/*` 0.55.1 set no longer needs nested `zod` overrides:
 
 | Package | Override | Advisory IDs | Reason |
 | --- | --- | --- | --- |
 | `@module-federation/dts-plugin` | `undici` → `^7.30.1` | GHSA-xjj6-f33q-929c, GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472 | `dts-plugin` pins undici to 7.29.1; override forces 7.30.1 in that chain only; `jsdom`'s undici stays on 8.x |
+| `@module-federation/dts-plugin` | `ws` → `^8.23.1` | GHSA-37g9-w4hg-h9qr | `dts-plugin` pins ws to 8.21.3; override forces 8.23.1 in that chain only |
 
 ## The dashboard package
 
