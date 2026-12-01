@@ -217,7 +217,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
 42. Each run's handle shows its fold mark, what the run did, its failed, cancelled and running counts, and, in one column at the right edge, the added and removed lines of its edits and its elapsed time.
     What the run did comes from the kinds of its calls, where the console holds every step of the run: `Explored 3 files · 1 search` for reads and searches alone, else the verbs in order, such as `Read 2 files · edited 1 file · ran 2 commands`. A read counts its distinct paths.
-    Where the console does not hold every step, the handle counts the calls: `4 tools`. A run that has no tool call is `Thinking`, unless the console holds its steps and none is a thought: then it counts its steps, `1 step`. The handle draws at full contrast.
+    Where the console does not hold every step, the handle counts the calls: `4 tools`. A run that has no tool call is `Thinking`, unless the console holds its steps and none is a thought: then it counts its steps, `1 step`. The fold glyph and the label of the handle draw dim, as the `… N more lines` hint does. The failed, cancelled and running counts, the line counts and the time keep their own colors.
     The failed count is in the danger colour and the running count in the colour of work in progress. A narrow handle cuts its text before it drops the tail.
     An open detail has one blank line before it and one after it.
     Interrupted calls count as cancelled. Zero counts do not show.

@@ -1868,8 +1868,9 @@ history and the `?` overlay (rules 120 to 124).
     `Thinking`, unless the console holds its steps and none is a thought: then
     it counts its steps. The failed, cancelled and running counts follow, and
     the added and removed lines of its edits and its elapsed time are one
-    column at the right edge
-    (`ui/src/features/sessions/trajectory/run-summary.test.ts::says Explored for reads and searches alone, and counts the distinct paths a read read`,
+    column at the right edge. The chevron and the label draw in `text-muted-foreground`, as the `… N more lines` button does; the failed, cancelled and running counts, the line counts and the time keep their own colors
+    (`ui/src/features/sessions/trajectory/layout.test.tsx::gives a step row, a group row, a run handle and a plan row one height, width, hover and focus ring`,
+    `ui/src/features/sessions/trajectory/run-summary.test.ts::says Explored for reads and searches alone, and counts the distinct paths a read read`,
     `::says the verbs in order where the run did more than read`,
     `::counts the calls of a run whose steps the console does not hold`,
     `::says Thinking for a run with no call, and counts the steps of one with no thought`,
