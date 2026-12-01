@@ -1375,7 +1375,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::reads a pending sync of a host the app cannot reach as waiting for host`,
     `::says a repository with no forge has none to match a checkout by, not that it has no checkout`,
     `::shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps`,
-    `::has no Hosts column when only local is listed`).
+    `::has no Hosts column when only local is listed`,
+    `::shows a skeleton in the Hosts column while the hosts load`).
 68. The agents screen reads the agents and models of the selected hosts. One tab
     holds one agent id. Its panel has a chip per host that has the agent where
     rule 74 shows the host on rows. A flag edit, a model switch and a rank apply to

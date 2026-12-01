@@ -577,4 +577,19 @@ describe("hosts", () => {
     expect(screen.queryByRole("columnheader", { name: "Hosts" })).toBeNull()
     expect(screen.queryByRole("list", { name: "Checkouts" })).toBeNull()
   })
+
+  it("shows a skeleton in the Hosts column while the hosts load", async () => {
+    const answer = daemonFetch.getMockImplementation()
+    daemonFetch.mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(String(input), init)
+      if (new URL(request.url).pathname === "/v1/hosts") return new Promise<Response>(() => {})
+      return (answer as NonNullable<typeof answer>)(input, init)
+    })
+    renderScreen(<RepositoriesPage />)
+
+    await screen.findByTitle(ARIADNE.path)
+    expect(screen.getByRole("columnheader", { name: "Hosts" })).toBeDefined()
+    expect(screen.getAllByLabelText("Loading hosts")).toHaveLength(2)
+    expect(screen.queryByRole("list", { name: "Checkouts" })).toBeNull()
+  })
 })
