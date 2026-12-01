@@ -38,7 +38,13 @@
  */
 
 import { skipToken, useQuery } from "@tanstack/react-query"
-import { Maximize2Icon, Minimize2Icon, RotateCcwIcon } from "lucide-react"
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  RotateCcwIcon,
+} from "lucide-react"
 import {
   type KeyboardEvent,
   useCallback,
@@ -93,6 +99,8 @@ import {
 import { SwitchSessionDialog, useResumeAction } from "../session-actions"
 import { isLiveStatus } from "../session-display"
 import { TrajectoryFind } from "./find-slot"
+import { itemSourceText } from "./item-text"
+import { KeysOverlay } from "./keys-overlay"
 import { LaneContext, type Lanes } from "./lane-context"
 import { LaneTab, laneViewKey } from "./lane-transcript"
 import {
@@ -105,6 +113,7 @@ import {
   requestItem,
 } from "./live-request"
 import { finishedPlans, openPlan, type Plan, PlanLine, planFoldId } from "./plan"
+import { caretRows, typedPrompts, withSent } from "./prompt-history"
 import { runSteps } from "./run-order"
 import { segmentsOf } from "./run-summary"
 import { ScrollEngine, type ScrollPlace } from "./scroll-engine"
@@ -135,12 +144,22 @@ import {
 } from "./trajectory-stream"
 import { TranscriptBox } from "./transcript-box"
 import { type PageLoad, TurnView } from "./turn-view"
+import { useTranscriptCursor } from "./use-transcript-cursor"
 
 /** Numbers the sends of every console, so a refused send never shares an id with a new one. */
 let sendCount = 0
 
 /** How near the top, in pixels, still counts as reaching the oldest turn shown. */
 const TOP_SLACK_PX = 8
+
+/** How far a prompt can sit from where a jump puts it and still be the prompt the view is on. */
+const JUMP_SLACK_PX = 2
+
+/** Whether a target is in the transcript zone: its box, or the head of one of its items. */
+function inTranscript(target: Element): boolean {
+  if (target.getAttribute("role") === "log") return true
+  return target.matches("[aria-expanded]") && target.closest('[role="log"]') !== null
+}
 
 const IDLE: PageLoad = { state: "idle" }
 
@@ -296,6 +315,12 @@ function TrajectoryPane({
   /** The live request is out of view of the tab that shows. */
   const [away, setAway] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [keysOpen, setKeysOpen] = useState(false)
+  /** The prompts sent here: the history holds them until a turn does. */
+  const [sent, setSent] = useState<string[]>([])
+  /** Where the box stands in the prompt history, and the draft that Down brings back. */
+  const historyAt = useRef<number | null>(null)
+  const stash = useRef("")
   const [switchOpen, setSwitchOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
   const root = useRef<HTMLDivElement>(null)
@@ -680,6 +705,57 @@ function TrajectoryPane({
     if (tab === null) setLaneData(null)
   }, [tab])
 
+  const laneDataRef = useRef(laneData)
+  laneDataRef.current = laneData
+  /** The scroll engine of the tab that shows. */
+  const shownEngine = useCallback(
+    () => (tabRef.current === null ? engine : laneEngine(tabRef.current)),
+    [engine, laneEngine],
+  )
+  const textOf = useCallback((itemKey: string) => {
+    const lane = tabRef.current === null ? null : laneDataRef.current
+    return itemSourceText(
+      itemKey,
+      lane?.turns ?? latest.current.turns,
+      lane?.pages ?? latest.current.pages,
+    )
+  }, [])
+  // The cursor of the transcript zone: a request it lands on becomes live (008, rule 48).
+  const items = useTranscriptCursor({
+    root,
+    tab,
+    engine: shownEngine,
+    textOf,
+    onCursor: (itemKey) => {
+      const at = itemKey.indexOf(":")
+      const kind = itemKey.slice(0, at)
+      if (kind === "permission" || kind === "question")
+        setChosen({ kind, id: itemKey.slice(at + 1) })
+    },
+  })
+
+  /** Show the previous or the next prompt of the tab that shows, from where the view is. */
+  const jumpPrompt = useCallback(
+    (next: boolean) => {
+      const log = root.current?.querySelector<HTMLElement>('[role="log"][data-active]')
+      if (!log) return
+      const top = log.getBoundingClientRect().top
+      const landing = shownEngine().landing()
+      let target: string | undefined
+      for (const prompt of log.querySelectorAll<HTMLElement>('[data-item^="prompt:"]')) {
+        const at = prompt.getBoundingClientRect().top - top
+        if (next) {
+          if (at > landing + JUMP_SLACK_PX) {
+            target = prompt.dataset.item
+            break
+          }
+        } else if (at < landing - JUMP_SLACK_PX) target = prompt.dataset.item
+      }
+      if (target) shownEngine().reveal(`data-item=${target}`)
+    },
+    [shownEngine],
+  )
+
   const revealMatch = useCallback(
     (id: string) => {
       const laneId = tabRef.current
@@ -807,6 +883,7 @@ function TrajectoryPane({
   /** Send one prompt: it shows queued until a turn holds it, and a refusal keeps it. */
   function dispatch(text: string) {
     sendCount += 1
+    setSent((now) => [...now, text])
     const id = `queued:${sendCount}`
     setState((current) => queuePrompt(current, text, id))
     // A failure can land after the pane is gone: it goes to the retained state.
@@ -842,6 +919,7 @@ function TrajectoryPane({
     const text = draft
     if (!live || text.trim().length === 0) return
     if (heldForPermission()) return
+    historyAt.current = null
     edit("", 0)
     dispatch(text)
     field.current?.focus()
@@ -1057,22 +1135,81 @@ function TrajectoryPane({
     return true
   }
 
+  /** Up and Down in the box: its rows first, then the prompt history; the draft comes back (008, rule 44). */
+  function historyKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false
+    const rows = caretRows(event.currentTarget)
+    const recall = (text: string) => fill(text, text.length)
+    if (event.key === "ArrowUp") {
+      if (!rows.first || prompts.length === 0) return false
+      if (historyAt.current === null) stash.current = draft
+      const at =
+        historyAt.current === null ? prompts.length - 1 : Math.max(historyAt.current - 1, 0)
+      historyAt.current = at
+      recall(prompts[at] ?? "")
+    } else {
+      const at = historyAt.current
+      if (!rows.last || at === null) return false
+      if (at + 1 < prompts.length) {
+        historyAt.current = at + 1
+        recall(prompts[at + 1] ?? "")
+      } else {
+        historyAt.current = null
+        recall(stash.current)
+      }
+    }
+    event.preventDefault()
+    return true
+  }
+
+  /** PgUp and PgDn move the transcript by one view height; with Alt they jump to a prompt. True when taken. */
+  function scrollKey(event: {
+    key: string
+    altKey: boolean
+    ctrlKey: boolean
+    metaKey: boolean
+    shiftKey: boolean
+    preventDefault: () => void
+  }): boolean {
+    if (event.key !== "PageUp" && event.key !== "PageDown") return false
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return false
+    event.preventDefault()
+    if (event.altKey) jumpPrompt(event.key === "PageDown")
+    else shownEngine().page(event.key === "PageDown")
+    return true
+  }
+
   function onFieldKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (
-      event.key === "Enter" &&
-      (event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229)
-    )
-      return
-    // An empty composer hands the permission card its keys.
-    if (draft.length === 0 && pickKey(event)) return
+    // Text composition owns its keys: none of the keys below acts on one.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === "Enter" && event.shiftKey) return
+    if (scrollKey(event)) return
+    if (draft.length === 0) {
+      // An empty composer hands the permission card its keys.
+      if (pickKey(event)) return
+      const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+      if (event.key === "?" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        setKeysOpen(true)
+        return
+      }
+      if (event.key === "End" && plain) {
+        event.preventDefault()
+        shownEngine().follow()
+        return
+      }
+    }
     if (suggestKey(event)) return
+    if (historyKey(event)) return
     if (event.key === "Enter") {
       event.preventDefault()
       send()
     }
   }
 
-  // Escape is claimed on the console's own element, before the pane around it hears of it.
+  // The keys of the console are claimed on its own element, before the pane
+  // around it hears of them.
   const escapeKeys = useRef({
     running,
     cancel,
@@ -1080,6 +1217,7 @@ function TrajectoryPane({
     dismiss: () => {},
     lane: false,
     closeLane: () => {},
+    empty: false,
   })
   escapeKeys.current = {
     running,
@@ -1088,12 +1226,79 @@ function TrajectoryPane({
     dismiss: () => setDismissed(true),
     lane: tab !== null,
     closeLane: () => setTab(null),
+    empty: draft.length === 0,
   }
+  /** The keys of the transcript zone (008, rules 43 to 46, 52). */
+  function onTranscriptKey(event: globalThis.KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229 || event.key === "Escape") return
+    const target = event.target
+    if (!(target instanceof Element) || !inTranscript(target)) return
+    // A chord with ⌘ or Ctrl is the browser's, as ⌘F is the find control's.
+    if (event.metaKey || event.ctrlKey) return
+    const head = target.getAttribute("role") !== "log"
+    // A head has the browser's own Enter and Space: they click the head.
+    if (head && (event.key === "Enter" || event.key === " ")) return
+    const claim = (act: () => void) => {
+      event.preventDefault()
+      act()
+    }
+    if (scrollKey(event)) return
+    switch (event.key) {
+      case "?":
+        return claim(() => setKeysOpen(true))
+      case "ArrowUp":
+      case "k":
+        return claim(() => items.move("up"))
+      case "ArrowDown":
+      case "j":
+        return claim(() => items.move("down"))
+      case "Home":
+        return claim(() => items.move("first"))
+      case "End":
+        return claim(() => items.move("last"))
+      case "ArrowRight":
+        return claim(items.open)
+      case "Enter":
+        return claim(items.open)
+      case "ArrowLeft":
+        return claim(items.close)
+      case "r":
+        return claim(items.raw)
+      case "y":
+        return claim(() => {
+          const copied = items.text()
+          if (copied === undefined) return
+          void copyText(copied).then((ok) =>
+            ok ? toast.success("Copied") : toast.error("Could not copy"),
+          )
+        })
+    }
+    // A typed character gives the keys back to the input and goes into it.
+    if (event.key.length === 1 && !event.altKey && field.current) {
+      const box = field.current
+      claim(() => {
+        const start = box.selectionStart ?? draft.length
+        const end = box.selectionEnd ?? draft.length
+        box.focus()
+        fill(`${draft.slice(0, start)}${event.key}${draft.slice(end)}`, start + 1)
+      })
+    }
+  }
+  const rootKeys = useRef({ onTranscriptKey })
+  rootKeys.current = { onTranscriptKey }
   useEffect(() => {
     const el = root.current
     if (!el) return
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return
+      // A composition's own Escape ends the composition, and nothing else.
+      if (event.isComposing || event.keyCode === 229) return
+      // A dialog open over the console takes Escape. Focus can stay in the
+      // console for a frame after it opens; stopping the event then would keep
+      // it open. The dialog of the expanded console holds the console, and is
+      // not one of them.
+      const over = el.ownerDocument.querySelectorAll('[role="dialog"][data-open]')
+      if (Array.from(over).some((dialog) => !dialog.contains(el))) return
       event.preventDefault()
       event.stopPropagation()
       // ⌘Escape leaves the console for the pane's Close button, and closes nothing.
@@ -1107,14 +1312,42 @@ function TrajectoryPane({
           ?.focus()
         return
       }
-      // Escape in a subagent tab shows main, and cancels nothing.
-      if (escapeKeys.current.suggesting) escapeKeys.current.dismiss()
-      else if (escapeKeys.current.lane) escapeKeys.current.closeLane()
-      else if (escapeKeys.current.running) escapeKeys.current.cancel()
+      const keys = escapeKeys.current
+      const target = event.target
+      const here = target instanceof Element ? target : null
+      // Escape in a subagent tab shows main, and cancels nothing. In the
+      // transcript zone it gives the keys back to the input; from an idle,
+      // empty input it gives them to the transcript.
+      if (keys.suggesting) keys.dismiss()
+      else if (keys.lane) keys.closeLane()
+      else if (here && inTranscript(here)) field.current?.focus()
+      else if (keys.running) keys.cancel()
+      else if (here === field.current && keys.empty) {
+        const log = el.querySelector<HTMLElement>('[role="log"][data-active]')
+        log?.focus()
+      }
+    }
+    const onKeys = (event: globalThis.KeyboardEvent) => rootKeys.current.onTranscriptKey(event)
+    // The cursor starts on the newest item, as the terminal's Tab gives it.
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.getAttribute("role") === "log")
+        items.ensure()
+    }
+    // A click on an item moves the cursor to it.
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Element) items.select(event.target)
     }
     el.addEventListener("keydown", onKey)
-    return () => el.removeEventListener("keydown", onKey)
-  }, [])
+    el.addEventListener("keydown", onKeys)
+    el.addEventListener("focusin", onFocus)
+    el.addEventListener("click", onClick)
+    return () => {
+      el.removeEventListener("keydown", onKey)
+      el.removeEventListener("keydown", onKeys)
+      el.removeEventListener("focusin", onFocus)
+      el.removeEventListener("click", onClick)
+    }
+  }, [items.ensure, items.select])
 
   const resume = useResumeAction(host, onResumed)
   const menu = (
@@ -1141,6 +1374,8 @@ function TrajectoryPane({
   const nowIso = new Date(now).toISOString()
   const waiting = permissions.length > 0 || questionSteps.length > 0
   const shown = shownTurns(state)
+  /** The prompts typed at this console, oldest first: what Up in the box walks. */
+  const prompts = useMemo(() => withSent(typedPrompts(shown), sent), [shown, sent])
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
   const strip = stripSubagents(state)
@@ -1240,6 +1475,18 @@ function TrajectoryPane({
           loading={history.state === "loading"}
           onReveal={revealMatch}
           loadOlder={() => void loadOlder()}
+        />
+        <IconButton
+          size="icon-xs"
+          icon={<ChevronUpIcon />}
+          label="Previous prompt"
+          onClick={() => jumpPrompt(false)}
+        />
+        <IconButton
+          size="icon-xs"
+          icon={<ChevronDownIcon />}
+          label="Next prompt"
+          onClick={() => jumpPrompt(true)}
         />
         {onExpand ? (
           <Button size="icon-xs" variant="ghost" onClick={onExpand} aria-label="Expand the console">
@@ -1391,7 +1638,9 @@ function TrajectoryPane({
         waiting={waiting}
         agents={runningSubagents(state).length}
         session={sessionState}
+        onKeys={() => setKeysOpen(true)}
       />
+      <KeysOverlay open={keysOpen} onOpenChange={setKeysOpen} />
       {session ? (
         <SwitchSessionDialog
           host={host}

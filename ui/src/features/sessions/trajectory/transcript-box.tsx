@@ -24,6 +24,8 @@ import { readViewState } from "../console/console-view-state"
 import { useDragGuard } from "./drag-guard"
 import { ViewKeyContext } from "./row-folds"
 import type { ScrollEngine } from "./scroll-engine"
+import { StickyPrompt } from "./sticky-prompt"
+import { ReaderGrowthContext } from "./stream-growth"
 
 export function TranscriptBox({
   engine,
@@ -87,8 +89,9 @@ export function TranscriptBox({
         aria-label={label}
         data-transcript={viewKey}
         data-active={active || undefined}
-        tabIndex={-1}
-        className="h-full overflow-y-auto px-3 py-2 outline-none [overflow-anchor:none]"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the transcript zone takes focus for its cursor keys (008, rule 43)
+        tabIndex={0}
+        className="h-full overflow-y-auto px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 [overflow-anchor:none] [&_[data-cursor]]:rounded-md [&_[data-cursor]]:bg-muted/70"
         onScroll={(event) => {
           engine.scrolled()
           onScroll?.(event.currentTarget)
@@ -110,11 +113,16 @@ export function TranscriptBox({
         }}
       >
         <div ref={rows} className="space-y-3">
-          <ViewKeyContext.Provider value={viewKey}>{children}</ViewKeyContext.Provider>
+          <ViewKeyContext.Provider value={viewKey}>
+            <ReaderGrowthContext.Provider value={engine.noteReader}>
+              {children}
+            </ReaderGrowthContext.Provider>
+          </ViewKeyContext.Provider>
         </div>
         {/* The room a held block needs where the rows under it are too short. */}
         <div ref={spacer} aria-hidden />
       </div>
+      <StickyPrompt engine={engine} active={active} box={log} rows={rows} />
       {active && !scroll.following ? (
         <IconButton
           variant="secondary"
