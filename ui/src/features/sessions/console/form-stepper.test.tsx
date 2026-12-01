@@ -64,7 +64,9 @@ it("groups Claude companions and advances a single pick before sending multiple 
   const card = screen.getByRole("region", { name: "Question form" })
   expect(document.activeElement).toBe(card)
   expect(card.querySelector("strong")?.textContent).toBe("Database")
-  expect(card.querySelector(".text-xs, .font-mono")).toBeNull()
+  expect(
+    card.querySelector(".text-xs:not([data-choice-key]), .font-mono:not([data-choice-key])"),
+  ).toBeNull()
   // The question text is the transcript's: the bar holds the choices.
   expect(screen.queryByText("storage")).toBeNull()
   screen.getByText("1 of 2")

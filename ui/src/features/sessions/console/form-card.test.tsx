@@ -175,6 +175,18 @@ it("draws one question at a time with large choice rows", async () => {
   expect(form.queryByRole("textbox", { name: /Note/ })).toBeNull()
 })
 
+it("numbers each single choice with a keycap and keeps check boxes on a multi choice", async () => {
+  renderConsole()
+  await opened()
+  const form = within(card())
+  const keys = Array.from(card().querySelectorAll("[data-choice-key]")).map((k) => k.textContent)
+  expect(keys).toEqual(["1", "2"])
+  fireEvent.click(form.getByRole("button", { name: /SQLite/ }))
+  const box = form.getByRole("checkbox", { name: /CI/ })
+  expect(box.querySelector("[data-choice-key]")).toBeNull()
+  expect(box.textContent).toContain("☐")
+})
+
 it("sends the answers as accept with the content of the form", async () => {
   renderConsole()
   await opened()
@@ -358,9 +370,9 @@ it("answers a form in its message, and folds it to one row that opens to every q
   expect(box.getByText("storage").tagName).toBe("STRONG")
   expect(box.getByText("extras").tagName).toBe("EM")
   expect(box.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
-    "1.Postgres recommendedShared",
-    "2.SQLite",
-    "1.CIRuns the checks",
+    "1Postgres recommendedShared",
+    "2SQLite",
+    "1CIRuns the checks",
   ])
   expect(message().textContent).not.toContain("(Recommended)")
   expect(

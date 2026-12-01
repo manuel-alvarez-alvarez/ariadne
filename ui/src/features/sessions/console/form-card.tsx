@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { describeError } from "@/lib/format"
+import { ChoiceKey } from "./choice-key"
 import {
   answerQuestion,
   answerText,
@@ -247,9 +248,9 @@ export function FormCard({
                   disabled={readonly || pending}
                   aria-pressed={selected}
                   onClick={() => pick(index)}
-                  className="h-auto w-full justify-start whitespace-normal px-3 py-3 text-left text-sm"
+                  className="h-auto w-full items-start justify-start whitespace-normal px-3 py-3 text-left text-sm"
                 >
-                  <span>{multi ? (selected ? "☑" : "☐") : index + 1}</span>
+                  {multi ? <span>{selected ? "☑" : "☐"}</span> : <ChoiceKey n={index + 1} />}
                   <span className="flex flex-col gap-1">
                     <span>
                       {choiceLabel(choice.title)}{" "}
