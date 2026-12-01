@@ -819,11 +819,10 @@ impl Pusher<'_> {
         let (Some(client), Some(forge)) = (&self.clone_client, &local.forge) else {
             return Ok(false);
         };
-        let key = format!("remote.{}.url", forge.remote);
-        let Some(url) = git_output(Path::new(&local.path), &["config", "--get", &key]).await else {
+        let Some(url) = crate::forge::configured_url(Path::new(&local.path), &forge.remote).await
+        else {
             return Ok(false);
         };
-        let url = url.trim().to_owned();
         let names_the_forge = crate::forge::Remote::parse(&url).is_some_and(|remote| {
             remote.host.eq_ignore_ascii_case(&forge.host)
                 && remote.owner.eq_ignore_ascii_case(&forge.owner)
@@ -1063,25 +1062,6 @@ fn missing(pairs: &[Pair]) -> Vec<MissingRepositoryDto> {
                 .map(|forge| format!("{}/{}", forge.owner, forge.name)),
         })
         .collect()
-}
-
-/// The stdout of `git -C path args`, where it succeeds.
-async fn git_output(path: &Path, args: &[&str]) -> Option<String> {
-    let output = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8(output.stdout).ok())
-        .flatten()
 }
 
 fn not_found(error: &ClientError) -> bool {

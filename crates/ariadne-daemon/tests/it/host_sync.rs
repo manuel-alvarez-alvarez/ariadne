@@ -1961,3 +1961,85 @@ async fn an_empty_directory_made_at_the_destination_during_the_clone_is_not_repl
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_remote_with_several_urls_is_cloned_from_its_first() {
+    let (far, local, _dir) = far_and_local().await;
+    far.forge_origin("acme/gadgets");
+    far.forge_origin("acme/other");
+    let mine = forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    sh(
+        Path::new(&mine.path),
+        "git remote set-url --add origin https://github.com/acme/other.git",
+    );
+    local.state.hosts.start();
+
+    let destination = workspace(&far, "gadgets");
+    let cloned = eventually_some(TIMEOUT, "the clone of the first URL", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(
+        sh(&destination, "git config --get-all remote.origin.url").trim(),
+        "https://github.com/acme/gadgets.git"
+    );
+    let forge = cloned.forge.expect("the clone has its forge");
+    assert_eq!(forge.name, "gadgets");
+    assert!(!workspace(&far, "other").exists());
+}
+
+#[tokio::test]
+async fn a_checkout_whose_first_url_names_another_repository_is_not_taken() {
+    let (far, local, _dir) = far_and_local().await;
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(far.git_repo("existing"), &destination).unwrap();
+    sh(
+        &destination,
+        "git remote add origin https://github.com/acme/other.git && \
+         git remote set-url --add origin https://github.com/acme/gadgets.git",
+    );
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    let error = eventually_some(TIMEOUT, "the refused checkout", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(error.contains("already exists"), "{error}");
+    assert!(registered_at(&far, &destination).await.is_none());
+}
+
+#[tokio::test]
+async fn a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing() {
+    let far = harness().await;
+    far.forge_origin("acme/gadgets");
+    let root = far.launcher.cfg.run_dir.join("clones");
+    std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+    std::fs::write(&root, "not a directory").unwrap();
+    let (status, body) = far
+        .send(post_json(
+            "/v1/repositories/clone",
+            json!({
+                "url": "https://github.com/acme/gadgets.git",
+                "base_branch": "main",
+                "forge_host": "github.com",
+                "owner": "acme",
+                "name": "gadgets",
+            }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("cannot hold the clone"), "{body}");
+    assert!(
+        workspace_entries(&far).is_empty(),
+        "{:?}",
+        workspace_entries(&far)
+    );
+    assert_eq!(std::fs::read_to_string(&root).unwrap(), "not a directory");
+}

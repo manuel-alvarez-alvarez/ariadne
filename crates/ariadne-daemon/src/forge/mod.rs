@@ -189,15 +189,23 @@ pub async fn detect(cfg: &Config, checkout: &Path) -> Option<Detected> {
 /// `origin`.
 pub async fn checkout_remote(checkout: &Path) -> Option<(String, Remote)> {
     let remote = remote_name(checkout).await?;
-    // The URL as the checkout configures it, before any `insteadOf` of the
-    // machine: a rewrite to a mirror names no forge, yet the forge is the
-    // same.
-    let url = git(
+    let url = configured_url(checkout, &remote).await?;
+    Some((remote, Remote::parse(&url)?))
+}
+
+/// The URL Git fetches `remote` from, as the checkout configures it: the
+/// first `remote.<remote>.url`, before any `insteadOf` of the machine. A
+/// rewrite to a mirror names no forge, yet the forge is the same.
+pub async fn configured_url(checkout: &Path, remote: &str) -> Option<String> {
+    let urls = git(
         checkout,
-        &["config", "--get", &format!("remote.{remote}.url")],
+        &["config", "--get-all", &format!("remote.{remote}.url")],
     )
     .await?;
-    Some((remote, Remote::parse(&url)?))
+    urls.lines()
+        .map(str::trim)
+        .find(|url| !url.is_empty())
+        .map(str::to_owned)
 }
 
 /// Detect a repository's forge again and write what changed: a row for a

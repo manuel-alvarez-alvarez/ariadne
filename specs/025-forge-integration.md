@@ -63,9 +63,10 @@ the desktop app as a whole (015).
 2. The remote is `origin`. Where there is no `origin` and the checkout has
    exactly one remote, that remote stands in. Any other checkout has no
    usable remote.
-3. The daemon reads the URL as the checkout configures it, with
-   `git config --get remote.<remote>.url`, before any `insteadOf` rewrite of
-   the machine: a rewrite to a mirror keeps the forge (037, rule 119). It reads the
+3. The daemon reads the URL Git fetches from, as the checkout configures it:
+   the first of `git config --get-all remote.<remote>.url`, before any
+   `insteadOf` rewrite of the machine. A rewrite to a mirror keeps the forge
+   (037, rule 119). It reads the
    SSH form (`git@host:owner/name`, `ssh://git@host[:port]/owner/name`) and
    the HTTPS form (`https://host/owner/name`), with or without `.git` and a
    trailing slash. The last path segment is `name`; the segments before it
@@ -184,6 +185,8 @@ the desktop app as a whole (015).
 - A Git `insteadOf` rewrite of a checkout's URL to a mirror keeps its forge,
   also through each later edit
   (`host_sync.rs::a_checkout_whose_git_rewrites_its_url_to_a_mirror_keeps_its_forge`).
+- A remote with several URLs is read from its first
+  (`forge_integration.rs::a_remote_with_several_urls_is_read_from_the_first`).
 - Another host is GitHub Enterprise where `gh` is signed in to it, and an
   unknown host `gh` is not signed in to has no forge
   (`forge_integration.rs::another_host_is_github_enterprise_where_gh_is_signed_in_to_it`,

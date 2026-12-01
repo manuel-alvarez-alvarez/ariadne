@@ -275,6 +275,9 @@ host clones it and registers it. You do not do a manual step:
 
 - The clone goes to `~/workspace/<repository>` in the home of the host user.
   `~/workspace` must be a real directory, not a symbolic link.
+- The host prepares each clone in its own `run/clones` directory under the
+  Ariadne home, then moves it into `~/workspace`. Both must be on the same
+  file system. If they are not, the clone fails and the error says so.
 - For a forge host other than `github.com`, sign in `gh` to that host on the
   host first. Until then the host clones nothing, and the error says so.
 - The host clones from the Git remote with its own Git. The clone gets the
@@ -286,7 +289,8 @@ host clones it and registers it. You do not do a manual step:
   Git host. Only the new checkout trusts them, through its `core.sshCommand`.
   The clone refuses a host key that nothing trusts, and the host's
   `~/.ssh/known_hosts` does not change.
-- The clone URL must name the forge repository. A Git `insteadOf` rewrite on
+- The host clones from the first URL of the forge remote, the one Git
+  fetches from. The clone URL must name the forge repository. A Git `insteadOf` rewrite on
   the host, for example to a mirror, keeps the forge of the checkout.
 - If that directory holds other content, the push fails and the directory
   does not change. Move or remove the directory, or add the repository to a

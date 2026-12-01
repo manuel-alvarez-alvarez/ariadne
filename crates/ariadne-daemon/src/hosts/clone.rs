@@ -6,11 +6,13 @@
 //! and no local edit or untracked file. Both copy the `known_hosts` lines that
 //! this machine trusts for the Git host, so the host trusts the same key.
 
+use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use ariadne_api::repositories::CloneRepositoryRequest;
+
 use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -392,46 +394,51 @@ async fn end_group(group: Pid, child: Option<&mut tokio::process::Child>, bound:
 }
 
 /// One clone attempt: its process group while Git runs, and its staging
-/// directory in the verified workspace. Dropped before [`Attempt::finish`]
-/// — a request that is cut off — it still ends the group within its bound,
-/// then removes the staging directory.
+/// directory. Dropped before [`Attempt::finish`] — a request that is cut off
+/// — it still ends the group within its bound, then removes the staging
+/// directory.
 struct Attempt {
     group: Option<Pid>,
-    workspace: Option<Workspace>,
-    staging: String,
+    staging: Option<Staging>,
     bound: Duration,
+    /// The group outlived its bound once: a process may still write to the
+    /// staging directory, so it stays.
+    outlived: bool,
+    /// Told when the cleanup of a dropped attempt is over.
+    ended: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl Attempt {
-    /// End the group, then remove the staging directory. Fails where the
-    /// group outlives its bound: the staging directory then stays, since a
-    /// process can still write to it.
+    /// End the group, then remove the staging directory. Fails, and keeps
+    /// the staging directory, where the group outlives its bound.
     async fn finish(mut self) -> Result<(), String> {
         let group = self.group.take();
-        let workspace = self.workspace.take();
-        cleanup(group, workspace, &self.staging, self.bound).await
+        let staging = self.staging.take();
+        cleanup(group, staging, self.bound, self.outlived).await
     }
 }
 
+/// End `group` within `bound`, then remove `staging`. A group that outlived
+/// its bound, now or `before`, keeps the staging directory.
 async fn cleanup(
     group: Option<Pid>,
-    workspace: Option<Workspace>,
-    staging: &str,
+    staging: Option<Staging>,
     bound: Duration,
+    before: bool,
 ) -> Result<(), String> {
-    if let Some(group) = group
-        && !end_group(group, None, bound).await
-    {
-        tracing::warn!(
-            group = group.as_raw_pid(),
-            "a clone process group outlived its bound"
-        );
+    let outlived = before
+        || match group {
+            Some(group) => !end_group(group, None, bound).await,
+            None => false,
+        };
+    if outlived {
+        tracing::warn!("a clone process group outlived its bound; its staging directory stays");
         return Err(format!(
             "the processes of the clone did not end within {bound:?}"
         ));
     }
-    if let Some(workspace) = workspace {
-        workspace.remove(staging);
+    if let Some(staging) = staging {
+        staging.remove();
     }
     Ok(())
 }
@@ -439,47 +446,62 @@ async fn cleanup(
 impl Drop for Attempt {
     fn drop(&mut self) {
         let group = self.group.take();
-        let workspace = self.workspace.take();
-        if group.is_none() && workspace.is_none() {
-            return;
-        }
+        let staging = self.staging.take();
+        let ended = self.ended.take();
         if let Some(group) = group {
             let _ = kill_process_group(group, Signal::KILL);
         }
-        let staging = std::mem::take(&mut self.staging);
-        let bound = self.bound;
+        if group.is_none() && staging.is_none() {
+            return;
+        }
+        let (bound, before) = (self.bound, self.outlived);
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
                 runtime.spawn(async move {
-                    let _ = cleanup(group, workspace, &staging, bound).await;
+                    let _ = cleanup(group, staging, bound, before).await;
+                    if let Some(ended) = ended {
+                        let _ = ended.send(());
+                    }
                 });
             }
             Err(_) => {
-                if let Some(workspace) = workspace {
-                    workspace.remove(&staging);
+                if group.is_none()
+                    && !before
+                    && let Some(staging) = staging
+                {
+                    staging.remove();
                 }
             }
         }
     }
 }
 
-/// The workspace directory as it was verified: an open descriptor, so each
-/// later step acts on that directory even where its path changes.
+/// A directory as it was verified: an open descriptor, so each later step
+/// acts on that directory even where its path changes.
 struct Workspace {
     path: PathBuf,
-    dir: std::os::fd::OwnedFd,
+    dir: OwnedFd,
+}
+
+/// Open `path` as a directory, refusing a symbolic link at its end.
+fn open_directory(at: impl AsFd, path: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, openat};
+    openat(
+        at,
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+}
+
+/// Whether `a` and `b` are the same file.
+fn same_file(a: &rustix::fs::Stat, b: &rustix::fs::Stat) -> bool {
+    a.st_dev == b.st_dev && a.st_ino == b.st_ino
 }
 
 impl Workspace {
     fn open(path: &Path) -> Result<Self, CloneRefusal> {
-        use rustix::fs::{CWD, Mode, OFlags, openat};
-        let dir = openat(
-            CWD,
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|error| {
+        let dir = open_directory(rustix::fs::CWD, path).map_err(|error| {
             CloneRefusal::Taken(format!(
                 "{} is no real directory ({error}); the sync clones only into a real directory",
                 path.display()
@@ -491,80 +513,163 @@ impl Workspace {
         })
     }
 
-    /// A path that names `name` in the verified directory. On Linux it goes
-    /// through the descriptor, so it holds even where the workspace path
-    /// now names something else. Elsewhere it is the path itself, checked
-    /// by [`Self::unmoved`] before each step that writes.
-    fn at(&self, name: &str) -> PathBuf {
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::fd::AsRawFd;
-            PathBuf::from(format!("/proc/self/fd/{}", self.dir.as_raw_fd())).join(name)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            self.path.join(name)
-        }
-    }
-
-    /// Whether the workspace path still names the verified directory.
+    /// Whether the path still names the verified directory.
     fn unmoved(&self) -> bool {
-        let (Ok(now), Ok(then)) = (rustix::fs::lstat(&self.path), rustix::fs::fstat(&self.dir))
-        else {
-            return false;
-        };
-        now.st_dev == then.st_dev && now.st_ino == then.st_ino
-    }
-
-    /// Make a staging directory of this attempt's own, private to the user.
-    fn staging(&self, name: &str) -> Result<String, CloneRefusal> {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        for _ in 0..8 {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or_default();
-            let staging = format!(".{name}.ariadne-clone-{}-{nanos:09}", std::process::id());
-            match rustix::fs::mkdirat(&self.dir, staging.as_str(), rustix::fs::Mode::RWXU) {
-                Ok(()) => return Ok(staging),
-                Err(rustix::io::Errno::EXIST) => continue,
-                Err(error) => {
-                    return Err(CloneRefusal::Failed(format!(
-                        "clone failed: cannot make a staging directory: {error}"
-                    )));
-                }
-            }
-        }
-        Err(CloneRefusal::Failed(
-            "clone failed: cannot make a staging directory".into(),
-        ))
-    }
-
-    /// Remove this attempt's staging directory, in the verified directory
-    /// only.
-    fn remove(&self, staging: &str) {
-        if cfg!(target_os = "linux") || self.unmoved() {
-            let _ = std::fs::remove_dir_all(self.at(staging));
-        } else {
-            tracing::warn!(
-                workspace = %self.path.display(),
-                staging,
-                "the workspace moved during a clone; its staging directory stays"
-            );
+        match (rustix::fs::lstat(&self.path), rustix::fs::fstat(&self.dir)) {
+            (Ok(now), Ok(then)) => same_file(&now, &then),
+            _ => false,
         }
     }
 
-    /// Move `from` in the verified directory `stage` to `name` in this one,
-    /// only where nothing is at `name`.
-    fn publish(&self, stage: &Workspace, from: &str, name: &str) -> rustix::io::Result<()> {
+    /// Move the checkout of `staging` to `name` in this directory, only
+    /// where nothing is at `name`.
+    fn publish(&self, staging: &Staging, name: &str) -> rustix::io::Result<()> {
         rustix::fs::renameat_with(
-            &stage.dir,
-            from,
+            &staging.dir,
+            "checkout",
             &self.dir,
             name,
             rustix::fs::RenameFlags::NOREPLACE,
         )
     }
+}
+
+/// The staging directory of one attempt in the private staging root, held
+/// open: each write and the removal act on this directory alone, whatever
+/// later takes its name.
+struct Staging {
+    root: Workspace,
+    name: String,
+    dir: OwnedFd,
+}
+
+impl Staging {
+    /// Make a staging directory of the attempt's own in `root`, private to
+    /// the user.
+    fn make(root: Workspace, repository: &str) -> Result<Self, CloneRefusal> {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let failed = |error: rustix::io::Errno| {
+            CloneRefusal::Failed(format!(
+                "clone failed: cannot make a staging directory in {}: {error}",
+                root.path.display()
+            ))
+        };
+        for _ in 0..8 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or_default();
+            let name = format!("{repository}.{}-{nanos:09}", std::process::id());
+            match rustix::fs::mkdirat(&root.dir, name.as_str(), rustix::fs::Mode::RWXU) {
+                Ok(()) => {
+                    let dir = open_directory(&root.dir, name.as_str()).map_err(failed)?;
+                    return Ok(Self { root, name, dir });
+                }
+                Err(rustix::io::Errno::EXIST) => continue,
+                Err(error) => return Err(failed(error)),
+            }
+        }
+        Err(failed(rustix::io::Errno::EXIST))
+    }
+
+    /// The path a child process works in. On Linux it goes through the
+    /// descriptor until the child starts; elsewhere it is the path in the
+    /// private staging root.
+    fn here(&self) -> PathBuf {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            PathBuf::from(format!("/proc/self/fd/{}", self.dir.as_raw_fd()))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.path()
+        }
+    }
+
+    /// The path of the directory in the private staging root, for a program
+    /// that reads a file of it after it starts.
+    fn path(&self) -> PathBuf {
+        self.root.path.join(&self.name)
+    }
+
+    /// Write a new file at `relative` in this directory.
+    fn write(&self, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
+        use rustix::fs::{Mode, OFlags, openat};
+        let file = openat(
+            &self.dir,
+            relative,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?;
+        std::io::Write::write_all(&mut std::fs::File::from(file), bytes)
+    }
+
+    /// Read the file at `relative` in this directory.
+    fn read(&self, relative: &str) -> std::io::Result<Vec<u8>> {
+        use rustix::fs::{Mode, OFlags, openat};
+        let file = openat(
+            &self.dir,
+            relative,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::fs::File::from(file), &mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Remove what this directory holds, through its descriptor, then its
+    /// name in the root, only while that name still names this directory.
+    fn remove(self) {
+        if let Err(error) = remove_tree(&self.dir) {
+            tracing::warn!(staging = %self.path().display(), %error, "cannot empty a staging directory");
+            return;
+        }
+        let ours = match (
+            rustix::fs::statat(
+                &self.root.dir,
+                self.name.as_str(),
+                rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+            ),
+            rustix::fs::fstat(&self.dir),
+        ) {
+            (Ok(now), Ok(then)) => same_file(&now, &then),
+            _ => false,
+        };
+        if ours {
+            let _ = rustix::fs::unlinkat(
+                &self.root.dir,
+                self.name.as_str(),
+                rustix::fs::AtFlags::REMOVEDIR,
+            );
+        }
+    }
+}
+
+/// Remove each entry of `dir`, through descriptors only: no symbolic link is
+/// followed.
+fn remove_tree(dir: &OwnedFd) -> rustix::io::Result<()> {
+    use rustix::fs::{AtFlags, FileType};
+    let mut names = Vec::new();
+    for entry in rustix::fs::Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_owned();
+        if name.as_bytes() != b"." && name.as_bytes() != b".." {
+            names.push(name);
+        }
+    }
+    for name in names {
+        let found = rustix::fs::statat(dir, name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+        if FileType::from_raw_mode(found.st_mode) == FileType::Directory {
+            let inner = open_directory(dir, name.as_c_str())?;
+            remove_tree(&inner)?;
+            rustix::fs::unlinkat(dir, name.as_c_str(), AtFlags::REMOVEDIR)?;
+        } else {
+            rustix::fs::unlinkat(dir, name.as_c_str(), AtFlags::empty())?;
+        }
+    }
+    Ok(())
 }
 
 /// Run `git` in a process group of its own for at most `limit`, as part of
@@ -597,14 +702,18 @@ async fn run_git(
         status
     })
     .await;
-    if let Some(group) = attempt.group {
-        if !end_group(group, Some(&mut child), attempt.bound).await {
-            return Err(format!(
-                "the processes of the clone did not end within {:?}",
-                attempt.bound
-            ));
-        }
-        attempt.group = None;
+    if let Some(group) = attempt.group.take()
+        && !end_group(group, Some(&mut child), attempt.bound).await
+    {
+        attempt.outlived = true;
+        let ran_out = match finished {
+            Err(_) => format!("the clone did not finish in {limit:?}, and "),
+            Ok(_) => String::new(),
+        };
+        return Err(format!(
+            "{ran_out}the processes of the clone did not end within {:?}",
+            attempt.bound
+        ));
     }
     match finished {
         Ok(Ok(status)) => Ok((
@@ -696,45 +805,53 @@ pub(crate) async fn clone_into_workspace(
             )));
         }
     }
-    // Git writes through the absolute path of its directory, so a clone
-    // staged in the workspace would follow a workspace replaced meanwhile.
-    // The private staging root of this daemon is used where a rename can
-    // reach the workspace from it, else the workspace itself.
-    let root = std::fs::create_dir_all(staging_root)
-        .ok()
-        .and_then(|()| Workspace::open(staging_root).ok())
-        .filter(|root| {
-            matches!(
-                (rustix::fs::fstat(&root.dir), rustix::fs::fstat(&workspace.dir)),
-                (Ok(a), Ok(b)) if a.st_dev == b.st_dev
-            )
-        });
-    let stage = match root {
-        Some(root) => root,
-        None => Workspace::open(&workspace_path)?,
+    // Git writes through the absolute path of its directory, so the clone is
+    // staged in the private staging root of this daemon, never in the
+    // workspace: a workspace replaced meanwhile is not followed.
+    let root_failed = |reason: String| {
+        CloneRefusal::Failed(format!(
+            "clone failed: {} cannot hold the clone ({reason}); the sync stages each clone there",
+            staging_root.display()
+        ))
     };
-    let staging = stage.staging(&request.name)?;
-    let mut attempt = Attempt {
-        group: None,
-        workspace: None,
-        staging: staging.clone(),
-        bound: timeouts.repository_clone_end,
-    };
-    let here = stage.at(&staging);
-    let stage_path = stage.path.clone();
-    attempt.workspace = Some(stage);
+    std::fs::create_dir_all(staging_root).map_err(|error| root_failed(error.to_string()))?;
+    let root =
+        Workspace::open(staging_root).map_err(|_| root_failed("no real directory".into()))?;
+    match (
+        rustix::fs::fstat(&root.dir),
+        rustix::fs::fstat(&workspace.dir),
+    ) {
+        (Ok(a), Ok(b)) if a.st_dev == b.st_dev => {}
+        _ => {
+            return Err(root_failed(format!(
+                "it is on another file system than {}, so no rename can move the clone there",
+                workspace_path.display()
+            )));
+        }
+    }
+    let staging = Staging::make(root, &request.name)?;
+    let here = staging.here();
     let ssh = ssh_host(url);
     let trusting = ssh.is_some() && !known.is_empty();
-    // `ssh` reads the keys by path once Git runs it: the path of the
-    // verified directory. Written through its descriptor.
-    let trusted = trusting.then(|| stage_path.join(&staging).join("known_hosts"));
+    // `ssh` reads the keys by path once Git runs it: the path in the private
+    // staging root. Written through the descriptor.
+    let trusted = trusting.then(|| staging.path().join("known_hosts"));
     if trusting {
-        std::fs::write(here.join("known_hosts"), format!("{known}\n")).map_err(|error| {
-            CloneRefusal::Failed(format!(
-                "clone failed: cannot write the trusted keys: {error}"
-            ))
-        })?;
+        staging
+            .write("known_hosts", format!("{known}\n").as_bytes())
+            .map_err(|error| {
+                CloneRefusal::Failed(format!(
+                    "clone failed: cannot write the trusted keys: {error}"
+                ))
+            })?;
     }
+    let mut attempt = Attempt {
+        group: None,
+        staging: Some(staging),
+        bound: timeouts.repository_clone_end,
+        outlived: false,
+        ended: None,
+    };
     let ssh_bin = ssh_bin.unwrap_or("ssh");
     // A command the user set for Git is theirs: it is kept as it is.
     let ours = std::env::var_os("GIT_SSH_COMMAND").is_none();
@@ -771,7 +888,6 @@ pub(crate) async fn clone_into_workspace(
                 &workspace,
                 home,
                 request,
-                &staging,
                 trusted.as_deref(),
                 ssh_bin,
                 ours,
@@ -801,17 +917,13 @@ async fn keep(
     workspace: &Workspace,
     home: &Path,
     request: &CloneRepositoryRequest,
-    staging: &str,
     trusted: Option<&Path>,
     ssh_bin: &str,
     ours: bool,
     shown: &str,
 ) -> Result<String, CloneRefusal> {
-    let stage = attempt
-        .workspace
-        .as_ref()
-        .expect("the verified staging root");
-    let checkout = stage.at(staging).join("checkout");
+    let staging = attempt.staging.as_ref().expect("the staging directory");
+    let checkout = staging.here().join("checkout");
     // The remote the forge is read from must name the repository, as each
     // later read of it will.
     let remote = match crate::forge::checkout_remote(&checkout).await {
@@ -830,16 +942,17 @@ async fn keep(
         }
     };
     if let (Some(_), true) = (trusted, ours) {
-        let file = stage.at(staging).join("known_hosts");
         let destination = home.join("workspace").join(&request.name);
-        let kept = checkout.join(".git/ariadne-known-hosts");
         let mut config = Command::new("git");
         config.current_dir(&checkout).args([
             "config",
             "core.sshCommand",
             &ssh_command(ssh_bin, Some(&destination.join(".git/ariadne-known-hosts"))),
         ]);
-        let configured = std::fs::copy(&file, &kept).is_ok()
+        let configured = staging
+            .read("known_hosts")
+            .and_then(|keys| staging.write("checkout/.git/ariadne-known-hosts", &keys))
+            .is_ok()
             && output(&mut config, Duration::from_secs(10)).await.is_some();
         if !configured {
             return Err(CloneRefusal::Failed(
@@ -853,7 +966,7 @@ async fn keep(
             workspace.path.display()
         )));
     }
-    match workspace.publish(stage, &format!("{staging}/checkout"), &request.name) {
+    match workspace.publish(staging, &request.name) {
         Ok(()) => Ok(remote),
         Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => {
             Err(CloneRefusal::Taken(format!(
@@ -935,17 +1048,6 @@ mod tests {
         assert!(!message.contains("token"), "{message}");
     }
 
-    /// Poll `done` every 10 ms for at most 10 seconds.
-    async fn until(what: &str, done: impl Fn() -> bool) {
-        for _ in 0..1000 {
-            if done() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("{what} did not happen");
-    }
-
     fn alive(pid: &str) -> bool {
         let pid = pid
             .trim()
@@ -960,46 +1062,77 @@ mod tests {
     /// process group ends, and the staging directory goes.
     #[tokio::test]
     async fn an_attempt_cut_off_ends_its_processes_and_removes_its_staging() {
+        let timeouts = crate::timeouts::Timeouts::default();
         let root = tempfile::tempdir().unwrap();
         let notes = tempfile::tempdir().unwrap();
-        let workspace = Workspace::open(root.path()).unwrap();
-        let staging = workspace.staging("widgets").unwrap();
+        let staging = Staging::make(Workspace::open(root.path()).unwrap(), "widgets").unwrap();
+        let name = staging.name.clone();
+        staging.write("left-by-git", b"x").unwrap();
+        let (ended, cleaned) = tokio::sync::oneshot::channel();
         let mut attempt = Attempt {
             group: None,
-            workspace: Some(workspace),
-            staging: staging.clone(),
-            bound: Duration::from_secs(5),
+            staging: Some(staging),
+            bound: timeouts.repository_clone_end,
+            outlived: false,
+            ended: Some(ended),
         };
+        // The command says its pids through a FIFO once both processes run.
         let pids = notes.path().join("pids");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pids)
+                .status()
+                .unwrap()
+                .success()
+        );
         let mut command = Command::new("sh");
         command.arg("-c").arg(format!(
-            "sleep 1000 & echo $! > '{p}.tmp'; echo $$ >> '{p}.tmp'; mv '{p}.tmp' '{p}'; wait",
-            p = pids.display()
+            "sleep 1000 & printf '%s\n%s\n' $! $$ > '{}'; wait",
+            pids.display()
         ));
-        {
-            let run = run_git(&mut attempt, &mut command, Duration::from_secs(600));
+        let started = {
+            let run = run_git(&mut attempt, &mut command, timeouts.repository_clone);
             tokio::pin!(run);
-            loop {
+            let said = timeout(timeouts.repository_clone, async {
                 tokio::select! {
                     _ = &mut run => panic!("the command ended on its own"),
-                    () = tokio::time::sleep(Duration::from_millis(10)) => {
-                        if pids.exists() { break }
-                    }
+                    said = tokio::fs::read_to_string(&pids) => said.unwrap(),
                 }
-            }
-        }
-        drop(attempt);
-        let started = std::fs::read_to_string(&pids).unwrap();
-        let started: Vec<&str> = started.lines().collect();
+            })
+            .await
+            .expect("the command started");
+            said.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
         assert_eq!(started.len(), 2);
-        until("the end of the group", || {
-            started.iter().all(|pid| !alive(pid))
-        })
-        .await;
-        until("the removal of the staging directory", || {
-            !root.path().join(&staging).exists()
-        })
-        .await;
+        drop(attempt);
+        timeout(timeouts.repository_clone, cleaned)
+            .await
+            .expect("the cleanup of the dropped attempt")
+            .unwrap();
+        for pid in &started {
+            assert!(!alive(pid), "process {pid} outlived the attempt");
+        }
+        assert!(!root.path().join(&name).exists());
+    }
+
+    /// The removal of a staging directory removes only that directory: a
+    /// directory that took its name meanwhile stays.
+    #[test]
+    fn a_staging_directory_replaced_meanwhile_is_not_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = Staging::make(Workspace::open(root.path()).unwrap(), "widgets").unwrap();
+        staging.write("left-by-git", b"x").unwrap();
+        let path = root.path().join(&staging.name);
+        let moved = root.path().join("moved");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("someone-else"), "keep").unwrap();
+        staging.remove();
+        assert_eq!(
+            std::fs::read_to_string(path.join("someone-else")).unwrap(),
+            "keep"
+        );
+        assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 0);
     }
 
     #[test]
