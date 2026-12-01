@@ -856,15 +856,14 @@ Out: the daemon endpoints themselves (012).
     the border colour when the card has none. The rows of one goal are
     adjacent, in a named group (`<goal>: Tasks`), so their segments join into
     one rail. A gap separates one group from the next. A task with no goal is
-    a group of one row, with its own segment. Its row names its host by
-    rule 74, as a goal line does.
+    a group of one row, with its own segment. Each task row names its host
+    by rule 74, in a goal or not, and a goal line names none.
     From 33.9rem wide up, the board never scrolls sideways. Below 33.9rem it
     scrolls sideways and cuts no column. It is a CSS container, so its own width
     decides the columns, and a pinned inspector narrows it like a narrow
     window. Below 60rem the step names hide, below 54rem the last activity,
     below 48rem the host, and below 42rem the PR link. A hidden column takes
-    no width, and a goal line's host label hides with the host column. The
-    title, the state, the step dots and the tokens stay at every board width
+    no width. The title, the state, the step dots and the tokens stay at every board width
     the app draws, and a title that does not fit ends in an ellipsis. The
     narrowest such board is 33.9rem: the window is at least 900px wide, and a
     pinned inspector needs a 72rem window and leaves 48rem beside it. The
@@ -883,8 +882,8 @@ Out: the daemon endpoints themselves (012).
     Each goal has one goal line above its rows, visible at rest, with no
     hover and no focus. The line has no background, no border and no dashed
     line, and the board draws no frame around the rows of a goal. The goal
-    line is: a fold chevron, the title as a link to `?goal=`, the host label
-    by rule 74, the status, `done/total`, the orchestrator attention badge,
+    line is: a fold chevron, the title as a link to `?goal=`, the status,
+    `done/total`, the orchestrator attention badge,
     and the goal's token figure in the token column, directly above the
     token figures of its rows. The keyboard reaches the chevron and the
     link. The title's tooltip gives the full title, each repository as
@@ -1256,8 +1255,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `local`.
 57. `useHostLists` runs one list query per selected host. It returns the rows
     tagged with `host`, and one error per host that failed.
-58. The goals board merges the goals of the selected hosts, and each goal
-    names its host by rule 74. A goal of a host whose tasks did not load, or
+58. The goals board merges the goals of the selected hosts, and each task
+    row names its host by rule 74. A goal of a host whose tasks did not load, or
     have not loaded yet, says "Tasks are not loaded" and never "No tasks". The board also follows rule 80. A goal's panel
     opens on its host, with its tasks and orchestrator sessions read there. A
     goal lives on one host. The goal dialog has no host select: its model
@@ -2933,10 +2932,13 @@ content blocks that are not text.
 
 - Each goal-less task is a group of one row, in no goal's group
   (`ui/src/features/goals/goal-board.test.tsx::draws each goal-less task as a group of one row, in no goal's group`).
-- A goal-less task's row names its host by rule 74, as a goal line does, `local`
-  included. Where the goals name no host, the row names none for a task that runs on its own host
-  (`ui/src/features/goals/goal-board.test.tsx::names a goal-less task's host in its row, as a goal line names its goal's`;
+- A goal-less task's row names its host by rule 74, as a goal's task row does, `local`
+  included. Where the rows name no host, the row names none for a task that runs on its own host
+  (`ui/src/features/goals/goal-board.test.tsx::names a goal-less task's host in its row, as a goal's task row does`;
   `::names no host on a goal-less task's row while the goals name none`).
+- Each task row of a goal names its host by rule 74, `local` included, and
+  the goal line names no host
+  (`ui/src/features/goals/goal-board.test.tsx::names the host in each task row of a goal, and none on the goal line`).
 - A goal-less task's row names the host that lists it, not the task's own `local`
   (`ui/src/features/goals/goal-board.test.tsx::names the host that lists a goal-less task, not the task's own host`).
 - A far goal-less task that its source and its worker both list is on the board once
@@ -2990,12 +2992,12 @@ content blocks that are not text.
   `::keeps the host on rows when a named host goes down`,
   `::counts a saved pick the daemon no longer lists as All`,
   `::shows no host on rows or panels with only local listed`).
-- The goals on the board follow rule 74
-  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each goal naming its host`,
-  `::reads only the picked host, and names no host on its goals`,
-  `::names each goal's host under a saved pick the daemon no longer lists`,
-  `::keeps the host of the goals that stay when a named host goes down`,
-  `::names no host on the goals with only local listed`).
+- The task rows of the goals on the board follow rule 74
+  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each task row naming its host and no goal line`,
+  `::reads only the picked host, and names no host on its goals or tasks`,
+  `::names each task's host under a saved pick the daemon no longer lists`,
+  `::keeps the host of the tasks that stay when a named host goes down`,
+  `::names no host on the goals or tasks with only local listed`).
 - The goals board and the sessions screen say which hosts are absent or
   still loading (rule 80)
   (`ui/src/features/goals/hosts.test.tsx::says which listed host is not shown and why`,
@@ -3679,8 +3681,7 @@ content blocks that are not text.
   container width: step names, then last activity, host and PR link, all
   four at a pinned inspector's width; the title, state, step dots and tokens
   stay, and the title ends in an ellipsis
-  (`ui/src/features/goals/goal-board.test.tsx::hides whole columns by the board's own width: step names, then activity, host and PR link`,
-  `::hides a goal's host on its goal line with the host column`).
+  (`ui/src/features/goals/goal-board.test.tsx::hides whole columns by the board's own width: step names, then activity, host and PR link`).
 - The state, the step dots and the tokens never shrink below their content,
   the step column's floor being the widest dots of any workflow, folded or
   not; only the title gives up its width
@@ -3885,8 +3886,8 @@ content blocks that are not text.
   (`ui/src/api/host-lists.test.tsx::tags each host's rows with the host, and reports the host that failed on its own`,
   `::keeps the other hosts' rows when one host answers with an error`); the
   board, the panel, the dialog and the attention round trip
-  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each goal naming its host`,
-  `::reads only the picked host, and names no host on its goals`,
+  (`ui/src/features/goals/hosts.test.tsx::merges the goals of every host under All, each task row naming its host and no goal line`,
+  `::reads only the picked host, and names no host on its goals or tasks`,
   `::opens a goal's panel on the host its link names`,
   `::shows a question a remote host's stream delivers, and answers it on that host`,
   `ui/src/features/goals/create-goal-hosts.test.tsx::defaults the goal dialog to the picked host, and reads that host only`,

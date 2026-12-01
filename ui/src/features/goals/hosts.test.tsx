@@ -14,7 +14,7 @@ import { DetailPanels } from "@/components/detail-panels"
 import { EventStreamProvider } from "@/events/provider"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aSessionPage } from "@/test/fixtures"
+import { aGoal, aSessionPage, aTask } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { byContent, contentOf } from "@/test/text-content"
@@ -23,6 +23,17 @@ import { GoalsListPage } from "./goals-list-page"
 
 const MINE = aGoal({ id: "01JLOCALGOAL0000000000000A", title: "Goal on local" })
 const THEIRS = aGoal({ id: "01JBOXGOAL000000000000000B", title: "Goal on box" })
+/** A task of each goal, run on the goal's own host. */
+const MY_TASK = aTask({
+  id: "01JLOCALTASK00000000000000",
+  goal_id: MINE.id,
+  title: "Task on local",
+})
+const THEIR_TASK = aTask({
+  id: "01JBOXTASK0000000000000000",
+  goal_id: THEIRS.id,
+  title: "Task on box",
+})
 
 type ToastOptions = { description: string; action: { label: string; onClick: () => void } }
 const toasted = vi.hoisted(() => vi.fn<(title: string, options?: ToastOptions) => void>())
@@ -51,31 +62,35 @@ afterEach(() => {
   useSettingsStore.setState({ hostFilter: "" })
 })
 
-it("merges the goals of every host under All, each goal naming its host", async () => {
+it("merges the goals of every host under All, each task row naming its host and no goal line", async () => {
   stubHosts({
-    local: { ...EMPTY, "/v1/goals": [MINE] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
   const theirs = await screen.findByRole("link", { name: THEIRS.title })
   expect(screen.getByRole("link", { name: MINE.title })).toBeTruthy()
   expect(theirs.getAttribute("href")).toBe(`/goals?goal=${THEIRS.id}&host=box`)
-  const named = screen.getAllByTitle("Host").map((badge) => badge.textContent)
-  expect(named.sort()).toEqual(["box", "local"])
+  await screen.findByText(MY_TASK.title)
+  await screen.findByText(THEIR_TASK.title)
+  expect(rowHosts()).toEqual(["box", "local"])
+  expect(screen.queryAllByTitle("Host")).toHaveLength(0)
 })
 
-it("reads only the picked host, and names no host on its goals", async () => {
+it("reads only the picked host, and names no host on its goals or tasks", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   const seen = stubHosts({
-    local: { ...EMPTY, "/v1/goals": [MINE] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
   expect(await screen.findByRole("link", { name: THEIRS.title })).toBeTruthy()
+  await screen.findByText(THEIR_TASK.title)
   expect(screen.queryByText(MINE.title)).toBeNull()
   expect(screen.queryAllByTitle("Host")).toHaveLength(0)
+  expect(rowHosts()).toEqual([])
   expect(
     seen.some(
       (request) => request.origin.includes("127.0.0.1") && request.url.pathname === "/v1/goals",
@@ -83,36 +98,37 @@ it("reads only the picked host, and names no host on its goals", async () => {
   ).toBe(false)
 })
 
-it("names each goal's host under a saved pick the daemon no longer lists", async () => {
+it("names each task's host under a saved pick the daemon no longer lists", async () => {
   useSettingsStore.setState({ hostFilter: "gone" })
   stubHosts({
-    local: { ...EMPTY, "/v1/goals": [MINE] },
-    box: { ...EMPTY, "/v1/goals": [THEIRS] },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
-  await screen.findByRole("link", { name: THEIRS.title })
-  await screen.findByRole("link", { name: MINE.title })
-  expect(goalHosts()).toEqual(["box", "local"])
+  await screen.findByText(THEIR_TASK.title)
+  await screen.findByText(MY_TASK.title)
+  expect(rowHosts()).toEqual(["box", "local"])
 })
 
-it("keeps the host of the goals that stay when a named host goes down", async () => {
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE] } }, [
+it("keeps the host of the tasks that stay when a named host goes down", async () => {
+  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [
     LOCAL,
     { ...BOX, status: "down", error: "connection refused" },
   ])
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
-  await screen.findByRole("link", { name: MINE.title })
-  await waitFor(() => expect(goalHosts()).toEqual(["local"]))
+  await screen.findByText(MY_TASK.title)
+  await waitFor(() => expect(rowHosts()).toEqual(["local"]))
 })
 
-it("names no host on the goals with only local listed", async () => {
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE] } }, [LOCAL])
+it("names no host on the goals or tasks with only local listed", async () => {
+  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [LOCAL])
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
-  await screen.findByRole("link", { name: MINE.title })
+  await screen.findByText(MY_TASK.title)
   expect(screen.queryAllByTitle("Host")).toHaveLength(0)
+  expect(rowHosts()).toEqual([])
 })
 
 const STUCK: AttentionItemDto = {
@@ -285,12 +301,11 @@ it("shows a question a remote host's stream delivers, and answers it on that hos
   expect(JSON.parse(answer?.body ?? "{}")).toEqual({ action: "accept", content: { db: "pg" } })
 })
 
-/** The host each goal names, sorted. */
-function goalHosts(): string[] {
-  return screen
-    .getAllByTitle("Host")
-    .filter((badge) => !badge.closest("p"))
-    .map((badge) => badge.textContent ?? "")
+/** The host each task row names, sorted; a row that names none is left out. */
+function rowHosts(): string[] {
+  return [...document.querySelectorAll("[data-task-row] [data-column=host]")]
+    .map((cell) => cell.textContent ?? "")
+    .filter(Boolean)
     .sort()
 }
 
