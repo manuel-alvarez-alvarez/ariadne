@@ -218,6 +218,20 @@ async fn forge_repository(
         .await
 }
 
+/// A checkout under `h` with no remote, registered on `h`: the sync has
+/// nothing to clone it from.
+async fn plain_repository(h: &Harness, dir: &str) -> RepositoryDto {
+    let path: PathBuf = h.git_repo(dir);
+    h.json(
+        post_json(
+            "/v1/repositories",
+            json!({"path": path.display().to_string()}),
+        ),
+        StatusCode::CREATED,
+    )
+    .await
+}
+
 /// A learned `Bash` approval of `command` on `repository_id`.
 fn approval(repository_id: &str, command: &str) -> NewLearnedPermission {
     NewLearnedPermission {
@@ -496,7 +510,7 @@ async fn each_later_change_reaches_the_host_and_a_delete_removes_it() {
 #[tokio::test]
 async fn a_learned_permission_without_a_checkout_on_the_host_is_counted_as_skipped() {
     let (far, local, _dir) = far_and_local().await;
-    let lacking = forge_repository(&local, "lacking", "acme/gadgets", json!({})).await;
+    let lacking = plain_repository(&local, "lacking").await;
     let first = local
         .store
         .record_learned_permission(approval(&lacking.id, "cargo test"))
@@ -591,7 +605,7 @@ async fn a_repository_takes_the_local_settings_by_forge_and_a_missing_one_is_lis
         json!({"description": "Local words.", "permission_mode": "ask"}),
     )
     .await;
-    let lacking = forge_repository(&local, "lacking", "acme/gadgets", json!({})).await;
+    let lacking = plain_repository(&local, "lacking").await;
     let theirs = forge_repository(
         &far,
         "theirs",
@@ -603,7 +617,7 @@ async fn a_repository_takes_the_local_settings_by_forge_and_a_missing_one_is_lis
 
     let expected = vec![MissingRepositoryDto {
         id: lacking.id.clone(),
-        forge: Some("acme/gadgets".into()),
+        forge: None,
     }];
     eventually(TIMEOUT, "the missing checkout listed", || async {
         let sync = sync_of(&local).await;
@@ -1333,4 +1347,708 @@ async fn incompatible_skill_api_reports_upgrade_and_recovers() {
     incompatible.store(false, Ordering::SeqCst);
     until_in_sync(&local).await;
     assert!(skill_on(&far, "bundle").await.is_some());
+}
+
+/// Where a clone on `far` puts the forge repository `name`:
+/// `~/workspace/<name>` in the home of the user the far daemon runs as.
+fn workspace(far: &Harness, name: &str) -> PathBuf {
+    far.launcher.cfg.native_home.join("workspace").join(name)
+}
+
+/// The names in the workspace of `far`, sorted.
+fn workspace_entries(far: &Harness) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(workspace(far, ""))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The repository `far` has registered at `path`.
+async fn registered_at(far: &Harness, path: &Path) -> Option<RepositoryDto> {
+    let all: Vec<RepositoryDto> = far.get("/v1/repositories").await;
+    all.into_iter().find(|r| Path::new(&r.path) == path)
+}
+
+#[tokio::test]
+async fn a_missing_forge_repository_is_cloned_into_the_host_workspace_with_its_settings() {
+    let (far, local, _dir) = far_and_local().await;
+    let origin = far.forge_origin("acme/gadgets");
+    let mine = forge_repository(
+        &local,
+        "gadgets-here",
+        "acme/gadgets",
+        json!({"description": "Local words.", "permission_mode": "ask"}),
+    )
+    .await;
+    let checkout = Path::new(&mine.path);
+    // Local work that the clone must not carry.
+    sh(checkout, "echo edit >> \"$(git ls-files | head -n 1)\"");
+    std::fs::write(checkout.join("untracked-here"), "local only").unwrap();
+    local
+        .store
+        .record_learned_permission(approval(&mine.id, "cargo test"))
+        .await
+        .unwrap();
+    // Host files at a name the clone could have picked for its staging.
+    let host_files = workspace(&far, ".gadgets.ariadne-clone");
+    std::fs::create_dir_all(&host_files).unwrap();
+    std::fs::write(host_files.join("keep"), "host words").unwrap();
+    local.state.hosts.start();
+
+    let destination = workspace(&far, "gadgets");
+    let cloned = eventually_some(TIMEOUT, "the clone registered on the host", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    eventually(TIMEOUT, "the host in sync with nothing missing", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::InSync && sync.missing_repositories.is_empty()
+    })
+    .await;
+    assert_eq!(cloned.base_branch, "main");
+    assert_eq!(
+        sh(&destination, "git rev-parse HEAD"),
+        sh(&origin, "git rev-parse main"),
+        "the clone takes the history of the Git remote"
+    );
+    assert_eq!(sh(&destination, "git status --porcelain"), "");
+    assert!(!destination.join("untracked-here").exists());
+    assert_eq!(
+        std::fs::read_to_string(host_files.join("keep")).unwrap(),
+        "host words"
+    );
+    assert_eq!(
+        workspace_entries(&far),
+        [".gadgets.ariadne-clone", "gadgets"],
+        "the clone leaves no staging directory"
+    );
+    let forge = cloned.forge.as_ref().expect("the clone has its forge");
+    assert_eq!(
+        (forge.owner.as_str(), forge.name.as_str()),
+        ("acme", "gadgets")
+    );
+    let after: RepositoryDto = far.get(&format!("/v1/repositories/{}", cloned.id)).await;
+    assert_eq!(after.description.as_deref(), Some("Local words."));
+    assert_eq!(after.permission_mode, PermissionMode::Ask);
+    eventually(TIMEOUT, "the learned permission on the clone", || async {
+        learned_on(&far, &cloned.id).await.items.len() == 1
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_local_repository_reaches_the_ready_host_with_no_restart() {
+    let (far, local, _dir) = far_and_local().await;
+    far.forge_origin("acme/gadgets");
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    let destination = workspace(&far, "gadgets");
+    eventually_some(TIMEOUT, "the new repository registered", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    until_in_sync(&local).await;
+}
+
+#[tokio::test]
+async fn a_checkout_of_the_same_repository_at_the_destination_is_registered_and_not_cloned() {
+    let (far, local, _dir) = far_and_local().await;
+    // No bare repository stands behind the URL: a clone would fail.
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    let existing = far.git_repo("existing");
+    std::fs::rename(&existing, &destination).unwrap();
+    sh(
+        &destination,
+        "git remote add origin git@github.com:acme/gadgets.git",
+    );
+    std::fs::write(destination.join("far-work"), "keep").unwrap();
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    eventually_some(TIMEOUT, "the checkout registered", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(
+        std::fs::read_to_string(destination.join("far-work")).unwrap(),
+        "keep"
+    );
+}
+
+#[tokio::test]
+async fn other_content_at_the_destination_fails_the_push_and_holds_back_no_other_clone() {
+    let (far, local, _dir) = far_and_local().await;
+    far.forge_origin("acme/gadgets");
+    far.forge_origin("acme/widgets");
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir_all(&destination).unwrap();
+    std::fs::write(destination.join("mine"), "far words").unwrap();
+    let blocked = forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    forge_repository(&local, "widgets-here", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+
+    let expected = vec![MissingRepositoryDto {
+        id: blocked.id.clone(),
+        forge: Some("acme/gadgets".into()),
+    }];
+    let error = eventually_some(
+        TIMEOUT,
+        "the host failed on the taken destination",
+        || async {
+            let sync = sync_of(&local).await;
+            (sync.state == SyncState::Failed && sync.missing_repositories == expected)
+                .then_some(sync.error)
+                .flatten()
+        },
+    )
+    .await;
+    assert!(error.contains("repository acme/gadgets"), "{error}");
+    assert!(error.contains("already exists"), "{error}");
+    eventually_some(TIMEOUT, "the other repository cloned", || async {
+        registered_at(&far, &workspace(&far, "widgets")).await
+    })
+    .await;
+    let entries: Vec<_> = std::fs::read_dir(&destination)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["mine"]);
+    assert_eq!(
+        std::fs::read_to_string(destination.join("mine")).unwrap(),
+        "far words"
+    );
+    assert!(registered_at(&far, &destination).await.is_none());
+}
+
+#[tokio::test]
+async fn a_failed_clone_names_its_repository_and_is_tried_again() {
+    let (far, local, _dir) = far_and_local().await;
+    let mine = forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    let error = eventually_some(TIMEOUT, "the failed clone", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(error.contains("repository acme/gadgets"), "{error}");
+    assert!(error.contains("clone failed"), "{error}");
+    assert_eq!(
+        sync_of(&local).await.missing_repositories,
+        [MissingRepositoryDto {
+            id: mine.id.clone(),
+            forge: Some("acme/gadgets".into()),
+        }]
+    );
+
+    far.forge_origin("acme/gadgets");
+    eventually_some(TIMEOUT, "the retried clone registered", || async {
+        registered_at(&far, &workspace(&far, "gadgets")).await
+    })
+    .await;
+    eventually(TIMEOUT, "the host in sync with nothing missing", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::InSync && sync.missing_repositories.is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_symbolic_link_for_the_workspace_fails_the_push_and_nothing_is_written_through_it() {
+    let (far, local, _dir) = far_and_local().await;
+    far.forge_origin("acme/gadgets");
+    let elsewhere = far.at("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, far.launcher.cfg.native_home.join("workspace")).unwrap();
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    let error = eventually_some(TIMEOUT, "the refused workspace", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(error.contains("repository acme/gadgets"), "{error}");
+    assert!(error.contains("symbolic link"), "{error}");
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_checkout_whose_origin_names_another_repository_is_not_taken() {
+    let (far, local, _dir) = far_and_local().await;
+    far.forge_origin("acme/gadgets");
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(far.git_repo("existing"), &destination).unwrap();
+    sh(
+        &destination,
+        "git remote add origin https://github.com/acme/other.git && \
+         git remote add upstream https://github.com/acme/gadgets.git",
+    );
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    let error = eventually_some(TIMEOUT, "the refused checkout", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(error.contains("already exists"), "{error}");
+    assert!(registered_at(&far, &destination).await.is_none());
+    assert_eq!(
+        sh(&destination, "git remote get-url origin").trim(),
+        "https://github.com/acme/other.git"
+    );
+}
+
+#[tokio::test]
+async fn a_host_whose_forge_cli_is_signed_out_of_an_enterprise_host_clones_nothing() {
+    let stub = crate::common::forge::stub_forge_cli(json!([]));
+    let far = harness().forge_cli(&stub).await;
+    let (status, body) = far
+        .send(post_json(
+            "/v1/repositories/clone",
+            json!({
+                "url": "https://ghe.example/acme/gadgets.git",
+                "base_branch": "main",
+                "forge_host": "ghe.example",
+                "owner": "acme",
+                "name": "gadgets",
+            }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "forge_signed_out", "{body}");
+    assert!(!workspace(&far, "gadgets").exists());
+    let all: Vec<RepositoryDto> = far.get("/v1/repositories").await;
+    assert!(all.is_empty());
+}
+
+#[tokio::test]
+async fn the_keys_of_a_clone_are_trusted_by_its_checkout_and_not_by_the_user() {
+    let far = harness().await;
+    far.forge_origin("acme/gadgets");
+    let key = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    let cloned: RepositoryDto = far
+        .json(
+            post_json(
+                "/v1/repositories/clone",
+                json!({
+                    "url": "ssh://git@github.com/acme/gadgets.git",
+                    "base_branch": "main",
+                    "forge_host": "github.com",
+                    "owner": "acme",
+                    "name": "gadgets",
+                    "known_hosts": key,
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let destination = workspace(&far, "gadgets");
+    assert_eq!(Path::new(&cloned.path), destination);
+    let kept = destination.join(".git/ariadne-known-hosts");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap().trim(), key);
+    let command = sh(&destination, "git config core.sshCommand");
+    assert!(command.contains(&kept.display().to_string()), "{command}");
+    assert!(!far.launcher.cfg.native_home.join(".ssh").exists());
+}
+
+#[tokio::test]
+async fn a_clone_cut_off_by_its_bound_ends_its_processes_and_is_tried_again() {
+    let far = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .timeouts(Timeouts {
+            repository_clone: RUNS_OUT,
+            ..Timeouts::default()
+        })
+        .await;
+    far.forge_origin("acme/gadgets");
+    // Git on the host runs this hook to pack what it sends. While `hang`
+    // exists, the hook holds the clone with a process of its own.
+    let hang = far.at("hang");
+    let pids = far.at("hook-pids");
+    let hook = far.at("pack-hook.sh");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\necho $$ >> '{pids}'\nif [ -e '{hang}' ]; then\n  sleep 1000 &\n  echo $! >> '{pids}'\n  wait\nfi\nexec \"$@\"\n",
+            pids = pids.display(),
+            hang = hang.display()
+        ),
+    )
+    .unwrap();
+    sh(&far.at(""), &format!("chmod +x '{}'", hook.display()));
+    let gitconfig = far.launcher.cfg.native_home.join(".gitconfig");
+    let mut config = std::fs::read_to_string(&gitconfig).unwrap();
+    config.push_str(&format!(
+        "[uploadpack]\n\tpackObjectsHook = {}\n",
+        hook.display()
+    ));
+    std::fs::write(&gitconfig, config).unwrap();
+    std::fs::write(&hang, "").unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve(&far, listener);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    let error = eventually_some(TIMEOUT, "the clone cut off", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(error.contains("repository acme/gadgets"), "{error}");
+    assert!(error.contains("did not finish"), "{error}");
+    let started: Vec<String> = std::fs::read_to_string(&pids)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(started.len() >= 2, "{started:?}");
+    for pid in &started {
+        let alive = std::process::Command::new("kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "process {pid} of the cut-off clone outlived it");
+    }
+    assert!(
+        workspace_entries(&far).is_empty(),
+        "{:?}",
+        workspace_entries(&far)
+    );
+
+    std::fs::remove_file(&hang).unwrap();
+    eventually_some(TIMEOUT, "the retried clone registered", || async {
+        registered_at(&far, &workspace(&far, "gadgets")).await
+    })
+    .await;
+    until_in_sync(&local).await;
+}
+
+#[tokio::test]
+async fn a_clone_whose_url_names_another_source_is_refused_before_it_starts() {
+    let far = harness().await;
+    far.forge_origin("acme/gadgets");
+    far.forge_origin("acme/other");
+    let source = far.forge_origin("acme/local");
+    for url in [
+        "https://github.com/acme/other.git".to_string(),
+        source.display().to_string(),
+        format!("file://{}", source.display()),
+    ] {
+        let (status, body) = far
+            .send(post_json(
+                "/v1/repositories/clone",
+                json!({
+                    "url": url,
+                    "base_branch": "main",
+                    "forge_host": "github.com",
+                    "owner": "acme",
+                    "name": "gadgets",
+                }),
+            ))
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{url}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+    assert!(!workspace(&far, "gadgets").exists());
+    let all: Vec<RepositoryDto> = far.get("/v1/repositories").await;
+    assert!(all.is_empty());
+}
+
+#[tokio::test]
+async fn a_checkout_whose_git_rewrites_its_url_to_a_mirror_keeps_its_forge() {
+    let (far, local, _dir) = far_and_local().await;
+    let mirror = far.forge_origin("mirrors/gadgets");
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(far.git_repo("existing"), &destination).unwrap();
+    // The rewrite is the checkout's own, so every Git of the host reads it:
+    // the clone, the registration and each later settings update.
+    sh(
+        &destination,
+        &format!(
+            "git remote add origin https://github.com/acme/gadgets.git && \
+             git config 'url.{}.insteadOf' https://github.com/acme/gadgets.git",
+            mirror.display()
+        ),
+    );
+    forge_repository(
+        &local,
+        "gadgets-here",
+        "acme/gadgets",
+        json!({"description": "Local words."}),
+    )
+    .await;
+    local.state.hosts.start();
+
+    let registered = eventually_some(TIMEOUT, "the checkout registered", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    eventually(TIMEOUT, "the host in sync with nothing missing", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::InSync && sync.missing_repositories.is_empty()
+    })
+    .await;
+    let after: RepositoryDto = far
+        .get(&format!("/v1/repositories/{}", registered.id))
+        .await;
+    assert_eq!(after.description.as_deref(), Some("Local words."));
+    let forge = after.forge.expect("the settings update kept the forge");
+    assert_eq!(
+        (forge.owner.as_str(), forge.name.as_str()),
+        ("acme", "gadgets")
+    );
+}
+
+#[tokio::test]
+async fn the_ssh_of_a_clone_refuses_unknown_keys_and_writes_no_known_hosts() {
+    let stub = crate::common::ssh::stub_ssh(json!({}));
+    let far = harness().ssh(&stub).await;
+    let (status, _) = far
+        .send(post_json(
+            "/v1/repositories/clone",
+            json!({
+                "url": "ssh://git@github.com:2222/acme/gadgets.git",
+                "base_branch": "main",
+                "forge_host": "github.com",
+                "owner": "acme",
+                "name": "gadgets",
+            }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let run = stub
+        .runs()
+        .into_iter()
+        .find(|run| run.args.iter().any(|arg| arg == "git@github.com"))
+        .expect("Git ran the daemon's ssh");
+    for policy in [
+        "BatchMode=yes",
+        "StrictHostKeyChecking=yes",
+        "UpdateHostKeys=no",
+    ] {
+        assert!(
+            run.args.iter().any(|arg| arg == policy),
+            "{policy}: {:?}",
+            run.args
+        );
+    }
+    assert!(!far.launcher.cfg.native_home.join(".ssh").exists());
+    assert!(!workspace(&far, "gadgets").exists());
+}
+
+/// A far daemon whose Git, while `hold` exists, holds each clone in the
+/// hook that packs what it sends, and writes `started` once it does.
+async fn far_with_held_clones() -> (Harness, PathBuf, PathBuf) {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    far.forge_origin("acme/gadgets");
+    let hold = far.at("hold");
+    let started = far.at("started");
+    let hook = far.at("pack-hook.sh");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nif [ -e '{hold}' ]; then\n  touch '{started}'\n  while [ -e '{hold}' ]; do sleep 0.05; done\nfi\nexec \"$@\"\n",
+            hold = hold.display(),
+            started = started.display()
+        ),
+    )
+    .unwrap();
+    sh(&far.at(""), &format!("chmod +x '{}'", hook.display()));
+    let gitconfig = far.launcher.cfg.native_home.join(".gitconfig");
+    let mut config = std::fs::read_to_string(&gitconfig).unwrap();
+    config.push_str(&format!(
+        "[uploadpack]\n\tpackObjectsHook = {}\n",
+        hook.display()
+    ));
+    std::fs::write(&gitconfig, config).unwrap();
+    std::fs::write(&hold, "").unwrap();
+    (far, hold, started)
+}
+
+#[tokio::test]
+async fn a_workspace_replaced_during_the_clone_is_not_followed() {
+    let (far, hold, started) = far_with_held_clones().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve(&far, listener);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    eventually(TIMEOUT, "the clone held", || async { started.exists() }).await;
+    let path = far.launcher.cfg.native_home.join("workspace");
+    let moved = far.launcher.cfg.native_home.join("workspace-moved");
+    let elsewhere = far.at("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+    std::fs::remove_file(&hold).unwrap();
+
+    eventually(TIMEOUT, "the push failed", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 0);
+    let clones = far.launcher.cfg.run_dir.join("clones");
+    eventually(TIMEOUT, "the staging directory emptied", || async {
+        std::fs::read_dir(&clones).unwrap().all(|slot| {
+            // What an attempt leaves: an empty `checkout` and an empty `keys`.
+            std::fs::read_dir(slot.unwrap().path())
+                .unwrap()
+                .all(|entry| {
+                    let entry = entry.unwrap();
+                    matches!(entry.file_name().to_str().unwrap(), "checkout" | "keys")
+                        && std::fs::read_dir(entry.path()).unwrap().count() == 0
+                })
+        })
+    })
+    .await;
+    assert!(
+        registered_at(&far, &workspace(&far, "gadgets"))
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_empty_directory_made_at_the_destination_during_the_clone_is_not_replaced() {
+    let (far, hold, started) = far_with_held_clones().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve(&far, listener);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    eventually(TIMEOUT, "the clone held", || async { started.exists() }).await;
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir(&destination).unwrap();
+    std::fs::remove_file(&hold).unwrap();
+
+    let error = eventually_some(TIMEOUT, "the push failed", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(
+        error.contains("appeared during the clone") || error.contains("already exists"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 0);
+    eventually(TIMEOUT, "no staging directory left", || async {
+        workspace_entries(&far) == ["gadgets"]
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_remote_with_several_urls_is_cloned_from_its_first() {
+    let (far, local, _dir) = far_and_local().await;
+    far.forge_origin("acme/gadgets");
+    far.forge_origin("acme/other");
+    let mine = forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    sh(
+        Path::new(&mine.path),
+        "git remote set-url --add origin https://github.com/acme/other.git",
+    );
+    local.state.hosts.start();
+
+    let destination = workspace(&far, "gadgets");
+    let cloned = eventually_some(TIMEOUT, "the clone of the first URL", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(
+        sh(&destination, "git config --get-all remote.origin.url").trim(),
+        "https://github.com/acme/gadgets.git"
+    );
+    let forge = cloned.forge.expect("the clone has its forge");
+    assert_eq!(forge.name, "gadgets");
+    assert!(!workspace(&far, "other").exists());
+}
+
+#[tokio::test]
+async fn a_checkout_whose_first_url_names_another_repository_is_not_taken() {
+    let (far, local, _dir) = far_and_local().await;
+    let destination = workspace(&far, "gadgets");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(far.git_repo("existing"), &destination).unwrap();
+    sh(
+        &destination,
+        "git remote add origin https://github.com/acme/other.git && \
+         git remote set-url --add origin https://github.com/acme/gadgets.git",
+    );
+    forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+
+    let error = eventually_some(TIMEOUT, "the refused checkout", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed)
+            .then_some(sync.error)
+            .flatten()
+    })
+    .await;
+    assert!(error.contains("already exists"), "{error}");
+    assert!(registered_at(&far, &destination).await.is_none());
+}
+
+#[tokio::test]
+async fn a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing() {
+    let far = harness().await;
+    far.forge_origin("acme/gadgets");
+    let root = far.launcher.cfg.run_dir.join("clones");
+    std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+    std::fs::write(&root, "not a directory").unwrap();
+    let (status, body) = far
+        .send(post_json(
+            "/v1/repositories/clone",
+            json!({
+                "url": "https://github.com/acme/gadgets.git",
+                "base_branch": "main",
+                "forge_host": "github.com",
+                "owner": "acme",
+                "name": "gadgets",
+            }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("cannot hold the clone"), "{body}");
+    assert!(
+        workspace_entries(&far).is_empty(),
+        "{:?}",
+        workspace_entries(&far)
+    );
+    assert_eq!(std::fs::read_to_string(&root).unwrap(), "not a directory");
 }

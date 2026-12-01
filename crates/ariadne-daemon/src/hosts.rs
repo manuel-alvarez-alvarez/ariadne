@@ -35,6 +35,8 @@ use crate::bus::EventBus;
 use crate::config::Config;
 use crate::timeouts::Timeouts;
 
+mod clone;
+pub(crate) use clone::{CloneRefusal, clone_into_workspace};
 mod setup;
 pub(crate) use setup::{DiscardError, SkipError};
 mod sync;
@@ -1133,6 +1135,11 @@ async fn end_forward(child: &mut Child, group: Pid, timeouts: &Timeouts) -> Resu
 }
 
 impl Hosts {
+    /// The timeouts this daemon's hosts run on.
+    pub(crate) fn timeouts(&self) -> &Timeouts {
+        &self.0.timeouts
+    }
+
     pub(crate) async fn mutation(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.0.mutations.lock().await
     }

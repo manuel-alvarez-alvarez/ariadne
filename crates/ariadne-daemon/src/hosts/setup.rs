@@ -1,4 +1,5 @@
 //! Durable, resumable SSH worker setup. Each remote command is noninteractive.
+use super::clone::quote;
 use super::*;
 use ariadne_api::hosts::{
     BinarySource, HostSetupDto, SetupDto, SetupOperation, SetupRequest, SetupState, SetupStep,
@@ -1230,10 +1231,6 @@ done
 [ -n "$worker_path" ] || worker_path=$PATH
 "#
     )
-}
-
-fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 fn compatible(bytes: &[u8], target: &str) -> bool {

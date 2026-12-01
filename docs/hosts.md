@@ -60,4 +60,6 @@ The levels are in the `[host_limits]` section of the local daemon's
 
 - Check that each host is `ready` in `ariadne host ls` before you start a goal.
 - Wait until `sync.state` is `in_sync`, or the host can lack a skill or a setting.
-- Register the repository on the host if it is in `sync.missing_repositories`.
+- Wait for the host to clone a repository that is in `sync.missing_repositories`.
+  If `sync.error` names the repository, correct the reason. A repository with
+  no forge remote is not cloned: register it on the host yourself.

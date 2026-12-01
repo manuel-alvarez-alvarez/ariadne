@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-11-30
+updated: 2026-12-01
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -11,7 +11,7 @@ tests:
   - ui/scripts/host-events.test.mjs
   - crates/ariadne-client/src/endpoint.rs
   - crates/ariadne-daemon/tests/it/hosts.rs
-  - crates/ariadne-daemon/src/hosts/setup/repositories.rs
+  - crates/ariadne-daemon/src/hosts/clone.rs
   - crates/ariadne-daemon/tests/it/ssh_forward.rs
   - crates/ariadne-daemon/tests/it/portable_config.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
@@ -247,8 +247,9 @@ picker, the Hosts screen and one stream per host — is spec
     local `default_workflow`, `description` (empty for none),
     `permission_mode`, and `base_branch` and `forge.enabled` where they
     differ. The host keeps its own `path`. A local repository with no match
-    is in `missing_repositories`. Nothing is registered on the host, and a
-    missing checkout leaves `state` as it is.
+    is in `missing_repositories` until its registration is complete. A local
+    repository with a forge remote gets a match through rule 119. One with no
+    forge remote stays in `missing_repositories` and leaves `state` as it is.
 27. A learned permission is pushed with `POST /v1/permissions/learned` on
     the host repository its repository matches (rule 26). The route writes
     the whole row; a row with the same repository, tool name, level and key
@@ -484,7 +485,7 @@ picker, the Hosts screen and one stream per host — is spec
     Setup refuses unrelated existing destination directories.
     Completed clone and registration checkpoints survive retries.
     Registration invokes the normal host synchronization for settings and learned permissions.
-    Automatic enrollment of later repositories and movement of existing checkouts remain outside scope.
+    The sync registers later repositories by rule 119. Movement of existing checkouts remains outside scope.
 
 ### Portable daemon configuration
 
@@ -836,7 +837,116 @@ picker, the Hosts screen and one stream per host — is spec
      stats shows `-` in each. The MCP tool `list_hosts` gives `stats`,
      `pressure` (the worst level), `held` and `held_reason` of each host.
 
+### Clone of a missing repository
+
+119. The push of the repositories (rule 26) clones each local repository that has a forge remote and no match.
+     The local daemon reads the URL of the forge remote as spec 025 rule 3 does: the first configured URL.
+     It sends nothing when that URL does not name the forge repository of the row.
+     It sends `POST /v1/repositories/clone` to the host, with the URL, the base branch and the forge repository.
+     It also sends the `known_hosts` lines of rule 63 for an SSH remote.
+     The host runs the clone with its own Git, for an `ssh` host and for a `direct` host alike.
+     The host refuses with `400`, before any clone, a URL that does not name the forge repository of the request
+     over the network (spec 025, rule 3): another repository, a local path or a `file://` URL.
+     A forge host other than `github.com` needs `gh` signed in to it on the host, or the route answers `409`
+     with the code `forge_signed_out` and clones nothing. Without that sign-in, each later read of the forge
+     (spec 025) would drop the forge of the checkout, and no repository could pair with it.
+     The destination is `~/workspace/<name>` in the home of the host user. `<name>` is the forge repository name.
+     `~/workspace` must be a real directory. A symbolic link answers `409`, and nothing is written through it.
+     The host opens `~/workspace` once, and each later step acts on that directory through its descriptor.
+     Git clones into a private staging directory of its own under the daemon's `run/clones`, never in the
+     workspace. `run/clones` must be a real directory, or the clone fails with `502` and writes nothing in the
+     workspace. The attempt holds its staging directory open, and writes its own files through that
+     descriptor. Child processes reach it through the descriptor on Linux, and by its path in `run/clones`
+     elsewhere. Where the rename of the finished clone into the workspace answers `EXDEV`, the clone is copied
+     into a staging directory of its own made in the verified workspace, through descriptors only: no link is
+     followed, a link is copied as a link, and each file and directory takes the exact mode of its source, so
+     Git sees a clean checkout. The copy is then published as below, and its staging directory goes in each case.
+     One blocking operation owns the staging directory of the clone from its publication on: it renames or
+     copies, publishes, and removes both staging directories. A request cut off meanwhile leaves that operation
+     to end; nothing else removes its source.
+     Publication checks that the workspace path still names the verified directory before the rename, after a
+     copy, and after the rename. A changed path answers `409`, and nothing is registered.
+     A staging directory is a slot `.<name>.ariadne-clone-<n>`: in `run/clones`, and for a copy in
+     `~/workspace/.ariadne+clones`. No repository name has a `+`, so that directory never takes a destination.
+     An attempt takes the first slot that is a real directory, is free of another attempt's exclusive `flock`,
+     and holds only what an attempt leaves: an empty `checkout` directory and an empty `keys` directory. It
+     makes the slot and those two directories where they are absent, holds the lock until it ends, and holds
+     both directories open. Git clones into that `checkout`. The `known_hosts` lines go to `keys/known_hosts`,
+     a new file that the attempt makes with `O_EXCL`. Cleanup acts only through the two held directories: it
+     empties `keys`, and `checkout` unless it was published. It unlinks their entries and never truncates a
+     file, so a file that another name links to keeps its data. No name of the slot is removed, and no other
+     entry of it is touched. A slot with anything else in it, such as what an ended daemon or another process
+     left, stays as it is, and a later attempt takes another slot.
+     Publication renames `checkout` only while that name still names the attempt's own directory.
+     The clone is published with a rename that never replaces what is at the destination (`renameat2` with
+     `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL` on macOS). Content that appeared there meanwhile answers `409`.
+     A workspace path that names another directory once the clone ends answers `409`. Nothing is published.
+     Git runs in a process group of its own, bounded by `Timeouts::repository_clone`. The group is killed when the
+     clone ends, runs past its bound, or its request is cut off. Its leader is reaped, and the attempt waits
+     `Timeouts::repository_clone_end` for the group to be gone, once. The attempt keeps the group until that
+     wait is over, so a request cut off during the wait still ends the group before the staging directory goes.
+     A group still there then fails the attempt, the error says so after any timeout, and the staging
+     directory stays.
+     The default SSH command of the clone is the daemon's `ssh_bin` with `BatchMode=yes`,
+     `StrictHostKeyChecking=yes` and `UpdateHostKeys=no`: it refuses an unknown host key and writes no
+     `known_hosts` file. The `known_hosts` lines of the request are trusted only by the clone and the later
+     fetches of its checkout: they go to `.git/ariadne-known-hosts`, which `core.sshCommand` of the checkout names,
+     with the same policy. A `GIT_SSH_COMMAND` of the host daemon is kept as it is.
+     A destination that holds a checkout of the same forge repository is registered. Nothing is cloned there.
+     The remote that names it must be the remote the forge is read from: `origin`, else the only remote.
+     A destination that holds other content answers `409`. Nothing in that directory changes.
+     A failed clone answers `502` and names its cause as rule 63 does.
+     Before it publishes a clone, the host checks that the forge read from the clone names the repository.
+     It registers the checkout on the base branch with that forge, and answers `201` with the `RepositoryDto`.
+     A checkout it already registered on that branch reads its forge again and answers `200`.
+     The new checkout then pairs by rule 26, and takes its settings and learned permissions (rule 27).
+     A refused clone fails the push of the repositories (rule 25). The error names `repository <owner>/<name>` and the reason.
+     The push is tried again as rule 25 says. The other repositories still take their clone and their settings.
+     A host that does not know the route answers `404` or `405`. The error then tells the user to update the host.
+     A local repository created while the host is `ready` reaches it through rule 24, with no restart.
+     The sync never deletes a checkout or a registration on a host.
+     The push of rule 63 after setup clones nothing: the sync task of the host clones what is still missing.
+
 ## Acceptance criteria
+
+- Rule 119: `host_sync.rs::a_missing_forge_repository_is_cloned_into_the_host_workspace_with_its_settings`
+  proves the clone on a `direct` host, its destination, the remote history with no local edit or untracked file,
+  and the settings and learned permission after it.
+  `ssh_forward.rs::an_ssh_host_clones_a_missing_forge_repository_through_the_forward` proves the clone on an `ssh` host.
+  `host_sync.rs::a_new_local_repository_reaches_the_ready_host_with_no_restart` proves a later repository.
+  `host_sync.rs::a_checkout_of_the_same_repository_at_the_destination_is_registered_and_not_cloned` proves the reuse.
+  `host_sync.rs::other_content_at_the_destination_fails_the_push_and_holds_back_no_other_clone` proves the refusal,
+  the unchanged directory, and the clone of another repository.
+  `host_sync.rs::a_failed_clone_names_its_repository_and_is_tried_again` proves the error, the listed repository and the retry.
+  `host_sync.rs::a_repository_takes_the_local_settings_by_forge_and_a_missing_one_is_listed` proves that a
+  repository with no forge remote stays listed while the host is `in_sync`.
+  `hosts/clone.rs::tests::a_name_that_leaves_the_workspace_is_refused` proves the destination name check.
+  `host_sync.rs::a_host_whose_forge_cli_is_signed_out_of_an_enterprise_host_clones_nothing` proves the sign-in check.
+  `host_sync.rs::a_symbolic_link_for_the_workspace_fails_the_push_and_nothing_is_written_through_it` proves the link refusal.
+  `host_sync.rs::a_checkout_whose_origin_names_another_repository_is_not_taken` proves the remote rule of a reused checkout.
+  `host_sync.rs::the_keys_of_a_clone_are_trusted_by_its_checkout_and_not_by_the_user` proves the scoped trust.
+  `host_sync.rs::a_clone_cut_off_by_its_bound_ends_its_processes_and_is_tried_again` proves the end of the process group,
+  no staging left, and the retry. The first clone test proves that host files at a staging-like name stay.
+  `hosts/clone.rs::tests::a_failed_clone_reads_as_its_cause` proves the cause of a failed clone.
+  `host_sync.rs::a_clone_whose_url_names_another_source_is_refused_before_it_starts` proves the URL check.
+  `host_sync.rs::a_checkout_whose_git_rewrites_its_url_to_a_mirror_keeps_its_forge` proves the forge through a rewrite.
+  `host_sync.rs::the_ssh_of_a_clone_refuses_unknown_keys_and_writes_no_known_hosts` proves the SSH policy.
+  `host_sync.rs::a_workspace_replaced_during_the_clone_is_not_followed` and
+  `::an_empty_directory_made_at_the_destination_during_the_clone_is_not_replaced` prove the anchored publication.
+  `hosts/clone.rs::tests::an_attempt_cut_off_ends_its_processes_and_removes_its_staging` proves the cut-off request.
+  `hosts/clone.rs::tests::a_staging_directory_replaced_meanwhile_is_not_removed` proves the bound removal.
+  `hosts/clone.rs::tests::a_staging_slot_is_taken_only_when_free_and_empty_and_never_removed` proves the slots.
+  `hosts/clone.rs::tests::a_file_put_in_a_slot_by_another_process_stays_after_cleanup` proves the cleanup bound.
+  `hosts/clone.rs::tests::a_key_file_the_attempt_did_not_make_keeps_its_data` proves the exclusive key file.
+  `hosts/clone.rs::tests::a_repository_named_like_a_slot_directory_is_published_across_file_systems` proves
+  that the copy's directory of slots takes no destination.
+  `hosts/clone.rs::tests::a_rename_across_file_systems_falls_back_to_a_copy_with_a_clean_checkout` proves the
+  fallback on `EXDEV`, exact modes, links and a clean Git status, through a rename seam that answers `EXDEV`.
+  `hosts/clone.rs::tests::a_workspace_moved_during_the_copy_is_not_published` proves the check after a copy.
+  `hosts/clone.rs::tests::a_publication_cut_off_during_the_copy_still_publishes_whole` proves the ownership.
+  `host_sync.rs::a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing` proves the staging root rule.
+  `host_sync.rs::a_remote_with_several_urls_is_cloned_from_its_first` and
+  `::a_checkout_whose_first_url_names_another_repository_is_not_taken` prove the first URL.
 
 - Rules 112 and 113: `host_load::the_health_and_the_local_host_carry_the_latest_sample_of_the_machine`
   and `host_load::a_daemon_with_no_sample_gives_null_stats_and_no_hold`.
@@ -992,7 +1102,7 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts.rs::repository_setup_reports_a_missing_source_remote` proves the missing-remote step failure.
   `hosts.rs::repository_setup_reports_worker_git_authentication_failure` proves failure after a worker receives an HTTP authentication challenge.
   `hosts.rs::repository_setup_copies_this_machines_host_key_to_the_worker` proves the host key copy, the untrusted-key failure, the retry and the repository name in step titles.
-  `hosts/setup/repositories.rs::tests` proves which remotes are SSH, the `known_hosts` lookup name, and that a failure never shows URL credentials.
+  `hosts/clone.rs::tests` proves which remotes are SSH, the `known_hosts` lookup name, and that a failure never shows URL credentials.
   `add-machine.test.tsx` proves selection and destination editing.
   `hosts.rs::worker_setup_and_status_show_each_completed_step_and_failure` proves CLI selection and progress.
 
@@ -1256,6 +1366,7 @@ Desktop proof: `ui/src/features/hosts/add-machine.test.tsx::reviews the plan in 
 `crates/ariadne-client/src/endpoint.rs`, `crates/ariadne-api/src/hosts.rs`,
 `crates/ariadne-daemon/src/config.rs`,
 `crates/ariadne-daemon/src/hosts.rs`, `crates/ariadne-daemon/src/hosts/sync.rs`,
+`crates/ariadne-daemon/src/hosts/clone.rs`, `crates/ariadne-daemon/src/http/repositories.rs`,
 `crates/ariadne-daemon/src/host_load.rs`,
 `crates/ariadne-daemon/src/timeouts.rs`,
 `crates/ariadne-daemon/src/http/hosts.rs`,

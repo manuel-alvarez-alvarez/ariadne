@@ -175,6 +175,31 @@ pub struct CreateRepositoryRequest {
     pub forge: Option<ForgeUpdate>,
 }
 
+/// A clone of a forge repository into `~/workspace/<name>` of the daemon's
+/// user, and its registration. A host takes it from the sync of a
+/// repository it has no checkout of (037, rule 119).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloneRepositoryRequest {
+    /// The Git remote URL to clone from. It must name the forge repository
+    /// below, over the network: no local path or `file://` URL.
+    #[schema(example = "git@github.com:acme/widgets.git")]
+    pub url: String,
+    /// The branch to check out and register.
+    pub base_branch: String,
+    /// The forge host of the repository, such as `github.com`.
+    pub forge_host: String,
+    pub owner: String,
+    /// The repository name: the last part of the destination.
+    pub name: String,
+    /// `known_hosts` lines for the SSH host of `url`. Only the clone and the
+    /// later fetches of its checkout trust them, through
+    /// `.git/ariadne-known-hosts` and `core.sshCommand`. The daemon writes no
+    /// `known_hosts` file of the user.
+    #[serde(default)]
+    pub known_hosts: Option<String>,
+}
+
 /// Partial update; absent fields stay unchanged.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

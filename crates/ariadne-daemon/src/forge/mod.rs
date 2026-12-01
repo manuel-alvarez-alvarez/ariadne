@@ -170,9 +170,7 @@ pub struct Detected {
 /// `gh` is signed in to it. None where there is no such remote, its URL names
 /// no repository, or `gh` does not know the host.
 pub async fn detect(cfg: &Config, checkout: &Path) -> Option<Detected> {
-    let remote = remote_name(checkout).await?;
-    let url = git(checkout, &["remote", "get-url", &remote]).await?;
-    let repo = Remote::parse(&url)?;
+    let (remote, repo) = checkout_remote(checkout).await?;
     let kind = match repo.host.as_str() {
         "github.com" => ForgeKind::Github,
         host => {
@@ -184,6 +182,30 @@ pub async fn detect(cfg: &Config, checkout: &Path) -> Option<Detected> {
         }
     };
     Some(Detected { kind, remote, repo })
+}
+
+/// The remote [`detect`] reads on a checkout, and the repository its
+/// configured URL names: `origin`, or the one remote where there is no
+/// `origin`.
+pub async fn checkout_remote(checkout: &Path) -> Option<(String, Remote)> {
+    let remote = remote_name(checkout).await?;
+    let url = configured_url(checkout, &remote).await?;
+    Some((remote, Remote::parse(&url)?))
+}
+
+/// The URL Git fetches `remote` from, as the checkout configures it: the
+/// first `remote.<remote>.url`, before any `insteadOf` of the machine. A
+/// rewrite to a mirror names no forge, yet the forge is the same.
+pub async fn configured_url(checkout: &Path, remote: &str) -> Option<String> {
+    let urls = git(
+        checkout,
+        &["config", "--get-all", &format!("remote.{remote}.url")],
+    )
+    .await?;
+    urls.lines()
+        .map(str::trim)
+        .find(|url| !url.is_empty())
+        .map(str::to_owned)
 }
 
 /// Detect a repository's forge again and write what changed: a row for a
@@ -322,9 +344,10 @@ async fn remote_name(checkout: &Path) -> Option<String> {
 
 /// What a git command printed, trimmed, or None where it failed.
 async fn git(checkout: &Path, args: &[&str]) -> Option<String> {
+    // The checkout is the working directory, not `-C`: a path through an
+    // open descriptor (`/proc/self/fd/N`) holds until Git starts, not after.
     let output = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(checkout)
+        .current_dir(checkout)
         .args(args)
         .kill_on_drop(true)
         .output()

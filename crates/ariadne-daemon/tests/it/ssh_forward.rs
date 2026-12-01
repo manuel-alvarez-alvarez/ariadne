@@ -748,3 +748,48 @@ async fn changing_a_remote_replaces_the_forward_and_keeps_its_colour() {
     );
     h.state.hosts.shutdown().await;
 }
+
+/// The sync of an `ssh` host clones a repository it lacks through the
+/// forward: the far daemon clones into the workspace of its own home.
+#[tokio::test]
+async fn an_ssh_host_clones_a_missing_forge_repository_through_the_forward() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    far.forge_origin("acme/gadgets");
+    let (socket, _dir) = serve_on_socket(&far).await;
+    let stub = stub_ssh(json!({"forward": true}));
+    let (h, _home) = local(&stub, Some(&socket)).await;
+    let path = h.git_repo("gadgets-here");
+    crate::common::sh(
+        &path,
+        "git remote add origin https://github.com/acme/gadgets.git",
+    );
+    let _: ariadne_api::repositories::RepositoryDto = h
+        .json(
+            crate::common::post_json(
+                "/v1/repositories",
+                json!({"path": path.display().to_string()}),
+            ),
+            axum::http::StatusCode::CREATED,
+        )
+        .await;
+    h.state.hosts.start();
+
+    let destination = far.launcher.cfg.native_home.join("workspace/gadgets");
+    eventually(
+        TIMEOUT,
+        "the clone registered on the far daemon",
+        || async {
+            let all: Vec<ariadne_api::repositories::RepositoryDto> =
+                far.get("/v1/repositories").await;
+            all.iter()
+                .any(|r| std::path::Path::new(&r.path) == destination)
+        },
+    )
+    .await;
+    eventually(TIMEOUT, "the host in sync with nothing missing", || async {
+        let hosts: Vec<HostDto> = h.get("/v1/hosts").await;
+        hosts[1].sync.state == SyncState::InSync && hosts[1].sync.missing_repositories.is_empty()
+    })
+    .await;
+    h.state.hosts.shutdown().await;
+}

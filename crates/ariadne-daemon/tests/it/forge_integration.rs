@@ -115,6 +115,22 @@ async fn the_only_remote_stands_in_for_a_missing_origin() {
     assert!(edited.forge.is_none());
 }
 
+/// A remote with more than one URL is read from its first, the one Git
+/// fetches from.
+#[tokio::test]
+async fn a_remote_with_several_urls_is_read_from_the_first() {
+    let h = harness().await;
+    let repo = h.git_repo("repo");
+    sh(
+        &repo,
+        "git remote add origin git@github.com:team/app.git && \
+         git remote set-url --add origin git@github.com:team/other.git",
+    );
+    let registered = register(&h, &repo.display().to_string(), "main").await;
+    let forge = registered.forge.expect("the first URL is read");
+    assert_eq!((forge.owner.as_str(), forge.name.as_str()), ("team", "app"));
+}
+
 #[tokio::test]
 async fn enabling_needs_the_cli_signed_in_and_stores_its_login() {
     let cli = stub_forge_cli(json!([{
