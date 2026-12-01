@@ -133,6 +133,21 @@ function sizeLog(log: HTMLElement, state: { height: () => number; top: number })
 }
 
 /**
+ * The reader scrolls `log` to `top` with the wheel: only the reader's input
+ * leaves the follow (spec 015, rule 96b), and a wheel turn makes a move in
+ * its own direction the reader's (rule 96c). jsdom moves no box and pins no
+ * end, so the reader first turns up to leave the follow, as from the end,
+ * then turns in the direction of the move, and the test sets the offset.
+ */
+function readerScroll(log: HTMLElement, top: number) {
+  const from = log.scrollTop
+  log.scrollTop = top
+  fireEvent.wheel(log, { deltaY: -1 })
+  fireEvent.wheel(log, { deltaY: top < from ? -1 : 1 })
+  fireEvent.scroll(log)
+}
+
+/**
  * A turn of a subagent's lane as the route answers `?subagent=<id>` (040):
  * the header of the main turn around one message of the lane, `said`.
  */
@@ -716,8 +731,7 @@ it("keeps a separate scroll place for main and each subagent lane", async () => 
   const main = transcript()
   // Hidden browser boxes have no scroll range. Model that range without claiming layout proof.
   sizeLog(main, { height: () => (main.closest("[hidden]") ? 0 : 1000), top: 0 })
-  main.scrollTop = 200
-  fireEvent.scroll(main)
+  readerScroll(main, 200)
   const strip = screen.getByRole("navigation", { name: "Subagents" })
   const openFirst = () =>
     user.click(within(strip).getByRole("button", { name: "Open subagent Explore the tests" }))
@@ -728,8 +742,7 @@ it("keeps a separate scroll place for main and each subagent lane", async () => 
   const firstLog = screen.getByRole("log", { name: "Subagent transcript" })
   await within(firstLog).findByText("Fixed it")
   sizeLog(firstLog, { height: () => (firstLog.hidden ? 0 : 1000), top: 0 })
-  firstLog.scrollTop = 180
-  fireEvent.scroll(firstLog)
+  readerScroll(firstLog, 180)
   act(() => source.emit("update", anUpdate(2, [{ op: "item_upsert", step: aToolStep(turn.id) }])))
   await back()
   expect(transcript().scrollTop).toBe(200)
@@ -737,8 +750,7 @@ it("keeps a separate scroll place for main and each subagent lane", async () => 
   const secondLog = screen.getByRole("log", { name: "Subagent transcript" })
   await within(secondLog).findByText("Fixed it")
   sizeLog(secondLog, { height: () => (secondLog.hidden ? 0 : 1000), top: 0 })
-  secondLog.scrollTop = 320
-  fireEvent.scroll(secondLog)
+  readerScroll(secondLog, 320)
   await back()
   expect(transcript().scrollTop).toBe(200)
   await openFirst()
@@ -951,9 +963,7 @@ async function keptView(mount: "console" | "session view") {
   show()
   fireEvent.change(input(), { target: { value: "Half a thought", selectionStart: 14 } })
   fireEvent.click(activityLine(turn))
-  const place = { height: () => 1000, top: 300 }
-  sizeLog(transcript(), place)
-  fireEvent.scroll(transcript())
+  readerScroll(transcript(), 300)
 
   return async () => {
     const state = show()
@@ -986,7 +996,7 @@ it("keeps the draft, the scroll place and the open folds through a change of tab
   await kept()
 })
 
-it("puts the place back once the open folds read their rows, not before", async () => {
+it("reads back the earlier rows of an open fold in a new pane, and puts the place back", async () => {
   const turn = aTurn()
   const tool = aToolStep(turn.id)
   const older = aToolStep(turn.id, { title: "Read the older rows" })
@@ -1004,9 +1014,8 @@ it("puts the place back once the open folds read their rows, not before", async 
   await within(article(turn)).findByText("Read the older rows")
   // The open rows make the box tall enough for the place.
   const rows = () => within(transcript()).queryByText("Read the older rows") !== null
-  const first = { height: () => (rows() ? 1000 : 300), top: 600 }
-  sizeLog(transcript(), first)
-  fireEvent.scroll(transcript())
+  sizeLog(transcript(), { height: () => (rows() ? 1000 : 300), top: 0 })
+  readerScroll(transcript(), 600)
 
   view.rerender(<div />)
   view.rerender(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="idle" />)
@@ -1017,7 +1026,6 @@ it("puts the place back once the open folds read their rows, not before", async 
     latestSource().emit("snapshot", aSnapshot([turn]))
   })
   await within(article(turn)).findByText("Run the tests")
-  expect(again.top).toBe(0)
 
   await act(async () => release())
   await within(article(turn)).findByText("Read the older rows")
@@ -1065,22 +1073,20 @@ it("counts the notices of a turn that its notices do not hold in one row, which 
   expect(requests.filter((one) => one.path.endsWith(`/turns/${turn.id}/steps`))).toHaveLength(1)
 })
 
-it("loads back to the oldest turn it had loaded before it puts the reader's place back", async () => {
+it("loads back to the oldest turn it had loaded in a new pane, and puts the reader's place back", async () => {
   const older = aTurn({ answer: text("older answer") })
   const newest = aTurn({ answer: text("newest answer") })
   const page = aSnapshot([older], { rev: 0, has_older: false })
   reply("/trajectory", Response.json(page), Response.json(page))
   const view = renderConsole(aSnapshot([newest], { has_older: true }))
-  const first = {
+  sizeLog(transcript(), {
     height: () => (screen.queryByText("older answer") ? 1400 : 1000),
-    top: 300,
-  }
-  sizeLog(transcript(), first)
-  first.top = 0
-  fireEvent.scroll(transcript())
+    top: 0,
+  })
+  // Within one view height of the top, a page of older turns loads.
+  readerScroll(transcript(), 150)
   await within(transcript()).findByText("older answer")
-  first.top = 250
-  fireEvent.scroll(transcript())
+  readerScroll(transcript(), 250)
   // A change of tab unmounts the pane, and coming back mounts a new one.
   view.rerender(<div />)
   view.rerender(<TrajectoryConsole host="local" sessionId={SESSION_ID} status="idle" />)

@@ -592,10 +592,11 @@ no switch and no URL parameter. It lives in
   through `lane-context.ts`. `status-slot.tsx` and `find-slot.tsx` are the
   mount points of the two status rows and the find control.
 - `transcript-box.tsx` is one tab of the transcript region: a scroll box and
-  its scroll engine, under a transcript key of its own. The main transcript
-  is one, and `lane-transcript.tsx` makes one for each subagent that a link
-  of `subagent-strip.tsx`, or the subagent's row, opened. A hidden tab stays
-  drawn with its engine detached, and puts its kept place back when it shows.
+  its `TranscriptScroll`, under a transcript key of its own. The main
+  transcript is one, and `lane-transcript.tsx` makes one for each subagent
+  that a link of `subagent-strip.tsx`, or the subagent's row, opened. A
+  hidden tab stays drawn and lets its box go, and puts its place back when
+  it shows.
   The route answers `?subagent=<id>` with the main turn's header around the
   lane's steps (040): `laneTurn` gives each turn the lane and drops the main
   header's prompt, answer, attention and notices. Write a lane fixture in that
@@ -610,39 +611,43 @@ no switch and no URL parameter. It lives in
 - `plan.tsx` draws a plan line and its checklist, and `notices.tsx` the
   warning and compaction lines and the mark of an answered permission.
 - `trajectory-console.tsx` holds the pane: the stream, the regions, the tabs,
-  the live request, the keys and the composer. `scroll-engine.ts` keeps the
-  reader's place in a scroll box, in one of two states: it follows the end,
-  or it holds one block at its offset (spec 015, rules 96a to 96g). It
-  measures only when its `ResizeObserver` reports a resize of the box, the
-  rows or one block, and on the reader's scroll. A scroll finds its anchor
-  with a bounded search of up to six points under the top edge, else by
-  halves over the turns, never by a read of each row. Any whole pixel up by
-  the reader leaves follow, and so does a wheel turn or a scroll key up
-  before the box moves. In follow, a move up with no input of the reader (a
-  wheel turn or key up, a page up, a press in the box, or the focus moving
-  into it) is the box's own, as WebKit makes as rows are drawn, and the end
-  is pinned again. A browser test moves the box as the reader with
-  `dragScrollBar` or `scrollBy`; a bare write of `scrollTop` is the box's own
-  move. It writes the offset only where it is 1 px or more
-  from where it must be. Call its operations, not the box's `scrollTop`:
-  `follow`, `hold` a block that closes, `open` a block, `input` for the
-  reader's wheel and keys, `reveal` a block, `page` by one view height,
-  `state` and `subscribe`. It keeps the place of each transcript key in
-  `console-view-state.ts`. WKWebView has no CSS scroll anchoring, so do not
-  rely on `overflow-anchor`. The browser tests drive the scroll with real
-  wheel input (`turnWheel` in `src/test/browser-console.tsx`), and
+  the live request, the keys and the composer. `transcript-scroll.ts` moves
+  the transcript (spec 015, rules 96 to 96j and 99h). It is the only code
+  that writes the offset of a transcript box and the only owner of the
+  follow state; call its operations, never the box's `scrollTop`: `follow`
+  with its cause, `hold` the head of a block that opens or closes, `reveal`
+  a block, `page` by one view height, `noteOutput` for the agent's output,
+  `state` and `subscribe`. The view follows the end, or holds the deepest
+  block with a key at its top edge at its offset. It measures on each change
+  of the rows (a `MutationObserver`) and each resize, before the frame
+  paints. Only the reader's input stops or starts the follow: a wheel turn
+  or a key up stops it before the box moves, as its wheel listener is not
+  passive. A move with no input of the reader changes no follow state: in
+  follow the end comes back. A press or a touch on the box makes a move the
+  reader's while it lasts. For 500 ms after it, a wheel turn or a scroll key
+  grants a move in its own direction only; `Tab` into the box, and a touch
+  or a press that moved more than 4 px or under which the box moved, grant
+  either direction. A plain click and a tap grant nothing. A native touch scroll cancels its pointer, so
+  the module follows the touch events, not the pointer. `New output` comes from the
+  stream's updates, never from measured pixels. The place of each transcript
+  key stays in `console-view-state.ts`. WKWebView has no CSS scroll
+  anchoring, so do not rely on `overflow-anchor`. The UI takes no scroll
+  library and no virtual list library.
+- The browser tests of the scroll are `trajectory/transcript-follow`,
+  `transcript-hold` and `transcript-restore` (`.browser.test.tsx`). They move
+  the view with real input: the wheel (`turnWheel`), keys, and the mouse
+  through the `pointer` command of `vitest.browser.config.ts` (`pointer`,
+  `dragScrollBar` and `dragOver` in `src/test/browser-console.tsx`), and
+  native touch through its `touch` command (`touchDrag`), in Chromium alone. The
+  headless browsers draw no scroll bar, so `dragScrollBar` presses and
+  releases the real mouse on the edge of the box and moves the box between
+  the two. A bare write of `scrollTop` in a test is the box's own move.
   `mountDocked` mounts the console in the real height chain of the session
-  panel.
+  panel. A green browser test is not proof of the Tauri window (rule 11):
+  check a scroll change there too.
 - `row-folds.ts` keeps the open groups, step details and folded questions in
   the view state, so a row that moves between lists, or a pane mounted again,
-  keeps them. `stream-growth.ts` lets a block that the stream grows late,
-  such as a step detail read again at a new `detail_rev`, count as new
-  output. Its `useReaderGrowth` marks a read the reader asked for, as Raw
-  that opens, in a part marked `data-reader-growth`. The engine keeps the
-  size its `ResizeObserver` reports for each such part. For two frames after
-  the read draws, it takes that part's growth off the growth under the view,
-  so the reader's growth adds no `New output` mark and the stream's growth
-  elsewhere still does.
+  keeps them.
 
 The parts in `console/` are:
 
@@ -693,7 +698,7 @@ shell's chords never hear them:
   Change a key in `console-keys.ts` and in `ui/README.md`.
 - `use-transcript-cursor.ts` and `transcript-cursor.ts` move the cursor over
   the `data-item` keys of the tab that shows, mark it with `data-cursor`, and
-  show its item through the engine's `reveal`. `item-text.ts` gives the
+  show its item through the scroll's `reveal`. `item-text.ts` gives the
   source text that `y` copies.
 - `prompt-history.ts` holds the prompt history of the input and the caret
   rows that decide when Up and Down leave the box's rows.

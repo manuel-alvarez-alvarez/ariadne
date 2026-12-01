@@ -14,7 +14,6 @@
 
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 
-import type { ScrollEngine } from "./scroll-engine"
 import {
   CURSOR_ATTRIBUTE,
   drawnText,
@@ -25,21 +24,22 @@ import {
   rawControlOf,
   toggleOf,
 } from "./transcript-cursor"
+import type { TranscriptScroll } from "./transcript-scroll"
 
 type CursorMove = "up" | "down" | "first" | "last"
 
 export function useTranscriptCursor({
   root,
   tab,
-  engine,
+  scroll,
   textOf,
   onCursor,
 }: {
   root: RefObject<HTMLElement | null>
   /** The tab that shows: the cursor starts again on another. */
   tab: string | null
-  /** The engine of the tab that shows. */
-  engine: () => ScrollEngine
+  /** The scroll of the tab that shows. */
+  scroll: () => TranscriptScroll
   /** The source text of an item, where the console has one; else its drawn text. */
   textOf: (key: string) => string | undefined
   /** Told of each item the cursor lands on: a request it lands on becomes live. */
@@ -49,8 +49,8 @@ export function useTranscriptCursor({
   const current = useRef(cursor)
   current.current = cursor
   // The pane's own functions change on each drawing: the cursor keeps the latest.
-  const latest = useRef({ engine, textOf, onCursor })
-  latest.current = { engine, textOf, onCursor }
+  const latest = useRef({ scroll, textOf, onCursor })
+  latest.current = { scroll, textOf, onCursor }
   /** The items as they were drawn last, so a gone item finds its neighbour. */
   const drawn = useRef<string[]>([])
   /** A call that `r` opened and whose Raw control is still to draw. */
@@ -109,22 +109,13 @@ export function useTranscriptCursor({
     return () => watch.disconnect()
   }, [root, sync])
 
-  /** Show an item in view, with the least move. */
-  const show = useCallback(
-    (key: string) => {
-      const log = box()
-      const element = log ? itemElement(log, key) : null
-      if (!log || !element) return
-      const view = log.getBoundingClientRect()
-      const at = element.getBoundingClientRect()
-      const fits = at.top >= view.top && at.bottom <= view.bottom
-      const tall = at.height > view.height
-      // An item in view stays; a tall one is in view where its top is.
-      if (fits || (tall && at.top >= view.top && at.top < view.bottom)) return
-      latest.current.engine().reveal(`data-item=${key}`, undefined, true)
-    },
-    [box],
-  )
+  /**
+   * Show an item in view, with the least move: an item in view stays. A
+   * cursor move stops the follow, as any reveal does (spec 015, rule 96b).
+   */
+  const show = useCallback((key: string) => {
+    latest.current.scroll().reveal(`data-item=${key}`, { near: true })
+  }, [])
 
   /** Put the cursor on an item, show it, and tell the console. */
   const land = useCallback(
@@ -158,7 +149,7 @@ export function useTranscriptCursor({
       if (next === undefined) return
       land(next)
       // End also returns the view to the newest line.
-      if (how === "last") latest.current.engine().follow()
+      if (how === "last") latest.current.scroll().follow("end key")
     },
     [box, land],
   )

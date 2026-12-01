@@ -26,7 +26,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { BracesIcon, CopyIcon } from "lucide-react"
-import { useMemo, useRef, useState } from "react"
+import { useMemo, useState } from "react"
 import { toast } from "sonner"
 
 import { api, type Host, qk, type StepDto, unwrap } from "@/api"
@@ -47,7 +47,6 @@ import { detailFoldId, useRowFold } from "./row-folds"
 import { SideBySideDiff } from "./side-diff"
 import { StepRow } from "./step-row"
 import { contentText } from "./store"
-import { READER_GROWTH, useReaderGrowth, useStreamGrowth } from "./stream-growth"
 
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
@@ -150,19 +149,6 @@ function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; st
     placeholderData: keepPreviousData,
     enabled: raw || generic,
   })
-  // The read at a new `detail_rev` is output of the stream.
-  useStreamGrowth(detail.data)
-  // The raw read at a new `detail_rev` grows a visible raw result on its own,
-  // when Raw was open before the revision came. Opening Raw is the reader's own.
-  const rawOpenedAt = useRef<number | undefined>(undefined)
-  if (!raw) rawOpenedAt.current = undefined
-  else if (rawOpenedAt.current === undefined) rawOpenedAt.current = step.detail_rev
-  // The read that answers a revision of the stream is output even as the first.
-  const superseded = raw && step.detail_rev !== rawOpenedAt.current && !rawRead.isPlaceholderData
-  useStreamGrowth(superseded ? rawRead.data : undefined, true)
-  // Raw that the reader opens grows by the reader's own action.
-  const rawPart = useRef<HTMLDivElement>(null)
-  useReaderGrowth(raw && !superseded ? rawRead.data : undefined, rawPart)
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">
@@ -174,8 +160,7 @@ function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; st
       ) : (
         <Loading what="the detail" />
       )}
-      {/* Always drawn, so the transcript knows its size before Raw opens. */}
-      <div ref={rawPart} {...{ [READER_GROWTH]: "" }} className="space-y-1.5 empty:hidden">
+      <div className="space-y-1.5 empty:hidden">
         {raw ? (
           rawRead.data ? (
             <>
