@@ -94,6 +94,9 @@ it("gives a step row, a group row, a run handle and a plan row one height, width
   daemonFetch.mockResolvedValue(Response.json({ steps: reads, earlier_steps: 0 }))
   renderTurn(turn, { folds: { [reads[0]?.id ?? ""]: true } })
   expectHeadRow(document.querySelector("button[data-run-handle]"))
+  expect(classes(document.querySelector("button[data-run-handle]"))).toContain(
+    "text-muted-foreground",
+  )
   await waitFor(() => expect(document.querySelector("button[data-step-group]")).not.toBeNull())
   expectHeadRow(document.querySelector("button[data-step-group]"))
   const step = aToolStep(turn.id)

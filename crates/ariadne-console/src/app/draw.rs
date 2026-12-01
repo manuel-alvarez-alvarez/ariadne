@@ -2783,8 +2783,8 @@ fn run_handle(
     };
     let mut spans = vec![
         Span::raw("  "),
-        Span::styled(if open { UNFOLDED } else { FOLDED }, Style::new()),
-        Span::raw(said),
+        Span::styled(if open { UNFOLDED } else { FOLDED }, DIM),
+        Span::styled(said, DIM),
     ];
     for (count, name, style) in [
         (run.failed, "failed", FAIL),

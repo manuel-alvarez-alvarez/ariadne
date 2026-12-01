@@ -7280,14 +7280,17 @@ fn a_run_with_only_thoughts_is_labelled_thinking() {
 }
 
 #[test]
-fn run_handles_and_turn_dividers_draw_at_full_contrast() {
-    use ratatui::style::Modifier;
+fn a_run_handle_draws_dim_and_a_turn_divider_at_full_contrast() {
+    use ratatui::style::{Color, Modifier};
     let app = app_with(vec![a_turn_of_every_block()]);
     let drawn = buffer(&app, WIDTH, HEIGHT);
-    for text in ["─ ", "1 tool"] {
+    let divider = style_of(&drawn, "─ ");
+    assert!(!divider.add_modifier.contains(Modifier::DIM));
+    assert_ne!(divider.fg, Some(Color::DarkGray));
+    // The glyph and the label of the handle use the style of the fold hint.
+    for text in ["▸ 1 tool", "1 tool"] {
         let style = style_of(&drawn, text);
-        assert!(!style.add_modifier.contains(Modifier::DIM), "{text}");
-        assert_ne!(style.fg, Some(ratatui::style::Color::DarkGray), "{text}");
+        assert!(style.add_modifier.contains(Modifier::DIM), "{text}");
     }
 }
 

@@ -217,7 +217,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::an_open_question_shows_its_form_in_its_message_and_the_keys_answer_it`.
 42. Each run's handle shows its fold mark, what the run did, its failed, cancelled and running counts, and, in one column at the right edge, the added and removed lines of its edits and its elapsed time.
     What the run did comes from the kinds of its calls, where the console holds every step of the run: `Explored 3 files · 1 search` for reads and searches alone, else the verbs in order, such as `Read 2 files · edited 1 file · ran 2 commands`. A read counts its distinct paths.
-    Where the console does not hold every step, the handle counts the calls: `4 tools`. A run that has no tool call is `Thinking`, unless the console holds its steps and none is a thought: then it counts its steps, `1 step`. The handle draws at full contrast.
+    Where the console does not hold every step, the handle counts the calls: `4 tools`. A run that has no tool call is `Thinking`, unless the console holds its steps and none is a thought: then it counts its steps, `1 step`. The fold glyph and the label of the handle draw dim, as the `… N more lines` hint does. The failed, cancelled and running counts, the line counts and the time keep their own colors.
     The failed count is in the danger colour and the running count in the colour of work in progress. A narrow handle cuts its text before it drops the tail.
     An open detail has one blank line before it and one after it.
     Interrupted calls count as cancelled. Zero counts do not show.
@@ -242,7 +242,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::a_closed_run_keeps_a_failed_read_on_its_own_row_beside_a_running_read`,
     `::a_run_of_steps_with_no_call_and_no_thought_counts_its_steps`,
     `::a_run_with_only_thoughts_is_labelled_thinking`,
-    `::run_handles_and_turn_dividers_draw_at_full_contrast`,
+    `::a_run_handle_draws_dim_and_a_turn_divider_at_full_contrast`,
     `::an_open_detail_has_one_blank_line_before_and_after_it`,
     `::enter_arrows_and_a_click_control_a_run`,
     `::an_open_run_pages_from_its_cursor_and_stops_at_its_first_step`,
