@@ -413,8 +413,8 @@ ariadne forge tunnel off
 address), `since` and `error` (each `-` where there is nothing to show). In the
 desktop app, **Settings** (the gear in the header) has the **Webhook tunnel**
 switch, what it does, and its state: "Tunnel up" with the URL, "Tunnel down"
-with the error, or "Tunnel off". The repositories table's Webhook column
-shows a pill for each enabled repository: `smee` while the tunnel is
+with the error, or "Tunnel off". The repositories table's Forge column
+shows a webhook pill for each enabled repository: `smee` while the tunnel is
 switched on, `polling` while it is off. It is green while that works and red
 when it does not; hover it for the hook URL, the error, or how to turn the
 tunnel on. `ariadne repo inspect` prints the same, with the last fetch

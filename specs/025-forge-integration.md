@@ -138,9 +138,17 @@ the desktop app as a whole (015).
 
 ## Desktop
 
-15. The repositories table has a Forge column over two lines: the kind,
-    with `· off` where the integration is disabled, then `owner/name`; or
-    `none` (015).
+15. The repositories table has the columns Repository, Forge, Setup, Hosts,
+    Description and the row actions. Repository is the path with its copy
+    control, over the base branch as muted text with a branch icon and no copy
+    control. Forge is the kind, with `· off` where the integration is disabled,
+    then `owner/name`, then the webhook pill (027); a repository with no forge
+    shows `none`. Setup is the workflow as a link to its page with no copy
+    control, over the permission mode (015 rule 67 holds Hosts)
+    (`ui/src/features/repositories/repositories-page.test.tsx::lists what the daemon holds, and says so where a description is missing`,
+    `::shows the forge each remote is on, whether it is enabled, and its webhook in one cell`,
+    `::shows the base branch muted under the path, and the permission mode under the workflow`,
+    `::shows each repository workflow and opens its workflow`).
 16. The repository dialog shows one switch, "GitHub integration": while
     editing, for a repository with a forge row, described
     by the detected `host/owner/name`, the CLI it goes through, and the

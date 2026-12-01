@@ -1,7 +1,10 @@
 /**
  * The repositories screen: the checkouts Ariadne knows about, as one table.
  *
- * A repository is four fields wide, so the rows do not expand — everything a
+ * The table is five data columns wide and the row actions: Repository (the path
+ * and, muted below, its base branch), Forge (the kind, `owner/name` and the
+ * webhook pill), Setup (the workflow and, below, the permission mode), Hosts (a
+ * pill per named host) and Description. The rows do not expand — everything a
  * repository is is already in the row, and the edit dialog is where the rest of
  * it happens. That is the one deliberate difference from the profiles screen
  * this otherwise follows.
@@ -13,10 +16,11 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { CheckIcon, GitBranchIcon, MinusIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { useState } from "react"
+import { Link } from "react-router-dom"
 import { type ForgeTunnelDto, type HostView, LOCAL_HOST, type RepositoryDto, useHosts } from "@/api"
-import { CopyableId } from "@/components/copyable-id"
+import { CopyableId, MiddleTruncated } from "@/components/copyable-id"
 import { DataTable, RowAction } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
 import { HostSync, syncLabel } from "@/components/host-sync"
@@ -24,6 +28,7 @@ import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableRow } from "@/components/ui/table"
+import { cn } from "@/lib/format"
 import { paths } from "@/routes/paths"
 
 import { DeleteRepositoryDialog } from "./delete-repository-dialog"
@@ -36,12 +41,9 @@ import { WebhookPill } from "./webhook-pill"
 
 const HOSTS_COLUMN = { header: "Hosts" }
 const COLUMNS = [
-  { header: "Path" },
-  { header: "Base branch" },
-  { header: "Workflow" },
-  { header: "Permissions" },
+  { header: "Repository" },
   { header: "Forge" },
-  { header: "Webhook", className: "w-28" },
+  { header: "Setup" },
   HOSTS_COLUMN,
   // Wide enough to be a sentence rather than a word per line: what made the
   // rows of this table 130px tall was a description with nothing to wrap in.
@@ -82,7 +84,7 @@ export function RepositoriesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Repositories"
-        description="The git checkouts goals are created against. Each one is a path, the branch task worktrees are cut from, how its agents' permission requests are answered, the forge its remote is on, and what it is for."
+        description="The git checkouts goals are created against. Each row shows the path and the branch task worktrees are cut from, the forge and its webhook, the workflow and how agents' permission requests are answered, the hosts that hold a checkout, and what it is for."
         actions={
           <Button onClick={openCreate}>
             <PlusIcon />
@@ -153,24 +155,23 @@ function RepositoryRow({
           the longest path there is. It is a hard cap below `lg`, where the
           full width the path would take is the width the description needs to
           be prose. */}
-      <TableCell className="max-w-36 text-xs font-medium lg:max-w-96">
-        <CopyableId value={repository.path} label="repository path" truncate="middle" />
+      <TableCell className="max-w-36 text-xs lg:max-w-96">
+        <span className="flex flex-col gap-0.5">
+          <span className="font-medium">
+            <CopyableId value={repository.path} label="repository path" truncate="middle" />
+          </span>
+          <span
+            className="flex items-center gap-1 text-muted-foreground"
+            title={`Base branch ${repository.base_branch}`}
+          >
+            <GitBranchIcon aria-hidden className="size-3.5 shrink-0" />
+            <MiddleTruncated value={repository.base_branch} title={repository.base_branch} />
+          </span>
+        </span>
       </TableCell>
-      <TableCell className="max-w-24 text-xs lg:max-w-56">
-        <CopyableId value={repository.base_branch} label="base branch" truncate="middle" />
-      </TableCell>
-      <TableCell className="max-w-24 text-xs lg:max-w-56">
-        <CopyableId
-          value={repository.default_workflow}
-          label="workflow"
-          truncate="middle"
-          to={paths.workflow(repository.default_workflow)}
-        />
-      </TableCell>
-      <TableCell className="text-xs">{permissionModeLabel(repository.permission_mode)}</TableCell>
       <TableCell className="text-xs">
         {repository.forge ? (
-          <span className="flex flex-col" title={forgeRepositoryLabel(repository.forge)}>
+          <span className="flex flex-col gap-0.5" title={forgeRepositoryLabel(repository.forge)}>
             <span>
               {forgeKindLabel(repository.forge.kind)}
               {repository.forge.enabled ? null : (
@@ -180,17 +181,27 @@ function RepositoryRow({
             <span className="font-mono text-muted-foreground">
               {repository.forge.owner}/{repository.forge.name}
             </span>
+            <WebhookPill forge={repository.forge} tunnel={tunnel} failed={tunnelFailed} />
           </span>
         ) : (
           <span className="text-muted-foreground">none</span>
         )}
       </TableCell>
-      <TableCell className="text-xs">
-        {repository.forge ? (
-          <WebhookPill forge={repository.forge} tunnel={tunnel} failed={tunnelFailed} />
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        )}
+      <TableCell className="max-w-24 text-xs lg:max-w-56">
+        <span className="flex flex-col gap-0.5">
+          <Link
+            to={paths.workflow(repository.default_workflow)}
+            className="flex min-w-0 rounded-xs underline-offset-3 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <MiddleTruncated
+              value={repository.default_workflow}
+              title={repository.default_workflow}
+            />
+          </Link>
+          <span className="text-muted-foreground">
+            {permissionModeLabel(repository.permission_mode)}
+          </span>
+        </span>
       </TableCell>
       {hostsPending ? (
         <TableCell>
@@ -198,28 +209,10 @@ function RepositoryRow({
         </TableCell>
       ) : hosts.length === 0 ? null : (
         <TableCell className="text-xs">
-          <ul aria-label="Checkouts" className="flex flex-col">
-            {hosts.map((host) => {
-              const pending = host.sync.state === "pending"
-              const missing = host.sync.missing_repositories.some(
-                (entry) => entry.id === repository.id,
-              )
-              return (
-                <li
-                  key={host.name}
-                  className={missing || pending ? "text-muted-foreground" : undefined}
-                >
-                  <HostLabel host={host.name} />
-                  {pending
-                    ? ` · ${syncLabel(host)}`
-                    : missing
-                      ? repository.forge
-                        ? " · no checkout"
-                        : " · no forge to match by"
-                      : " · checkout"}
-                </li>
-              )
-            })}
+          <ul aria-label="Checkouts" className="flex flex-wrap gap-1">
+            {hosts.map((host) => (
+              <HostCheckout key={host.name} host={host} repository={repository} />
+            ))}
           </ul>
         </TableCell>
       )}
@@ -231,6 +224,39 @@ function RepositoryRow({
         <RowAction icon={<Trash2Icon />} label={`Remove ${repository.path}`} onClick={onDelete} />
       </TableCell>
     </TableRow>
+  )
+}
+
+/**
+ * One host's pill for a repository. A checkout reads at full colour with a
+ * check; a pending sync, a missing checkout and a repository with no forge to
+ * match one by read dimmed with a muted icon. The reason is the tooltip and
+ * the accessible name, since the pill itself is only the host's name.
+ */
+function HostCheckout({ host, repository }: { host: HostView; repository: RepositoryDto }) {
+  const pending = host.sync.state === "pending"
+  const missing = host.sync.missing_repositories.some((entry) => entry.id === repository.id)
+  const reason = pending
+    ? syncLabel(host)
+    : missing
+      ? repository.forge
+        ? "no checkout"
+        : "no forge to match by"
+      : "checkout"
+  const held = !pending && !missing
+  const Icon = held ? CheckIcon : MinusIcon
+  return (
+    <li>
+      <span
+        role="img"
+        aria-label={`${host.name}: ${reason}`}
+        title={`${host.name}: ${reason}`}
+        className={cn("inline-flex items-center gap-1", held ? undefined : "opacity-60")}
+      >
+        <HostLabel host={host.name} title={`${host.name}: ${reason}`} />
+        <Icon aria-hidden className={cn("size-3.5", held ? undefined : "text-muted-foreground")} />
+      </span>
+    </li>
   )
 }
 
