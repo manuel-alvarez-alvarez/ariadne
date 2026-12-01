@@ -420,6 +420,10 @@ Out: the daemon endpoints themselves (012).
     Each question occupies one step, in the console body font and size.
     For a form of several questions, the form also shows the position and the short title of the question.
     Large numbered choice rows show titles and descriptions.
+    A single choice shows its number as one small muted keycap (`console/choice-key.tsx`)
+    in front of its label, in the form and in the choice list of rule 94a.
+    The keycap has a fixed width and tabular digits, so all labels start at one column,
+    and it aligns to the first line of the label. A multi-select choice keeps its check box.
     A case-insensitive "(Recommended)" title suffix becomes a Recommended badge.
     A recommended choice and a selected choice look different: only a selected choice has the filled style.
     A single pick advances, or sends immediately on the last step.
@@ -1941,7 +1945,7 @@ history and the `?` overlay (rules 120 to 124).
     (`trajectory/question-message.tsx`). An open question is a message with
     the head `◇ Question` in the warning colour and the body indent of the
     other messages. It shows the question text as Markdown, then each choice,
-    numbered, with its description. For a form elicitation (rule 22f), the
+    numbered with the keycap of rule 22f, with its description. For a form elicitation (rule 22f), the
     message also shows each question of the form: its short title where the
     form has several, its field description as Markdown, and its choices.
     The console keeps each form that a read of
