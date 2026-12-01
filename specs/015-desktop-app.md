@@ -2059,7 +2059,7 @@ history and the `?` overlay (rules 120 to 124).
     `ui/src/features/sessions/trajectory/transcript-hold.browser.test.tsx::rests at the end and follows where a close leaves the transcript too short to hold the head`).
     The headless browsers draw no scroll bar, so the scroll bar test presses
     and releases the real mouse on the edge of the box and moves the box
-    between the two. The touch test and the test of a move under 1 CSS pixel
+    between the two. The touch tests and the test of a move under 1 CSS pixel
     run in Chromium alone: only its driver gives a native touch scroll, and
     WebKit keeps a whole-pixel offset.
 96c. Nothing else stops the follow. A move of the box that the reader did
@@ -2070,14 +2070,16 @@ history and the `?` overlay (rules 120 to 124).
     as a box that scrolls off the main thread tells of a move late. A wheel
     turn or a scroll key grants a move in its own direction only: a turn
     down at the end does not make a move up the reader's. `Tab` into the
-    box, a touch that ends, and a press under which the box moved, as on the
-    scroll bar, grant a move in either direction. A plain click on the text
-    grants nothing. A native touch scroll cancels the pointer of its touch
+    box, and a touch or a press that moved more than 4 CSS pixels or under
+    which the box moved, as a swipe or the scroll bar, grant a move in
+    either direction after they end. A plain click and a tap on the text
+    grant nothing. A native touch scroll cancels the pointer of its touch
     before the box moves, so the touch itself, not its pointer, holds the
     gesture
     (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::keeps the follow when the box moves with no input of the reader`,
     `::keeps the follow when the box moves up by itself just after a click on the text`,
-    `::keeps the follow when a row takes the focus by itself just after a wheel turn down at the end`).
+    `::keeps the follow when a row takes the focus by itself just after a wheel turn down at the end`,
+    `::keeps the follow when a row takes the focus by itself just after a tap on the text`).
 96d. Resume follow. Only these causes start the follow again: a scroll down
     by the reader that comes within 2 CSS pixels of the end, `Jump to
     latest`, the End key (rules 120 and 121), and a send of a prompt (rule

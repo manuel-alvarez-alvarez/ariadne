@@ -32,6 +32,7 @@ import {
   streamStep,
   stubDaemon,
   touchDrag,
+  touchTap,
   transcript,
   turnAtTop,
   turnWheel,
@@ -189,6 +190,25 @@ it.runIf(server.browser === "chromium")(
     const top = transcript().scrollTop
     await streamStep(running)
     expectNear(transcript().scrollTop, top)
+  },
+)
+
+it.runIf(server.browser === "chromium")(
+  "keeps the follow when a row takes the focus by itself just after a tap on the text",
+  async () => {
+    const { earlier } = await runningSession()
+    const box = transcript()
+
+    // A tap does not move: it gives no move of the box to the reader.
+    await touchTap(article(earlier.at(-1) as TurnDto).querySelector("p") as HTMLElement)
+    expect(fromEnd()).toBeLessThan(1)
+    const row = box.querySelector<HTMLElement>("article button")
+    if (!row) throw new Error("no row to focus")
+    row.focus()
+    await frames()
+
+    expect(fromEnd()).toBeLessThan(1)
+    expect(jump()).toBeNull()
   },
 )
 

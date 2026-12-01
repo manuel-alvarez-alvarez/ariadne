@@ -413,6 +413,17 @@ export async function touchDrag(box: Element, by: number) {
   ])
 }
 
+/** The reader taps `element` near its top left, with no move: in Chromium alone. */
+export async function touchTap(element: Element) {
+  const at = element.getBoundingClientRect()
+  const x = at.left + 2
+  const y = at.top + Math.min(8, at.height / 2)
+  await commands.touch([
+    { type: "start", x, y },
+    { type: "end", x, y },
+  ])
+}
+
 /**
  * The reader presses the mouse on `element`, near its top left, and drags it
  * `by` CSS pixels to the right before the release: over text, a selection.

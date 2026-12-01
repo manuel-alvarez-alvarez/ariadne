@@ -139,8 +139,11 @@ export class TranscriptScroll {
    * is the reader's. A wheel turn or a key grants its own direction only.
    */
   private readerUntil = { up: 0, down: 0 }
-  /** A touch of the reader is on the box: the browser scrolls it natively, in either direction. */
-  private touching = false
+  /**
+   * A touch of the reader on the box, from its start, and whether it moved
+   * or the box moved under it: the browser scrolls the box natively.
+   */
+  private touch: { x: number; y: number; moved: boolean } | null = null
   /** When the reader last pressed Tab: a focus that moves into the box then is the reader's. */
   private tabAt = Number.NEGATIVE_INFINITY
   /** Told when the reader's scroll comes within one view height of the top, or the rows fit the view. */
@@ -194,7 +197,7 @@ export class TranscriptScroll {
     // The reader's input on the last transcript does not move this one.
     this.press = null
     this.readerUntil = { up: 0, down: 0 }
-    this.touching = false
+    this.touch = null
     this.tabAt = Number.NEGATIVE_INFINITY
     if (this.box) {
       this.top = this.box.scrollTop
@@ -289,6 +292,7 @@ export class TranscriptScroll {
     box.addEventListener("pointermove", this.dragged, { signal })
     box.addEventListener("focusin", this.focused, { signal })
     box.addEventListener("touchstart", this.touched, { signal, passive: true })
+    window.addEventListener("touchmove", this.swiped, { signal, passive: true, capture: true })
     window.addEventListener("touchend", this.untouched, { signal, capture: true })
     window.addEventListener("touchcancel", this.untouched, { signal, capture: true })
     window.addEventListener("pointerup", this.released, { signal, capture: true })
@@ -343,17 +347,28 @@ export class TranscriptScroll {
 
   /**
    * A touch on the box: a native touch scroll takes the gesture over and
-   * cancels the pointer before the box moves, so the touch itself, and its
-   * fling after it ends, is the reader's.
+   * cancels the pointer before the box moves, so the touch itself is the
+   * reader's while it lasts. Its fling after it ends is the reader's only
+   * where the touch moved more than 4 px or the box moved under it: a tap
+   * grants nothing, as a click does not.
    */
-  private touched = () => {
-    this.touching = true
+  private touched = (event: TouchEvent) => {
+    const point = event.touches[0]
+    if (point) this.touch = { x: point.clientX, y: point.clientY, moved: false }
+  }
+
+  private swiped = (event: TouchEvent) => {
+    const touch = this.touch
+    const point = event.touches[0]
+    if (touch && point && Math.hypot(point.clientX - touch.x, point.clientY - touch.y) > DRAG_PX)
+      touch.moved = true
   }
 
   private untouched = () => {
-    if (!this.touching) return
-    this.touching = false
-    this.grant("both")
+    const touch = this.touch
+    if (!touch) return
+    this.touch = null
+    if (touch.moved) this.grant("both")
   }
 
   /** The reader's input moves the box in `way` for a moment from now. */
@@ -384,7 +399,7 @@ export class TranscriptScroll {
 
   /** True where a move of the box up, or down, is the reader's. */
   private readerActive(up: boolean): boolean {
-    if (this.press !== null || this.touching) return true
+    if (this.press !== null || this.touch !== null) return true
     return performance.now() < (up ? this.readerUntil.up : this.readerUntil.down)
   }
 
@@ -424,6 +439,7 @@ export class TranscriptScroll {
     // offset. The reader's move counts at any size (rule 96b).
     if (top === this.top || (!reader && Math.abs(top - this.top) < SAME_PX)) return
     if (this.press) this.press.scrolled = true
+    if (this.touch) this.touch.moved = true
     // The end the reader scrolled to, by the rows of the last measure: rows
     // that grew in the same frame moved the end past it.
     const was = this.height - box.clientHeight - top
