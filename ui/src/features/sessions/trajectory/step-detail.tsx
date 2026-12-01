@@ -44,9 +44,10 @@ import { parseUnifiedDiff } from "../../tasks/diff-parse"
 import { MediaBlocks } from "./content-blocks"
 import { type PermissionStep, permissionAnswer } from "./notices"
 import { detailFoldId, useRowFold } from "./row-folds"
+import { SideBySideDiff } from "./side-diff"
 import { StepRow } from "./step-row"
 import { contentText } from "./store"
-import { useStreamGrowth } from "./stream-growth"
+import { READER_GROWTH, useReaderGrowth, useStreamGrowth } from "./stream-growth"
 
 type ToolStep = Extract<StepDto, { type: "tool_call" }>
 type SubagentStep = Extract<StepDto, { type: "subagent" }>
@@ -159,6 +160,9 @@ function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; st
   // The read that answers a revision of the stream is output even as the first.
   const superseded = raw && step.detail_rev !== rawOpenedAt.current && !rawRead.isPlaceholderData
   useStreamGrowth(superseded ? rawRead.data : undefined, true)
+  // Raw that the reader opens grows by the reader's own action.
+  const rawPart = useRef<HTMLDivElement>(null)
+  useReaderGrowth(raw && !superseded ? rawRead.data : undefined, rawPart)
   const input = generic ? rawRead.data?.raw?.input : undefined
   return (
     <div className="space-y-1.5">
@@ -170,18 +174,26 @@ function ToolBody({ host, sessionId, step }: { host: Host; sessionId: string; st
       ) : (
         <Loading what="the detail" />
       )}
-      {raw ? (
-        rawRead.data ? (
-          <>
-            <Section name="raw input" code={json(rawRead.data.raw?.input)} language="json" fold />
-            <Section name="raw output" code={json(rawRead.data.raw?.output)} language="json" fold />
-          </>
-        ) : rawRead.isError ? (
-          <ReadError what="the raw data" error={rawRead.error} />
-        ) : (
-          <Loading what="the raw data" />
-        )
-      ) : null}
+      {/* Always drawn, so the transcript knows its size before Raw opens. */}
+      <div ref={rawPart} {...{ [READER_GROWTH]: "" }} className="space-y-1.5 empty:hidden">
+        {raw ? (
+          rawRead.data ? (
+            <>
+              <Section name="raw input" code={json(rawRead.data.raw?.input)} language="json" fold />
+              <Section
+                name="raw output"
+                code={json(rawRead.data.raw?.output)}
+                language="json"
+                fold
+              />
+            </>
+          ) : rawRead.isError ? (
+            <ReadError what="the raw data" error={rawRead.error} />
+          ) : (
+            <Loading what="the raw data" />
+          )
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -415,7 +427,15 @@ function DiffFileView({ file, fold }: { file: DiffFileDetail; fold: boolean }) {
           <CopyIcon />
         </Button>
       </div>
-      <DiffEditor file={parsed} wrap />
+      <div className="@container">
+        {/* A narrow pane shows the current diff; a wide one shows both sides (015, rule 127). */}
+        <div className="@3xl:hidden">
+          <DiffEditor file={parsed} wrap />
+        </div>
+        <div className="hidden @3xl:block">
+          <SideBySideDiff file={parsed} />
+        </div>
+      </div>
       <FoldControl folded={folded} />
     </div>
   )

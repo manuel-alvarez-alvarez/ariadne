@@ -541,7 +541,8 @@ places until it is handled.
 
 A session's console is drawn by the app, in React, from the daemon's
 trajectory (040), in the layout and the blocks of the terminal console (spec
-008, rules 41 to 57; spec 015, rules 21 to 23c, 25 and 89 to 109). From top
+008, rules 41 to 57; spec 015, rules 21 to 23c, 25, 89 to 109 and 120 to
+127). From top
 to bottom it has the header, the transcript, the strip of subagent links, the
 plan line, the input and two status rows, and only the transcript scrolls.
 The daemon folds the events, so write no fold of events here. The session
@@ -616,16 +617,27 @@ no switch and no URL parameter. It lives in
   rows or one block, and on the reader's scroll. A scroll finds its anchor
   with a bounded search of up to six points under the top edge, else by
   halves over the turns, never by a read of each row. Any whole pixel up by
-  the reader leaves follow. Call its operations, not the box's `scrollTop`:
-  `follow`, `hold` a block, `reveal` a block, `page` by one view height,
+  the reader leaves follow, and so does a wheel turn or a scroll key up
+  before the box moves. It writes the offset only where it is 1 px or more
+  from where it must be. Call its operations, not the box's `scrollTop`:
+  `follow`, `hold` a block that closes, `open` a block, `input` for the
+  reader's wheel and keys, `reveal` a block, `page` by one view height,
   `state` and `subscribe`. It keeps the place of each transcript key in
   `console-view-state.ts`. WKWebView has no CSS scroll anchoring, so do not
-  rely on `overflow-anchor`.
+  rely on `overflow-anchor`. The browser tests drive the scroll with real
+  wheel input (`turnWheel` in `src/test/browser-console.tsx`), and
+  `mountDocked` mounts the console in the real height chain of the session
+  panel.
 - `row-folds.ts` keeps the open groups, step details and folded questions in
   the view state, so a row that moves between lists, or a pane mounted again,
   keeps them. `stream-growth.ts` lets a block that the stream grows late,
   such as a step detail read again at a new `detail_rev`, count as new
-  output.
+  output. Its `useReaderGrowth` marks a read the reader asked for, as Raw
+  that opens, in a part marked `data-reader-growth`. The engine keeps the
+  size its `ResizeObserver` reports for each such part. For two frames after
+  the read draws, it takes that part's growth off the growth under the view,
+  so the reader's growth adds no `New output` mark and the stream's growth
+  elsewhere still does.
 
 The parts in `console/` are:
 
@@ -659,11 +671,36 @@ the console with Retry and Edit. The UI reads a session through the trajectory
 routes alone.
 
 Escape inside the console cancels a running turn and never reaches the pane
-or the modal; in a subagent tab it shows main instead. ⌘Escape moves the
+or the modal; in a subagent tab it shows main instead, and in the transcript
+zone it gives the keys back to the input. ⌘Escape moves the
 keyboard to the panel's Close button or the modal's Collapse button. Ctrl-O
-has no handler in the browser and desktop console. The terminal keys, the
-transcript cursor, the prompt history and the `?` overlay are not part of the
-web console.
+has no handler in the browser and desktop console.
+
+The console has the terminal's keys in the form a browser gives them (spec
+015, rules 120 to 127). The pane claims them on its own element, so the
+shell's chords never hear them:
+
+- `console-keys.ts` lists every key by zone, and `keys-overlay.tsx` draws the
+  list that `?` and the `? keys` label of status row 1 open. `SHORTCUT_HELP`
+  adds the same rows, with their zone, after the app's chords, and the cheat
+  sheet draws one heading for each zone. `ui/README.md` holds the same rows
+  in the same order, and `console-keys-docs.test.ts` fails when they differ.
+  Change a key in `console-keys.ts` and in `ui/README.md`.
+- `use-transcript-cursor.ts` and `transcript-cursor.ts` move the cursor over
+  the `data-item` keys of the tab that shows, mark it with `data-cursor`, and
+  show its item through the engine's `reveal`. `item-text.ts` gives the
+  source text that `y` copies.
+- `prompt-history.ts` holds the prompt history of the input and the caret
+  rows that decide when Up and Down leave the box's rows.
+- `sticky-prompt.tsx` draws the prompt of the turn in view over the top of
+  the transcript. The engine takes its height as `inset`, and `covered`
+  moves a revealed block from under it.
+- `side-diff.tsx` draws an edit side by side on a pane at least 48rem wide;
+  a narrower pane keeps `DiffEditor`. `content-blocks.tsx` opens an image at
+  full size in a dialog.
+
+The browser tests of these keys are in
+`trajectory/console-keys.browser.test.tsx`.
 
 The shared parts of `console/` keep their own look. Where one draws a fixed
 colour, the console recolours it on a wrapper, as

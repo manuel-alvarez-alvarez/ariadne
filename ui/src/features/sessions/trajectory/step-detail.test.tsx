@@ -301,6 +301,32 @@ it("draws an edit as a diff with line numbers and language colours", async () =>
   within(file).getByText("TypeScript")
 })
 
+it("offers both sides of an edit on a wide pane", async () => {
+  let tool = {} as ToolStep
+  renderTurn((turnId) => {
+    tool = aToolStep(turnId, { kind: "edit", title: "Edit file" })
+    return [tool]
+  })
+  details[tool.id] = {
+    detail: {
+      type: "diff",
+      files: [
+        {
+          path: "file.txt",
+          language: null,
+          old_text: null,
+          new_text: null,
+          unified: "--- file.txt\n+++ file.txt\n@@ -1 +1 @@\n-before\n+after\n",
+        },
+      ],
+    },
+  }
+  fireEvent.click(row(tool))
+  const file = await waitFor(() => section(detailOf(tool) as HTMLElement, "file.txt"))
+  expect(file.querySelector('[data-diff-side="old"]')?.textContent).toContain("before")
+  expect(file.querySelector('[data-diff-side="new"]')?.textContent).toContain("after")
+})
+
 it("draws a read as the file with its language and its line numbers", async () => {
   let tool = {} as ToolStep
   renderTurn((turnId) => {

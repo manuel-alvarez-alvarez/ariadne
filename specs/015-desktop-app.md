@@ -1678,9 +1678,9 @@ to 57). It lives in `ui/src/features/sessions/trajectory/`, and shares the
 composer, the status rows and the find control with
 `ui/src/features/sessions/console/`. The daemon folds
 the events, and the console folds none: `store.ts` applies the snapshot and
-the ops of each update by id. The terminal keys, the transcript cursor, the
-prompt history and the `?` overlay of the terminal console are not part of
-it: the web console keeps its own keys.
+the ops of each update by id. It has the keys of the terminal console in the
+form a browser gives them: the two zones, the transcript cursor, the prompt
+history and the `?` overlay (rules 120 to 124).
 
 89. The session view shows the turn console, and it reads
     `GET /v1/sessions/{id}/trajectory/stream` (rule 21)
@@ -2021,23 +2021,48 @@ it: the web console keeps its own keys.
 96a. The transcript keeps the reader's place with an engine of two states
     (`trajectory/scroll-engine.ts`), after the terminal console's model (008,
     rule 46). The view follows the end, or it holds one block at its offset
-    from the top of the box. In follow, the view stays at the end while output
-    streams. The macOS webview (WKWebView) has no CSS scroll anchoring, so the
-    engine does it in script, and the box sets `overflow-anchor: none` so that
-    a browser with scroll anchoring does not move it a second time
-    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::follows the end while output streams`).
-96b. A scroll up by the reader leaves follow, by any whole pixel, by the
-    scroll bar or by the wheel. A change of the offset under 1 CSS pixel is the
-    box rounding its offset, and is not a scroll. A move up to the new end of
-    rows that shrank is the box clamping its offset, and is not a scroll
-    either. A move up to a place above that end is the reader's scroll, also
-    where the rows shrank in the same frame. The end of a box can round to a whole pixel on either side of it,
-    as at a zoom of 90%: the engine follows wherever the box stops when it
-    asks for the end. A scroll that the box has not reported yet when output
-    arrives leaves follow too, where it is 2 CSS pixels or more from the end.
-    The view follows again when the reader scrolls down to less than 2 CSS
-    pixels from the end, or when the rows fit the box
-    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
+    from the top of the box. A view at the end follows new output while the
+    reader does not scroll, also in the docked session panel. The macOS
+    webview (WKWebView) has no CSS scroll anchoring, so the engine does it in
+    script, and the box sets `overflow-anchor: none` so that a browser with
+    scroll anchoring does not move it a second time
+    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::follows the end while output streams`,
+    `ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::moves the view only with the wheel in the docked panel while output streams`).
+96b. While the reader scrolls, the view moves only in the direction of that
+    scroll. It does not go back to the end and does not jitter. This holds
+    while the agent writes output and in a session with no output, in
+    Chromium and in WebKit, and in the real height chain of the session
+    panel: the docked pane, its body, the session view, its tabs and the
+    console. The cause of the fight that this rule ends: a box that scrolls
+    off the main thread tells of a wheel scroll after the next resize, and in
+    follow that resize pinned the end and undid the reader's move. In WebKit
+    a stream that grew on each frame kept the view at the end against each
+    turn of the wheel. A move under 1 CSS pixel, as a wheel turn of 1 px at a
+    zoom of 110%, was taken for the box rounding its offset, and the next
+    resize pinned the end too. So a wheel turn or a scroll key (`ArrowUp`,
+    `PageUp`, `Home`, `Shift` and space) that moves up leaves follow before
+    the box scrolls, where the box can move up. The engine writes the offset
+    only where it is 1 CSS pixel or more from where it must be, so it never
+    drops the part of a pixel that the reader moved. A scroll up by the
+    reader also leaves follow by the offset, by any whole pixel, by the scroll
+    bar. A change of the offset under 1 CSS pixel is the box rounding its
+    offset, and is not a scroll. A move up to the new end of rows that shrank
+    is the box clamping its offset, and is not a scroll either. A move up to
+    a place above that end is the reader's scroll, also where the rows shrank
+    in the same frame. The end of a box can round to a whole pixel on either
+    side of it, as at a zoom of 90%: the engine follows wherever the box stops
+    when it asks for the end. A scroll that the box has not reported yet when
+    output arrives leaves follow too, where it is 2 CSS pixels or more from
+    the end. The view follows again when the reader scrolls down to less than
+    2 CSS pixels from the end, or when the rows fit the box. A wheel turn or a
+    key while a kept place waits for its rows (rule 99h) ends the wait: the
+    reader's place stays, and the kept place is not put back over it
+    (`ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::moves the view only with the wheel in the docked panel while output streams`,
+    `::moves the view only with the wheel in the docked panel in a quiet session`,
+    `::leaves follow on a wheel turn of less than one pixel while output streams`,
+    `::leaves follow when a key scrolls the box up while output streams`,
+    `::keeps the reader's place when the kept place still waits for its rows`,
+    `ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
     `::leaves follow when the reader scrolls up as the rows under the view shrink`,
     `::leaves follow when the reader scrolls up by two pixels`,
     `::leaves follow when the wheel turns up`,
@@ -2047,30 +2072,45 @@ it: the web console keeps its own keys.
 96c. In hold, the anchor is the deepest block or part of a turn that crosses
     the top edge of the box when the reader scrolls. A block is a row with a
     `data-step-detail`, `data-step-group`, `data-step-id`, `data-run-id` or
-    `data-turn-id` attribute, or a child of a turn. The anchor keeps its
-    offset while content above or below it changes: output under it, a turn
-    above it that grows, older turns that load above the view, and a block
-    above it that shrinks in the frame where a block under it grows by as much,
-    which leaves the rows as tall as they were
-    (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::holds the block at the top while output arrives under it and a turn above it grows`,
+    `data-turn-id` attribute, or a child of a turn. A held view keeps its
+    place while the reader does not scroll. The anchor keeps its offset while
+    content above or below it changes: output under it, a turn above it that
+    grows, older turns that load above the view, and a block above it that
+    shrinks in the frame where a block under it grows by as much, which leaves
+    the rows as tall as they were
+    (`ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::holds the place once the wheel stops while output streams, in the docked panel`,
+    `ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::holds the block at the top while output arrives under it and a turn above it grows`,
     `::holds the block at the top while a block above it shrinks and one under it grows by as much`,
     `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`).
-96d. A block that the reader opens or closes keeps its head row at the same
-    place on the screen, in each state. A click on a control with
-    `aria-expanded` in the transcript holds that control: a run handle, a
-    group row, a step row, the row that reads the steps of a turn, a plan line or a count row. A
-    click on the control that shows the folded lines of a text
-    (`data-fold-control`) holds the head of its section. The head stays while
-    the rows of its block load, also where they first fit the box. Where the
-    rows under a closed block are too short to keep the place, a spacer under
-    the rows gives the room. The spacer is outside what the engine observes,
-    so it cannot loop with the observer. It goes once it is out of view. The
-    view follows again only when the reader goes back to the end
-    (`ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens, loads and closes at the end`,
+96d. A block that the reader opens keeps its head row in place where its
+    body fits under that row in the view. Where the body does not fit, the
+    view moves up by the least that shows the last row of the body, and the
+    move stops when the head row is on the first row of the view, under the sticky prompt where one covers the top. This also
+    holds where the body arrives after the open, as the steps of a run that
+    the open reads. A body that arrives after the reader moved the view does
+    not move the view. A block that the reader closes keeps its head row in
+    place, in each state. A click on a control with `aria-expanded` in the
+    transcript is the head: a run handle, a group row, a step row, the row
+    that reads the steps of a turn, a plan line or a count row. The control
+    opens the block where `aria-expanded` is false, and closes it where it is
+    true. A click on the control that shows the folded lines of a text
+    (`data-fold-control`) opens the section of that text, and the head is
+    the section. The block of a head is its item (`data-item`), else its
+    turn, and the block of a section is the section. Where the rows under a
+    closed block are too short to keep the place, a spacer under the rows
+    gives the room. The spacer is outside what the engine observes, so it
+    cannot loop with the observer. It goes once it is out of view. A view
+    that follows again keeps the part of the spacer that is in view, so a
+    return to the end does not pull the view back: the next output fills it
+    first. The view follows again only when the reader goes back to the end
+    (`ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens when its steps fit under it`,
+    `::moves the view up by the least that shows the last step of a run whose steps load after it opens`,
+    `::stops the move with the head on the first row of the view when the steps do not fit`,
+    `::puts the head of a folded output on the first row of the view when its lines do not fit, at the end and held`,
+    `::does not move the view when the steps arrive after the reader moved it`,
     `::keeps the head of an open run in place when the reader closes it while the view follows`,
-    `::keeps the head of a turn's activity in place as it opens and closes in a held view`,
-    `::keeps the head of a folded output in place when the reader shows its lines, at the end and held`,
-    `::keeps the head of a run in place while its steps load and fill a box they did not fill`).
+    `::keeps the head of a turn's activity in place as it closes in a held view`,
+    `::keeps the view where the reader left the end after a close, as the wheel goes back down to the end`).
 96e. `Jump to latest` shows while the view holds. It carries the mark `New
     output` only when a stream update made the content under the view grow by
     more than 2 CSS pixels. Growth that the stream brings late counts too: an
@@ -2079,12 +2119,18 @@ it: the web console keeps its own keys.
     stream update that grows nothing in the frame after it is drawn marks
     nothing later. A change above the view, a change that adds nothing under
     it, a page of older turns, the reader's own read and the reader's own
-    scroll add no mark. A click on `Jump to latest` returns to follow, and
-    clears the mark
+    scroll add no mark. The growth of a read the reader asked for, as Raw
+    that opens, adds no mark also when a read of the stream answers in the
+    same frames: the engine takes the growth of that part alone off the
+    growth under the view (`ScrollEngine.noteReader`). Growth of the stream
+    in any other part in those frames still marks. A click on `Jump to
+    latest` returns to follow, and clears the mark
     (`ui/src/features/sessions/trajectory/scroll-output.browser.test.tsx::shows New output under a held view, and a click on it follows again`,
     `::marks New output when an open step detail under the view grows from a late read`,
     `::marks New output when a raw result open under the view grows from a new revision`,
     `::does not mark New output when the reader opens Raw again at a new revision`,
+    `::does not mark New output when the stream's read of a step and the reader's Raw read answer together`,
+    `::marks New output when the stream grows the rows under the view in the frames the reader's Raw read draws`,
     `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`).
 96f. A step detail that the reader opened stays open, and in place, when its
     step ends. Its open state is the console's, not the row's
@@ -2093,7 +2139,9 @@ it: the web console keeps its own keys.
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::keeps a step detail the reader opened open when its step ends`,
     `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps a step detail the reader opened open and in place when its step ends`).
 96g. The engine measures only when a block resizes, as its `ResizeObserver`
-    reports, and on the reader's scroll. The observer watches the box, the
+    reports, and on the reader's scroll. It reads the place of a block in the
+    pixels of the box's offset: a CSS zoom around the box makes the window's
+    pixels differ from them in Chromium. The observer watches the box, the
     rows as a whole, and each block; a `MutationObserver` adds the blocks that
     are drawn and drops the ones that go, and reads no layout. A render alone
     reads no row. A scroll finds its anchor with a bounded search, never by a
@@ -2150,8 +2198,8 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     then (rule 22). `waiting for you` shows in the warning colour while a
     permission or a question is open, whether a turn runs or not. The title
     of the tool is cut with an ellipsis and takes no more than half of the
-    row. The web rows show no `? keys`: the `?` overlay of the terminal is not
-    part of the web console
+    row. Row 1 shows `? keys` at its right edge, as 008, rules 57 and 60
+    state, and a click on it opens the overlay of rule 124
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
     `::shows waiting for you in the warning colour while a permission or a question is open`,
     `::shows waiting for you for an open question while no turn runs`,
@@ -2726,6 +2774,87 @@ content blocks that are not text.
     `::shows no wait line for a task that has not been held`,
     `::keeps the reason of a failed task in the badge hint, not on a wait line`,
     `ui/src/features/goals/goal-board.test.tsx::gives the row of a task held by a host over capacity the daemon's wait reason in its description`).
+
+#### The keys, the sticky prompt, and wide diffs
+
+120. The console has the two zones of 008, rule 43: the input and the
+     transcript. The transcript is one tab stop, and Tab keeps the
+     browser's focus order. Escape from an idle, empty input gives the keys
+     to the transcript, and Escape there gives them back to the input. A
+     typed character in the transcript goes to the input. PgUp and PgDn move
+     the transcript by one view height in each zone, through the engine of
+     rule 96a, and End in an empty input returns the view to follow. Text
+     composition owns its keys: an Enter that ends a composition sends no
+     prompt
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::gives the keys to the transcript on Escape from an idle empty input, and back on Escape`,
+     `::leaves Tab to the browser: the transcript is one tab stop and Tab never moves between zones itself`,
+     `::sends a typed character in the transcript zone to the input`,
+     `::sends no prompt on an Enter that ends a text composition`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the browser's focus order: Shift+Tab reaches the transcript, Tab walks on to the input, and Escape moves between the zones`,
+     `::moves the transcript by one view height with PgUp and PgDn from the input and from the transcript`,
+     `::returns the view to follow on End in an empty input, and moves the caret only in an input with text`).
+121. In the transcript, a cursor moves through the items of rule 89f, as 008,
+     rule 45 states: Up, Down, `j` and `k` move it, Home and End go to the
+     first and the newest item, and End follows. It starts on the newest
+     item. Enter and Right open the item in place, and Left closes it, or
+     goes to its run. A click on an item moves the cursor to it. A cursor
+     move shows its item in view, with the least move, and never under the
+     sticky prompt of rule 125
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::moves the cursor through the items with Down, Up, j and k, from the newest item the keys come with`,
+     `::opens the item at the cursor with Enter and Right, and closes it with Left`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows in view each item a cursor move lands on`).
+122. `r` shows the raw view of the call at the cursor, and `y` copies the
+     item at the cursor: the source text of a prompt, a message or a
+     question, else the text as drawn
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::shows the raw view of the call at the cursor with r`,
+     `::copies the text of the message at the cursor with y`).
+123. In the input, Up and Down move through the rows of the box first. At
+     the first row, Up moves back through the prompt history, the prompts of
+     the loaded turns and the prompts sent here. At the last row, Down moves
+     forward, and after the newest prompt the draft comes back. A request
+     that the cursor lands on becomes live (rule 89c): by a move, by a click,
+     where the cursor starts when the transcript takes the keys, and where it
+     moves when its item goes. The guards of
+     rule 89e hold for each key: with two requests waiting, a key of the
+     input answers neither
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::walks the prompt history with Up and Down once the caret is on the first or the last row, and brings the draft back`,
+     `::makes the request the cursor lands on live, and the input's keys then answer nothing while two wait`,
+     `::makes the request live that the cursor starts on when the transcript takes the keys`).
+124. `?` in the transcript or in an empty input, and a click on `? keys` in
+     status row 1, open one overlay that lists every key by zone
+     (`trajectory/console-keys.ts`). In an input with text, `?` is typed.
+     `ui/README.md` lists the same keys in the same order. The cheat sheet
+     of the app (`SHORTCUT_HELP`) names the overlay, and after the app's
+     chords lists the same keys under one heading for each zone
+     (`ui/src/features/sessions/trajectory/console-keys.test.tsx::opens the key overlay with ? from the transcript zone and from an empty input, and types it into a box with text`,
+     `` ::shows `? keys` in status row 1 and opens the overlay on a click ``,
+     `ui/src/features/sessions/trajectory/console-keys-docs.test.ts::lists in the README each key of the overlay, zone by zone, in its order`,
+     `::names the console's overlay in the cheat sheet and in the README's chord table`,
+     `::lists in the cheat sheet each key of the overlay, zone by zone, in its order`,
+     `ui/src/components/keyboard-shortcuts-dialog.test.tsx::lists every key of a session's console, zone by zone, as the console's ? overlay does`).
+125. The prompt of the turn in view stays at the top of the transcript while
+     its turn scrolls, as one line, once the turn's own prompt row is above
+     the top. A click on it shows the start of its turn. The engine of rule
+     96a takes the height of the bar as a cover: its anchor is the block
+     under the bar, and a block that a reveal showed moves under the bar
+     when the bar comes
+     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the prompt of the turn in view at the top, and a click on it shows the start of its turn`,
+     `::holds the block under the sticky prompt, not the block the bar covers, while the covered block grows`,
+     `::shows in view each item a cursor move lands on`).
+126. The previous-prompt and next-prompt controls of the header, and
+     Alt+PgUp and Alt+PgDn, show the start of the previous or the next
+     prompt from the place in view
+     (`ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::jumps to the previous prompt and the next prompt with Alt+PgUp, Alt+PgDn and the header controls`).
+127. On a pane at least 48rem wide, an edit shows its old and new lines side
+     by side, each change run paired with the run that replaces it. A
+     narrower pane shows the one-column diff of rule 101. A click on an image
+     opens it at full size in a dialog, and Escape closes it. A diff or an
+     image that opens does not move the scroll place
+     (`ui/src/features/sessions/trajectory/step-detail.test.tsx::offers both sides of an edit on a wide pane`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one`,
+     `ui/src/features/sessions/trajectory/console-keys.test.tsx::opens an image at full size and closes it with Escape`,
+     `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`,
+     `::shows an edit's diff from the first row under the sticky prompt when it does not fit, in a held view`).
 
 ## Acceptance criteria
 
@@ -3319,9 +3448,10 @@ content blocks that are not text.
   `::keeps each daemon's and each session's state apart`,
   `::keeps a named host's state when its address changes, and gives the host's reason while it is down`,
   `::holds one open stream for the console shown, and none once it is hidden`).
-- The transcript follows the end, or holds one block at its offset. A block
-  in view keeps its place when content loads above it and when a block opens
-  or closes. `New output` marks only new content under the view, and an open
+- The transcript follows the end, or holds one block at its offset, and
+  moves only with the reader's scroll. A block in view keeps its place when
+  content loads above it and when a block closes, and a block that opens
+  shows its body with the least move. `New output` marks only new content under the view, and an open
   step detail stays open when its step ends. The engine measures on a resize
   and on a scroll, never on a render (rules 96a to 96g). A pane mounted again
   brings back each open run, group and step detail, and the block at the top
@@ -3331,8 +3461,9 @@ content blocks that are not text.
   `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
   `::leaves follow when the reader scrolls up as the rows under the view shrink`,
   `::holds the block at the top while a block above it shrinks and one under it grows by as much`,
-  `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::keeps the head of a run in place as it opens, loads and closes at the end`,
+  `ui/src/features/sessions/trajectory/scroll-blocks.browser.test.tsx::moves the view up by the least that shows the last step of a run whose steps load after it opens`,
   `::keeps the head of an open run in place when the reader closes it while the view follows`,
+  `ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::moves the view only with the wheel in the docked panel while output streams`,
   `ui/src/features/sessions/trajectory/scroll-history.browser.test.tsx::keeps the view in place while older turns load above it`,
   `ui/src/features/sessions/trajectory/scroll-output.browser.test.tsx::shows New output under a held view, and a click on it follows again`,
   `ui/src/features/sessions/trajectory/console-state.test.tsx::brings back each open run, group and step detail through expand and collapse`,
@@ -3850,7 +3981,8 @@ account of the sessions screen in particular rests on reading
 behaviour of rule 61.
 
 The tests of `npm test` run in jsdom and measure no layout. The scroll
-rules (89 to 89e, 96 to 96g, 99f and 99h) are out of this gap: `npm run test:browser`
+rules (89 to 89e, 96 to 96g, 99f and 99h) and the layout parts of rules 120,
+121 and 125 to 127 are out of this gap: `npm run test:browser`
 proves them with real layout in Chromium and WebKit. No test measures the
 drop of a status fact in a browser (rule 99b): the jsdom tests give the
 widths, and the browser test of rule 89 only shows that both rows stay whole
