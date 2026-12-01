@@ -9854,3 +9854,23 @@ fn a_fitting_body_that_arrives_after_the_open_keeps_the_head_row() {
         );
     }
 }
+
+#[test]
+fn end_from_the_empty_input_box_drops_a_pending_open_while_the_steps_load() {
+    let mut app = app_with(a_run_and_turns_after(2, 0));
+    draw(&app, WIDTH, HEIGHT);
+    pressed(&mut app, vec![ctrl('o')]);
+    let reading = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        reading.iter().any(|row| row.contains("reading the steps…")),
+        "{reading:#?}"
+    );
+    app.frame(snap(2, a_run_and_turns_after(2, 5)));
+    draw(&app, WIDTH, HEIGHT);
+    app.event(key(KeyCode::End));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert!(
+        screen.iter().any(|row| row.contains("after 5")),
+        "{screen:#?}"
+    );
+}

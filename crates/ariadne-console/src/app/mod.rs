@@ -1436,6 +1436,7 @@ impl App {
             && self.input.is_empty()
             && self.question().is_none()
         {
+            self.unfold.replace(None);
             self.follow();
             return Action::None;
         }
