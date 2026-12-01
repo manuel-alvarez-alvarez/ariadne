@@ -179,7 +179,18 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The step's recommended option and a "(Recommended)" suffix (rule 38) both mark a choice so.
     Tests: `ariadne-console::app::tests::a_choice_titled_recommended_shows_the_tag_in_place_of_the_suffix`,
     `::the_live_picker_shows_the_agents_recommendation_reason`.
-    A question that is over is one folded row of what came of it: `▸ ✓ Answered · <answer>`, with each line of the answer after a separator, or `▸ ⊘ Declined` or `▸ ⊘ Cancelled`.
+    A question that is over is one folded row of what came of it: `▸ ✓ Answered · <header>: <answer>`, with each field of an accepted form after a separator, or `▸ ⊘ Declined` or `▸ ⊘ Cancelled`.
+    The header is the field's title, and where the question has no header or its title is empty, the question's first line. A field id such as `question_0` never shows in the row. A multi-select field keeps its picks beside its custom text.
+    A legacy answer with no structured values takes the same headers: a line that starts with a field's key or id takes that field's header in place of the key, and any other line takes the one field's header, else the question's first line.
+    Tests: `ariadne-console::app::tests::an_answered_question_row_shows_the_header_before_the_answer_and_no_field_id`,
+    `::an_answered_question_without_a_header_shows_its_question_text_before_the_answer`,
+    `::each_field_of_an_answered_question_row_shows_its_header_with_its_answer`,
+    `::a_structured_field_with_an_empty_title_shows_the_question_text_before_its_answer`,
+    `::an_answered_multi_select_row_keeps_its_picks_beside_the_custom_text`,
+    `::a_legacy_answer_text_row_shows_the_header_before_the_answer`,
+    `::a_legacy_answer_text_row_without_a_header_shows_the_question_text_before_the_answer`,
+    `::a_legacy_answer_text_row_never_shows_a_field_id`,
+    `::a_closed_form_draws_every_field_from_the_trajectory`.
     Enter or a click opens it to the whole question and its choices. An answered question then shows its answer as a User message, and a declined or a cancelled one shows one status line, `declined` or `cancelled`, in its body.
     The live question takes answers in its transcript picker (rules 38 and 48).
     Tests: `ariadne-console::app::tests::segments_show_whole_messages_and_a_separate_run_handle`,
@@ -552,6 +563,14 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
   `crates/ariadne-daemon/tests/it/trajectory.rs::a_closed_form_survives_a_daemon_trajectory_restart` checks fresh daemon HTTP state.
 - Terminal forms: `ariadne_console::app::tests::a_single_form_field_does_not_repeat_the_question_message`;
   `::reopened_forms_keep_multi_select_custom_fields_and_closed_states`;
+  `::an_answered_question_row_shows_the_header_before_the_answer_and_no_field_id`;
+  `::an_answered_question_without_a_header_shows_its_question_text_before_the_answer`;
+  `::each_field_of_an_answered_question_row_shows_its_header_with_its_answer`;
+  `::a_structured_field_with_an_empty_title_shows_the_question_text_before_its_answer`;
+  `::an_answered_multi_select_row_keeps_its_picks_beside_the_custom_text`;
+  `::a_legacy_answer_text_row_shows_the_header_before_the_answer`;
+  `::a_legacy_answer_text_row_without_a_header_shows_the_question_text_before_the_answer`;
+  `::a_legacy_answer_text_row_never_shows_a_field_id`;
   `::a_subagent_lane_uses_whole_messages_questions_and_run_folds`.
 - Desktop forms: `ui/src/features/sessions/trajectory/question-message.test.tsx`
   ("draws every field of a closed form from the trajectory alone", "reopens a %s form with multiple choices and its custom field");
