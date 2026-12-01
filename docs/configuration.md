@@ -277,7 +277,7 @@ host clones it and registers it. You do not do a manual step:
   `~/workspace` must be a real directory, not a symbolic link.
 - The host prepares each clone in its own `run/clones` directory under the
   Ariadne home, then moves it into `~/workspace`. If the two are on different
-  file systems, the host copies the clone into `~/workspace/.ariadne-clones`
+  file systems, the host copies the clone into `~/workspace/.ariadne+clones`
   first. Ariadne keeps the empty directories it prepares clones in, and
   reuses them.
 - For a forge host other than `github.com`, sign in `gh` to that host on the

@@ -545,14 +545,45 @@ struct Staging {
     root: Workspace,
     name: String,
     dir: OwnedFd,
+    /// The `checkout` directory this attempt holds in the slot, until it is
+    /// published: what Git writes goes in it.
+    checkout: Option<OwnedFd>,
+    /// The `known_hosts` file this attempt wrote in the slot.
+    keys: Option<OwnedFd>,
+}
+
+/// Whether the slot `dir` holds only what an attempt leaves: an empty
+/// `checkout` directory, and a `known_hosts` file.
+fn left_clean(dir: &OwnedFd) -> rustix::io::Result<bool> {
+    use rustix::fs::{AtFlags, FileType};
+    for entry in rustix::fs::Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name == b"." || name == b".." {
+            continue;
+        }
+        let found = rustix::fs::statat(dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)?;
+        let kind = FileType::from_raw_mode(found.st_mode);
+        let clean = match name {
+            b"checkout" => {
+                kind == FileType::Directory && is_empty(&open_directory(dir, "checkout")?)?
+            }
+            b"known_hosts" => kind == FileType::RegularFile,
+            _ => false,
+        };
+        if !clean {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl Staging {
     /// Take a staging directory for this attempt in `root`: the first slot
-    /// `.<repository>.ariadne-clone-<n>` that is a real directory, empty, and
-    /// free of another attempt's lock. A slot is made where none is there.
-    /// The attempt holds the slot's lock until it ends. A slot is never
-    /// removed, so no directory another process put at its name is lost.
+    /// `.<repository>.ariadne-clone-<n>` that is a real directory, free of
+    /// another attempt's lock, and holds only what an attempt leaves. A slot
+    /// is made where none is there. The attempt holds the slot's lock until
+    /// it ends, and its own empty `checkout` directory in it.
     fn make(root: Workspace, repository: &str) -> Result<Self, CloneRefusal> {
         let failed = |error: rustix::io::Errno| {
             CloneRefusal::Failed(format!(
@@ -575,11 +606,26 @@ impl Staging {
             {
                 continue;
             }
-            // What an attempt that did not end left is not this attempt's.
-            if !is_empty(&dir).map_err(failed)? {
+            // What an attempt that did not end left, or anything else, is
+            // not this attempt's: the slot stays as it is.
+            if !left_clean(&dir).map_err(failed)? {
                 continue;
             }
-            return Ok(Self { root, name, dir });
+            match rustix::fs::mkdirat(&dir, "checkout", rustix::fs::Mode::RWXU) {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                Err(error) => return Err(failed(error)),
+            }
+            let checkout = open_directory(&dir, "checkout").map_err(failed)?;
+            if !is_empty(&checkout).map_err(failed)? {
+                continue;
+            }
+            return Ok(Self {
+                root,
+                name,
+                dir,
+                checkout: Some(checkout),
+                keys: None,
+            });
         }
         Err(CloneRefusal::Failed(format!(
             "clone failed: no free staging directory in {}; remove the stale ones there, then retry",
@@ -608,11 +654,28 @@ impl Staging {
         self.root.path.join(&self.name)
     }
 
-    /// Write a new file at `relative` in this directory.
-    fn write(&self, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
+    /// Write `bytes` as the slot's `known_hosts`, and hold that file.
+    fn write_keys(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         use rustix::fs::{Mode, OFlags, openat};
         let file = openat(
             &self.dir,
+            "known_hosts",
+            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?;
+        rustix::fs::ftruncate(&file, 0)?;
+        let mut written = std::fs::File::from(file);
+        std::io::Write::write_all(&mut written, bytes)?;
+        self.keys = Some(written.into());
+        Ok(())
+    }
+
+    /// Write a new file at `relative` in the attempt's `checkout`.
+    fn write(&self, relative: &str, bytes: &[u8]) -> std::io::Result<()> {
+        use rustix::fs::{Mode, OFlags, openat};
+        let checkout = self.checkout.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        let file = openat(
+            checkout,
             relative,
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,
@@ -620,26 +683,42 @@ impl Staging {
         std::io::Write::write_all(&mut std::fs::File::from(file), bytes)
     }
 
-    /// Read the file at `relative` in this directory.
-    fn read(&self, relative: &str) -> std::io::Result<Vec<u8>> {
-        use rustix::fs::{Mode, OFlags, openat};
-        let file = openat(
-            &self.dir,
-            relative,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
+    /// Read the slot's `known_hosts` this attempt wrote.
+    fn read_keys(&self) -> std::io::Result<Vec<u8>> {
+        let keys = self.keys.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
         let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut std::fs::File::from(file), &mut bytes)?;
+        let mut file = std::fs::File::from(rustix::io::dup(keys)?);
+        std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(0))?;
+        std::io::Read::read_to_end(&mut file, &mut bytes)?;
         Ok(bytes)
     }
 
-    /// Remove what this attempt put in its staging directory, through its
-    /// descriptor, and free the slot. The slot itself stays, for a later
-    /// attempt: a name is never removed.
+    /// Whether the slot's `checkout` is still the directory this attempt
+    /// holds.
+    fn holds_checkout(&self) -> bool {
+        let Some(checkout) = &self.checkout else {
+            return false;
+        };
+        match (
+            rustix::fs::statat(&self.dir, "checkout", rustix::fs::AtFlags::SYMLINK_NOFOLLOW),
+            rustix::fs::fstat(checkout),
+        ) {
+            (Ok(now), Ok(then)) => same_file(&now, &then),
+            _ => false,
+        }
+    }
+
+    /// Undo what this attempt put in its slot, through its own descriptors:
+    /// empty its `checkout` unless it was published, and empty its
+    /// `known_hosts`. No name is removed, and no other entry is touched.
     fn remove(self) {
-        if let Err(error) = remove_tree(&self.dir) {
-            tracing::warn!(staging = %self.path().display(), %error, "cannot empty a staging directory");
+        if let Some(checkout) = &self.checkout
+            && let Err(error) = remove_tree(checkout)
+        {
+            tracing::warn!(staging = %self.path().display(), %error, "cannot empty a staging checkout");
+        }
+        if let Some(keys) = &self.keys {
+            let _ = rustix::fs::ftruncate(keys, 0);
         }
     }
 }
@@ -711,19 +790,20 @@ impl From<rustix::io::Errno> for Unpublished {
 }
 
 /// The directory of the workspace that holds the staging slots of a copy
-/// across file systems.
-const COPY_SLOTS: &str = ".ariadne-clones";
+/// across file systems. No repository name has a `+`, so no destination
+/// takes it (see [`workspace_destination`]).
+const COPY_SLOTS: &str = ".ariadne+clones";
 
 /// Publish the checkout of `staging` at `name` in `workspace`, then remove
 /// `staging`. One operation owns both, so the source is never removed while
 /// a copy of it runs.
 fn publish_owned(
-    staging: Staging,
+    mut staging: Staging,
     workspace: &Workspace,
     name: &str,
     rename: &Rename,
 ) -> Result<(), Unpublished> {
-    let published = publish_checkout(&staging, workspace, name, rename);
+    let published = publish_checkout(&mut staging, workspace, name, rename);
     staging.remove();
     published
 }
@@ -732,7 +812,7 @@ fn publish_owned(
 /// Where no rename crosses their file systems (`EXDEV`), copy it there
 /// first. The workspace must still be at its path before and after.
 fn publish_checkout(
-    staging: &Staging,
+    staging: &mut Staging,
     workspace: &Workspace,
     name: &str,
     rename: &Rename,
@@ -740,8 +820,12 @@ fn publish_checkout(
     if !workspace.unmoved() {
         return Err(Unpublished::Moved);
     }
+    if !staging.holds_checkout() {
+        return Err(Unpublished::Failed(rustix::io::Errno::STALE));
+    }
     match rename(&staging.dir, "checkout", &workspace.dir, name) {
-        Ok(()) => {}
+        // Published: it is no longer the attempt's to empty.
+        Ok(()) => staging.checkout = None,
         Err(rustix::io::Errno::XDEV) => copy_and_publish(staging, workspace, name, rename)?,
         Err(error) => return Err(error.into()),
     }
@@ -753,16 +837,21 @@ fn publish_checkout(
     Ok(())
 }
 
-/// Copy the checkout of `staging` into a staging directory of its own in the
-/// workspace, through descriptors only, then rename it to `name`. The copy's
-/// staging directory goes in each case.
+/// Copy the checkout of `staging` into a staging slot of its own on the file
+/// system of the workspace, through descriptors only, then rename it to
+/// `name`. The copy's slot is emptied in each case.
 fn copy_and_publish(
     staging: &Staging,
     workspace: &Workspace,
     name: &str,
     rename: &Rename,
 ) -> Result<(), Unpublished> {
-    // The slots of a copy are in one hidden directory of the workspace.
+    let from = staging
+        .checkout
+        .as_ref()
+        .ok_or(Unpublished::Failed(rustix::io::Errno::STALE))?;
+    // The slots of a copy are in one hidden directory of the workspace,
+    // whose name no repository can take.
     match rustix::fs::mkdirat(&workspace.dir, COPY_SLOTS, rustix::fs::Mode::RWXU) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => {}
         Err(error) => return Err(Unpublished::Failed(error)),
@@ -771,20 +860,27 @@ fn copy_and_publish(
         path: workspace.path.join(COPY_SLOTS),
         dir: open_directory(&workspace.dir, COPY_SLOTS)?,
     };
-    let copy =
+    let mut copy =
         Staging::make(target, name).map_err(|_| Unpublished::Failed(rustix::io::Errno::IO))?;
     let published = (|| {
-        let from = open_directory(&staging.dir, "checkout")?;
-        rustix::fs::mkdirat(&copy.dir, "checkout", rustix::fs::Mode::RWXU)?;
-        let to = open_directory(&copy.dir, "checkout")?;
-        copy_tree(&from, &to)?;
-        rustix::fs::fchmod(&to, exact_mode(rustix::fs::fstat(&from)?.st_mode))?;
+        let to = copy
+            .checkout
+            .as_ref()
+            .ok_or(Unpublished::Failed(rustix::io::Errno::STALE))?;
+        copy_tree(from, to)?;
+        rustix::fs::fchmod(to, exact_mode(rustix::fs::fstat(from)?.st_mode))?;
         if !workspace.unmoved() {
             return Err(Unpublished::Moved);
+        }
+        if !copy.holds_checkout() {
+            return Err(Unpublished::Failed(rustix::io::Errno::STALE));
         }
         rename(&copy.dir, "checkout", &workspace.dir, name)?;
         Ok(())
     })();
+    if published.is_ok() {
+        copy.checkout = None;
+    }
     copy.remove();
     published
 }
@@ -1018,7 +1114,7 @@ pub(crate) async fn clone_into_workspace(
     std::fs::create_dir_all(staging_root).map_err(|error| root_failed(error.to_string()))?;
     let root =
         Workspace::open(staging_root).map_err(|_| root_failed("no real directory".into()))?;
-    let staging = Staging::make(root, &request.name)?;
+    let mut staging = Staging::make(root, &request.name)?;
     let here = staging.here();
     let ssh = ssh_host(url);
     let trusting = ssh.is_some() && !known.is_empty();
@@ -1027,7 +1123,7 @@ pub(crate) async fn clone_into_workspace(
     let trusted = trusting.then(|| staging.path().join("known_hosts"));
     if trusting {
         staging
-            .write("known_hosts", format!("{known}\n").as_bytes())
+            .write_keys(format!("{known}\n").as_bytes())
             .map_err(|error| {
                 CloneRefusal::Failed(format!(
                     "clone failed: cannot write the trusted keys: {error}"
@@ -1139,8 +1235,8 @@ async fn keep(
             &ssh_command(ssh_bin, Some(&destination.join(".git/ariadne-known-hosts"))),
         ]);
         let configured = staging
-            .read("known_hosts")
-            .and_then(|keys| staging.write("checkout/.git/ariadne-known-hosts", &keys))
+            .read_keys()
+            .and_then(|keys| staging.write(".git/ariadne-known-hosts", &keys))
             .is_ok()
             && output(&mut config, Duration::from_secs(10)).await.is_some();
         if !configured {
@@ -1388,8 +1484,20 @@ mod tests {
             if name == COPY_SLOTS {
                 return slots_empty(&entry.path());
             }
-            name.contains(".ariadne-clone-")
-                && std::fs::read_dir(entry.path()).unwrap().count() == 0
+            name.contains(".ariadne-clone-") && slot_clean(&entry.path())
+        })
+    }
+
+    /// Whether the slot at `path` holds only an empty `checkout` and an
+    /// empty `known_hosts`, what an attempt leaves.
+    fn slot_clean(path: &Path) -> bool {
+        std::fs::read_dir(path).unwrap().all(|entry| {
+            let entry = entry.unwrap();
+            match entry.file_name().to_str().unwrap() {
+                "checkout" => std::fs::read_dir(entry.path()).unwrap().count() == 0,
+                "known_hosts" => std::fs::metadata(entry.path()).unwrap().len() == 0,
+                _ => false,
+            }
         })
     }
 
@@ -1552,7 +1660,60 @@ mod tests {
             std::fs::read_to_string(path.join("someone-else")).unwrap(),
             "keep"
         );
-        assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 0);
+        assert!(slot_clean(&moved), "{:?}", names(&moved));
+    }
+
+    /// Cleanup undoes only what the attempt put in its slot: a file that
+    /// another process puts there meanwhile stays.
+    #[test]
+    fn a_file_put_in_a_slot_by_another_process_stays_after_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let mut staging = Staging::make(Workspace::open(root.path()).unwrap(), "widgets").unwrap();
+        staging
+            .write_keys(b"github.com ssh-ed25519 AAAA\n")
+            .unwrap();
+        staging.write("left-by-git", b"x").unwrap();
+        let slot = root.path().join(&staging.name);
+        std::fs::write(slot.join("someone-else"), "keep").unwrap();
+        staging.remove();
+        assert_eq!(
+            std::fs::read_to_string(slot.join("someone-else")).unwrap(),
+            "keep"
+        );
+        assert_eq!(std::fs::read_dir(slot.join("checkout")).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::metadata(slot.join("known_hosts")).unwrap().len(),
+            0
+        );
+        // The slot is no longer only what an attempt leaves: no attempt takes it.
+        let next = Staging::make(Workspace::open(root.path()).unwrap(), "widgets").unwrap();
+        assert_ne!(next.name, staging_name(&slot));
+    }
+
+    fn staging_name(slot: &Path) -> String {
+        slot.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// A repository may be named like the copy's directory of slots of an
+    /// earlier design: the copy's directory takes a name no repository can.
+    #[test]
+    fn a_repository_named_like_a_slot_directory_is_published_across_file_systems() {
+        let stage = tempfile::tempdir().unwrap();
+        let place = tempfile::tempdir().unwrap();
+        let sources = tempfile::tempdir().unwrap();
+        let staging = staged_clone(stage.path(), sources.path());
+        let workspace = Workspace::open(place.path()).unwrap();
+        assert!(workspace_destination(place.path(), ".ariadne-clones").is_ok());
+        assert!(workspace_destination(place.path(), COPY_SLOTS).is_err());
+        publish_owned(
+            staging,
+            &workspace,
+            ".ariadne-clones",
+            &*across_devices(|| {}),
+        )
+        .unwrap();
+        let copied = place.path().join(".ariadne-clones");
+        assert_eq!(git(&copied, &["status", "--porcelain"]), "");
     }
 
     #[test]

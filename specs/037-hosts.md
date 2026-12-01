@@ -867,11 +867,15 @@ picker, the Hosts screen and one stream per host — is spec
      Publication checks that the workspace path still names the verified directory before the rename, after a
      copy, and after the rename. A changed path answers `409`, and nothing is registered.
      A staging directory is a slot `.<name>.ariadne-clone-<n>`: in `run/clones`, and for a copy in
-     `~/workspace/.ariadne-clones`. An attempt takes the first slot that is a real directory, is empty, and is
-     free of another attempt's exclusive `flock`, and makes the slot where none is there. It holds the lock
-     until it ends. Its cleanup removes only what it put in the slot, through the slot's descriptor. A slot is
-     never removed, so no directory that another process put at its name is lost. A full slot that an ended
-     daemon left stays as it is, and a later attempt takes another one.
+     `~/workspace/.ariadne+clones`. No repository name has a `+`, so that directory never takes a destination.
+     An attempt takes the first slot that is a real directory, is free of another attempt's exclusive `flock`,
+     and holds only what an attempt leaves: an empty `checkout` directory and a `known_hosts` file. It makes
+     the slot and its `checkout` where they are absent, holds the lock until it ends, and holds its `checkout`
+     and `known_hosts` open. Git clones into that `checkout`. Cleanup acts only through those descriptors: it
+     empties the attempt's `checkout`, unless it was published, and empties its `known_hosts`. No name is
+     removed, and no other entry of the slot is touched. A slot with anything else in it, such as what an ended
+     daemon or another process left, stays as it is, and a later attempt takes another slot.
+     Publication renames `checkout` only while that name still names the attempt's own directory.
      The clone is published with a rename that never replaces what is at the destination (`renameat2` with
      `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL` on macOS). Content that appeared there meanwhile answers `409`.
      A workspace path that names another directory once the clone ends answers `409`. Nothing is published.
@@ -930,6 +934,9 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts/clone.rs::tests::an_attempt_cut_off_ends_its_processes_and_removes_its_staging` proves the cut-off request.
   `hosts/clone.rs::tests::a_staging_directory_replaced_meanwhile_is_not_removed` proves the bound removal.
   `hosts/clone.rs::tests::a_staging_slot_is_taken_only_when_free_and_empty_and_never_removed` proves the slots.
+  `hosts/clone.rs::tests::a_file_put_in_a_slot_by_another_process_stays_after_cleanup` proves the cleanup bound.
+  `hosts/clone.rs::tests::a_repository_named_like_a_slot_directory_is_published_across_file_systems` proves
+  that the copy's directory of slots takes no destination.
   `hosts/clone.rs::tests::a_rename_across_file_systems_falls_back_to_a_copy_with_a_clean_checkout` proves the
   fallback on `EXDEV`, exact modes, links and a clean Git status, through a rename seam that answers `EXDEV`.
   `hosts/clone.rs::tests::a_workspace_moved_during_the_copy_is_not_published` proves the check after a copy.
