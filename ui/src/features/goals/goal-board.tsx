@@ -41,7 +41,6 @@ import {
   BOARD_CONTAINER,
   BOARD_LINE,
   boardDotsWidth,
-  HOST_HIDES,
   TaskRow,
   TOKEN_CELL,
   taskListQueryOptions,
@@ -132,7 +131,7 @@ export function GoalBoard({
   activeOnly?: boolean
   /** The title search, which narrows the tasks with no goal too. */
   query?: string
-  /** Name each goal's host, and each goal-less task's: the board shows more than one. */
+  /** Name each task row's host: the board shows more than one. */
   showHost?: boolean
   /** Drawn in place of the list once the board has read that it has nothing. */
   empty?: ReactNode
@@ -360,7 +359,6 @@ function GoalGroup({
       <GoalLine
         goal={goal}
         tasks={tasks}
-        showHost={showHost}
         orchestrator={orchestrator}
         collapsed={collapsed}
         refocus={refocus}
@@ -392,6 +390,7 @@ function GoalGroup({
               steps={goal.steps}
               attention={attention.byTask.get(task.id)}
               lastActivityAt={attention.lastActivity.get(task.id)}
+              showHost={showHost}
             />
             <AttentionBlocks items={attention.blocksByTask.get(task.id)} />
           </Fragment>
@@ -486,14 +485,13 @@ function GoalTitle({ goal, tasks }: { goal: HostRow<GoalDto>; tasks: TaskDto[] }
 
 /**
  * A goal's own line, shown at rest: the fold chevron, the title link, the
- * host, the status, what the caller puts in (a count or a summary) and the
+ * status, what the caller puts in (a count or a summary) and the
  * orchestrator's flag, then the tokens of the whole goal in the token column,
  * over its rows' own figures.
  */
 function GoalLine({
   goal,
   tasks,
-  showHost,
   orchestrator,
   collapsed,
   refocus,
@@ -502,7 +500,6 @@ function GoalLine({
 }: {
   goal: HostRow<GoalDto>
   tasks: TaskDto[]
-  showHost: boolean
   orchestrator?: SessionAttention
   collapsed: boolean
   refocus: RefObject<string | null>
@@ -521,7 +518,6 @@ function GoalLine({
       <div className="col-span-4 -ml-[3px] flex min-w-0 items-center gap-2 overflow-hidden py-[3px] pl-[3px] whitespace-nowrap">
         <FoldToggle goal={goal} collapsed={collapsed} refocus={refocus} onToggle={onToggle} />
         <GoalTitle goal={goal} tasks={tasks} />
-        {showHost ? <HostLabel host={goal.host} className={HOST_HIDES} /> : null}
         <StatusIcon icon={status.icon} label={status.label} tone={status.text} />
         {children}
         {orchestrator ? <SessionAttentionBadge size="sm" attention={orchestrator} /> : null}

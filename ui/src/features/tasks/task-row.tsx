@@ -83,9 +83,7 @@ const STEP_NAMES = "@max-[60rem]/board:[&_[data-step-name]]:hidden"
  */
 const STEP_DOTS = "[&_li:not([aria-current])]:shrink-0"
 const ACTIVITY_CELL = "col-start-7 pl-3 @max-[54rem]/board:hidden"
-/** The host hides with its column, on a row and on a goal's own line alike. */
-export const HOST_HIDES = "@max-[48rem]/board:hidden"
-const HOST_CELL = cn("col-start-3 max-w-[6.75rem] pl-3", HOST_HIDES)
+const HOST_CELL = "col-start-3 max-w-[6.75rem] pl-3 @max-[48rem]/board:hidden"
 const PR_CELL = "col-start-6 row-start-1 pl-3 @max-[42rem]/board:hidden"
 
 export function TaskRow({
@@ -106,8 +104,8 @@ export function TaskRow({
   /** The latest session activity of the task, as on the card. */
   lastActivityAt?: string | null
   /**
-   * Name the row's host also where it runs on that host itself, as a goal
-   * line names its goal's: a task with no goal has no goal line to do it.
+   * Name the row's host also where the task runs on that host itself, on a
+   * board that shows more than one host.
    */
   showHost?: boolean
 }) {
