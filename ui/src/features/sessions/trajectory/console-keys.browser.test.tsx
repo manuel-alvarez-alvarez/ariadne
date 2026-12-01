@@ -281,7 +281,7 @@ it("keeps the scroll place when an image opens at full size and closes", async (
   expectNear(place(), at)
 })
 
-it("keeps the scroll place when an edit opens its diff in a held view", async () => {
+it("shows an edit's diff from the first row under the sticky prompt when it does not fit, in a held view", async () => {
   const replies = stubDaemon()
   const turns = tallTurns(3)
   const base = aTurn()
@@ -322,8 +322,10 @@ it("keeps the scroll place when an edit opens its diff in a held view", async ()
     .poll(() => transcript().querySelector(`[data-step-detail="${edit.id}"] .cm-content`))
     .not.toBeNull()
   await frames()
-  expectNear(offset(row(edit)), at)
-  expectNear(transcript().scrollTop, top)
+  // The diff is taller than the view: the head moves up to the first row under the prompt.
+  expectNear(offset(row(edit)), cover())
+  expect(transcript().scrollTop).toBeGreaterThan(top)
+  expect(at).toBeGreaterThan(cover() + 1)
 })
 
 it("shows an edit in one column on a narrow pane, and its two sides next to each other on a wide one", async () => {

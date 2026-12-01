@@ -7,9 +7,21 @@
  * - In follow, the box stays at its end while output streams.
  * - In hold, the anchor block keeps its offset while content above or below
  *   it changes: older turns, a step that moves into its fold, a block that
- *   opens or closes. The macOS webview (WKWebView) has no CSS scroll
- *   anchoring, so the engine does it, and the box sets `overflow-anchor: none`
- *   so a browser that anchors by itself does not move the box as well.
+ *   closes. The macOS webview (WKWebView) has no CSS scroll anchoring, so the
+ *   engine does it, and the box sets `overflow-anchor: none` so a browser
+ *   that anchors by itself does not move the box as well.
+ * - A block that opens keeps its head where it is while its body fits under
+ *   it in the view. Else the view moves up by the least that shows the last
+ *   row of the body, and stops with the head on the first row of the view.
+ *
+ * Only the reader moves the view against the engine. A wheel turn or a key
+ * that moves up leaves follow before the box scrolls. A box that scrolls off
+ * the main thread, as WebKit's does, tells of the scroll after the next
+ * resize, and a pin to the end on that resize undid the reader's move. A
+ * move under 1 px, as a wheel turn at a zoom of 110%, did not count as a
+ * scroll, and the next resize pinned the end too. The engine writes the
+ * offset only where it is 1 px or more from where it must be: a write of the
+ * same offset drops the part of a pixel that the reader moved.
  *
  * The engine measures only when a block resizes, as its `ResizeObserver` on
  * the box, the rows and each block tells, and on the reader's scroll; never
@@ -45,6 +57,12 @@ const KEYED = KEYED_ATTRIBUTES.map((name) => `[${name}]`).join(",")
  * its earlier messages load inside it, above the part the reader reads.
  */
 const BLOCKS = `${KEYED},[data-turn-id] > *`
+
+/**
+ * The block of a head that opens, the head with its body: an item of the
+ * transcript, else its turn, as for the row that reads the steps of a turn.
+ */
+const OPENED = "[data-item],[data-turn-id]"
 
 /**
  * The distance from the end, in CSS pixels, that counts as the end for a move
@@ -122,6 +140,11 @@ function find(root: Element, key: string): Element | null {
   return root.querySelector(`[${key.slice(0, at)}="${CSS.escape(key.slice(at + 1))}"]`)
 }
 
+/** The top of `box` in the window, and the window pixels in one pixel of its offset. */
+function frameOf(box: HTMLElement, rect: DOMRect): { top: number; scale: number } {
+  return { top: rect.top, scale: box.offsetHeight > 0 ? rect.height / box.offsetHeight : 1 }
+}
+
 export class ScrollEngine {
   private box: HTMLElement | null = null
   private content: HTMLElement | null = null
@@ -141,8 +164,12 @@ export class ScrollEngine {
   private height = 0
   /** The height of the spacer under the rows. */
   private room = 0
-  /** The top of the box in the window, while one measure runs. */
-  private top0: number | null = null
+  /**
+   * The top of the box in the window, and the window pixels in one pixel of
+   * the box's offset, while one measure runs. A CSS zoom around the box makes
+   * the two pixels differ in Chromium.
+   */
+  private frame: { top: number; scale: number } | null = null
   /** The height of the rows under the view after the last measure. */
   private under = 0
   /** The next resize comes from the stream, and can be new output. */
@@ -158,6 +185,10 @@ export class ScrollEngine {
   private notes = 0
   /** A held head waits for the rows its block loads: a box that fits does not follow. */
   private headHeld = false
+  /** The held head is of a block that opened: the view shows as much of its body as it can. */
+  private opening = false
+  /** The reader moved while a kept place waited: the reader's place wins over it. */
+  private readerFirst = false
   /**
    * A kept place waits for the pane to load back to it (`restore`): until
    * then a measure and a scroll leave the place alone.
@@ -233,6 +264,8 @@ export class ScrollEngine {
     this.anchor = null
     this.revealing = null
     this.headHeld = false
+    this.opening = false
+    this.readerFirst = false
     const following = readViewState(key).following
     this.waiting = !following
     this.set({ following, newOutput: false })
@@ -303,10 +336,12 @@ export class ScrollEngine {
   /** Return to follow: the view goes to the end and stays there. */
   follow() {
     this.waiting = false
+    this.readerFirst = false
     this.streamed = false
     this.anchor = null
     this.revealing = null
     this.headHeld = false
+    this.opening = false
     this.set({ following: true, newOutput: false })
     this.pin()
     this.under = this.measureUnder()
@@ -315,10 +350,48 @@ export class ScrollEngine {
 
   /**
    * Hold a block where it shows now, by its element or its key, as the
-   * reader opens or closes it: its head keeps its place while it changes.
+   * reader closes it: its head keeps its place while it changes.
    */
   hold(block: Element | string) {
-    this.top0 = null
+    this.holdHead(block, false)
+  }
+
+  /**
+   * Hold the head of a block that the reader opens: the head keeps its place
+   * while the body fits under it in the view. A body that does not fit moves
+   * the view up until its last row shows, or until the head is on the first
+   * row of the view. A body that loads later does the same, until the reader
+   * moves the view.
+   */
+  open(head: Element) {
+    this.holdHead(head, true)
+  }
+
+  /**
+   * The reader's own input on the box, before the box scrolls it: a wheel
+   * turn or a key, `up` where it moves the view up. A move up leaves follow
+   * at once. Any input ends a wait for a kept place: the reader's place wins.
+   */
+  input(up: boolean) {
+    this.frame = null
+    const box = this.box
+    if (!box || box.clientHeight === 0) return
+    if (this.waiting) {
+      this.waiting = false
+      this.readerFirst = true
+    }
+    this.headHeld = false
+    this.opening = false
+    this.revealing = null
+    if (!up || !this.current.following || box.scrollTop <= 0) return
+    this.set({ ...this.current, following: false })
+    this.pickAnchor()
+    this.under = this.measureUnder()
+    this.keep()
+  }
+
+  private holdHead(block: Element | string, opening: boolean) {
+    this.frame = null
     const box = this.box
     if (!box) return
     const node = typeof block === "string" ? find(box, block) : block
@@ -327,6 +400,7 @@ export class ScrollEngine {
     this.streamed = false
     this.revealing = null
     this.headHeld = true
+    this.opening = opening
     this.anchor = this.anchorAt(node)
     if (this.current.following) this.under = this.measureUnder()
     this.set({ ...this.current, following: false })
@@ -342,6 +416,7 @@ export class ScrollEngine {
    */
   reveal(key: string, shown?: (node: Element) => void, near = false) {
     this.waiting = false
+    this.opening = false
     this.revealing = { key, shown, near }
     this.set({ ...this.current, following: false })
     this.measure()
@@ -354,10 +429,11 @@ export class ScrollEngine {
    */
   covered(height: number) {
     const anchor = this.anchor
-    if (this.current.following || !anchor?.revealed || !anchor.node) return
-    this.top0 = null
+    if (this.current.following || !(anchor?.revealed || this.opening) || !anchor?.node) return
+    this.frame = null
     if (this.offsetOf(anchor.node) >= height) return
-    anchor.offset = height + SHOWN_AT_PX
+    // An opened head goes on the first row under the cover, as a move up stops there.
+    anchor.offset = this.opening ? height : height + SHOWN_AT_PX
     anchor.keyOffset = anchor.offset
     anchor.share = undefined
     this.measure()
@@ -395,8 +471,8 @@ export class ScrollEngine {
     if (!named)
       return { following: false, scrollTop, anchor: { key: anchor.key, offset: anchor.keyOffset } }
     const rect = named.getBoundingClientRect()
-    const offset = rect.top - this.boxTop()
-    const height = rect.height
+    const offset = this.toBox(rect.top - this.boxFrame().top)
+    const height = this.toBox(rect.height)
     const share = offset < 0 && height > 0 ? Math.min(1, -offset / height) : undefined
     return { following: false, scrollTop, anchor: { key: anchor.key, offset, share } }
   }
@@ -407,11 +483,16 @@ export class ScrollEngine {
    * yet, still shows once it is: the reader's request comes after the place.
    */
   restore(place: ScrollPlace) {
+    // The reader moved while the place waited: the reader's place stays.
+    if (this.readerFirst) {
+      this.readerFirst = false
+      return
+    }
     const asked = this.revealing
     if (asked) {
       this.revealing = null
       this.restore(place)
-      this.reveal(asked.key, asked.shown)
+      this.reveal(asked.key, asked.shown, asked.near)
       return
     }
     if (place.following) {
@@ -422,6 +503,7 @@ export class ScrollEngine {
     this.waiting = false
     this.streamed = false
     this.headHeld = false
+    this.opening = false
     this.revealing = null
     this.set({ following: false, newOutput: false })
     if (box) this.scrollTo(place.scrollTop)
@@ -461,7 +543,7 @@ export class ScrollEngine {
 
   /** A block resized, or the box did: put the place back. */
   private measure() {
-    this.top0 = null
+    this.frame = null
     const box = this.box
     if (!box) return
     // A block asked for is marked once it is drawn, as a box out of view.
@@ -490,9 +572,10 @@ export class ScrollEngine {
       if (anchor?.node) {
         if (streamed) anchor.share = undefined
         if (anchor.share !== undefined) {
-          anchor.offset = -anchor.share * anchor.node.getBoundingClientRect().height
+          anchor.offset = -anchor.share * this.toBox(anchor.node.getBoundingClientRect().height)
           anchor.keyOffset = anchor.offset
         }
+        if (this.opening) anchor.offset = this.openedAt(anchor.node, anchor.offset)
         const want = box.scrollTop + this.offsetOf(anchor.node) - anchor.offset
         const end = box.scrollHeight - this.room - box.clientHeight
         this.setRoom(Math.max(0, Math.ceil(want - end)))
@@ -525,12 +608,13 @@ export class ScrollEngine {
 
   /** The reader moved the box, `up` where the move leaves follow. */
   private readerMoved(up: boolean) {
-    this.top0 = null
+    this.frame = null
     const box = this.box
     if (!box) return
     this.top = box.scrollTop
     this.height = box.scrollHeight
     this.headHeld = false
+    this.opening = false
     this.revealing = null
     // A move down that ends near the end follows: the end of a box can round
     // to a whole pixel on either side of it.
@@ -556,7 +640,7 @@ export class ScrollEngine {
     const content = this.content
     if (!box || !content) return
     const rect = box.getBoundingClientRect()
-    this.top0 = rect.top
+    this.frame = frameOf(box, rect)
     // The block under what covers the top of the box holds the place.
     const line = rect.top + this.inset()
     const x = rect.left + rect.width / 2
@@ -611,15 +695,16 @@ export class ScrollEngine {
   private nearOffset(node: Element): number {
     const box = this.box
     if (!box) return SHOWN_AT_PX
-    this.top0 = null
+    this.frame = null
     const inset = this.inset()
     const rect = node.getBoundingClientRect()
-    const top = rect.top - this.boxTop()
+    const top = this.toBox(rect.top - this.boxFrame().top)
     const view = box.clientHeight
-    const tall = rect.height > view - inset - 2 * SHOWN_AT_PX
-    if (top >= inset && top < view && (top + rect.height <= view || tall)) return top
+    const height = this.toBox(rect.height)
+    const tall = height > view - inset - 2 * SHOWN_AT_PX
+    if (top >= inset && top < view && (top + height <= view || tall)) return top
     if (top < inset || tall) return inset + SHOWN_AT_PX
-    return view - rect.height - SHOWN_AT_PX
+    return view - height - SHOWN_AT_PX
   }
 
   /**
@@ -633,7 +718,7 @@ export class ScrollEngine {
     if (!box || !content) return null
     const rect = box.getBoundingClientRect()
     // `topOf` reads from this top, so a caller measures no box again.
-    this.top0 = rect.top
+    this.frame = frameOf(box, rect)
     const line = rect.top + this.inset()
     const x = rect.left + rect.width / 2
     if (typeof document.elementFromPoint === "function") {
@@ -699,16 +784,24 @@ export class ScrollEngine {
   }
 
   private offsetOf(node: Element): number {
-    return node.getBoundingClientRect().top - this.boxTop()
+    return this.toBox(node.getBoundingClientRect().top - this.boxFrame().top)
+  }
+
+  /** A length in window pixels, in pixels of the box's offset. */
+  private toBox(length: number): number {
+    return length / this.boxFrame().scale
   }
 
   /**
-   * The top of the box in the window, read once for each measure: a scroll of
-   * the box moves its rows, not the box.
+   * The top of the box in the window and its scale, read once for each
+   * measure: a scroll of the box moves its rows, not the box.
    */
-  private boxTop(): number {
-    if (this.top0 === null) this.top0 = this.box?.getBoundingClientRect().top ?? 0
-    return this.top0
+  private boxFrame(): { top: number; scale: number } {
+    if (this.frame === null) {
+      const box = this.box
+      this.frame = box ? frameOf(box, box.getBoundingClientRect()) : { top: 0, scale: 1 }
+    }
+    return this.frame
   }
 
   /**
@@ -728,16 +821,50 @@ export class ScrollEngine {
     return box ? box.scrollHeight - box.clientHeight - box.scrollTop : 0
   }
 
+  /**
+   * The offset of the head of a block that opened, from `at`, where it was:
+   * the least move up that shows the last row of the block, and never above
+   * the first row of the view.
+   */
+  private openedAt(head: Element, at: number): number {
+    const box = this.box
+    const block = head.closest("[data-section]") === head ? head : head.closest(OPENED)
+    if (!box || !block || !box.contains(block)) return at
+    const tall = this.toBox(block.getBoundingClientRect().bottom - head.getBoundingClientRect().top)
+    return Math.min(at, Math.max(this.inset(), box.clientHeight - tall))
+  }
+
+  /** The height of the spacer that shows in the view: the rest of it is out of view. */
+  private roomInView(): number {
+    const box = this.box
+    if (!box) return 0
+    const rows = box.scrollHeight - this.room
+    return Math.min(this.room, Math.max(0, Math.ceil(box.scrollTop + box.clientHeight - rows)))
+  }
+
+  /**
+   * Go to the end. A spacer in view stays, so the view does not move back:
+   * the next output fills it first.
+   */
   private pin() {
     const box = this.box
     if (!box) return
-    this.setRoom(0)
-    this.scrollTo(box.scrollHeight)
+    this.setRoom(this.roomInView())
+    if (this.gap() >= SAME_PX) this.scrollTo(box.scrollHeight)
+    else this.height = box.scrollHeight
   }
 
+  /**
+   * Move the box to `top`, where it is 1 px or more from it. A smaller move
+   * is the box rounding its offset: a write would only drop the part of a
+   * pixel that the reader moved, and the kept offset stays, so the reader's
+   * moves add up to a scroll.
+   */
   private scrollTo(top: number) {
     const box = this.box
     if (!box) return
+    this.height = box.scrollHeight
+    if (Math.abs(top - box.scrollTop) < SAME_PX) return
     box.scrollTop = top
     this.top = box.scrollTop
     this.height = box.scrollHeight
