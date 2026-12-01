@@ -869,12 +869,14 @@ picker, the Hosts screen and one stream per host — is spec
      A staging directory is a slot `.<name>.ariadne-clone-<n>`: in `run/clones`, and for a copy in
      `~/workspace/.ariadne+clones`. No repository name has a `+`, so that directory never takes a destination.
      An attempt takes the first slot that is a real directory, is free of another attempt's exclusive `flock`,
-     and holds only what an attempt leaves: an empty `checkout` directory and a `known_hosts` file. It makes
-     the slot and its `checkout` where they are absent, holds the lock until it ends, and holds its `checkout`
-     and `known_hosts` open. Git clones into that `checkout`. Cleanup acts only through those descriptors: it
-     empties the attempt's `checkout`, unless it was published, and empties its `known_hosts`. No name is
-     removed, and no other entry of the slot is touched. A slot with anything else in it, such as what an ended
-     daemon or another process left, stays as it is, and a later attempt takes another slot.
+     and holds only what an attempt leaves: an empty `checkout` directory and an empty `keys` directory. It
+     makes the slot and those two directories where they are absent, holds the lock until it ends, and holds
+     both directories open. Git clones into that `checkout`. The `known_hosts` lines go to `keys/known_hosts`,
+     a new file that the attempt makes with `O_EXCL`. Cleanup acts only through the two held directories: it
+     empties `keys`, and `checkout` unless it was published. It unlinks their entries and never truncates a
+     file, so a file that another name links to keeps its data. No name of the slot is removed, and no other
+     entry of it is touched. A slot with anything else in it, such as what an ended daemon or another process
+     left, stays as it is, and a later attempt takes another slot.
      Publication renames `checkout` only while that name still names the attempt's own directory.
      The clone is published with a rename that never replaces what is at the destination (`renameat2` with
      `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL` on macOS). Content that appeared there meanwhile answers `409`.
@@ -935,6 +937,7 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts/clone.rs::tests::a_staging_directory_replaced_meanwhile_is_not_removed` proves the bound removal.
   `hosts/clone.rs::tests::a_staging_slot_is_taken_only_when_free_and_empty_and_never_removed` proves the slots.
   `hosts/clone.rs::tests::a_file_put_in_a_slot_by_another_process_stays_after_cleanup` proves the cleanup bound.
+  `hosts/clone.rs::tests::a_key_file_the_attempt_did_not_make_keeps_its_data` proves the exclusive key file.
   `hosts/clone.rs::tests::a_repository_named_like_a_slot_directory_is_published_across_file_systems` proves
   that the copy's directory of slots takes no destination.
   `hosts/clone.rs::tests::a_rename_across_file_systems_falls_back_to_a_copy_with_a_clean_checkout` proves the

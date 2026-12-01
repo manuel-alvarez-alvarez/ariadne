@@ -1920,16 +1920,13 @@ async fn a_workspace_replaced_during_the_clone_is_not_followed() {
     let clones = far.launcher.cfg.run_dir.join("clones");
     eventually(TIMEOUT, "the staging directory emptied", || async {
         std::fs::read_dir(&clones).unwrap().all(|slot| {
-            // What an attempt leaves: an empty `checkout`, an empty `known_hosts`.
+            // What an attempt leaves: an empty `checkout` and an empty `keys`.
             std::fs::read_dir(slot.unwrap().path())
                 .unwrap()
                 .all(|entry| {
                     let entry = entry.unwrap();
-                    match entry.file_name().to_str().unwrap() {
-                        "checkout" => std::fs::read_dir(entry.path()).unwrap().count() == 0,
-                        "known_hosts" => std::fs::metadata(entry.path()).unwrap().len() == 0,
-                        _ => false,
-                    }
+                    matches!(entry.file_name().to_str().unwrap(), "checkout" | "keys")
+                        && std::fs::read_dir(entry.path()).unwrap().count() == 0
                 })
         })
     })

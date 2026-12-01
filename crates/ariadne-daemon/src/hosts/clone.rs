@@ -548,12 +548,14 @@ struct Staging {
     /// The `checkout` directory this attempt holds in the slot, until it is
     /// published: what Git writes goes in it.
     checkout: Option<OwnedFd>,
-    /// The `known_hosts` file this attempt wrote in the slot.
+    /// The `keys` directory this attempt holds in the slot, empty when taken.
+    keys_dir: OwnedFd,
+    /// The `known_hosts` file this attempt made in its `keys` directory.
     keys: Option<OwnedFd>,
 }
 
 /// Whether the slot `dir` holds only what an attempt leaves: an empty
-/// `checkout` directory, and a `known_hosts` file.
+/// `checkout` directory and an empty `keys` directory.
 fn left_clean(dir: &OwnedFd) -> rustix::io::Result<bool> {
     use rustix::fs::{AtFlags, FileType};
     for entry in rustix::fs::Dir::read_from(dir)? {
@@ -565,10 +567,9 @@ fn left_clean(dir: &OwnedFd) -> rustix::io::Result<bool> {
         let found = rustix::fs::statat(dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)?;
         let kind = FileType::from_raw_mode(found.st_mode);
         let clean = match name {
-            b"checkout" => {
-                kind == FileType::Directory && is_empty(&open_directory(dir, "checkout")?)?
+            b"checkout" | b"keys" => {
+                kind == FileType::Directory && is_empty(&open_directory(dir, entry.file_name())?)?
             }
-            b"known_hosts" => kind == FileType::RegularFile,
             _ => false,
         };
         if !clean {
@@ -611,19 +612,27 @@ impl Staging {
             if !left_clean(&dir).map_err(failed)? {
                 continue;
             }
-            match rustix::fs::mkdirat(&dir, "checkout", rustix::fs::Mode::RWXU) {
-                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-                Err(error) => return Err(failed(error)),
+            let mut held = Vec::new();
+            for part in ["checkout", "keys"] {
+                match rustix::fs::mkdirat(&dir, part, rustix::fs::Mode::RWXU) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+                    Err(error) => return Err(failed(error)),
+                }
+                let part = open_directory(&dir, part).map_err(failed)?;
+                if !is_empty(&part).map_err(failed)? {
+                    break;
+                }
+                held.push(part);
             }
-            let checkout = open_directory(&dir, "checkout").map_err(failed)?;
-            if !is_empty(&checkout).map_err(failed)? {
+            let (Some(keys_dir), Some(checkout)) = (held.pop(), held.pop()) else {
                 continue;
-            }
+            };
             return Ok(Self {
                 root,
                 name,
                 dir,
                 checkout: Some(checkout),
+                keys_dir,
                 keys: None,
             });
         }
@@ -654,20 +663,25 @@ impl Staging {
         self.root.path.join(&self.name)
     }
 
-    /// Write `bytes` as the slot's `known_hosts`, and hold that file.
+    /// Make `keys/known_hosts` in the slot with `bytes`, as a new file of
+    /// this attempt's own, and hold it.
     fn write_keys(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         use rustix::fs::{Mode, OFlags, openat};
         let file = openat(
-            &self.dir,
+            &self.keys_dir,
             "known_hosts",
-            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,
         )?;
-        rustix::fs::ftruncate(&file, 0)?;
         let mut written = std::fs::File::from(file);
         std::io::Write::write_all(&mut written, bytes)?;
         self.keys = Some(written.into());
         Ok(())
+    }
+
+    /// The path `ssh` reads the keys of this attempt from.
+    fn keys_path(&self) -> PathBuf {
+        self.path().join("keys").join("known_hosts")
     }
 
     /// Write a new file at `relative` in the attempt's `checkout`.
@@ -708,17 +722,18 @@ impl Staging {
         }
     }
 
-    /// Undo what this attempt put in its slot, through its own descriptors:
-    /// empty its `checkout` unless it was published, and empty its
-    /// `known_hosts`. No name is removed, and no other entry is touched.
+    /// Undo what this attempt put in its slot, through the directories it
+    /// holds: empty its `checkout` unless it was published, and its `keys`.
+    /// Entries in them are unlinked, never truncated, so a file another name
+    /// links to keeps its data. No name of the slot is removed, and no other
+    /// entry of it is touched.
     fn remove(self) {
-        if let Some(checkout) = &self.checkout
-            && let Err(error) = remove_tree(checkout)
-        {
-            tracing::warn!(staging = %self.path().display(), %error, "cannot empty a staging checkout");
-        }
-        if let Some(keys) = &self.keys {
-            let _ = rustix::fs::ftruncate(keys, 0);
+        let mut held = vec![&self.keys_dir];
+        held.extend(self.checkout.as_ref());
+        for dir in held {
+            if let Err(error) = remove_tree(dir) {
+                tracing::warn!(staging = %self.path().display(), %error, "cannot empty a staging directory");
+            }
         }
     }
 }
@@ -1120,7 +1135,7 @@ pub(crate) async fn clone_into_workspace(
     let trusting = ssh.is_some() && !known.is_empty();
     // `ssh` reads the keys by path once Git runs it: the path in the private
     // staging root. Written through the descriptor.
-    let trusted = trusting.then(|| staging.path().join("known_hosts"));
+    let trusted = trusting.then(|| staging.keys_path());
     if trusting {
         staging
             .write_keys(format!("{known}\n").as_bytes())
@@ -1489,15 +1504,12 @@ mod tests {
     }
 
     /// Whether the slot at `path` holds only an empty `checkout` and an
-    /// empty `known_hosts`, what an attempt leaves.
+    /// empty `keys`, what an attempt leaves.
     fn slot_clean(path: &Path) -> bool {
         std::fs::read_dir(path).unwrap().all(|entry| {
             let entry = entry.unwrap();
-            match entry.file_name().to_str().unwrap() {
-                "checkout" => std::fs::read_dir(entry.path()).unwrap().count() == 0,
-                "known_hosts" => std::fs::metadata(entry.path()).unwrap().len() == 0,
-                _ => false,
-            }
+            matches!(entry.file_name().to_str().unwrap(), "checkout" | "keys")
+                && std::fs::read_dir(entry.path()).unwrap().count() == 0
         })
     }
 
@@ -1681,13 +1693,42 @@ mod tests {
             "keep"
         );
         assert_eq!(std::fs::read_dir(slot.join("checkout")).unwrap().count(), 0);
-        assert_eq!(
-            std::fs::metadata(slot.join("known_hosts")).unwrap().len(),
-            0
-        );
+        assert_eq!(std::fs::read_dir(slot.join("keys")).unwrap().count(), 0);
         // The slot is no longer only what an attempt leaves: no attempt takes it.
         let next = Staging::make(Workspace::open(root.path()).unwrap(), "widgets").unwrap();
         assert_ne!(next.name, staging_name(&slot));
+    }
+
+    /// A slot that holds a key file the attempt did not make is not taken,
+    /// and that file and each other name linked to it keep their data.
+    #[test]
+    fn a_key_file_the_attempt_did_not_make_keeps_its_data() {
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let theirs = elsewhere.path().join("known_hosts");
+        std::fs::write(&theirs, "theirs\n").unwrap();
+        let first = root.path().join(".widgets.ariadne-clone-0/keys");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::hard_link(&theirs, first.join("known_hosts")).unwrap();
+        let second = root.path().join(".widgets.ariadne-clone-1");
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::hard_link(&theirs, second.join("known_hosts")).unwrap();
+
+        let mut staging = Staging::make(Workspace::open(root.path()).unwrap(), "widgets").unwrap();
+        assert_eq!(staging.name, ".widgets.ariadne-clone-2");
+        staging
+            .write_keys(b"github.com ssh-ed25519 AAAA\n")
+            .unwrap();
+        staging.remove();
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs\n");
+        assert_eq!(
+            std::fs::read_to_string(first.join("known_hosts")).unwrap(),
+            "theirs\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(second.join("known_hosts")).unwrap(),
+            "theirs\n"
+        );
     }
 
     fn staging_name(slot: &Path) -> String {
