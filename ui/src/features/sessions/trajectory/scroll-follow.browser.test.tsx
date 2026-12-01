@@ -175,15 +175,18 @@ it("follows again once the reader scrolls back to the end", async () => {
   expect(fromEnd()).toBeLessThan(1)
 })
 
-it("keeps following output after scrolling back to the end manually", async () => {
+it("follows again when the reader reaches the end as a running tool adds a row", async () => {
   const { running } = await runningSession()
   await scrollBy(-300)
   expect(jump()).not.toBeNull()
 
+  // The reader reaches the end, and a step of the running tool arrives before
+  // the box tells of the scroll: the end moves past where the reader stopped.
   const box = transcript()
   box.scrollTop = box.scrollHeight
-  await frames()
+  await streamStep(running)
   expect(jump()).toBeNull()
+  expect(fromEnd()).toBeLessThan(1)
 
   for (let index = 0; index < 3; index += 1) {
     await streamStep(running)

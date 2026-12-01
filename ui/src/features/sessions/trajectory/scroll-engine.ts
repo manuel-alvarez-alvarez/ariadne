@@ -475,11 +475,6 @@ export class ScrollEngine {
     // A move up as the rows resize can be the box that rounds its end again:
     // it leaves follow only away from the end.
     const top = box.scrollTop
-    // A scroll back to the exact end can arrive with a stale ResizeObserver
-    // snapshot; recognize the reader's end position before restoring anchors.
-    if (!this.current.following && top > this.top && this.gap() < END_SLACK_PX) {
-      this.readerMoved(false)
-    }
     if (Math.abs(top - this.top) >= SAME_PX && !this.clamped(top))
       this.readerMoved(top < this.top && this.gap() >= END_SLACK_PX)
     const streamed = this.streamed
@@ -533,13 +528,17 @@ export class ScrollEngine {
     this.top0 = null
     const box = this.box
     if (!box) return
+    // The end the reader scrolled to: rows that the stream grew in the same
+    // frame, as a running tool's output, move the end of the box past it.
+    const was = this.height - box.clientHeight - box.scrollTop
     this.top = box.scrollTop
     this.height = box.scrollHeight
     this.headHeld = false
     this.revealing = null
     // A move down that ends near the end follows: the end of a box can round
     // to a whole pixel on either side of it.
-    if (!up && this.gap() < END_SLACK_PX) {
+    const end = this.gap() < END_SLACK_PX || Math.abs(was) < END_SLACK_PX
+    if (!up && end) {
       this.anchor = null
       this.set({ following: true, newOutput: false })
       this.pin()

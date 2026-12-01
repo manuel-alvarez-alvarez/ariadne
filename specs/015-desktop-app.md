@@ -2036,14 +2036,17 @@ history and the `?` overlay (rules 120 to 124).
     asks for the end. A scroll that the box has not reported yet when output
     arrives leaves follow too, where it is 2 CSS pixels or more from the end.
     The view follows again when the reader scrolls down to less than 2 CSS
-    pixels from the end, or when the rows fit the box
+    pixels from the end, or when the rows fit the box. That end is the end
+    the reader scrolled to: rows that grow in the same frame, as the output of
+    a running tool, do not keep the view in hold
     (`ui/src/features/sessions/trajectory/scroll-follow.browser.test.tsx::leaves follow when the reader scrolls up by one whole pixel`,
     `::leaves follow when the reader scrolls up as the rows under the view shrink`,
     `::leaves follow when the reader scrolls up by two pixels`,
     `::leaves follow when the wheel turns up`,
     `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
     `::keeps following where a zoom rounds the end of the box`,
-    `::follows again once the reader scrolls back to the end`).
+    `::follows again once the reader scrolls back to the end`,
+    `::follows again when the reader reaches the end as a running tool adds a row`).
 96c. In hold, the anchor is the deepest block or part of a turn that crosses
     the top edge of the box when the reader scrolls. A block is a row with a
     `data-step-detail`, `data-step-group`, `data-step-id`, `data-run-id` or
