@@ -3,7 +3,7 @@
 /**
  * The repositories screen against a stubbed daemon.
  *
- * The table is three columns straight off the DTO, and the one thing about it
+ * The table is five data columns, and the one thing about it
  * worth asserting is that the path leaves with the user: it is shown cut short
  * to fit its column, and it is the *whole* path that has to reach the
  * clipboard. How short is the other half of that, and it is a layout the rows
@@ -103,12 +103,19 @@ describe("RepositoriesPage", () => {
     // The paths are truncated in the middle, so each one is on screen as two
     // halves under the title that carries it whole.
     expect(await screen.findByTitle(ARIADNE.path)).toBeDefined()
-    expect(screen.getByText("main")).toBeDefined()
+    expect(screen.getByTitle("main")).toBeDefined()
     expect(screen.getByText("The orchestrator itself.")).toBeDefined()
     expect(screen.getByTitle(SANDBOX.path)).toBeDefined()
     expect(screen.getByText("no description")).toBeDefined()
     expect(screen.getByText("Auto")).toBeDefined()
     expect(screen.getByText("Learn")).toBeDefined()
+    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "Repository",
+      "Forge",
+      "Setup",
+      "Description",
+      "Actions",
+    ])
     expect(screen.queryByText("2 repositories")).toBeNull()
   })
 
@@ -116,7 +123,7 @@ describe("RepositoriesPage", () => {
     const user = userEvent.setup({ delay: null })
     const { location } = renderScreen(<RepositoriesPage />)
 
-    expect(await screen.findByRole("columnheader", { name: "Workflow" })).toBeDefined()
+    expect(await screen.findByRole("columnheader", { name: "Setup" })).toBeDefined()
     expect(await screen.findByRole("link", { name: ARIADNE.default_workflow })).toBeDefined()
 
     await user.click(screen.getByRole("link", { name: SANDBOX.default_workflow }))
@@ -323,7 +330,7 @@ describe("RepositoriesPage", () => {
     expect(screen.queryByTitle("The tunnel could not be read")).toBeNull()
   })
 
-  it("shows the forge each remote is on over two lines, and whether it is enabled", async () => {
+  it("shows the forge each remote is on, whether it is enabled, and its webhook in one cell", async () => {
     stubDaemon([
       { ...ARIADNE, forge: aForge({ enabled: true, login: "octocat" }) },
       { ...SANDBOX, forge: aForge({ name: "sandbox" }) },
@@ -333,17 +340,25 @@ describe("RepositoriesPage", () => {
 
     expect(await screen.findByRole("columnheader", { name: "Forge" })).toBeDefined()
     const enabled = await screen.findByTitle("github.com/acme/widgets")
-    expect([...enabled.children].map((line) => line.textContent)).toEqual([
-      "GitHub",
-      "acme/widgets",
-    ])
+    expect(enabled.textContent).toContain("GitHubacme/widgets")
+    expect(enabled.textContent).not.toContain("off")
+    expect(enabled.querySelector('[role="img"]')?.textContent).toBe("smee")
     const off = screen.getByTitle("github.com/acme/sandbox")
-    expect([...off.children].map((line) => line.textContent)).toEqual([
-      "GitHub · off",
-      "acme/sandbox",
-    ])
+    expect(off.textContent).toContain("GitHub · offacme/sandbox")
     const none = (await screen.findByTitle("/home/me/dev/local")).closest("tr")
     expect(none?.textContent).toContain("none")
+  })
+
+  it("shows the base branch muted under the path, and the permission mode under the workflow", async () => {
+    renderScreen(<RepositoriesPage />)
+
+    const row = (await screen.findByTitle(SANDBOX.path)).closest("tr") as HTMLElement
+    const [repository, , setup] = [...row.querySelectorAll("td")]
+    expect(repository?.textContent).toContain("trunk")
+    expect(repository?.querySelector("svg.lucide-git-branch")).not.toBeNull()
+    expect(repository?.querySelectorAll("button")).toHaveLength(1)
+    expect(setup?.textContent).toBe("releaseLearn")
+    expect(setup?.querySelector("button")).toBeNull()
   })
 
   it("says nothing about how work ends, which is the task's own", async () => {
@@ -380,12 +395,7 @@ describe("RepositoriesPage", () => {
     await user.click(path)
 
     expect(await navigator.clipboard.readText()).toBe(ARIADNE.path)
-
-    const [branch] = screen.getAllByRole("button", { name: "Copy base branch" })
-    if (!branch) throw new Error("the first row offers no way to copy its base branch")
-    await user.click(branch)
-
-    expect(await navigator.clipboard.readText()).toBe(ARIADNE.base_branch)
+    expect(screen.queryByRole("button", { name: "Copy base branch" })).toBeNull()
   })
 
   it("offers the way out of an empty list, which is where a fresh install starts", async () => {
@@ -449,6 +459,11 @@ describe("removing a repository", () => {
   })
 })
 
+/** The accessible name of a host's pill in a Checkouts list: the host and why. */
+function hostPill(list: HTMLElement | undefined): string | null {
+  return list?.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null
+}
+
 describe("hosts", () => {
   afterEach(() => forgetHosts())
 
@@ -470,8 +485,8 @@ describe("hosts", () => {
 
     expect(await screen.findByText("failed: connection reset")).toBeTruthy()
     const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(ariadne?.textContent).toBe("box · checkout")
-    expect(sandbox?.textContent).toBe("box · no checkout")
+    expect(hostPill(ariadne)).toBe("box: checkout")
+    expect(hostPill(sandbox)).toBe("box: no checkout")
   })
 
   it("says a repository with no forge has none to match a checkout by, not that it has no checkout", async () => {
@@ -490,8 +505,8 @@ describe("hosts", () => {
     renderScreen(<RepositoriesPage />)
 
     const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(ariadne?.textContent).toBe("box · checkout")
-    expect(sandbox?.textContent).toBe("box · no forge to match by")
+    expect(hostPill(ariadne)).toBe("box: checkout")
+    expect(hostPill(sandbox)).toBe("box: no forge to match by")
   })
 
   it("shows a host as pending, not as holding a checkout, until its first sync completes", async () => {
@@ -505,8 +520,8 @@ describe("hosts", () => {
     renderScreen(<RepositoriesPage />)
 
     const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(ariadne?.textContent).toBe("box · pending")
-    expect(sandbox?.textContent).toBe("box · pending")
+    expect(hostPill(ariadne)).toBe("box: pending")
+    expect(hostPill(sandbox)).toBe("box: pending")
   })
 
   it("reads a pending sync of a host the app cannot reach as waiting for host", async () => {
@@ -525,6 +540,41 @@ describe("hosts", () => {
     renderScreen(<RepositoriesPage />)
 
     const [ariadne] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(ariadne?.textContent).toBe("far · waiting for host")
+    expect(hostPill(ariadne)).toBe("far: waiting for host")
+  })
+
+  it("shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps", async () => {
+    stubDaemon([ARIADNE, { ...SANDBOX, forge: aForge({ name: "sandbox" }) }])
+    hosts = [
+      LOCAL,
+      {
+        ...BOX,
+        sync: {
+          state: "in_sync",
+          error: null,
+          missing_repositories: [{ id: SANDBOX.id, forge: null }],
+          skipped_permissions: 0,
+        },
+      },
+    ]
+    renderScreen(<RepositoriesPage />)
+
+    const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
+    expect(ariadne?.className).toContain("flex-wrap")
+    const held = ariadne?.querySelector('[role="img"]')
+    expect(held?.className).not.toContain("opacity")
+    expect(held?.querySelector("svg.lucide-check")).not.toBeNull()
+    const missing = sandbox?.querySelector('[role="img"]')
+    expect(missing?.className).toContain("opacity-60")
+    expect(missing?.querySelector("svg.lucide-check")).toBeNull()
+    expect(missing?.getAttribute("title")).toBe("box: no checkout")
+  })
+
+  it("has no Hosts column when only local is listed", async () => {
+    renderScreen(<RepositoriesPage />)
+
+    await screen.findByTitle(ARIADNE.path)
+    expect(screen.queryByRole("columnheader", { name: "Hosts" })).toBeNull()
+    expect(screen.queryByRole("list", { name: "Checkouts" })).toBeNull()
   })
 })

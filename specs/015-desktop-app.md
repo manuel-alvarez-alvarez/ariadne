@@ -1358,19 +1358,24 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     reason in place of the card, with no skeleton. A device change sends
     `PUT /v1/permissions/ai` with `device` alone to that host. The switch,
     thresholds, flavour and test panel are `local`'s card only.
-67. The repositories table has a Hosts column. For each named host it says
-    whether the host has a checkout of the repository or lacks one, from
-    `sync.missing_repositories`. Until the host's first sync completes
-    (`sync.state` is `pending`) it says pending, since the list is empty then
-    and says nothing about a checkout. It says the same "waiting for host" as
-    rule 65 for a host the app cannot reach. A repository with no forge is
-    always in the host's `missing_repositories`, since a checkout is matched
-    by forge; the table says "no forge to match by" for it, not "no
-    checkout". With only `local` listed the table has no
-    Hosts column. The forge tunnel switch is `local`'s
+67. The repositories table has a Hosts column. For each named host it shows one
+    host pill, in a row that wraps. A host with a checkout shows at full colour
+    with a check icon, from `sync.missing_repositories`. Until the host's first
+    sync completes (`sync.state` is `pending`) the pill is dimmed with a muted
+    icon, since the list is empty then and says nothing about a checkout. A
+    host the app cannot reach reads "waiting for host" as in rule 65. A
+    repository with no forge is always in the host's `missing_repositories`,
+    since a checkout is matched by forge; its pill is dimmed and reads "no forge
+    to match by", not "no checkout". The tooltip and the accessible name of each
+    pill give that reason: checkout, no checkout, no forge to match by, or the
+    sync label. With only `local` listed the table has no Hosts column, and a
+    skeleton shows while the hosts load. The forge tunnel switch is `local`'s
     (`ui/src/features/repositories/repositories-page.test.tsx::says which hosts hold a checkout of each repository and which lack one`,
     `::shows a host as pending, not as holding a checkout, until its first sync completes`,
-    `::reads a pending sync of a host the app cannot reach as waiting for host`).
+    `::reads a pending sync of a host the app cannot reach as waiting for host`,
+    `::says a repository with no forge has none to match a checkout by, not that it has no checkout`,
+    `::shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps`,
+    `::has no Hosts column when only local is listed`).
 68. The agents screen reads the agents and models of the selected hosts. One tab
     holds one agent id. Its panel has a chip per host that has the agent where
     rule 74 shows the host on rows. A flag edit, a model switch and a rank apply to
