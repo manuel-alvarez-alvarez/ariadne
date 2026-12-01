@@ -54,22 +54,25 @@ that this spec does not replace are spec 037's. Posts across hosts are spec
 
 ### Rules this spec replaces
 
-This spec replaces these rules only toward a host that has the part (rules
-1, 23 and 42). The text of 037 and 012 stays as it is. Toward a host without
-the part, the replaced rule holds.
+This spec replaces these rules. The column "Toward" says which hosts each
+replacement applies to. A host with part A lists `link-stream-v1` (rule 1).
+A host with the digest answers `GET /v1/sync/digest` (rule 23). A change
+that is only in the source applies toward every host, also an older one
+(rule 23). The text of 037 and 012 stays as it is. Toward any other host,
+the replaced rule holds.
 
-| Replaced rule | Replaced by | What changes |
-| --- | --- | --- |
-| 037 rule 30, for a `ready` host with an open link stream | rules 12 to 14 | No health check while the link stream is open. Silence of the stream makes the host `down`. |
-| 037 rule 116, the sentence "for another host the `stats` and `pressure` of its last good health answer" | rule 12 | The stats and pressure come from the link stream. |
-| 037 rule 98, the sentence "the goal's daemon follows `GET /v1/events/stream` of each `ready` host" | rules 2 to 6 | The source follows a filtered link stream. |
-| 037 rule 100, the sentence "Then it reads again each far task that went to the host" | rules 7 to 11 | A replay, else one batched read. |
-| 037 rule 107, the sentence "Reconnection reads the worker before clearing `host_unreachable` in the current connection" | rules 7 to 11 | The replay or the batched read is the read of the worker. |
-| 037 rule 23, the full push on each `ready` | rules 35 and 36 | Only the items whose digests differ are pushed. |
-| 037 rule 25, the sentence "Its next `ready` starts the push of rule 23 again" | rule 36 | The next `ready` reads the digest first. |
-| 037 rule 24, "any repository event with rule 26" | rules 28 and 29 | Only the changed repository is pushed, and each repository whose pair moved. |
-| 037 rule 43, the sentence "The daemon checks supporting files at each `host_check`" | rules 30 and 31 | One check for each daemon, not for each host, from file stamps. |
-| 037 rule 69, the sentence "Host checks detect source configuration and explicit agent-flag changes" | rules 30 and 31 | A stamp check of `config.toml` for each daemon, and a push on each agent-flag write. |
+| Replaced rule | Replaced by | Toward | What changes |
+| --- | --- | --- | --- |
+| 037 rule 30, for a `ready` host with an open link stream | rules 12 to 14 | a host with part A | No health check while the link stream is open. Silence of the stream makes the host `down`. |
+| 037 rule 116, the sentence "for another host the `stats` and `pressure` of its last good health answer" | rule 12 | a host with part A | The stats and pressure come from the link stream. |
+| 037 rule 98, the sentence "the goal's daemon follows `GET /v1/events/stream` of each `ready` host" | rules 2 to 6 | a host with part A | The source follows a filtered link stream. |
+| 037 rule 100, the sentence "Then it reads again each far task that went to the host" | rules 7 to 11 | a host with part A | A replay, else one batched read. |
+| 037 rule 107, the sentence "Reconnection reads the worker before clearing `host_unreachable` in the current connection" | rules 7 to 11 | a host with part A | The replay or the batched read is the read of the worker. |
+| 037 rule 23, the full push on each `ready` | rules 35 and 36 | a host with the digest | Only the items whose digests differ are pushed. |
+| 037 rule 25, the sentence "Its next `ready` starts the push of rule 23 again" | rule 36 | a host with the digest | The next `ready` reads the digest first. |
+| 037 rule 24, "any repository event with rule 26" | rules 28 and 29 | every host (source only) | Only the changed repository is pushed, and each repository whose pair moved. |
+| 037 rule 43, the sentence "The daemon checks supporting files at each `host_check`" | rules 30 and 31 | every host (source only) | One check for each daemon, not for each host, from file stamps. |
+| 037 rule 69, the sentence "Host checks detect source configuration and explicit agent-flag changes" | rules 30 and 31 | every host (source only) | A stamp check of `config.toml` for each daemon, and a push on each agent-flag write. |
 
 012 rule 5 is not replaced. A link stream that lags gets `resync` and closes,
 as before. What the source does next is rules 7 to 10.
@@ -150,7 +153,7 @@ changes them, toward a host that has the part:
    `cursor` is the position of the newest entry when the host followed the
    ring. Then the host sends each newer entry that rule 3 passes, live. It
    sends no position twice, and leaves out none between the replay and the
-   live entries.
+   live entries. The opening `heartbeat` carries no `cursor`.
 9. The ring never holds a `source_post`. A post is sent one time at most
    (039 rule 18), and a replay does not send it again.
 10. On `{"resumed": false}`, the source makes one batched read:
@@ -164,14 +167,25 @@ changes them, toward a host that has the part:
     The source keeps the frames that arrive during the read, and applies
     them after the answer, in order. A snapshot older than the one the
     source holds writes nothing (037 rule 107).
-11. The source takes the `cursor` of `link` as its cursor once it has applied
-    the replay, or the read of rule 10 and the frames kept during it. A
-    `heartbeat` of a link stream also carries `cursor`, the newest position,
-    and the source takes it once it has applied every frame before it. So a
-    host with no frame for this source does not let the cursor fall out of
-    the ring. Then the source clears `host_unreachable` on the far tasks of
-    the host, in the same `ready`. An answer of an earlier `ready` writes
-    nothing (037 rules 99 and 100).
+11. The source's cursor only grows. It names a position up to which the
+    source has applied every entry that rule 3 passes:
+    - an applied frame moves the cursor to its `id`;
+    - after `{"resumed": true}`, the cursor moves to the `cursor` of `link`,
+      once every replayed frame is applied;
+    - after `{"resumed": false}`, the cursor moves to the `cursor` of `link`
+      only once the read of rule 10 and the frames kept during it are
+      applied;
+    - after `link`, each idle `heartbeat` carries `cursor`: the newest
+      position that the host has sent or left out for this stream. The
+      cursor moves to it once every frame before it is applied. So a host
+      with no frame for this source does not let the cursor fall out of the
+      ring.
+    A move to a lower position than the cursor holds changes nothing. A
+    connection that drops before the replay or the read is done leaves the
+    cursor where it was, so the next connection asks again from there.
+    After the replay or the read, the source clears `host_unreachable` on
+    the far tasks of the host, in the same `ready`. An answer of an earlier
+    `ready` writes nothing (037 rules 99 and 100).
 
 #### Load and liveness
 
@@ -294,19 +308,26 @@ changes them, toward a host that has the part:
       that `POST /v1/permissions/learned` writes (037 rule 27);
     - `ai`: `enabled`, the thresholds or `default_thresholds`, and `flavour`,
       not `device` (037 rule 28);
-    - `config`: the body of the last `PUT /v1/config/sync` that the host
-      accepted, as it arrived, before the host kept its own commands, agents
-      and flag lists (037 rules 64 and 65). Reason: the host keeps those by
-      design, so its effective configuration can differ from the source's
-      for good, and a digest of it would push again for ever.
+    - `config`: the values that the host applies now for the fields that
+      the source manages. These are each portable field (037 rule 64), each
+      agent of the last accepted `PUT /v1/config/sync` body without its
+      `command`, and the flag list that the host applies now for each agent
+      id in that body's `agent_flags`. An agent's `command` and each
+      worker-only agent and flag list are left out. Reason: the host keeps
+      those by design (037 rule 65), so a digest with them would push again
+      for ever. A host edit of a managed value, for example a flag list
+      written with `PUT /v1/agents/{id}`, changes the digest.
     A digest is the lowercase hex SHA-256 of the canonical JSON of those
     fields: object keys sorted, no white space. `digest` is the SHA-256 of
     the keys and digests in key order.
 34. The source computes the same map for each item it pushes, with the host
-    ids of its pairs. For `config`, it digests the body it would send. An
-    item whose key is absent on the host, or whose digest differs, is pushed
-    again with the source's value. A key that only the host has is not
-    touched (037 rule 23).
+    ids of its pairs. For `config`, it digests the same fields of the body it
+    would send, with no `command`. An item whose key is absent on the host,
+    or whose digest differs, is pushed again with the source's value. A key
+    that only the host has is not touched (037 rule 23). A push that a
+    digest starts always sends its request, also where the body is the same
+    as the last push: for `config`, a `PUT /v1/config/sync`, not a
+    `GET /v1/config/sync`.
 35. On each `ready`, the pusher reads the digest before it pushes.
 36. It then pushes only the items that rule 34 finds. Queued deletions still
     run (037 rule 25).
@@ -323,8 +344,10 @@ changes them, toward a host that has the part:
     `in_sync` or `failed`.
 40. A digest `format` that the source does not know falls back to the full
     push of 037 rule 23.
-41. A deletion is not found by a digest: a key only the host has stays.
-    Deletions keep the queue of 037 rule 25.
+41. A digest finds no deletion made at the source: the key of a deleted item
+    is then only on the host, and stays. Deletions keep the queue of 037 rule
+    25. An item that the source holds and the host lost, also by a deletion
+    on the host, is pushed again (rule 34).
 
 ### Part C: fleet state
 
@@ -436,6 +459,10 @@ marks of its part. The last of the three build tasks to land also sets
   The route in OpenAPI: `link_stream.rs::openapi_carries_the_batched_read` (unbuilt).
 - Rule 11: `link_stream.rs::host_unreachable_clears_after_the_replay_or_the_batched_read` (unbuilt)
   and `::a_heartbeat_moves_the_cursor_of_a_quiet_source` (unbuilt).
+  The cursor: `link_stream.rs::a_drop_before_the_replay_is_done_keeps_the_cursor` (unbuilt),
+  `::a_drop_before_the_batched_read_is_done_keeps_the_cursor` (unbuilt),
+  `::the_opening_heartbeat_does_not_move_the_cursor` (unbuilt)
+  and `::the_cursor_never_moves_back_after_kept_frames` (unbuilt).
 - Rules 12 and 13: `link_stream.rs::the_load_of_a_host_comes_from_its_stream_with_no_health_check` (unbuilt).
 - Rule 14: `link_stream.rs::a_silent_link_stream_makes_the_host_down` (unbuilt)
   and `::the_health_checks_start_again_when_the_link_stream_closes` (unbuilt).
@@ -466,14 +493,16 @@ marks of its part. The last of the three build tasks to land also sets
   and `::an_agent_flag_write_queues_the_configuration_push` (unbuilt).
 - Rules 32 and 33: `host_sync.rs::the_digest_covers_each_synced_item_and_answers_304_unchanged` (unbuilt)
   and `::openapi_carries_the_digest_route` (unbuilt).
-- Rule 33, `config`: `host_sync.rs::a_worker_command_or_flag_list_causes_no_push_again` (unbuilt).
+- Rule 33, `config`: `host_sync.rs::a_worker_command_or_worker_only_flag_list_causes_no_push_again` (unbuilt)
+  and `::a_host_edit_of_a_managed_flag_is_repaired_with_a_put` (unbuilt).
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs` (unbuilt)
   and `::a_host_only_item_is_not_touched` (unbuilt).
 - Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval` (unbuilt).
 - Rule 38: `host_sync.rs::matching_digests_are_in_sync` (unbuilt).
 - Rule 39: `host_sync.rs::a_pending_restart_stays_until_the_host_reports_in_sync` (unbuilt).
 - Rule 40: `host_sync.rs::an_unknown_digest_format_falls_back_to_the_full_push` (unbuilt).
-- Rule 41: `host_sync.rs::a_deletion_waiting_over_a_reconnect_still_runs` (unbuilt).
+- Rule 41: `host_sync.rs::a_deletion_waiting_over_a_reconnect_still_runs` (unbuilt)
+  and `::an_item_deleted_on_the_host_is_pushed_again` (unbuilt).
 
 ### Part C
 
@@ -502,8 +531,9 @@ This spec is a draft. No rule is built yet.
 The ring of rule 8 is memory. A host restart loses it, and the next
 reconnect takes the batched read of rule 10.
 
-A deletion made by hand on the host is not repaired: a digest cannot tell it
-from a host-only item (rule 41).
+A deletion at the source that the host never received, for example across a
+restart of the source, is not repaired. The item then looks host-only to the
+digest (rule 41).
 
 ## Sources
 
