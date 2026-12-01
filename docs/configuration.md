@@ -276,8 +276,8 @@ host clones it and registers it. You do not do a manual step:
 - The clone goes to `~/workspace/<repository>` in the home of the host user.
   `~/workspace` must be a real directory, not a symbolic link.
 - The host prepares each clone in its own `run/clones` directory under the
-  Ariadne home, then moves it into `~/workspace`. Both must be on the same
-  file system. If they are not, the clone fails and the error says so.
+  Ariadne home, then moves it into `~/workspace`. If the two are on different
+  file systems, the host copies the clone into `~/workspace` first.
 - For a forge host other than `github.com`, sign in `gh` to that host on the
   host first. Until then the host clones nothing, and the error says so.
 - The host clones from the Git remote with its own Git. The clone gets the

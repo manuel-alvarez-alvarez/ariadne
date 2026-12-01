@@ -853,19 +853,27 @@ picker, the Hosts screen and one stream per host — is spec
      The destination is `~/workspace/<name>` in the home of the host user. `<name>` is the forge repository name.
      `~/workspace` must be a real directory. A symbolic link answers `409`, and nothing is written through it.
      The host opens `~/workspace` once, and each later step acts on that directory through its descriptor.
-     The clone goes to a private staging directory of its own under the daemon's `run/clones`, never in the
-     workspace. `run/clones` must be a real directory on the file system of `~/workspace`, or the clone fails
-     with `502` and writes nothing in the workspace. The attempt holds its staging directory open, and writes
-     its own files through that descriptor. Its removal empties that directory through its descriptor, and
-     removes its name only while the name still names it. Child processes reach it through the descriptor on
-     Linux, and by its path in `run/clones` elsewhere.
+     Git clones into a private staging directory of its own under the daemon's `run/clones`, never in the
+     workspace. `run/clones` must be a real directory, or the clone fails with `502` and writes nothing in the
+     workspace. The attempt holds its staging directory open, and writes its own files through that
+     descriptor. Child processes reach it through the descriptor on Linux, and by its path in `run/clones`
+     elsewhere. Where `run/clones` is on another file system than `~/workspace`, the finished clone is copied
+     into a staging directory of its own made in the verified workspace, through descriptors only: no link is
+     followed, a link is copied as a link, and file modes are kept. The copy is then published as below, and its
+     staging directory goes in each case.
+     A removal empties a staging directory through its own descriptor, so no content of another directory is
+     removed. It then removes the name only while that name still names the same directory. POSIX has no
+     removal of a name by identity: in the instant between that check and the removal, a same-user process
+     that puts an empty directory at that name in `run/clones` or the workspace can lose that empty directory.
      The clone is published with a rename that never replaces what is at the destination (`renameat2` with
      `RENAME_NOREPLACE`, `renameatx_np` with `RENAME_EXCL` on macOS). Content that appeared there meanwhile answers `409`.
      A workspace path that names another directory once the clone ends answers `409`. Nothing is published.
      Git runs in a process group of its own, bounded by `Timeouts::repository_clone`. The group is killed when the
      clone ends, runs past its bound, or its request is cut off. Its leader is reaped, and the attempt waits
-     `Timeouts::repository_clone_end` for the group to be gone, once. A group still there then fails the
-     attempt, the error says so after any timeout, and the staging directory stays.
+     `Timeouts::repository_clone_end` for the group to be gone, once. The attempt keeps the group until that
+     wait is over, so a request cut off during the wait still ends the group before the staging directory goes.
+     A group still there then fails the attempt, the error says so after any timeout, and the staging
+     directory stays.
      The default SSH command of the clone is the daemon's `ssh_bin` with `BatchMode=yes`,
      `StrictHostKeyChecking=yes` and `UpdateHostKeys=no`: it refuses an unknown host key and writes no
      `known_hosts` file. The `known_hosts` lines of the request are trusted only by the clone and the later
@@ -914,6 +922,7 @@ picker, the Hosts screen and one stream per host — is spec
   `::an_empty_directory_made_at_the_destination_during_the_clone_is_not_replaced` prove the anchored publication.
   `hosts/clone.rs::tests::an_attempt_cut_off_ends_its_processes_and_removes_its_staging` proves the cut-off request.
   `hosts/clone.rs::tests::a_staging_directory_replaced_meanwhile_is_not_removed` proves the bound removal.
+  `hosts/clone.rs::tests::a_copied_checkout_keeps_its_files_modes_and_links` proves the copy across file systems.
   `host_sync.rs::a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing` proves the staging root rule.
   `host_sync.rs::a_remote_with_several_urls_is_cloned_from_its_first` and
   `::a_checkout_whose_first_url_names_another_repository_is_not_taken` prove the first URL.

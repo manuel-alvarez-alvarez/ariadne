@@ -559,7 +559,10 @@ impl Staging {
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.subsec_nanos())
                 .unwrap_or_default();
-            let name = format!("{repository}.{}-{nanos:09}", std::process::id());
+            let name = format!(
+                ".{repository}.ariadne-clone-{}-{nanos:09}",
+                std::process::id()
+            );
             match rustix::fs::mkdirat(&root.dir, name.as_str(), rustix::fs::Mode::RWXU) {
                 Ok(()) => {
                     let dir = open_directory(&root.dir, name.as_str()).map_err(failed)?;
@@ -672,6 +675,91 @@ fn remove_tree(dir: &OwnedFd) -> rustix::io::Result<()> {
     Ok(())
 }
 
+/// Publish the checkout in `source` at `name` in `workspace`, across file
+/// systems: copy it into a staging directory of its own in the workspace,
+/// through descriptors only, then rename it there without replacing what
+/// is at `name`. The copy's staging directory goes in each case.
+fn publish_by_copy(workspace: Workspace, source: &OwnedFd, name: &str) -> rustix::io::Result<()> {
+    let copy = Staging::make(workspace, name).map_err(|_| rustix::io::Errno::IO)?;
+    let published = (|| {
+        let from = open_directory(source, "checkout")?;
+        let mode = rustix::fs::fstat(&from)?.st_mode;
+        rustix::fs::mkdirat(&copy.dir, "checkout", kept_mode(mode))?;
+        let to = open_directory(&copy.dir, "checkout")?;
+        copy_tree(&from, &to)?;
+        rustix::fs::renameat_with(
+            &copy.dir,
+            "checkout",
+            &copy.root.dir,
+            name,
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+    })();
+    copy.remove();
+    published
+}
+
+/// The permission bits of `mode`, with the owner's read, write and search
+/// kept, so the copy can be filled and removed.
+fn kept_mode(mode: impl Into<u32>) -> rustix::fs::Mode {
+    rustix::fs::Mode::from_bits_truncate((mode.into() & 0o7777) as _) | rustix::fs::Mode::RWXU
+}
+
+/// Copy each entry of `from` into `to`, through descriptors only: no
+/// symbolic link is followed, and a link is copied as a link.
+fn copy_tree(from: &OwnedFd, to: &OwnedFd) -> rustix::io::Result<()> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat};
+    let mut names = Vec::new();
+    for entry in rustix::fs::Dir::read_from(from)? {
+        let entry = entry?;
+        let name = entry.file_name().to_owned();
+        if name.as_bytes() != b"." && name.as_bytes() != b".." {
+            names.push(name);
+        }
+    }
+    for name in names {
+        let found = rustix::fs::statat(from, name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+        match FileType::from_raw_mode(found.st_mode) {
+            FileType::Directory => {
+                rustix::fs::mkdirat(to, name.as_c_str(), kept_mode(found.st_mode))?;
+                let inner_from = open_directory(from, name.as_c_str())?;
+                let inner_to = open_directory(to, name.as_c_str())?;
+                copy_tree(&inner_from, &inner_to)?;
+            }
+            FileType::RegularFile => {
+                let source = openat(
+                    from,
+                    name.as_c_str(),
+                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?;
+                let target = openat(
+                    to,
+                    name.as_c_str(),
+                    OFlags::WRONLY
+                        | OFlags::CREATE
+                        | OFlags::EXCL
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC,
+                    kept_mode(found.st_mode),
+                )?;
+                std::io::copy(
+                    &mut std::fs::File::from(source),
+                    &mut std::fs::File::from(target),
+                )
+                .map_err(|_| rustix::io::Errno::IO)?;
+            }
+            FileType::Symlink => {
+                let target = rustix::fs::readlinkat(from, name.as_c_str(), Vec::new())?;
+                rustix::fs::symlinkat(target.as_c_str(), to, name.as_c_str())?;
+            }
+            // Git makes nothing else in a checkout.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Run `git` in a process group of its own for at most `limit`, as part of
 /// `attempt`. Answers whether it succeeded and what it wrote to stderr.
 async fn run_git(
@@ -702,9 +790,21 @@ async fn run_git(
         status
     })
     .await;
-    if let Some(group) = attempt.group.take()
-        && !end_group(group, Some(&mut child), attempt.bound).await
-    {
+    // The group stays in the attempt until the wait is over: an attempt
+    // dropped meanwhile still ends it before its staging directory goes.
+    if let Some(group) = attempt.group {
+        let ended = end_group(group, Some(&mut child), attempt.bound).await;
+        attempt.group = None;
+        if ended {
+            return match finished {
+                Ok(Ok(status)) => Ok((
+                    status.success(),
+                    String::from_utf8_lossy(&said).into_owned(),
+                )),
+                Ok(Err(error)) => Err(format!("cannot wait for git: {error}")),
+                Err(_) => Err(format!("the clone did not finish in {limit:?}")),
+            };
+        }
         attempt.outlived = true;
         let ran_out = match finished {
             Err(_) => format!("the clone did not finish in {limit:?}, and "),
@@ -817,18 +917,12 @@ pub(crate) async fn clone_into_workspace(
     std::fs::create_dir_all(staging_root).map_err(|error| root_failed(error.to_string()))?;
     let root =
         Workspace::open(staging_root).map_err(|_| root_failed("no real directory".into()))?;
-    match (
-        rustix::fs::fstat(&root.dir),
-        rustix::fs::fstat(&workspace.dir),
-    ) {
-        (Ok(a), Ok(b)) if a.st_dev == b.st_dev => {}
-        _ => {
-            return Err(root_failed(format!(
-                "it is on another file system than {}, so no rename can move the clone there",
-                workspace_path.display()
-            )));
-        }
-    }
+    // On another file system than the workspace, the finished clone is
+    // copied into the workspace through descriptors before it is published.
+    let same_device = matches!(
+        (rustix::fs::fstat(&root.dir), rustix::fs::fstat(&workspace.dir)),
+        (Ok(a), Ok(b)) if a.st_dev == b.st_dev
+    );
     let staging = Staging::make(root, &request.name)?;
     let here = staging.here();
     let ssh = ssh_host(url);
@@ -886,6 +980,7 @@ pub(crate) async fn clone_into_workspace(
             keep(
                 &attempt,
                 &workspace,
+                same_device,
                 home,
                 request,
                 trusted.as_deref(),
@@ -915,6 +1010,7 @@ pub(crate) async fn clone_into_workspace(
 async fn keep(
     attempt: &Attempt,
     workspace: &Workspace,
+    same_device: bool,
     home: &Path,
     request: &CloneRepositoryRequest,
     trusted: Option<&Path>,
@@ -966,7 +1062,25 @@ async fn keep(
             workspace.path.display()
         )));
     }
-    match workspace.publish(staging, &request.name) {
+    let published = if same_device {
+        workspace.publish(staging, &request.name)
+    } else {
+        let copied = async {
+            let target = Workspace {
+                path: workspace.path.clone(),
+                dir: rustix::io::dup(&workspace.dir)?,
+            };
+            let source = rustix::io::dup(&staging.dir)?;
+            let name = request.name.clone();
+            // The copy owns what it makes: dropped meanwhile, it still ends,
+            // and removes its own staging directory.
+            tokio::task::spawn_blocking(move || publish_by_copy(target, &source, &name))
+                .await
+                .unwrap_or(Err(rustix::io::Errno::IO))
+        };
+        copied.await
+    };
+    match published {
         Ok(()) => Ok(remote),
         Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => {
             Err(CloneRefusal::Taken(format!(
@@ -1076,19 +1190,13 @@ mod tests {
             outlived: false,
             ended: Some(ended),
         };
-        // The command says its pids through a FIFO once both processes run.
-        let pids = notes.path().join("pids");
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(&pids)
-                .status()
-                .unwrap()
-                .success()
-        );
+        // The command says its pids through a socket once both processes run.
+        let socket = notes.path().join("pids.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let mut command = Command::new("sh");
         command.arg("-c").arg(format!(
-            "sleep 1000 & printf '%s\n%s\n' $! $$ > '{}'; wait",
-            pids.display()
+            "sleep 1000 & python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall((sys.argv[2] + \"\\n\" + sys.argv[3] + \"\\n\").encode())' '{}' $! $$; wait",
+            socket.display()
         ));
         let started = {
             let run = run_git(&mut attempt, &mut command, timeouts.repository_clone);
@@ -1096,7 +1204,12 @@ mod tests {
             let said = timeout(timeouts.repository_clone, async {
                 tokio::select! {
                     _ = &mut run => panic!("the command ended on its own"),
-                    said = tokio::fs::read_to_string(&pids) => said.unwrap(),
+                    accepted = listener.accept() => {
+                        let (mut stream, _) = accepted.unwrap();
+                        let mut said = String::new();
+                        stream.read_to_string(&mut said).await.unwrap();
+                        said
+                    }
                 }
             })
             .await
@@ -1117,6 +1230,61 @@ mod tests {
 
     /// The removal of a staging directory removes only that directory: a
     /// directory that took its name meanwhile stays.
+    /// Across file systems the checkout is copied with its modes, a link
+    /// is copied as a link, and what is at the destination stays.
+    #[test]
+    fn a_copied_checkout_keeps_its_files_modes_and_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let stage = tempfile::tempdir().unwrap();
+        let place = tempfile::tempdir().unwrap();
+        let staging = Staging::make(Workspace::open(stage.path()).unwrap(), "widgets").unwrap();
+        let checkout = stage.path().join(&staging.name).join("checkout");
+        std::fs::create_dir_all(checkout.join(".git/objects")).unwrap();
+        std::fs::write(checkout.join(".git/objects/pack"), "pack").unwrap();
+        std::fs::write(checkout.join("run.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(
+            checkout.join("run.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", checkout.join("link")).unwrap();
+        let workspace = || Workspace::open(place.path()).unwrap();
+
+        publish_by_copy(workspace(), &staging.dir, "widgets").unwrap();
+        let copied = place.path().join("widgets");
+        assert_eq!(
+            std::fs::read_to_string(copied.join(".git/objects/pack")).unwrap(),
+            "pack"
+        );
+        let mode = std::fs::metadata(copied.join("run.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o100, 0o100, "{mode:o}");
+        assert_eq!(
+            std::fs::read_link(copied.join("link")).unwrap(),
+            Path::new("/etc/passwd")
+        );
+
+        std::fs::create_dir(place.path().join("taken")).unwrap();
+        assert_eq!(
+            publish_by_copy(workspace(), &staging.dir, "taken"),
+            Err(rustix::io::Errno::EXIST)
+        );
+        assert_eq!(
+            std::fs::read_dir(place.path().join("taken"))
+                .unwrap()
+                .count(),
+            0
+        );
+        let mut left: Vec<_> = std::fs::read_dir(place.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["taken", "widgets"], "no staging directory is left");
+    }
+
     #[test]
     fn a_staging_directory_replaced_meanwhile_is_not_removed() {
         let root = tempfile::tempdir().unwrap();
