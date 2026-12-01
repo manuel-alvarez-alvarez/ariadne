@@ -585,6 +585,9 @@ export class ScrollEngine {
     this.frame = null
     const box = this.box
     if (!box) return
+    // The end the reader scrolled to: rows that the stream grew in the same
+    // frame, as a running tool's output, move the end of the box past it.
+    const was = this.height - box.clientHeight - box.scrollTop
     this.top = box.scrollTop
     this.height = box.scrollHeight
     this.headHeld = false
@@ -592,7 +595,8 @@ export class ScrollEngine {
     this.revealing = null
     // A move down that ends near the end follows: the end of a box can round
     // to a whole pixel on either side of it.
-    if (!up && this.gap() < END_SLACK_PX) {
+    const end = this.gap() < END_SLACK_PX || Math.abs(was) < END_SLACK_PX
+    if (!up && end) {
       this.anchor = null
       this.set({ following: true, newOutput: false })
       this.pin()
