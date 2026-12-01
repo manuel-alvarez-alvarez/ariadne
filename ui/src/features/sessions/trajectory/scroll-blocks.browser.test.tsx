@@ -13,6 +13,7 @@ import type { StepDto, TurnDto } from "@/api"
 import {
   aRun,
   article,
+  dragScrollBar,
   expectNear,
   filler,
   frames,
@@ -172,7 +173,7 @@ it("keeps the head of an open run in place when the reader closes it while the v
   await userEvent.click(head)
   await expect.poll(() => steps(turn)).toBe(8)
   // The reader goes back to the end: the view follows, with the run open.
-  transcript().scrollTop = transcript().scrollHeight
+  dragScrollBar(transcript(), transcript().scrollHeight)
   await frames()
   expect(jump()).toBeNull()
   const at = offset(head)
@@ -194,7 +195,7 @@ it("keeps the view where the reader left the end after a close, as the wheel goe
   const head = runHandle(turn)
   await userEvent.click(head)
   await expect.poll(() => steps(turn)).toBe(8)
-  transcript().scrollTop = transcript().scrollHeight
+  dragScrollBar(transcript(), transcript().scrollHeight)
   await frames()
   // The close at the end leaves room under the rows, so the head stays.
   await userEvent.click(head)
@@ -255,7 +256,7 @@ it("puts the head of a folded output on the first row of the view when its lines
   const [held, last] = tools
 
   // At the end, the view follows.
-  transcript().scrollTop = transcript().scrollHeight
+  dragScrollBar(transcript(), transcript().scrollHeight)
   await frames()
   expect(fromEnd()).toBeLessThan(1)
   expect(offset(section(last, "output"))).toBeGreaterThan(10)

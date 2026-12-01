@@ -28,6 +28,7 @@ import {
   moved,
   offset,
   scrollBy,
+  scrollToShow,
   streamEachFrame,
   stubDaemon,
   transcript,
@@ -147,6 +148,7 @@ it("keeps the reader's place when the kept place still waits for its rows", asyn
   replies.steps[turn.id] = Array.from({ length: 6 }, () => aToolStep(turn.id))
   mountConsole(aSnapshot(turns))
   await frames()
+  await scrollToShow(article(turn))
   await userEvent.click(article(turn).querySelector("button") as HTMLElement)
   await expect.poll(() => article(turn).querySelectorAll("[data-step-id]").length).toBe(6)
   await scrollBy(-300)

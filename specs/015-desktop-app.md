@@ -2070,7 +2070,15 @@ history and the `?` overlay (rules 120 to 124).
     the end. The view follows again when the reader scrolls down to less than
     2 CSS pixels from the end, or when the rows fit the box. That end is the end
     the reader scrolled to: rows that grow in the same frame, as the output of
-    a running tool, do not keep the view in hold. A wheel turn or a
+    a running tool, do not keep the view in hold. In follow, only the
+    reader's input moves the view away from the end: a wheel turn or a key
+    that moves up, a page up, a press in the box (its scroll bar, a touch or
+    a drag over the text), or the focus moving into the box, each until
+    500 ms after it ends. WebKit moves the offset of the box up by itself as
+    rows are drawn, as when the form of a live question loads or the stream
+    sends a revision, and tells of it as a scroll, also where the rows grow
+    in the same frame. Such a move with no input is the box's own: the view
+    goes back to the end and still follows. A wheel turn or a
     key while a kept place waits for its rows (rule 99h) ends the wait: the
     reader's place stays, and the kept place is not put back over it
     (`ui/src/features/sessions/trajectory/scroll-reader.browser.test.tsx::moves the view only with the wheel in the docked panel while output streams`,
@@ -2085,7 +2093,9 @@ history and the `?` overlay (rules 120 to 124).
     `::keeps the place of a reader whose scroll the box has not told of when output arrives`,
     `::keeps following where a zoom rounds the end of the box`,
     `::follows again once the reader scrolls back to the end`,
-    `::follows again when the reader reaches the end as a running tool adds a row`).
+    `::follows again when the reader reaches the end as a running tool adds a row`,
+    `::keeps following when the box moves its offset up by itself, with no input of the reader`,
+    `::leaves follow when the keyboard moves the focus to a row above the view`).
 96c. In hold, the anchor is the deepest block or part of a turn that crosses
     the top edge of the box when the reader scrolls. A block is a row with a
     `data-step-detail`, `data-step-group`, `data-step-id`, `data-run-id` or

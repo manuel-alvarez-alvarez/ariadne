@@ -346,9 +346,26 @@ export function expectNear(actual: number, expected: number) {
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1)
 }
 
-/** The reader scrolls the box by `by` CSS pixels. */
+/**
+ * The reader drags the scroll bar of `box` to `top`: a press in the box, the
+ * move, and the release. Only the reader's input moves a view that follows
+ * away from the end, so a bare write of the offset is the box's own move.
+ */
+export function dragScrollBar(box: HTMLElement, top: number) {
+  box.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+  box.scrollTop = top
+  window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }))
+}
+
+/** The reader drags the scroll bar until `element` shows at the top of the transcript. */
+export async function scrollToShow(element: Element) {
+  dragScrollBar(transcript(), transcript().scrollTop + offset(element))
+  await frames()
+}
+
+/** The reader scrolls the box by `by` CSS pixels, by its scroll bar. */
 export async function scrollBy(by: number) {
-  transcript().scrollTop += by
+  dragScrollBar(transcript(), transcript().scrollTop + by)
   await frames()
 }
 
