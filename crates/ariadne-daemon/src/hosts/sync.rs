@@ -71,6 +71,7 @@ pub(super) async fn after_registration(hosts: &super::Hosts, name: &str) -> Resu
         last_config: None,
         last_tunnel: None,
         models_sent: Default::default(),
+        models_resend: false,
         config_attempt: None,
         pending_restart: false,
         pairs: None,
@@ -188,6 +189,9 @@ pub(super) async fn run(
 ) {
     let mut ready = inner.ready[index].subscribe();
     let base = inner.timeouts.host_sync_retry;
+    // What the host last took of the models. It outlives a recovery, so the
+    // full push can still send a clear that was made while the host was away.
+    let mut models_sent = ModelSettings::default();
     let mut pushes = Pushes {
         queue: VecDeque::new(),
         failed: Vec::new(),
@@ -216,7 +220,8 @@ pub(super) async fn run(
             last_ai: None,
             last_config: None,
             last_tunnel: None,
-            models_sent: Default::default(),
+            models_sent: models_sent.clone(),
+            models_resend: false,
             config_attempt: None,
             pending_restart: false,
             pairs: None,
@@ -298,6 +303,7 @@ pub(super) async fn run(
                 },
             }
         }
+        models_sent = pusher.models_sent.clone();
         // The host left `ready`: what is left waits for the next push of
         // everything.
         inner.set_sync(index, |sync| {
@@ -477,6 +483,8 @@ struct Pusher<'a> {
     last_tunnel: Option<bool>,
     /// The model ranks and disabled models the host last took.
     models_sent: ModelSettings,
+    /// Set by a full push: send every local entry again, beside the clears.
+    models_resend: bool,
     config_attempt: Option<Result<PortableConfigDto, String>>,
     pending_restart: bool,
     /// The local repository ids paired with the host's, as the last push
@@ -614,7 +622,7 @@ impl Pusher<'_> {
             flavour,
         }));
         pushes.push(Push::Models);
-        self.models_sent = ModelSettings::default();
+        self.models_resend = true;
         for dashboard in store.list_dashboards().await.map_err(local)? {
             pushes.push(Push::Dashboard(dashboard_dto(dashboard)));
         }
@@ -1000,6 +1008,7 @@ impl Pusher<'_> {
             .await
             .map_err(|error| format!("reading the local store: {error}"))?;
         let before = &self.models_sent;
+        let resend = self.models_resend;
         let ids: BTreeSet<&String> = now
             .ranks
             .keys()
@@ -1012,10 +1021,16 @@ impl Pusher<'_> {
             .filter_map(|id| {
                 let rank = now.ranks.get(id).copied();
                 let off = now.disabled.contains(id);
+                // A full push sends each local entry again, whatever the
+                // host last took, and still clears what local dropped.
+                let had_rank = (!resend || rank.is_none())
+                    .then(|| before.ranks.get(id).copied())
+                    .flatten();
+                let was_off = before.disabled.contains(id) && (!resend || !off);
                 let entry = SyncModelEntry {
                     id: id.clone(),
-                    rank: (rank != before.ranks.get(id).copied()).then_some(rank),
-                    enabled: (off != before.disabled.contains(id)).then_some(!off),
+                    rank: (rank != had_rank).then_some(rank),
+                    enabled: (off != was_off).then_some(!off),
                 };
                 (entry.rank.is_some() || entry.enabled.is_some()).then_some(entry)
             })
@@ -1031,6 +1046,7 @@ impl Pusher<'_> {
                 .map_err(|error| format!("model settings: {error}"))?;
         }
         self.models_sent = now;
+        self.models_resend = false;
         Ok(())
     }
 

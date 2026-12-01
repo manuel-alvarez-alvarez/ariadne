@@ -286,6 +286,8 @@ picker, the Hosts screen and one stream per host — is spec
     host's `GET /v1/models` lists only its own catalog, as before. It still
     refuses (409) a body that turns off the last model of that catalog. A rank
     or a disabled entry that only the host has stays.
+    What the host last took outlives a recovery: when the host is `ready` again,
+    the full push sends each local entry and each clear made while it was away.
 120. Each dashboard is pushed with `PUT /v1/dashboards/{name}`, else
     `POST /v1/dashboards` on a 404, from its document. A shipped dashboard
     whose document is the default is pushed as `POST /v1/dashboards/{name}/reset`.
@@ -1127,7 +1129,8 @@ picker, the Hosts screen and one stream per host — is spec
   `ssh_forward.rs::a_forward_to_a_socket_path_comes_up_and_goes_down`).
 - Rules 119 and 123
   (`host_sync.rs::model_ranks_and_disabled_models_follow_local_and_leave_host_only_ones`,
-  `::a_refused_model_push_fails_the_host_and_is_tried_again`).
+  `::a_refused_model_push_fails_the_host_and_is_tried_again`,
+  `::a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery`).
 - Rule 120
   (`host_sync.rs::dashboards_follow_local_and_leave_host_only_ones`).
 - Rule 64, `ai_failure_diagnosis`

@@ -1623,3 +1623,56 @@ async fn a_refused_model_push_fails_the_host_and_is_tried_again() {
     );
     local.state.hosts.shutdown().await;
 }
+
+/// A rank cleared and a model turned on while the host is away reach it
+/// after recovery, and the host still gets what local keeps.
+#[tokio::test]
+async fn a_cleared_rank_and_an_enabled_model_reach_the_host_after_recovery() {
+    use ariadne_core::models::ModelRank;
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    let kept = "unlisted:kept";
+    for id in [MODEL, kept] {
+        local
+            .store
+            .set_model_rank(id, Some(ModelRank::Frontier))
+            .await
+            .unwrap();
+    }
+    local.store.set_model_enabled(MODEL, false).await.unwrap();
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the models on the host", || async {
+        let ranks = far.store.model_ranks().await.unwrap();
+        ranks.contains_key(MODEL)
+            && ranks.contains_key(kept)
+            && far.store.disabled_models().await.unwrap().contains(MODEL)
+    })
+    .await;
+
+    gate.health_off.store(true, Ordering::SeqCst);
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/reconnect"), StatusCode::OK)
+        .await;
+    eventually(TIMEOUT, "the host down", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Down
+    })
+    .await;
+    local.store.set_model_rank(MODEL, None).await.unwrap();
+    local.store.set_model_enabled(MODEL, true).await.unwrap();
+    gate.health_off.store(false, Ordering::SeqCst);
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the clears on the host", || async {
+        let ranks = far.store.model_ranks().await.unwrap();
+        !ranks.contains_key(MODEL)
+            && ranks.get(kept) == Some(&ModelRank::Frontier)
+            && !far.store.disabled_models().await.unwrap().contains(MODEL)
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
