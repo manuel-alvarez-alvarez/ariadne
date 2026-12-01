@@ -25,8 +25,12 @@ the index of every one, are in [`README.md`](README.md).
 - The index row in [`README.md`](README.md) changes in the same commit as the
   spec it describes — a new spec, a superseded one, or a changed one-line
   summary.
+- A spec written before its code has `status: draft`. Each test it cites
+  that does not exist yet has `(unbuilt)` after its name. The task that
+  writes a test removes its mark, and the last task to land sets
+  `status: current`.
 
 ## Checks
 
 Every test a spec's frontmatter or acceptance criteria cites resolves to a
-real test in the tree.
+real test in the tree, except a test marked `(unbuilt)` in a draft spec.

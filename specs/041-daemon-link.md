@@ -26,7 +26,7 @@ another part, and each part is built by its own task:
 
 - Part A, stream and dispatch (rules 1 to 21).
 - Part B, pushes and drift repair (rules 22 to 38).
-- Part C, fleet state (rules 39 to 49).
+- Part C, fleet state (rules 39 to 51).
 
 The link keeps these properties of spec 037:
 
@@ -40,7 +40,8 @@ The link keeps these properties of spec 037:
   carrier is the only access, as before.
 
 Out: links between hosts, a sync in two directions, a new credential, the
-settings that a sync adds, the clone of a missing repository, the desktop
+settings that a sync adds, the clone of a missing repository, HTTP/2 on
+the link (the user chose HTTP/1.1 with pooled connections), the desktop
 app's own streams (015), and the CLI. The transports, the envelope and the
 general stream are spec 012's. Hosts, their setup and the far task rules
 that this spec does not replace are spec 037's. Posts across hosts are spec
@@ -285,45 +286,65 @@ without the capability keeps the replaced rule.
     - `hosts`: one entry for each host of `GET /v1/hosts` of the source, in
       that order. An entry has `name`, `kind`, `status`, `color`, `held`,
       `held_reason`, `pressure` (the worst level, or null) and `sync_state`.
-      The source's own entry has the name `local`, as the source names it.
-41. The fleet state has no raw stats. Reason: stats change at each sample, so
-    a push of them would send each host's load to every host each 5
-    seconds.
+      The source's own entry has the name `local`, as the source names it;
+    - `goals`: one entry for each goal of rule 42. An entry has `id`,
+      `title` and `status`;
+    - `tasks`: one entry for each task of rule 42. An entry has `id`,
+      `goal_id` (null for a task with no goal), `title`, `status` and
+      `host`, the host that runs the task as the source names it (`local`
+      for the source);
+    - `truncated`: true where rule 43 left out a goal or a task.
+41. The fleet state has no other field. It has no raw stats, no
+    description, no reason, no branch, no request URL, no path, no
+    repository, no session, no transcript and no setting. Reason: stats
+    change at each sample, so a push of them would send each host's load to
+    every host each 5 seconds. The other fields can carry secrets, local
+    paths or session content.
+42. The goals are the goals of the source whose status is `planning` or
+    `active`. The tasks are each task of those goals, and each task with no
+    goal whose status is not final. A `completed` or `cancelled` goal leaves
+    the fleet state, with its tasks.
+43. The fleet state has 100 goals and 500 tasks at most: the goals and the
+    tasks that changed last. A title is cut at 120 characters. Reason: an
+    entry is about 200 B, against 4.4 KB for a whole task (measured), so a
+    push stays near 100 KB at most.
 
 #### Push
 
-42. The source sends `PUT /v1/fleet` with the whole `FleetStateDto` to each
+44. The source sends `PUT /v1/fleet` with the whole `FleetStateDto` to each
     `ready` host on its `ready`, and after each change of the content of
-    rule 40.
-43. The source sends at most one push to a host each `fleet_settle` (1
+    rules 40 to 43. A change of a field that the fleet state does not hold
+    sends no push.
+45. The source sends at most one push to a host each `fleet_settle` (1
     second), with the newest content. Reason: a restart of the source moves
     every host at once, and one push then carries all of the moves.
-44. A push that fails is tried again after `host_sync_retry`, doubled after
+46. A push that fails is tried again after `host_sync_retry`, doubled after
     each failure up to 60 seconds, as in 037 rule 25. A newer content
     replaces the failed one. A failed fleet push holds back no other push and
     does not change `sync.state`.
 
 #### On the host
 
-45. The host keeps one fleet state for each source daemon ID: the one with
+47. The host keeps one fleet state for each source daemon ID: the one with
     the highest `revision`. A push with a lower or equal `revision` changes
     nothing and answers `200` with the state the host keeps.
-46. The host writes the fleet states to `fleet.json` under its home, so a
+48. The host writes the fleet states to `fleet.json` under its home, so a
     restarted host keeps them.
-47. `GET /v1/fleet` answers `{"states": [FleetStateDto]}`, sorted by source
+49. `GET /v1/fleet` answers `{"states": [FleetStateDto]}`, sorted by source
     daemon ID. It answers an empty list where no source has pushed. The
     OpenAPI document carries `GET` and `PUT /v1/fleet`.
-48. The host never changes a fleet state. `PUT /v1/fleet` refuses a request
+50. The host never changes a fleet state. `PUT /v1/fleet` refuses a request
     with a session header with `403`, so no agent writes it. No other route
     writes it.
-49. A changed fleet state publishes `fleet_updated` with the
+51. A changed fleet state publishes `fleet_updated` with the
     `FleetStateDto`. It has no goal or task scope. The link stream does not
     send it (rule 5).
 
 ## Acceptance criteria
 
-Every test named here is unbuilt, and is marked `(unbuilt)`. The task of
-each part writes the tests of its part, and removes the mark.
+Every test named here is unbuilt, and is marked `(unbuilt)` (specs/AGENTS.md).
+The build task of each part writes the tests of its part, and removes the
+marks of its part.
 
 ### Part A
 
@@ -374,20 +395,24 @@ each part writes the tests of its part, and removes the mark.
 ### Part C
 
 - Rules 39 and 40: `fleet_state.rs::a_ready_host_gets_the_fleet_state_of_its_source` (unbuilt)
+  proves the hosts, the goals and the tasks with the host of each,
   and `::an_old_host_gets_no_fleet_push` (unbuilt).
-- Rule 41: `fleet_state.rs::the_fleet_state_carries_no_raw_stats` (unbuilt).
-- Rules 42 and 43: `fleet_state.rs::a_fleet_change_is_pushed_once_for_each_settle` (unbuilt).
-- Rule 44: `fleet_state.rs::a_failed_fleet_push_retries_with_the_newest_content` (unbuilt).
-- Rule 45: `fleet_state.rs::an_older_revision_changes_nothing` (unbuilt).
-- Rule 46: `fleet_state.rs::a_restarted_host_keeps_its_fleet_state` (unbuilt).
-- Rules 47 and 48: `fleet_state.rs::the_fleet_route_is_read_only_for_agents` (unbuilt)
+- Rule 41: `fleet_state.rs::the_fleet_state_carries_no_raw_stats_paths_or_session_content` (unbuilt).
+- Rule 42: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks` (unbuilt).
+- Rule 43: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles` (unbuilt).
+- Rules 44 and 45: `fleet_state.rs::a_fleet_change_is_pushed_once_for_each_settle` (unbuilt)
+  and `::a_change_outside_the_fleet_state_sends_no_push` (unbuilt).
+- Rule 46: `fleet_state.rs::a_failed_fleet_push_retries_with_the_newest_content` (unbuilt).
+- Rule 47: `fleet_state.rs::an_older_revision_changes_nothing` (unbuilt).
+- Rule 48: `fleet_state.rs::a_restarted_host_keeps_its_fleet_state` (unbuilt).
+- Rules 49 and 50: `fleet_state.rs::the_fleet_route_is_read_only_for_agents` (unbuilt)
   and `::openapi_carries_the_fleet_routes` (unbuilt).
-- Rule 49: `fleet_state.rs::a_changed_fleet_state_publishes_fleet_updated` (unbuilt).
+- Rule 51: `fleet_state.rs::a_changed_fleet_state_publishes_fleet_updated` (unbuilt).
 
 ## Known gap
 
-This spec is a draft. No rule is built yet. The status changes to `current`
-when the tasks of all three parts have landed.
+This spec is a draft. No rule is built yet. The last of the three build
+tasks to land sets `status: current`.
 
 The ring of rule 8 is memory. A host restart loses it, and the next
 reconnect takes the batched read of rule 10.
