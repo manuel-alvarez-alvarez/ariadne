@@ -130,8 +130,9 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(_, item)| matches(item));
+        // A live item with no row in this layout, as on another tab, is out of view.
         let Some((first, _)) = positions.next() else {
-            return true;
+            return false;
         };
         let last = positions.next_back().map_or(first, |(at, _)| at);
         let view = layout.top..layout.top + height;

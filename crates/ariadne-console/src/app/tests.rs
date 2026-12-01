@@ -9628,6 +9628,21 @@ fn a_question_waits_while_any_of_its_rows_is_out_of_view_and_not_while_all_are_i
     assert!(partly > 0 && whole > 0, "{partly} {whole}");
 }
 
+#[test]
+fn a_question_waits_while_a_subagent_tab_hides_it() {
+    let mut value = a_question_then_a_message(json!({"request_id":"q1"}));
+    value["shown"][1]["content"] = json!([{"type":"text", "text":"Later text"}]);
+    let mut app = App::new("s1");
+    app.frame(with_subagents(1, vec![value], &explore_and_review()));
+    app.questions_read(vec![form()]);
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "◇ question waiting"), 0);
+
+    app.event(ctrl('n'));
+
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&screen, "◇ question waiting"), 1, "{screen:#?}");
+}
+
 #[tokio::test]
 async fn a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view() {
     let mut app = App::new("s1");

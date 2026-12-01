@@ -324,10 +324,12 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The waiting row takes the last row of the transcript. The rows above it are drawn one time: no row shows twice, and no row holds characters of two lines.
     The waiting row goes when the answer is sent, before the daemon holds the answer. A sent question takes no more keys. A sent permission stays drawn with its pick until the daemon marks it.
     A question whose answer was refused waits again.
+    A live question or permission with no row in the open tab, as on a subagent tab, is out of view.
     Tests: `ariadne-console::app::tests::a_waiting_question_draws_each_transcript_line_one_time`,
     `::a_question_waits_while_any_of_its_rows_is_out_of_view_and_not_while_all_are_in`,
     `::an_answer_that_is_sent_ends_the_waiting_line_and_the_input_hint`,
-    `::a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view`.
+    `::a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view`,
+    `::a_question_waits_while_a_subagent_tab_hides_it`.
     For a question that owns the keys (rule 38), the first answer key scrolls it into view.
     This key does not change the answer.
     The next key acts on the question. Typed text still comes from the input box.
