@@ -6,9 +6,8 @@
 export function ChoiceKey({ n }: { n: number }) {
   return (
     <kbd
-      aria-hidden
       data-choice-key
-      className="inline-flex h-5 w-6 shrink-0 items-center justify-center rounded border bg-muted font-mono text-xs text-muted-foreground tabular-nums"
+      className="inline-flex h-5 w-6 shrink-0 items-center justify-center rounded border bg-muted font-mono text-xs text-foreground tabular-nums"
     >
       {n}
     </kbd>

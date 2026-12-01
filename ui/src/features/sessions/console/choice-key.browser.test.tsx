@@ -126,7 +126,7 @@ for (const theme of ["light", "dark"]) {
     await expect.poll(() => selected.getAttribute("aria-pressed")).toBe("true")
     const keycap = key(selected)
     const style = getComputedStyle(keycap)
-    expect(contrast(style.color, style.backgroundColor)).toBeGreaterThan(3)
+    expect(contrast(style.color, style.backgroundColor)).toBeGreaterThanOrEqual(4.5)
     // The keycap is its own surface: it differs from the selected button behind it.
     expect(style.backgroundColor).not.toBe(getComputedStyle(selected).backgroundColor)
     expect(style.borderTopWidth).not.toBe("0px")
