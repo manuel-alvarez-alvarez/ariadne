@@ -298,12 +298,12 @@ const KINDS: &[(&str, Kind)] = &[
     ("daemon stop", Kind::Local(LIFECYCLE)),
     ("dashboard get", Kind::ReadOne),
     ("dashboard ls", Kind::List),
-    ("dashboard reset", Kind::Write),
-    ("dashboard rm", Kind::Write),
-    ("dashboard set", Kind::Write),
+    ("dashboard reset", Kind::Local(SYNCED)),
+    ("dashboard rm", Kind::Local(SYNCED)),
+    ("dashboard set", Kind::Local(SYNCED)),
     ("doctor", Kind::ReadEach),
     ("events", Kind::Stream),
-    // `forge tunnel on|off` is a write: [`kind`] reads the argument.
+    // `forge tunnel on|off` is a synced setting: [`kind`] reads the argument.
     ("forge tunnel", Kind::ReadEach),
     ("goal attach", Kind::ReadOne),
     ("goal cancel", Kind::Write),
@@ -361,10 +361,10 @@ const KINDS: &[(&str, Kind)] = &[
         "mcp serve",
         Kind::Local("the MCP server serves the local daemon"),
     ),
-    ("models disable", Kind::Write),
-    ("models enable", Kind::Write),
+    ("models disable", Kind::Local(SYNCED)),
+    ("models enable", Kind::Local(SYNCED)),
     ("models ls", Kind::List),
-    ("models rank", Kind::Write),
+    ("models rank", Kind::Local(SYNCED)),
     ("models show", Kind::ReadEach),
     ("permissions ai disable", Kind::Local(SYNCED_PERMISSIONS)),
     ("permissions ai enable", Kind::Local(SYNCED_PERMISSIONS)),
@@ -428,7 +428,7 @@ pub(crate) fn kind(path: &str, command: &Command) -> Kind {
         command: ForgeCommand::Tunnel { switch: Some(_) },
     } = command
     {
-        return Kind::Write;
+        return Kind::Local(SYNCED);
     }
     KINDS
         .iter()
@@ -1598,7 +1598,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tunnel_switch_is_a_write_and_the_bare_tunnel_a_read() {
+    fn a_tunnel_switch_is_a_synced_setting_and_the_bare_tunnel_a_read() {
         let parse = |args: &[&str]| <Cli as clap::Parser>::try_parse_from(args).unwrap().command;
         assert_eq!(
             kind("forge tunnel", &parse(&["ariadne", "forge", "tunnel"])),
@@ -1609,7 +1609,7 @@ mod tests {
                 "forge tunnel",
                 &parse(&["ariadne", "forge", "tunnel", "off"])
             ),
-            Kind::Write
+            Kind::Local(SYNCED)
         );
     }
 }

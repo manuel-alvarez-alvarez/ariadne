@@ -1,10 +1,11 @@
 ---
 id: models-effort-and-pins
 status: current
-updated: 2026-11-13
+updated: 2026-12-01
 areas: [core, api, store, daemon, cli, ui, specs]
 commits: [090c5158, e94647fd, d94042f4, c42ebeee, 305ad2fb, a69b953f, 03f9c8b7]
 tests:
+  - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-core/src/models.rs
   - crates/ariadne-daemon/tests/it/models.rs
   - crates/ariadne-daemon/tests/it/acp_discovery.rs
@@ -124,8 +125,15 @@ orchestrator decides (003).
     left on cannot be turned off either.
 22. The desktop app checks the shape of a pin before a submit, and leaves
     which agents exist to the daemon.
+23. `PUT /v1/models/sync` takes the ranks and disabled flags that another
+    daemon pushes (spec 037, rule 120). Unlike rules 17 and 21, it stores an
+    id that the catalog does not carry. The catalog list is unchanged by it.
+    It refuses a body that turns off the last catalog entry left on.
 
 ## Acceptance criteria
+
+- Rule 23: a pushed rank or disabled entry for an unlisted model is stored and leaves the list as it was
+  (`host_sync.rs::model_ranks_and_disabled_models_follow_local_and_leave_host_only_ones`).
 
 - The catalog lists user ranks and explicit nulls for unranked models
   (`models.rs::the_catalog_lists_user_ranks_and_null_for_unranked_models`).

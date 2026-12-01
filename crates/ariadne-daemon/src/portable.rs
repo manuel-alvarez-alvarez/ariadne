@@ -73,6 +73,7 @@ impl Config {
                 .collect(),
             agent_flags: BTreeMap::new(),
             host_limits: self.host_limits,
+            ai_failure_diagnosis: self.ai_failure_diagnosis,
         }
     }
 }

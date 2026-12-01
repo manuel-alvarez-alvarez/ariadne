@@ -2816,6 +2816,34 @@
         }
       }
     },
+    "/v1/models/sync": {
+      "put": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Store the ranks and disabled flags another daemon pushes (037).",
+        "description": "An id that no catalog entry carries is stored all the same: the\ncatalog lists only what discovery found, so the entry has no effect\nuntil the model appears, and the list stays as it was. The last model\nof the catalog left on still cannot be turned off.",
+        "operationId": "sync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncModelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "every entry stored"
+          },
+          "409": {
+            "description": "it would turn off the last model left enabled"
+          }
+        }
+      }
+    },
     "/v1/permissions/ai": {
       "get": {
         "tags": [
@@ -10979,6 +11007,10 @@
               "type": "string"
             }
           },
+          "ai_failure_diagnosis": {
+            "type": "boolean",
+            "description": "Whether a failed session gets an advisory diagnosis (024)."
+          },
           "auto_switch": {
             "type": "boolean"
           },
@@ -13295,6 +13327,53 @@
             "type": "string",
             "description": "The model to run, `<agent>:<model>`: a registry agent (`GET\n/v1/acp-agents`) and a model of it (`GET /v1/models`).",
             "example": "claude-acp:sonnet"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SyncModelEntry": {
+        "type": "object",
+        "description": "One model of a [`SyncModelsRequest`]. A field that is absent stays as it is.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the model is on. Absent = unchanged."
+          },
+          "id": {
+            "type": "string"
+          },
+          "rank": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelRank",
+                "description": "The new rank; `null` clears it. Absent = unchanged."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SyncModelsRequest": {
+        "type": "object",
+        "description": "Body of `PUT /v1/models/sync`: the ranks and disabled flags another daemon\npushes (037). Unlike the two routes above, it takes an id that this\ndaemon's catalog does not carry: the entry waits for the model to appear.",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncModelEntry"
+            }
           }
         },
         "additionalProperties": false

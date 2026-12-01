@@ -1256,3 +1256,152 @@ async fn a_proxy_in_the_environment_never_carries_the_post_to_the_listener() {
     })
     .await;
 }
+
+/// A local daemon switches its tunnel on and the host follows (037, rules 123
+/// and 125). The host opens its own channel and registers its own hook with
+/// its own secret. What leaves the local daemon is the switch alone: no
+/// channel name and no hook secret.
+#[tokio::test]
+async fn a_host_with_the_tunnel_on_opens_its_own_channel_and_registers_its_own_hook() {
+    use std::sync::{Arc, Mutex};
+
+    const LOCAL_CHANNEL: &str = "local-private-channel";
+    const LOCAL_SECRET: &str = "local-hook-secret";
+    let dir = tempfile::tempdir().unwrap();
+    let server = StandIn::start(dir.path(), 0).await;
+
+    // The host: a daemon of its own with a repository, its tunnel off.
+    let far_home = home(&format!("tunnel_host = \"{}\"\n", server.host()));
+    let far_gates = Gates::opened();
+    let far_stub = stub_forge_cli(script(&[], &far_gates));
+    let far = harness()
+        .home(far_home.path().to_path_buf())
+        .forge_cli(&far_stub)
+        .await;
+    let listener = WebhookListen::bind(
+        &far.launcher.cfg,
+        far.store.clone(),
+        far.state.forge_poll.clone(),
+    )
+    .await
+    .unwrap();
+    far.state.tunnel.start(&listener);
+    let far_id = enable(&far).await;
+    assert!(!tunnel(&far).await.enabled);
+
+    // Everything the host is asked to write, with its body.
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let router = far.router.clone().layer(axum::middleware::from_fn({
+        let seen = seen.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let seen = seen.clone();
+            async move {
+                let (parts, body) = request.into_parts();
+                let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                if parts.method != axum::http::Method::GET {
+                    seen.lock().unwrap().push(format!(
+                        "{} {} {}",
+                        parts.method,
+                        parts.uri.path(),
+                        String::from_utf8_lossy(&bytes)
+                    ));
+                }
+                next.run(axum::extract::Request::from_parts(
+                    parts,
+                    axum::body::Body::from(bytes),
+                ))
+                .await
+            }
+        }
+    }));
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = tcp.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(tcp, router).await.unwrap() });
+
+    // The local daemon: a channel and a hook secret of its own.
+    let local_dir = tempfile::tempdir().unwrap();
+    let local_home = local_dir.path().join("home");
+    std::fs::create_dir_all(&local_home).unwrap();
+    std::fs::write(
+        local_home.join("host-fixture.toml"),
+        format!("[hosts.far]\nendpoint = \"http://{address}\"\n"),
+    )
+    .unwrap();
+    std::fs::write(local_home.join("config.toml"), "").unwrap();
+    let local_stub = stub_forge_cli(script(&[], &Gates::opened()));
+    let local = harness()
+        .home(local_home)
+        .forge_cli(&local_stub)
+        .timeouts(Timeouts {
+            host_unanswered: TIMEOUT,
+            host_check: RUNS_OUT / 10,
+            ..Timeouts::default()
+        })
+        .await;
+    let local_id = enable(&local).await;
+    local
+        .store
+        .keep_tunnel_channel(LOCAL_CHANNEL)
+        .await
+        .unwrap();
+    let mut row = local
+        .store
+        .forge_integration(&local_id)
+        .await
+        .unwrap()
+        .unwrap();
+    row.webhook_secret = Some(LOCAL_SECRET.into());
+    assert!(local.store.set_webhook(&row).await.unwrap());
+
+    local.state.hosts.start();
+    let _: ForgeTunnelDto = local
+        .json(
+            put_json("/v1/forge/tunnel", json!({"enabled": true})),
+            StatusCode::OK,
+        )
+        .await;
+
+    let far_channel = channel(&far).await;
+    assert_ne!(far_channel, LOCAL_CHANNEL);
+    let hook_url = hook(&server.url(&far_channel), &far_id);
+    eventually(
+        TIMEOUT,
+        "the host's hook live at its own channel",
+        async || {
+            let row = far.store.forge_integration(&far_id).await.unwrap().unwrap();
+            row.webhook_state == "live" && row.webhook_url.as_deref() == Some(hook_url.as_str())
+        },
+    )
+    .await;
+    let far_secret = far
+        .store
+        .forge_integration(&far_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .webhook_secret
+        .unwrap();
+    assert_ne!(far_secret, LOCAL_SECRET);
+    let created = far_stub
+        .invocations()
+        .into_iter()
+        .find(|call| call.args.iter().any(|arg| arg == "POST"))
+        .unwrap();
+    let body: Value = serde_json::from_str(created.input.as_deref().unwrap()).unwrap();
+    assert_eq!(body["config"]["secret"], far_secret);
+    assert_eq!(server.requests(), std::slice::from_ref(&far_channel));
+
+    // Nothing of the local daemon's channel or secret was sent.
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen.iter()
+            .any(|sent| sent == r#"PUT /v1/forge/tunnel {"enabled":true}"#),
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .all(|sent| !sent.contains(LOCAL_CHANNEL) && !sent.contains(LOCAL_SECRET)),
+        "{seen:?}"
+    );
+    local.state.hosts.shutdown().await;
+}

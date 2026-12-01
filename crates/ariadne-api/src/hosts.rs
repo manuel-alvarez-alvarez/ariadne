@@ -405,6 +405,9 @@ pub struct PortableConfigDto {
     /// The host limits. Always sent; the defaults where left out.
     #[serde(default)]
     pub host_limits: HostLimitsDto,
+    /// Whether a failed session gets an advisory diagnosis (024).
+    #[serde(default)]
+    pub ai_failure_diagnosis: bool,
 }
 
 /// An agent command, keyed by its stable registry identifier.

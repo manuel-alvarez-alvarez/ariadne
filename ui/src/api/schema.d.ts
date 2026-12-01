@@ -1820,6 +1820,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/models/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store the ranks and disabled flags another daemon pushes (037).
+         * @description An id that no catalog entry carries is stored all the same: the
+         *     catalog lists only what discovery found, so the entry has no effect
+         *     until the model appears, and the list stays as it was. The last model
+         *     of the catalog left on still cannot be turned off.
+         */
+        put: operations["models_sync"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/permissions/ai": {
         parameters: {
             query?: never;
@@ -5071,6 +5094,8 @@ export interface components {
             agent_flags: {
                 [key: string]: string[];
             };
+            /** @description Whether a failed session gets an advisory diagnosis (024). */
+            ai_failure_diagnosis?: boolean;
             auto_switch: boolean;
             delete_merged_branches: boolean;
             delete_merged_worktrees: boolean;
@@ -5921,6 +5946,21 @@ export interface components {
              * @example claude-acp:sonnet
              */
             model: string;
+        };
+        /** @description One model of a [`SyncModelsRequest`]. A field that is absent stays as it is. */
+        SyncModelEntry: {
+            /** @description Whether the model is on. Absent = unchanged. */
+            enabled?: boolean | null;
+            id: string;
+            rank?: components["schemas"]["ModelRank"] | null;
+        };
+        /**
+         * @description Body of `PUT /v1/models/sync`: the ranks and disabled flags another daemon
+         *     pushes (037). Unlike the two routes above, it takes an id that this
+         *     daemon's catalog does not carry: the entry waits for the model to appear.
+         */
+        SyncModelsRequest: {
+            models: components["schemas"]["SyncModelEntry"][];
         };
         /**
          * @description Whether a host holds what this daemon last pushed to it.
@@ -8177,6 +8217,35 @@ export interface operations {
             };
             /** @description rank must be frontier, balanced, fast or local */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    models_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncModelsRequest"];
+            };
+        };
+        responses: {
+            /** @description every entry stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description it would turn off the last model left enabled */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

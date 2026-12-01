@@ -108,7 +108,9 @@ pub(super) mod acp_agents {
 pub(super) mod models {
     use axum::extract::State;
 
-    use ariadne_api::models::{ModelDto, SetModelEnabledRequest, SetModelRankRequest};
+    use ariadne_api::models::{
+        ModelDto, SetModelEnabledRequest, SetModelRankRequest, SyncModelsRequest,
+    };
 
     use crate::http::AppState;
     use crate::http::error::{ApiError, ApiResult, Json};
@@ -209,6 +211,54 @@ pub(super) mod models {
         entry.rank = req.rank;
         entry.enabled = !state.store.disabled_models().await?.contains(&entry.id);
         Ok(Json(entry))
+    }
+
+    /// Store the ranks and disabled flags another daemon pushes (037).
+    ///
+    /// An id that no catalog entry carries is stored all the same: the
+    /// catalog lists only what discovery found, so the entry has no effect
+    /// until the model appears, and the list stays as it was. The last model
+    /// of the catalog left on still cannot be turned off.
+    #[utoipa::path(put, path = "/v1/models/sync", tag = "models",
+        request_body = SyncModelsRequest,
+        responses(
+            (status = 204, description = "every entry stored"),
+            (status = 409, description = "it would turn off the last model left enabled")
+        ))]
+    pub(crate) async fn sync(
+        State(state): State<AppState>,
+        Json(req): Json<SyncModelsRequest>,
+    ) -> ApiResult<axum::http::StatusCode> {
+        let catalog = catalog(&state).await;
+        let mut off = state.store.disabled_models().await?;
+        for entry in &req.models {
+            match entry.enabled {
+                Some(true) => {
+                    off.remove(&entry.id);
+                }
+                Some(false) => {
+                    off.insert(entry.id.clone());
+                }
+                None => {}
+            }
+        }
+        if !catalog.is_empty() && catalog.iter().all(|entry| off.contains(&entry.id)) {
+            return Err(ApiError::conflict(
+                "the push would turn off the last model left enabled",
+            ));
+        }
+        let ranks: Vec<_> = req
+            .models
+            .iter()
+            .filter_map(|entry| Some((entry.id.as_str(), entry.rank?)))
+            .collect();
+        state.store.set_model_ranks(&ranks).await?;
+        for entry in &req.models {
+            if let Some(enabled) = entry.enabled {
+                state.store.set_model_enabled(&entry.id, enabled).await?;
+            }
+        }
+        Ok(axum::http::StatusCode::NO_CONTENT)
     }
 
     /// The catalog as discovery found it, before anything the user turned
