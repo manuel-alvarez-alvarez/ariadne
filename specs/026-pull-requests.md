@@ -339,7 +339,7 @@ Activity shows the unanswered comment count and the update age, right-aligned. A
 The actions are one icon button named "Actions for #N". It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
 The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title and a line of facts, pills, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
 Below 60rem of table, a row folds into lines: the request across the row, then the Status pills, then the Ariadne lines with the activity and the actions at the end of the last line. A row with no Ariadne work puts the activity and the actions on the Status line. The column headings are then for screen readers alone. Down to the 33.9rem the Forge screen has beside a pinned pane (015 rule 2), nothing scrolls sideways and no cell leaves its row.
-A click on a row, or Enter on it, opens the request's panel.
+A click on a row, or Enter on it, opens the request's panel. That includes a click on the empty space of a cell. A click on a link, on the Actions button or in its menu or dialogs does not.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
 A row opens the floating pane through `?pr=<repository>:<number>` and `paths.pullRequest`. Attention links may supply an Ariadne PR id instead; the panel reads that id through the Ariadne PR endpoint (`pull-request-panel.test.tsx::opens the request named by an attention link`).
 The panel reads the request off the forge by its repository and number. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
@@ -572,6 +572,11 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `::reads every Status and Ariadne pill at AA contrast in the dark theme`.
 - In Chromium and WebKit, the Pull requests and Issues tables share one type scale and one inset:
   `forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`.
+- A click on the empty space of the Ariadne cell or beside the Actions button opens the request's panel; a session pill opens its session, and the Actions button opens only its menu:
+  `pull-requests-page.test.tsx::opens the request's panel from a click on empty space in the Ariadne cell, and its session from the pill`,
+  `::opens the request's panel from a click beside the Actions button, and only the menu from the button`.
+- In Chromium and WebKit, at the narrowest Forge width, a request row keeps an author login with no break in it inside its cell:
+  `forge-tables.browser.test.tsx::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`.
 - The table has no Ariadne review column and the Request column has no Ariadne pill:
   `pull-requests-page.test.tsx::has no Ariadne review column and no Ariadne pill in the Request column`.
 - The Ariadne column shows a Review line, its pill linked to the review session, while Ariadne reviews, and is empty with no line:

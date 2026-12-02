@@ -648,11 +648,9 @@ function PullRequestRow({
         </Pills>
       </TableCell>
       {/* The sessions that work on the request, one line each: each pill
-          opens its own panel, over this screen. */}
-      <TableCell
-        className={cn(CELL, !working && NO_LINE)}
-        onClick={(event) => event.stopPropagation()}
-      >
+          opens its own panel, over this screen. The row ignores a click on
+          a link, so the space around the pills opens the request's panel. */}
+      <TableCell className={cn(CELL, !working && NO_LINE)}>
         {working ? (
           <div className="flex flex-col items-start gap-1">
             {sessions.map((session) => {
@@ -712,9 +710,14 @@ function PullRequestRow({
           <When at={row.updated_at} format="age" label="updated" />
         </Activity>
       </TableCell>
+      {/* The menu and its dialogs render in portals, and React still
+          bubbles their clicks through this cell: only a click on the cell
+          itself, beside the button, reaches the row. */}
       <TableCell
         className={CONTROL_CELL}
-        onClick={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) event.stopPropagation()
+        }}
         onKeyDown={(event) => event.stopPropagation()}
       >
         <RowActions row={row} />

@@ -302,6 +302,29 @@ it("shows an Open link only for the session of the task that opened the request"
   expect((await cellOf(2, "Ariadne")).textContent).toBe("")
 })
 
+it("opens the request's panel from a click on empty space in the Ariadne cell, and its session from the pill", async () => {
+  const { location } = renderRows([
+    { ...pull, number: 1, review_asked: true, review_session_id: "review-1" },
+    { ...pull, number: 2 },
+  ])
+  // An empty Ariadne cell, and the space beside a pill in a full one.
+  fireEvent.click(await cellOf(2, "Ariadne"))
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A2")
+  fireEvent.click((await cellOf(1, "Ariadne")).querySelector("[data-session-line]") as Element)
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A1")
+  fireEvent.click(screen.getByRole("link", { name: "Open the review session of #1" }))
+  expect(location.url).toBe("/forge/pull-requests?session=review-1")
+})
+
+it("opens the request's panel from a click beside the Actions button, and only the menu from the button", async () => {
+  const { location } = renderRows([pull])
+  fireEvent.click(await screen.findByRole("button", { name: "Actions for #42" }))
+  expect(location.url).toBe("/forge/pull-requests")
+  const row = screen.getByRole("row", { name: /^Open #42 / })
+  fireEvent.click(row.querySelectorAll("td")[4] as Element)
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A42")
+})
+
 it("lists every open request by default, narrows to mine or to review requests, and adds none by hand", async () => {
   const requests: Request[] = []
   daemonFetch.mockImplementation(async (input) => {

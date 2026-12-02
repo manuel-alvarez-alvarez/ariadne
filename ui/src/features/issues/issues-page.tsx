@@ -13,7 +13,7 @@
  */
 import { useQueries } from "@tanstack/react-query"
 import { CircleDotIcon, RefreshCwIcon, TargetIcon, UsersIcon } from "lucide-react"
-import { Fragment, useState } from "react"
+import { useState } from "react"
 
 import {
   api,
@@ -310,14 +310,11 @@ export function IssuesPage() {
                     >
                       <UsersIcon aria-hidden="true" className="mt-0.75 size-3.5 shrink-0" />
                       <span className="sr-only">Assigned to </span>
-                      {/* A list breaks between two names, never inside one. */}
-                      <span className="min-w-0">
-                        {row.issue.assignees.map((login, index) => (
-                          <Fragment key={login}>
-                            {index > 0 ? ", " : null}
-                            <span className="whitespace-nowrap">{login}</span>
-                          </Fragment>
-                        ))}
+                      {/* A list breaks between two names first. A login
+                          longer than the cell breaks inside, never past it;
+                          the cell's minimum width keeps the column readable. */}
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        {row.issue.assignees.join(", ")}
                       </span>
                     </span>
                   ) : null}

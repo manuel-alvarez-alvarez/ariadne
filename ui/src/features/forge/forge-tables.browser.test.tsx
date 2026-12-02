@@ -41,10 +41,14 @@ const BOX = { ...LOCAL, name: "box", kind: "direct", status: "down", error: "off
 
 const repository = aRepository({ id: "repo", forge: aForge({ enabled: true }) })
 
+/** A login with no break in it, longer than any column of the narrow layout. */
+const LONG_LOGIN = "enterpriseserviceaccountloginthatgoesonandonwithoutanybreakinitatall_acme"
+
 /** A request with every Status block, and Ariadne reviewing and babysitting it. */
 const worked: PullRequestDto = {
   ...pull,
   title: "Refactor the scheduler so that a held host releases its permits before the next pass",
+  author_login: LONG_LOGIN,
   checks: "failure",
   review_decision: "changes_requested",
   review_asked: true,
@@ -67,7 +71,8 @@ const issue: IssueDto = {
   body: "",
   url: "https://github.com/acme/widgets/issues/12",
   labels: ["documentation", "good first issue", "help wanted"],
-  assignees: ["octocat", "hubot", "monalisa"],
+  // A login longer than its column is wide: it breaks inside, never past it.
+  assignees: ["octocat", LONG_LOGIN, "monalisa"],
   updated_at: "2026-10-01T00:00:00Z",
 }
 
