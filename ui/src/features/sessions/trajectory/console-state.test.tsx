@@ -614,6 +614,24 @@ it("says running with the count where a call runs before the window of the steps
   expect(row.querySelector("[data-row=state]")?.textContent).toMatch(/^running 1 tool\d/)
 })
 
+it("counts a call once where a read and the window both hold it, as the live copy", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const live = aToolStep(turn.id, { status: "running", title: "Live title", ended_at: null })
+  turn.steps = [live]
+  const run = aRun(live, { steps: 1, completed: 0, running: 1, ended_at: null })
+  turn.segments = [run]
+  updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
+    runReads: { [run.id]: [{ ...live, title: "Stale title" }] },
+  })
+  const snapshot = aSnapshot([turn])
+  snapshot.session.status = "running"
+  renderConsole(snapshot, "running")
+  const row = screen.getByRole("region", { name: "Session status" })
+  expect(row.querySelector("[data-row=state]")?.textContent).toMatch(
+    /^running 1 tool · Live title\d/,
+  )
+})
+
 it("links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab", async () => {
   const user = userEvent.setup()
   const older = aTurn()
