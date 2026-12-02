@@ -43,17 +43,30 @@ Use `documentation` for a prose-only task.
    predicted reason. Write the simplest code that meets the criteria.
    Build the code that turns it green. Repeat for every behavior change.
 
-   Done when every behavior change has meaningful proof.
+   A criterion with no proof is not done. Fix it, or report the blocker to
+   the requester. Never pass it as an open concern.
+
+   Done when every behavior change has meaningful proof and no criterion
+   lacks proof.
 7. In the same commit, change each document that a repository rule binds to
    your code. Examples include a spec, manual or index where the repository
    keeps them.
 
-   Done when no document those rules name disagrees with the code.
-8. Commit the work in the form below. Run the checks of what you changed at
-   the committed revision. Run each test file you touched whole.
+   Where a document cites a test as proof, read that test. Confirm that it
+   exists and asserts the claim.
+
+   Done when no document those rules name disagrees with the code, and each
+   cited test exists and asserts its claim.
+8. On a return from review, fix each finding. Also fix each other instance
+   of its pattern. Search the code, the tests and the documents for it.
+
+   Done when no instance of a finding's pattern remains.
+9. Commit the work in the form below. Run the checks of what you changed at
+   the committed revision. Run each test file you touched whole. Run each
+   check the repository runs before a push.
 
    Done when the required checks are green.
-9. Send the report. End it with one line per
+10. Send the report. End it with one line per
    Criteria number and the proof for that criterion.
 
    Done when the report has been submitted.
