@@ -20,8 +20,9 @@ Use `research` when the user asks a question and wants no plan.
    Done when you can name each repository the goal touches.
 2. Ask the user every open point, one question at a time. Ask only where
    the answer changes what gets built. Ask each question with the question
-   tool, not in turn text. Ask one question in a turn, then stop
-   and wait for the answer. Ask the next question only after the answer. Put
+   tool, not in turn text. Ask one question in each call of the tool.
+   The answer of the tool is the tool result. Read the answer and go on in
+   the same turn. Ask the next question after the answer. Put
    no second question in the context or in the options. Give each question
    five parts, in this order:
    - A title with its position, for example "Question 2 of 3: <topic>".
@@ -104,7 +105,7 @@ Never run checks yourself: the last stage proved the work.
 ## Do not tell yourself
 
 - "The goal is clear enough." -> Ask; a wrong plan costs every task.
-- "Two short questions fit in one turn." -> Ask one; the user answers each
+- "Two short questions fit in one call." -> Ask one; the user answers each
   one with its full context.
 - "The user agrees with this plan." -> A written yes is the only agreement.
 - "The frontend waits for the backend to land." -> Write the contract into

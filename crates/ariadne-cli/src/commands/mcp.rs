@@ -309,10 +309,10 @@ fn ask_rule(seat: &McpSeat) -> String {
             "To ask the user, use the question tool of your own client. Ask every question with it. Never ask a question in your turn text."
         }
         McpSeat::Agent => {
-            "Ask the user only where the task cannot continue without a user answer. Use the question tool of your own client. If you have no such tool, ask in your turn text."
+            "Ask the user only where the task cannot continue without a user answer. Use the question tool of your own client. If you have no such tool, ask in your turn text, then end the turn."
         }
         McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
-            "Ask the user only where the request cannot continue without a user answer. Use the question tool of your own client. If you have no such tool, ask in your turn text."
+            "Ask the user only where the request cannot continue without a user answer. Use the question tool of your own client. If you have no such tool, ask in your turn text, then end the turn."
         }
     };
     format!("{opening} {ASK_RULE_TAIL}")
@@ -320,7 +320,7 @@ fn ask_rule(seat: &McpSeat) -> String {
 
 /// What every seat is told about asking, after the opening [`ask_rule`]
 /// picks for it.
-const ASK_RULE_TAIL: &str = "Put the recommended option first. End its label with \"(Recommended)\". Give the reason in its description. Then end the turn.";
+const ASK_RULE_TAIL: &str = "Put the recommended option first. End its label with \"(Recommended)\". Give the reason in its description.";
 
 /// How a seat that may keep or review a pull or merge request learns of its
 /// news: never by checking itself (026, 030). The orchestrator works no
@@ -1053,6 +1053,8 @@ pub(crate) mod tests {
             !instructions.contains("If you have no such tool"),
             "{instructions}"
         );
+        assert!(!instructions.contains("end the turn"), "{instructions}");
+        assert!(!instructions.contains("End the turn"), "{instructions}");
 
         for seat in SEATS {
             let mcp = server_at(
@@ -1060,7 +1062,7 @@ pub(crate) mod tests {
                 Client::resolve(Some("http://127.0.0.1:1"), None),
             );
             let instructions = mcp.get_info().instructions.expect("instructions");
-            let fallback = "If you have no such tool, ask in your turn text.";
+            let fallback = "If you have no such tool, ask in your turn text, then end the turn.";
             assert_eq!(
                 instructions.contains(fallback),
                 !matches!(seat, McpSeat::Orchestrator),
@@ -1733,9 +1735,8 @@ pub(crate) mod tests {
             ),
             (
                 "ending the turn after a question",
-                &["Then end the turn."][..],
+                &["then end the turn."][..],
                 &[
-                    "orchestrator session rules",
                     "agent session rules",
                     "pull request reviewer session rules",
                     "pull request keeper session rules",

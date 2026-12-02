@@ -61,7 +61,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    with the question tool of its own client. The orchestrator is told to ask
    every question with it and never to ask a question in its turn text, and
    its rule has no turn-text fallback. Every other seat, where it has no such
-   tool, asks in its turn text. The rules name no client and no Ariadne tool. They tell the
+   tool, asks in its turn text and ends the turn after the question. A seat
+   with the tool gets its answer as the tool result and is never told to end
+   the turn after it. The rules name no client and no Ariadne tool. They tell the
    seat to put the recommended option first, to end its label with
    "(Recommended)" and to give the reason in its description. They say
    nothing of a hint, a withdrawal or a call that keeps a question open.
