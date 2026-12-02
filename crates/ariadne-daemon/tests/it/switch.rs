@@ -437,6 +437,36 @@ async fn a_same_agent_switch_tells_an_idle_agent_to_go_on() {
 }
 
 #[tokio::test]
+async fn a_same_agent_switch_keeps_an_inactive_column_idle() {
+    let h = harness().scheduler().second_agent().await;
+    h.git_repo("repo");
+    let cast = h.cast_pinned(FROM).await;
+    h.store
+        .set_goal_status(&cast.goal.id, GoalStatus::Active)
+        .await
+        .unwrap();
+    h.notify(&cast.task.id);
+    let develop = h.step_session(&cast.task, "develop").await;
+    common::sh(
+        std::path::Path::new(develop.worktree_path.as_deref().unwrap()),
+        "echo change > feature && git add feature && git -c user.name=Test -c user.email=test@test commit -qm 'feat: add the feature'",
+    );
+    h.complete_step(&cast.task, &develop, "The feature is committed.")
+        .await;
+    let review = h.step_session(&cast.task, "review").await;
+    first_turn_done(&h, &develop).await;
+    first_turn_done(&h, &review).await;
+    let count = h.prompts_to(&develop).len();
+
+    switch(&h, &develop, SAME_TO).await;
+
+    common::assert_quiet(async || {
+        assert_eq!(h.prompts_to(&develop).len(), count);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_switched_agent_receives_an_older_user_correction_before_recent_noise() {
     let h = harness().second_agent().await;
     let cast = in_progress(&h).await;

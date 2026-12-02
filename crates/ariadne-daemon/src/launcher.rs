@@ -1152,6 +1152,15 @@ impl Launcher {
                 };
                 let task = self.store.get_task(task_id).await?;
                 let steps = self.store.task_steps(&task).await?;
+                if !steps.is_empty() {
+                    let Some(agent_id) = session.task_agent_id.as_deref() else {
+                        return Ok(None);
+                    };
+                    let agent = self.store.get_task_agent(agent_id).await?;
+                    if task.step.as_deref() != Some(agent.step.as_str()) {
+                        return Ok(None);
+                    }
+                }
                 let text = match steps.iter().find(|s| Some(&s.id) == task.step.as_ref()) {
                     Some(step) => prompts::agent_resume(
                         prompts::template_for(PromptKind::AgentResume),

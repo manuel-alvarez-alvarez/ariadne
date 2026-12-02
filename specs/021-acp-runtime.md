@@ -141,9 +141,10 @@ it leaves nothing to delete.
    `orchestrator_resume`); the others carry none.
    A same-agent switch sends the seat's resume, with its `prompt_kind`, to
    an agent with no turn running or owed: the orchestrator's resume, or the
-   resume of the column. A turn that runs goes on by itself, and a request's
-   session waits for its next news
+   resume of the current column. An inactive column stays idle. A turn that
+   runs goes on by itself, and a request's session waits for its next news
    (`switch.rs::a_same_agent_switch_tells_an_idle_agent_to_go_on`,
+   `::a_same_agent_switch_keeps_an_inactive_column_idle`,
    `::a_same_agent_switch_during_a_turn_precedes_queued_input`).
    The handoff of a model switch (006 rules 14–15) leaves out the session's
    first daemon prompt, which the new session reads in full in its own
