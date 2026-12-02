@@ -378,9 +378,10 @@ struct Pushes {
     /// A push has run since the last read of the digest, so the next read
     /// checks that it landed (041 rule 37).
     verify: bool,
-    /// The last read of the digest found items to push, and no later change
-    /// came. The pushes of such a read start no read of their own, so a
-    /// host that never agrees is read once for each interval.
+    /// A read of the digest found items and pushed them, and no later change
+    /// came. The read after those pushes checks them, but if the host still
+    /// differs it pushes nothing: the next timed read does. So a host that
+    /// never agrees is written once for each interval, not in a loop.
     after_drift: bool,
 }
 
@@ -490,7 +491,14 @@ impl Pushes {
                         }
                     }
                     items.retain(|item| !matches!(item, Push::Repositories(Scope::Ids(ids)) if ids.is_empty()));
-                    self.after_drift |= after_push && !items.is_empty();
+                    if items.is_empty() {
+                        self.after_drift = false;
+                    } else if after_push && self.after_drift {
+                        // The repair did not hold: the timed read tries again.
+                        items.clear();
+                    } else {
+                        self.after_drift = true;
+                    }
                     for item in items.into_iter().rev() {
                         self.supersede(&item);
                         self.queue.push_front(item);
@@ -522,11 +530,7 @@ impl Pushes {
             self.supersede(&learned);
             self.queue.push_front(learned);
         }
-        if result.is_ok()
-            && !self.after_drift
-            && !pusher.pending_restart
-            && pusher.digest.supported()
-        {
+        if result.is_ok() && !pusher.pending_restart && pusher.digest.supported() {
             self.verify = true;
         }
         match result {
@@ -567,7 +571,7 @@ impl Pushes {
                 matches!(push, Push::Drift(false))
                     || (pending_restart && matches!(push, Push::Config))
             }) && !self.verify
-                && !self.after_drift =>
+                && (!self.after_drift || pending_restart) =>
             {
                 let mut messages: Vec<_> = warnings
                     .iter()

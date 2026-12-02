@@ -2501,7 +2501,7 @@ struct Spy {
     refuse: Arc<Mutex<Option<String>>>,
     /// A `PUT` path the host accepts and does not keep, with the answer it
     /// gives, while it is set.
-    swallow: Arc<Mutex<Option<(String, String)>>>,
+    swallow: Arc<Mutex<Option<(String, String, usize)>>>,
     /// The directory of the agents on the `PATH` of both daemons, kept for as
     /// long as the spy is.
     _agents: Arc<dyn std::any::Any + Send + Sync>,
@@ -2597,10 +2597,19 @@ async fn spied(
                     if spy.refuse.lock().unwrap().as_deref() == Some(path.as_str()) {
                         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
                     }
-                    let kept = spy.swallow.lock().unwrap().clone();
-                    if let Some((swallowed, answer)) = kept
-                        && swallowed == path
-                    {
+                    let kept = {
+                        let mut kept = spy.swallow.lock().unwrap();
+                        match kept.as_mut() {
+                            Some((swallowed, answer, times))
+                                if *swallowed == path && *times > 0 =>
+                            {
+                                *times -= 1;
+                                Some(answer.clone())
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(answer) = kept {
                         return ([("content-type", "application/json")], answer).into_response();
                     }
                 }
@@ -3270,7 +3279,8 @@ async fn a_host_that_cannot_keep_a_value_is_never_in_sync_and_is_not_written_in_
     create_workflow(&far, "stuck", "far words").await;
     create_workflow(&local, "stuck", "local words").await;
     let answer = far.get::<serde_json::Value>("/v1/workflows/stuck").await;
-    *spy.swallow.lock().unwrap() = Some(("/v1/workflows/stuck".into(), answer.to_string()));
+    *spy.swallow.lock().unwrap() =
+        Some(("/v1/workflows/stuck".into(), answer.to_string(), usize::MAX));
     local.state.hosts.start();
     eventually(TIMEOUT, "two writes of the value", || async {
         spy.count("PUT /v1/workflows/stuck") >= 2
@@ -3435,5 +3445,49 @@ async fn one_scan_for_each_daemon_not_for_each_host() {
     // The pass of a second scan would have come with the first.
     tokio::time::sleep(QUIET).await;
     assert_eq!(local.state.hosts.scan_passes(), 1);
+    local.state.hosts.shutdown().await;
+}
+
+/// The digest is read again after a push, and a repair that follows a read
+/// is read too. A repair that holds ends in `in_sync`.
+#[tokio::test]
+async fn a_repair_after_a_differing_digest_is_read_again_and_holds() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&far, "stuck", "far words").await;
+    create_workflow(&local, "stuck", "local words").await;
+    let answer = far.get::<serde_json::Value>("/v1/workflows/stuck").await;
+    // The first write is not kept. The second one is.
+    *spy.swallow.lock().unwrap() = Some(("/v1/workflows/stuck".into(), answer.to_string(), 1));
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(
+        workflow_on(&far, "stuck").await.unwrap().document,
+        flow("stuck", "local words")
+    );
+    assert_eq!(spy.count("PUT /v1/workflows/stuck"), 2);
+    // The read after the repair agreed: no timed read was needed.
+    assert!(spy.count("GET /v1/sync/digest") >= 3);
+    local.state.hosts.shutdown().await;
+}
+
+/// A repair that does not hold is not written again until the timed read:
+/// the host stays `pending`.
+#[tokio::test]
+async fn a_repair_that_does_not_hold_waits_for_the_timed_read() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&far, "stuck", "far words").await;
+    create_workflow(&local, "stuck", "local words").await;
+    let answer = far.get::<serde_json::Value>("/v1/workflows/stuck").await;
+    *spy.swallow.lock().unwrap() =
+        Some(("/v1/workflows/stuck".into(), answer.to_string(), usize::MAX));
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the write and its repair", || async {
+        spy.count("PUT /v1/workflows/stuck") >= 2
+    })
+    .await;
+    // Listen: the timed read is 30 seconds away.
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(spy.count("PUT /v1/workflows/stuck"), 2);
+    assert_eq!(sync_of(&local).await.state, SyncState::Pending);
     local.state.hosts.shutdown().await;
 }
