@@ -54,8 +54,9 @@ week show that it works, that it fails, or nothing?
   - 14 late: the finding was there at an earlier reviewed revision.
   - 1 not valid.
 - Tasks with three or more review rounds: 33.
-- Verdicts on 95 texts and rules: 56 work, 28 fail, 11 have no evidence.
-  A text fails where a finding rests on it, in Claude or in Codex.
+- Verdicts on 96 texts and rules: 52 work, 33 fail, 11 have no evidence.
+  A text fails where a finding rests on it, in Claude or in Codex. Each
+  text that fails names at least one finding.
 
 ### Typed prompts by cause
 
@@ -80,8 +81,8 @@ has the cause. All 26 are still on main.
 - PA-02: Codex orchestrators end the turn after each answered question.
   Orchestration skill step 2 "then stop and wait for the answer" and the ask
   rule "Then end the turn."
-- PA-03: Codex task agents end a turn with a progress note and no step call,
-  so the task stalls. Agent seat text.
+- PA-03: Codex task agents end a turn with a progress note or a status post,
+  and no step call, so the task stalls. Agent seat text.
 - PA-04: Reviewers return on the first finding with criteria not judged, so
   findings come late. `code-review` step 8 "A criterion you did not judge
   fails."
