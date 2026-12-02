@@ -882,3 +882,58 @@ async fn a_removed_task_leaves_the_fleet_state() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered() {
+    let (host, source, _wire, _dir) = pair().await;
+    let _ = source.goal().await;
+    source.state.hosts.start();
+    let _ = state_of_source(&host).await;
+    // The reservation is written before the request to the worker. The
+    // worker's answer is lost, so the reservation stays as it is.
+    let at = chrono::Utc::now().to_rfc3339();
+    let cache = json!({"id": "reserved", "title": "Reserved", "description": "d",
+        "status": "pending", "created_at": at, "updated_at": at});
+    source
+        .store
+        .reserve_source_task(
+            ariadne_store::SourceTaskReference {
+                id: "reserved".into(),
+                goal_id: String::new(),
+                repo_id: "repo".into(),
+                host: "far".into(),
+                worker_id: "w".into(),
+                request: Some("{}".into()),
+                cache: cache.to_string(),
+                stale: 1,
+                cancel_requested: 0,
+                retry_requested: 0,
+                dependency_failure: None,
+                failure_operation_id: None,
+                failure_revision: None,
+                authorization_revision: None,
+                progress_id: None,
+                progress_at: None,
+                created_at: at.clone(),
+                updated_at: at,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    let state = eventually_some(TIMEOUT, "the reserved task on the host", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        state
+            .tasks
+            .iter()
+            .any(|t| t.id == "reserved")
+            .then_some(state)
+    })
+    .await;
+    let task = state.tasks.iter().find(|t| t.id == "reserved").unwrap();
+    assert_eq!(
+        (task.title.as_str(), task.host.as_str()),
+        ("Reserved", "far")
+    );
+    assert!(task.goal_id.is_none());
+}

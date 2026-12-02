@@ -76,7 +76,11 @@ impl Store {
             ));
         }
         tx.commit().await?;
-        if !reference.goal_id.is_empty() {
+        // A task of no goal has no goal to read again: the attention list is
+        // what its change publishes.
+        if reference.goal_id.is_empty() {
+            self.publish(Change::AttentionChanged);
+        } else {
             self.publish_goal_update(&reference.goal_id).await?;
         }
         Ok(())

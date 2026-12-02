@@ -528,7 +528,8 @@ marks of its part. The last of the three build tasks to land also sets
 - Rule 44: `fleet_state.rs::the_fleet_state_carries_no_raw_stats_paths_or_session_content`
   and `hosts::fleet::tests::a_held_reason_names_the_metrics_and_no_value`.
 - Rule 45: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks`
-  and `::a_removed_task_leaves_the_fleet_state`.
+  `::a_removed_task_leaves_the_fleet_state`
+  and `::a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered`.
 - Rule 46: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles`
   `::an_edit_of_an_excluded_goal_does_not_move_it_into_the_state`
   `::an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state`
