@@ -177,6 +177,7 @@ pub(crate) struct HarnessBuilder {
     gh_bin: Option<String>,
     ssh_bin: Option<String>,
     daemon_build: Option<ariadne_daemon::build::Build>,
+    bus_capacity: Option<usize>,
     index_fetch: Option<Arc<dyn IndexFetch>>,
     host_load: Option<String>,
 }
@@ -245,6 +246,7 @@ pub(crate) fn harness() -> HarnessBuilder {
         gh_bin: None,
         ssh_bin: None,
         daemon_build: None,
+        bus_capacity: None,
         index_fetch: None,
         host_load: None,
     }
@@ -432,6 +434,13 @@ impl HarnessBuilder {
         self
     }
 
+    /// Buffer `capacity` events for each subscriber of the bus, so that a
+    /// slow one lags.
+    pub(crate) fn bus_capacity(mut self, capacity: usize) -> Self {
+        self.bus_capacity = Some(capacity);
+        self
+    }
+
     async fn build(self) -> Harness {
         raise_open_file_limit();
         let dir = tempfile::tempdir().unwrap();
@@ -558,7 +567,10 @@ impl HarnessBuilder {
         };
         // Installed before anything writes, exactly as the daemon does at
         // startup.
-        let bus = ariadne_daemon::bus::start(store.clone());
+        let bus = ariadne_daemon::bus::start_with_capacity(
+            store.clone(),
+            self.bus_capacity.unwrap_or(1024),
+        );
         let settle = own_home && self.spawns && !self.dies;
         let discover = self.discover_agents || settle;
         if discover {

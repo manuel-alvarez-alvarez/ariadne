@@ -246,8 +246,14 @@ impl EventBus {
 /// Install the store change hook and start the pump. Call once at startup,
 /// before anything writes.
 pub fn start(store: Store) -> EventBus {
+    start_with_capacity(store, CAPACITY)
+}
+
+/// [`start`] with a bus that buffers `capacity` events per subscriber. A test
+/// uses a small one to make a subscriber lag.
+pub fn start_with_capacity(store: Store, capacity: usize) -> EventBus {
     let (drains, requests) = mpsc::unbounded_channel();
-    let bus = EventBus::behind_pump(CAPACITY, drains);
+    let bus = EventBus::behind_pump(capacity, drains);
     match store.watch_changes() {
         Some(rx) => {
             tokio::spawn(pump(store, rx, requests, bus.clone()));

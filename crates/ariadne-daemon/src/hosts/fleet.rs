@@ -172,8 +172,13 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
             event = events.recv() => match event {
                 Ok(event) => note(&event.event, &mut dirty, &mut work_stale, &mut left),
                 Err(RecvError::Lagged(_)) => {
+                    // Events were lost, and with them any host that left
+                    // `ready`: every host starts again, as at its `ready`.
+                    // A host that took the content takes it twice, and the
+                    // second push changes nothing there.
                     dirty = true;
                     work_stale = true;
+                    slots.clear();
                 }
                 Err(RecvError::Closed) => return,
             },

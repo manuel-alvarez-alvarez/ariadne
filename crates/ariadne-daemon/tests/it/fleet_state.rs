@@ -111,6 +111,11 @@ fn serve(host: &Harness, listener: tokio::net::TcpListener, wire: &Wire) {
 
 /// A source whose host `far` is `endpoint`. Its hosts are not started.
 async fn source(endpoint: &str) -> (Harness, tempfile::TempDir) {
+    source_on_bus(endpoint, None).await
+}
+
+/// [`source`] with a bus that buffers `capacity` events, where one is given.
+async fn source_on_bus(endpoint: &str, capacity: Option<usize>) -> (Harness, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -120,9 +125,14 @@ async fn source(endpoint: &str) -> (Harness, tempfile::TempDir) {
     )
     .unwrap();
     std::fs::write(home.join("config.toml"), "").unwrap();
-    let h = harness()
+    let builder = harness()
         .ai_permissions_hardware(roomy_hardware())
-        .home(home)
+        .home(home);
+    let builder = match capacity {
+        Some(capacity) => builder.bus_capacity(capacity),
+        None => builder,
+    };
+    let h = builder
         .timeouts(Timeouts {
             host_sync_retry: SETTLE,
             fleet_settle: SETTLE,
@@ -936,4 +946,38 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
         ("Reserved", "far")
     );
     assert!(task.goal_id.is_none());
+}
+
+#[tokio::test]
+async fn a_host_that_returned_to_ready_while_the_pusher_lagged_gets_a_push() {
+    let host = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let wire = Wire::default();
+    serve(&host, listener, &wire);
+    let (source, _dir) = source_on_bus(&format!("http://{address}"), Some(2)).await;
+    let _ = source.goal().await;
+    source.state.hosts.start();
+    let _ = eventually_some(TIMEOUT, "the host in sync in its fleet state", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        let far = state.hosts.iter().find(|h| h.name == "far")?;
+        (far.sync_state == SyncState::InSync).then_some(state)
+    })
+    .await;
+    let before = wire.count();
+    // The host leaves `ready` and returns at the same endpoint, and more
+    // events follow than the bus buffers. No task runs while the test does
+    // not wait, so the pusher reads none of them: it lags, and the leaving
+    // is lost.
+    let mut far: HostDto = source.get::<Vec<HostDto>>("/v1/hosts").await.remove(1);
+    let ready = far.clone();
+    far.status = HostStatus::Down;
+    source.bus.host_updated(far);
+    for _ in 0..10 {
+        source.bus.host_updated(ready.clone());
+    }
+    eventually(TIMEOUT, "a push for the new ready", || async {
+        wire.count() > before
+    })
+    .await;
 }

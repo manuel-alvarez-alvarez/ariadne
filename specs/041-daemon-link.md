@@ -537,6 +537,7 @@ marks of its part. The last of the three build tasks to land also sets
 - Rules 47 and 48: `fleet_state.rs::a_fleet_change_is_pushed_once_for_each_settle`
   `::a_slow_push_does_not_mark_a_newer_revision_as_sent`,
   `::a_host_that_returns_to_ready_gets_a_push_for_that_ready`,
+  `::a_host_that_returned_to_ready_while_the_pusher_lagged_gets_a_push`,
   `::an_edit_of_a_field_outside_the_state_does_not_reorder_or_push`,
   and `::a_change_outside_the_fleet_state_sends_no_push`.
 - Rule 49: `fleet_state.rs::a_failed_fleet_push_retries_with_the_newest_content`.
