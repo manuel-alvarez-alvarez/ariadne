@@ -676,7 +676,17 @@ function TrajectoryPane({
     (turns: TurnDto[], pages: Record<string, StepPage>) => setLaneData({ turns, pages }),
     [],
   )
-  const laneReveal = useRef<((id: string) => void) | null>(null)
+  const laneReveal = useRef<((id: string, detail?: boolean) => void) | null>(null)
+  /** The permission whose call, in a lane, is to show once the lane has loaded: its run opens then. */
+  const laneOpen = useRef<PermissionStep | null>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the lane's data is the trigger
+  useEffect(() => {
+    const asked = laneOpen.current
+    const call = asked && callOfPermission(asked)
+    if (!call || !laneReveal.current) return
+    laneReveal.current(call.id, false)
+    laneOpen.current = null
+  }, [laneData])
   useEffect(() => {
     if (tab === null) setLaneData(null)
   }, [tab])
@@ -732,6 +742,52 @@ function TrajectoryPane({
     [shownScroll],
   )
 
+  /**
+   * Open the turn and the run that hold a step of main, so the step is drawn:
+   * the reader asked to see it. `detail` opens its detail too. Returns the turn.
+   */
+  const openFoldsOf = useCallback((id: string, detail: boolean) => {
+    const state = latest.current
+    const turn = state.turns.find(
+      (turn) =>
+        id.startsWith(`${turn.id}:`) ||
+        [
+          ...foldSteps(turn, state.pages[turn.id]).steps,
+          ...turn.shown,
+          ...turn.attention,
+          ...turn.notices,
+        ].some((step) => step.id === id),
+    )
+    if (!turn) return undefined
+    const key = keyRef.current
+    const kept = readViewState(key)
+    const blocks = { ...kept.blockFolds, [turn.id]: false }
+    const rows = { ...kept.rowFolds }
+    const steps = foldSteps(turn, state.pages[turn.id]).steps
+    // A turn with no segments splits its steps as the transcript draws it.
+    const segments = turn.segments.length
+      ? turn.segments
+      : segmentsOf(
+          steps.filter((step) => step.type !== "permission" || step.state !== "pending"),
+          turn.state === "running",
+        )
+    for (const segment of segments) {
+      if (
+        segment.type === "run" &&
+        runSteps(steps, segment, segments).some((step) => step.id === id)
+      )
+        blocks[segment.id] = false
+    }
+    for (const entry of groupSteps(steps)) {
+      if (entry.type === "group" && entry.steps.some((step) => step.id === id))
+        rows[`group:${entry.steps[0]?.id}`] = true
+    }
+    if (detail) rows[`step:${id}`] = true
+    updateViewState(key, { blockFolds: blocks, rowFolds: rows })
+    setOpen(openFolds(blocks))
+    return turn
+  }, [])
+
   const revealMatch = useCallback(
     (id: string) => {
       const laneId = tabRef.current
@@ -746,51 +802,8 @@ function TrajectoryPane({
         )
         return
       }
-      const state = latest.current
-      const turn = state.turns.find(
-        (turn) =>
-          id.startsWith(`${turn.id}:`) ||
-          [
-            ...foldSteps(turn, state.pages[turn.id]).steps,
-            ...turn.shown,
-            ...turn.attention,
-            ...turn.notices,
-          ].some((step) => step.id === id),
-      )
+      const turn = openFoldsOf(id, true)
       if (!turn) return
-      const key = keyRef.current
-      const kept = readViewState(key)
-      const blocks = { ...kept.blockFolds, [turn.id]: false }
-      const rows = { ...kept.rowFolds }
-      const steps = foldSteps(turn, state.pages[turn.id]).steps
-      // A turn with no segments splits its steps as the transcript draws it.
-      const segments = turn.segments.length
-        ? turn.segments
-        : segmentsOf(
-            steps.filter((step) => step.type !== "permission" || step.state !== "pending"),
-            turn.state === "running",
-          )
-      for (const segment of segments) {
-        if (
-          segment.type === "run" &&
-          runSteps(steps, segment, segments).some((step) => step.id === id)
-        )
-          blocks[segment.id] = false
-      }
-      // RunView groups its running steps apart from the others, so a group
-      // starts at a different step than in the whole list: open each.
-      const running = (step: (typeof steps)[number]) =>
-        (step.type === "tool_call" && step.status === "running") ||
-        (step.type === "subagent" && (!step.state || step.state === "running"))
-      for (const list of [steps, steps.filter((step) => !running(step)), steps.filter(running)]) {
-        for (const entry of groupSteps(list)) {
-          if (entry.type === "group" && entry.steps.some((step) => step.id === id))
-            rows[`group:${entry.steps[0]?.id}`] = true
-        }
-      }
-      rows[`step:${id}`] = true
-      updateViewState(key, { blockFolds: blocks, rowFolds: rows })
-      setOpen(openFolds(blocks))
       // The match shows once its folds open and their rows load.
       showMain(() =>
         scroll.reveal(
@@ -808,7 +821,7 @@ function TrajectoryPane({
         ),
       )
     },
-    [scroll, showMain, laneScroll, laneData],
+    [scroll, showMain, laneScroll, laneData, openFoldsOf],
   )
 
   const earlierSteps = useCallback(
@@ -1022,12 +1035,17 @@ function TrajectoryPane({
    * of a question.
    */
   function reveal(request: RequestKey) {
+    // The call of a permission is in the fold of its closed run: showing it opens the run.
+    const asked =
+      request.kind === "permission" ? permissions.find((one) => one.id === request.id) : undefined
+    const call = callOfPermission(asked)
     const target =
       request.kind === "permission"
         ? `data-request-call=${request.id}`
         : `data-item=${requestItem(request)}`
     const lane = laneOfRequest(request)
     if (lane === null) {
+      if (call) openFoldsOf(call.id, false)
       showMain(() => scroll.reveal(target))
       return
     }
@@ -1043,7 +1061,28 @@ function TrajectoryPane({
         ? now
         : [...now, { ...subagent, type: "subagent" } as SubagentStep],
     )
-    showTab(lane, () => laneScroll(lane).reveal(target))
+    showTab(lane, () => {
+      laneOpen.current = asked ?? null
+      if (call && laneReveal.current) {
+        laneReveal.current(call.id, false)
+        laneOpen.current = null
+      }
+      laneScroll(lane).reveal(target)
+    })
+  }
+
+  /** The tool call a permission asks about, in its turn. */
+  function callOfPermission(step: PermissionStep | undefined) {
+    if (!step) return undefined
+    const calls = state.turns.flatMap((turn) =>
+      [
+        ...turn.steps,
+        ...(state.pages[turn.id]?.steps ?? []),
+        ...(laneData?.turns.find((one) => one.id === turn.id)?.steps ?? []),
+        ...(laneData?.pages[turn.id]?.steps ?? []),
+      ].filter((one) => one.type === "tool_call" && one.tool_call_id === step.tool_call_id),
+    )
+    return calls.find((one) => one.turn_id === step.turn_id) ?? calls.at(-1)
   }
 
   /**

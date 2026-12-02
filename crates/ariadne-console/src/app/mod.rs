@@ -43,7 +43,7 @@ use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
     QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
-    TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnState,
+    TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnSegmentDto, TurnState,
 };
 
 use ariadne_core::Seat;
@@ -1356,8 +1356,32 @@ impl App {
         let Some((turn, lane, _)) = self.live_step() else {
             return;
         };
-        let tab = (lane != MAIN_LANE && self.has_tab(&lane)).then_some(lane);
+        let tab = (lane != MAIN_LANE && self.has_tab(&lane)).then(|| lane.clone());
         self.show(tab);
+        // The call is in the fold of its run: showing it opens the run.
+        let (_, _, id) = self.live_step().unwrap_or_default();
+        let runs: Vec<Item> = self
+            .turns()
+            .iter()
+            .find(|held| held.id == turn && lane == MAIN_LANE)
+            .or_else(|| self.lane_turns.get(&(turn.clone(), lane.clone())))
+            .map(|turn| {
+                turn.segments
+                    .iter()
+                    .filter_map(|segment| match segment {
+                        TurnSegmentDto::Run(run) => Some(run),
+                        _ => None,
+                    })
+                    .filter(|run| {
+                        self.run_steps(turn, run)
+                            .iter()
+                            .any(|step| crate::trajectory::step_id(step) == id)
+                    })
+                    .map(|run| Self::run_item(turn, run))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.open.extend(runs);
         self.open.insert(Item::Turn(turn));
         self.reveal.set(false);
         self.reveal_item.set(true);

@@ -53,7 +53,7 @@ export function LaneTab({
   /** Told with the turns and pages the lane holds, for Find. */
   onLoaded?: (turns: TurnDto[], pages: Record<string, StepPage>) => void
   /** Set to a function that opens the folds around a step of the lane. */
-  revealRef?: { current: ((id: string) => void) | null }
+  revealRef?: { current: ((id: string, detail?: boolean) => void) | null }
 }) {
   const key = laneViewKey(viewKey, subagent.subagent_id)
   const own = useRef<TranscriptScroll | null>(null)
@@ -95,7 +95,7 @@ function LaneTranscript({
   live: Record<string, StepDto>
   now: string
   onLoaded?: (turns: TurnDto[], pages: Record<string, StepPage>) => void
-  revealRef?: { current: ((id: string) => void) | null }
+  revealRef?: { current: ((id: string, detail?: boolean) => void) | null }
 }) {
   const lane = subagent.subagent_id
   const laneLive = useMemo(
@@ -166,7 +166,7 @@ function LaneTranscript({
   }, [laneTurns, pages, onLoaded])
   useEffect(() => {
     if (!revealRef) return
-    revealRef.current = (id: string) => {
+    revealRef.current = (id: string, detail = true) => {
       const turn = laneTurns?.find(
         (one) =>
           id.startsWith(`${one.id}:`) ||
@@ -177,15 +177,13 @@ function LaneTranscript({
       const segments = turn.segments.length
         ? turn.segments
         : segmentsOf(steps, turn.state === "running")
-      const rows = { ...readViewState(viewKey).rowFolds, [`step:${id}`]: true }
-      const running = (step: (typeof steps)[number]) =>
-        (step.type === "tool_call" && step.status === "running") ||
-        (step.type === "subagent" && (!step.state || step.state === "running"))
-      for (const list of [steps, steps.filter((s) => !running(s)), steps.filter(running)]) {
-        for (const entry of groupSteps(list)) {
-          if (entry.type === "group" && entry.steps.some((step) => step.id === id))
-            rows[`group:${entry.steps[0]?.id}`] = true
-        }
+      const rows = {
+        ...readViewState(viewKey).rowFolds,
+        ...(detail ? { [`step:${id}`]: true } : {}),
+      }
+      for (const entry of groupSteps(steps)) {
+        if (entry.type === "group" && entry.steps.some((step) => step.id === id))
+          rows[`group:${entry.steps[0]?.id}`] = true
       }
       updateViewState(viewKey, { rowFolds: rows })
       setFolds((current) => {

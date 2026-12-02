@@ -251,7 +251,7 @@ brief row is the place they would take.
 | State | Appearance |
 | --- | --- |
 | Pending | `○ $ cargo test`, dim mark |
-| Awaiting approval | the call row in the fold, and its permission picker under the closed run handle |
+| Awaiting approval | the call row and its permission picker, in the fold; showing the request opens it |
 | Running | `◐ $ cargo test   3s` in cyan, in the fold of its run |
 | Completed | `✓ $ cargo test   5s`, green mark |
 | Failed | `✗ $ cargo test   5s`, red mark, in the fold; the handle and the status row count it |

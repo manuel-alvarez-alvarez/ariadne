@@ -326,6 +326,8 @@ it("makes the request the cursor lands on live, and the input's keys then answer
     aSnapshot([{ ...turn, steps: [callOf(older), callOf(newer)], attention: [newer, older] }]),
     "running",
   )
+  // The calls are in the fold of their closed run: the reader opens it.
+  fireEvent.click(transcript().querySelector("[data-run-handle]") as Element)
   const block = (step: { id: string }) =>
     transcript().querySelector(`[data-item="permission:${step.id}"]`) as HTMLElement
   // The oldest pending permission is live by default.
@@ -357,7 +359,7 @@ it("sends no prompt on an Enter that ends a text composition", async () => {
   expect((input() as HTMLTextAreaElement).value).toBe("こんにちは")
 })
 
-it("makes the request live that the cursor starts on when the transcript takes the keys", async () => {
+it("makes the request live that the cursor goes to on End when the transcript takes the keys", async () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const older = aPermissionStep(turn.id)
   const newer = aPermissionStep(turn.id)
@@ -368,12 +370,15 @@ it("makes the request live that the cursor starts on when the transcript takes t
     aSnapshot([{ ...turn, steps: [callOf(older), callOf(newer)], attention: [newer, older] }]),
     "running",
   )
+  // The calls are in the fold of their closed run: the reader opens it.
+  fireEvent.click(transcript().querySelector("[data-run-handle]") as Element)
   const block = (step: { id: string }) =>
     transcript().querySelector(`[data-item="permission:${step.id}"]`) as HTMLElement
   expect(block(older).hasAttribute("data-live")).toBe(true)
 
-  // The keys come to the transcript: the cursor starts on its newest item, the newer request.
+  // The keys come to the transcript, and End goes to its newest item, the newer request.
   act(() => transcript().focus())
+  fireEvent.keyDown(transcript(), { key: "End" })
   expect(cursorKey()).toBe(`permission:${newer.id}`)
   expect(block(newer).hasAttribute("data-live")).toBe(true)
   expect(block(older).hasAttribute("data-live")).toBe(false)

@@ -787,24 +787,9 @@ impl App {
                 )),
             }
         } else {
-            let noticed: Vec<&str> = turn
-                .notices
-                .iter()
-                .map(crate::trajectory::step_id)
-                .collect();
-            if turn.state == TurnState::Running {
-                // A folded running turn shows no step: a call that waits on
-                // a person shows its picker, and the status row says the rest.
-                for step in turn
-                    .steps
-                    .iter()
-                    .filter(|step| !noticed.contains(&crate::trajectory::step_id(step)))
-                    .filter(|step| lane_of(step) == MAIN_LANE || !self.has_tab(lane_of(step)))
-                    .filter(|step| !on_its_call(step, &turn.steps))
-                {
-                    self.asking_rows(&turn.id, step, width, rows);
-                }
-            } else {
+            // A folded running turn shows no step, not even a call that waits
+            // on a person: the status row says what runs.
+            if turn.state != TurnState::Running {
                 for step in &turn.attention {
                     if matches!(step, StepDto::Error(_)) {
                         rows.push(Row::of(
@@ -1166,25 +1151,6 @@ impl App {
             spans.extend(tail);
         }
         (Line::from(spans), shown)
-    }
-
-    /// The picker of a call that waits on a person, for a fold that is
-    /// closed: its own head row, then the picker. The call stays in the fold.
-    fn asking_rows(&self, turn: &str, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
-        let mut picker = Vec::new();
-        self.permission_rows(turn, step, width, &mut picker);
-        if picker.is_empty() {
-            return;
-        }
-        let item = Item::Step {
-            turn: turn.to_string(),
-            step: crate::trajectory::step_id(step).to_string(),
-        };
-        rows.push(Row::head(
-            Line::styled("    ◇ awaiting answer", WARNING),
-            &item,
-        ));
-        rows.extend(picker);
     }
 
     fn permission_rows(&self, turn: &str, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
@@ -1728,16 +1694,6 @@ fn cursor_line(line: &Line<'static>, width: usize) -> Line<'static> {
     let pad = width.saturating_sub(wrap::width(&said));
     said.push_str(&" ".repeat(pad));
     Line::styled(said, Style::new().add_modifier(Modifier::REVERSED))
-}
-
-/// Whether the call's row carries this permission.
-fn on_its_call(step: &StepDto, steps: &[StepDto]) -> bool {
-    let StepDto::Permission(permission) = step else {
-        return false;
-    };
-    steps.iter().any(|other| {
-            matches!(other, StepDto::ToolCall(call) if call.permission.as_deref() == Some(permission.id.as_str()))
-        })
 }
 
 /// Content blocks as lines: the text as markdown, and a block that is not
@@ -2310,6 +2266,8 @@ impl App {
                 })
         };
         let shown: Vec<&StepDto> = steps.into_iter().filter(|step| !noticed(step)).collect();
+        // A closed run shows only its handle: every call, one that waits on a
+        // person too, is in its fold.
         if open {
             self.entry_rows(
                 &turn.id,
@@ -2324,12 +2282,6 @@ impl App {
                 &mut false,
                 rows,
             );
-        } else {
-            // A closed run shows only its handle. A call that waits on a
-            // person stays in the fold, and its picker shows under the handle.
-            for step in shown {
-                self.asking_rows(&turn.id, step, width, rows);
-            }
         }
         for row in &mut rows[first_row..] {
             row.parents.push(item.clone());

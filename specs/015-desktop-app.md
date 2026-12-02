@@ -1910,8 +1910,9 @@ history and the `?` overlay (rules 120 to 124).
     the reader opened stays where it is, open, when it ends (rule 96j).
     The latest streamed step wins over a previously read step.
     Errors, warning notes and compactions remain visible when the run closes.
-    The picker of a pending permission is a request, not a call: it shows under
-    the handle of a closed run, and its call stays in the fold (rule 93).
+    A call that waits on a permission is in the fold with its picker. The
+    waiting row of rule 89d, or the first answer key, opens the run that holds
+    the call (rule 93).
     (`ui/src/features/sessions/trajectory/segments.test.tsx::keeps a running step in the fold of a closed run, and adds no row outside it when it ends`,
     `::keeps a running step in the fold when its run starts outside the snapshot`,
     `::keeps a failed call in the fold, and reads no step of a closed run that holds one`,
@@ -1931,8 +1932,10 @@ history and the `?` overlay (rules 120 to 124).
     `::finds shown messages, seat briefs, question options and answers`).
 93. A pending permission in the `attention` of a turn draws its picker under
     the row of its call in the transcript, once, in turn order, while its run
-    is open, and under the handle of its run while the run is closed, with the
-    call in the fold (`trajectory/permission-block.tsx`). The picker has a
+    is open. While its run is closed, the call and the picker are in the fold,
+    and showing the request (the waiting row, a click on it, or the first
+    answer key) opens the run, in main and in a subagent tab
+    (`trajectory/permission-block.tsx`). The picker has a
     top rule `◇ permission` in the warning colour, then the question, then
     the exact call it allows, bold and whole, the reason of the AI where it
     gave one, and the numbered options. An option whose answer lasts after
@@ -1941,8 +1944,9 @@ history and the `?` overlay (rules 120 to 124).
     lane of its call (rule 89d), draws as its own block at the end of its
     turn, with `asked by subagent <name>` where a subagent asked it. Nothing
     above the input repeats the permission or its options
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a pending permission under the handle of its closed run, and answers it with its keys from an empty input`,
-    `::draws a pending permission once, under its call, also in an open run`).
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::keeps a pending permission in the fold of its closed run, opens the run from the waiting row, and answers it with its keys from an empty input`,
+    `::draws a pending permission once, under its call in an open run, and not in a closed one`,
+    `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`).
 94. An open question and each error in the `attention` of a turn always
     show, whatever the fold. An open question draws one time in the
     transcript, as the message of rule 94a. The live question (rule 89c)
@@ -2833,7 +2837,7 @@ content blocks that are not text.
      input answers neither
      (`ui/src/features/sessions/trajectory/console-keys.test.tsx::walks the prompt history with Up and Down once the caret is on the first or the last row, and brings the draft back`,
      `::makes the request the cursor lands on live, and the input's keys then answer nothing while two wait`,
-     `::makes the request live that the cursor starts on when the transcript takes the keys`).
+     `::makes the request live that the cursor goes to on End when the transcript takes the keys`).
 124. `?` in the transcript or in an empty input, and a click on `? keys` in
      status row 1, open one overlay that lists every key by zone
      (`trajectory/console-keys.ts`). In an input with text, `?` is typed.

@@ -468,8 +468,6 @@ function expandHistory(segments: TurnDto["segments"], ordered: readonly StepDto[
   return { segments: expanded, loaded, history }
 }
 
-const NO_PENDING: ReadonlyMap<string, PermissionStep> = new Map()
-
 function RunView({
   host,
   sessionId,
@@ -606,14 +604,6 @@ function RunView({
       updateViewState(viewKey, { rowFolds: { ...kept, [heldKey]: holding } })
   }, [viewKey, heldKey, holding])
   const folded = rows.filter((step) => !live.includes(step))
-  // A call that waits on a person stays in the fold, but its picker is a
-  // request, so it shows under the closed handle, as a question does.
-  const asking = open
-    ? []
-    : folded.flatMap((step) => {
-        const asks = step.type === "tool_call" ? pending.get(step.tool_call_id) : undefined
-        return asks ? [asks] : []
-      })
   // The console holds every step of the run: the handle says what it did.
   const all = merged.length > 0 && merged.length >= run.steps ? merged : undefined
   const label = runLabel(run, all)
@@ -677,7 +667,7 @@ function RunView({
               steps={folded}
               now={now}
               answered={answered}
-              pending={open ? pending : NO_PENDING}
+              pending={pending}
             />
           ) : null}
           <LoadLine load={load} />
@@ -700,15 +690,6 @@ function RunView({
             )}
           </div>
         ))}
-      {asking.length > 0 ? (
-        <ul aria-label="Permissions of the run" className="space-y-2 pl-4">
-          {asking.map((step) => (
-            <li key={step.id}>
-              <PermissionBlock step={step} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
       <StepRows
         label="Held steps of the run"
         host={host}

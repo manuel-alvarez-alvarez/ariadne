@@ -1289,7 +1289,7 @@ async fn a_pending_permission_shows_under_its_call_and_enter_sends_the_picked_op
         &mut app,
         &mut stub,
         vec![snap(1, vec![asked])],
-        vec![key(KeyCode::Down), key(KeyCode::Enter)],
+        vec![ctrl('o'), key(KeyCode::Down), key(KeyCode::Enter)],
     )
     .await;
 
@@ -2439,6 +2439,7 @@ fn the_strip_and_plan_stay_below_the_permission_and_above_the_input() {
         .unwrap(),
     ];
     app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    app.event(ctrl('o'));
 
     let screen = draw(&app, WIDTH, HEIGHT);
 
@@ -3727,11 +3728,12 @@ async fn an_open_thought_shows_its_whole_markdown_dimmed() {
 fn a_permission_draws_its_call_undimmed_and_names_the_subagent_that_asks() {
     let mut asking = permission();
     asking["subagent"] = json!({"id": "sub1", "title": "explorer"});
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen
@@ -3756,11 +3758,12 @@ fn a_permission_draws_its_call_undimmed_and_names_the_subagent_that_asks() {
 fn the_permission_question_draws_as_markdown() {
     let mut asking = permission();
     asking["question"] = json!("Allow **Bash** now?");
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen.iter().any(|row| row == "  Allow Bash now?"),
@@ -7026,6 +7029,7 @@ fn a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick() 
         "running",
         json!({"attention": [permission()], "steps": [permission()]}),
     )]);
+    app.event(ctrl('o'));
     draw(&app, WIDTH, HEIGHT);
 
     let before = renders();
@@ -7642,7 +7646,7 @@ async fn a_new_permission_starts_on_the_option_that_allows_once_and_tags_lasting
         &mut app,
         &mut stub,
         vec![snap(1, vec![asked])],
-        vec![key(KeyCode::Enter)],
+        vec![ctrl('o'), key(KeyCode::Enter)],
     )
     .await;
     // Enter on a new request allows once, never for good.
@@ -7887,11 +7891,12 @@ fn a_lasting_option_whose_label_fills_its_row_keeps_its_whole_tag_inside_the_wid
         {"id": "always", "name": label, "kind": "allow_always"},
         {"id": "once", "name": "Allow", "kind": "allow_once"}
     ]);
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen
@@ -8123,11 +8128,12 @@ fn a_short_permission_bar_keeps_the_call_when_a_lasting_tag_wraps() {
             {"id": "always", "name": label, "kind": first},
             {"id": "once", "name": "Allow once", "kind": "allow_once"}
         ]);
-        let app = app_with(vec![turn(
+        let mut app = app_with(vec![turn(
             "t1",
             "running",
             json!({"attention": [asking.clone()], "steps": [asking]}),
         )]);
+        app.event(ctrl('o'));
         let screen = draw(&app, WIDTH, 12);
         // The call that Enter answers shows with the picked option.
         for expected in ["─ ◇ permission ─", "    $ cargo test", "  ❯ 2. Allow once"] {
@@ -8189,6 +8195,7 @@ fn enter_answers_no_permission_whose_call_and_pick_the_bar_cannot_show() {
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, 10);
     assert_eq!(
         count(&screen, "a taller terminal answers it"),
@@ -8219,6 +8226,7 @@ fn a_narrow_permission_picker_keeps_the_lasting_tag_inside_the_width() {
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     app.event(key(KeyCode::Down));
     for width in [8, 12, 16, 20] {
         let screen = draw_whole(&app, width, HEIGHT);
@@ -9135,7 +9143,7 @@ fn a_copy_keeps_the_space_between_two_words_that_each_fill_more_than_a_row() {
 
 #[test]
 fn the_permission_picker_stays_under_its_call_before_later_transcript_text() {
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({
@@ -9143,6 +9151,7 @@ fn the_permission_picker_stays_under_its_call_before_later_transcript_text() {
             "answer": [{"type":"text", "text":"Later transcript text"}]
         }),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     let picker = screen
         .iter()
@@ -9176,19 +9185,40 @@ fn two_permission_calls() -> App {
 }
 
 #[test]
-fn a_folded_turn_keeps_the_call_that_waits_in_its_fold_and_shows_its_picker() {
+fn a_folded_turn_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown() {
     let mut app = two_permission_calls();
     let closed = draw(&app, 90, 40);
-    // The calls are in the fold: no call row shows, and each picker has its head row.
+    // The call and its picker are in the fold: only the waiting row shows.
     assert_eq!(count(&closed, "First call"), 0, "{closed:#?}");
-    assert_eq!(count(&closed, "Second call"), 0, "{closed:#?}");
-    assert_eq!(count(&closed, "◇ awaiting answer"), 2, "{closed:#?}");
-    assert_eq!(count(&closed, "1. Allow"), 2, "{closed:#?}");
-    // The reader opens the fold: the call rows come back, each over its picker.
-    app.event(ctrl('o'));
+    assert_eq!(count(&closed, "1. Allow"), 0, "{closed:#?}");
+    assert_eq!(count(&closed, "◇ permission waiting"), 1, "{closed:#?}");
+    // The first answer key shows the call, and that opens the fold.
+    app.event(key(KeyCode::Down));
     let open = draw(&app, 90, 40);
     assert_eq!(count(&open, "First call"), 1, "{open:#?}");
     assert_eq!(count(&open, "1. Allow"), 2, "{open:#?}");
+}
+
+#[test]
+fn a_closed_run_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown() {
+    let mut run = one_run();
+    run["completed"] = json!(0);
+    run["running"] = json!(1);
+    let mut asking = call("c1", "t1", "Ask call", "pending");
+    asking["permission"] = json!("p1");
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"segments": [run], "steps": [asking, permission()], "attention": [permission()]}),
+    )]);
+    let closed = draw(&app, 90, 40);
+    assert_eq!(count(&closed, "◇ permission"), 1, "{closed:#?}");
+    assert_eq!(count(&closed, "1. Allow"), 0, "{closed:#?}");
+    assert_eq!(count(&closed, "awaiting answer"), 0, "{closed:#?}");
+    app.event(key(KeyCode::Down));
+    let open = draw(&app, 90, 40);
+    assert_eq!(count(&open, "Ask call"), 1, "{open:#?}");
+    assert_eq!(count(&open, "1. Allow"), 1, "{open:#?}");
 }
 
 #[test]
@@ -9664,11 +9694,13 @@ fn dragged(app: &mut App, row: u16) -> Action {
 #[test]
 fn a_click_on_a_permission_option_answers_with_that_option() {
     let pending = || {
-        app_with(vec![turn(
+        let mut app = app_with(vec![turn(
             "t1",
             "running",
             json!({"attention": [permission()], "steps": [permission()]}),
-        )])
+        )]);
+        app.event(ctrl('o'));
+        app
     };
     let mut app = pending();
     let screen = draw(&app, WIDTH, HEIGHT);
@@ -9696,6 +9728,7 @@ fn a_click_on_an_option_of_a_permission_with_its_call_offscreen_scrolls_it_back_
     );
     value["answer"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
     let mut app = app_with(vec![value]);
+    app.event(ctrl('o'));
     let (width, height) = (60, 11);
     let mut screen = draw(&app, width, height);
     // Scroll up until the options show and the call is above the view.
@@ -9723,6 +9756,7 @@ fn a_click_on_an_option_of_a_permission_with_its_call_offscreen_scrolls_it_back_
 #[test]
 fn a_click_on_an_option_while_two_permissions_wait_picks_it_and_sends_nothing() {
     let mut app = two_permission_calls();
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(
         clicked(&mut app, click(row_of(&screen, "2. Reject"))),
@@ -10252,7 +10286,7 @@ async fn a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view() {
         &mut app,
         &mut stub,
         vec![snap(1, vec![asked])],
-        vec![key(KeyCode::Down), key(KeyCode::Enter)],
+        vec![ctrl('o'), key(KeyCode::Down), key(KeyCode::Enter)],
     )
     .await;
     assert_eq!(*stub.sent.lock().unwrap(), ["no"]);

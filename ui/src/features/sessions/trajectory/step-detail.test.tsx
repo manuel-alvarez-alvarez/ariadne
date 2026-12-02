@@ -1030,8 +1030,9 @@ it("draws the picker of a subagent's permission under its call in the subagent's
     if (!found) throw new Error("no picker in the lane yet")
     return found
   })
-  // The call stays in its closed run; its picker shows under the handle.
-  expect(box.querySelector(`button[data-step-id="${call.id}"]`)).toBeNull()
+  // The waiting row opened the run of the call: the picker is under its row.
+  const callRow = box.querySelector(`button[data-step-id="${call.id}"]`) as HTMLElement
+  expect(callRow.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   // In view in its tab, it answers on a click.
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "permission waiting" })).toBeNull(),
@@ -1076,7 +1077,10 @@ it("marks the answer of a subagent's permission on its call in the tab, after th
   openRuns()
   await user.click(row(subagent))
   const box = await screen.findByRole("log", { name: "Subagent transcript" })
-  await waitFor(() => expect(box.querySelector(`[data-request="${permission.id}"]`)).not.toBeNull())
+  await waitFor(() => {
+    openRuns()
+    expect(box.querySelector(`[data-request="${permission.id}"]`)).not.toBeNull()
+  })
   const callRow = () => box.querySelector<HTMLElement>(`button[data-step-id="${call.id}"]`)
 
   // The daemon keeps the permission in main, answered; the lane's route sends no permission.
