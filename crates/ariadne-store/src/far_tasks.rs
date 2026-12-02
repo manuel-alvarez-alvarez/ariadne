@@ -107,33 +107,17 @@ impl Store {
     /// Set `host_unreachable` on each far task of `host`, whatever its goal.
     /// Only a task that changes is written and announced.
     pub async fn set_host_unreachable(&self, host: &str, unreachable: bool) -> Result<()> {
-        self.set_host_unreachable_except(host, unreachable, &[])
-            .await
-    }
-
-    /// [`Store::set_host_unreachable`], except for the tasks in `except`,
-    /// which keep their flag: a link stream that caught up leaves stale the
-    /// tasks whose newest frame it has not written yet (041, rule 11).
-    pub async fn set_host_unreachable_except(
-        &self,
-        host: &str,
-        unreachable: bool,
-        except: &[String],
-    ) -> Result<()> {
         self.source_tasks_unreachable(host, unreachable).await?;
         let flag = i64::from(unreachable);
-        let except = serde_json::to_string(except).expect("ids serialize");
         let changed: Vec<String> = sqlx::query_scalar(
             "UPDATE tasks SET host_unreachable = ?, updated_at = ?
              WHERE host = ? AND host_unreachable <> ?
-               AND id NOT IN (SELECT value FROM json_each(?))
              RETURNING id",
         )
         .bind(flag)
         .bind(now())
         .bind(host)
         .bind(flag)
-        .bind(except)
         .fetch_all(self.w())
         .await?;
         for id in changed {
@@ -164,12 +148,14 @@ impl Store {
 
     /// Record that the host has no task for legacy far task `task_id` any
     /// more: its status there has ended, and no cancel is due (041, rule
-    /// 17). A later snapshot of the host still writes.
+    /// 17). A snapshot no newer than the last one written, a frame that
+    /// came late or again, writes nothing over it; a newer one still
+    /// writes.
     pub async fn far_task_gone(&self, task_id: &str) -> Result<()> {
         sqlx::query(
             "INSERT INTO far_task_versions (task_id, host_updated_at, host_status)
-             VALUES (?, '', 'cancelled')
-             ON CONFLICT (task_id) DO UPDATE SET host_status = 'cancelled'",
+             VALUES (?, '', 'gone')
+             ON CONFLICT (task_id) DO UPDATE SET host_status = 'gone'",
         )
         .bind(task_id)
         .execute(self.w())
@@ -205,13 +191,17 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
         if let Some(version) = version {
-            let newest: Option<String> = sqlx::query_scalar(
-                "SELECT host_updated_at FROM far_task_versions WHERE task_id = ?",
+            let newest: Option<(String, String)> = sqlx::query_as(
+                "SELECT host_updated_at, host_status FROM far_task_versions WHERE task_id = ?",
             )
             .bind(task_id)
             .fetch_optional(&mut *tx)
             .await?;
-            if newest.is_some_and(|newest| newest.as_str() > version) {
+            // Older than the newest written; or, where the host has no such
+            // task any more, no newer than the last one it had.
+            if newest.is_some_and(|(newest, status)| {
+                newest.as_str() > version || (status == "gone" && newest.as_str() >= version)
+            }) {
                 return Ok(false);
             }
             sqlx::query(
@@ -242,8 +232,17 @@ impl Store {
         )
         .await?;
         if is_final(&task, &goal) {
+            // The state stays final, but a fresh snapshot makes it fresh.
+            let cleared = fresh && task.is_host_unreachable();
+            if cleared {
+                sqlx::query("UPDATE tasks SET host_unreachable = 0, updated_at = ? WHERE id = ?")
+                    .bind(now())
+                    .bind(task_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             tx.commit().await?;
-            let waits = self.apply_wait(task_id, wait);
+            let waits = self.apply_wait(task_id, wait) || cleared;
             self.publish_wait(task_id, waits).await?;
             return Ok(false);
         }
@@ -337,7 +336,10 @@ impl Store {
                 .bind(task_id)
                 .fetch_optional(self.r())
                 .await?;
-        Ok(status.and_then(|status| status.parse().ok()))
+        Ok(status.and_then(|status| match status.as_str() {
+            "gone" => Some(TaskStatus::Cancelled),
+            status => status.parse().ok(),
+        }))
     }
 
     /// Publish a task whose wait alone changed.

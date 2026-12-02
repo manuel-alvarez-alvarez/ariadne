@@ -7,7 +7,6 @@ commits: []
 tests:
   - crates/ariadne-daemon/tests/it/link_stream.rs
   - crates/ariadne-daemon/src/link.rs
-  - crates/ariadne-daemon/src/far.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/fleet_state.rs
   - crates/ariadne-client/src/lib.rs
@@ -466,21 +465,18 @@ marks of its part. The last of the three build tasks to land also sets
 - Rule 6: `link_stream.rs::a_session_frame_is_followed_by_its_task_and_no_read`
   and `::a_break_between_a_session_frame_and_its_task_frame_resumes_with_the_task`.
 - Rules 7 and 8: `link_stream.rs::a_reconnect_replays_the_missed_frames_from_the_cursor`,
-  `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed`
-  `::a_change_during_the_replay_is_sent_once_and_in_order`
-  `::a_burst_past_the_bus_capacity_keeps_the_ring`
+  `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed`,
+  `::a_change_during_the_replay_is_sent_once_and_in_order`,
+  `::a_burst_past_the_bus_capacity_keeps_the_ring`,
   `::a_frame_before_a_held_send_answer_is_kept`
-  `::a_kept_frame_holds_the_cursor_before_it`
-  and `::a_frame_that_no_send_made_holds_the_cursor_no_more`. The ring:
+  and `::a_refused_send_with_an_active_goal_holds_nothing_back`. The ring:
   `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
-  `crates/ariadne-daemon/src/link.rs`. A kept frame of a new boot:
-  `far::tests::a_kept_frame_of_a_new_boot_holds_the_cursor_in_that_boot`, in
-  `crates/ariadne-daemon/src/far.rs`.
+  `crates/ariadne-daemon/src/link.rs`.
 - Rule 7, a new worker: `link_stream.rs::a_new_worker_of_the_same_host_resumes_from_the_cursor`.
 - Rule 9: `link_stream.rs::a_replay_never_sends_a_post_again`.
 - Rule 10: `link_stream.rs::a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request`,
-  `::a_change_during_the_batched_read_is_applied_after_it`
-  `::the_batched_read_takes_at_most_500_ids`
+  `::a_change_during_the_batched_read_is_applied_after_it`,
+  `::the_batched_read_takes_at_most_500_ids`,
   `::an_older_snapshot_of_a_legacy_task_writes_nothing`
   and `::concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot`.
   The route in OpenAPI: `link_stream.rs::openapi_carries_the_batched_read`.
@@ -491,7 +487,7 @@ marks of its part. The last of the three build tasks to land also sets
   `::the_opening_heartbeat_does_not_move_the_cursor`
   and `::the_cursor_never_moves_back_after_kept_frames`.
 - Rules 12 and 13: `link_stream.rs::the_load_of_a_host_comes_from_its_stream_with_no_health_check`.
-- Rule 14: `link_stream.rs::a_silent_link_stream_makes_the_host_down`
+- Rule 14: `link_stream.rs::a_silent_link_stream_makes_the_host_down`,
   `::the_health_checks_start_again_when_the_link_stream_closes`
   and `::a_request_longer_than_the_silence_bound_keeps_the_host_ready`.
 - Rules 15 and 16: `link_stream.rs::a_local_task_change_reaches_only_its_host_with_no_list`
@@ -499,9 +495,10 @@ marks of its part. The last of the three build tasks to land also sets
 - Rules 17 and 19: `link_stream.rs::a_routed_event_sends_only_a_due_action`,
   `::a_mirror_write_sends_nothing_back_to_its_host`,
   `::a_cancel_during_a_send_reaches_the_task_the_host_made`,
-  `::a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made`
-  `::a_local_cancel_after_the_record_reaches_the_host`
-  and `::a_cancel_of_a_task_the_host_lost_is_sent_once`.
+  `::a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made`,
+  `::a_local_cancel_after_the_record_reaches_the_host`,
+  `::a_cancel_of_a_task_the_host_lost_is_sent_once`
+  and `::a_cancelled_task_is_fresh_after_its_send_recovers`.
 - Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id`
   and `::a_lost_send_of_an_ended_goal_is_recorded_and_its_goal_ended`.
 - Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again`,

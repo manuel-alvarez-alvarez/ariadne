@@ -74,7 +74,6 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
         hosts: state.hosts.clone(),
         cursors: Arc::default(),
         ended: Arc::default(),
-        unmatched: Arc::default(),
         sending: Arc::default(),
         store: state.store.clone(),
         events: state.events.clone(),
@@ -91,52 +90,6 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
 /// A host name and the id of a task: of the source, or of the host.
 type HostTask = (String, String);
 
-/// A frame of a host task that no far task names yet.
-#[derive(Clone)]
-struct Kept {
-    task: TaskDto,
-    /// The ring position of the first frame kept of the task in the boot
-    /// of its newest frame.
-    position: Option<String>,
-    /// The local task whose send under way may have made the host task,
-    /// where one send alone may have; `None` where several may.
-    owner: Option<String>,
-}
-
-impl Kept {
-    /// A later frame of the same host task, at `position`: the newer
-    /// snapshot stays, and a frame of a new boot of the host holds the
-    /// cursor in that boot (041, rules 7 and 11).
-    fn update(&mut self, far: &TaskDto, position: Option<&str>) {
-        if self.task.updated_at <= far.updated_at {
-            self.task = far.clone();
-        }
-        let boot = |position: Option<&str>| {
-            position
-                .and_then(crate::link::parse)
-                .map(|(boot, _)| boot.to_string())
-        };
-        if position.is_some() && boot(self.position.as_deref()) != boot(position) {
-            self.position = position.map(str::to_string);
-        }
-    }
-}
-
-/// The highest sequence number that a cursor at `seq` of `boot` may take
-/// with frames kept at `positions`: before the first kept frame of that
-/// boot (041, rule 11).
-fn capped<'a>(boot: &str, seq: u64, positions: impl Iterator<Item = &'a str>) -> u64 {
-    let held = positions
-        .filter_map(crate::link::parse)
-        .filter(|(at_boot, _)| *at_boot == boot)
-        .map(|(_, at)| at)
-        .min();
-    match held {
-        Some(held) if seq >= held => held.saturating_sub(1),
-        _ => seq,
-    }
-}
-
 /// What every worker shares.
 #[derive(Clone)]
 struct Ctx {
@@ -148,12 +101,6 @@ struct Ctx {
     /// The legacy linked goals, by host and id, whose end the host took
     /// (041, rule 18).
     ended: Arc<Mutex<HashSet<(String, String)>>>,
-    /// The newest frame of each host task that no far task names yet, by
-    /// host and far task id, with the ring position of the first such
-    /// frame, kept while a send to the host is under way. The send that
-    /// records the task writes it, and the cursor stays before the position
-    /// until then (041, rules 7 and 11).
-    unmatched: Arc<Mutex<HashMap<HostTask, Kept>>>,
     /// The sends of legacy far tasks, by host and task id, that went out and
     /// whose answer this daemon has not recorded, with the linked goal where
     /// its answer came (041, rules 18 and 21).
@@ -1072,47 +1019,42 @@ impl Follower<'_> {
             )
             .await?;
         self.mirror(&task.id, far).await;
-        // A frame of the task that came before this record: the version
-        // check keeps the newer of the two (041, rule 10).
-        // Written before it leaves the map: a drop before the write keeps
-        // it, and the cursor before it, for the next frame or replay.
-        let key = (self.host.to_string(), far.id.clone());
-        let held = self.ctx.unmatched.lock().unwrap().get(&key).cloned();
-        if let Some(held) = held {
-            self.write(&task.id, &held.task, true).await?;
-            self.ctx.unmatched.lock().unwrap().remove(&key);
-        }
-        self.send_ended(&task.id, false).await;
-        // A cancel made here while the send was under way goes to the task
-        // the host made. A cancel that lands after this check is due on its
-        // own event: the host's status is recorded with the snapshot.
-        if self.ctx.store.get_task(&task.id).await?.status() == TaskStatus::Cancelled
-            && !far.status.is_terminal()
+        self.confirm_send(&task.id, &far.id).await
+    }
+
+    /// Read the task that a send recorded, once, by its id (041, rule 20):
+    /// a frame of it that came before the record found no far task to
+    /// write to, and the read is as new as that frame. The version check
+    /// keeps the newer of the read and of any later frame. Until the read
+    /// is answered, the send stays under way, and its next try reads again.
+    /// A cancel made here while the send was under way then goes to the
+    /// task the host made. A cancel that lands after this check is due on
+    /// its own event: the host's status is recorded with the snapshot.
+    async fn confirm_send(&self, task_id: &str, far_id: &str) -> Result<(), Unsent> {
+        let read: TaskDto = self
+            .fenced(self.client.get_json(&format!("/v1/tasks/{far_id}")))
+            .await
+            .ok_or(Unsent::Left)??;
+        self.write(task_id, &read, true).await?;
+        self.send_ended(task_id).await;
+        if self.ctx.store.get_task(task_id).await?.status() == TaskStatus::Cancelled
+            && !read.status.is_terminal()
         {
-            self.cancel_far(&task.id, &far.id).await?;
+            self.cancel_far(task_id, far_id).await?;
         }
         Ok(())
     }
 
-    /// The send of legacy far task `task_id` is over. The frames kept for it
-    /// go, and all of the host's where no send is under way any more:
-    /// no send of this daemon made their tasks. Where `fresh`, the task is
-    /// no longer stale: the host made nothing of it to wait for.
-    async fn send_ended(&self, task_id: &str, fresh: bool) {
-        let idle = {
-            let mut sending = self.ctx.sending.lock().unwrap();
-            sending.remove(&(self.host.to_string(), task_id.to_string()));
-            !sending.keys().any(|(host, _)| host == self.host)
-        };
+    /// The send of legacy far task `task_id` is over: the host answered,
+    /// refused it, or made nothing of it. Its task is no longer stale on
+    /// account of the send.
+    async fn send_ended(&self, task_id: &str) {
         self.ctx
-            .unmatched
+            .sending
             .lock()
             .unwrap()
-            .retain(|(host, _), kept| {
-                host != self.host || !(idle || kept.owner.as_deref() == Some(task_id))
-            });
-        if fresh
-            && self.current()
+            .remove(&(self.host.to_string(), task_id.to_string()));
+        if self.current()
             && let Err(error) = self
                 .ctx
                 .store
@@ -1379,45 +1321,5 @@ fn local_store(error: ariadne_store::StoreError) -> ClientError {
     ClientError::Unreachable {
         endpoint: "the local store".into(),
         source: Box::new(error),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn snapshot(updated_at: &str) -> TaskDto {
-        serde_json::from_value(serde_json::json!({
-            "id": "far", "goal_id": null, "repo_id": "r", "title": "t",
-            "description": "", "status": "pending", "agents": [], "depends_on": [],
-            "branch": "b", "worktree_path": null, "stalled": false,
-            "merge_commit": null, "pr_url": null, "reason": null, "step": null,
-            "usage": {"total": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0}, "agents": []},
-            "created_at": updated_at, "updated_at": updated_at,
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn a_kept_frame_of_a_new_boot_holds_the_cursor_in_that_boot() {
-        let mut kept = Kept {
-            task: snapshot("2026-12-02T00:00:01Z"),
-            position: Some("OLD-7".into()),
-            owner: None,
-        };
-        // The host restarted: its next frame of the task is of a new boot.
-        kept.update(&snapshot("2026-12-02T00:00:02Z"), Some("NEW-3"));
-        assert_eq!(kept.position.as_deref(), Some("NEW-3"));
-        assert_eq!(kept.task.updated_at, "2026-12-02T00:00:02Z");
-        let positions = [kept.position.as_deref().unwrap()];
-        assert_eq!(capped("NEW", 9, positions.into_iter()), 2);
-        assert_eq!(capped("NEW", 1, positions.into_iter()), 1);
-        assert_eq!(capped("OLD", 9, positions.into_iter()), 9);
-        // A later frame of the same boot keeps the first position.
-        kept.update(&snapshot("2026-12-02T00:00:03Z"), Some("NEW-5"));
-        assert_eq!(kept.position.as_deref(), Some("NEW-3"));
-        // An older snapshot does not take the place of the newer one.
-        kept.update(&snapshot("2026-12-02T00:00:00Z"), Some("NEW-6"));
-        assert_eq!(kept.task.updated_at, "2026-12-02T00:00:03Z");
     }
 }
