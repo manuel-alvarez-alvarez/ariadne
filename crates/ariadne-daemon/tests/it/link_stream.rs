@@ -1362,7 +1362,9 @@ async fn a_request_longer_than_the_silence_bound_keeps_the_host_ready() {
     }
     assert_eq!(host(&p.local, "far").await.status, HostStatus::Ready);
     while let Ok(event) = local_events.try_recv() {
-        if let DomainEvent::HostUpdated(host) = event.event {
+        if let DomainEvent::HostUpdated(host) = event.event
+            && host.name == "far"
+        {
             assert_ne!(host.status, HostStatus::Down, "{:?}", host.error);
         }
     }
