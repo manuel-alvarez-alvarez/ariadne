@@ -1893,6 +1893,20 @@ async fn a_held_send_stays_stale_across_a_stream_that_did_not_resume() {
         task(&p.local, &legacy.id).await.host_unreachable,
         "stale while its send is under way"
     );
+    // The stream opens again, and resumes, while the send still waits:
+    // the frame the ring lost cannot come again, and the task stays stale.
+    let resumed = p.front.count("batch read");
+    cut(&p).await;
+    uncut(&p).await;
+    eventually(TIMEOUT, "the second catch-up done", async || {
+        !task(&p.local, &sentinel.id).await.host_unreachable
+    })
+    .await;
+    assert_eq!(p.front.count("batch read"), resumed, "the stream resumed");
+    assert!(
+        task(&p.local, &legacy.id).await.host_unreachable,
+        "stale while its send is under way, after a resumed stream"
+    );
     // The send ends: it records the task as the host has it now.
     p.front.release();
     until_status(&p, &legacy.id, TaskStatus::InProgress).await;
@@ -1986,6 +2000,38 @@ async fn a_deleted_task_releases_its_hold() {
         })
         .await;
         last_after(&p).is_some_and(|after| seq(&after) > seq(&held))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_wait_changed_as_the_answer_was_made_is_replayed() {
+    let (p, goal) = setup(pair().await).await;
+    let (legacy, made) = held_send(&p, &goal, "Waits there").await;
+    // The host holds the task back after it made the answer: the wait
+    // moves no `updated_at`.
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    p.far
+        .store
+        .set_task_wait(&made.id, Some("Waiting: on the host"))
+        .await
+        .unwrap();
+    loop {
+        let frame = next_of(&mut raw, "task_updated").await;
+        if frame.data.contains(&made.id) && frame.data.contains("Waiting: on the host") {
+            let update: Value = serde_json::from_str(&frame.data).unwrap();
+            assert_eq!(update["task"]["updated_at"], made.updated_at.as_str());
+            break;
+        }
+    }
+    p.front.release();
+    eventually(TIMEOUT, "the wait written here", async || {
+        task(&p.local, &legacy.id).await.reason.as_deref() == Some("Waiting: on the host")
+    })
+    .await;
+    eventually(TIMEOUT, "fresh after the replay", async || {
+        !task(&p.local, &legacy.id).await.host_unreachable
     })
     .await;
 }

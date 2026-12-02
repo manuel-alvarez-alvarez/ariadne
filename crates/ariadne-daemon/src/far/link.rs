@@ -150,9 +150,9 @@ impl Follower<'_> {
     /// the way leaves both as they were.
     async fn catch_up(&self, stream: &mut SseStream, guard: &LinkGuard) -> Result<(), Lost> {
         // The cursor stays before a held frame, so this connection sends it
-        // again: the hold goes, and a frame that still finds no task holds
-        // anew. This connection is the replay a hold waited for.
-        let dropped = self.ctx.holds.lock().unwrap().remove(self.host);
+        // again. This connection is the replay a hold waited for. The hold
+        // itself stays until the catch-up is done: a drop on the way keeps
+        // it whole.
         self.ctx.reopen.lock().unwrap().remove(self.host);
         let link = loop {
             let frame = next_frame(self.host, stream).await?;
@@ -196,39 +196,29 @@ impl Follower<'_> {
         if !self.current() {
             return Err(Lost::Left);
         }
+        // The hold after the catch-up: the sends that are over leave it,
+        // and with none left it goes. The replay wrote the held frames to the
+        // tasks those sends recorded, or the batched read read them. A
+        // stream that did not resume sent no held frame again: the sends
+        // still under way keep their tasks stale until they end, from
+        // their own look for what the host made (rule 11).
+        {
+            let sending = self.ctx.sending.lock().unwrap();
+            let mut holds = self.ctx.holds.lock().unwrap();
+            if let Some(hold) = holds.get_mut(self.host) {
+                hold.tasks
+                    .retain(|task| sending.contains_key(&(self.host.to_string(), task.clone())));
+                hold.replay = false;
+                if hold.tasks.is_empty() {
+                    holds.remove(self.host);
+                } else if !link.resumed {
+                    hold.position = None;
+                }
+            }
+        }
         self.advance(&link.cursor, true);
         for frame in &kept {
             self.pass_frame(frame);
-        }
-        // A stream that did not resume sent no held frame again: the sends
-        // of the hold that are still under way keep their tasks stale until
-        // they end (rule 11).
-        if !link.resumed
-            && let Some(dropped) = dropped
-        {
-            let under_way: Vec<String> = {
-                let sending = self.ctx.sending.lock().unwrap();
-                dropped
-                    .tasks
-                    .into_iter()
-                    .filter(|task| sending.contains_key(&(self.host.to_string(), task.clone())))
-                    .collect()
-            };
-            if !under_way.is_empty() {
-                let mut holds = self.ctx.holds.lock().unwrap();
-                let hold = holds
-                    .entry(self.host.to_string())
-                    .or_insert_with(|| super::Hold {
-                        position: None,
-                        tasks: Default::default(),
-                        frames: Default::default(),
-                        replay: false,
-                    });
-                hold.tasks.extend(under_way);
-                for (id, newest) in dropped.frames {
-                    hold.frames.entry(id).or_insert(newest);
-                }
-            }
         }
         // Fresh, but for the tasks of the sends whose frames are held again.
         let held: Vec<String> = self
@@ -361,9 +351,15 @@ impl Follower<'_> {
                 if hold.position.is_none() {
                     hold.position = Some(position.to_string());
                 }
-                let newest = hold.frames.entry(far.id.clone()).or_default();
-                if *newest < far.updated_at {
-                    newest.clone_from(&far.updated_at);
+                // The later frame in the ring is the newer one, also at the
+                // same time.
+                let frame = super::HeldFrame::of(far);
+                match hold.frames.get_mut(&far.id) {
+                    Some(held) if held.updated_at > frame.updated_at => {}
+                    Some(held) => *held = frame,
+                    None => {
+                        hold.frames.insert(far.id.clone(), frame);
+                    }
                 }
                 hold.tasks.extend(sends);
             }

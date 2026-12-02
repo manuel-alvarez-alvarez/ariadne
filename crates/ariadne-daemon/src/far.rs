@@ -102,12 +102,46 @@ struct Hold {
     /// The local tasks whose send under way may have made the task of a
     /// held frame.
     tasks: HashSet<String>,
-    /// The `updated_at` of the newest frame held of each host task, by its
-    /// id: a send that records the task with an answer as new covers it.
-    frames: HashMap<String, String>,
+    /// The newest frame held of each host task, by its id: a send that
+    /// records the task with the same snapshot, or a newer one, covers it.
+    frames: HashMap<String, HeldFrame>,
     /// A send recorded a task with an answer older than a held frame of
     /// it: the stream opens again for the replay once the sends are over.
     replay: bool,
+}
+
+/// What a held frame says of its host task.
+#[derive(Clone)]
+struct HeldFrame {
+    updated_at: String,
+    /// The fields a far task mirrors, as the frame had them. A wait that
+    /// changes moves no `updated_at`, so the time alone proves nothing.
+    snapshot: String,
+}
+
+impl HeldFrame {
+    fn of(far: &TaskDto) -> Self {
+        Self {
+            updated_at: far.updated_at.clone(),
+            snapshot: serde_json::json!([
+                far.status,
+                far.step,
+                far.branch,
+                far.pr_url,
+                far.merge_commit,
+                far.reason,
+            ])
+            .to_string(),
+        }
+    }
+
+    /// Whether the answer `far` holds what this frame says: it is newer,
+    /// or as new with the same snapshot.
+    fn covered_by(&self, far: &TaskDto) -> bool {
+        let answer = Self::of(far);
+        self.updated_at < answer.updated_at
+            || (self.updated_at == answer.updated_at && self.snapshot == answer.snapshot)
+    }
 }
 
 /// What every worker shares.
@@ -1080,7 +1114,7 @@ impl Follower<'_> {
             return true;
         };
         match hold.frames.get(&far.id) {
-            Some(newest) if *newest > far.updated_at => {
+            Some(held) if !held.covered_by(far) => {
                 hold.replay = true;
                 false
             }
