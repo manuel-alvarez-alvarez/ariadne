@@ -25,6 +25,8 @@ import { pull } from "@/test/pull-request"
 const NARROWEST = 33.9 * 16
 /** A laptop window with the sidebar open. */
 const WIDE = 1100
+/** The widest table that still folds is under 60rem; from here the columns lie side by side. */
+const THRESHOLD = 60 * 16
 
 const SYNC = { state: "in_sync", error: null, missing_repositories: [], skipped_permissions: 0 }
 const LOCAL = {
@@ -36,8 +38,16 @@ const LOCAL = {
   remote: null,
   sync: SYNC,
 }
-/** A named host that is down: listed, so every row names its host (015 rule 74). */
-const BOX = { ...LOCAL, name: "box", kind: "direct", status: "down", error: "off" }
+/**
+ * A named worker with a long name, so every row names its host (015 rule
+ * 74). It answers at its own path of the stubbed daemon.
+ */
+const WORKER = {
+  ...LOCAL,
+  name: "desktop-build-worker-for-the-integration-test-environment-west-01",
+  kind: "direct",
+  endpoint: "http://127.0.0.1:7676/worker",
+}
 
 const repository = aRepository({ id: "repo", forge: aForge({ enabled: true }) })
 
@@ -76,15 +86,20 @@ const issue: IssueDto = {
   updated_at: "2026-10-01T00:00:00Z",
 }
 
-/** Answer the daemon: one repository, its requests and its issues, `box` listed but down. */
+/**
+ * Answer both daemons: one repository each, its requests and its issues. The
+ * worker works on request 42, so its sessions carry the worker's long name.
+ */
 function answer() {
   daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
-    const path = new URL(request.url).pathname
-    if (path === "/v1/hosts") return Response.json([LOCAL, BOX])
+    const url = new URL(request.url)
+    const worker = url.pathname.startsWith("/worker/")
+    const path = url.pathname.replace(/^\/worker/, "")
+    if (path === "/v1/hosts") return Response.json([LOCAL, WORKER])
     if (path === "/v1/repositories") return Response.json([repository])
     if (path === "/v1/pull-requests")
-      return Response.json({ pull_requests: [worked, quiet], next_cursor: null })
+      return Response.json({ pull_requests: worker ? [worked] : [quiet], next_cursor: null })
     if (path === "/v1/repositories/repo/issues") return Response.json([issue])
     return Response.json([])
   })
@@ -209,6 +224,18 @@ it("lays a wide request row in one order of columns, each Status pill on the tit
   expect(box(row).height).toBeLessThanOrEqual(64)
   expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
 })
+
+for (const width of [THRESHOLD, 1024, WIDE]) {
+  it(`fits the wide request columns in ${width} pixels, with a long login and a long host name`, async () => {
+    await mount("pulls", width)
+    // The columns lie side by side: the Status pills are right of the request.
+    const row = screen.getByRole("row", { name: /^Open #42 / })
+    const [request, status] = [...row.querySelectorAll("td")].map(box)
+    expect(status?.left).toBeGreaterThanOrEqual(request?.right ?? 0)
+    expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+    for (const each of itemRows()) expectContained(each)
+  })
+}
 
 for (const theme of ["light", "dark"] as const) {
   it(`folds each request row at the narrowest Forge width, in the ${theme} theme, with nothing scrolled or cut`, async () => {

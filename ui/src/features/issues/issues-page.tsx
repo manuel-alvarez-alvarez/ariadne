@@ -64,6 +64,7 @@ import {
   NO_LINE,
   Pills,
   ROW,
+  ROW_HOST,
 } from "@/features/forge/forge-table"
 import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
 import { useHostSelection, usePickedHost } from "@/hooks/use-host-filter"
@@ -273,7 +274,9 @@ export function IssuesPage() {
                           {forgeName(row.repository)}
                         </span>
                         {showHost
-                          ? group.map((each) => <HostLabel key={each.host} host={each.host} />)
+                          ? group.map((each) => (
+                              <HostLabel key={each.host} host={each.host} className={ROW_HOST} />
+                            ))
                           : null}
                       </>
                     }

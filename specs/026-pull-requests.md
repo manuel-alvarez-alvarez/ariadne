@@ -334,10 +334,11 @@ Ariadne comes right after Status. It shows one line for each piece of Ariadne wo
 - Review, while `review_session_id` names a review session. The pill is Approved when the Ariadne result for the current head (029 rule 19) is `no_changes_required`, else Ongoing.
 - Babysit, while `babysit_session_id` names a keeper session. The pill is Approved when the forge approval is Approved, else Ongoing.
 - Task, when `session_id` names the session of the task that opened the request. Its pill is Open. A review or keeper session gets no Task row.
-With no line, the Ariadne column is empty. With many hosts, each line names its host (015 rule 74).
+With no line, the Ariadne column is empty. With many hosts, each line names its host (015 rule 74). A host label wraps under its pill, and a long host name wraps inside the label.
 Activity shows the unanswered comment count and the update age, right-aligned. A count above zero is drawn in the text colour, and zero is muted.
 The actions are one icon button named "Actions for #N". It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
 The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title and a line of facts, pills, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
+A long author login, branch name or host name breaks inside its cell, never past it. From 60rem of table up, the wide columns fit with no sideways scroll.
 Below 60rem of table, a row folds into lines: the request across the row, then the Status pills, then the Ariadne lines with the activity and the actions at the end of the last line. A row with no Ariadne work puts the activity and the actions on the Status line. The column headings are then for screen readers alone. Down to the 33.9rem the Forge screen has beside a pinned pane (015 rule 2), nothing scrolls sideways and no cell leaves its row.
 A click on a row, or Enter on it, opens the request's panel. That includes a click on the empty space of a cell. A click on a link, on the Actions button or in its menu or dialogs does not.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
@@ -576,8 +577,11 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 - A click on the empty space of the Ariadne cell or beside the Actions button opens the request's panel; a session pill opens its session, and the Actions button opens only its menu:
   `pull-requests-page.test.tsx::opens the request's panel from a click on empty space in the Ariadne cell, and its session from the pill`,
   `::opens the request's panel from a click beside the Actions button, and only the menu from the button`.
-- In Chromium and WebKit, at the narrowest Forge width, a request row keeps an author login with no break in it inside its cell:
-  `forge-tables.browser.test.tsx::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`.
+- In Chromium and WebKit, an author login with no break in it and a long host name stay inside their cells, at the narrowest Forge width and from the 60rem threshold up:
+  `forge-tables.browser.test.tsx::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::fits the wide request columns in 960 pixels, with a long login and a long host name`,
+  `::fits the wide request columns in 1024 pixels, with a long login and a long host name`,
+  `::fits the wide request columns in 1100 pixels, with a long login and a long host name`.
 - The table has no Ariadne review column and the Request column has no Ariadne pill:
   `pull-requests-page.test.tsx::has no Ariadne review column and no Ariadne pill in the Request column`.
 - The Ariadne column shows a Review line, its pill linked to the review session, while Ariadne reviews, and is empty with no line:

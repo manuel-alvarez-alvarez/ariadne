@@ -88,6 +88,7 @@ import {
   NO_LINE,
   Pills,
   ROW,
+  ROW_HOST,
 } from "@/features/forge/forge-table"
 import { tunnelQueryOptions } from "@/features/repositories/queries"
 import { useHostFilter, useHostSelection } from "@/hooks/use-host-filter"
@@ -628,7 +629,10 @@ function PullRequestRow({
             <>
               <PrLink url={row.url} number={row.number} context={row.title} />
               <FactGap />
-              <span>{row.role === "author" ? "by you" : `by ${row.author_login}`}</span>
+              {/* A login with no break in it breaks inside, never past the cell. */}
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {row.role === "author" ? "by you" : `by ${row.author_login}`}
+              </span>
               <FactGap />
               {/* A long branch name breaks where it must, never past the cell. */}
               <span data-branches className="min-w-0 font-mono [overflow-wrap:anywhere]">
@@ -650,9 +654,11 @@ function PullRequestRow({
       {/* The sessions that work on the request, one line each: each pill
           opens its own panel, over this screen. The row ignores a click on
           a link, so the space around the pills opens the request's panel. */}
-      <TableCell className={cn(CELL, !working && NO_LINE)}>
+      {/* Its minimum width lets a long host name wrap onto a second line,
+          not a column of short ones. */}
+      <TableCell className={cn(CELL, "min-w-48", !working && NO_LINE)}>
         {working ? (
-          <div className="flex flex-col items-start gap-1">
+          <div className="flex min-w-0 flex-col items-start gap-1">
             {sessions.map((session) => {
               const line = SESSION_LINE[session.kind]
               const pill = sessionPill(session)
@@ -661,7 +667,7 @@ function PullRequestRow({
                 <span
                   key={`${session.kind}-${session.host}`}
                   data-session-line={session.kind}
-                  className="flex items-center gap-1.5"
+                  className="flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
                 >
                   <Link
                     to={session.to}
@@ -686,7 +692,7 @@ function PullRequestRow({
                       {pill.text}
                     </span>
                   </Link>
-                  {showHost ? <HostLabel host={session.host} /> : null}
+                  {showHost ? <HostLabel host={session.host} className={ROW_HOST} /> : null}
                 </span>
               )
             })}

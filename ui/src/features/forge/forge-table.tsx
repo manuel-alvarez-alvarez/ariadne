@@ -120,5 +120,12 @@ export function Activity({ children }: { children: ReactNode }) {
   )
 }
 
+/**
+ * A host label in a row: it wraps inside its cell, never past it, so a long
+ * host name stays whole to read and never widens its column.
+ */
+export const ROW_HOST =
+  "h-auto min-h-5 max-w-full justify-start text-left whitespace-normal [overflow-wrap:anywhere]"
+
 /** The control cell, the last one, as narrow as its control. */
 export const CONTROL_CELL = cn(CELL, "w-0 py-2 pl-0 text-right @max-[60rem]/forge:w-auto")
