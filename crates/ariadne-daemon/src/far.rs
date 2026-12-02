@@ -1103,17 +1103,40 @@ impl Follower<'_> {
     }
 
     /// Record what the host made of the send of legacy far task `task_id`.
-    /// The answer is written before the mapping: each frame that finds the
-    /// mapping comes after the answer, and the version check lets it win
-    /// at the same time too. A frame that came before the mapping is held:
+    /// The answer and the mapping commit together: each frame that finds
+    /// the mapping comes after the answer, and the version check lets it
+    /// win at the same time too. A frame that came before the mapping is held:
     /// where it says more than the answer, the send ends with a replay, and
     /// the task stays stale until then (041, rules 7 and 11).
     async fn record_answer(&self, task_id: &str, far: &TaskDto) -> Result<(), Unsent> {
-        self.write(task_id, far, false).await?;
-        self.ctx
+        if !self.current() {
+            return Err(Unsent::Left);
+        }
+        // The answer and the mapping in one transaction: a send cut off at
+        // any await leaves both, or neither, and a frame that finds the
+        // mapping finds the answer written.
+        let state = FarTaskState {
+            status: far.status,
+            step: far.step.clone(),
+            branch: far.branch.clone(),
+            pr_url: far.pr_url.clone(),
+            merge_commit: far.merge_commit.clone(),
+            reason: far.reason.clone(),
+        };
+        if self
+            .ctx
             .store
-            .set_far_task(task_id, far.goal_id.as_deref().unwrap_or_default(), &far.id)
-            .await?;
+            .record_far_task(
+                task_id,
+                far.goal_id.as_deref().unwrap_or_default(),
+                &far.id,
+                &state,
+                &far.updated_at,
+            )
+            .await?
+        {
+            self.ctx.wake(task_id);
+        }
         let covered = self.cover(far);
         self.send_ended(task_id, covered).await;
         Ok(())

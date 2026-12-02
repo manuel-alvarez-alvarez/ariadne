@@ -483,8 +483,9 @@ marks of its part. The last of the three build tasks to land also sets
 - Rule 10: `link_stream.rs::a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request`,
   `::a_change_during_the_batched_read_is_applied_after_it`,
   `::the_batched_read_takes_at_most_500_ids`,
-  `::an_older_snapshot_of_a_legacy_task_writes_nothing`
-  and `::concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot`.
+  `::an_older_snapshot_of_a_legacy_task_writes_nothing`,
+  `::concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot`
+  and `::an_answer_and_its_mapping_commit_together`.
   The route in OpenAPI: `link_stream.rs::openapi_carries_the_batched_read`.
 - Rule 11: `link_stream.rs::host_unreachable_clears_after_the_replay_or_the_batched_read`
   and `::a_heartbeat_moves_the_cursor_of_a_quiet_source`.

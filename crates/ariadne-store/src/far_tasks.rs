@@ -201,11 +201,57 @@ impl Store {
         fresh: bool,
         version: Option<&str>,
     ) -> Result<bool> {
+        self.mirror_far_task_mapped(task_id, state, fresh, version, None)
+            .await
+    }
+
+    /// Record the answer of the send of legacy far task `task_id`: the
+    /// goal and the task the host made, and its snapshot, in one
+    /// transaction. No reader sees the one without the other, and a send
+    /// cut off between them leaves neither (041, rule 7).
+    pub async fn record_far_task(
+        &self,
+        task_id: &str,
+        far_goal_id: &str,
+        far_task_id: &str,
+        state: &FarTaskState,
+        version: &str,
+    ) -> Result<bool> {
+        self.mirror_far_task_mapped(
+            task_id,
+            state,
+            false,
+            Some(version),
+            Some((far_goal_id, far_task_id)),
+        )
+        .await
+    }
+
+    async fn mirror_far_task_mapped(
+        &self,
+        task_id: &str,
+        state: &FarTaskState,
+        fresh: bool,
+        version: Option<&str>,
+        mapping: Option<(&str, &str)>,
+    ) -> Result<bool> {
         // One writer at a time: each wait goes in after its commit, in the
         // order of the commits.
         let _order = self.far_mirrors.lock().await;
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
+        let mapped = mapping.is_some();
+        if let Some((far_goal_id, far_task_id)) = mapping {
+            sqlx::query(
+                "UPDATE tasks SET far_goal_id = ?, far_task_id = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(far_goal_id)
+            .bind(far_task_id)
+            .bind(now())
+            .bind(task_id)
+            .execute(&mut *tx)
+            .await?;
+        }
         if let Some(version) = version {
             let newest: Option<(String, String)> = sqlx::query_as(
                 "SELECT host_updated_at, host_status FROM far_task_versions WHERE task_id = ?",
@@ -218,6 +264,11 @@ impl Store {
             if newest.is_some_and(|(newest, status)| {
                 newest.as_str() > version || (status == "gone" && newest.as_str() >= version)
             }) {
+                // The mapping, if any, holds all the same.
+                if mapped {
+                    tx.commit().await?;
+                    self.publish_wait(task_id, true).await?;
+                }
                 return Ok(false);
             }
             sqlx::query(
@@ -258,7 +309,7 @@ impl Store {
                     .await?;
             }
             tx.commit().await?;
-            let waits = self.apply_wait(task_id, wait) || cleared;
+            let waits = self.apply_wait(task_id, wait) || cleared || mapped;
             self.publish_wait(task_id, waits).await?;
             return Ok(false);
         }
@@ -271,7 +322,7 @@ impl Store {
             && !(fresh && task.is_host_unreachable())
         {
             tx.commit().await?;
-            let waits = self.apply_wait(task_id, wait);
+            let waits = self.apply_wait(task_id, wait) || mapped;
             self.publish_wait(task_id, waits).await?;
             return Ok(false);
         }

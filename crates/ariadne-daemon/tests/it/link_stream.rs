@@ -1539,8 +1539,9 @@ async fn concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot() {
 #[tokio::test]
 async fn a_cancel_during_a_send_reaches_the_task_the_host_made() {
     let (p, goal) = setup(pair().await).await;
-    // A sibling on the same linked goal, sent before.
-    create_task(
+    // A sibling on the same linked goal, sent before: its answer is in
+    // before the next answer is held.
+    let sibling = create_task(
         &p.local,
         &goal,
         task_body(&goal, "Sibling", &p.model, json!({"host": "far"})),
@@ -1548,6 +1549,16 @@ async fn a_cancel_during_a_send_reaches_the_task_the_host_made() {
     .await;
     activate(&p.local, &goal).await;
     far_task(&p.far, &goal, "Sibling").await;
+    eventually(TIMEOUT, "the sibling recorded", async || {
+        p.local
+            .store
+            .get_task(&sibling.id)
+            .await
+            .unwrap()
+            .far_task_id
+            .is_some()
+    })
+    .await;
     let (legacy, made) = held_send(&p, &goal, "Cancelled in flight").await;
     p.local
         .json::<TaskDto>(
@@ -2078,4 +2089,67 @@ async fn a_frame_held_during_the_batched_read_holds_the_cursor() {
     assert!(seq(&after) < seq(&held), "{after} is not before {held}");
     p.front.release();
     until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+}
+
+#[tokio::test]
+async fn an_answer_and_its_mapping_commit_together() {
+    // The goal stays in planning: no worker sends the tasks.
+    let (p, goal) = setup(pair().await).await;
+    let state = ariadne_store::FarTaskState {
+        status: TaskStatus::InProgress,
+        step: None,
+        branch: "answered".into(),
+        pr_url: None,
+        merge_commit: None,
+        reason: None,
+    };
+    // Cut the record off after each await in turn, as a stream that drops
+    // the send does; then let it run to the end.
+    for polls in 1.. {
+        let legacy = create_task(
+            &p.local,
+            &goal,
+            task_body(
+                &goal,
+                &format!("Answer {polls}"),
+                &p.model,
+                json!({"host": "far"}),
+            ),
+        )
+        .await;
+        let far_id = format!("far-{polls}");
+        // The record is dropped at the end of this block, as a cut send is.
+        let done = {
+            let record = p.local.store.record_far_task(
+                &legacy.id,
+                "a-linked-goal",
+                &far_id,
+                &state,
+                "2026-12-02T00:00:00.000Z",
+            );
+            let mut record = std::pin::pin!(record);
+            let mut polled = 0;
+            std::future::poll_fn(|cx| {
+                polled += 1;
+                match record.as_mut().poll(cx) {
+                    std::task::Poll::Ready(result) => std::task::Poll::Ready(Some(result)),
+                    std::task::Poll::Pending if polled >= polls => std::task::Poll::Ready(None),
+                    std::task::Poll::Pending => std::task::Poll::Pending,
+                }
+            })
+            .await
+        };
+        let here = p.local.store.get_task(&legacy.id).await.unwrap();
+        assert_eq!(
+            here.far_task_id.is_some(),
+            here.status() == TaskStatus::InProgress,
+            "cut off after {polls} polls: the answer and the mapping go together"
+        );
+        if let Some(result) = done {
+            result.unwrap();
+            assert_eq!(here.far_task_id.as_deref(), Some(far_id.as_str()));
+            assert_eq!(here.status(), TaskStatus::InProgress);
+            break;
+        }
+    }
 }
