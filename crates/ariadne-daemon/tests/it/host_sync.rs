@@ -2803,9 +2803,9 @@ async fn a_host_only_item_is_not_touched() {
             "{:?}",
             spy.writes()
         );
-        local.state.hosts.shutdown().await;
     })
     .await;
+    local.state.hosts.shutdown().await;
 }
 
 /// A host whose items all match is `in_sync`, and nothing is written to it
