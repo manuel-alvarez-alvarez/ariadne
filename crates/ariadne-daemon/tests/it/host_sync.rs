@@ -56,15 +56,17 @@ async fn local_with_host_reading(
     hardware: HardwareOverride,
     interval: std::time::Duration,
 ) -> (Harness, tempfile::TempDir) {
-    local_with_agents(endpoint, hardware, interval, None).await
+    local_with_agents(endpoint, hardware, interval, None, RUNS_OUT).await
 }
 
-/// [`local_with_host_reading`] with `path` as the `PATH` that holds the agents.
+/// [`local_with_host_reading`] with `path` as the `PATH` that holds the
+/// agents, and a failed push tried again after `retry`.
 async fn local_with_agents(
     endpoint: &str,
     hardware: HardwareOverride,
     interval: std::time::Duration,
     path: Option<std::ffi::OsString>,
+    retry: std::time::Duration,
 ) -> (Harness, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
@@ -79,7 +81,7 @@ async fn local_with_agents(
         .ai_permissions_hardware(hardware)
         .home(home)
         .timeouts(Timeouts {
-            host_sync_retry: RUNS_OUT,
+            host_sync_retry: retry,
             // These cases test synchronization, not a health deadline.
             host_unanswered: TIMEOUT,
             host_check: RUNS_OUT / 10,
@@ -2561,6 +2563,15 @@ async fn spied(
     digest: Digest,
     interval: std::time::Duration,
 ) -> (Harness, Spy, Harness, tempfile::TempDir) {
+    spied_retrying(digest, interval, RUNS_OUT).await
+}
+
+/// [`spied`], with a failed push tried again after `retry`.
+async fn spied_retrying(
+    digest: Digest,
+    interval: std::time::Duration,
+    retry: std::time::Duration,
+) -> (Harness, Spy, Harness, tempfile::TempDir) {
     use crate::common::acp::{script, stub_acp_agent};
     let agents = tempfile::tempdir().unwrap();
     let agent = stub_acp_agent(agents.path(), script());
@@ -2641,6 +2652,7 @@ async fn spied(
         roomy_hardware(),
         interval,
         Some(path),
+        retry,
     )
     .await;
     (far, spy, local, dir)
@@ -3614,5 +3626,54 @@ async fn a_failed_repository_push_waits_for_its_retry() {
     tokio::time::sleep(QUIET).await;
     // The retry of one repository needs no read of the host list.
     assert_eq!(spy.count("GET /v1/repositories"), 0, "{:?}", spy.writes());
+    local.state.hosts.shutdown().await;
+}
+
+/// Two repositories changed on the host, and the host refuses one of them:
+/// the other is still repaired within the interval, while the refused one
+/// waits for its own retry.
+#[tokio::test]
+async fn a_refused_repository_holds_back_no_repair_of_another() {
+    let (far, spy, local, _dir) = spied_retrying(Digest::Real, RUNS_OUT / 10, TIMEOUT).await;
+    forge_repository(&local, "one", "acme/widgets", json!({"description": "one"})).await;
+    forge_repository(&local, "two", "acme/gadgets", json!({"description": "two"})).await;
+    let one_far = forge_repository(&far, "one", "acme/widgets", json!({})).await;
+    let two_far = forge_repository(&far, "two", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    *spy.refuse.lock().unwrap() = Some(format!("/v1/repositories/{}", one_far.id));
+    let description = async |id: &str| {
+        let repository: RepositoryDto = far.get(&format!("/v1/repositories/{id}")).await;
+        repository.description
+    };
+    let edit = async |id: &str, words: &str| {
+        let _: RepositoryDto = far
+            .json(
+                put_json(
+                    &format!("/v1/repositories/{id}"),
+                    json!({"description": words}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+    };
+    edit(&one_far.id, "edited").await;
+    edit(&two_far.id, "edited").await;
+    eventually(TIMEOUT, "the refused repository failed", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    eventually(TIMEOUT, "the other repository repaired", || async {
+        description(&two_far.id).await.as_deref() == Some("two")
+    })
+    .await;
+    // The refused one keeps failing, and its retry is 30 seconds away.
+    edit(&two_far.id, "edited again").await;
+    eventually(TIMEOUT, "the other repository repaired again", || async {
+        description(&two_far.id).await.as_deref() == Some("two")
+    })
+    .await;
+    assert_eq!(description(&one_far.id).await.as_deref(), Some("edited"));
+    assert_eq!(sync_of(&local).await.state, SyncState::Failed);
     local.state.hosts.shutdown().await;
 }

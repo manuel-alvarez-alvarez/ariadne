@@ -556,6 +556,18 @@ impl Pushes {
                 .pending_deletions
                 .retain(|pending| pending.item() != push.item()),
             Ok(()) => {}
+            Err(error) if matches!(push, Push::Repositories(_)) => {
+                // Each refused repository fails on its own, so its retry holds
+                // back no repair of another (041 rule 37).
+                let refused = std::mem::take(&mut pusher.refused_repositories);
+                let whole = refused.is_empty() || pusher.refused_other;
+                for (id, why) in refused {
+                    self.fail(pusher, Push::Repository(id), why);
+                }
+                if whole {
+                    self.fail(pusher, push, error);
+                }
+            }
             Err(error) => self.fail(pusher, push, error),
         }
     }
@@ -650,6 +662,12 @@ struct Pusher<'a> {
     pending_restart: bool,
     /// Whether the last configuration push sent a `PUT`, not a status read.
     config_sent: bool,
+    /// The repositories the last push of the repositories could not write,
+    /// each with why: each one is a failed push of its own.
+    refused_repositories: Vec<(String, String)>,
+    /// Whether that push also failed for a reason of no one repository, such
+    /// as a clone.
+    refused_other: bool,
     /// The local repository ids paired with the host's, as the last push
     /// of the repositories read them.
     pairs: Option<HashMap<String, String>>,
@@ -733,6 +751,8 @@ impl<'a> Pusher<'a> {
             models_resend: false,
             pending_restart: false,
             config_sent: false,
+            refused_repositories: Vec::new(),
+            refused_other: false,
             pairs: None,
             pair_keys: HashMap::new(),
             remotes: HashMap::new(),
@@ -1363,6 +1383,8 @@ impl Pusher<'_> {
         // A host may refuse one repository's clone or settings: the others
         // still go, and the missing checkouts are still recorded.
         let mut refused = Vec::new();
+        self.refused_repositories.clear();
+        self.refused_other = false;
         let mut cloned = false;
         if !matches!(scope, Scope::Ids(_)) {
             for Pair { local, remote } in &pairs {
@@ -1371,7 +1393,10 @@ impl Pusher<'_> {
                 }
                 match self.clone(local).await {
                     Ok(done) => cloned |= done,
-                    Err(error) => refused.push(error),
+                    Err(error) => {
+                        self.refused_other = true;
+                        refused.push(error);
+                    }
                 }
             }
         }
@@ -1417,7 +1442,12 @@ impl Pusher<'_> {
                 Ok(updated) => {
                     self.remotes.insert(updated.id.clone(), updated);
                 }
-                Err(error) => refused.push(format!("repository {}: {error}", local.id)),
+                Err(error) => {
+                    let why = format!("repository {}: {error}", local.id);
+                    self.refused_repositories
+                        .push((local.id.clone(), why.clone()));
+                    refused.push(why);
+                }
             }
         }
         self.count_skipped(&ids).await?;
@@ -1425,9 +1455,11 @@ impl Pusher<'_> {
         if refused.is_empty() {
             Ok(())
         } else {
-            // The next push of a repository reads and pairs again, and so
-            // pushes each repository that this one did not.
-            self.pairs = None;
+            // A refused repository is retried on its own, with these pairs.
+            // A clone that failed makes the next push read and pair again.
+            if self.refused_other {
+                self.pairs = None;
+            }
             Err(refused.join("; "))
         }
     }

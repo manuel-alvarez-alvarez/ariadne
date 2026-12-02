@@ -521,12 +521,13 @@ marks of its part. The last of the three build tasks to land also sets
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.
 - Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval`,
-  `::a_repair_after_a_differing_digest_is_read_again_and_holds` and
+  `::a_repair_after_a_differing_digest_is_read_again_and_holds`,
   `::a_repair_that_does_not_hold_waits_for_the_timed_read`,
-  `::a_push_is_checked_while_a_restart_waits` and
+  `::a_push_is_checked_while_a_restart_waits`,
   `::a_push_is_checked_while_another_push_has_failed`,
-  `::a_configuration_push_that_leaves_a_restart_waiting_is_checked` and
-  `::a_failed_repository_push_waits_for_its_retry`.
+  `::a_configuration_push_that_leaves_a_restart_waiting_is_checked`,
+  `::a_failed_repository_push_waits_for_its_retry` and
+  `::a_refused_repository_holds_back_no_repair_of_another`.
 - Rule 38: `host_sync.rs::matching_digests_are_in_sync`.
 - Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
   `pending_restart`: the read of `GET /v1/config/sync` with each digest
