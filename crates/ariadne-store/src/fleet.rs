@@ -13,11 +13,13 @@ pub struct FleetWork {
 impl Store {
     /// The goals that are `planning` or `active`, and each task of those
     /// goals and each task with no goal that has not ended: at most
-    /// `max_goals` goals and `max_tasks` tasks, the ones that changed last.
+    /// `max_goals` goals and `max_tasks` tasks, the ones that changed last:
+    /// a goal by its `updated_at`, a task by its creation or its latest move
+    /// to another status. The answer is sorted by id.
     pub async fn fleet_work(&self, max_goals: usize, max_tasks: usize) -> Result<FleetWork> {
         let mut goals: Vec<Goal> = sqlx::query_as(
             "SELECT * FROM goals WHERE status IN ('planning', 'active')
-             ORDER BY updated_at DESC, id LIMIT ?",
+             ORDER BY updated_at DESC, id DESC LIMIT ?",
         )
         .bind(max_goals as i64 + 1)
         .fetch_all(self.r())
@@ -26,7 +28,12 @@ impl Store {
             "SELECT * FROM task_index
              WHERE goal_id IN (SELECT id FROM goals WHERE status IN ('planning', 'active'))
                 OR (goal_id IS NULL AND status NOT IN ('finished', 'cancelled'))
-             ORDER BY updated_at DESC, id LIMIT ?",
+             ORDER BY CASE
+                 WHEN EXISTS (SELECT 1 FROM tasks x WHERE x.id = task_index.id)
+                 THEN MAX(created_at, COALESCE(
+                     (SELECT MAX(t.created_at) FROM task_transitions t
+                      WHERE t.task_id = task_index.id), created_at))
+                 ELSE updated_at END DESC, id DESC LIMIT ?",
         )
         .bind(max_tasks as i64 + 1)
         .fetch_all(self.r())
@@ -34,6 +41,10 @@ impl Store {
         let truncated = goals.len() > max_goals || tasks.len() > max_tasks;
         goals.truncate(max_goals);
         tasks.truncate(max_tasks);
+        // The order of the answer is the order of the ids, so a change of
+        // a field the fleet state does not hold never moves an entry.
+        goals.sort_by(|a, b| a.id.cmp(&b.id));
+        tasks.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(FleetWork {
             goals,
             tasks,

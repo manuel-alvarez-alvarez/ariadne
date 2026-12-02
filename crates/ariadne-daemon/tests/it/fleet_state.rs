@@ -688,3 +688,45 @@ async fn a_host_that_returns_to_ready_gets_a_push_for_that_ready() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
+    let (host, source, wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    let older = source.task_on(&goal, &repo, "Older", test_pin()).await;
+    let _ = source.task_on(&goal, &repo, "Newer", test_pin()).await;
+    source.state.hosts.start();
+    let first = eventually_some(TIMEOUT, "the host in sync in its fleet state", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        let far = state.hosts.iter().find(|h| h.name == "far")?;
+        (far.sync_state == SyncState::InSync).then_some(state)
+    })
+    .await;
+    let before = wire.count();
+    // The older task gets a new `updated_at` by a description-only edit.
+    source
+        .store
+        .update_task(
+            &older.id,
+            TaskUpdate {
+                description: Some("edited".into()),
+                ..TaskUpdate::default()
+            },
+        )
+        .await
+        .unwrap();
+    // A change that the state holds proves that the edit was seen.
+    source.task_on(&goal, &repo, "Marker", test_pin()).await;
+    let after = eventually_some(TIMEOUT, "the marker on the host", || async {
+        let state = states(&host).await.into_iter().next()?.state;
+        state
+            .tasks
+            .iter()
+            .any(|t| t.title == "Marker")
+            .then_some(state)
+    })
+    .await;
+    assert_eq!(wire.count(), before + 1);
+    let ids = |s: &FleetStateDto| s.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&after)[..2], ids(&first)[..]);
+}
