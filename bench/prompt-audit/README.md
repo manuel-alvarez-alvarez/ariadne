@@ -10,6 +10,10 @@ behavior.
 finding, and the candidate fix tasks. Each finding has a stable `PA-*` id
 for a later, separately agreed task.
 
+[`tool-deferral.md`](tool-deferral.md) answers whether the launcher can turn
+off the deferral of the Ariadne tools in a Claude session (the second half of
+`PA-01`), with the settings that control it and one recommendation.
+
 ## Privacy
 
 The full report holds session ids, task ids and quotes of session text. It
