@@ -557,6 +557,13 @@ fn the_agent_seat_text_binds_each_plain_word_to_ariadne() {
         agent.contains("- Call `get_task` for a missing value."),
         "{agent}"
     );
+    for rule in [
+        "- Put the report of both calls in `reason`.",
+        "- End a turn only with a step call, a blocker post or a question. A turn with none of them stalls the task.",
+        "Put the text of a post in `body`.",
+    ] {
+        assert!(agent.contains(rule), "{rule}");
+    }
 }
 
 /// Every shipped skill reads the same in any harness (017 rule 16). The

@@ -218,7 +218,7 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
 fn the_merge_supplement_holds_the_step_calls_the_skill_dropped() {
     let agent = unwrapped(skill_supplement("merge", ariadne_core::Seat::Agent).unwrap());
     for rule in [
-        "Pass the work with `complete_step`, with the report and that sha as `merge_commit`.",
+        "Pass the work with `complete_step`, with the report in `reason` and that sha as `merge_commit`.",
         "On a failed check of a task file, call `fail_step` with the check's output as the return report.",
     ] {
         assert!(agent.contains(rule), "the merge supplement and {rule}");
