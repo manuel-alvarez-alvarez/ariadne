@@ -231,7 +231,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     A late update of a tool that the live snapshot lacks stays out of the newest run when the console has read the older run that holds it.
     A closed run shows only its handle: its running steps, its failed calls and its calls that wait on a permission are in its fold, with every other step. A call that starts, ends or fails adds no row outside the fold and removes none, so the transcript changes height only where the reader opens or closes a fold.
     A closed run reads no step when it shows, also where it holds a failed call and a message or a question: it reads its steps once it opens (a run with a message and no failed call reads once it shows). Its handle says the failed calls.
-    A call that waits on a permission is in the fold with its picker. Showing the request, by the waiting row or the first answer key, opens the run that holds the call (rule 48).
+    A call that waits on a permission is in the fold with its picker. Showing the request, by the waiting row or the first answer key, opens the run that holds the call (rule 48). Where the console has not read the lane of the call yet, the run opens when the read arrives.
     A folded turn that has no runs shows no step, whether it runs or not: its running steps add no row, and the status row says them (rule 57).
     Inside an open run, a failed read and a running read fold into one group row as any two reads do (rule 59).
     Item updates also change cached steps in closed runs, in main and subagent lanes.
@@ -319,7 +319,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     The margin of rule 41 holds at each size, and the screen still fits 60 columns by 24 rows.
     The screen on an ANSI terminal is the screen that the test backend draws.
 48. A pending permission draws its picker under its tool call row in the transcript.
-    Its block keeps the call text and numbered options in turn order. Under a closed run or a folded turn, the call and its block are in the fold, and showing the request opens it (rule 42): `a_folded_turn_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown`, `a_closed_run_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown`.
+    Its block keeps the call text and numbered options in turn order. Under a closed run or a folded turn, the call and its block are in the fold, and showing the request opens it (rule 42): `a_folded_turn_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown`, `a_closed_run_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown`, `a_permission_run_of_an_unread_lane_opens_when_the_lane_arrives`.
     An auto-approved call remains an ordinary tool step and folds with its run.
     The transcript cursor or a click on a pending permission's call makes that permission live.
     Input focus keeps it live. Other pending permissions show plain options without a pick.

@@ -186,7 +186,8 @@ impl App {
             Read::Steps(_, Err(reason)) => self.failed(&reason),
             Read::Lane(lane, Ok(LaneRead::Turn(mut turn))) => {
                 turn.lane = lane.1.clone();
-                self.lane_turns.insert(lane, *turn);
+                self.lane_turns.insert(lane.clone(), *turn);
+                self.lane_arrived(&lane);
                 self.settle_runs();
             }
             Read::Lane(lane, Ok(LaneRead::Steps(steps))) => self.lane_read(lane, steps),

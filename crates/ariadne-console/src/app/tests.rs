@@ -9301,6 +9301,43 @@ fn the_live_permission_reveals_in_the_lane_of_its_call() {
 }
 
 #[test]
+fn a_permission_run_of_an_unread_lane_opens_when_the_lane_arrives() {
+    let mut linked = call("c1", "t1", "Child call", "running");
+    linked["permission"] = json!("p1");
+    linked["lane"] = json!("sub1");
+    let mut run = run_between("c1", None);
+    run["completed"] = json!(0);
+    run["running"] = json!(1);
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments": [one_run()], "steps": [linked.clone(), permission()],
+               "attention": [permission()]}),
+    );
+    let mut app = App::new("s1");
+    app.frame(with_subagents(1, vec![value], &explore_and_review()));
+    draw(&app, 90, 30);
+    // The first answer key shows the tab before the console read its lane.
+    app.event(key(KeyCode::Down));
+    let unread = draw(&app, 90, 30);
+    assert_eq!(count(&unread, "1. Allow"), 0, "{unread:#?}");
+    let header = turn(
+        "t1",
+        "running",
+        json!({"segments": [run], "steps": [linked]}),
+    );
+    app.took(reads::Read::Lane(
+        ("t1".into(), "sub1".into()),
+        Ok(reads::LaneRead::Turn(Box::new(
+            serde_json::from_value(header).unwrap(),
+        ))),
+    ));
+    let read = draw(&app, 90, 30);
+    assert_eq!(count(&read, "Child call"), 1, "{read:#?}");
+    assert_eq!(count(&read, "1. Allow"), 1, "{read:#?}");
+}
+
+#[test]
 fn permission_call_selection_and_offscreen_keys_use_the_shared_live_item() {
     let mut app = two_permission_calls();
     // The calls are in the fold of the turn, and the reader opens it.
