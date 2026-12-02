@@ -24,10 +24,14 @@ Use `pr-babysit` when the task lands through a request.
    is `../conflict-resolution/SKILL.md`, relative to the directory of this one.
 
    Done when the branch holds the current `<upstream>`.
-3. Only after that rebase or merge, squash the branch into one commit. Run
+3. Only after that rebase or merge, squash the branch into one commit.
+   First note the head revision with `git rev-parse HEAD`. Then run
    `git reset --soft "$(git merge-base <upstream> HEAD)" && git commit`.
    Take the subject from the repository's commit convention. Write a body of
    up to three sentences on what changed and why. Write no other line.
+   Where the squash commit fails, restore the noted revision with
+   `git reset --soft <noted revision>`. Then return the work, with the
+   cause as the return report.
 
    Done when one commit holds the task.
 4. Run `git diff --stat <upstream> HEAD`. It names only files of the task.
@@ -78,7 +82,8 @@ that fits.
 ## Never
 
 Never force-push any branch or remote, including with `--force-with-lease`.
-Never push the task branch by its name. Never change a file of the task,
+Never push the task branch by its name. Never run `git reset --hard` in a
+merge. Never change a file of the task,
 except to resolve a conflict in step 2. Never commit anything but the merge
 of step 2 and the squash. Never run a check that the push hook runs, except
 the checks that `conflict-resolution` runs in step 2.
@@ -92,5 +97,7 @@ the checks that `conflict-resolution` runs in step 2.
   it; a second push fights the first.
 - "The check failed, so I fix it here." -> The previous stage owns the fix.
   Return the work.
+- "The squash commit failed, so I clear the tree." -> The work sits in the
+  index. Restore the noted revision. Never run `git reset --hard`.
 - "I run the suite first, to be safe." -> The hook runs it once. A second run
   doubles the machine time.

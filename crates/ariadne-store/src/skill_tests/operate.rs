@@ -128,9 +128,12 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
         "Where the rebase or the merge stops on a conflict, follow `conflict-resolution`.",
         "Its document is `../conflict-resolution/SKILL.md`, relative to the directory of this one.",
         "Only after that rebase or merge, squash the branch into one commit.",
+        "First note the head revision with `git rev-parse HEAD`.",
         "git reset --soft \"$(git merge-base <upstream> HEAD)\" && git commit",
         "Take the subject from the repository's commit convention.",
         "Write a body of up to three sentences on what changed and why. Write no other line.",
+        "Where the squash commit fails, restore the noted revision with `git reset --soft <noted revision>`.",
+        "Then return the work, with the cause as the return report.",
         "git diff --stat <upstream> HEAD",
         "git push <remote> HEAD:<base>",
         "The hooks run the checks. Start one push.",
@@ -178,6 +181,7 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
     for never in [
         "Never change a file of the task, except to resolve a conflict in step 2.",
         "Never commit anything but the merge of step 2 and the squash.",
+        "Never run `git reset --hard` in a merge.",
         "Never run a check that the push hook runs, except the checks that `conflict-resolution` runs in step 2.",
     ] {
         assert!(text.contains(never), "the merge skill does not say {never}");
