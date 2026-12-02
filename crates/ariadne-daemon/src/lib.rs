@@ -20,6 +20,7 @@ pub mod checkpoint;
 pub mod config;
 pub mod failure_diagnosis;
 pub mod far;
+pub mod fleet;
 pub mod forge;
 pub mod gitwt;
 pub mod host_load;
