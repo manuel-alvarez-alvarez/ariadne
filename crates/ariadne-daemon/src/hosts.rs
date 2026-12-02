@@ -138,6 +138,8 @@ struct Shared {
     /// The changes of the files that the one scan of this daemon finds, and
     /// of the agent flags (041 rule 31). Each host sync follows it.
     changes: broadcast::Sender<scan::Change>,
+    /// How many passes the scan has made.
+    scans: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Shared {
@@ -145,6 +147,7 @@ impl Shared {
         Self {
             clients: Default::default(),
             changes: broadcast::channel(64).0,
+            scans: Default::default(),
         }
     }
 }
@@ -276,6 +279,7 @@ impl Hosts {
                 self.0.cfg.clone(),
                 self.0.store.clone(),
                 self.0.shared.changes.clone(),
+                self.0.shared.scans.clone(),
                 self.0.timeouts.host_check,
             )));
         }
@@ -549,6 +553,11 @@ impl Hosts {
     /// endpoint gets a new client (041 rule 24).
     pub(crate) fn client(&self, name: &str, endpoint: &str) -> Client {
         self.0.client(name, endpoint)
+    }
+
+    /// How many passes the one scan of this daemon has made (041 rule 30).
+    pub fn scan_passes(&self) -> u64 {
+        self.0.shared.scans.load(Ordering::SeqCst)
     }
 
     /// An agent's flags changed in the store, which no file shows: each

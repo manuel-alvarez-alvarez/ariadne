@@ -153,6 +153,7 @@ pub(super) async fn run(
     cfg: Arc<Config>,
     store: Store,
     changes: broadcast::Sender<Change>,
+    passes: Arc<std::sync::atomic::AtomicU64>,
     every: Duration,
 ) {
     let mut scan = Scan::default();
@@ -163,6 +164,7 @@ pub(super) async fn run(
         for change in scan.pass(&cfg, &store).await {
             let _ = changes.send(change);
         }
+        passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

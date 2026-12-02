@@ -419,6 +419,10 @@ impl Pushes {
         self.after_drift = false;
         self.pending_deletions
             .retain(|pending| pending.item() != push.item());
+        // A deletion that still waits in the queue is superseded too: it
+        // would delete what this push is about to write (037 rule 25).
+        self.queue
+            .retain(|queued| !(queued.is_deletion() && queued.item() == push.item()));
         if push.is_deletion() {
             self.pending_deletions.push(push.clone());
         }

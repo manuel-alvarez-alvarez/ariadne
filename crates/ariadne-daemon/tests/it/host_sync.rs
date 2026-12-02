@@ -790,6 +790,8 @@ async fn a_newer_push_of_an_item_ends_its_older_failed_push() {
     .await;
     let (status, _) = local.send(delete("/v1/skills/shared")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    gate.pass_until("DELETE /v1/skills/shared").await;
+    // The host refused the delete, which now waits for its retry.
     let _: SkillDto = local
         .json(
             post_json(
@@ -799,8 +801,7 @@ async fn a_newer_push_of_an_item_ends_its_older_failed_push() {
             StatusCode::CREATED,
         )
         .await;
-    // The host refuses the delete. Then it would take it, if it came again.
-    gate.pass_until("DELETE /v1/skills/shared").await;
+    // Then the host would take the delete, if it came again.
     let (status, _) = far.send(delete("/v1/workflows/far-flow")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     gate.release();
@@ -3322,5 +3323,117 @@ async fn a_retry_writes_the_current_value_and_not_the_one_that_failed() {
         workflow_on(&far, "moving").await.unwrap().document,
         flow("moving", "two")
     );
+    local.state.hosts.shutdown().await;
+}
+
+/// A workflow deleted and made again while both changes wait in the queue
+/// is never deleted on the host: the later change supersedes the deletion
+/// (037 rule 25).
+#[tokio::test]
+async fn a_workflow_made_again_supersedes_its_queued_deletion() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    create_workflow(&local, "again", "one").await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the workflow on the host", || async {
+        workflow_on(&far, "again").await.is_some()
+    })
+    .await;
+
+    // The host holds the push of a skill, so both changes are queued
+    // before either runs.
+    gate.hold();
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "lead", "document": skill("lead", "held")}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the push of the skill held", || async {
+        let held = gate.held_requests.lock().unwrap();
+        held.iter().any(|request| request == "PUT /v1/skills/lead")
+    })
+    .await;
+    let (status, _) = local.send(delete("/v1/workflows/again")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    create_workflow(&local, "again", "two").await;
+    gate.release();
+
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the new workflow on the host", || async {
+        workflow_on(&far, "again")
+            .await
+            .is_some_and(|item| item.document == flow("again", "two"))
+    })
+    .await;
+    assert!(
+        !gate
+            .answered
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request == "DELETE /v1/workflows/again"),
+        "the host was asked to delete the new workflow"
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A daemon with several hosts makes one scan, not one for each host
+/// (041 rule 30). With a `host_check` that never comes, the scan has made
+/// its first pass and no other.
+#[tokio::test]
+async fn one_scan_for_each_daemon_not_for_each_host() {
+    let mut endpoints = Vec::new();
+    let mut fars = Vec::new();
+    for _ in 0..3 {
+        let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        endpoints.push(format!("http://{}", listener.local_addr().unwrap()));
+        serve(&far, listener);
+        fars.push(far);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let hosts: String = endpoints
+        .iter()
+        .enumerate()
+        .map(|(at, endpoint)| format!("[hosts.far{at}]\nendpoint = \"{endpoint}\"\n"))
+        .collect();
+    std::fs::write(home.join("host-fixture.toml"), hosts).unwrap();
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    let local = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(Timeouts {
+            host_unanswered: TIMEOUT,
+            host_check: TIMEOUT,
+            ..Timeouts::default()
+        })
+        .await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the first pass of the scan", || async {
+        local.state.hosts.scan_passes() >= 1
+    })
+    .await;
+    eventually(TIMEOUT, "every host in sync", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts.len() == 4
+            && hosts
+                .iter()
+                .all(|host| host.sync.state == SyncState::InSync)
+    })
+    .await;
+    // The pass of a second scan would have come with the first.
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(local.state.hosts.scan_passes(), 1);
     local.state.hosts.shutdown().await;
 }

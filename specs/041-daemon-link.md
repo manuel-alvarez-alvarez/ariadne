@@ -510,8 +510,7 @@ marks of its part. The last of the three build tasks to land also sets
   and `::a_changed_base_branch_pairs_again_before_its_push`.
 - Rule 30: `hosts::scan::tests::a_pass_reads_a_file_only_where_its_stamp_moved`
   and `::a_touch_is_no_change_but_a_new_file_and_a_mode_are`. One scan runs
-  for each daemon: `Hosts::start` of the daemon's own `Hosts` starts it, and
-  a child host never does.
+  for each daemon: `host_sync.rs::one_scan_for_each_daemon_not_for_each_host`.
 - Rule 31: `host_sync.rs::a_changed_config_file_queues_the_configuration_push`,
   `::an_agent_flag_write_queues_the_configuration_push` and
   `::supporting_files_reach_the_worker_and_later_changes_replace_them`.
@@ -526,7 +525,8 @@ marks of its part. The last of the three build tasks to land also sets
 - Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
   `pending_restart`: the read of `GET /v1/config/sync` with each digest
   read is in `Pusher::drift_pushes`.
-- Rule 41: `host_sync.rs::a_queued_skill_deletion_reaches_the_host_after_recovery`
+- Rule 41: `host_sync.rs::a_queued_skill_deletion_reaches_the_host_after_recovery`,
+  `::a_workflow_made_again_supersedes_its_queued_deletion`
   and `::a_change_made_on_the_host_is_pushed_again_within_the_interval`
   (a workflow deleted on the host is pushed again).
 
