@@ -328,14 +328,18 @@ async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
     for _ in 0..100 {
         source.goal_on(&repo, test_pin()).await;
     }
-    let long = "x".repeat(300);
+    // Mirrors of far tasks, which the store takes without staffing agents.
+    // The id of the newest is 300 characters long, and is its title.
     for i in 0..501 {
-        let title = if i == 500 {
-            long.clone()
+        let id = if i == 500 {
+            "x".repeat(300)
         } else {
-            format!("task {i}")
+            format!("task{i:03}")
         };
-        source.task_on(&first, &repo, &title, test_pin()).await;
+        let at = format!("2021-01-01T{:02}:{:02}:00.000Z", i / 60, i % 60);
+        source
+            .mirrored_task(&id, &first.id, &repo.id, &at, "in_progress")
+            .await;
     }
     source.state.hosts.start();
     let state = state_of_source(&host).await.state;
@@ -344,7 +348,7 @@ async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
     assert!(state.truncated);
     // The goal and the task that changed first are the ones left out.
     assert!(state.goals.iter().all(|g| g.id != first.id));
-    assert!(state.tasks.iter().all(|t| t.title != "task 0"));
+    assert!(state.tasks.iter().all(|t| t.title != "task000"));
     let cut = state
         .tasks
         .iter()
@@ -773,13 +777,31 @@ async fn an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state() 
     let (_host, source, _wire, _dir) = pair().await;
     let (goal, repo) = source.goal().await;
     source
-        .mirrored_task("m1", &goal.id, &repo.id, "2020-01-01T00:00:00.000Z")
+        .mirrored_task(
+            "m1",
+            &goal.id,
+            &repo.id,
+            "2020-01-01T00:00:00.000Z",
+            "in_progress",
+        )
         .await;
     source
-        .mirrored_task("m2", &goal.id, &repo.id, "2020-01-02T00:00:00.000Z")
+        .mirrored_task(
+            "m2",
+            &goal.id,
+            &repo.id,
+            "2020-01-02T00:00:00.000Z",
+            "in_progress",
+        )
         .await;
     source
-        .mirrored_task("m3", &goal.id, &repo.id, "2020-01-03T00:00:00.000Z")
+        .mirrored_task(
+            "m3",
+            &goal.id,
+            &repo.id,
+            "2020-01-03T00:00:00.000Z",
+            "in_progress",
+        )
         .await;
     let ids = async || -> Vec<String> {
         let work = source.store.fleet_work(100, 2).await.unwrap();
@@ -791,4 +813,33 @@ async fn an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state() 
     // `updated_at`.
     source.mirrored_task_edited("m1").await;
     assert_eq!(ids().await, before);
+}
+
+#[tokio::test]
+async fn a_dependency_failure_of_an_excluded_mirrored_task_moves_it_into_the_state() {
+    let (_host, source, _wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    for (id, at, status) in [
+        ("dep", "2019-01-01T00:00:00.000Z", "failed"),
+        ("m1", "2020-01-01T00:00:00.000Z", "pending"),
+        ("m2", "2020-01-02T00:00:00.000Z", "in_progress"),
+        ("m3", "2020-01-03T00:00:00.000Z", "in_progress"),
+    ] {
+        source
+            .mirrored_task(id, &goal.id, &repo.id, at, status)
+            .await;
+    }
+    source.mirrored_dependency("m1", "dep").await;
+    let ids = async || -> Vec<String> {
+        let work = source.store.fleet_work(100, 2).await.unwrap();
+        work.tasks.into_iter().map(|t| t.id).collect()
+    };
+    assert_eq!(ids().await, ["m2", "m3"]);
+    // The task shows as failed now: a change of the state, at its newest.
+    source
+        .store
+        .fail_source_dependency("m1", "a dependency failed")
+        .await
+        .unwrap();
+    assert_eq!(ids().await, ["m1", "m3"]);
 }

@@ -33,7 +33,7 @@ impl Store {
                  THEN MAX(created_at, COALESCE(
                      (SELECT MAX(t.created_at) FROM task_transitions t
                       WHERE t.task_id = task_index.id), created_at))
-                 ELSE COALESCE((SELECT COALESCE(r.progress_at, r.created_at)
+                 ELSE COALESCE((SELECT COALESCE(r.fleet_changed_at, r.created_at)
                                 FROM source_task_references r
                                 WHERE r.id = task_index.id), updated_at) END DESC, id DESC LIMIT ?",
         )

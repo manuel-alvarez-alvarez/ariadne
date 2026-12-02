@@ -2263,9 +2263,10 @@ impl Harness {
         goal_id: &str,
         repo_id: &str,
         moved_at: &str,
+        status: &str,
     ) {
-        let cache =
-            serde_json::json!({"id": id, "title": id, "description": "d", "status": "in_progress"});
+        let cache = serde_json::json!({"id": id, "title": id, "description": "d", "status": status,
+            "execution_context": {"revision": 1}});
         sqlx::query(
             "INSERT INTO source_task_references
              (id, goal_id, repo_id, host, worker_id, cache, stale, progress_at, created_at, updated_at)
@@ -2281,6 +2282,16 @@ impl Harness {
         .execute(&self.db)
         .await
         .unwrap();
+    }
+
+    /// `task` waits for `on`, as two tasks of one goal do.
+    pub(crate) async fn mirrored_dependency(&self, task: &str, on: &str) {
+        sqlx::query("INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)")
+            .bind(task)
+            .bind(on)
+            .execute(&self.db)
+            .await
+            .unwrap();
     }
 
     /// What `cache_source_task` does to a mirror for an edit of a field the
