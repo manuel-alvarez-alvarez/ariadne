@@ -74,7 +74,8 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
         hosts: state.hosts.clone(),
         cursors: Arc::default(),
         ended: Arc::default(),
-        versions: Arc::default(),
+        unmatched: Arc::default(),
+        cancels: Arc::default(),
         sending: Arc::default(),
         store: state.store.clone(),
         events: state.events.clone(),
@@ -102,10 +103,14 @@ struct Ctx {
     /// The legacy linked goals, by host and id, whose end the host took
     /// (041, rule 18).
     ended: Arc<Mutex<HashSet<(String, String)>>>,
-    /// The `updated_at` of the newest host snapshot written of each legacy
-    /// far task, by host and far task id: an older one writes nothing (041,
-    /// rule 10).
-    versions: Arc<Mutex<HashMap<HostTask, String>>>,
+    /// The newest frame of each host task that no far task names yet, by
+    /// host and far task id, kept while a send to the host is under way:
+    /// the send that records the task writes it (041, rule 7).
+    unmatched: Arc<Mutex<HashMap<HostTask, TaskDto>>>,
+    /// The legacy far tasks, by host and task id, cancelled here while
+    /// their send was under way, whose cancel the host has not taken yet
+    /// (041, rule 17).
+    cancels: Arc<Mutex<HashSet<HostTask>>>,
     /// The sends of legacy far tasks, by host and task id, that went out and
     /// whose answer this daemon has not recorded, with the linked goal where
     /// its answer came (041, rules 18 and 21).
@@ -765,17 +770,6 @@ impl Follower<'_> {
         if !self.current() {
             return Ok(());
         }
-        let key = (self.host.to_string(), far.id.clone());
-        if self
-            .ctx
-            .versions
-            .lock()
-            .unwrap()
-            .get(&key)
-            .is_some_and(|newest| *newest > far.updated_at)
-        {
-            return Ok(());
-        }
         let state = FarTaskState {
             status: far.status,
             step: far.step.clone(),
@@ -787,22 +781,11 @@ impl Follower<'_> {
         if self
             .ctx
             .store
-            .mirror_far_task(task_id, &state, fresh)
+            .mirror_far_task(task_id, &state, fresh, Some(&far.updated_at))
             .await?
         {
             self.ctx.wake(task_id);
         }
-        // What the worker says holds the task back, kept or cleared on every
-        // update, also one that leaves the status as it was.
-        let wait = (!far.status.is_terminal())
-            .then_some(far.reason.as_deref())
-            .flatten();
-        self.ctx.store.set_task_wait(task_id, wait).await?;
-        self.ctx
-            .versions
-            .lock()
-            .unwrap()
-            .insert(key, far.updated_at.clone());
         Ok(())
     }
 
@@ -1045,12 +1028,65 @@ impl Follower<'_> {
                 &far.id,
             )
             .await?;
+        let idle = {
+            let mut sending = self.ctx.sending.lock().unwrap();
+            sending.remove(&(self.host.to_string(), task.id.clone()));
+            !sending.keys().any(|(host, _)| host == self.host)
+        };
+        self.mirror(&task.id, far).await;
+        // A frame of the task that came before this record: the version
+        // check keeps the newer of the two (041, rule 10).
+        let held = {
+            let mut unmatched = self.ctx.unmatched.lock().unwrap();
+            let held = unmatched.remove(&(self.host.to_string(), far.id.clone()));
+            if idle {
+                unmatched.retain(|(host, _), _| host != self.host);
+            }
+            held
+        };
+        if let Some(held) = held {
+            self.mirror(&task.id, &held).await;
+        }
+        // A cancel made here while the send was under way goes to the task
+        // the host made.
+        if self.ctx.store.get_task(&task.id).await?.status() == TaskStatus::Cancelled
+            && !far.status.is_terminal()
+        {
+            self.ctx
+                .cancels
+                .lock()
+                .unwrap()
+                .insert((self.host.to_string(), task.id.clone()));
+            self.cancel_far(&task.id, &far.id).await?;
+        }
+        Ok(())
+    }
+
+    /// Send the cancel of legacy far task `task_id`, which the host knows
+    /// as `far_id`, that was made here during its send. A `409` reads that
+    /// one task (041, rule 20): the host ended it first.
+    async fn cancel_far(&self, task_id: &str, far_id: &str) -> Result<(), Unsent> {
+        let path = format!("/v1/tasks/{far_id}");
+        match self
+            .fenced(self.client.post_empty::<TaskDto>(&format!("{path}/cancel")))
+            .await
+            .ok_or(Unsent::Left)?
+        {
+            Ok(_) => {}
+            Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
+                let _: TaskDto = self
+                    .fenced(self.client.get_json(&path))
+                    .await
+                    .ok_or(Unsent::Left)??;
+            }
+            Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {}
+            Err(error) => return Err(Unsent::Unanswered(error.to_string())),
+        }
         self.ctx
-            .sending
+            .cancels
             .lock()
             .unwrap()
-            .remove(&(self.host.to_string(), task.id.clone()));
-        self.mirror(&task.id, far).await;
+            .remove(&(self.host.to_string(), task_id.to_string()));
         Ok(())
     }
 }

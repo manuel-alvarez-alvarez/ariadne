@@ -138,15 +138,55 @@ impl Store {
     /// Write what the host reports of a far task. Where `fresh`, the task is
     /// no longer `host_unreachable`. A link stream that catches up writes
     /// with `fresh` false: the task stays stale until the catch-up ends
-    /// (041, rule 11).
+    /// (041, rule 11). `version` is the host's `updated_at` of the
+    /// snapshot: one older than the newest written writes nothing, in the
+    /// same transaction as the check (041, rule 10).
     pub async fn mirror_far_task(
         &self,
         task_id: &str,
         state: &FarTaskState,
         fresh: bool,
+        version: Option<&str>,
     ) -> Result<bool> {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
+        if let Some(version) = version {
+            let newest: Option<String> = sqlx::query_scalar(
+                "SELECT host_updated_at FROM far_task_versions WHERE task_id = ?",
+            )
+            .bind(task_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if newest.is_some_and(|newest| newest.as_str() > version) {
+                return Ok(false);
+            }
+            sqlx::query(
+                "INSERT INTO far_task_versions (task_id, host_updated_at) VALUES (?, ?)
+                 ON CONFLICT (task_id) DO UPDATE SET host_updated_at = excluded.host_updated_at",
+            )
+            .bind(task_id)
+            .bind(version)
+            .execute(&mut *tx)
+            .await?;
+        }
+        // What the worker says holds the task back, kept or cleared with each
+        // snapshot that passes the check, also one that leaves the status as
+        // it was: an older snapshot never writes it.
+        let wait = (!state.status.is_terminal())
+            .then_some(state.reason.as_deref())
+            .flatten();
+        let waits = {
+            let mut waits = self.task_waits.lock().unwrap();
+            match wait {
+                Some(wait) => {
+                    waits
+                        .insert(task_id.to_string(), wait.to_string())
+                        .as_deref()
+                        != Some(wait)
+                }
+                None => waits.remove(task_id).is_some(),
+            }
+        };
         let goal: crate::Goal = Self::fetch_by_in_tx(
             &mut tx,
             "goal",
@@ -155,6 +195,8 @@ impl Store {
         )
         .await?;
         if is_final(&task, &goal) {
+            tx.commit().await?;
+            self.publish_wait(task_id, waits).await?;
             return Ok(false);
         }
         let moved = task.status() != state.status;
@@ -165,6 +207,8 @@ impl Store {
             && task.merge_commit == state.merge_commit
             && !(fresh && task.is_host_unreachable())
         {
+            tx.commit().await?;
+            self.publish_wait(task_id, waits).await?;
             return Ok(false);
         }
         let timestamp = now();
@@ -219,6 +263,18 @@ impl Store {
         let task = self.get_task(task_id).await?;
         self.publish(Change::TaskUpdated { task, transition });
         Ok(moved)
+    }
+
+    /// Publish a task whose wait alone changed.
+    async fn publish_wait(&self, task_id: &str, changed: bool) -> Result<()> {
+        if changed {
+            let task = self.get_task(task_id).await?;
+            self.publish(Change::TaskUpdated {
+                task,
+                transition: None,
+            });
+        }
+        Ok(())
     }
 }
 

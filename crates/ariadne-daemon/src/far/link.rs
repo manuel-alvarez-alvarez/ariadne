@@ -35,7 +35,10 @@ use crate::link::parse;
 /// again for: its own task or goal alone (rule 21).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Target {
+    /// A local event of a task: the task and its dependents (rule 15).
     Task(String),
+    /// The task alone: a request of its own to try again.
+    Only(String),
     Goal(String),
     /// Every far task and source reference of the host. Tried again only
     /// where the local store could not list them.
@@ -54,6 +57,14 @@ impl From<Kick> for Target {
 
 /// The host left this `ready` during an action.
 struct Left;
+
+/// Which sends under way a recovery looks at.
+#[derive(Clone, Copy)]
+enum Sends<'a> {
+    All,
+    Goal(&'a str),
+    Task(&'a str),
+}
 
 /// The targets whose request the host did not answer.
 type Again = Vec<Target>;
@@ -259,6 +270,43 @@ impl Follower<'_> {
         };
         if let Some(id) = local {
             self.write(&id, far, fresh).await.map_err(local_store)?;
+            return Ok(());
+        }
+        // A task that a send under way may have made: keep its newest frame
+        // for the send that records it, so the cursor that moves past the
+        // frame loses nothing (rule 7).
+        let key = (self.host.to_string(), far.id.clone());
+        let in_flight = self
+            .ctx
+            .sending
+            .lock()
+            .unwrap()
+            .keys()
+            .any(|(host, _)| host == self.host);
+        if !in_flight {
+            return Ok(());
+        }
+        {
+            let mut unmatched = self.ctx.unmatched.lock().unwrap();
+            let newer = unmatched
+                .get(&key)
+                .is_none_or(|kept| kept.updated_at <= far.updated_at);
+            if newer {
+                unmatched.insert(key.clone(), far.clone());
+            }
+        }
+        // The send may have recorded the task meanwhile.
+        if let Some(task) = store
+            .far_task_by_far_id(self.host, &far.id)
+            .await
+            .map_err(local_store)?
+        {
+            let kept = self.ctx.unmatched.lock().unwrap().remove(&key);
+            if let Some(kept) = kept {
+                self.write(&task.id, &kept, fresh)
+                    .await
+                    .map_err(local_store)?;
+            }
         }
         Ok(())
     }
@@ -456,6 +504,7 @@ impl Follower<'_> {
         match &target {
             Target::All => self.pass(&mut again).await?,
             Target::Task(id) => self.act_on_task(id, &mut again).await?,
+            Target::Only(id) => self.act_on_one(id, &mut again).await?,
             Target::Goal(id) => self.act_on_goal(id, &mut again).await?,
         }
         let at = Instant::now() + self.ctx.timeouts.far_retry;
@@ -486,7 +535,7 @@ impl Follower<'_> {
         for reference in references {
             self.act_on_reference(&reference, again).await?;
         }
-        self.recover_sends(None, again).await?;
+        self.recover_sends(Sends::All, again).await?;
         let mut goals: Vec<String> = sent.into_iter().filter_map(|task| task.goal_id).collect();
         goals.sort();
         goals.dedup();
@@ -499,8 +548,24 @@ impl Follower<'_> {
     /// A local task changed: act on it where it is on this host, and on
     /// each task of this host that depends on it (rule 15).
     async fn act_on_task(&self, id: &str, again: &mut Again) -> Result<(), Left> {
+        self.act_on_one(id, again).await?;
+        let Ok(dependents) = self.ctx.store.far_dependents(id).await else {
+            again.push(Target::Task(id.to_string()));
+            return Ok(());
+        };
+        for (dependent, host) in dependents {
+            if host == self.host {
+                self.act_on_one(&dependent, again).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Act on task `id` alone, where it is on this host: a source reference,
+    /// or a legacy far task with the send of it that may be under way.
+    async fn act_on_one(&self, id: &str, again: &mut Again) -> Result<(), Left> {
         let store = &self.ctx.store;
-        let retry = |again: &mut Again| again.push(Target::Task(id.to_string()));
+        let retry = |again: &mut Again| again.push(Target::Only(id.to_string()));
         match store.source_task_reference(id).await {
             Ok(Some(reference)) if reference.host == self.host => {
                 self.act_on_reference(&reference, again).await?;
@@ -509,28 +574,12 @@ impl Follower<'_> {
             Ok(None) => match store.get_task(id).await {
                 Ok(task) if task.host.as_deref() == Some(self.host) => {
                     self.act_on_far_task(&task, again).await?;
+                    self.recover_sends(Sends::Task(id), again).await?;
                 }
                 Ok(_) | Err(ariadne_store::StoreError::NotFound { .. }) => {}
                 Err(_) => retry(again),
             },
             Err(_) => retry(again),
-        }
-        let Ok(dependents) = store.far_dependents(id).await else {
-            retry(again);
-            return Ok(());
-        };
-        for (dependent, host) in dependents {
-            if host != self.host {
-                continue;
-            }
-            match store.source_task_reference(&dependent).await {
-                Ok(Some(reference)) => self.act_on_reference(&reference, again).await?,
-                Ok(None) => match store.get_task(&dependent).await {
-                    Ok(task) => self.act_on_far_task(&task, again).await?,
-                    Err(_) => again.push(Target::Task(dependent)),
-                },
-                Err(_) => again.push(Target::Task(dependent)),
-            }
         }
         Ok(())
     }
@@ -558,18 +607,34 @@ impl Follower<'_> {
         for reference in references.iter().filter(|r| r.goal_id == id) {
             self.act_on_reference(reference, again).await?;
         }
-        self.recover_sends(Some(id), again).await?;
+        self.recover_sends(Sends::Goal(id), again).await?;
         self.end_linked_goals(id, again).await
     }
 
     /// Send a legacy far task that is free to start (037 rule 97).
     async fn act_on_far_task(&self, task: &Task, again: &mut Again) -> Result<(), Left> {
+        // A cancel made here while the send was under way, that the host
+        // has not taken yet.
+        let cancel = self
+            .ctx
+            .cancels
+            .lock()
+            .unwrap()
+            .contains(&(self.host.to_string(), task.id.clone()));
+        if cancel && let Some(far_id) = &task.far_task_id {
+            match self.cancel_far(&task.id, far_id).await {
+                Ok(()) => {}
+                Err(Unsent::Left) => return Err(Left),
+                Err(_) => again.push(Target::Only(task.id.clone())),
+            }
+            return Ok(());
+        }
         match self.free(task).await {
             Ok(true) => {}
             Ok(false) => return Ok(()),
             Err(error) => {
                 warn!(task = %task.id, %error, "cannot read the dependencies of a far task");
-                again.push(Target::Task(task.id.clone()));
+                again.push(Target::Only(task.id.clone()));
                 return Ok(());
             }
         }
@@ -579,18 +644,19 @@ impl Follower<'_> {
             Err(Unsent::Left) => return Err(Left),
             Err(Unsent::Unanswered(error)) => {
                 warn!(host = self.host, task = %task.id, %error, "the host did not take a far task");
-                again.push(Target::Task(task.id.clone()));
+                again.push(Target::Only(task.id.clone()));
             }
         }
         Ok(())
     }
 
     /// Record what the host made of each send whose answer was lost, where
-    /// the far task will not be sent again: its goal ended here. The task
-    /// is found by its own id, and a linked goal with no task is ended by
-    /// the id its answer gave (rules 18 and 20). With `goal`, only the
-    /// sends of that goal.
-    async fn recover_sends(&self, goal: Option<&str>, again: &mut Again) -> Result<(), Left> {
+    /// the far task will not be sent again: its goal ended here, or the task
+    /// was cancelled here. The task is found by its own id. A cancelled task
+    /// gets its cancel, and its linked goal and the other tasks stay. A
+    /// linked goal of an ended goal with no task is ended by the id its
+    /// answer gave (rules 17, 18 and 20).
+    async fn recover_sends(&self, sends: Sends<'_>, again: &mut Again) -> Result<(), Left> {
         let store = &self.ctx.store;
         let sending: Vec<(String, Option<String>)> = self
             .ctx
@@ -606,16 +672,25 @@ impl Follower<'_> {
                 continue;
             };
             let goal_id = task.goal_id.clone().unwrap_or_default();
-            if goal.is_some_and(|goal| goal != goal_id) || task.far_task_id.is_some() {
+            let ours = match sends {
+                Sends::All => true,
+                Sends::Goal(goal) => goal == goal_id,
+                Sends::Task(id) => id == task_id,
+            };
+            if !ours || task.far_task_id.is_some() {
                 continue;
             }
-            let action = match store.get_goal(&goal_id).await.map(|goal| goal.status()) {
-                Ok(GoalStatus::Completed) => "complete",
-                Ok(GoalStatus::Cancelled) => "cancel",
-                // The far task may still be sent: the send recovers it.
-                Ok(_) => continue,
-                Err(_) => "cancel",
+            let retry = Target::Only(task_id.clone());
+            let end = match store.get_goal(&goal_id).await.map(|goal| goal.status()) {
+                Ok(GoalStatus::Completed) => Some("complete"),
+                Ok(GoalStatus::Cancelled) | Err(_) => Some("cancel"),
+                Ok(_) => None,
             };
+            let cancelled = task.status() == TaskStatus::Cancelled;
+            if end.is_none() && !cancelled {
+                // The far task may still be sent: the send recovers it.
+                continue;
+            }
             let made = self
                 .fenced(
                     self.client
@@ -624,34 +699,48 @@ impl Follower<'_> {
                 .await
                 .ok_or(Left)?;
             let key = (self.host.to_string(), task_id.clone());
-            match made {
-                Ok(made) => match made.into_iter().next() {
-                    Some(far) => {
-                        if store
-                            .set_far_task(
-                                &task_id,
-                                far.goal_id.as_deref().unwrap_or_default(),
-                                &far.id,
-                            )
-                            .await
-                            .is_err()
-                        {
-                            again.push(Target::Goal(goal_id));
-                            continue;
-                        }
-                        self.ctx.sending.lock().unwrap().remove(&key);
+            let Ok(made) = made else {
+                again.push(retry);
+                continue;
+            };
+            match made.into_iter().next() {
+                Some(far) => {
+                    if store
+                        .set_far_task(
+                            &task_id,
+                            far.goal_id.as_deref().unwrap_or_default(),
+                            &far.id,
+                        )
+                        .await
+                        .is_err()
+                    {
+                        again.push(retry);
+                        continue;
                     }
-                    None => {
-                        if let Some(linked) = linked
-                            && !self.end_goal_on_host(&linked, action).await?
-                        {
-                            again.push(Target::Goal(goal_id));
-                            continue;
+                    self.ctx.sending.lock().unwrap().remove(&key);
+                    if cancelled && !far.status.is_terminal() {
+                        self.ctx.cancels.lock().unwrap().insert(key);
+                        match self.cancel_far(&task_id, &far.id).await {
+                            Ok(()) => {}
+                            Err(Unsent::Left) => return Err(Left),
+                            Err(_) => again.push(retry),
                         }
-                        self.ctx.sending.lock().unwrap().remove(&key);
                     }
-                },
-                Err(_) => again.push(Target::Goal(goal_id)),
+                    // An ended goal: the end of its linked goals takes the
+                    // recorded id.
+                    if end.is_some() {
+                        again.push(Target::Goal(goal_id));
+                    }
+                }
+                None => {
+                    if let (Some(action), Some(linked)) = (end, linked)
+                        && !self.end_goal_on_host(&linked, action).await?
+                    {
+                        again.push(retry);
+                        continue;
+                    }
+                    self.ctx.sending.lock().unwrap().remove(&key);
+                }
             }
         }
         Ok(())
@@ -749,7 +838,7 @@ impl Follower<'_> {
             }
             Err(Unsent::Unanswered(error)) => {
                 warn!(host = self.host, task = %reference.id, %error, "the host did not answer an action");
-                again.push(Target::Task(reference.id.clone()));
+                again.push(Target::Only(reference.id.clone()));
             }
         }
         Ok(())

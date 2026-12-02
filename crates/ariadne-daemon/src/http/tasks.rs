@@ -498,6 +498,8 @@ async fn far_transition(state: &AppState, task: &Task, action: &str) -> ApiResul
         .post_empty(&format!("/v1/tasks/{far_id}/{action}"))
         .await
         .map_err(|error| far_error(host, error))?;
+    // An answer older than a snapshot the far task worker wrote meanwhile
+    // writes nothing, and the wait goes with the snapshot (041, rule 10).
     state
         .store
         .mirror_far_task(
@@ -511,12 +513,9 @@ async fn far_transition(state: &AppState, task: &Task, action: &str) -> ApiResul
                 reason: far.reason.clone(),
             },
             true,
+            Some(&far.updated_at),
         )
         .await?;
-    let wait = (!far.status.is_terminal())
-        .then_some(far.reason.as_deref())
-        .flatten();
-    state.store.set_task_wait(&task.id, wait).await?;
     state.notify_scheduler(&task.id);
     Ok(state.store.get_task(&task.id).await?)
 }

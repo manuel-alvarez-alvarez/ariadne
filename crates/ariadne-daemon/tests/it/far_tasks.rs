@@ -51,6 +51,9 @@ pub(crate) struct Front {
     /// The kinds of request that wait, headers and all, until they are no
     /// longer held: the far daemon gets them only then.
     pub(crate) held_before: Arc<watch::Sender<Vec<&'static str>>>,
+    /// The kinds of request that the far daemon answers at once, and whose
+    /// answer waits until they are no longer held.
+    pub(crate) held_after: Arc<watch::Sender<Vec<&'static str>>>,
     pub(crate) waiting: Arc<AtomicUsize>,
     pub(crate) seen: Arc<Mutex<Vec<&'static str>>>,
     pub(crate) answered: Arc<Mutex<Vec<&'static str>>>,
@@ -121,6 +124,7 @@ impl Default for Front {
             lose: Arc::default(),
             held: Arc::new(watch::Sender::new(Vec::new())),
             held_before: Arc::new(watch::Sender::new(Vec::new())),
+            held_after: Arc::new(watch::Sender::new(Vec::new())),
             waiting: Arc::default(),
             seen: Arc::default(),
             answered: Arc::default(),
@@ -193,6 +197,12 @@ impl Front {
         self.held.send_modify(|held| held.push(kind));
     }
 
+    /// Let the far daemon answer each request of `kind`, and hold the
+    /// answer.
+    pub(crate) fn hold_after(&self, kind: &'static str) {
+        self.held_after.send_modify(|held| held.push(kind));
+    }
+
     /// Hold each request of `kind` before the far daemon gets it.
     pub(crate) fn hold_before(&self, kind: &'static str) {
         self.held_before.send_modify(|held| held.push(kind));
@@ -201,6 +211,7 @@ impl Front {
     pub(crate) fn release(&self) {
         self.held.send_modify(Vec::clear);
         self.held_before.send_modify(Vec::clear);
+        self.held_after.send_modify(Vec::clear);
     }
 
     /// `far`'s router behind this front, on a loopback TCP port.
@@ -282,6 +293,11 @@ impl Front {
                     };
                     let answer = next.run(request).await;
                     front.answered.lock().unwrap().push(kind);
+                    let mut after = front.held_after.subscribe();
+                    if after.borrow().contains(&kind) {
+                        let _waiting = Waiting::new(&front.waiting);
+                        let _ = after.wait_for(|held| !held.contains(&kind)).await;
+                    }
                     if let Some((_, then)) = lost {
                         if let Some(then) = then {
                             front.hold(then);

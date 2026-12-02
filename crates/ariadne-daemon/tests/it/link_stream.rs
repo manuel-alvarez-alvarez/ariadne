@@ -1424,3 +1424,159 @@ async fn an_action_conflict_reads_that_one_task_again() {
     .await;
     assert_eq!(p.front.count("read task"), reads + 1);
 }
+
+/// A legacy far task whose send waits on the answer of its create: the far
+/// daemon made the task, and this daemon does not know it yet.
+async fn held_send(p: &Pair, goal: &GoalDto, title: &str) -> (TaskDto, TaskDto) {
+    p.front.hold_after("create task");
+    let legacy = create_task(
+        &p.local,
+        goal,
+        task_body(goal, title, &p.model, json!({"host": "far"})),
+    )
+    .await;
+    activate(&p.local, goal).await;
+    let made = far_task(&p.far, goal, title).await;
+    eventually(TIMEOUT, "the answer waits", async || p.front.waiting() > 0).await;
+    (legacy, made)
+}
+
+#[tokio::test]
+async fn a_frame_before_a_held_send_answer_is_kept() {
+    let (p, goal) = setup(pair().await).await;
+    let (legacy, made) = held_send(&p, &goal, "Held answer").await;
+    // The host moves the task on; its frame comes before the answer.
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    start_on_far(&p.far, &made.id).await;
+    next_of(&mut raw, "task_updated").await;
+    tokio::time::sleep(QUIET).await;
+    p.front.release();
+    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+    // The older answer does not take the place of the newer frame, and the
+    // cursor that passed the frame lost nothing.
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(
+        task(&p.local, &legacy.id).await.status,
+        TaskStatus::InProgress
+    );
+    cut(&p).await;
+    uncut(&p).await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(
+        task(&p.local, &legacy.id).await.status,
+        TaskStatus::InProgress
+    );
+}
+
+#[tokio::test]
+async fn concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot() {
+    let (p, goal) = setup(pair().await).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Raced", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    let state = |step: &str| ariadne_store::FarTaskState {
+        status: TaskStatus::InProgress,
+        step: Some(step.to_string()),
+        branch: "raced".into(),
+        pr_url: None,
+        merge_commit: None,
+        reason: None,
+    };
+    for round in 0..20 {
+        let newer = format!("2026-12-02T00:00:{:02}.000Z", round * 2 + 1);
+        let older = format!("2026-12-02T00:00:{:02}.000Z", round * 2);
+        let (new_step, old_step) = (format!("new{round}"), format!("old{round}"));
+        let (new_state, old_state) = (state(&new_step), state(&old_step));
+        let (a, b) = tokio::join!(
+            p.local
+                .store
+                .mirror_far_task(&legacy.id, &new_state, true, Some(&newer)),
+            p.local
+                .store
+                .mirror_far_task(&legacy.id, &old_state, true, Some(&older)),
+        );
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(
+            task(&p.local, &legacy.id).await.step.as_deref(),
+            Some(new_step.as_str()),
+            "round {round}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_during_a_send_reaches_the_task_the_host_made() {
+    let (p, goal) = setup(pair().await).await;
+    // A sibling on the same linked goal, sent before.
+    create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Sibling", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    far_task(&p.far, &goal, "Sibling").await;
+    let (legacy, made) = held_send(&p, &goal, "Cancelled in flight").await;
+    p.local
+        .json::<TaskDto>(
+            post(&format!("/v1/tasks/{}/cancel", legacy.id)),
+            StatusCode::OK,
+        )
+        .await;
+    p.front.release();
+    eventually(TIMEOUT, "the task the host made cancelled", async || {
+        task(&p.far, &made.id).await.status == TaskStatus::Cancelled
+    })
+    .await;
+    let linked = linked_goals(&p.far, &goal).await.remove(0);
+    assert_eq!(linked.status, GoalStatus::Active);
+    let sibling_far = far_task(&p.far, &goal, "Sibling").await;
+    assert_ne!(sibling_far.status, TaskStatus::Cancelled);
+}
+
+#[tokio::test]
+async fn a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made() {
+    // No retry comes while the test runs: the cancel recovers the send.
+    let local = Timeouts {
+        far_retry: TIMEOUT,
+        ..pair_timeouts()
+    };
+    let p = timed(None, local).await;
+    let (p, goal) = setup(p).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(
+            &goal,
+            "Lost then cancelled",
+            &p.model,
+            json!({"host": "far"}),
+        ),
+    )
+    .await;
+    p.front.lose_next("create task");
+    activate(&p.local, &goal).await;
+    let made = far_task(&p.far, &goal, "Lost then cancelled").await;
+    eventually(TIMEOUT, "the answer lost", async || {
+        p.front.answers("create task") > 0
+    })
+    .await;
+    p.local
+        .json::<TaskDto>(
+            post(&format!("/v1/tasks/{}/cancel", legacy.id)),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the task the host made cancelled", async || {
+        task(&p.far, &made.id).await.status == TaskStatus::Cancelled
+    })
+    .await;
+    let linked = linked_goals(&p.far, &goal).await.remove(0);
+    assert_eq!(linked.status, GoalStatus::Active);
+    assert_eq!(p.front.count("list goals"), 0);
+}

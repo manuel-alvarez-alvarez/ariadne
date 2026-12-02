@@ -453,7 +453,8 @@ also sets `status: current`.
 - Rules 7 and 8: `link_stream.rs::a_reconnect_replays_the_missed_frames_from_the_cursor`,
   `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed`
   `::a_change_during_the_replay_is_sent_once_and_in_order`
-  and `::a_burst_past_the_bus_capacity_keeps_the_ring`. The ring:
+  `::a_burst_past_the_bus_capacity_keeps_the_ring`
+  and `::a_frame_before_a_held_send_answer_is_kept`. The ring:
   `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
   `crates/ariadne-daemon/src/link.rs`.
 - Rule 7, a new worker: `link_stream.rs::a_new_worker_of_the_same_host_resumes_from_the_cursor`.
@@ -461,7 +462,8 @@ also sets `status: current`.
 - Rule 10: `link_stream.rs::a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request`,
   `::a_change_during_the_batched_read_is_applied_after_it`
   `::the_batched_read_takes_at_most_500_ids`
-  and `::an_older_snapshot_of_a_legacy_task_writes_nothing`.
+  `::an_older_snapshot_of_a_legacy_task_writes_nothing`
+  and `::concurrent_writes_of_a_legacy_task_keep_the_newest_snapshot`.
   The route in OpenAPI: `link_stream.rs::openapi_carries_the_batched_read`.
 - Rule 11: `link_stream.rs::host_unreachable_clears_after_the_replay_or_the_batched_read`
   and `::a_heartbeat_moves_the_cursor_of_a_quiet_source`.
@@ -475,8 +477,10 @@ also sets `status: current`.
   and `::a_request_longer_than_the_silence_bound_keeps_the_host_ready`.
 - Rules 15 and 16: `link_stream.rs::a_local_task_change_reaches_only_its_host_with_no_list`
   and `::a_merged_dependency_reaches_the_host_of_the_task_that_waits`.
-- Rules 17 and 19: `link_stream.rs::a_routed_event_sends_only_a_due_action`
-  and `::a_mirror_write_sends_nothing_back_to_its_host`.
+- Rules 17 and 19: `link_stream.rs::a_routed_event_sends_only_a_due_action`,
+  `::a_mirror_write_sends_nothing_back_to_its_host`,
+  `::a_cancel_during_a_send_reaches_the_task_the_host_made`
+  and `::a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made`.
 - Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id`
   and `::a_lost_send_of_an_ended_goal_is_recorded_and_its_goal_ended`.
 - Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again`,
