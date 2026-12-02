@@ -151,8 +151,9 @@ impl Follower<'_> {
     async fn catch_up(&self, stream: &mut SseStream, guard: &LinkGuard) -> Result<(), Lost> {
         // The cursor stays before a held frame, so this connection sends it
         // again: the hold goes, and a frame that still finds no task holds
-        // anew.
+        // anew. This connection is the replay a hold waited for.
         let dropped = self.ctx.holds.lock().unwrap().remove(self.host);
+        self.ctx.reopen.lock().unwrap().remove(self.host);
         let link = loop {
             let frame = next_frame(self.host, stream).await?;
             guard.beat();
@@ -214,17 +215,19 @@ impl Follower<'_> {
                     .collect()
             };
             if !under_way.is_empty() {
-                self.ctx
-                    .holds
-                    .lock()
-                    .unwrap()
+                let mut holds = self.ctx.holds.lock().unwrap();
+                let hold = holds
                     .entry(self.host.to_string())
                     .or_insert_with(|| super::Hold {
                         position: None,
                         tasks: Default::default(),
-                    })
-                    .tasks
-                    .extend(under_way);
+                        frames: Default::default(),
+                        replay: false,
+                    });
+                hold.tasks.extend(under_way);
+                for (id, newest) in dropped.frames {
+                    hold.frames.entry(id).or_insert(newest);
+                }
             }
         }
         // Fresh, but for the tasks of the sends whose frames are held again.
@@ -338,37 +341,32 @@ impl Follower<'_> {
         };
         // Under the lock of the sends: a send that ends meanwhile is either
         // still in the hold it ends, or not in it at all.
-        let added: Vec<String> = {
+        {
             let sending = self.ctx.sending.lock().unwrap();
             let sends: Vec<String> = sending
                 .keys()
                 .filter(|(host, _)| host == self.host)
                 .map(|(_, task)| task.clone())
                 .collect();
-            if sends.is_empty() {
-                Vec::new()
-            } else {
+            if !sends.is_empty() {
                 let mut holds = self.ctx.holds.lock().unwrap();
                 let hold = holds
                     .entry(self.host.to_string())
                     .or_insert_with(|| super::Hold {
                         position: None,
                         tasks: Default::default(),
+                        frames: Default::default(),
+                        replay: false,
                     });
                 if hold.position.is_none() {
                     hold.position = Some(position.to_string());
                 }
-                sends
-                    .into_iter()
-                    .filter(|task| hold.tasks.insert(task.clone()))
-                    .collect()
+                let newest = hold.frames.entry(far.id.clone()).or_default();
+                if *newest < far.updated_at {
+                    newest.clone_from(&far.updated_at);
+                }
+                hold.tasks.extend(sends);
             }
-        };
-        for task in &added {
-            store
-                .set_far_task_unreachable(task, true)
-                .await
-                .map_err(local_store)?;
         }
         // A send that ended between the first look and the hold recorded
         // its task: write the frame to it.
@@ -684,7 +682,7 @@ impl Follower<'_> {
                         .unwrap()
                         .contains_key(&(self.host.to_string(), id.to_string()));
                     if sending {
-                        self.send_ended(id).await;
+                        self.send_ended(id, true).await;
                     }
                 }
                 Err(_) => retry(again),
@@ -759,7 +757,7 @@ impl Follower<'_> {
             Err(Unsent::Refused(reason)) => {
                 self.refused(task, &reason).await;
                 // A refusal is final: no send of it is under way.
-                self.send_ended(&task.id).await;
+                self.send_ended(&task.id, true).await;
             }
             Err(Unsent::Left) => return Err(Left),
             Err(Unsent::Unanswered(error)) => {
@@ -792,7 +790,7 @@ impl Follower<'_> {
                 Ok(task) => task,
                 // Deleted here, with its goal: no send of it comes again.
                 Err(ariadne_store::StoreError::NotFound { .. }) => {
-                    self.send_ended(&task_id).await;
+                    self.send_ended(&task_id, true).await;
                     continue;
                 }
                 Err(_) => continue,
@@ -809,7 +807,7 @@ impl Follower<'_> {
             let retry = Target::Only(task_id.clone());
             // Recorded already: its send is over.
             if task.far_task_id.is_some() {
-                self.send_ended(&task_id).await;
+                self.send_ended(&task_id, true).await;
                 continue;
             }
             let end = match store.get_goal(&goal_id).await.map(|goal| goal.status()) {
@@ -854,12 +852,12 @@ impl Follower<'_> {
                     }
                     // The host's status, recorded: a cancel that fails now
                     // is due again on the next try.
-                    let held = self.held(&task_id);
-                    if self.write(&task_id, &far, !held).await.is_err() {
+                    let covered = self.cover(&far);
+                    if self.write(&task_id, &far, covered).await.is_err() {
                         again.push(retry);
                         continue;
                     }
-                    self.send_ended(&task_id).await;
+                    self.send_ended(&task_id, covered).await;
                     if task.status() == TaskStatus::Cancelled && !far.status.is_terminal() {
                         match self.cancel_far(&task_id, &far.id).await {
                             Ok(()) => {}
@@ -881,7 +879,7 @@ impl Follower<'_> {
                         continue;
                     }
                     // The host made no task of it.
-                    self.send_ended(&task_id).await;
+                    self.send_ended(&task_id, true).await;
                 }
             }
         }

@@ -1811,10 +1811,6 @@ async fn a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay() {
         }
     };
     let held = frame.id.unwrap();
-    eventually(TIMEOUT, "the task of the send stale", async || {
-        task(&p.local, &legacy.id).await.host_unreachable
-    })
-    .await;
     // The stream opens again while the send waits: from before the frame,
     // and the task stays stale after the catch-up.
     cut(&p).await;
@@ -1881,10 +1877,6 @@ async fn a_held_send_stays_stale_across_a_stream_that_did_not_resume() {
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
     frame_of(&mut raw, &made.id).await;
-    eventually(TIMEOUT, "the task of the send stale", async || {
-        task(&p.local, &legacy.id).await.host_unreachable
-    })
-    .await;
     // The ring loses the held frame; the send of the next stream waits.
     p.front.hold_before("find task");
     lose_the_cursor(&p, async || {}).await;
@@ -1947,10 +1939,6 @@ async fn a_deleted_task_releases_its_hold() {
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
     let held = frame_of(&mut raw, &made.id).await;
-    eventually(TIMEOUT, "the task of the send stale", async || {
-        task(&p.local, &legacy.id).await.host_unreachable
-    })
-    .await;
     // The goal is cancelled and deleted here, with the task.
     p.local
         .json::<GoalDto>(
@@ -1967,34 +1955,37 @@ async fn a_deleted_task_releases_its_hold() {
         )
         .await;
     assert!(status.is_success(), "{status}");
+    assert!(
+        p.local.store.get_task(&legacy.id).await.is_err(),
+        "the task row is gone"
+    );
     p.front.refuse.lock().unwrap().clear();
     // The next pass ends the send of the deleted task, and the hold goes:
-    // the stream opens once for the `ready`, and once more for the replay.
-    let before = p.front.answers("stream");
+    // a later frame then moves the cursor past the held one.
     go_away(&p).await;
     back(&p).await;
-    eventually(TIMEOUT, "the stream opened for the replay", async || {
-        p.front.answers("stream") >= before + 2
+    let mut cpu = 50.0;
+    eventually(TIMEOUT, "the cursor past the held frame", async || {
+        cpu += 1.0;
+        let mut loaded = far_itself(&p, "after the delete").await;
+        loaded.stats = Some(stats(cpu));
+        loaded.pressure = Some(ok_pressure());
+        p.far.bus.host_updated(loaded);
+        eventually(TIMEOUT, "the later frame written", async || {
+            host(&p.local, "far")
+                .await
+                .stats
+                .is_some_and(|stats| stats.cpu_percent == cpu)
+        })
+        .await;
+        let opened = p.front.answers("stream");
+        go_away(&p).await;
+        back(&p).await;
+        eventually(TIMEOUT, "the stream opened again", async || {
+            p.front.answers("stream") > opened
+        })
+        .await;
+        last_after(&p).is_some_and(|after| seq(&after) > seq(&held))
     })
     .await;
-    let mut loaded = far_itself(&p, "after the delete").await;
-    loaded.stats = Some(stats(55.0));
-    loaded.pressure = Some(ok_pressure());
-    eventually(TIMEOUT, "a later frame written", async || {
-        p.far.bus.host_updated(loaded.clone());
-        host(&p.local, "far")
-            .await
-            .stats
-            .is_some_and(|stats| stats.cpu_percent == 55.0)
-    })
-    .await;
-    let opened = p.front.answers("stream");
-    go_away(&p).await;
-    back(&p).await;
-    eventually(TIMEOUT, "the stream opened again", async || {
-        p.front.answers("stream") > opened
-    })
-    .await;
-    let after = last_after(&p).expect("a cursor");
-    assert!(seq(&after) > seq(&held), "{after} is not past {held}");
 }

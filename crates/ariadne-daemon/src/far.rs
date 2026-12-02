@@ -100,8 +100,14 @@ struct Hold {
     /// for what the host made.
     position: Option<String>,
     /// The local tasks whose send under way may have made the task of a
-    /// held frame. They stay stale until the replay writes the frames.
+    /// held frame.
     tasks: HashSet<String>,
+    /// The `updated_at` of the newest frame held of each host task, by its
+    /// id: a send that records the task with an answer as new covers it.
+    frames: HashMap<String, String>,
+    /// A send recorded a task with an answer older than a held frame of
+    /// it: the stream opens again for the replay once the sends are over.
+    replay: bool,
 }
 
 /// What every worker shares.
@@ -1050,10 +1056,11 @@ impl Follower<'_> {
             self.mirror(&task.id, far).await;
             return Ok(());
         }
-        // A task with held frames stays stale until the replay writes them.
-        let held = self.held(&task.id);
-        self.write(&task.id, far, !held).await?;
-        self.send_ended(&task.id).await;
+        // A task with a held frame newer than the answer stays stale until
+        // the replay writes it.
+        let covered = self.cover(far);
+        self.write(&task.id, far, covered).await?;
+        self.send_ended(&task.id, covered).await;
         // A cancel made here while the send was under way goes to the task
         // the host made. A cancel that lands after this check is due on its
         // own event: the host's status is recorded with the snapshot.
@@ -1065,50 +1072,56 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// Whether frames held for a replay may be of the task of `task_id`.
-    fn held(&self, task_id: &str) -> bool {
-        self.ctx
-            .holds
-            .lock()
-            .unwrap()
-            .get(self.host)
-            .is_some_and(|hold| hold.tasks.contains(task_id))
+    /// Whether the answer `far` of a send is as new as each held frame of
+    /// its task: those frames go. Else the hold waits for a replay.
+    fn cover(&self, far: &TaskDto) -> bool {
+        let mut holds = self.ctx.holds.lock().unwrap();
+        let Some(hold) = holds.get_mut(self.host) else {
+            return true;
+        };
+        match hold.frames.get(&far.id) {
+            Some(newest) if *newest > far.updated_at => {
+                hold.replay = true;
+                false
+            }
+            _ => {
+                hold.frames.remove(&far.id);
+                true
+            }
+        }
     }
 
     /// The send of legacy far task `task_id` is over: the host answered,
-    /// refused it, or made nothing of it. Where frames are held for it, the
-    /// link stream opens again once no send of the hold is under way, and
-    /// the task stays stale until the replay. Else the task is no longer
-    /// stale on account of the send.
-    async fn send_ended(&self, task_id: &str) {
+    /// refused it, or made nothing of it. Once no send of a hold is under
+    /// way, the frames it still holds are of no task of this daemon, or
+    /// newer than an answer: then the link stream opens again for the
+    /// replay. Where `fresh`, nothing held is newer than what is written
+    /// of the task, and it is stale no more on account of the send.
+    async fn send_ended(&self, task_id: &str, fresh: bool) {
         // Under the lock of the sends: a frame that holds for the sends
         // under way sees this send either under way or over, not between.
-        let fresh = {
-            let mut sending = self.ctx.sending.lock().unwrap();
-            sending.remove(&(self.host.to_string(), task_id.to_string()));
+        {
+            let _sending = {
+                let mut sending = self.ctx.sending.lock().unwrap();
+                sending.remove(&(self.host.to_string(), task_id.to_string()));
+                sending
+            };
             let mut holds = self.ctx.holds.lock().unwrap();
-            match holds.get_mut(self.host) {
-                Some(hold) if hold.tasks.contains(task_id) => {
-                    hold.tasks.remove(task_id);
-                    let carried = hold.position.is_none();
-                    if hold.tasks.is_empty() {
-                        if carried {
-                            holds.remove(self.host);
-                        } else {
-                            self.ctx
-                                .reopen
-                                .lock()
-                                .unwrap()
-                                .insert(self.host.to_string());
-                        }
+            if let Some(hold) = holds.get_mut(self.host) {
+                hold.tasks.remove(task_id);
+                if hold.tasks.is_empty() {
+                    if hold.replay && hold.position.is_some() {
+                        self.ctx
+                            .reopen
+                            .lock()
+                            .unwrap()
+                            .insert(self.host.to_string());
+                    } else {
+                        holds.remove(self.host);
                     }
-                    // A carried hold has no frame to replay: the send wrote
-                    // the task as the host has it now.
-                    carried
                 }
-                _ => true,
             }
-        };
+        }
         if fresh
             && self.current()
             && let Err(error) = self
