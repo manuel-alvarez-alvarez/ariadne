@@ -122,6 +122,23 @@ pub struct HostPressureDto {
 }
 
 impl HostPressureDto {
+    /// The names of the metrics at `hold`, with no value, for example
+    /// "memory, disk". `None` where no metric is at `hold`.
+    pub fn held_metrics(&self) -> Option<String> {
+        let held: Vec<&str> = [
+            (self.memory, "memory"),
+            (self.load, "load"),
+            (self.disk, "disk"),
+            (self.swap, "swap"),
+            (self.cpu, "cpu"),
+        ]
+        .into_iter()
+        .filter(|(level, _)| *level == PressureLevel::Hold)
+        .map(|(_, name)| name)
+        .collect();
+        (!held.is_empty()).then(|| held.join(", "))
+    }
+
     /// The metrics at `hold`, each with its value in `stats`, for example
     /// "memory 92 %". `None` where no metric is at `hold`.
     pub fn held_reason(&self, stats: &HostStatsDto) -> Option<String> {

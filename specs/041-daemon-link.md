@@ -10,6 +10,7 @@ tests:
   - crates/ariadne-daemon/tests/it/fleet_state.rs
   - crates/ariadne-client/src/lib.rs
   - crates/ariadne-daemon/src/hosts.rs
+  - crates/ariadne-daemon/src/hosts/fleet.rs
 ---
 
 # Daemon link
@@ -372,7 +373,9 @@ changes them, toward a host that has the part:
     - `you`: the name that the source gives the receiving host;
     - `hosts`: one entry for each host of `GET /v1/hosts` of the source, in
       that order. An entry has `name`, `kind`, `status`, `color`, `held`,
-      `held_reason`, `pressure` (the worst level, or null) and `sync_state`.
+      `held_reason` (the names of the metrics that hold the host, such as
+      `memory, disk`, with no value: rule 44), `pressure` (the worst level,
+      or null) and `sync_state`.
       The source's own entry has the name `local`, as the source names it;
     - `goals`: one entry for each goal of rule 45. An entry has `id`,
       `title` and `status`;
@@ -522,8 +525,10 @@ marks of its part. The last of the three build tasks to land also sets
   proves the hosts, the goals and the tasks with the host of each, and
   rule 57 with them, and
   `::a_restarted_source_with_an_earlier_clock_sends_a_higher_revision`.
-- Rule 44: `fleet_state.rs::the_fleet_state_carries_no_raw_stats_paths_or_session_content`.
-- Rule 45: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks`.
+- Rule 44: `fleet_state.rs::the_fleet_state_carries_no_raw_stats_paths_or_session_content`
+  and `hosts::fleet::tests::a_held_reason_names_the_metrics_and_no_value`.
+- Rule 45: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks`
+  and `::a_removed_task_leaves_the_fleet_state`.
 - Rule 46: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles`
   `::an_edit_of_an_excluded_goal_does_not_move_it_into_the_state`
   `::an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state`

@@ -2284,6 +2284,44 @@ impl Harness {
         .unwrap();
     }
 
+    /// `count` goals in planning, made by one write, each created at a time
+    /// after any goal a test makes: `bulk-goal-001` is the oldest.
+    pub(crate) async fn bulk_goals(&self, count: u32) {
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+             INSERT INTO goals (id, title, description, status, created_at, updated_at, model, workflow)
+             SELECT printf('bulk-goal-%03d', i), 'Goal', 'd', 'planning',
+                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
+                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
+                    'stub:test-model', 'shared-flow' FROM n",
+        )
+        .bind(count)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
+    /// `count` mirrors of far tasks in `goal_id`, made by one write, as
+    /// [`Self::bulk_goals`] makes goals: `bulk-task-001` is the oldest.
+    pub(crate) async fn bulk_mirrored_tasks(&self, count: u32, goal_id: &str, repo_id: &str) {
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+             INSERT INTO source_task_references
+               (id, goal_id, repo_id, host, worker_id, cache, stale, created_at, updated_at)
+             SELECT printf('bulk-task-%03d', i), ?, ?, 'far', 'w',
+                    json_object('id', printf('bulk-task-%03d', i), 'title', printf('task %03d', i),
+                                'description', 'd', 'status', 'in_progress'),
+                    0, printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
+                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60) FROM n",
+        )
+        .bind(count)
+        .bind(goal_id)
+        .bind(repo_id)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
     /// `task` waits for `on`, as two tasks of one goal do.
     pub(crate) async fn mirrored_dependency(&self, task: &str, on: &str) {
         sqlx::query("INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)")

@@ -224,6 +224,11 @@ fn note(event: &DomainEvent, dirty: &mut bool, work_stale: &mut bool, left: &mut
             *dirty = true;
             *work_stale = true;
         }
+        // A task of no goal that was removed publishes only this.
+        DomainEvent::AttentionChanged(_) => {
+            *dirty = true;
+            *work_stale = true;
+        }
         DomainEvent::HostUpdated(host) => {
             *dirty = true;
             if super::ready_endpoint(host).is_none() {
@@ -319,12 +324,12 @@ async fn read(
             .list()
             .into_iter()
             .map(|host| FleetHostDto {
+                held_reason: held_metrics(&host),
                 name: host.name,
                 kind: host.kind,
                 status: host.status,
                 color: host.color,
                 held: host.held,
-                held_reason: host.held_reason,
                 pressure: host.pressure.map(|pressure| pressure.level),
                 sync_state: host.sync.state,
             })
@@ -333,6 +338,14 @@ async fn read(
         tasks: work.tasks.clone(),
         truncated: work.truncated,
     })
+}
+
+/// Why a host is held, by the names of its metrics and no value: a value
+/// is a raw load figure, which the fleet state does not carry (rule 44).
+fn held_metrics(host: &ariadne_api::hosts::HostDto) -> Option<String> {
+    host.held
+        .then(|| host.pressure.as_ref().and_then(|p| p.held_metrics()))
+        .flatten()
 }
 
 /// A title of at most [`TITLE_CHARS`] characters.
@@ -378,5 +391,48 @@ async fn push(client: &Client, state: &FleetStateDto) -> Ended {
             Ended::Unsupported
         }
         Err(error) => Ended::Failed(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ariadne_api::hosts::{
+        HostDto, HostKind, HostPressureDto, HostStatus, HostSyncDto, PressureLevel,
+    };
+
+    fn held_host(pressure: HostPressureDto, reason: &str) -> HostDto {
+        HostDto {
+            name: "far".into(),
+            color: None,
+            kind: HostKind::Direct,
+            endpoint: None,
+            status: HostStatus::Ready,
+            error: None,
+            remote: None,
+            sync: HostSyncDto::in_sync(),
+            stats: None,
+            pressure: Some(pressure),
+            held: true,
+            held_reason: Some(reason.into()),
+        }
+    }
+
+    #[test]
+    fn a_held_reason_names_the_metrics_and_no_value() {
+        let pressure = HostPressureDto {
+            level: PressureLevel::Hold,
+            cpu: PressureLevel::Ok,
+            load: PressureLevel::Ok,
+            memory: PressureLevel::Hold,
+            swap: PressureLevel::Ok,
+            disk: PressureLevel::Hold,
+        };
+        let host = held_host(pressure, "memory 92 %, disk 1.5 GB free");
+        assert_eq!(held_metrics(&host).as_deref(), Some("memory, disk"));
+        // A host that is not held gives no reason, whatever it carries.
+        let mut open = host.clone();
+        open.held = false;
+        assert_eq!(held_metrics(&open), None);
     }
 }

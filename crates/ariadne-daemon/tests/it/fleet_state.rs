@@ -325,22 +325,20 @@ async fn an_ended_goal_leaves_the_fleet_state_with_its_tasks() {
 async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
     let (host, source, _wire, _dir) = pair().await;
     let (first, repo) = source.goal().await;
-    for _ in 0..100 {
-        source.goal_on(&repo, test_pin()).await;
-    }
-    // Mirrors of far tasks, which the store takes without staffing agents.
-    // The id of the newest is 300 characters long, and is its title.
-    for i in 0..501 {
-        let id = if i == 500 {
-            "x".repeat(300)
-        } else {
-            format!("task{i:03}")
-        };
-        let at = format!("2021-01-01T{:02}:{:02}:00.000Z", i / 60, i % 60);
-        source
-            .mirrored_task(&id, &first.id, &repo.id, &at, "in_progress")
-            .await;
-    }
+    // Rows made by one write each: the goals and the mirrors of far tasks
+    // all come after `first`, so it is the oldest, and `bulk-task-001` the
+    // oldest task. The newest task has a title of 300 characters.
+    source.bulk_goals(100).await;
+    source.bulk_mirrored_tasks(500, &first.id, &repo.id).await;
+    source
+        .mirrored_task(
+            &"x".repeat(300),
+            &first.id,
+            &repo.id,
+            "2099-02-01T00:00:00.000Z",
+            "in_progress",
+        )
+        .await;
     source.state.hosts.start();
     let state = state_of_source(&host).await.state;
     assert_eq!(state.goals.len(), 100);
@@ -348,7 +346,7 @@ async fn the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles() {
     assert!(state.truncated);
     // The goal and the task that changed first are the ones left out.
     assert!(state.goals.iter().all(|g| g.id != first.id));
-    assert!(state.tasks.iter().all(|t| t.title != "task000"));
+    assert!(state.tasks.iter().all(|t| t.title != "task 001"));
     let cut = state
         .tasks
         .iter()
@@ -842,4 +840,45 @@ async fn a_dependency_failure_of_an_excluded_mirrored_task_moves_it_into_the_sta
         .await
         .unwrap();
     assert_eq!(ids().await, ["m1", "m3"]);
+}
+
+#[tokio::test]
+async fn a_removed_task_leaves_the_fleet_state() {
+    let (host, source, _wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    let at = "2020-01-01T00:00:00.000Z";
+    source
+        .mirrored_task("linked", &goal.id, &repo.id, at, "in_progress")
+        .await;
+    source
+        .mirrored_task("alone", "", &repo.id, at, "in_progress")
+        .await;
+    source.state.hosts.start();
+    let has = async |id: &str| {
+        let state = states(&host).await.into_iter().next();
+        state.is_some_and(|s| s.state.tasks.iter().any(|t| t.id == id))
+    };
+    eventually(TIMEOUT, "both tasks on the host", || async {
+        has("linked").await && has("alone").await
+    })
+    .await;
+    // The worker rejected the creation: the reservation is removed.
+    source
+        .store
+        .remove_source_task_reference("linked")
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the linked task to leave", || async {
+        !has("linked").await
+    })
+    .await;
+    source
+        .store
+        .remove_source_task_reference("alone")
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the task of no goal to leave", || async {
+        !has("alone").await
+    })
+    .await;
 }
