@@ -1209,6 +1209,7 @@ impl App {
         let said = (!said.is_empty()).then(|| said.join(theme::SEPARATOR));
         status::state_row(
             self.view.as_ref(),
+            &self.read_steps_of_running_turn(),
             self.model.as_deref(),
             said.as_deref(),
             alone,

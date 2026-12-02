@@ -49,6 +49,29 @@ impl App {
         }
     }
 
+    /// The steps the console read for the running turn, run by run, in the
+    /// order of its runs: the calls before the window of its live steps.
+    pub(super) fn read_steps_of_running_turn(&self) -> Vec<&StepDto> {
+        let Some(turn) = self
+            .turns()
+            .iter()
+            .rev()
+            .find(|turn| turn.state == ariadne_api::trajectory::TurnState::Running)
+        else {
+            return Vec::new();
+        };
+        turn.segments
+            .iter()
+            .filter_map(|segment| match segment {
+                TurnSegmentDto::Run(run) => self.runs.get(&Self::run_item(turn, run)),
+                _ => None,
+            })
+            .filter_map(|read| read.result.as_ref().ok())
+            .flatten()
+            .chain(self.loaded.get(&turn.id).into_iter().flatten())
+            .collect()
+    }
+
     pub(super) fn run_item(turn: &TurnDto, run: &RunSegmentDto) -> Item {
         Item::Run {
             turn: turn.id.clone(),

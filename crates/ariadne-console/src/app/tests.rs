@@ -5036,6 +5036,34 @@ async fn a_closed_run_with_a_failed_call_and_a_message_reads_no_step_when_it_sho
 }
 
 #[test]
+fn a_call_that_runs_before_the_window_of_the_steps_still_says_running_and_takes_its_title_from_a_read()
+ {
+    let mut run = one_run();
+    run["steps"] = json!(60);
+    run["completed"] = json!(59);
+    run["running"] = json!(1);
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments": [run], "steps": [call("c60", "t1", "Window call", "completed")]}),
+    );
+    let mut app = in_state("running", Some("t1"), vec![value]);
+    let row = bottom_row(&draw(&app, 120, ALONE));
+    assert!(row.contains(" ◐ running 1 tool · "), "{row}");
+    assert!(!row.contains("thinking"), "{row}");
+    // The steps the console read before the window give the title of the call.
+    app.steps_read(
+        "t1".into(),
+        vec![serde_json::from_value(call("c1", "t1", "Old long call", "running")).unwrap()],
+    );
+    let row = bottom_row(&draw(&app, 120, ALONE));
+    assert!(
+        row.contains(" ◐ running 1 tool · Old long call · "),
+        "{row}"
+    );
+}
+
+#[test]
 fn a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_the_context_and_the_keys()
  {
     let title = "Bash with a title that is quite long indeed";

@@ -140,7 +140,7 @@ fn waiting(view: &View) -> bool {
 /// `running <N tools · title>`: how many calls of the turn have not ended and
 /// the title of the newest, else `thinking`; else the status of the session.
 /// The calls of the running turn that failed count apart.
-fn state_of(view: &View) -> State {
+fn state_of(view: &View, held: &[&StepDto]) -> State {
     let session = view.session();
     // Once a snapshot came, a turn runs only where the trajectory names it.
     let busy = session.running_turn_id.is_some();
@@ -152,13 +152,27 @@ fn state_of(view: &View) -> State {
     let clock = running
         .filter(|_| busy)
         .and_then(|turn| took(&turn.started_at, None));
+    // The steps the console holds: those it read before the window of the
+    // turn, then the window, oldest first.
+    let steps: Vec<&StepDto> = running
+        .map(|turn| {
+            held.iter()
+                .copied()
+                .filter(|step| {
+                    !turn.steps.iter().any(|live| {
+                        crate::trajectory::step_id(live) == crate::trajectory::step_id(step)
+                    })
+                })
+                .chain(turn.steps.iter())
+                .collect()
+        })
+        .unwrap_or_default();
     let failed = running.map_or(0, |turn| {
-        let held = turn
-            .steps
+        let seen = steps
             .iter()
             .filter(|step| matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed))
             .count();
-        held.max(run_total(turn, |run| run.failed))
+        seen.max(run_total(turn, |run| run.failed))
     });
     if waiting(view) {
         return State {
@@ -172,34 +186,37 @@ fn state_of(view: &View) -> State {
         };
     }
     if busy {
-        let working: Vec<&String> = running
-            .map(|turn| {
-                turn.steps
-                    .iter()
-                    .filter_map(|step| match step {
-                        StepDto::ToolCall(call)
-                            if matches!(
-                                call.status,
-                                ToolCallStatus::Running | ToolCallStatus::Pending
-                            ) =>
-                        {
-                            Some(&call.title)
-                        }
-                        _ => None,
-                    })
-                    .collect()
+        let working: Vec<&String> = steps
+            .iter()
+            .filter_map(|step| match step {
+                StepDto::ToolCall(call)
+                    if matches!(
+                        call.status,
+                        ToolCallStatus::Running | ToolCallStatus::Pending
+                    ) =>
+                {
+                    Some(&call.title)
+                }
+                _ => None,
             })
-            .unwrap_or_default();
-        // The runs count the calls before the window of the steps too.
+            .collect();
+        // The runs count the calls before the window of the steps too, and a
+        // count with no title is still `running`.
         let all = running.map_or(0, |turn| {
             working.len().max(run_total(turn, |run| run.running))
         });
-        let (word, tool) = match working.last() {
-            Some(newest) => (
+        let (word, tool) = match all {
+            0 => ("thinking", None),
+            all => (
                 "running",
-                Some(tools_said(all, newest.lines().next().unwrap_or_default())),
+                Some(tools_said(
+                    all,
+                    working
+                        .last()
+                        .and_then(|newest| newest.lines().next())
+                        .unwrap_or_default(),
+                )),
             ),
-            None => ("thinking", None),
         };
         return State {
             mark: theme::CALL_RUNNING,
@@ -419,6 +436,7 @@ pub(super) fn model_of(session: &SessionStateDto, stored: Option<&str>) -> Optio
 /// row.
 pub(super) fn state_row(
     view: Option<&View>,
+    held: &[&StepDto],
     stored_model: Option<&str>,
     said: Option<&str>,
     alone: bool,
@@ -434,7 +452,7 @@ pub(super) fn state_row(
     let Some(view) = view else {
         return compose(Vec::new(), Some(u8::MAX), width);
     };
-    let state = state_of(view);
+    let state = state_of(view, held);
     let mut facts = vec![
         Fact::new(7, state.mark, state.style),
         Fact::new(6, state.word, state.word_style).after(" "),
