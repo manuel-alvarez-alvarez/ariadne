@@ -23,8 +23,8 @@ use crate::common::{Harness, QUIET, RUNS_OUT, TIMEOUT, eventually, post, post_js
 use crate::far_tasks::posts::{posting, worker_posts_to_orchestrator};
 use crate::far_tasks::{
     Pair, activate, back, create_task, far_task, forge_repository, go_away, goal_on, host,
-    linked_goals, merge_on_far, pair, pair_037, pair_timed, pair_timeouts, start_on_far, task,
-    task_body, until_far_is, until_sent,
+    linked_goals, merge_on_far, pair, pair_037, pair_setup, pair_timed, pair_timeouts,
+    start_on_far, task, task_body, until_far_is, until_sent,
 };
 
 /// A pair with these timeouts of the far daemon, where not the harness's
@@ -226,13 +226,14 @@ async fn until_status(p: &Pair, id: &str, status: TaskStatus) {
 }
 
 /// Every request of the far task worker that the far daemon got since
-/// `from`, by kind. The settings sync of 037 (`other`) and the health
-/// checks run on their own, and are left out.
+/// `from`, by kind. The settings sync of 037 (`other`), the health checks
+/// and the fleet pusher of part C, which reads the protocol before each
+/// push, run on their own, and are left out.
 fn requests_since(p: &Pair, from: usize) -> Vec<&'static str> {
     p.front.seen.lock().unwrap()[from..]
         .iter()
         .copied()
-        .filter(|kind| !matches!(*kind, "other" | "health"))
+        .filter(|kind| !matches!(*kind, "other" | "health" | "fleet" | "protocol"))
         .collect()
 }
 
@@ -1213,17 +1214,18 @@ async fn each_open_of_the_stream_makes_one_pass_over_the_host() {
 
 #[tokio::test]
 async fn part_a_works_on_a_host_without_the_digest_and_the_fleet_routes() {
-    let (p, goal) = setup(pair().await).await;
+    let p = pair_setup(false).await;
+    // A far daemon with part A alone: no digest route, no fleet route.
+    p.front.absent.lock().unwrap().extend(["digest", "fleet"]);
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    let (p, goal) = setup(p).await;
+    let front = Client::tcp(format!("http://{}", p.address));
     for route in ["/v1/sync/digest", "/v1/fleet"] {
-        let (status, _) = p
-            .far
-            .send(
-                axum::http::Request::get(route)
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{route}");
+        let answer = front.get_json::<Value>(route).await;
+        assert!(
+            matches!(&answer, Err(ariadne_client::ClientError::Api { status, .. }) if *status == StatusCode::NOT_FOUND),
+            "{route}: {answer:?}"
+        );
     }
     let source = draft(&p, &goal, "Linked", &[]).await;
     let stream = p
@@ -1416,7 +1418,15 @@ async fn an_action_conflict_reads_that_one_task_again() {
     tokio::time::sleep(QUIET).await;
     assert_eq!(p.front.count("read task"), reads + 1);
     assert_eq!(p.front.count("list goals"), 0);
-    // The read shows the task still waits: a later event authorizes it.
+    // The read shows the task still waits: the next event of its goal
+    // authorizes it.
+    for status in [GoalStatus::Planning, GoalStatus::Active] {
+        p.local
+            .store
+            .set_goal_status(&goal.id, status)
+            .await
+            .unwrap();
+    }
     eventually(TIMEOUT, "the authorization", async || {
         let far: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
         far.execution_context.unwrap().authorized
@@ -1579,4 +1589,65 @@ async fn a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made() {
     let linked = linked_goals(&p.far, &goal).await.remove(0);
     assert_eq!(linked.status, GoalStatus::Active);
     assert_eq!(p.front.count("list goals"), 0);
+}
+
+#[tokio::test]
+async fn a_kept_frame_holds_the_cursor_before_it() {
+    let (p, goal) = setup(pair().await).await;
+    let (legacy, made) = held_send(&p, &goal, "Kept frame").await;
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    start_on_far(&p.far, &made.id).await;
+    let frame = loop {
+        let frame = next_of(&mut raw, "task_updated").await;
+        if frame.data.contains(&made.id) {
+            break frame;
+        }
+    };
+    let kept = frame.id.unwrap();
+    // Later frames pass while the frame waits for its send.
+    p.far
+        .bus
+        .host_updated(far_itself(&p, "after the kept frame").await);
+    next_of(&mut raw, "host_updated").await;
+    tokio::time::sleep(QUIET).await;
+    // The stream opens again before the send records the task: it opens
+    // from before the kept frame.
+    cut(&p).await;
+    uncut(&p).await;
+    let after = last_after(&p).expect("a cursor");
+    assert!(seq(&after) < seq(&kept), "{after} is not before {kept}");
+    p.front.release();
+    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+}
+
+#[tokio::test]
+async fn a_local_cancel_after_the_record_reaches_the_host() {
+    let (p, goal) = setup(pair().await).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Cancelled here", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    let made = far_task(&p.far, &goal, "Cancelled here").await;
+    until_sent(&p.local, &legacy, &made).await;
+    // The cancel of the route lands after the send checked the task: only
+    // the local task is cancelled.
+    p.local
+        .store
+        .transition_task(&legacy.id, TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the task the host made cancelled", async || {
+        task(&p.far, &made.id).await.status == TaskStatus::Cancelled
+    })
+    .await;
+    let linked = linked_goals(&p.far, &goal).await.remove(0);
+    assert_eq!(linked.status, GoalStatus::Active);
+    // The host's status is recorded: no cancel is sent again.
+    let cancels = p.front.count("cancel task");
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(p.front.count("cancel task"), cancels);
 }

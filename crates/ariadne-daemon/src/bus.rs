@@ -173,6 +173,11 @@ impl EventBus {
         self.publish(unscoped(DomainEvent::HostDeleted(host)));
     }
 
+    /// Publish the fleet state a source pushed to this host (041).
+    pub fn fleet_updated(&self, state: ariadne_api::fleet::FleetStateDto) {
+        self.publish(unscoped(DomainEvent::FleetUpdated(state)));
+    }
+
     pub fn host_updated(&self, host: ariadne_api::hosts::HostDto) {
         self.publish(unscoped(DomainEvent::HostUpdated(host)));
     }
@@ -260,8 +265,14 @@ impl EventBus {
 /// Install the store change hook and start the pump. Call once at startup,
 /// before anything writes.
 pub fn start(store: Store) -> EventBus {
+    start_with_capacity(store, CAPACITY)
+}
+
+/// [`start`] with a bus that buffers `capacity` events per subscriber. A test
+/// uses a small one to make a subscriber lag.
+pub fn start_with_capacity(store: Store, capacity: usize) -> EventBus {
     let (drains, requests) = mpsc::unbounded_channel();
-    let bus = EventBus::behind_pump(CAPACITY, drains);
+    let bus = EventBus::behind_pump(capacity, drains);
     match store.watch_changes() {
         Some(rx) => {
             tokio::spawn(pump(store, rx, requests, bus.clone()));

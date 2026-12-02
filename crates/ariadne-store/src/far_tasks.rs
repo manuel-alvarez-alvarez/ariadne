@@ -148,6 +148,9 @@ impl Store {
         fresh: bool,
         version: Option<&str>,
     ) -> Result<bool> {
+        // One writer at a time: each wait goes in after its commit, in the
+        // order of the commits.
+        let _order = self.far_mirrors.lock().await;
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
         if let Some(version) = version {
@@ -161,32 +164,25 @@ impl Store {
                 return Ok(false);
             }
             sqlx::query(
-                "INSERT INTO far_task_versions (task_id, host_updated_at) VALUES (?, ?)
-                 ON CONFLICT (task_id) DO UPDATE SET host_updated_at = excluded.host_updated_at",
+                "INSERT INTO far_task_versions (task_id, host_updated_at, host_status)
+                 VALUES (?, ?, ?)
+                 ON CONFLICT (task_id) DO UPDATE SET
+                   host_updated_at = excluded.host_updated_at,
+                   host_status = excluded.host_status",
             )
             .bind(task_id)
             .bind(version)
+            .bind(state.status.as_str())
             .execute(&mut *tx)
             .await?;
         }
         // What the worker says holds the task back, kept or cleared with each
         // snapshot that passes the check, also one that leaves the status as
-        // it was: an older snapshot never writes it.
+        // it was. It goes in once the snapshot is committed: an older or a
+        // failed snapshot never writes it.
         let wait = (!state.status.is_terminal())
             .then_some(state.reason.as_deref())
             .flatten();
-        let waits = {
-            let mut waits = self.task_waits.lock().unwrap();
-            match wait {
-                Some(wait) => {
-                    waits
-                        .insert(task_id.to_string(), wait.to_string())
-                        .as_deref()
-                        != Some(wait)
-                }
-                None => waits.remove(task_id).is_some(),
-            }
-        };
         let goal: crate::Goal = Self::fetch_by_in_tx(
             &mut tx,
             "goal",
@@ -196,6 +192,7 @@ impl Store {
         .await?;
         if is_final(&task, &goal) {
             tx.commit().await?;
+            let waits = self.apply_wait(task_id, wait);
             self.publish_wait(task_id, waits).await?;
             return Ok(false);
         }
@@ -208,6 +205,7 @@ impl Store {
             && !(fresh && task.is_host_unreachable())
         {
             tx.commit().await?;
+            let waits = self.apply_wait(task_id, wait);
             self.publish_wait(task_id, waits).await?;
             return Ok(false);
         }
@@ -260,9 +258,35 @@ impl Store {
             None
         };
         tx.commit().await?;
+        self.apply_wait(task_id, wait);
         let task = self.get_task(task_id).await?;
         self.publish(Change::TaskUpdated { task, transition });
         Ok(moved)
+    }
+
+    /// Keep `wait` as why `task_id` waits. Whether it changed.
+    fn apply_wait(&self, task_id: &str, wait: Option<&str>) -> bool {
+        let mut waits = self.task_waits.lock().unwrap();
+        match wait {
+            Some(wait) => {
+                waits
+                    .insert(task_id.to_string(), wait.to_string())
+                    .as_deref()
+                    != Some(wait)
+            }
+            None => waits.remove(task_id).is_some(),
+        }
+    }
+
+    /// The status the host gave in the newest snapshot written of legacy far
+    /// task `task_id`, if one was written with its version (041, rule 17).
+    pub async fn far_task_host_status(&self, task_id: &str) -> Result<Option<TaskStatus>> {
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT host_status FROM far_task_versions WHERE task_id = ?")
+                .bind(task_id)
+                .fetch_optional(self.r())
+                .await?;
+        Ok(status.and_then(|status| status.parse().ok()))
     }
 
     /// Publish a task whose wait alone changed.

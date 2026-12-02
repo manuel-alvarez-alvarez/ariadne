@@ -62,6 +62,9 @@ pub(crate) struct Front {
     /// The kinds of request whose next one the far daemon never gets: the
     /// front answers it `502` itself.
     pub(crate) refuse: Arc<Mutex<Vec<&'static str>>>,
+    /// The kinds of request that the front answers `404`, as a far daemon
+    /// without the route does.
+    pub(crate) absent: Arc<Mutex<Vec<&'static str>>>,
     /// The kinds of request whose next one the front answers `409` itself.
     pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
@@ -101,6 +104,8 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
             "cancel task"
         }
         ("GET", "/v1/remote-tasks/protocol") => "protocol",
+        (_, "/v1/fleet") => "fleet",
+        (_, "/v1/sync/digest") => "digest",
         ("GET", "/v1/tasks") => "find task",
         ("GET", path) if path.starts_with("/v1/tasks/") => "read task",
         ("GET", "/v1/health") => "health",
@@ -131,6 +136,7 @@ impl Default for Front {
             stream_queries: Arc::default(),
             refuse: Arc::default(),
             conflict: Arc::default(),
+            absent: Arc::default(),
             cut_at_link: Arc::default(),
         }
     }
@@ -236,6 +242,9 @@ impl Front {
                             refuse.remove(at);
                             return StatusCode::BAD_GATEWAY.into_response();
                         }
+                    }
+                    if front.absent.lock().unwrap().contains(&kind) {
+                        return StatusCode::NOT_FOUND.into_response();
                     }
                     {
                         let mut conflict = front.conflict.lock().unwrap();
@@ -1514,7 +1523,9 @@ async fn a_repository_set_up_later_joins_the_same_linked_goal() {
 
 #[tokio::test]
 async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
-    let p = pair().await;
+    // Spec 037 toward a host without part A of spec 041: the host gets no
+    // cancel of a task cancelled here alone, and goes on with it.
+    let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let cancelled_goal = goal_on(&p.local, &repo).await;

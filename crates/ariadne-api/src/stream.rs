@@ -147,6 +147,8 @@ pub enum DomainEvent {
     HostUpdated(HostDto),
     /// A host was removed from the settings database (037).
     HostDeleted(HostDto),
+    /// A source daemon pushed a new fleet state to this host (041).
+    FleetUpdated(crate::fleet::FleetStateDto),
 }
 
 /// Payload of `issues_changed`: the repository whose open issues moved.
@@ -196,6 +198,7 @@ impl DomainEvent {
             Self::AttentionChanged(_) => "attention_changed",
             Self::HostUpdated(_) => "host_updated",
             Self::HostDeleted(_) => "host_deleted",
+            Self::FleetUpdated(_) => "fleet_updated",
         }
     }
 
@@ -231,6 +234,7 @@ impl DomainEvent {
             Self::IssuesChanged(i) => json(i),
             Self::HostUpdated(h) => json(h),
             Self::HostDeleted(h) => json(h),
+            Self::FleetUpdated(f) => json(f),
         }
     }
 }

@@ -604,6 +604,58 @@
         }
       }
     },
+    "/v1/fleet": {
+      "get": {
+        "tags": [
+          "hosts"
+        ],
+        "summary": "The fleet state of each source daemon that pushed one, sorted by its\ndaemon ID, with the time at which this host received it.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetStatesResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "hosts"
+        ],
+        "summary": "Keep the fleet state of a source daemon where its revision is higher than\nthe one kept. A lower or equal revision changes nothing and answers the\nstate kept. A request with a session header is refused: no agent writes a\nfleet state.",
+        "operationId": "put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetStateDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedFleetStateDto"
+                }
+              }
+            }
+          },
+          "400": {},
+          "403": {
+            "description": "the request carries a session header"
+          }
+        }
+      }
+    },
     "/v1/forge/detect": {
       "post": {
         "tags": [
@@ -8747,6 +8799,26 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A source daemon pushed a new fleet state to this host (041).",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/FleetStateDto",
+                "description": "A source daemon pushed a new fleet state to this host (041)."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "fleet_updated"
+                ]
+              }
+            }
           }
         ],
         "description": "One domain event. Serialized as `{\"event\": \"<kind>\", \"data\": <payload>}`;\non the SSE wire the kind becomes the `event:` field and the payload alone\nthe `data:` field."
@@ -8979,6 +9051,194 @@
           },
           "flavour": {
             "$ref": "#/components/schemas/Flavour"
+          }
+        }
+      },
+      "FleetGoalDto": {
+        "type": "object",
+        "description": "One open goal of the source.",
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GoalStatus"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "FleetHostDto": {
+        "type": "object",
+        "description": "One host as the source sees it.",
+        "required": [
+          "name",
+          "kind",
+          "status",
+          "held",
+          "sync_state"
+        ],
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostColor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "held_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HostKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pressure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PressureLevel",
+                "description": "The worst pressure level, or null while the host reports none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/HostStatus"
+          },
+          "sync_state": {
+            "$ref": "#/components/schemas/SyncState"
+          }
+        }
+      },
+      "FleetSourceDto": {
+        "type": "object",
+        "description": "The source daemon that pushed a fleet state.",
+        "required": [
+          "daemon_id",
+          "version"
+        ],
+        "properties": {
+          "daemon_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "FleetStateDto": {
+        "type": "object",
+        "description": "The whole fleet state of one source, read-only on the host.",
+        "required": [
+          "source",
+          "revision",
+          "you",
+          "hosts",
+          "goals",
+          "tasks",
+          "truncated"
+        ],
+        "properties": {
+          "goals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetGoalDto"
+            }
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetHostDto"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Grows by one with each new content of the source, and survives its\nrestart: a newer state has a higher revision.",
+            "minimum": 0
+          },
+          "source": {
+            "$ref": "#/components/schemas/FleetSourceDto"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetTaskDto"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True where a goal or a task was left out for the size limit."
+          },
+          "you": {
+            "type": "string",
+            "description": "The name that the source gives the receiving host."
+          }
+        }
+      },
+      "FleetStatesResponse": {
+        "type": "object",
+        "description": "The answer of `GET /v1/fleet`.",
+        "required": [
+          "states"
+        ],
+        "properties": {
+          "states": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReceivedFleetStateDto"
+            },
+            "description": "One state for each source daemon, sorted by its daemon ID."
+          }
+        }
+      },
+      "FleetTaskDto": {
+        "type": "object",
+        "description": "One task of the source, and the host that runs it.",
+        "required": [
+          "id",
+          "title",
+          "status",
+          "host"
+        ],
+        "properties": {
+          "goal_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "description": "The host that runs the task as the source names it: `local` for the\nsource."
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -11812,6 +12072,26 @@
             }
           }
         }
+      },
+      "ReceivedFleetStateDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FleetStateDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "received_at"
+            ],
+            "properties": {
+              "received_at": {
+                "type": "string",
+                "description": "When the host received this revision, as RFC 3339."
+              }
+            }
+          }
+        ],
+        "description": "A fleet state with the time at which the host received it. The source\ndoes not send `received_at`."
       },
       "RecordLearnedPermissionRequest": {
         "type": "object",

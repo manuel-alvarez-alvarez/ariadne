@@ -75,7 +75,6 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
         cursors: Arc::default(),
         ended: Arc::default(),
         unmatched: Arc::default(),
-        cancels: Arc::default(),
         sending: Arc::default(),
         store: state.store.clone(),
         events: state.events.clone(),
@@ -92,6 +91,14 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
 /// A host name and the id of a task: of the source, or of the host.
 type HostTask = (String, String);
 
+/// A frame of a host task that no far task names yet.
+#[derive(Clone)]
+struct Kept {
+    task: TaskDto,
+    /// The ring position of the first frame kept of the task.
+    position: Option<String>,
+}
+
 /// What every worker shares.
 #[derive(Clone)]
 struct Ctx {
@@ -104,13 +111,11 @@ struct Ctx {
     /// (041, rule 18).
     ended: Arc<Mutex<HashSet<(String, String)>>>,
     /// The newest frame of each host task that no far task names yet, by
-    /// host and far task id, kept while a send to the host is under way:
-    /// the send that records the task writes it (041, rule 7).
-    unmatched: Arc<Mutex<HashMap<HostTask, TaskDto>>>,
-    /// The legacy far tasks, by host and task id, cancelled here while
-    /// their send was under way, whose cancel the host has not taken yet
-    /// (041, rule 17).
-    cancels: Arc<Mutex<HashSet<HostTask>>>,
+    /// host and far task id, with the ring position of the first such
+    /// frame, kept while a send to the host is under way. The send that
+    /// records the task writes it, and the cursor stays before the position
+    /// until then (041, rules 7 and 11).
+    unmatched: Arc<Mutex<HashMap<HostTask, Kept>>>,
     /// The sends of legacy far tasks, by host and task id, that went out and
     /// whose answer this daemon has not recorded, with the linked goal where
     /// its answer came (041, rules 18 and 21).
@@ -1036,27 +1041,28 @@ impl Follower<'_> {
         self.mirror(&task.id, far).await;
         // A frame of the task that came before this record: the version
         // check keeps the newer of the two (041, rule 10).
-        let held = {
-            let mut unmatched = self.ctx.unmatched.lock().unwrap();
-            let held = unmatched.remove(&(self.host.to_string(), far.id.clone()));
-            if idle {
-                unmatched.retain(|(host, _), _| host != self.host);
-            }
-            held
-        };
+        // Written before it leaves the map: a drop before the write keeps
+        // it, and the cursor before it, for the next frame or replay.
+        let key = (self.host.to_string(), far.id.clone());
+        let held = self.ctx.unmatched.lock().unwrap().get(&key).cloned();
         if let Some(held) = held {
-            self.mirror(&task.id, &held).await;
+            self.write(&task.id, &held.task, true).await?;
+            self.ctx.unmatched.lock().unwrap().remove(&key);
+        }
+        if idle {
+            // Frames of tasks that no send of this daemon made.
+            self.ctx
+                .unmatched
+                .lock()
+                .unwrap()
+                .retain(|(host, _), _| host != self.host);
         }
         // A cancel made here while the send was under way goes to the task
-        // the host made.
+        // the host made. A cancel that lands after this check is due on its
+        // own event: the host's status is recorded with the snapshot.
         if self.ctx.store.get_task(&task.id).await?.status() == TaskStatus::Cancelled
             && !far.status.is_terminal()
         {
-            self.ctx
-                .cancels
-                .lock()
-                .unwrap()
-                .insert((self.host.to_string(), task.id.clone()));
             self.cancel_far(&task.id, &far.id).await?;
         }
         Ok(())
@@ -1067,26 +1073,23 @@ impl Follower<'_> {
     /// one task (041, rule 20): the host ended it first.
     async fn cancel_far(&self, task_id: &str, far_id: &str) -> Result<(), Unsent> {
         let path = format!("/v1/tasks/{far_id}");
-        match self
+        let answer = match self
             .fenced(self.client.post_empty::<TaskDto>(&format!("{path}/cancel")))
             .await
             .ok_or(Unsent::Left)?
         {
-            Ok(_) => {}
-            Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
-                let _: TaskDto = self
-                    .fenced(self.client.get_json(&path))
-                    .await
-                    .ok_or(Unsent::Left)??;
+            Ok(answer) => answer,
+            Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => self
+                .fenced(self.client.get_json(&path))
+                .await
+                .ok_or(Unsent::Left)??,
+            Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {
+                return Ok(());
             }
-            Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {}
             Err(error) => return Err(Unsent::Unanswered(error.to_string())),
-        }
-        self.ctx
-            .cancels
-            .lock()
-            .unwrap()
-            .remove(&(self.host.to_string(), task_id.to_string()));
+        };
+        // The host's status, recorded: the cancel is due no more.
+        self.write(task_id, &answer, true).await?;
         Ok(())
     }
 }

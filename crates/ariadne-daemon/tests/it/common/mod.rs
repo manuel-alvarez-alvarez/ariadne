@@ -177,6 +177,7 @@ pub(crate) struct HarnessBuilder {
     gh_bin: Option<String>,
     ssh_bin: Option<String>,
     daemon_build: Option<ariadne_daemon::build::Build>,
+    bus_capacity: Option<usize>,
     index_fetch: Option<Arc<dyn IndexFetch>>,
     host_load: Option<String>,
 }
@@ -245,6 +246,7 @@ pub(crate) fn harness() -> HarnessBuilder {
         gh_bin: None,
         ssh_bin: None,
         daemon_build: None,
+        bus_capacity: None,
         index_fetch: None,
         host_load: None,
     }
@@ -432,6 +434,13 @@ impl HarnessBuilder {
         self
     }
 
+    /// Buffer `capacity` events for each subscriber of the bus, so that a
+    /// slow one lags.
+    pub(crate) fn bus_capacity(mut self, capacity: usize) -> Self {
+        self.bus_capacity = Some(capacity);
+        self
+    }
+
     async fn build(self) -> Harness {
         raise_open_file_limit();
         let dir = tempfile::tempdir().unwrap();
@@ -558,7 +567,10 @@ impl HarnessBuilder {
         };
         // Installed before anything writes, exactly as the daemon does at
         // startup.
-        let bus = ariadne_daemon::bus::start(store.clone());
+        let bus = ariadne_daemon::bus::start_with_capacity(
+            store.clone(),
+            self.bus_capacity.unwrap_or(1024),
+        );
         let settle = own_home && self.spawns && !self.dies;
         let discover = self.discover_agents || settle;
         if discover {
@@ -672,6 +684,7 @@ impl HarnessBuilder {
             source_posts: Default::default(),
             link: ariadne_daemon::link::Ring::start(store.clone(), &bus),
             closing: Default::default(),
+            fleet: Arc::new(ariadne_daemon::fleet::FleetStates::open(&launcher.cfg.root)),
             trajectories: Default::default(),
         };
         // Lazy: most tests never write behind the store's back, and a
@@ -2253,6 +2266,117 @@ impl Harness {
         .execute(&self.db)
         .await
         .unwrap();
+    }
+
+    /// A mirror of a far task in `goal_id`, as the source keeps it (037): its
+    /// last move to another status was at `moved_at`.
+    pub(crate) async fn mirrored_task(
+        &self,
+        id: &str,
+        goal_id: &str,
+        repo_id: &str,
+        moved_at: &str,
+        status: &str,
+    ) {
+        let cache = serde_json::json!({"id": id, "title": id, "description": "d", "status": status,
+            "execution_context": {"revision": 1}});
+        sqlx::query(
+            "INSERT INTO source_task_references
+             (id, goal_id, repo_id, host, worker_id, cache, stale, progress_at, created_at, updated_at)
+             VALUES (?, ?, ?, 'far', 'w', ?, 0, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(goal_id)
+        .bind(repo_id)
+        .bind(cache.to_string())
+        .bind(moved_at)
+        .bind(moved_at)
+        .bind(moved_at)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
+    /// `count` goals in planning, made by one write, each created at a time
+    /// after any goal a test makes: `bulk-goal-001` is the oldest.
+    pub(crate) async fn bulk_goals(&self, count: u32) {
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+             INSERT INTO goals (id, title, description, status, created_at, updated_at, model, workflow)
+             SELECT printf('bulk-goal-%03d', i), 'Goal', 'd', 'planning',
+                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
+                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
+                    'stub:test-model', 'shared-flow' FROM n",
+        )
+        .bind(count)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
+    /// `count` mirrors of far tasks in `goal_id`, made by one write, as
+    /// [`Self::bulk_goals`] makes goals: `bulk-task-001` is the oldest.
+    pub(crate) async fn bulk_mirrored_tasks(&self, count: u32, goal_id: &str, repo_id: &str) {
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+             INSERT INTO source_task_references
+               (id, goal_id, repo_id, host, worker_id, cache, stale, created_at, updated_at)
+             SELECT printf('bulk-task-%03d', i), ?, ?, 'far', 'w',
+                    json_object('id', printf('bulk-task-%03d', i), 'title', printf('task %03d', i),
+                                'description', 'd', 'status', 'in_progress'),
+                    0, printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60),
+                    printf('2099-01-01T%02d:%02d:00.000Z', i / 60, i % 60) FROM n",
+        )
+        .bind(count)
+        .bind(goal_id)
+        .bind(repo_id)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
+    /// `task` waits for `on`, as two tasks of one goal do.
+    pub(crate) async fn mirrored_dependency(&self, task: &str, on: &str) {
+        sqlx::query("INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)")
+            .bind(task)
+            .bind(on)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+
+    /// What `cache_source_task` does to a mirror for an edit of a field the
+    /// fleet state does not hold: a new cache and a new `updated_at`.
+    pub(crate) async fn mirrored_task_edited(&self, id: &str) {
+        sqlx::query(
+            "UPDATE source_task_references
+             SET cache = json_set(cache, '$.description', 'edited'), updated_at = ? WHERE id = ?",
+        )
+        .bind(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .bind(id)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
+    /// The revision of the last fleet state this daemon made, as the store
+    /// keeps it (041).
+    pub(crate) async fn stored_fleet_revision(&self) -> i64 {
+        sqlx::query_scalar("SELECT fleet_revision FROM daemon_identity WHERE singleton = 1")
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+
+    /// Name `host` as the host that runs `task`, as a far task does (037),
+    /// without a push to that host.
+    pub(crate) async fn task_runs_on_host(&self, task: &Task, host: &str) {
+        sqlx::query("UPDATE tasks SET host = ? WHERE id = ?")
+            .bind(host)
+            .bind(&task.id)
+            .execute(&self.db)
+            .await
+            .unwrap();
     }
 
     /// Move the task row onto `step`: the rest of the move

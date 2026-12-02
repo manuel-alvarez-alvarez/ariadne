@@ -10,7 +10,7 @@
 //! port as if it were here.
 
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,7 +39,11 @@ mod clone;
 pub(crate) use clone::{CloneRefusal, clone_into_workspace};
 mod setup;
 pub(crate) use setup::{DiscardError, SkipError};
+mod fleet;
 mod sync;
+
+/// The last number given to a `ready` of a host (`Inner::entered`).
+static NEXT_READY: AtomicU64 = AtomicU64::new(0);
 
 /// The longest wait between two starts of one forward.
 const BACKOFF_CAP: Duration = Duration::from_secs(60);
@@ -118,6 +122,11 @@ struct Inner {
     /// The link stream that a far worker holds open on each configured
     /// host, and when its last frame came (041, rules 13 and 14).
     links: Vec<watch::Sender<Option<Beat>>>,
+    /// For each configured host, which `ready` it is in: a number that no
+    /// other `ready` of any host has, set where the host enters `ready` and
+    /// kept while it stays. The fleet pusher tells a new `ready` at the same
+    /// endpoint by it, whatever events it lost (041).
+    entered: Vec<AtomicU64>,
     /// The reconnects asked of each configured host.
     reconnects: Vec<mpsc::UnboundedSender<Reconnect>>,
     /// The other end of each of `reconnects`, until [`Hosts::start`] gives
@@ -212,6 +221,7 @@ impl Hosts {
             })
             .unzip();
         let links = hosts.iter().map(|_| watch::Sender::new(None)).collect();
+        let entered = hosts.iter().map(|_| AtomicU64::new(0)).collect();
         Self(Arc::new(Inner {
             links,
             cfg,
@@ -223,6 +233,7 @@ impl Hosts {
             events,
             timeouts,
             hosts: Mutex::new(hosts),
+            entered,
             ready,
             reconnects,
             asked: Mutex::new(asked),
@@ -248,6 +259,11 @@ impl Hosts {
             let events = self.0.events.subscribe();
             let inner = self.0.clone();
             tasks.push(tokio::spawn(sync::run(inner, index, events)));
+        }
+        // The root of the hosts has none of its own: its children hold them.
+        if self.0.cfg.hosts.is_empty() {
+            let events = self.0.events.subscribe();
+            tasks.push(tokio::spawn(fleet::run(self.clone(), events)));
         }
         let mut asked = self.0.asked.lock().unwrap();
         for (index, (_, host)) in self.0.cfg.hosts.iter().enumerate() {
@@ -358,6 +374,24 @@ impl Hosts {
             self.0.events.host_updated(self.local());
         }
         Some(back)
+    }
+
+    /// The `ready` each configured host is in now, by host name: a number
+    /// that is new for each time a host enters `ready`, also at the same
+    /// endpoint. Zero for a host that has not been `ready`.
+    pub(crate) fn ready_numbers(&self) -> std::collections::HashMap<String, u64> {
+        let mut numbers: std::collections::HashMap<String, u64> = self
+            .0
+            .cfg
+            .hosts
+            .iter()
+            .zip(&self.0.entered)
+            .map(|((name, _), entered)| (name.clone(), entered.load(Ordering::SeqCst)))
+            .collect();
+        for child in self.0.extra.lock().unwrap().iter() {
+            numbers.extend(child.ready_numbers());
+        }
+        numbers
     }
 
     /// `local` first, then the configured hosts in database insertion order.
@@ -720,6 +754,12 @@ impl Inner {
             self.ready[index].send_if_modified(|ready| {
                 let now = ready_endpoint(host);
                 let moved = *ready != now;
+                if moved && now.is_some() {
+                    self.entered[index].store(
+                        NEXT_READY.fetch_add(1, Ordering::SeqCst) + 1,
+                        Ordering::SeqCst,
+                    );
+                }
                 *ready = now;
                 moved
             });

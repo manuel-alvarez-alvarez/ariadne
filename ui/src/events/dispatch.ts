@@ -262,6 +262,10 @@ export function dispatchDomainEvent(
       }
       break
     }
+    case "fleet_updated":
+      // The fleet state is for a daemon that reads it, and no screen shows
+      // it yet.
+      break
     default: {
       // A kind the generated types do not know about: the daemon is newer than
       // these types. Regenerate with `npm run gen:api`.

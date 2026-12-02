@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 use tracing::{info, warn};
 
-use super::{Follower, Kick, Link, Lost, Unsent, local_store};
+use super::{Follower, Kept, Kick, Link, Lost, Unsent, local_store};
 use crate::bus::BusEvent;
 use crate::hosts::LinkGuard;
 use crate::link::parse;
@@ -217,11 +217,14 @@ impl Follower<'_> {
     async fn apply(&self, frame: &SseEvent, guard: &LinkGuard, fresh: bool) -> Result<(), Lost> {
         let applied = match frame.event.as_str() {
             "task_created" => match serde_json::from_str::<TaskDto>(&frame.data) {
-                Ok(task) => self.write_task(&task, fresh).await,
+                Ok(task) => self.write_task(&task, fresh, frame.id.as_deref()).await,
                 Err(error) => Err(error.into()),
             },
             "task_updated" => match serde_json::from_str::<TaskUpdatedDto>(&frame.data) {
-                Ok(update) => self.write_task(&update.task, fresh).await,
+                Ok(update) => {
+                    self.write_task(&update.task, fresh, frame.id.as_deref())
+                        .await
+                }
                 Err(error) => Err(error.into()),
             },
             "session_created" | "session_updated" => self.relay_session(frame).await,
@@ -252,8 +255,14 @@ impl Follower<'_> {
         })
     }
 
-    /// Write a task of the host from its frame or from the batched read.
-    async fn write_task(&self, far: &TaskDto, fresh: bool) -> Result<(), ClientError> {
+    /// Write a task of the host from its frame, at ring `position`, or
+    /// from the batched read.
+    async fn write_task(
+        &self,
+        far: &TaskDto,
+        fresh: bool,
+        position: Option<&str>,
+    ) -> Result<(), ClientError> {
         let store = &self.ctx.store;
         let local = match store
             .source_task_reference(&far.id)
@@ -261,21 +270,20 @@ impl Follower<'_> {
             .map_err(local_store)?
         {
             Some(reference) if reference.host == self.host => Some(reference.id),
-            Some(_) => None,
+            Some(_) => return Ok(()),
             None => store
                 .far_task_by_far_id(self.host, &far.id)
                 .await
                 .map_err(local_store)?
                 .map(|task| task.id),
         };
+        let key = (self.host.to_string(), far.id.clone());
         if let Some(id) = local {
-            self.write(&id, far, fresh).await.map_err(local_store)?;
-            return Ok(());
+            return self.write_with_kept(&id, far, fresh, &key).await;
         }
         // A task that a send under way may have made: keep its newest frame
-        // for the send that records it, so the cursor that moves past the
-        // frame loses nothing (rule 7).
-        let key = (self.host.to_string(), far.id.clone());
+        // for the send that records it, and hold the cursor before the frame
+        // until it is written (rules 7 and 11).
         let in_flight = self
             .ctx
             .sending
@@ -283,30 +291,53 @@ impl Follower<'_> {
             .unwrap()
             .keys()
             .any(|(host, _)| host == self.host);
-        if !in_flight {
-            return Ok(());
-        }
-        {
+        if in_flight {
             let mut unmatched = self.ctx.unmatched.lock().unwrap();
-            let newer = unmatched
-                .get(&key)
-                .is_none_or(|kept| kept.updated_at <= far.updated_at);
-            if newer {
-                unmatched.insert(key.clone(), far.clone());
+            match unmatched.get_mut(&key) {
+                Some(kept) => {
+                    if kept.task.updated_at <= far.updated_at {
+                        kept.task = far.clone();
+                    }
+                }
+                None => {
+                    unmatched.insert(
+                        key.clone(),
+                        Kept {
+                            task: far.clone(),
+                            position: position.map(str::to_string),
+                        },
+                    );
+                }
             }
         }
-        // The send may have recorded the task meanwhile.
+        // The send may have recorded the task meanwhile, also one that ended
+        // before the look for a send under way.
         if let Some(task) = store
             .far_task_by_far_id(self.host, &far.id)
             .await
             .map_err(local_store)?
         {
-            let kept = self.ctx.unmatched.lock().unwrap().remove(&key);
-            if let Some(kept) = kept {
-                self.write(&task.id, &kept, fresh)
-                    .await
-                    .map_err(local_store)?;
-            }
+            self.write_with_kept(&task.id, far, fresh, &key).await?;
+        }
+        Ok(())
+    }
+
+    /// Write `far` to far task `id`, and a frame kept of it, which then
+    /// leaves the map and holds the cursor no more.
+    async fn write_with_kept(
+        &self,
+        id: &str,
+        far: &TaskDto,
+        fresh: bool,
+        key: &super::HostTask,
+    ) -> Result<(), ClientError> {
+        self.write(id, far, fresh).await.map_err(local_store)?;
+        let kept = self.ctx.unmatched.lock().unwrap().get(key).cloned();
+        if let Some(kept) = kept {
+            self.write(id, &kept.task, fresh)
+                .await
+                .map_err(local_store)?;
+            self.ctx.unmatched.lock().unwrap().remove(key);
         }
         Ok(())
     }
@@ -417,7 +448,7 @@ impl Follower<'_> {
                 warn!(host = self.host, far_task = %missing, "the host has no such task any more");
             }
             for task in &read.tasks {
-                self.write_task(task, false).await?;
+                self.write_task(task, false, None).await?;
             }
         }
         Ok(self.current())
@@ -431,9 +462,29 @@ impl Follower<'_> {
     /// Move the cursor of this host to `to`, where it is further (rule 11).
     /// The `link` frame may also move it to another boot.
     fn advance(&self, to: &str, link: bool) {
-        let Some((boot, seq)) = parse(to) else {
+        let Some((boot, mut seq)) = parse(to) else {
             return;
         };
+        // Not past a frame that is kept, not written yet: a reconnect sends
+        // it again.
+        let held = self
+            .ctx
+            .unmatched
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((host, _), _)| host == self.host)
+            .filter_map(|(_, kept)| kept.position.as_deref().and_then(parse))
+            .filter(|(at_boot, _)| *at_boot == boot)
+            .map(|(_, at)| at)
+            .min();
+        if let Some(held) = held
+            && seq >= held
+        {
+            seq = held.saturating_sub(1);
+        }
+        let to = crate::link::position(boot, seq);
+        let to = to.as_str();
         let mut cursors = self.ctx.cursors.lock().unwrap();
         let further = match cursors.get(self.host).and_then(|at| parse(at)) {
             None => true,
@@ -613,15 +664,21 @@ impl Follower<'_> {
 
     /// Send a legacy far task that is free to start (037 rule 97).
     async fn act_on_far_task(&self, task: &Task, again: &mut Again) -> Result<(), Left> {
-        // A cancel made here while the send was under way, that the host
-        // has not taken yet.
-        let cancel = self
-            .ctx
-            .cancels
-            .lock()
-            .unwrap()
-            .contains(&(self.host.to_string(), task.id.clone()));
-        if cancel && let Some(far_id) = &task.far_task_id {
+        // Cancelled here, while the host's own status has not ended: the
+        // cancel is due, also one made here while the send was under way.
+        if task.status() == TaskStatus::Cancelled
+            && let Some(far_id) = &task.far_task_id
+        {
+            let host_status = match self.ctx.store.far_task_host_status(&task.id).await {
+                Ok(status) => status,
+                Err(_) => {
+                    again.push(Target::Only(task.id.clone()));
+                    return Ok(());
+                }
+            };
+            if host_status.is_some_and(|status| status.is_terminal()) {
+                return Ok(());
+            }
             match self.cancel_far(&task.id, far_id).await {
                 Ok(()) => {}
                 Err(Unsent::Left) => return Err(Left),
@@ -677,7 +734,16 @@ impl Follower<'_> {
                 Sends::Goal(goal) => goal == goal_id,
                 Sends::Task(id) => id == task_id,
             };
-            if !ours || task.far_task_id.is_some() {
+            if task.far_task_id.is_some() {
+                // Recorded already: no send of it is under way.
+                self.ctx
+                    .sending
+                    .lock()
+                    .unwrap()
+                    .remove(&(self.host.to_string(), task_id));
+                continue;
+            }
+            if !ours {
                 continue;
             }
             let retry = Target::Only(task_id.clone());
@@ -718,8 +784,10 @@ impl Follower<'_> {
                         continue;
                     }
                     self.ctx.sending.lock().unwrap().remove(&key);
+                    // The host's status, recorded: a cancel that fails now
+                    // is due again on the next try.
+                    self.mirror(&task_id, &far).await;
                     if cancelled && !far.status.is_terminal() {
-                        self.ctx.cancels.lock().unwrap().insert(key);
                         match self.cancel_far(&task_id, &far.id).await {
                             Ok(()) => {}
                             Err(Unsent::Left) => return Err(Left),

@@ -56,6 +56,36 @@ The levels are in the `[host_limits]` section of the local daemon's
 `config.toml`. The local daemon pushes them to each host. See
 [Host limits](configuration.md#host-limits).
 
+## What a host knows of the fleet
+
+A `ready` host that has the feature gets a read-only copy of the state of the
+daemon that sends tasks to it (the source). The copy lists:
+
+- the hosts of the source, with their status, colour, load level and sync
+  state;
+- each goal of the source that is `planning` or `active`;
+- each task of those goals, and each task with no goal that has not ended,
+  with the host that runs it.
+
+The copy has no raw load figure, no description, no path, no repository and no
+session content. It keeps at most 100 goals and 500 tasks, the ones that
+changed last, and cuts a title at 120 characters. A goal that ended leaves the
+copy with its tasks.
+
+The source sends the copy when the host becomes `ready`, and after each change
+of what it lists. It sends one copy each second at most. A failed send is
+tried again, and it does not change `sync.state`. A host that does not have
+the feature gets nothing.
+
+Read the copies on a host with `GET /v1/fleet`. The answer has one state for
+each source, with `received_at`: the time at which the host received it. A
+host keeps its copies when it restarts. Nothing on the host changes a copy:
+`PUT /v1/fleet` is for the source, and refuses a request from an agent
+session. A changed copy publishes the `fleet_updated` event on
+`/v1/events/stream`.
+
+The rules are in [the daemon link specification](../specs/041-daemon-link.md).
+
 ## What you do
 
 - Check that each host is `ready` in `ariadne host ls` before you start a goal.

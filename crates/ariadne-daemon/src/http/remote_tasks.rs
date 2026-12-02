@@ -29,6 +29,7 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
             ariadne_api::tasks::SOURCE_DEPENDENCY_CONTROLS.into(),
             "goal-less-tasks-v1".into(),
             ariadne_api::tasks::LINK_STREAM.into(),
+            ariadne_api::fleet::FLEET_STATE.into(),
         ],
         protocol: "remote-tasks-v1".into(),
         daemon_id: state.store.daemon_id().await?,

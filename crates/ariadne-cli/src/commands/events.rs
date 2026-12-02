@@ -560,6 +560,14 @@ fn domain_line(event: &DomainEvent) -> Line {
             session: None,
             status: None,
         },
+        DomainEvent::FleetUpdated(f) => Line {
+            at: String::new(),
+            kind,
+            subject: f.source.daemon_id.clone(),
+            detail: format!("fleet revision {}", f.revision),
+            session: None,
+            status: None,
+        },
         DomainEvent::HostDeleted(h) => Line {
             at: String::new(),
             kind,

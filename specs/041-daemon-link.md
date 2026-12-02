@@ -8,9 +8,10 @@ tests:
   - crates/ariadne-daemon/tests/it/link_stream.rs
   - crates/ariadne-daemon/src/link.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
-  - crates/ariadne-daemon/tests/it/fleet_state.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/fleet_state.rs
   - crates/ariadne-client/src/lib.rs
   - crates/ariadne-daemon/src/hosts.rs
+  - crates/ariadne-daemon/src/hosts/fleet.rs
 ---
 
 # Daemon link
@@ -28,7 +29,7 @@ its own task, and no part uses code that another part adds:
 
 - Part A, stream and dispatch (rules 1 to 22).
 - Part B, pushes and drift repair (rules 23 to 41).
-- Part C, fleet state (rules 42 to 56).
+- Part C, fleet state (rules 42 to 57).
 
 Each part works where the other two are absent, on the source and on the
 host (rules 22, 24 and 50). Each part finds out by itself whether the host
@@ -100,7 +101,8 @@ changes them, toward a host that has the part:
 
 1. `GET /v1/remote-tasks/protocol` lists `link-stream-v1` in
    `capabilities` on a host that has part A. Part A is the only part that
-   adds to this list. The source reads the route once for each `ready`. A
+   adds to this list, except `fleet-state-v1` (rule 42). The source reads
+   the route once for each `ready`. A
    host that answers `404`, or that does not list the capability, gets the
    stream, the health checks and the dispatch of spec 037 as they were.
 
@@ -354,10 +356,12 @@ changes them, toward a host that has the part:
 
 #### Agreement
 
-42. The source pushes the fleet state with `PUT /v1/fleet` (rule 47). The
-    route never answers `404` itself, so a `404` means a host without part
-    C. The source then pushes no fleet state to that host until its next
-    `ready`. Part C adds nothing to the capabilities of rule 1.
+42. A host with part C lists `fleet-state-v1` in `capabilities` of
+    `GET /v1/remote-tasks/protocol`. The source reads the route before it
+    pushes, and pushes the fleet state only to a host that lists the
+    capability (rule 47). A host that does not list it, or that answers
+    `404` to the route or to `PUT /v1/fleet`, gets no fleet state until its
+    next `ready`.
 
 #### Content
 
@@ -370,7 +374,9 @@ changes them, toward a host that has the part:
     - `you`: the name that the source gives the receiving host;
     - `hosts`: one entry for each host of `GET /v1/hosts` of the source, in
       that order. An entry has `name`, `kind`, `status`, `color`, `held`,
-      `held_reason`, `pressure` (the worst level, or null) and `sync_state`.
+      `held_reason` (the names of the metrics that hold the host, such as
+      `memory, disk`, with no value: rule 44), `pressure` (the worst level,
+      or null) and `sync_state`.
       The source's own entry has the name `local`, as the source names it;
     - `goals`: one entry for each goal of rule 45. An entry has `id`,
       `title` and `status`;
@@ -390,7 +396,9 @@ changes them, toward a host that has the part:
     goal whose status is not final. A `completed` or `cancelled` goal leaves
     the fleet state, with its tasks.
 46. The fleet state has 100 goals and 500 tasks at most: the goals and the
-    tasks that changed last. A title is cut at 120 characters. Reason: an
+    tasks that changed last. A goal or a task (a mirror of a far task too) changed when it was created or moved
+    to another status (a dependency failure is one), so an edit of a field that the state does not hold
+    never moves it in or out. The lists are sorted by ID. A title is cut at 120 characters. Reason: an
     entry is about 200 B, against 4.4 KB for a whole task (measured), so a
     push stays near 120 KB at most.
 
@@ -422,9 +430,9 @@ changes them, toward a host that has the part:
     never writes over a newer one.
 52. The host writes the fleet states to `fleet.json` under its home, so a
     restarted host keeps them.
-53. `GET /v1/fleet` answers `{"states": [FleetStateDto]}`, sorted by source
-    daemon ID. It answers an empty list where no source has pushed. The
-    OpenAPI document carries `GET` and `PUT /v1/fleet`.
+53. `GET /v1/fleet` answers `{"states": [ReceivedFleetStateDto]}`, sorted by
+    source daemon ID. It answers an empty list where no source has pushed.
+    The OpenAPI document carries `GET` and `PUT /v1/fleet`.
 54. The host never changes a fleet state. `PUT /v1/fleet` refuses a request
     with a session header with `403`, so no agent writes it. No other route
     writes it.
@@ -433,13 +441,19 @@ changes them, toward a host that has the part:
     send it (rule 5).
 56. A host without part A or part B takes the fleet state all the same:
     rules 51 to 55 need only part C on the host.
+57. A `ReceivedFleetStateDto` is a `FleetStateDto` with one more field,
+    `received_at`: the time, as RFC 3339, at which the host received this
+    revision. The host sets it when it keeps a state. The source never
+    sends it, and a push of the same revision does not move it. Reason: the
+    host's own clock tells how old a state is, whatever the source's clock.
 
 ## Acceptance criteria
 
-Each test of a part that is not built yet is marked `(unbuilt)`
-(specs/AGENTS.md). The build task of each part writes the tests of its part,
-and removes the marks of its part. The last of the three build tasks to land
-also sets `status: current`.
+A test named here that does not exist yet is marked `(unbuilt)`
+(specs/AGENTS.md).
+The build task of each part writes the tests of its part, and removes the
+marks of its part. The last of the three build tasks to land also sets
+`status: current`.
 
 ### Part A
 
@@ -454,7 +468,8 @@ also sets `status: current`.
   `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed`
   `::a_change_during_the_replay_is_sent_once_and_in_order`
   `::a_burst_past_the_bus_capacity_keeps_the_ring`
-  and `::a_frame_before_a_held_send_answer_is_kept`. The ring:
+  `::a_frame_before_a_held_send_answer_is_kept`
+  and `::a_kept_frame_holds_the_cursor_before_it`. The ring:
   `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
   `crates/ariadne-daemon/src/link.rs`.
 - Rule 7, a new worker: `link_stream.rs::a_new_worker_of_the_same_host_resumes_from_the_cursor`.
@@ -479,8 +494,9 @@ also sets `status: current`.
   and `::a_merged_dependency_reaches_the_host_of_the_task_that_waits`.
 - Rules 17 and 19: `link_stream.rs::a_routed_event_sends_only_a_due_action`,
   `::a_mirror_write_sends_nothing_back_to_its_host`,
-  `::a_cancel_during_a_send_reaches_the_task_the_host_made`
-  and `::a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made`.
+  `::a_cancel_during_a_send_reaches_the_task_the_host_made`,
+  `::a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made`
+  and `::a_local_cancel_after_the_record_reaches_the_host`.
 - Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id`
   and `::a_lost_send_of_an_ended_goal_is_recorded_and_its_goal_ended`.
 - Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again`,
@@ -519,28 +535,42 @@ also sets `status: current`.
 
 ### Part C
 
-- Rule 42: `fleet_state.rs::an_old_host_gets_no_fleet_push` (unbuilt).
-- Rule 43: `fleet_state.rs::a_ready_host_gets_the_fleet_state_of_its_source` (unbuilt)
+- Rule 42: `fleet_state.rs::an_old_host_gets_no_fleet_push`.
+- Rule 43: `fleet_state.rs::a_ready_host_gets_the_fleet_state_of_its_source`
   proves the hosts, the goals and the tasks with the host of each, and
-  `::a_restarted_source_with_an_earlier_clock_sends_a_higher_revision` (unbuilt).
-- Rule 44: `fleet_state.rs::the_fleet_state_carries_no_raw_stats_paths_or_session_content` (unbuilt).
-- Rule 45: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks` (unbuilt).
-- Rule 46: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles` (unbuilt).
-- Rules 47 and 48: `fleet_state.rs::a_fleet_change_is_pushed_once_for_each_settle` (unbuilt)
-  and `::a_change_outside_the_fleet_state_sends_no_push` (unbuilt).
-- Rule 49: `fleet_state.rs::a_failed_fleet_push_retries_with_the_newest_content` (unbuilt).
-- Rule 50: `fleet_state.rs::the_fleet_push_works_on_a_host_without_a_link_stream_or_a_digest` (unbuilt).
-- Rule 51: `fleet_state.rs::an_older_revision_changes_nothing` (unbuilt).
-- Rule 52: `fleet_state.rs::a_restarted_host_keeps_its_fleet_state` (unbuilt).
-- Rules 53 and 54: `fleet_state.rs::the_fleet_route_is_read_only_for_agents` (unbuilt)
-  and `::openapi_carries_the_fleet_routes` (unbuilt).
-- Rule 55: `fleet_state.rs::a_changed_fleet_state_publishes_fleet_updated` (unbuilt).
+  rule 57 with them, and
+  `::a_restarted_source_with_an_earlier_clock_sends_a_higher_revision`.
+- Rule 44: `fleet_state.rs::the_fleet_state_carries_no_raw_stats_paths_or_session_content`
+  and `hosts::fleet::tests::a_held_reason_names_the_metrics_and_no_value`.
+- Rule 45: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks`
+  `::a_removed_task_leaves_the_fleet_state`
+  and `::a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered`.
+- Rule 46: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles`
+  `::an_edit_of_an_excluded_goal_does_not_move_it_into_the_state`
+  `::an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state`
+  and `::a_dependency_failure_of_an_excluded_mirrored_task_moves_it_into_the_state`.
+- Rules 47 and 48: `fleet_state.rs::a_fleet_change_is_pushed_once_for_each_settle`
+  `::a_slow_push_does_not_mark_a_newer_revision_as_sent`,
+  `::a_host_that_returns_to_ready_gets_a_push_for_that_ready`,
+  `::a_lag_with_no_ready_or_content_change_sends_no_push`,
+  `::a_host_that_stays_unsupported_through_a_lag_is_not_asked_again`,
+  `::a_reconnect_that_the_pusher_missed_in_a_lag_gets_a_push`,
+  `::an_edit_of_a_field_outside_the_state_does_not_reorder_or_push`,
+  and `::a_change_outside_the_fleet_state_sends_no_push`.
+- Rule 49: `fleet_state.rs::a_failed_fleet_push_retries_with_the_newest_content`.
+- Rule 50: `fleet_state.rs::the_fleet_push_works_on_a_host_without_a_link_stream_or_a_digest`.
+- Rule 51: `fleet_state.rs::an_older_revision_changes_nothing`.
+- Rule 52: `fleet_state.rs::a_restarted_host_keeps_its_fleet_state`.
+- Rules 53 and 54: `fleet_state.rs::the_fleet_route_is_read_only_for_agents`
+  and `::openapi_carries_the_fleet_routes`.
+- Rule 55: `fleet_state.rs::a_changed_fleet_state_publishes_fleet_updated`.
 - Rule 56: the test of rule 50.
+- Rule 57: the first test of rule 43.
 
 ## Known gap
 
-This spec is a draft. Part A (rules 1 to 22) is built. Parts B and C are not
-built yet.
+This spec is a draft. Parts A (rules 1 to 22) and C (rules 42 to 57) are
+built. Part B is not.
 
 The ring of rule 8 is memory. A host restart loses it, and the next
 reconnect takes the batched read of rule 10.
