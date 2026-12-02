@@ -544,10 +544,11 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 - The panel reads the request by its repository and number, its facts by name, renders the description, links the forge and each failed check, lists the review sessions, and removes nothing:
   `pull-request-panel.test.tsx::reads its facts by name, renders its description, links the forge, and removes nothing`,
   `::links each failed check to its run, and lists the request's review sessions`.
-- Start babysit and Stop babysit run a keeper session on the model and skills picked, open its console, and offer themselves on a request of mine that no task keeps alone:
-  `pull-request-panel.test.tsx::starts Ariadne babysitting of a request of mine on the model and skills picked, opens its console, and stops it`,
-  `::offers Start babysit on a request of mine that no task keeps, and on no other request`,
-  `::offers no Start babysit on a request that asks for my review`,
+- Start babysit and Stop babysit run a keeper session on the model and skills picked and open its console, on a request with no review assignment:
+  `pull-request-panel.test.tsx::starts and stops babysitting a Dependabot request without a review assignment`.
+  Start babysit is offered on any open request that no task keeps, a request of mine or one that asks for my review, and on no request a task keeps:
+  `::offers Start babysit on a request of mine that no task keeps`,
+  `::offers Start babysit on a request that asks for my review`,
   `::offers no Start babysit on a request of mine a task already keeps`.
 - A row reads Request, Status, Ariadne, Activity and the actions, in that order, the actions heading for screen readers alone:
   `pull-requests-page.test.tsx::reads each row in one order: the request, its status, Ariadne's work, its activity, its actions`.
