@@ -392,9 +392,9 @@ changes them, toward a host that has the part:
     goal whose status is not final. A `completed` or `cancelled` goal leaves
     the fleet state, with its tasks.
 46. The fleet state has 100 goals and 500 tasks at most: the goals and the
-    tasks that changed last. A task changed when it was created or moved to
-    another status, so an edit of a field that the state does not hold
-    never moves a task in or out. The lists are sorted by ID. A title is cut at 120 characters. Reason: an
+    tasks that changed last. A goal or a task changed when it was created or moved
+    to another status, so an edit of a field that the state does not hold
+    never moves it in or out. The lists are sorted by ID. A title is cut at 120 characters. Reason: an
     entry is about 200 B, against 4.4 KB for a whole task (measured), so a
     push stays near 120 KB at most.
 
@@ -524,7 +524,8 @@ marks of its part. The last of the three build tasks to land also sets
   `::a_restarted_source_with_an_earlier_clock_sends_a_higher_revision`.
 - Rule 44: `fleet_state.rs::the_fleet_state_carries_no_raw_stats_paths_or_session_content`.
 - Rule 45: `fleet_state.rs::an_ended_goal_leaves_the_fleet_state_with_its_tasks`.
-- Rule 46: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles`.
+- Rule 46: `fleet_state.rs::the_fleet_state_keeps_the_latest_goals_and_tasks_and_cuts_titles`
+  and `::an_edit_of_an_excluded_goal_does_not_move_it_into_the_state`.
 - Rules 47 and 48: `fleet_state.rs::a_fleet_change_is_pushed_once_for_each_settle`
   `::a_slow_push_does_not_mark_a_newer_revision_as_sent`,
   `::a_host_that_returns_to_ready_gets_a_push_for_that_ready`,

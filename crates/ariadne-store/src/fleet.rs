@@ -14,12 +14,12 @@ impl Store {
     /// The goals that are `planning` or `active`, and each task of those
     /// goals and each task with no goal that has not ended: at most
     /// `max_goals` goals and `max_tasks` tasks, the ones that changed last:
-    /// a goal by its `updated_at`, a task by its creation or its latest move
+    /// a goal by its creation or its latest move to another status, a task by its creation or its latest move
     /// to another status. The answer is sorted by id.
     pub async fn fleet_work(&self, max_goals: usize, max_tasks: usize) -> Result<FleetWork> {
         let mut goals: Vec<Goal> = sqlx::query_as(
             "SELECT * FROM goals WHERE status IN ('planning', 'active')
-             ORDER BY updated_at DESC, id DESC LIMIT ?",
+             ORDER BY COALESCE(fleet_changed_at, updated_at) DESC, id DESC LIMIT ?",
         )
         .bind(max_goals as i64 + 1)
         .fetch_all(self.r())

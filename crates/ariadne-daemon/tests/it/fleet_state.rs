@@ -703,6 +703,11 @@ async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
     })
     .await;
     let before = wire.count();
+    let task_ids = async || -> Vec<String> {
+        let work = source.store.fleet_work(100, 500).await.unwrap();
+        work.tasks.into_iter().map(|t| t.id).collect()
+    };
+    let ids_before = task_ids().await;
     // The older task gets a new `updated_at` by a description-only edit.
     source
         .store
@@ -715,6 +720,8 @@ async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
         )
         .await
         .unwrap();
+    // What the state reads is the same, whatever the settle window combines.
+    assert_eq!(task_ids().await, ids_before);
     // A change that the state holds proves that the edit was seen.
     source.task_on(&goal, &repo, "Marker", test_pin()).await;
     let after = eventually_some(TIMEOUT, "the marker on the host", || async {
@@ -729,4 +736,34 @@ async fn an_edit_of_a_field_outside_the_state_does_not_reorder_or_push() {
     assert_eq!(wire.count(), before + 1);
     let ids = |s: &FleetStateDto| s.tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&after)[..2], ids(&first)[..]);
+}
+
+#[tokio::test]
+async fn an_edit_of_an_excluded_goal_does_not_move_it_into_the_state() {
+    let (_host, source, _wire, _dir) = pair().await;
+    let (oldest, repo) = source.goal().await;
+    for _ in 0..100 {
+        source.goal_on(&repo, test_pin()).await;
+    }
+    let ids = async || -> Vec<String> {
+        let work = source.store.fleet_work(100, 500).await.unwrap();
+        work.goals.into_iter().map(|g| g.id).collect()
+    };
+    let before = ids().await;
+    assert_eq!(before.len(), 100);
+    assert!(!before.contains(&oldest.id));
+    // A model-only edit gives the oldest goal the newest `updated_at`.
+    let pin = ariadne_store::AgentPin {
+        model: "stub:other-model".into(),
+        effort: None,
+    };
+    source.store.set_goal_pin(&oldest.id, &pin).await.unwrap();
+    assert_eq!(ids().await, before);
+    // A move to another status is a change of the state.
+    source
+        .store
+        .set_goal_status(&oldest.id, GoalStatus::Active)
+        .await
+        .unwrap();
+    assert!(ids().await.contains(&oldest.id));
 }
