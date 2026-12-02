@@ -6,9 +6,9 @@ use super::*;
 /// reflog. It pins the revision HEAD already holds, reads the column
 /// report as unverified claims before it pins the scope, and pins the
 /// scope before it decides which checks to run. It is an independent
-/// gate: it runs the tests, the lint and the format check of the changed
-/// files itself, and a reported result stands only for a check outside
-/// them, named with its command, revision and result. In November 2026,
+/// gate: it runs the tests of the changed files and each check the
+/// repository runs before a push, and a reported result stands only for a
+/// check it cannot run, named with its command, revision and result. In November 2026,
 /// 114 of 213 verdicts reused the author's check lines and 37 ran a
 /// check; the one reviewer that ran the changed test file found two red
 /// tests the author never ran. The ticket is the contract: the reviewer
@@ -40,9 +40,7 @@ fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
     let pinned = at("Run `git rev-parse HEAD` and `git branch --show-current`.");
     let claims = at("Read the report as unverified claims, not proof.");
     let scope = at("Pin the scope to the diff.");
-    let checks = at(
-        "Run the tests, the lint and the format check of the files the diff changes, once for this verdict.",
-    );
+    let checks = at("Run the tests of the files the diff changes, once for this verdict.");
     let ends = at("`git rev-parse HEAD` prints the reviewed revision");
     assert!(
         pinned < claims && claims < scope && scope < checks && checks < ends,
@@ -61,13 +59,17 @@ fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
         "On a later round, read the diff since your reviewed revision for new findings.",
         "Otherwise, read the whole change against its base.",
         "Judge every criterion on the whole change.",
-        "Reuse a reported result only for a check outside those files.",
+        "Run each check the repository runs before a push too.",
+        "Find them in its hooks and its rules.",
+        "Reuse a reported result only for a check you cannot run here.",
         "Reuse it only where the report names its command, the reviewed revision and the result.",
         "A reported result stands for no check you ran.",
         "Judge the diff against the Out of scope section.",
         "with one pass or fail line per Criteria number",
-        "A criterion you did not judge fails.",
-        "End it with each behavior you did not judge.",
+        "Judge every criterion before the verdict.",
+        "Leave a criterion not judged only where its check cannot run here.",
+        "Name why.",
+        "Search once for the same pattern in the code, the tests and the documents.",
         "Write it in this shape:",
         "A must-fix finding breaks a criterion or a written repository rule.",
         "Judge the ticket as it reads now.",
@@ -79,7 +81,7 @@ fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
         "Never rerun a check whose result you already hold for this verdict.",
         "Never return the work on an optional finding.",
         "Open each must-fix finding with `Trigger:`.",
-        "On a must-fix finding, return the work, with a return report.",
+        "On a must-fix finding, return the work with every must-fix finding of this round, with a return report.",
         "Else pass the work, with the verdict and the optional findings.",
         "Done when `git rev-parse HEAD` prints the reviewed revision and the stage has ended.",
     ] {
@@ -91,6 +93,7 @@ fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
     for rule in [
         "Read the whole change with `get_diff`.",
         "On a must-fix finding, return the work with `fail_step` and the return report.",
+        "Put every must-fix finding of this round in it.",
         "Else pass the work with `complete_step`, with the verdict and the optional findings.",
     ] {
         assert!(agent.contains(rule), "the agent supplement and {rule}");
@@ -124,7 +127,7 @@ fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
     let document = default_skill_document("code-review").unwrap();
     assert!(
         document.contains(
-            "   ```\n   <pass|fail> at <sha>\n   ## Repository conventions\n   <pass|fail>: <finding, or none>\n   ## Acceptance criteria\n   <n>. <pass|fail>: <proof, or finding>\n   Not judged: <behavior, or none>\n   ```"
+            "   ```\n   <pass|fail> at <sha>\n   ## Repository conventions\n   <pass|fail>: <finding, or none>\n   ## Acceptance criteria\n   <n>. <pass|fail>: <proof, or finding>\n   Not judged: <criterion and why, or none>\n   ```"
         ),
         "the code-review skill does not give the verdict as a literal template"
     );

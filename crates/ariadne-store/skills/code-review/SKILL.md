@@ -29,11 +29,12 @@ Use `pr-reviewer` when the diff is an open forge request.
    new findings. Judge every criterion on the whole change.
 
    Done when the diff is not empty.
-4. Run the tests, the lint and the format check of the files the diff
-   changes, once for this verdict. Reuse a reported result only for a
-   check outside those files. Reuse it only where the report names its
-   command, the reviewed revision and the result. A reported result
-   stands for no check you ran.
+4. Run the tests of the files the diff changes, once for this verdict.
+   Run each check the repository runs before a push too. Find them in its
+   hooks and its rules. Reuse a reported result only for a check you
+   cannot run here. Reuse it only where the report names its command, the
+   reviewed revision and the result. A reported result stands for no check
+   you ran.
 
    Done when every check the verdict needs has a result you hold.
 5. Map every hunk of the diff to its purpose. Read code outside the diff
@@ -47,15 +48,15 @@ Use `pr-reviewer` when the diff is an open forge request.
    Done when both axes and every lens that applies have been judged.
 7. Give each finding its trigger: the input or state that causes it. Name
    its failure and the rule it breaks. Search once for the same pattern
-   at sibling call sites. A finding with no trigger you can name is
+   in the code, the tests and the documents. A finding with no trigger you can name is
    optional. Mark it unverified. Cap optional findings at five, the ones
    you have most conviction in.
 
    Done when every finding has a weight.
 8. Write the verdict under each axis's own heading, with one pass or fail
    line per Criteria number. Open it with pass or fail and the reviewed
-   revision. End it with each behavior you did not judge. A criterion you
-   did not judge fails. A category that does not apply never counts as
+   revision. Judge every criterion before the verdict. Leave a criterion
+   not judged only where its check cannot run here. Name why. A category that does not apply never counts as
    passed. Write it in this shape:
 
    ```
@@ -64,12 +65,13 @@ Use `pr-reviewer` when the diff is an open forge request.
    <pass|fail>: <finding, or none>
    ## Acceptance criteria
    <n>. <pass|fail>: <proof, or finding>
-   Not judged: <behavior, or none>
+   Not judged: <criterion and why, or none>
    ```
 
    Done when every Criteria number has one line.
 9. Open each must-fix finding with `Trigger:`. On a must-fix finding,
-   return the work, with a return report. Else pass the work, with the
+   return the work with every must-fix finding of this round, with a
+   return report. Else pass the work, with the
    verdict and the optional findings.
 
    Done when `git rev-parse HEAD` prints the reviewed revision and the
