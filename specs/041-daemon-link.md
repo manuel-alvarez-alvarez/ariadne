@@ -513,7 +513,7 @@ marks of its part. The last of the three build tasks to land also sets
   `::an_action_conflict_reads_that_one_task_again`
   and `::a_lost_goal_end_is_confirmed_by_the_goal_id`.
 - Rule 21: `link_stream.rs::each_open_of_the_stream_makes_one_pass_over_the_host`
-  `link_stream.rs::a_reservation_without_a_goal_is_tried_again`.
+  and `link_stream.rs::a_reservation_without_a_goal_is_tried_again`.
 - Rule 22: `link_stream.rs::part_a_works_on_a_host_without_the_digest_and_the_fleet_routes`.
 
 ### Part B
