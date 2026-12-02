@@ -2153,3 +2153,63 @@ async fn an_answer_and_its_mapping_commit_together() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_frame_during_the_look_for_what_the_host_made_is_held() {
+    let (p, goal) = setup(pair().await).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Made before", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    // The host made the task before, and this daemon holds no record of a
+    // send of it, as after a restart of this daemon.
+    let repos: Vec<ariadne_api::repositories::RepositoryDto> = p.far.get("/v1/repositories").await;
+    let far_goal = goal_on(&p.far, &repos[0]).await;
+    activate(&p.far, &far_goal).await;
+    let agents = far_goal
+        .steps
+        .iter()
+        .map(|step| {
+            ariadne_store::NewTaskAgent::new(
+                &step.id,
+                Vec::<String>::new(),
+                crate::common::test_pin(),
+            )
+        })
+        .collect();
+    let (made, _) = p
+        .far
+        .store
+        .create_linked_task(
+            ariadne_store::NewTask {
+                goal_id: far_goal.id.clone(),
+                repo_id: repos[0].id.clone(),
+                title: "Made before".into(),
+                description: String::new(),
+                agents,
+                depends_on: vec![],
+            },
+            &legacy.id,
+        )
+        .await
+        .unwrap();
+    // The send finds it, and the answer waits; the host moves the task on
+    // meanwhile.
+    p.front.hold_after("find task");
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the answer waits", async || p.front.waiting() > 0).await;
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    start_on_far(&p.far, &made.id).await;
+    frame_of(&mut raw, &made.id).await;
+    tokio::time::sleep(QUIET).await;
+    p.front.release();
+    // The older answer does not take the place of the frame.
+    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+    eventually(TIMEOUT, "fresh after the replay", async || {
+        !task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
+}

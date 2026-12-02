@@ -967,6 +967,17 @@ impl Follower<'_> {
             .into_iter()
             .map(repository_dto)
             .collect();
+        // The send is under way from its first request: a frame of a task
+        // that the host made before, which comes while an answer is on its
+        // way, is held for this send; and a send that recovers what the host
+        // made needs to know (041, rules 7 and 11).
+        let sending = (self.host.to_string(), task.id.clone());
+        self.ctx
+            .sending
+            .lock()
+            .unwrap()
+            .entry(sending.clone())
+            .or_insert(None);
         // What the host already made of this task, in whatever goal and
         // status: a send whose answer was lost, even where the linked goal
         // ended since, finds it and makes nothing again.
@@ -1029,15 +1040,6 @@ impl Follower<'_> {
             model,
             effort: None,
         };
-        // From here the host may make the goal and the task with no answer
-        // that arrives: a send that recovers them needs to know (041).
-        let sending = (self.host.to_string(), task.id.clone());
-        self.ctx
-            .sending
-            .lock()
-            .unwrap()
-            .entry(sending.clone())
-            .or_insert(None);
         let linked: GoalDto = self
             .fenced(self.client.post_json("/v1/goals", &goal_request))
             .await
