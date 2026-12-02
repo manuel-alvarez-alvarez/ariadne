@@ -2213,3 +2213,34 @@ async fn a_frame_during_the_look_for_what_the_host_made_is_held() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_reservation_without_a_goal_is_tried_again() {
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "source", "owner/link").await;
+    forge_repository(&p.far, "worker", "owner/link").await;
+    p.front.refuse_next("create remote task");
+    let created: TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({
+                    "title": "Alone", "repo_id": repo.id, "host": "far",
+                    "agents": [{"model": p.model}],
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the request is sent again", async || {
+        p.local
+            .store
+            .source_task_reference(&created.id)
+            .await
+            .unwrap()
+            .is_some_and(|reference| reference.request.is_none())
+    })
+    .await;
+    assert_eq!(p.front.count("create remote task"), 2);
+}

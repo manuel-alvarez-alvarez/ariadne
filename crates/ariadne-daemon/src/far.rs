@@ -211,6 +211,9 @@ enum Kick {
     /// A local goal changed: act on its far tasks and source references on
     /// the host, and on its linked goal there.
     Goal(String),
+    /// A reservation of no goal was made: send each request of the host
+    /// that no answer has cleared. Reads the local store only.
+    Reserved,
 }
 
 /// One host's worker: its [`Link`], and a nudge to look for far tasks that
@@ -253,6 +256,17 @@ async fn supervise(ctx: Ctx, hosts: Hosts, mut events: broadcast::Receiver<BusEv
                 }
                 DomainEvent::GoalUpdated(goal) => route_goal(&ctx, &workers, &goal.id).await,
                 DomainEvent::GoalDeleted(goal) => route_goal(&ctx, &workers, &goal.id).await,
+                // A reservation of no goal publishes only this event (041,
+                // rule 21): its worker sends the request, and tries again.
+                DomainEvent::AttentionChanged(_) => {
+                    for worker in workers.values() {
+                        worker.kick(if worker.linked() {
+                            Kick::Reserved
+                        } else {
+                            Kick::All
+                        });
+                    }
+                }
                 _ => {}
             },
             Err(RecvError::Lagged(_)) => {

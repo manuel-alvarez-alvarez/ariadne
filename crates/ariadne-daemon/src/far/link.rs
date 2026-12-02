@@ -40,6 +40,8 @@ enum Target {
     /// The task alone: a request of its own to try again.
     Only(String),
     Goal(String),
+    /// Each unsent reservation of the host.
+    Reserved,
     /// Every far task and source reference of the host. Tried again only
     /// where the local store could not list them.
     All,
@@ -51,6 +53,7 @@ impl From<Kick> for Target {
             Kick::All => Self::All,
             Kick::Task(id) => Self::Task(id),
             Kick::Goal(id) => Self::Goal(id),
+            Kick::Reserved => Self::Reserved,
         }
     }
 }
@@ -604,6 +607,7 @@ impl Follower<'_> {
             Target::Task(id) => self.act_on_task(id, &mut again).await?,
             Target::Only(id) => self.act_on_one(id, &mut again).await?,
             Target::Goal(id) => self.act_on_goal(id, &mut again).await?,
+            Target::Reserved => self.act_on_reserved(&mut again).await?,
         }
         let at = Instant::now() + self.ctx.timeouts.far_retry;
         for target in again {
@@ -639,6 +643,18 @@ impl Follower<'_> {
         goals.dedup();
         for goal in goals {
             self.end_linked_goals(&goal, again).await?;
+        }
+        Ok(())
+    }
+
+    /// Act on each source reference of this host that still has a request.
+    async fn act_on_reserved(&self, again: &mut Again) -> Result<(), Left> {
+        let Ok(references) = self.ctx.store.source_task_references(self.host).await else {
+            again.push(Target::Reserved);
+            return Ok(());
+        };
+        for reference in references.iter().filter(|r| r.request.is_some()) {
+            self.act_on_reference(reference, again).await?;
         }
         Ok(())
     }
