@@ -1727,6 +1727,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hosts/{name}/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a named host on this daemon, where its SSH forward is reachable. */
+        get: operations["hosts_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/logs": {
         parameters: {
             query?: never;
@@ -2935,6 +2952,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sync/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What this daemon holds of each setting a source syncs to it (041 rule
+         *     32). The `ETag` is the digest of the whole, and an equal `If-None-Match`
+         *     gets `304`.
+         */
+        get: operations["hosts_digest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tasks": {
         parameters: {
             query?: never;
@@ -3683,6 +3721,13 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "release";
+            repository: string;
+            tag: string;
+        } | {
+            current: string;
+            /** @enum {string} */
+            kind: "installed_release";
+            prefix: string;
             repository: string;
             tag: string;
         };
@@ -6100,6 +6145,24 @@ export interface components {
              */
             model: string;
         };
+        /**
+         * @description What a daemon holds of each setting a source syncs to it: a digest for
+         *     each item key, and one for the whole (041 rules 32 and 33).
+         */
+        SyncDigestDto: {
+            /** @description The lowercase hex SHA-256 of the keys and digests in key order. */
+            digest: string;
+            /**
+             * Format: int32
+             * @description The format of the digests. A source that does not know it pushes
+             *     everything.
+             */
+            format: number;
+            /** @description The digest of each item, by key. */
+            items: {
+                [key: string]: string;
+            };
+        };
         /** @description One model of a [`SyncModelsRequest`]. A field that is absent stays as it is. */
         SyncModelEntry: {
             /** @description Whether the model is on. Absent = unchanged. */
@@ -6795,6 +6858,10 @@ export interface components {
         VersionResponse: {
             /** @example ariadned */
             name: string;
+            /** @description Managed binary directory on the daemon machine, if the running release matches it. */
+            release_prefix?: string | null;
+            release_repository?: string | null;
+            release_target?: string | null;
             /** @example 0.1.0 */
             version: string;
         };
@@ -8229,6 +8296,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SetupDto"];
                 };
+            };
+        };
+    };
+    hosts_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Host name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -10622,6 +10723,31 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hosts_digest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncDigestDto"];
+                };
+            };
+            304: {
                 headers: {
                     [name: string]: unknown;
                 };

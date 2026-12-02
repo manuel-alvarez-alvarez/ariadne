@@ -272,6 +272,11 @@ pub(crate) enum Command {
     },
     /// Show client and daemon version
     Version,
+    /// Check for or install a verified Ariadne release
+    Update {
+        #[command(subcommand)]
+        command: UpdateCommand,
+    },
     /// Check the installation: agents, tools, config, daemon and service
     ///
     /// Reports what this shell sees and what the daemon sees — they differ
@@ -932,4 +937,16 @@ fn host_name(value: &str) -> Result<String, String> {
     } else {
         Ok(value.into())
     }
+}
+
+#[derive(Subcommand)]
+pub(crate) enum UpdateCommand {
+    /// Compare the installed version with the latest stable release
+    Check,
+    /// Install the latest stable release after verification
+    Install {
+        /// Require the tag returned by a previous check
+        #[arg(long)]
+        tag: Option<String>,
+    },
 }

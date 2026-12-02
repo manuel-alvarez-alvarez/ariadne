@@ -385,3 +385,47 @@ pub(super) async fn skip_setup_step(
         )),
     }
 }
+
+/// Resolve a named host on this daemon, where its SSH forward is reachable.
+#[utoipa::path(get, path="/v1/hosts/{name}/version", tag="hosts",
+    params(("name" = String, Path, description = "Host name")),
+    responses((status=200,body=ariadne_api::VersionResponse),(status=404),(status=503)))]
+pub(super) async fn version(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<Json<ariadne_api::VersionResponse>> {
+    let host = s
+        .hosts
+        .list()
+        .into_iter()
+        .find(|host| host.name == name)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("unknown host {name}"),
+            )
+        })?;
+    if name == "local" {
+        return Ok(Json(super::version(State(s)).await.0));
+    }
+    let endpoint = host.endpoint.as_deref().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "host_unavailable",
+            format!("host {name} has no active connection"),
+        )
+    })?;
+    s.hosts
+        .client(&name, endpoint)
+        .version()
+        .await
+        .map(Json)
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "host_unavailable",
+                error.human(),
+            )
+        })
+}

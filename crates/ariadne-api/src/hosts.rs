@@ -313,6 +313,13 @@ pub enum BinarySource {
         repository: String,
         tag: String,
     },
+    /// A release upgrade of the daemon already running on a saved SSH host.
+    InstalledRelease {
+        repository: String,
+        tag: String,
+        current: String,
+        prefix: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

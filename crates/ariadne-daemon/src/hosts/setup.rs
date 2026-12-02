@@ -186,7 +186,10 @@ fn validate(name: &str, request: &SetupRequest) -> Result<(), String> {
     {
         return Err("remote must be an absolute socket path".into());
     }
-    if let BinarySource::Release { repository, tag } = &request.source
+    if let BinarySource::Release { repository, tag }
+    | BinarySource::InstalledRelease {
+        repository, tag, ..
+    } = &request.source
         && (repository.split('/').count() != 2
             || !repository
                 .bytes()
@@ -416,6 +419,31 @@ impl Hosts {
         binaries: bool,
     ) -> Result<SetupDto, String> {
         validate(&worker, &request)?;
+        if let BinarySource::InstalledRelease {
+            prefix,
+            current,
+            tag,
+            ..
+        } = &request.source
+        {
+            if !update || request.tools.is_some() {
+                return Err(
+                    "select a binary-only update of an existing release installation".into(),
+                );
+            }
+            if !Path::new(prefix).is_absolute() || prefix.chars().any(char::is_control) {
+                return Err("invalid installed binary directory".into());
+            }
+            let current =
+                semver::Version::parse(current).map_err(|_| "invalid installed version")?;
+            let next = tag
+                .strip_prefix('v')
+                .and_then(|tag| semver::Version::parse(tag).ok())
+                .ok_or("invalid release tag")?;
+            if next <= current || !next.pre.is_empty() || !next.build.is_empty() {
+                return Err("select a newer stable release tag".into());
+            }
+        }
         let build = self.source_build(&request, binaries);
         let name = if update {
             format!("update:{worker}")
@@ -652,10 +680,12 @@ impl Hosts {
         }
         // Recovery never changes the primary failing step or its error.
         let result = async {
-            let cli = self.worker_cli(request).await?;
-            let remote = request.remote.clone().unwrap_or_else(|| {
-                cli.trim_end_matches("/.local/bin/ariadne").to_owned() + "/.ariadne/ariadne.sock"
-            });
+            let home = self.worker_home(request).await?;
+            let cli = installed_cli(request, &home);
+            let remote = request
+                .remote
+                .clone()
+                .unwrap_or_else(|| format!("{home}/.ariadne/ariadne.sock"));
             self.ssh(
                 request,
                 &format!(
@@ -666,6 +696,18 @@ impl Hosts {
                 None,
             )
             .await?;
+            if let BinarySource::InstalledRelease { current, tag, .. } = &request.source {
+                let status = self
+                    .daemon_status(request, &cli, &remote)
+                    .await
+                    .ok_or("Cannot read the daemon version during recovery")?;
+                let version = status["version"].as_str();
+                if version != Some(current.as_str()) && version != tag.strip_prefix('v') {
+                    return Err(
+                        "The daemon answered with an unexpected version during recovery".to_owned(),
+                    );
+                }
+            }
             self.maintenance(request, &cli, &remote, Some(false))
                 .await?;
             Ok::<_, String>(())
@@ -685,12 +727,12 @@ impl Hosts {
         }
     }
 
-    async fn worker_cli(&self, request: &SetupRequest) -> Result<String, String> {
+    async fn worker_home(&self, request: &SetupRequest) -> Result<String, String> {
         let home = self.ssh(request, "printf '%s' \"$HOME\"", None).await?;
         if !home.starts_with('/') || home.chars().any(char::is_control) {
             return Err("invalid worker home".into());
         }
-        Ok(format!("{home}/.local/bin/ariadne"))
+        Ok(home)
     }
 
     fn begin(&self, name: &str, step: &str) -> Result<(), String> {
@@ -881,19 +923,70 @@ printf '%s\n' "$HOME"
             .remote
             .clone()
             .unwrap_or_else(|| format!("{home}/.ariadne/ariadne.sock"));
-        let worker_cli = format!("{home}/.local/bin/ariadne");
-        if update {
-            self.begin(name, "worker-capability")?;
-            self.maintenance(request, &worker_cli, &remote, None)
-                .await?;
-            self.checkpoint(name, "worker-capability")?;
-        }
+        let worker_cli = installed_cli(request, home);
+        let prefix = Path::new(&worker_cli)
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or("invalid binary directory")?;
+        let verified = matches!(request.source, BinarySource::InstalledRelease { .. });
         let binaries = self.0.setup.lock().unwrap()[name].binaries;
         let installed = self.0.setup.lock().unwrap()[name]
             .progress
             .steps
             .iter()
             .any(|s| s.name == "install" && s.complete);
+        if let BinarySource::InstalledRelease {
+            repository,
+            tag,
+            current,
+            prefix,
+        } = &request.source
+        {
+            self.begin(name, "validate")?;
+            let endpoint = self
+                .list()
+                .into_iter()
+                .find(|host| host.name == worker)
+                .and_then(|host| host.endpoint)
+                .ok_or("Reconnect the SSH host before updating")?;
+            let version = self
+                .client(&worker, &endpoint)
+                .version()
+                .await
+                .map_err(|error| error.human())?;
+            if version.release_repository.as_deref() != Some(repository)
+                || version.release_prefix.as_deref() != Some(prefix)
+                || version.release_target.as_deref() != Some(target)
+                || (version.version != *current
+                    && !(installed && Some(version.version.as_str()) == tag.strip_prefix('v')))
+            {
+                return Err(
+                    "The remote release installation changed. Check it again before updating."
+                        .into(),
+                );
+            }
+            // The forward and the account that receives the files must reach the same daemon.
+            let expected_pid = self
+                .client(&worker, &endpoint)
+                .health()
+                .await
+                .map_err(|error| error.human())?
+                .pid;
+            if expected_pid.is_none()
+                || self.answering_pid(request, &worker_cli, &remote).await != expected_pid
+            {
+                return Err(
+                    "The saved SSH account did not reach the daemon selected for the update."
+                        .into(),
+                );
+            }
+        }
+        if update {
+            self.begin(name, "worker-capability")?;
+            self.maintenance(request, &worker_cli, &remote, None)
+                .await?;
+            self.checkpoint(name, "worker-capability")?;
+        }
         let stage = format!("{home}/.ariadne/worker-setup-{name}");
         if self.source_build(request, binaries) {
             // Refuse before any transfer when this machine cannot pack the commit.
@@ -968,6 +1061,17 @@ printf '%s\n' "$HOME"
             }
             self.checkpoint(name, "replacement-capability")?;
         }
+        if update && verified && binaries && !installed {
+            // A daemon started by hand has no user service to restart, so
+            // replacing its binaries would leave the host offline.
+            let owned = match self.answering_pid(request, &worker_cli, &remote).await {
+                Some(pid) => self.service_pid(request, lines[0]).await? == Some(pid),
+                None => false,
+            };
+            if !owned {
+                return Err("the answering daemon does not belong to the ariadned user service; binaries were preserved; update that host manually".into());
+            }
+        }
         if update {
             self.begin(name, "maintenance")?;
             loop {
@@ -983,7 +1087,16 @@ printf '%s\n' "$HOME"
         }
         if binaries && !installed {
             self.begin(name, "install")?;
-            self.ssh(request, &format!("set -eu; mkdir -p {bin}; chmod 755 {stage}/ariadne {stage}/ariadned; mv -f {stage}/ariadne {bin}/ariadne; mv -f {stage}/ariadned {bin}/ariadned; rmdir {stage}", bin=quote(&format!("{home}/.local/bin")), stage=quote(&stage)), None).await?;
+            let script = if verified {
+                release_install_script(prefix, &stage)
+            } else {
+                format!(
+                    "set -eu; mkdir -p {bin}; chmod 755 {stage}/ariadne {stage}/ariadned; mv -f {stage}/ariadne {bin}/ariadne; mv -f {stage}/ariadned {bin}/ariadned; rmdir {stage}",
+                    bin = quote(prefix),
+                    stage = quote(&stage)
+                )
+            };
+            self.ssh(request, &script, None).await?;
             self.checkpoint(name, "install")?;
         }
         self.populate(name, request, &service_path).await?;
@@ -998,14 +1111,27 @@ printf '%s\n' "$HOME"
                 format!("ariadned pid {stray} answers on the worker socket outside the user service and did not stop; stop it on the worker")
             })?;
         }
-        self.ssh(request, &service_script(home, lines[0], &service_path), None).await.map_err(|_| -> String { if lines[0] == "Linux" { "user service unavailable; ask the administrator to install systemd user services and enable lingering".into() } else { "launchd user service unavailable; check the user's launchd session".into() } })?;
+        let service = if verified {
+            release_restart_script(lines[0]).to_owned()
+        } else {
+            service_script(home, lines[0], &service_path)
+        };
+        self.ssh(request, &service, None)
+            .await
+            .map_err(|_| -> String {
+                if lines[0] == "Linux" {
+                    "user service unavailable; ask the administrator to install systemd user services and enable lingering".into()
+                } else {
+                    "launchd user service unavailable; check the user's launchd session".into()
+                }
+            })?;
         self.checkpoint(name, "service")?;
         self.begin(name, "health")?;
         self.ssh(
             request,
             &format!(
                 "set -eu; for attempt in 1 2 3 4 5 6 7 8 9 10; do if {} --endpoint {} daemon status >/dev/null 2>&1; then exit 0; fi; sleep 1; done; exit 1",
-                quote(&format!("{home}/.local/bin/ariadne")),
+                quote(&worker_cli),
                 quote(&remote)
             ),
             None,
@@ -1031,6 +1157,15 @@ printf '%s\n' "$HOME"
             }
             (None, _) => {
                 return Err("the daemon that answers on the worker socket reports no pid, so it is not the installed build".into());
+            }
+        }
+        if let BinarySource::InstalledRelease { tag, .. } = &request.source {
+            let status = self
+                .daemon_status(request, &worker_cli, &remote)
+                .await
+                .ok_or("Cannot read the upgraded daemon version")?;
+            if status["version"].as_str() != tag.strip_prefix('v') {
+                return Err("The daemon did not start the selected release. Repair the user service and retry.".into());
             }
         }
         self.checkpoint(name, "health")?;
@@ -1076,6 +1211,19 @@ printf '%s\n' "$HOME"
     /// The pid of the daemon that answers on `remote`, as the worker CLI
     /// reports it, or `None` while none answers.
     async fn answering_pid(&self, request: &SetupRequest, cli: &str, remote: &str) -> Option<u32> {
+        self.daemon_status(request, cli, remote)
+            .await?
+            .get("pid")?
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok())
+    }
+
+    async fn daemon_status(
+        &self,
+        request: &SetupRequest,
+        cli: &str,
+        remote: &str,
+    ) -> Option<serde_json::Value> {
         let output = self
             .ssh(
                 request,
@@ -1088,11 +1236,7 @@ printf '%s\n' "$HOME"
             )
             .await
             .ok()?;
-        serde_json::from_str::<serde_json::Value>(&output)
-            .ok()?
-            .get("pid")?
-            .as_u64()
-            .and_then(|pid| u32::try_from(pid).ok())
+        serde_json::from_str(&output).ok()
     }
 
     /// The pid of the user service's process, or `None` while it runs none.
@@ -1137,7 +1281,10 @@ printf '%s\n' "$HOME"
         match &source {
             BinarySource::Daemon => unreachable!("a source build builds on the worker"),
             BinarySource::Local { cli, daemon } => Ok((cli.into(), daemon.into())),
-            BinarySource::Release { repository, tag } => {
+            BinarySource::Release { repository, tag }
+            | BinarySource::InstalledRelease {
+                repository, tag, ..
+            } => {
                 let dir = self.0.cfg.root.join("worker-downloads").join(name);
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 let gh = self.0.cfg.gh_bin.as_deref().unwrap_or("gh");
@@ -1153,6 +1300,7 @@ printf '%s\n' "$HOME"
                     let asset = format!("ariadne-{target}.tar.gz");
                     self.command(
                         Command::new(gh)
+                            .env("GH_HOST", "github.com")
                             .args([
                                 "release",
                                 "download",
@@ -1170,6 +1318,7 @@ printf '%s\n' "$HOME"
                     .await?;
                     self.command(
                         Command::new(gh)
+                            .env("GH_HOST", "github.com")
                             .args(["attestation", "verify"])
                             .arg(dir.join(&asset))
                             .args([
@@ -1197,6 +1346,56 @@ printf '%s\n' "$HOME"
                 Ok((dir.join("ariadne"), dir.join("ariadned")))
             }
         }
+    }
+}
+
+fn installed_cli(request: &SetupRequest, home: &str) -> String {
+    match &request.source {
+        BinarySource::InstalledRelease { prefix, .. } => format!("{prefix}/ariadne"),
+        _ => format!("{home}/.local/bin/ariadne"),
+    }
+}
+
+fn release_install_script(prefix: &str, stage: &str) -> String {
+    format!(
+        r#"set -eu
+prefix={prefix}
+stage={stage}
+tmp=$(mktemp -d "$prefix/.ariadne-update-XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+for binary in ariadne ariadned; do
+    [ -f "$prefix/$binary" ] && [ ! -L "$prefix/$binary" ]
+    install -m 755 "$stage/$binary" "$tmp/$binary"
+done
+ln "$prefix/ariadne" "$tmp/previous-cli"
+mv -f "$tmp/ariadne" "$prefix/ariadne"
+if ! mv -f "$tmp/ariadned" "$prefix/ariadned"; then
+    if ! mv -f "$tmp/previous-cli" "$prefix/ariadne"; then
+        trap - EXIT
+        printf 'Restore the previous CLI from %s/previous-cli
+' "$tmp" >&2
+    fi
+    exit 1
+fi
+rm -f "$stage/ariadne" "$stage/ariadned"
+"#,
+        prefix = quote(prefix),
+        stage = quote(stage)
+    )
+}
+
+fn release_restart_script(os: &str) -> &'static str {
+    if os == "Linux" {
+        r#"set -eu
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+systemctl --user restart ariadned.service
+"#
+    } else {
+        r#"set -eu
+domain="user/$(id -u)"
+if launchctl print "gui/$(id -u)/dev.ariadne.daemon" >/dev/null 2>&1; then domain="gui/$(id -u)"; fi
+launchctl kickstart -k "$domain/dev.ariadne.daemon"
+"#
     }
 }
 

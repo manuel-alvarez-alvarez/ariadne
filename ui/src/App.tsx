@@ -12,6 +12,7 @@ import { QueryClientProvider } from "@tanstack/react-query"
 import { useState } from "react"
 import { RouterProvider } from "react-router-dom"
 import { createQueryClient } from "@/api"
+import { ReleaseUpdateNotifications } from "@/components/release-updates"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -31,6 +32,7 @@ export default function App() {
           <TooltipProvider>
             <EventStreamProvider>
               <RouterProvider router={router} />
+              <ReleaseUpdateNotifications />
               <Toaster />
             </EventStreamProvider>
           </TooltipProvider>

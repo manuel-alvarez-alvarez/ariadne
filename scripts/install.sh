@@ -200,8 +200,9 @@ resolve_release_repo() {
     name="${url##*/}"
     owner="${url%/*}"
     owner="${owner##*[:/]}"
-    [ -n "$owner" ] && [ -n "$name" ] && [ "$owner" != "$url" ] \
-        || ui_die "could not read owner/repo out of the origin remote ($url) - re-run with --build-from-source"
+    if [ -z "$owner" ] || [ -z "$name" ] || [ "$owner" = "$url" ]; then
+        ui_die "could not read owner/repo out of the origin remote ($url) - re-run with --build-from-source"
+    fi
     RELEASE_REPO="$owner/$name"
 }
 
@@ -321,10 +322,12 @@ EOF
     # Neither tool is required; GNOME picks new entries and icons up on its
     # own eventually, these just make it immediate. Missing or failing is
     # never a reason to fail the install.
-    command -v update-desktop-database > /dev/null 2>&1 \
-        && run_logged update-desktop-database "$(dirname "$ARIADNE_DESKTOP_ENTRY")" || true
-    command -v gtk-update-icon-cache > /dev/null 2>&1 \
-        && run_logged gtk-update-icon-cache -f -t "$ARIADNE_ICON_BASE" || true
+    if command -v update-desktop-database > /dev/null 2>&1; then
+        run_logged update-desktop-database "$(dirname "$ARIADNE_DESKTOP_ENTRY")" || true
+    fi
+    if command -v gtk-update-icon-cache > /dev/null 2>&1; then
+        run_logged gtk-update-icon-cache -f -t "$ARIADNE_ICON_BASE" || true
+    fi
 }
 
 # What is being installed and where it comes from, for the plan, the header
@@ -494,7 +497,7 @@ fi
 # The service stays registered: this only frees the binaries to be replaced.
 # ui_stop_daemon already waits for launchd (or the killed pid) to clear.
 step_begin
-ui_stop_daemon
+ui_stop_daemon ""
 step_ok
 
 # --- binaries --------------------------------------------------------------------
@@ -791,6 +794,7 @@ fi
 step_begin
 mkdir -p "$ARIADNE_HOME"
 ui_validate_install_manifest_value ARIADNE_PREFIX "$PREFIX"
+ui_validate_install_manifest_value ARIADNE_RELEASE_REPOSITORY "$RELEASE_REPO"
 ui_validate_install_manifest_value ARIADNE_BASH_COMPLETION "$ARIADNE_BASH_COMPLETION"
 ui_validate_install_manifest_value ARIADNE_ZSH_COMPLETION "$ARIADNE_ZSH_COMPLETION"
 ui_validate_install_manifest_value ARIADNE_PLIST "$ARIADNE_PLIST"
@@ -803,6 +807,7 @@ if [ -n "$GNOME_STATE" ] && [ -n "$APP_PATH" ] && [ "$OS" = Linux ]; then
 fi
 printf '%s\n' '# Written by scripts/install.sh — read by scripts/uninstall.sh as data.' > "$ARIADNE_MANIFEST"
 ui_write_install_manifest_value "$ARIADNE_MANIFEST" ARIADNE_PREFIX "$PREFIX"
+[ -z "$RELEASE_REPO" ] || ui_write_install_manifest_value "$ARIADNE_MANIFEST" ARIADNE_RELEASE_REPOSITORY "$RELEASE_REPO"
 ui_write_install_manifest_value "$ARIADNE_MANIFEST" ARIADNE_BASH_COMPLETION "$ARIADNE_BASH_COMPLETION"
 ui_write_install_manifest_value "$ARIADNE_MANIFEST" ARIADNE_ZSH_COMPLETION "$ARIADNE_ZSH_COMPLETION"
 ui_write_install_manifest_value "$ARIADNE_MANIFEST" ARIADNE_PLIST "$ARIADNE_PLIST"
