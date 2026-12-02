@@ -776,8 +776,16 @@ impl Pusher<'_> {
             }
             Change::Skills(names) => {
                 for name in names {
-                    let Ok(skill) = self.inner.store.get_skill(&name).await else {
-                        continue;
+                    let skill = match self.inner.store.get_skill(&name).await {
+                        Ok(skill) => skill,
+                        // Deleted since: its deletion event goes to the host.
+                        Err(ariadne_store::StoreError::NotFound { .. }) => continue,
+                        // The change cannot be read now: push everything, so
+                        // no change is lost.
+                        Err(_) => {
+                            pushes.enqueue_all();
+                            return;
+                        }
                     };
                     let push = Push::Skill(skill_dto(skill));
                     if !pushes
@@ -1352,7 +1360,11 @@ impl Pusher<'_> {
         let local = match self.inner.store.get_repository(id).await {
             Ok(row) => repository_dto(row),
             // Deleted since: its deletion event pairs again.
-            Err(_) => return Ok(()),
+            Err(ariadne_store::StoreError::NotFound { .. }) => return Ok(()),
+            // The push stays failed, and is tried again.
+            Err(error) => {
+                return Err(format!("repository {id}: reading the local store: {error}"));
+            }
         };
         let host_id = self.pairs.as_ref().and_then(|pairs| pairs.get(id)).cloned();
         let unchanged = self.pair_keys.get(id) == Some(&pair_key(&local));

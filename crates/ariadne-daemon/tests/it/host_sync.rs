@@ -3677,3 +3677,58 @@ async fn a_refused_repository_holds_back_no_repair_of_another() {
     assert_eq!(sync_of(&local).await.state, SyncState::Failed);
     local.state.hosts.shutdown().await;
 }
+
+/// A retry of a repository push that cannot read the local store stays
+/// failed and is tried again: only a repository that is gone is skipped.
+/// The host has no digest, so nothing else would repair it.
+#[tokio::test]
+async fn a_repository_retry_that_cannot_read_the_store_stays_failed() {
+    let (far, spy, local, _dir) = spied(Digest::Missing, TIMEOUT).await;
+    let mine = forge_repository(&local, "mine", "acme/widgets", json!({})).await;
+    let theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    *spy.refuse.lock().unwrap() = Some(format!("/v1/repositories/{}", theirs.id));
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"description": "new words"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the refused push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    // The store cannot be read, and the host would now take the push.
+    let database =
+        sqlx::SqlitePool::connect(&format!("sqlite://{}", local.at("test.db").display()))
+            .await
+            .unwrap();
+    sqlx::query("ALTER TABLE repositories RENAME TO repositories_away")
+        .execute(&database)
+        .await
+        .unwrap();
+    *spy.refuse.lock().unwrap() = None;
+    eventually(TIMEOUT, "the retry that cannot read the store", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::Failed
+            && sync
+                .error
+                .is_some_and(|error| error.contains("reading the local store"))
+    })
+    .await;
+    sqlx::query("ALTER TABLE repositories_away RENAME TO repositories")
+        .execute(&database)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the description on the host", || async {
+        let far_side: RepositoryDto = far.get(&format!("/v1/repositories/{}", theirs.id)).await;
+        far_side.description.as_deref() == Some("new words")
+    })
+    .await;
+    until_in_sync(&local).await;
+    local.state.hosts.shutdown().await;
+}

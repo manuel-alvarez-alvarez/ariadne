@@ -532,6 +532,7 @@ marks of its part. The last of the three build tasks to land also sets
 - Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
   `pending_restart`: the read of `GET /v1/config/sync` with each digest
   read is in `Pusher::drift_pushes`.
+- 037 rule 25 for a retry of part B: `host_sync.rs::a_repository_retry_that_cannot_read_the_store_stays_failed`.
 - Rule 41: `host_sync.rs::a_queued_skill_deletion_reaches_the_host_after_recovery`,
   `::a_workflow_made_again_supersedes_its_queued_deletion`
   and `::a_change_made_on_the_host_is_pushed_again_within_the_interval`
