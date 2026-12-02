@@ -5,6 +5,7 @@ updated: 2026-12-02
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
+  - ui/src/components/release-updates.test.tsx
   - ui/src/features/**/*.test.tsx
   - ui/src/features/**/*.browser.test.tsx
   - ui/src/features/**/*.test.ts
@@ -1644,6 +1645,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/components/host-color.test.tsx::repaints every place a host name is drawn when host_updated changes its colour`)
 
 81. Settings shows the configured daemon address and the event stream connection state together. Saving the address starts a connection attempt and does not confirm success. Retry requests a stream reconnection. Settings gives daemon startup and TCP listener guidance, and identifies settings that apply immediately. Settings keeps the daemon URL, connection recovery, app diagnostics and the webhook tunnel. (`ui/src/components/settings-dialog.test.tsx::has no Hosts section`) Setup help expands with the keyboard. The live status announces changes without moving focus. The sidebar connection status keeps daemon logs reachable; host errors remain in Hosts.
+81a. In the packaged app, Settings offers release checks for this machine, the
+    connected daemon, and named hosts. Settings identifies the target and
+    version before install and shows progress, failures, and relaunch guidance.
+    The app checks this machine at startup and every 24 hours while open.
+    It notifies the user when a release is available and requires a click to
+    install. Release selection and installation follow spec 016, rules 22–24.
+
 
 83. Each goal task card shows its host in that host's colour when `host` is
     not `local`. If `host_unreachable` is true, its label says the host
@@ -2877,6 +2885,10 @@ content blocks that are not text.
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`).
 
 ## Acceptance criteria
+
+- Rule 81a: `release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`
+  `::checks a named SSH host through the connected daemon`, and
+  `::checks again after 24 hours without requesting an installation`.
 
 - Complete forms and persisted reads: `ariadne_daemon::trajectory::fold::tests::a_closed_question_keeps_the_whole_form_and_each_answer`;
   `ariadne_daemon::trajectory::fold::tests::declined_and_cancelled_forms_keep_their_schema_without_answers`;

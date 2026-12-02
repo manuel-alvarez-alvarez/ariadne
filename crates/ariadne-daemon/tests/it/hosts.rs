@@ -4638,3 +4638,95 @@ async fn the_manual_action_of_a_failed_node_js_install_names_nodejs_org_and_the_
     );
     assert!(command.contains("tar -xz -C ~/.local"), "{command}");
 }
+
+#[tokio::test]
+async fn a_release_update_rejects_a_changed_ssh_installation_before_maintenance() {
+    use axum::{Json, Router, http::StatusCode, routing::get};
+    use serde_json::{Value, json};
+
+    let remote = tempfile::tempdir().unwrap();
+    let socket = remote.path().join("ariadne.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let worker = Router::new()
+        .route(
+            "/v1/health",
+            get(|| async { Json(json!({"status":"ok","uptime_secs":0,"pid":4242})) }),
+        )
+        .route(
+            "/v1/version",
+            get(|| async {
+                Json(json!({
+                    "name":"ariadned",
+                    "version":"1.0.0",
+                    "release_repository":"test/ariadne",
+                    "release_target":"x86_64-unknown-linux-gnu",
+                    "release_prefix":"/opt/current/bin",
+                }))
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, worker).await.unwrap() });
+    let ssh = common::ssh::stub_ssh(json!({
+        "forward":true,
+        "setup":{"home":remote.path(), "maintenance_fixture":true},
+    }));
+    let h = harness().ssh(&ssh).await;
+    let host: HostDto = h
+        .json(
+            common::post_json(
+                "/v1/hosts",
+                json!({
+                    "name":"builder","endpoint":"ssh://box","remote":socket,
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(host.name, "builder");
+    common::eventually(common::TIMEOUT, "SSH release version available", || async {
+        h.get::<Vec<HostDto>>("/v1/hosts")
+            .await
+            .iter()
+            .any(|host| host.name == "builder" && host.status == HostStatus::Ready)
+    })
+    .await;
+    let version: Value = h.get("/v1/hosts/builder/version").await;
+    assert_eq!(version["release_prefix"], "/opt/current/bin");
+
+    let _: Value = h
+        .json(
+            common::post_json(
+                "/v1/hosts/builder/update",
+                json!({
+                    "source": {
+                        "kind":"installed_release",
+                        "repository":"test/ariadne",
+                        "tag":"v1.1.0",
+                        "current":"1.0.0",
+                        "prefix":"/opt/previous/bin",
+                    },
+                }),
+            ),
+            StatusCode::ACCEPTED,
+        )
+        .await;
+    common::eventually(common::TIMEOUT, "release update refused", || async {
+        h.get::<Value>("/v1/hosts/builder/update").await["state"] == "incomplete"
+    })
+    .await;
+    let result: Value = h.get("/v1/hosts/builder/update").await;
+    let steps = result["steps"].as_array().unwrap();
+    assert!(steps.iter().any(|step| {
+        step["name"] == "validate"
+            && step["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("release installation changed"))
+    }));
+    assert!(
+        !ssh.runs()
+            .iter()
+            .any(|run| run.args.last().is_some_and(|command| command
+                .contains("daemon maintenance")
+                || command.contains("cat >")))
+    );
+    server.abort();
+}

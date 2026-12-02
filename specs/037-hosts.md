@@ -1,10 +1,11 @@
 ---
 id: 037
 status: current
-updated: 2026-12-01
+updated: 2026-12-02
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
+  - crates/ariadne-cli/tests/update.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-daemon/tests/it/remote_tasks.rs
   - crates/ariadne-store/tests/store.rs
@@ -627,6 +628,14 @@ picker, the Hosts screen and one stream per host — is spec
     It uses saved SSH settings and permits revised selections after failure.
     Both interfaces show individual steps and retained failures.
 
+74a. `GET /v1/hosts/{name}/version` reads release metadata through the saved
+    connection. Release upgrades reuse the binary-only update flow. They match
+    the target's current version, release repository, platform, binary prefix,
+    and answering process before transfer. They replace binaries at the
+    reported managed prefix and restart the existing service. Direct endpoints
+    provide version checks and manual upgrade guidance. Release selection
+    follows spec 016, rules 22–24.
+
 ### Inspection, review, and resume
 
 75. `POST /v1/hosts/{name}/setup/inspect` accepts only an SSH address and changes no worker files.
@@ -956,6 +965,11 @@ picker, the Hosts screen and one stream per host — is spec
      The push of rule 63 after setup clones nothing: the sync task of the host clones what is still missing.
 
 ## Acceptance criteria
+
+- Rule 74a: `crates/ariadne-cli/tests/update.rs::named_install_requests_only_the_selected_ssh_hosts_release_binaries`
+  proves the selected host, installation prefix, repository, version, tag, and binary-only request.
+  `hosts.rs::a_release_update_rejects_a_changed_ssh_installation_before_maintenance`
+  proves that a stale target selection stops before transfer or maintenance.
 
 - Rule 119: `host_sync.rs::a_missing_forge_repository_is_cloned_into_the_host_workspace_with_its_settings`
   proves the clone on a `direct` host, its destination, the remote history with no local edit or untracked file,

@@ -2599,6 +2599,39 @@
         }
       }
     },
+    "/v1/hosts/{name}/version": {
+      "get": {
+        "tags": [
+          "hosts"
+        ],
+        "summary": "Resolve a named host on this daemon, where its SSH forward is reachable.",
+        "operationId": "version",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Host name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionResponse"
+                }
+              }
+            }
+          },
+          "404": {},
+          "503": {}
+        }
+      }
+    },
     "/v1/logs": {
       "get": {
         "tags": [
@@ -5471,6 +5504,27 @@
         }
       }
     },
+    "/v1/sync/digest": {
+      "get": {
+        "tags": [
+          "hosts"
+        ],
+        "summary": "What this daemon holds of each setting a source syncs to it (041 rule\n32). The `ETag` is the digest of the whole, and an equal `If-None-Match`\ngets `304`.",
+        "operationId": "digest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncDigestDto"
+                }
+              }
+            }
+          },
+          "304": {}
+        }
+      }
+    },
     "/v1/tasks": {
       "get": {
         "tags": [
@@ -7130,6 +7184,37 @@
                 "enum": [
                   "release"
                 ]
+              },
+              "repository": {
+                "type": "string"
+              },
+              "tag": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A release upgrade of the daemon already running on a saved SSH host.",
+            "required": [
+              "repository",
+              "tag",
+              "current",
+              "prefix",
+              "kind"
+            ],
+            "properties": {
+              "current": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "installed_release"
+                ]
+              },
+              "prefix": {
+                "type": "string"
               },
               "repository": {
                 "type": "string"
@@ -13732,6 +13817,37 @@
         },
         "additionalProperties": false
       },
+      "SyncDigestDto": {
+        "type": "object",
+        "description": "What a daemon holds of each setting a source syncs to it: a digest for\neach item key, and one for the whole (041 rules 32 and 33).",
+        "required": [
+          "format",
+          "digest",
+          "items"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The lowercase hex SHA-256 of the keys and digests in key order."
+          },
+          "format": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The format of the digests. A source that does not know it pushes\neverything.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "object",
+            "description": "The digest of each item, by key.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "SyncModelEntry": {
         "type": "object",
         "description": "One model of a [`SyncModelsRequest`]. A field that is absent stays as it is.",
@@ -15729,6 +15845,25 @@
           "name": {
             "type": "string",
             "example": "ariadned"
+          },
+          "release_prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Managed binary directory on the daemon machine, if the running release matches it."
+          },
+          "release_repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_target": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "string",

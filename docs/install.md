@@ -189,3 +189,52 @@ On macOS, the current user must own the graphical console login, and the
 session must have no SSH indicators. The installer does not connect to a display.
 It reports the skip reason and preserves an existing app and its uninstall records.
 CLI, daemon, service, and completion installation still follow their existing flags.
+
+## Release updates
+
+Use the CLI to check this machine or install its latest stable GitHub release.
+
+```sh
+ariadne update check
+ariadne update install
+ariadne update install --tag v1.2.3   # require the tag shown by a check
+ariadne --host lab update check
+ariadne --host lab update install
+```
+
+The check reports the target, installed version, release repository, and latest
+stable tag when available. It distinguishes missing assets, no stable release,
+and a failed check. Install requires a newer release. Sign in to GitHub CLI on
+the machine that checks for releases. For a named SSH install, the controller
+daemon also needs signed-in GitHub CLI. Asset verification requires version
+2.102.0 or later.
+
+In Ariadne Desktop, open **Settings → Release updates**. Select **This machine**,
+the connected daemon, or a named host. Check the target and version on the
+install button before selecting it. Desktop checks this machine on startup and
+every 24 hours while open. It notifies you when a release is available and waits
+for you to select Install. After an update of this machine, quit and reopen
+Desktop to start the new version.
+
+The updater supports verified macOS and Linux releases on ARM64 and x86-64.
+It keeps the recorded binary prefix and updates `ariadne` and `ariadned`
+together. On this machine it also updates a recorded Desktop installation in
+`/Applications`, `~/Applications`, or the Linux binary prefix. Named SSH hosts
+use the saved connection and worker update progress. A direct endpoint supports
+checks with `ariadne --endpoint URL update check`. To install, sign in to that
+machine and use its original installation method. For a source build, update its
+checkout and run `scripts/install.sh --build-from-source`. For an unmanaged
+installation, use the method that supplied its binaries.
+
+The updater verifies the selected archives against the release repository,
+`.github/workflows/release.yml`, and the selected tag before it replaces any
+files. A verification failure leaves the installed files in place. The daemon
+stops accepting new work for execution and waits for active work before
+restarting. It resumes scheduling after the replacement passes its health
+checks. The update preserves configuration, data, and service definitions.
+
+For a failed check, review the reported GitHub error and run the check again.
+For a failed named-host installation, run `ariadne host update-status NAME` and
+follow the failed step's guidance. If the daemon remains in maintenance, repair
+the installation and confirm that the correct daemon is healthy. Then run
+`ariadne daemon maintenance --active false` on that machine to resume scheduling.

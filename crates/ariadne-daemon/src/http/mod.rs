@@ -172,7 +172,7 @@ impl AppState {
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
         workflows::delete, workflows::reset, workflows::parse,
-        fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
+        fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::version, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
         dashboards::create, dashboards::list, dashboards::get, dashboards::update, dashboards::delete, dashboards::reset,
         repositories::create, repositories::clone, repositories::list, repositories::get,
         repositories::update, repositories::delete,
@@ -386,6 +386,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/hosts/{name}/setup/inspect", post(hosts::inspect_setup))
         .route("/v1/hosts/{name}/setup/review", post(hosts::review_setup))
         .route("/v1/hosts/{name}/models", get(hosts::models))
+        .route("/v1/hosts/{name}/version", get(hosts::version))
         .route("/v1/hosts/{name}/reconnect", post(hosts::reconnect))
         .route(
             "/v1/dashboards",
@@ -782,9 +783,18 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
 /// Daemon name and version.
 #[utoipa::path(get, path = "/v1/version", tag = "system",
     responses((status = 200, description = "Daemon version", body = VersionResponse)))]
-async fn version() -> Json<VersionResponse> {
+pub(super) async fn version(State(s): State<AppState>) -> Json<VersionResponse> {
     Json(VersionResponse {
         name: "ariadned".into(),
         version: env!("CARGO_PKG_VERSION").into(),
+        release_repository: s.launcher.cfg.build.repository.clone(),
+        release_target: option_env!("ARIADNE_RELEASE_TARGET").map(String::from),
+        release_prefix: s
+            .launcher
+            .cfg
+            .build
+            .repository
+            .as_ref()
+            .and_then(|_| crate::build::release_prefix(&s.launcher.cfg.root)),
     })
 }

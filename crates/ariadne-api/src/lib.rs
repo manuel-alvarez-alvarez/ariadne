@@ -60,6 +60,13 @@ pub struct VersionResponse {
     pub name: String,
     #[schema(example = "0.1.0")]
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_repository: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_target: Option<String>,
+    /// Managed binary directory on the daemon machine, if the running release matches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_prefix: Option<String>,
 }
 
 /// Keyset pagination query parameters shared by list endpoints.

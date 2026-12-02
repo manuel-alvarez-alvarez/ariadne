@@ -105,10 +105,12 @@ case "$test_case" in
         if [ "$test_case" = source ]; then
             run_install --build-from-source
             grep -Fx 'npm run tauri build -- --no-bundle' "$TEST_ROOT/commands"
+            if grep -q '^ARIADNE_RELEASE_REPOSITORY=' "$TEST_ROOT/home/.ariadne/install.env"; then exit 1; fi
         else
             # Force the release to supply its own icon.
             rm "$TEST_ROOT/repo/ui/src-tauri/icons/icon.png"
             run_install
+            grep -Fxq 'ARIADNE_RELEASE_REPOSITORY=test/install' "$TEST_ROOT/home/.ariadne/install.env"
         fi
         cmp "$TEST_ROOT/payload/ariadne-desktop" "$prefix/ariadne-desktop"
         [ "$(stat -c %a "$prefix/ariadne-desktop")" = 755 ]
@@ -241,7 +243,8 @@ case "$test_case" in
         OS=Other
         ARIADNE_HOME="$TEST_ROOT/home/.ariadne"
         mkdir -p "$ARIADNE_HOME"
-        # shellcheck disable=SC2329
+        # The daemon stop helper calls this stand-in.
+        # shellcheck disable=SC2329,SC2317
         kill() {
             printf '%s\n' "$*" >> "$TEST_ROOT/kills"
             [ "${1:-}" = -0 ] && return 1

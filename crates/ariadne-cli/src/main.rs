@@ -25,6 +25,7 @@ mod error;
 mod hosts;
 mod output;
 mod telemetry;
+mod update;
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -203,6 +204,16 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
         Command::Host {
             command: HostCommand::Rm { name },
         } => hosts::remove(&client, &name, format).await,
+        Command::Update { command } => {
+            return update::run(
+                command,
+                cli.host.as_deref(),
+                cli.endpoint.as_deref(),
+                &client,
+                format,
+            )
+            .await;
+        }
         Command::Version => commands::version(&client, format).await,
         Command::Completions {
             shell,
