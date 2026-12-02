@@ -55,7 +55,9 @@ Out: the columns and their gates (030), the model catalog the sizing reads
    `skill_tests/operate.rs::each_orchestration_step_that_asks_names_the_question_tool_and_not_turn_text`,
    which checks each step alone).
    It asks one question
-   at a time, and waits for the answer before it asks the next one. Each
+   in each call of the tool. The answer is the tool result: it reads the
+   answer and asks the next question in the same turn, and no text tells it
+   to end the turn after an answer. Each
    question names its position, such as "Question 2 of 3"; gives the context
    the user needs, with no earlier turn required; lists two or more labeled
    options and what each one causes; gives a recommendation with one reason;

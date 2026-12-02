@@ -128,9 +128,13 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
         "Where the rebase or the merge stops on a conflict, follow `conflict-resolution`.",
         "Its document is `../conflict-resolution/SKILL.md`, relative to the directory of this one.",
         "Only after that rebase or merge, squash the branch into one commit.",
+        "First note the head revision with `git rev-parse HEAD`.",
         "git reset --soft \"$(git merge-base <upstream> HEAD)\" && git commit",
         "Take the subject from the repository's commit convention.",
         "Write a body of up to three sentences on what changed and why. Write no other line.",
+        "Where the squash commit fails, restore the noted revision with `git reset --soft <noted revision>`.",
+        "For a hook failure, follow `Where a failure goes`.",
+        "For any other commit failure, return the work with the cause as the return report.",
         "git diff --stat <upstream> HEAD",
         "git push <remote> HEAD:<base>",
         "The hooks run the checks. Start one push.",
@@ -178,6 +182,7 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
     for never in [
         "Never change a file of the task, except to resolve a conflict in step 2.",
         "Never commit anything but the merge of step 2 and the squash.",
+        "Never run `git reset --hard` in a merge.",
         "Never run a check that the push hook runs, except the checks that `conflict-resolution` runs in step 2.",
     ] {
         assert!(text.contains(never), "the merge skill does not say {never}");
@@ -213,7 +218,7 @@ fn the_merge_skill_lands_in_order_and_no_skill_merges_a_request_itself() {
 fn the_merge_supplement_holds_the_step_calls_the_skill_dropped() {
     let agent = unwrapped(skill_supplement("merge", ariadne_core::Seat::Agent).unwrap());
     for rule in [
-        "Pass the work with `complete_step`, with the report and that sha as `merge_commit`.",
+        "Pass the work with `complete_step`, with the report in `reason` and that sha as `merge_commit`.",
         "On a failed check of a task file, call `fail_step` with the check's output as the return report.",
     ] {
         assert!(agent.contains(rule), "the merge supplement and {rule}");
@@ -600,8 +605,10 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
         "Ask each question with the question tool, not in turn text.",
-        "Ask one question in a turn, then stop and wait for the answer.",
-        "Ask the next question only after the answer.",
+        "Ask one question in each call of the tool.",
+        "The answer of the tool is the tool result.",
+        "Read the answer and go on in the same turn.",
+        "Ask the next question after the answer.",
         "Put no second question in the context or in the options.",
         "A title with its position, for example \"Question 2 of 3: <topic>\".",
         "Ask only where the answer changes what gets built.",
@@ -614,12 +621,15 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
         "Give each option its consequence.",
         "Put the recommended option first. End its label with \"(Recommended)\", and give the reason in its description.",
         "Answer the user and each agent.",
-        "\"Two short questions fit in one turn.\" -> Ask one; the user answers each one with its full context.",
+        "\"Two short questions fit in one call.\" -> Ask one; the user answers each one with its full context.",
     ] {
         assert!(
             prompt.contains(phrase),
             "the orchestration skill and \"{phrase}\": {prompt}"
         );
+    }
+    for gone in ["then stop", "wait for the answer", "end the turn"] {
+        assert!(!prompt.contains(gone), "{gone}: {prompt}");
     }
     assert!(
         !prompt.contains("numbered list"),

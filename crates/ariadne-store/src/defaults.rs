@@ -484,11 +484,13 @@ const ORCHESTRATOR_SYSTEM_PROMPT: &str = r#"Never write code. Plan the goal with
 const AGENT_SYSTEM_PROMPT: &str = r#"Work only in the task's worktree, on its branch. Do only the work of your current column. Read its skills first.
 - Call `complete_step` when your work is done, to send the report and pass the work.
 - Call `fail_step` when the previous column must fix something, to return the work.
+- Put the report of both calls in `reason`.
 - Call `fail_task` when nobody can do the task as written.
 - Call `get_task` for a missing value.
+- End a turn only with a step call, a blocker post or a question. A turn with none of them stalls the task.
 - Never pass `--no-verify` or `-n` to git. When a hook refuses a commit, fix the cause and commit again.
 - After three failed attempts at one fix, stop. Post the attempts and the suspected cause to the orchestrator, or call `fail_task`. A post can be refused. The refusal gives the reason.
-- The requester is the orchestrator. Reach it with `post_to_session`. A stage is a column. The report is the column report. An update is news."#;
+- The requester is the orchestrator. Reach it with `post_to_session`. Put the text of a post in `body`. A stage is a column. The report is the column report. An update is news."#;
 
 /// First briefing of a column's agent: the task, the column, the values its
 /// commands act on, and what the column before it said.
@@ -888,8 +890,9 @@ pub(crate) mod tests {
         const KIND_TOTAL: usize = 1500;
         // Every seat text, every kind and the three pull request texts. It
         // rose from 3400 to 3600 with the agent seat text, for the line that
-        // binds the plain words of a shipped skill (006 rule 21).
-        const GRAND_TOTAL: usize = 3600;
+        // binds the plain words of a shipped skill (006 rule 21), and to 3800 with
+        // the turn-end rule and the field names of the step calls (006 rule 3).
+        const GRAND_TOTAL: usize = 3800;
 
         // A cap per seat. The orchestrator's carried its playbook up to
         // 1750; the playbook is the `orchestration` skill now, and 200 holds
@@ -898,9 +901,12 @@ pub(crate) mod tests {
         // each in 400. The agent's rose to 950 for the line that binds the
         // plain words of a shipped skill to Ariadne (006 rule 21): that line
         // is what lets `code-review` and `architecture-review` drop every
-        // Ariadne word, so it is paid once per seat rather than per skill.
+        // Ariadne word, so it is paid once per seat rather than per skill. It rose
+        // to 1000 for the turn-end rule and the `reason` and `body` field
+        // names: a model that guesses a field or ends a turn with no call
+        // stalls the task or burns a refused call.
         let system_cap = |seat: Seat| match seat {
-            Seat::Agent => 950,
+            Seat::Agent => 1000,
             Seat::Orchestrator => 200,
             Seat::Reviewer => 400,
             Seat::Keeper => 400,
@@ -1241,7 +1247,7 @@ pub(crate) mod tests {
 
     /// The one task seat text names what the three calls that move a task
     /// are for, and the hook rule: the rules no column's skill is allowed to
-    /// take away. When a turn ends is the calls' own descriptions to say.
+    /// take away. The turn-end rule is here too, beside the field of the report.
     #[test]
     fn the_agent_seat_text_moves_the_task_with_the_two_step_calls() {
         let agent = default_system_prompt(Seat::Agent);
@@ -1290,11 +1296,13 @@ pub(crate) mod tests {
             "Work only in the task's worktree, on its branch. Do only the work of your current column. Read its skills first.\n\
              - Call `complete_step` when your work is done, to send the report and pass the work.\n\
              - Call `fail_step` when the previous column must fix something, to return the work.\n\
+             - Put the report of both calls in `reason`.\n\
              - Call `fail_task` when nobody can do the task as written.\n\
              - Call `get_task` for a missing value.\n\
+             - End a turn only with a step call, a blocker post or a question. A turn with none of them stalls the task.\n\
              - Never pass `--no-verify` or `-n` to git. When a hook refuses a commit, fix the cause and commit again.\n\
              - After three failed attempts at one fix, stop. Post the attempts and the suspected cause to the orchestrator, or call `fail_task`. A post can be refused. The refusal gives the reason.\n\
-             - The requester is the orchestrator. Reach it with `post_to_session`. A stage is a column. The report is the column report. An update is news."
+             - The requester is the orchestrator. Reach it with `post_to_session`. Put the text of a post in `body`. A stage is a column. The report is the column report. An update is news."
         );
         assert_eq!(
             default_system_prompt(Seat::Reviewer),

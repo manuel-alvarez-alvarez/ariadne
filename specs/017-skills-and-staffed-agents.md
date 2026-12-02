@@ -188,6 +188,15 @@ written into the system prompt (006), and the lifecycle the seats sit in
     then continues with that pick.
     It uses independent expected values and public-interface assertions that
     detect a breach of every required part of the claim.
+    On a return from review it searches the code, tests and documents for each
+    finding's pattern. It fixes each finding and each instance in the task
+    scope, and reports excluded instances to the requester. It reads each test
+    that a document cites as proof and confirms that the test exists and
+    asserts the claim. A criterion with no proof is not done on any path, structure and prose
+    included: it fixes the
+    criterion or reports the blocker, and never passes it as an open concern.
+    Its check step runs the tests of the files it touched whole and each
+    check the repository runs before a push.
     It runs each touched test file whole after focused checks.
     It writes the simplest code that meets the criteria in its build step.
     It refers prose-only tasks to `documentation` and checks prose changed with code.
@@ -217,8 +226,9 @@ written into the system prompt (006), and the lifecycle the seats sit in
     where it covers the reviewed revision — `architecture-review` the
     report's, `pr-reviewer` only checks passed in this round at the
     reviewed sha, and `code-review`
-    a reported result for a check outside the files the diff changes
-    alone, since it runs those files' tests, lint and format check itself
+    a reported result for a check it cannot run here alone, since it
+    runs the tests of the files the diff changes and each check the
+    repository runs before a push itself
     (006 rule 6) — reads outside the diff only to judge a risk it can
     name, and edits no file.
 
@@ -255,8 +265,11 @@ written into the system prompt (006), and the lifecycle the seats sit in
     gives one pass or fail line per `## Criteria` number in one literal
     verdict shape, and judges the diff against `## Out of scope`. On a
     later round it reads the diff since its reviewed revision for new
-    findings and judges every criterion on the whole change. The ticket
-    is its contract: it judges the ticket as it reads now, passes a
+    findings and judges every criterion on the whole change. It leaves a
+    criterion not judged only where its check cannot run, and names why.
+    It returns the work with every must-fix finding of the round, and its
+    search for the pattern of a finding covers the code, the tests and the
+    documents. The ticket is its contract: it judges the ticket as it reads now, passes a
     criterion about an event outside the repository on the report's
     record of it, and treats a request no criterion holds as no
     finding, sent to the requester — the reviewer cannot read the
@@ -597,6 +610,12 @@ written into the system prompt (006), and the lifecycle the seats sit in
   unverified, optional findings capped at five, the scope pinned to the
   diff, and no file edited
   (`skill_tests/review.rs::every_review_skill_states_the_shared_rules_in_the_same_words`).
+- `code-review` judges every criterion before the verdict, leaves one not
+  judged only where its check cannot run, returns every must-fix finding of
+  the round, searches the code, the tests and the documents for the pattern
+  of a finding, and runs the tests of the changed files and each check the
+  repository runs before a push
+  (`skill_tests/review.rs::the_review_skill_reviews_in_place_and_ends_on_a_step_call`).
 - `code-review` judges a spec change and a hot-path change by their lenses
   (`skill_tests/review.rs::the_review_skill_judges_a_spec_and_a_hot_path_by_their_lenses`),
   and `architecture-review` adds one line to the one verdict of its

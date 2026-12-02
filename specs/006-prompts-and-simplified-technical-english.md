@@ -102,8 +102,10 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    and your instructions are the briefing (rule 21). The `agent` seat text is the one text every column's agent
    runs under: work in the task's worktree and on the current column, read
    its skills, what `complete_step`, `fail_step` and `fail_task` are for,
-   when to call `get_task`, the ban on `--no-verify` and `-n`, and the ties
-   of rule 21. What a column does — build,
+   when to call `get_task`, the `reason` field of the report in
+   `complete_step` and `fail_step`, that a turn ends only with a step call, a
+   blocker post or a question and that a turn with none of them stalls the
+   task, the ban on `--no-verify` and `-n`, and the ties of rule 21. What a column does — build,
    review, merge, keep a request — is its skill's to say. The `reviewer` seat
    text is the pull request review session's (029 rule 5).
    It states the explicit ask, all authors, no required GitHub assignment, and drafts (029 rule 1).
@@ -165,7 +167,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
      of each seat whose skills say it (rule 21), and one tie for each word
      in each seat:
      - the agent seat text: the requester is the orchestrator, reached with
-       `post_to_session`, a stage is a column, the report is the column
+       `post_to_session` with the text of a post in `body`, a stage is a column, the report is the column
        report, `complete_step` sends the report and passes the work,
        `fail_step` returns the work, and an update is news. Its
        `merge` supplement ties the primary checkout to the `Repo:` path,
@@ -211,10 +213,11 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    call (rule 5). `code-review` names
    the report and the return report by name, and restates no field
    of either. It reads the report as unverified claims before it
-   pins the scope to the diff, then runs the tests, the lint and the
-   format check of the files the diff changes itself, once for the
-   verdict. It is an independent gate, not an audit of the report: a
-   reported result stands only for a check outside those files, and only
+   pins the scope to the diff, then runs the tests of the files the diff
+   changes, and each check the repository runs before a push, itself. It
+   runs the tests once for the verdict. It is an independent gate, not an
+   audit of the report: a reported result stands only for a check it
+   cannot run here, and only
    where the report names its command, the reviewed revision and the
    result; the skill never reruns a check whose result it already holds.
    Evidence never replaces code inspection, acceptance review or
@@ -599,6 +602,12 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   (`defaults.rs::size_caps_hold`).
 - The seat texts and the briefings the agreed text gives ship word for word
   (`defaults.rs::the_agreed_texts_ship_word_for_word`).
+- The agent seat text names `reason` as the field of the report, `body` as
+  the field of a post, and the three ends of a turn
+  (`defaults.rs::the_agreed_texts_ship_word_for_word`,
+  `skill_tests/template.rs::the_agent_seat_text_binds_each_plain_word_to_ariadne`).
+  The merge supplement names `reason` for its report
+  (`skill_tests/operate.rs::the_merge_supplement_holds_the_step_calls_the_skill_dropped`).
 - A rule is stated in exactly one briefing
   (`skill_tests/template.rs::each_rule_is_stated_in_exactly_one_briefing`,
   `::a_seat_rule_is_stated_in_its_own_prompt_alone`), and no default repeats
