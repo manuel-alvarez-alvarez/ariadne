@@ -293,11 +293,7 @@ pub(super) async fn run(
             }
             // The pushes of a queue are done: read the digest again, to see
             // that they landed (041 rule 37).
-            if pushes.queue.is_empty()
-                && pushes.verify
-                && pushes.failed.is_empty()
-                && pusher.digest.supported()
-            {
+            if pushes.queue.is_empty() && pushes.verify && pusher.digest.supported() {
                 pushes.verify = false;
                 pushes.queue.push_back(Push::Drift(true));
             }
@@ -491,6 +487,13 @@ impl Pushes {
                         }
                     }
                     items.retain(|item| !matches!(item, Push::Repositories(Scope::Ids(ids)) if ids.is_empty()));
+                    // A failed push belongs to the retry timer.
+                    items.retain(|item| {
+                        !self
+                            .failed
+                            .iter()
+                            .any(|(failed, _)| failed.item() == item.item())
+                    });
                     if items.is_empty() {
                         self.after_drift = false;
                     } else if after_push && self.after_drift {
@@ -530,7 +533,9 @@ impl Pushes {
             self.supersede(&learned);
             self.queue.push_front(learned);
         }
-        if result.is_ok() && !pusher.pending_restart && pusher.digest.supported() {
+        // The read of a restart that waits is no push that needs a check.
+        let restart_read = pusher.pending_restart && matches!(push, Push::Config);
+        if result.is_ok() && !restart_read && pusher.digest.supported() {
             self.verify = true;
         }
         match result {

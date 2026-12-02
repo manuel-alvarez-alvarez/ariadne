@@ -3491,3 +3491,62 @@ async fn a_repair_that_does_not_hold_waits_for_the_timed_read() {
     assert_eq!(sync_of(&local).await.state, SyncState::Pending);
     local.state.hosts.shutdown().await;
 }
+
+/// A push that lands while the host waits for a restart is checked with a
+/// digest read, like any other.
+#[tokio::test]
+async fn a_push_is_checked_while_a_restart_waits() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let source = local.launcher.cfg.root.join("config.toml");
+    let hosts = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        format!("[[acp_agents]]\nid = \"portable-x\"\ncommand = [\"sh\"]\n{hosts}"),
+    )
+    .unwrap();
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host waits for a restart", || async {
+        sync_of(&local).await.state == SyncState::PendingRestart
+    })
+    .await;
+    // The timed read is 30 seconds away: listen for any read that is due.
+    tokio::time::sleep(QUIET).await;
+    let reads = spy.count("GET /v1/sync/digest");
+    create_workflow(&local, "after", "words").await;
+    eventually(TIMEOUT, "the workflow on the host", || async {
+        workflow_on(&far, "after").await.is_some()
+    })
+    .await;
+    eventually(TIMEOUT, "the digest read after the push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A push that lands while another push has failed is checked too, and the
+/// failed one is left to its retry timer.
+#[tokio::test]
+async fn a_push_is_checked_while_another_push_has_failed() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&local, "bad", "words").await;
+    *spy.refuse.lock().unwrap() = Some("/v1/workflows/bad".into());
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the failed push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    let reads = spy.count("GET /v1/sync/digest");
+    create_workflow(&local, "good", "words").await;
+    eventually(TIMEOUT, "the workflow on the host", || async {
+        workflow_on(&far, "good").await.is_some()
+    })
+    .await;
+    eventually(TIMEOUT, "the digest read after the push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    assert_eq!(sync_of(&local).await.state, SyncState::Failed);
+    local.state.hosts.shutdown().await;
+}

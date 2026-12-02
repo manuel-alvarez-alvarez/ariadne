@@ -522,7 +522,9 @@ marks of its part. The last of the three build tasks to land also sets
   and `::a_host_only_item_is_not_touched`.
 - Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval`,
   `::a_repair_after_a_differing_digest_is_read_again_and_holds` and
-  `::a_repair_that_does_not_hold_waits_for_the_timed_read`.
+  `::a_repair_that_does_not_hold_waits_for_the_timed_read`,
+  `::a_push_is_checked_while_a_restart_waits` and
+  `::a_push_is_checked_while_another_push_has_failed`.
 - Rule 38: `host_sync.rs::matching_digests_are_in_sync`.
 - Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
   `pending_restart`: the read of `GET /v1/config/sync` with each digest
