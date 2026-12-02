@@ -3765,3 +3765,102 @@ async fn a_created_repository_that_the_host_clones_reads_the_list_once() {
     assert_eq!(spy.count("GET /v1/repositories"), 1, "{:?}", spy.writes());
     local.state.hosts.shutdown().await;
 }
+
+/// A deletion that waits for its retry behind another held retry is
+/// checked against the local state when it runs: a workflow made again in
+/// the meantime goes to the host, and is never deleted there (037 rule 25).
+#[tokio::test]
+async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    create_workflow(&local, "first", "one").await;
+    create_workflow(&local, "gone", "one").await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    // A repository of the host defaults to each workflow, so the host
+    // refuses to delete either.
+    let mut users = Vec::new();
+    for name in ["first", "gone"] {
+        let repository = plain_repository(&far, &format!("uses-{name}")).await;
+        let _: RepositoryDto = far
+            .json(
+                put_json(
+                    &format!("/v1/repositories/{}", repository.id),
+                    json!({"default_workflow": name}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        users.push(repository);
+    }
+    for name in ["first", "gone"] {
+        let (status, _) = local.send(delete(&format!("/v1/workflows/{name}"))).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    eventually(TIMEOUT, "both deletions refused", || async {
+        let answered = gate.answered.lock().unwrap();
+        answered
+            .iter()
+            .any(|seen| seen == "DELETE /v1/workflows/first")
+            && answered
+                .iter()
+                .any(|seen| seen == "DELETE /v1/workflows/gone")
+    })
+    .await;
+    // The retry of the first deletion waits at the host. The second waits
+    // behind it in the same round.
+    gate.hold_only(&["DELETE /v1/workflows/first"]);
+    eventually(TIMEOUT, "the retry of the first deletion held", || async {
+        gate.held_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|seen| seen == "DELETE /v1/workflows/first")
+    })
+    .await;
+    // The host would now take the second deletion, and the workflow is made
+    // again here.
+    let _: RepositoryDto = far
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", users[1].id),
+                json!({"default_workflow": "develop-review-merge"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let deletes_before = gate
+        .answered
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| *seen == "DELETE /v1/workflows/gone")
+        .count();
+    create_workflow(&local, "gone", "two").await;
+    gate.release();
+
+    eventually(TIMEOUT, "the workflow made again on the host", || async {
+        workflow_on(&far, "gone")
+            .await
+            .is_some_and(|item| item.document == flow("gone", "two"))
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    let deletes_after = gate
+        .answered
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| *seen == "DELETE /v1/workflows/gone")
+        .count();
+    assert_eq!(
+        deletes_after, deletes_before,
+        "the host deleted the workflow made again"
+    );
+    assert!(workflow_on(&far, "gone").await.is_some());
+    local.state.hosts.shutdown().await;
+}

@@ -538,7 +538,8 @@ marks of its part. The last of the three build tasks to land also sets
   read is in `Pusher::drift_pushes`.
 - 037 rule 25 for a retry of part B: `host_sync.rs::a_repository_retry_that_cannot_read_the_store_stays_failed`.
 - Rule 41: `host_sync.rs::a_queued_skill_deletion_reaches_the_host_after_recovery`,
-  `::a_workflow_made_again_supersedes_its_queued_deletion`
+  `::a_workflow_made_again_supersedes_its_queued_deletion`,
+  `::a_deletion_retry_after_the_item_is_made_again_writes_the_item`
   and `::a_change_made_on_the_host_is_pushed_again_within_the_interval`
   (a workflow deleted on the host is pushed again).
 

@@ -527,7 +527,14 @@ impl Pushes {
         // value of its time. The item is read again, so no old value goes
         // over a newer one.
         let push = match pusher.fresh(push.clone()).await {
-            Ok(Some(push)) => push,
+            Ok(Some(fresh)) => {
+                // A deletion that the item made again superseded is spent.
+                if push.is_deletion() && !fresh.is_deletion() {
+                    self.pending_deletions
+                        .retain(|pending| pending.item() != fresh.item());
+                }
+                fresh
+            }
             Ok(None) => return,
             Err(error) => {
                 self.fail(pusher, push, error);
@@ -943,6 +950,41 @@ impl Pusher<'_> {
                 Push::Tunnel(store.forge_settings().await.map_err(read)?.tunnel_enabled)
             }
             Push::Ai(_) => Push::Ai(self.ai_choice().await?),
+            // A deletion holds only while the item is still gone. An item
+            // made again supersedes it (037 rule 25): its current value goes.
+            Push::SkillDeleted(name) => match gone(store.get_skill(&name).await).map_err(read)? {
+                Some(row) => Push::Skill(skill_dto(row)),
+                None => Push::SkillDeleted(name),
+            },
+            Push::WorkflowDeleted(name) => {
+                match gone(store.get_workflow(&name).await).map_err(read)? {
+                    Some(row) => Push::Workflow(workflow_dto(row)),
+                    None => Push::WorkflowDeleted(name),
+                }
+            }
+            Push::DashboardDeleted(name) => {
+                match gone(store.get_dashboard(&name).await).map_err(read)? {
+                    Some(row) => Push::Dashboard(dashboard_dto(row)),
+                    None => Push::DashboardDeleted(name),
+                }
+            }
+            Push::LearnedDeleted(old) => {
+                let again = store
+                    .list_learned_permissions(Some(&old.repository_id))
+                    .await
+                    .map_err(read)?
+                    .into_iter()
+                    .map(learned_permission_dto)
+                    .find(|row| {
+                        row.tool_name == old.tool_name
+                            && row.level == old.level
+                            && row.key == old.key
+                    });
+                match again {
+                    Some(row) => Push::Learned(row),
+                    None => Push::LearnedDeleted(old),
+                }
+            }
             other => other,
         }))
     }
