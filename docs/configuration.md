@@ -337,6 +337,12 @@ The rules are in [spec 037, rule 119](../specs/037-hosts.md).
   stays `ready`. A host refuses a push it would refuse from you: for example,
   it keeps a skill that one of its own workflows still names.
 
+A host that has `GET /v1/sync/digest` gets only the items that differ from
+the source, and a setting that someone changes on the host by hand gets the
+source value again within 60 seconds. A host that has no digest gets every
+item when it becomes `ready`. The rules are in
+[spec 041, part B](../specs/041-daemon-link.md).
+
 The daemon also sends portable configuration from its `config.toml` and explicit agent flags.
 This includes `[host_limits]` and `ai_failure_diagnosis`.
 Host checks detect later changes automatically.

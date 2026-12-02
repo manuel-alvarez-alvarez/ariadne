@@ -65,6 +65,7 @@ pub(super) mod agents {
             .store
             .update_agent_config(&id, req.extra_flags)
             .await?;
+        state.hosts.config_changed();
         Ok(Json(AgentConfigDto {
             agent_id: config.agent_id.clone(),
             extra_flags: config.extra_flags(),

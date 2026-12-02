@@ -53,7 +53,7 @@ pub(super) async fn check_host(
             )));
         }
     };
-    let client = crate::hosts::client_for(&endpoint);
+    let client = state.hosts.client(host, &endpoint);
     let unanswered = |error: ariadne_client::ClientError| {
         ApiError::new(
             StatusCode::BAD_GATEWAY,
@@ -462,7 +462,7 @@ pub(super) fn far_client(state: &AppState, host: &str) -> ApiResult<ariadne_clie
             format!("{:?}", dto.status).to_lowercase()
         ))
     })?;
-    Ok(crate::hosts::client_for(&endpoint))
+    Ok(state.hosts.client(host, &endpoint))
 }
 
 async fn check_unsent_host(state: &AppState, task: &Task) -> ApiResult<()> {
