@@ -1821,6 +1821,9 @@ async fn a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay() {
     // A task with no held frame: fresh once a catch-up is over.
     let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
     let (legacy, made) = held_send(&p, &goal, "Held frame").await;
+    // The recovery read of the send waits too: it would clear the stale flag
+    // before the assertion below. `release` lets it and the create go.
+    p.front.hold_before("find task");
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
