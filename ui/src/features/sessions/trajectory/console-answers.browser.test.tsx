@@ -171,8 +171,10 @@ it("opens the tab of a subagent's permission from the waiting row, and shows its
   ])
   const read = holdBack()
   replies.held["/trajectory"] = read.wait
+  // The session's own lane holds a call of the same tool call id.
+  const twin = aToolStep(turn.id, { tool_call_id: permission.tool_call_id })
   mountConsole(
-    aSnapshot([{ ...turn, steps: [subagent], attention: [permission] }], {
+    aSnapshot([{ ...turn, steps: [twin, subagent], attention: [permission] }], {
       subagents: [subagent],
     }),
     "running",

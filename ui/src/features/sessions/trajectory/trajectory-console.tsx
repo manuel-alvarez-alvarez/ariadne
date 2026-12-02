@@ -1071,18 +1071,34 @@ function TrajectoryPane({
     })
   }
 
-  /** The tool call a permission asks about, in its turn. */
+  /**
+   * The tool call a permission asks about: the call linked to it, else the
+   * call of its tool call id in its own turn and lane. Main and a subagent
+   * can share a tool call id.
+   */
   function callOfPermission(step: PermissionStep | undefined) {
     if (!step) return undefined
-    const calls = state.turns.flatMap((turn) =>
-      [
+    const lane = step.lane !== "main" ? step.lane : (step.subagent?.id ?? "main")
+    // The turn of the request, as the transcript draws it: its own turn, or
+    // the turn that holds it in its attention.
+    const asking = new Set([step.turn_id])
+    for (const turn of state.turns)
+      if (turn.attention.some((one) => one.id === step.id)) asking.add(turn.id)
+    const calls = state.turns
+      .flatMap((turn) => [
         ...turn.steps,
         ...(state.pages[turn.id]?.steps ?? []),
         ...(laneData?.turns.find((one) => one.id === turn.id)?.steps ?? []),
         ...(laneData?.pages[turn.id]?.steps ?? []),
-      ].filter((one) => one.type === "tool_call" && one.tool_call_id === step.tool_call_id),
+      ])
+      .filter((one) => one.type === "tool_call")
+    return (
+      calls.find((one) => one.permission === step.id) ??
+      calls.findLast(
+        (one) =>
+          one.tool_call_id === step.tool_call_id && asking.has(one.turn_id) && one.lane === lane,
+      )
     )
-    return calls.find((one) => one.turn_id === step.turn_id) ?? calls.at(-1)
   }
 
   /**

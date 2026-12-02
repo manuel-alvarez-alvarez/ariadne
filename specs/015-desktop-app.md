@@ -1943,7 +1943,9 @@ history and the `?` overlay (rules 120 to 124).
     is open. While its run is closed, the call and the picker are in the fold,
     and showing the request (the waiting row, a click on it, or the first
     answer key) opens the run, in main and in a subagent tab
-    (`trajectory/permission-block.tsx`). The picker has a
+    (`trajectory/permission-block.tsx`). The call is the one linked to the
+    permission, else the one of its tool call id in its own turn and lane
+    (`ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::opens the tab of a subagent's permission from the waiting row, and shows its call once the tab has loaded`). The picker has a
     top rule `◇ permission` in the warning colour, then the question, then
     the exact call it allows, bold and whole, the reason of the AI where it
     gave one, and the numbered options. An option whose answer lasts after
