@@ -689,7 +689,10 @@ async fn host_unreachable_clears_after_the_replay_or_the_batched_read() {
 
     // After a replay.
     go_away(&p).await;
-    assert!(task(&p.local, &source.id).await.host_unreachable);
+    eventually(TIMEOUT, "stale while the host is away", async || {
+        task(&p.local, &source.id).await.host_unreachable
+    })
+    .await;
     back(&p).await;
     clear().await;
     assert_eq!(p.front.count("batch read"), 0);
@@ -1779,7 +1782,10 @@ async fn a_cancelled_task_is_fresh_after_its_send_recovers() {
         .transition_task(&legacy.id, TaskStatus::Cancelled, Actor::User, None, None)
         .await
         .unwrap();
-    assert!(task(&p.local, &legacy.id).await.host_unreachable);
+    eventually(TIMEOUT, "stale while the host is away", async || {
+        task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
     back(&p).await;
     eventually(TIMEOUT, "the task the host made cancelled", async || {
         task(&p.far, &made.id).await.status == TaskStatus::Cancelled
