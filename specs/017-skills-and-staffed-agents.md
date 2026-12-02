@@ -191,7 +191,8 @@ written into the system prompt (006), and the lifecycle the seats sit in
     On a return from review it fixes each finding and each other instance of
     its pattern in the code, the tests and the documents. It reads each test
     that a document cites as proof and confirms that the test exists and
-    asserts the claim. A criterion with no proof is not done: it fixes the
+    asserts the claim. A criterion with no proof is not done on any path, structure and prose
+    included: it fixes the
     criterion or reports the blocker, and never passes it as an open concern.
     Its check step runs the tests of the files it touched whole and each
     check the repository runs before a push.

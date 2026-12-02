@@ -208,7 +208,7 @@ fn coding_routes_changes_and_proves_each_claim() {
         "Examples include a spec, manual or index where the repository keeps them.",
         "Run each test file you touched whole.",
         "Run each check the repository runs before a push.",
-        "A criterion with no proof is not done. Fix it, or report the blocker to the requester. Never pass it as an open concern.",
+        "A criterion with no proof is not done, on every path. Fix it, or report the blocker to the requester. Never pass it as an open concern.",
         "Where a document cites a test as proof, read that test. Confirm that it exists and asserts the claim.",
         "On a return from review, fix each finding. Also fix each other instance of its pattern. Search the code, the tests and the documents for it.",
         "Take expected values from an independent source. Never recompute the answer in the assertion.",
@@ -232,6 +232,11 @@ fn coding_routes_changes_and_proves_each_claim() {
             < steps.find("write a failing test first").unwrap()
     );
     assert!(steps.contains("Write the simplest code that meets the criteria."));
+    // The gate sits in the report step, which the structure and prose paths
+    // do not skip.
+    assert!(
+        steps.find("Send the report.").unwrap() < steps.find("A criterion with no proof").unwrap()
+    );
     let tests = coding
         .split_once("### Tests")
         .unwrap()

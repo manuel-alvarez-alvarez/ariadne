@@ -43,11 +43,7 @@ Use `documentation` for a prose-only task.
    predicted reason. Write the simplest code that meets the criteria.
    Build the code that turns it green. Repeat for every behavior change.
 
-   A criterion with no proof is not done. Fix it, or report the blocker to
-   the requester. Never pass it as an open concern.
-
-   Done when every behavior change has meaningful proof and no criterion
-   lacks proof.
+   Done when every behavior change has meaningful proof.
 7. In the same commit, change each document that a repository rule binds to
    your code. Examples include a spec, manual or index where the repository
    keeps them.
@@ -69,7 +65,10 @@ Use `documentation` for a prose-only task.
 10. Send the report. End it with one line per
    Criteria number and the proof for that criterion.
 
-   Done when the report has been submitted.
+   A criterion with no proof is not done, on every path. Fix it, or report
+   the blocker to the requester. Never pass it as an open concern.
+
+   Done when the report has been submitted and no criterion lacks proof.
 
 ### Refactoring path
 
