@@ -116,7 +116,7 @@ fn serve(host: &Harness, listener: tokio::net::TcpListener, wire: &Wire) {
 
 /// A source whose host `far` is `endpoint`. Its hosts are not started.
 async fn source(endpoint: &str) -> (Harness, tempfile::TempDir) {
-    source_on_bus(endpoint, None, RUNS_OUT / 10).await
+    source_on_bus(endpoint, None, RUNS_OUT / 10, SETTLE).await
 }
 
 /// [`source`] with a bus that buffers `capacity` events, where one is given.
@@ -124,6 +124,7 @@ async fn source_on_bus(
     endpoint: &str,
     capacity: Option<usize>,
     host_check: Duration,
+    settle: Duration,
 ) -> (Harness, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
@@ -144,7 +145,7 @@ async fn source_on_bus(
     let h = builder
         .timeouts(Timeouts {
             host_sync_retry: SETTLE,
-            fleet_settle: SETTLE,
+            fleet_settle: settle,
             host_unanswered: TIMEOUT,
             host_check,
             ..Timeouts::default()
@@ -960,12 +961,20 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
 /// A source on a bus that buffers two events, with its host in sync, and
 /// the host behind its wire.
 async fn lagging_pair(host_check: Duration) -> (Harness, Harness, Wire, tempfile::TempDir) {
+    // A settle far inside the quiet listen: a push that a lag causes would
+    // come within it.
     let host = harness().ai_permissions_hardware(roomy_hardware()).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let wire = Wire::default();
     serve(&host, listener, &wire);
-    let (source, dir) = source_on_bus(&format!("http://{address}"), Some(2), host_check).await;
+    let (source, dir) = source_on_bus(
+        &format!("http://{address}"),
+        Some(2),
+        host_check,
+        QUIET / 10,
+    )
+    .await;
     (host, source, wire, dir)
 }
 
@@ -977,18 +986,6 @@ async fn make_the_pusher_lag(source: &Harness) {
     for _ in 0..10 {
         source.bus.host_updated(far.clone());
     }
-}
-
-/// Listen for `window`, and fail where `check` fails at any time in it.
-async fn quiet_for(window: Duration, mut check: impl FnMut()) {
-    let _ = tokio::time::timeout(window, async {
-        loop {
-            check();
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await;
-    check();
 }
 
 async fn until_in_sync(host: &Harness) {
@@ -1010,7 +1007,7 @@ async fn a_lag_with_no_ready_or_content_change_sends_no_push() {
     // The sync state of the host can still move on its own, and that is a
     // change of the content with a new revision. A push of the same revision
     // twice is the one a lag must not cause.
-    quiet_for(SETTLE * 3, || {
+    assert_quiet(async || {
         let revisions: Vec<i64> = wire
             .bodies()
             .iter()
@@ -1046,7 +1043,7 @@ async fn a_host_that_stays_unsupported_through_a_lag_is_not_asked_again() {
     source.state.hosts.start();
     eventually(TIMEOUT, "the refused push", || async { wire.count() == 1 }).await;
     make_the_pusher_lag(&source).await;
-    quiet_for(SETTLE * 3, || {
+    assert_quiet(async || {
         assert_eq!(wire.count(), 1);
         assert_eq!(wire.protocol_reads.load(Ordering::SeqCst), 1);
     })
