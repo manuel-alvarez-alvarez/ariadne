@@ -53,10 +53,12 @@ Use `documentation` for a prose-only task.
 
    Done when no document those rules name disagrees with the code, and each
    cited test exists and asserts its claim.
-8. On a return from review, fix each finding. Also fix each other instance
-   of its pattern. Search the code, the tests and the documents for it.
+8. On a return from review, fix each finding. Search the code, the tests and
+   the documents for its pattern. Fix each other instance in the task scope.
+   Report excluded instances to the requester.
 
-   Done when no instance of a finding's pattern remains.
+   Done when no instance in the task scope remains and excluded instances
+   are reported.
 9. Commit the work in the form below. Run the checks of what you changed at
    the committed revision. Run each test file you touched whole. Run each
    check the repository runs before a push.

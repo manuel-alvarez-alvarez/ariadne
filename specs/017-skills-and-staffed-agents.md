@@ -188,8 +188,9 @@ written into the system prompt (006), and the lifecycle the seats sit in
     then continues with that pick.
     It uses independent expected values and public-interface assertions that
     detect a breach of every required part of the claim.
-    On a return from review it fixes each finding and each other instance of
-    its pattern in the code, the tests and the documents. It reads each test
+    On a return from review it searches the code, tests and documents for each
+    finding's pattern. It fixes each finding and each instance in the task
+    scope, and reports excluded instances to the requester. It reads each test
     that a document cites as proof and confirms that the test exists and
     asserts the claim. A criterion with no proof is not done on any path, structure and prose
     included: it fixes the
