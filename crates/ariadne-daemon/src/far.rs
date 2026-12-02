@@ -1072,16 +1072,16 @@ impl Follower<'_> {
         if !self.current() {
             return Err(Unsent::Left);
         }
-        self.ctx
-            .store
-            .set_far_task(
-                &task.id,
-                far.goal_id.as_deref().unwrap_or_default(),
-                &far.id,
-            )
-            .await?;
         // A host without part A: the send of 037 ends here.
         if self.worker_id.is_none() {
+            self.ctx
+                .store
+                .set_far_task(
+                    &task.id,
+                    far.goal_id.as_deref().unwrap_or_default(),
+                    &far.id,
+                )
+                .await?;
             self.ctx
                 .sending
                 .lock()
@@ -1090,11 +1090,7 @@ impl Follower<'_> {
             self.mirror(&task.id, far).await;
             return Ok(());
         }
-        // A task with a held frame newer than the answer stays stale until
-        // the replay writes it.
-        let covered = self.cover(far);
-        self.write(&task.id, far, covered).await?;
-        self.send_ended(&task.id, covered).await;
+        self.record_answer(&task.id, far).await?;
         // A cancel made here while the send was under way goes to the task
         // the host made. A cancel that lands after this check is due on its
         // own event: the host's status is recorded with the snapshot.
@@ -1103,6 +1099,23 @@ impl Follower<'_> {
         {
             self.cancel_far(&task.id, &far.id).await?;
         }
+        Ok(())
+    }
+
+    /// Record what the host made of the send of legacy far task `task_id`.
+    /// The answer is written before the mapping: each frame that finds the
+    /// mapping comes after the answer, and the version check lets it win
+    /// at the same time too. A frame that came before the mapping is held:
+    /// where it says more than the answer, the send ends with a replay, and
+    /// the task stays stale until then (041, rules 7 and 11).
+    async fn record_answer(&self, task_id: &str, far: &TaskDto) -> Result<(), Unsent> {
+        self.write(task_id, far, false).await?;
+        self.ctx
+            .store
+            .set_far_task(task_id, far.goal_id.as_deref().unwrap_or_default(), &far.id)
+            .await?;
+        let covered = self.cover(far);
+        self.send_ended(task_id, covered).await;
         Ok(())
     }
 

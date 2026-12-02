@@ -165,6 +165,15 @@ impl Follower<'_> {
             }
             self.apply(&frame, guard, false).await?;
         };
+        // A stream that did not resume sends no held frame again: the
+        // position of the hold is of no use any more. A frame that comes
+        // during the batched read and finds no task holds anew, at its own
+        // position (rules 10 and 11).
+        if !link.resumed
+            && let Some(hold) = self.ctx.holds.lock().unwrap().get_mut(self.host)
+        {
+            hold.position = None;
+        }
         let mut kept: Vec<SseEvent> = Vec::new();
         if !link.resumed {
             let read = self.read_open_tasks();
@@ -198,10 +207,9 @@ impl Follower<'_> {
         }
         // The hold after the catch-up: the sends that are over leave it,
         // and with none left it goes. The replay wrote the held frames to the
-        // tasks those sends recorded, or the batched read read them. A
-        // stream that did not resume sent no held frame again: the sends
-        // still under way keep their tasks stale until they end, from
-        // their own look for what the host made (rule 11).
+        // tasks those sends recorded, or the batched read read them. The
+        // sends still under way keep their tasks stale until they end
+        // (rule 11).
         {
             let sending = self.ctx.sending.lock().unwrap();
             let mut holds = self.ctx.holds.lock().unwrap();
@@ -211,8 +219,6 @@ impl Follower<'_> {
                 hold.replay = false;
                 if hold.tasks.is_empty() {
                     holds.remove(self.host);
-                } else if !link.resumed {
-                    hold.position = None;
                 }
             }
         }
@@ -834,26 +840,16 @@ impl Follower<'_> {
             };
             match made.into_iter().next() {
                 Some(far) => {
-                    if store
-                        .set_far_task(
-                            &task_id,
-                            far.goal_id.as_deref().unwrap_or_default(),
-                            &far.id,
-                        )
-                        .await
-                        .is_err()
-                    {
-                        again.push(retry);
-                        continue;
-                    }
                     // The host's status, recorded: a cancel that fails now
                     // is due again on the next try.
-                    let covered = self.cover(&far);
-                    if self.write(&task_id, &far, covered).await.is_err() {
-                        again.push(retry);
-                        continue;
+                    match self.record_answer(&task_id, &far).await {
+                        Ok(()) => {}
+                        Err(Unsent::Left) => return Err(Left),
+                        Err(_) => {
+                            again.push(retry);
+                            continue;
+                        }
                     }
-                    self.send_ended(&task_id, covered).await;
                     if task.status() == TaskStatus::Cancelled && !far.status.is_terminal() {
                         match self.cancel_far(&task_id, &far.id).await {
                             Ok(()) => {}

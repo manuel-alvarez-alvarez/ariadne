@@ -214,6 +214,15 @@ impl Front {
         self.held_before.send_modify(|held| held.push(kind));
     }
 
+    /// Stop holding each request of `kind`, and no other.
+    pub(crate) fn release_kind(&self, kind: &'static str) {
+        self.held.send_modify(|held| held.retain(|k| *k != kind));
+        self.held_before
+            .send_modify(|held| held.retain(|k| *k != kind));
+        self.held_after
+            .send_modify(|held| held.retain(|k| *k != kind));
+    }
+
     pub(crate) fn release(&self) {
         self.held.send_modify(Vec::clear);
         self.held_before.send_modify(Vec::clear);

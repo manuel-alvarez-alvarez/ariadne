@@ -2035,3 +2035,38 @@ async fn a_wait_changed_as_the_answer_was_made_is_replayed() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_frame_held_during_the_batched_read_holds_the_cursor() {
+    let (p, goal) = setup(pair().await).await;
+    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &goal, "Held in the batch").await;
+    // The ring loses the cursor; the next stream reads the open tasks in a
+    // batch, and its send waits on its look for what the host made.
+    p.front.hold_before("find task");
+    lose_the_cursor(&p, async || {}).await;
+    p.front.hold("batch read");
+    uncut(&p).await;
+    eventually(TIMEOUT, "the batched read waits", async || {
+        p.front.waiting() > 0
+    })
+    .await;
+    // A frame of the task that the send made comes during the batch.
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    start_on_far(&p.far, &made.id).await;
+    let held = frame_of(&mut raw, &made.id).await;
+    tokio::time::sleep(QUIET).await;
+    p.front.release_kind("batch read");
+    eventually(TIMEOUT, "the catch-up done", async || {
+        !task(&p.local, &sentinel.id).await.host_unreachable
+    })
+    .await;
+    // The stream opens again before the send ends: from before that frame.
+    cut(&p).await;
+    uncut(&p).await;
+    let after = last_after(&p).expect("a cursor");
+    assert!(seq(&after) < seq(&held), "{after} is not before {held}");
+    p.front.release();
+    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+}
