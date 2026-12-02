@@ -1,7 +1,7 @@
 ---
 id: models-effort-and-pins
 status: current
-updated: 2026-12-01
+updated: 2026-12-02
 areas: [core, api, store, daemon, cli, ui, specs]
 commits: [090c5158, e94647fd, d94042f4, c42ebeee, 305ad2fb, a69b953f, 03f9c8b7]
 tests:
@@ -69,7 +69,9 @@ orchestrator decides (003).
     retry of a failed task — on the new pin, and the session that ran on
     the old pin stays as history (030). A switch moves the
     seat's pin. A same-agent switch moves the pin of the running session and
-    keeps its conversation; a cross-agent switch starts a new session (008).
+    keeps its conversation. A session there with no turn running or owed
+    gets its seat's resume, so it goes on with its work (021 rule 4). A
+    cross-agent switch starts a new session (008).
 12. The registry holds the agents of the shipped ACP registry index that the
     daemon's `PATH` holds — `claude-acp` (command `claude-agent-acp`),
     `codex-acp` (`codex-acp`) and `opencode` (`opencode acp`) among them —
@@ -199,7 +201,9 @@ orchestrator decides (003).
   `::a_switched_orchestrator_moves_the_goals_pin`).
 - A same-agent switch moves the running row's pin, including its effort
   (`switch.rs::a_same_agent_switch_keeps_the_row_and_conversation`,
-  `::a_same_agent_switch_sets_effort_and_clears_the_old_pin`).
+  `::a_same_agent_switch_sets_effort_and_clears_the_old_pin`), and an idle
+  agent there gets its column's resume
+  (`::a_same_agent_switch_tells_an_idle_agent_to_go_on`).
 - The registry lists an installed index agent and a configured agent
   (`acp_discovery.rs::the_api_lists_an_installed_index_agent_and_one_user_agent`),
   and refreshes its cache on demand (`::discovery_refreshes_on_demand`).

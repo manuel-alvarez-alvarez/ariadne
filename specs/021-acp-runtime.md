@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-11-28
+updated: 2026-12-02
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -139,6 +139,12 @@ it leaves nothing to delete.
    itself says. A daemon prompt that is a lifecycle kind, such as a resume
    nudge, also carries its `prompt_kind` (`agent_resume`,
    `orchestrator_resume`); the others carry none.
+   A same-agent switch sends the seat's resume, with its `prompt_kind`, to
+   an agent with no turn running or owed: the orchestrator's resume, or the
+   resume of the column. A turn that runs goes on by itself, and a request's
+   session waits for its next news
+   (`switch.rs::a_same_agent_switch_tells_an_idle_agent_to_go_on`,
+   `::a_same_agent_switch_during_a_turn_precedes_queued_input`).
    The handoff of a model switch (006 rules 14–15) leaves out the session's
    first daemon prompt, which the new session reads in full in its own
    briefing

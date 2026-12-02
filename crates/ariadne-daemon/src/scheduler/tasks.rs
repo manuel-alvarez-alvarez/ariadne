@@ -264,67 +264,14 @@ impl super::Scheduler {
             }
         };
         if !self.store.step_briefed(&entry.id).await? {
-            let seen = transitions[..transitions.len() - 1]
-                .iter()
-                .any(|t| t.to_status == "in_progress" && t.to_step.as_ref() == Some(&step.id));
-            let retry = entry.from_status == "ready"
-                && transitions
-                    .iter()
-                    .any(|t| t.from_status == "failed" && t.to_status == "ready");
-            let reason = entry
-                .reason
-                .as_deref()
-                .or_else(|| {
-                    if retry {
-                        transitions
-                            .iter()
-                            .rev()
-                            .find(|t| t.to_status == "failed")
-                            .and_then(|t| t.reason.as_deref())
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or("");
-            let mut full = !seen;
-            let mut briefing = if seen {
-                let direction = if retry {
-                    "retry"
-                } else if entry.from_step.as_ref().is_some_and(|id| {
-                    steps
-                        .iter()
-                        .any(|s| &s.id == id && s.ordinal > step.ordinal)
-                }) {
-                    "back"
-                } else {
-                    "forward"
-                };
-                prompts::step_return(
-                    prompts::template_for(PromptKind::StepReturn),
-                    &task,
-                    step,
-                    direction,
-                    reason,
-                )
-            } else {
-                self.launcher
-                    .step_first_briefing(&task, step, reason)
-                    .await?
-            };
             // A fresh conversation on a column the task has visited before
             // has read nothing: it is briefed on the task first, then told
             // what the return says.
-            if seen && launched && !sessions.iter().any(|s| s.id == session.id) {
-                // The return reason is in the return part only.
-                let previous = previous_report(&transitions, &steps, step);
-                briefing = format!(
-                    "{}\n\n{briefing}",
-                    self.launcher
-                        .step_first_briefing(&task, step, previous)
-                        .await?
-                );
-                full = true;
-            }
+            let fresh = launched && !sessions.iter().any(|s| s.id == session.id);
+            let (mut briefing, full) = self
+                .launcher
+                .column_entry_briefing(&task, &steps, step, &transitions, fresh)
+                .await?;
             if let Some(brief) = agent.brief.as_ref().filter(|_| full) {
                 briefing.push_str("\n\n");
                 briefing.push_str(brief);
@@ -697,32 +644,6 @@ impl super::Scheduler {
 
 /// Why a task waiting on a dependency that ended is ending too: which
 /// dependency it was, and how it ended.
-/// The report of the column before `step`, as the last forward move into
-/// `step` carried it, before the entry now read. The entry is left out: where
-/// the task came forward, its reason is the return part's `Reason:`, and it
-/// is said there only: what a fresh session that goes back to a column it saw
-/// before has as `Previous:`. Empty when no column came before it.
-fn previous_report<'a>(
-    transitions: &'a [ariadne_store::TaskTransition],
-    steps: &[ariadne_store::GoalStep],
-    step: &ariadne_store::GoalStep,
-) -> &'a str {
-    transitions[..transitions.len().saturating_sub(1)]
-        .iter()
-        .rev()
-        .find(|t| {
-            t.to_status == "in_progress"
-                && t.to_step.as_ref() == Some(&step.id)
-                && t.from_step.as_ref().is_some_and(|id| {
-                    steps
-                        .iter()
-                        .any(|s| &s.id == id && s.ordinal < step.ordinal)
-                })
-        })
-        .and_then(|t| t.reason.as_deref())
-        .unwrap_or("")
-}
-
 fn blocked_reason(dependency: &Task) -> String {
     let ended = match dependency.status() {
         TaskStatus::Cancelled => "was cancelled",
@@ -748,6 +669,7 @@ fn short_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launcher::previous_report;
 
     fn column(id: &str, ordinal: i64) -> ariadne_store::GoalStep {
         ariadne_store::GoalStep {

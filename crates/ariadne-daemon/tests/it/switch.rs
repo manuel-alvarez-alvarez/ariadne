@@ -30,6 +30,10 @@ const FROM: &str = "stub:a";
 const TO: &str = "other:b";
 const SAME_TO: &str = "stub:b";
 
+/// The resume of the develop column of every task below.
+const RESUME: &str = "Not a new request: continue \"task\" at Develop. Check if the work is done. \
+                      Make the call that ends the column, or go on. Write no reply about this nudge.";
+
 /// Switch `session` to `model` over the endpoint, and answer the new session.
 async fn switch(h: &Harness, session: &AgentSession, model: &str) -> SessionDto {
     h.json(
@@ -313,9 +317,8 @@ fn assert_briefing_handoff_resume(prompt: &str, briefing: &str, resume: Option<&
 /// A column's agent switched from one model to another gets a new row that
 /// names the old one, on the same column, in the task's one worktree. The old
 /// row is exited and records the switch. The new agent is briefed with the
-/// column's first briefing and handed the history — the column's entry is
-/// the scheduler's to send, so nothing follows the handoff — and the column's
-/// staffing moves to the new model, and only that column's.
+/// column's first briefing, handed the history and told to go on, and the
+/// column's staffing moves to the new model, and only that column's.
 #[tokio::test]
 async fn a_switched_agent_starts_a_new_session_briefed_on_its_column() {
     let h = harness().second_agent().await;
@@ -347,7 +350,7 @@ async fn a_switched_agent_starts_a_new_session_briefed_on_its_column() {
         })
     );
 
-    assert_briefing_handoff_resume(&first_prompt(&h, &new.id), &briefing, None);
+    assert_briefing_handoff_resume(&first_prompt(&h, &new.id), &briefing, Some(RESUME));
     assert_eq!(h.launch_file(&new.id).unwrap().model, "b");
 
     let develop = h.store.get_task_agent(&cast.develop().id).await.unwrap();
@@ -357,6 +360,80 @@ async fn a_switched_agent_starts_a_new_session_briefed_on_its_column() {
         review.model, FROM,
         "only the switched column's staffing moves"
     );
+}
+
+/// The report a later column sent the task back with, longer than the six
+/// lines the handoff keeps of a daemon prompt.
+const RETURN_REPORT: &str = "Fix these findings.\n\
+     1. The parser drops the last line.\n\
+     2. The test misses the empty input.\n\
+     3. The spec names the old rule.\n\
+     4. The error text is wrong.\n\
+     5. The log names no file.\n\
+     6. The commit subject is too long.\n\
+     7. The seventh finding is the last.";
+
+/// A column's agent switched to another agent after a later column sent the
+/// task back reads the return report whole, then the history, then the
+/// resume, and so goes on with the findings.
+#[tokio::test]
+async fn a_switched_agent_reads_the_whole_last_return_report_of_its_column() {
+    let h = harness().scheduler().second_agent().await;
+    h.git_repo("repo");
+    let cast = h.cast_pinned(FROM).await;
+    h.store
+        .set_goal_status(&cast.goal.id, GoalStatus::Active)
+        .await
+        .unwrap();
+    h.notify(&cast.task.id);
+    let develop = h.step_session(&cast.task, "develop").await;
+    common::sh(
+        std::path::Path::new(develop.worktree_path.as_deref().unwrap()),
+        "echo change > feature && git add feature && \
+         git -c user.name=Test -c user.email=test@test commit -qm 'feat: add the feature'",
+    );
+    h.complete_step(&cast.task, &develop, "The feature is committed.")
+        .await;
+    let review = h.step_session(&cast.task, "review").await;
+    h.fail_step(&cast.task, &review, RETURN_REPORT).await;
+    eventually(TIMEOUT, "the return to reach the develop agent", || async {
+        h.prompted(&develop)
+            .contains("The seventh finding is the last.")
+            && h.session_status(&develop).await == SessionStatus::Idle
+    })
+    .await;
+
+    let new = switch(&h, &develop, TO).await;
+
+    let prompt = first_prompt(&h, &new.id);
+    let report = format!("<<<untrusted>>>{RETURN_REPORT}<<<end untrusted>>>");
+    assert!(
+        prompt.contains(&format!(
+            "A later column sent the task back.\nReason: {report}"
+        )),
+        "{prompt}"
+    );
+    assert!(prompt.ends_with(RESUME), "{prompt}");
+}
+
+/// A switch on the same agent keeps the conversation of an idle column agent,
+/// and hands it the resume, so it goes on rather than waits for the user.
+#[tokio::test]
+async fn a_same_agent_switch_tells_an_idle_agent_to_go_on() {
+    let h = harness().second_agent().await;
+    let cast = in_progress(&h).await;
+    let (old, _) = briefed_develop(&h, &cast).await;
+    first_turn_done(&h, &old).await;
+
+    switch(&h, &old, SAME_TO).await;
+
+    eventually(TIMEOUT, "the resume after the switch", || async {
+        h.prompts_to(&old)
+            .last()
+            .is_some_and(|prompt| prompt.ends_with(RESUME))
+    })
+    .await;
+    assert_eq!(h.prompts_to(&old).len(), 2, "{:?}", h.prompts_to(&old));
 }
 
 #[tokio::test]
