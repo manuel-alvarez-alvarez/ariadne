@@ -1744,7 +1744,11 @@ async fn a_refused_send_with_an_active_goal_holds_nothing_back() {
         seq(&after) >= seq(&position),
         "{after} is before {position}"
     );
-    assert!(!task(&p.local, &legacy.id).await.host_unreachable);
+    // No send of it holds the task stale once the stream caught up.
+    eventually(TIMEOUT, "the refused task fresh", async || {
+        !task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
 }
 
 #[tokio::test]
