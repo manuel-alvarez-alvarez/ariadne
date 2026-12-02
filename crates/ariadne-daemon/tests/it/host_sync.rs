@@ -173,6 +173,10 @@ fn serve_gated(far: &Harness, listener: tokio::net::TcpListener, gate: &Gate) {
             let gate = gate.clone();
             async move {
                 let what = format!("{} {}", request.method(), request.uri());
+                // The digest read is no push: it neither waits nor takes a permit.
+                if request.uri().path() == "/v1/sync/digest" {
+                    return next.run(request).await;
+                }
                 if request.uri().path() == "/v1/health" {
                     if gate.health_off.load(Ordering::SeqCst) {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -2492,6 +2496,11 @@ struct Spy {
     seen: Arc<Mutex<Vec<String>>>,
     digest: Arc<Mutex<Digest>>,
     connections: Arc<std::sync::atomic::AtomicUsize>,
+    /// A `PUT` path the host refuses with a 500 while it is set.
+    refuse: Arc<Mutex<Option<String>>>,
+    /// A `PUT` path the host accepts and does not keep, with the answer it
+    /// gives, while it is set.
+    swallow: Arc<Mutex<Option<(String, String)>>>,
     /// The directory of the agents on the `PATH` of both daemons, kept for as
     /// long as the spy is.
     _agents: Arc<dyn std::any::Any + Send + Sync>,
@@ -2569,6 +2578,8 @@ async fn spied(
         seen: Arc::new(Mutex::new(Vec::new())),
         digest: Arc::new(Mutex::new(digest)),
         connections: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        refuse: Arc::new(Mutex::new(None)),
+        swallow: Arc::new(Mutex::new(None)),
         _agents: Arc::new((agents, agent)),
     };
     let router = far.router.clone().layer(axum::middleware::from_fn({
@@ -2581,6 +2592,17 @@ async fn spied(
                     .lock()
                     .unwrap()
                     .push(format!("{} {path}", request.method()));
+                if request.method() == axum::http::Method::PUT {
+                    if spy.refuse.lock().unwrap().as_deref() == Some(path.as_str()) {
+                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                    }
+                    let kept = spy.swallow.lock().unwrap().clone();
+                    if let Some((swallowed, answer)) = kept
+                        && swallowed == path
+                    {
+                        return ([("content-type", "application/json")], answer).into_response();
+                    }
+                }
                 if path == "/v1/sync/digest" {
                     match *spy.digest.lock().unwrap() {
                         Digest::Real => {}
@@ -3235,5 +3257,70 @@ async fn a_pending_restart_stays_until_the_host_reports_in_sync() {
     .await;
     assert_eq!(sync_of(&local).await.state, SyncState::PendingRestart);
     let _ = far;
+    local.state.hosts.shutdown().await;
+}
+
+/// A host that accepts a write and does not keep it stays different: the
+/// host is not `in_sync`, and the pusher writes once for each digest read at
+/// most, never in a tight loop.
+#[tokio::test]
+async fn a_host_that_cannot_keep_a_value_is_never_in_sync_and_is_not_written_in_a_loop() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    create_workflow(&far, "stuck", "far words").await;
+    create_workflow(&local, "stuck", "local words").await;
+    let answer = far.get::<serde_json::Value>("/v1/workflows/stuck").await;
+    *spy.swallow.lock().unwrap() = Some(("/v1/workflows/stuck".into(), answer.to_string()));
+    local.state.hosts.start();
+    eventually(TIMEOUT, "two writes of the value", || async {
+        spy.count("PUT /v1/workflows/stuck") >= 2
+    })
+    .await;
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "six more digest reads", || async {
+        spy.count("GET /v1/sync/digest") >= reads + 6
+    })
+    .await;
+    assert_ne!(sync_of(&local).await.state, SyncState::InSync);
+    assert!(
+        spy.count("PUT /v1/workflows/stuck") <= spy.count("GET /v1/sync/digest"),
+        "one write for each digest read at most"
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A push that failed and waits for its retry does not write an old value
+/// over the one that replaced it.
+#[tokio::test]
+async fn a_retry_writes_the_current_value_and_not_the_one_that_failed() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&local, "moving", "one").await;
+    *spy.refuse.lock().unwrap() = Some("/v1/workflows/moving".into());
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the failed push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    let _: WorkflowDto = local
+        .json(
+            put_json(
+                "/v1/workflows/moving",
+                json!({"document": flow("moving", "two")}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    *spy.refuse.lock().unwrap() = None;
+    eventually(TIMEOUT, "the current value on the host", || async {
+        workflow_on(&far, "moving")
+            .await
+            .is_some_and(|item| item.document == flow("moving", "two"))
+    })
+    .await;
+    until_in_sync(&local).await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(
+        workflow_on(&far, "moving").await.unwrap().document,
+        flow("moving", "two")
+    );
     local.state.hosts.shutdown().await;
 }

@@ -496,6 +496,12 @@ impl Pushes {
             }
             return;
         }
+        // A push that waited, for a retry or in the queue, carries the
+        // value of its time. The item is read again, so no old value goes
+        // over a newer one.
+        let Some(push) = pusher.fresh(push).await else {
+            return;
+        };
         // The item's older failed push is spent: this one carries the newer
         // state, and a retry of the older would write it back over this.
         self.supersede(&push);
@@ -551,7 +557,8 @@ impl Pushes {
                 // The read of a restart that waits is no new push.
                 matches!(push, Push::Drift(false))
                     || (pending_restart && matches!(push, Push::Config))
-            }) && !self.verify =>
+            }) && !self.verify
+                && !self.after_drift =>
             {
                 let mut messages: Vec<_> = warnings
                     .iter()
@@ -834,6 +841,49 @@ impl Pusher<'_> {
         }));
         pushes.push(Push::Config);
         Ok(pushes)
+    }
+
+    /// `push` with the current local value of its item, or `None` where the
+    /// item is gone: its deletion is queued.
+    async fn fresh(&self, push: Push) -> Option<Push> {
+        let store = &self.inner.store;
+        Some(match push {
+            Push::Workflow(old) => {
+                Push::Workflow(workflow_dto(store.get_workflow(&old.name).await.ok()?))
+            }
+            Push::Dashboard(old) => {
+                Push::Dashboard(dashboard_dto(store.get_dashboard(&old.name).await.ok()?))
+            }
+            Push::Learned(old) => Push::Learned(learned_permission_dto(
+                store.get_learned_permission(&old.id).await.ok()?,
+            )),
+            Push::Tunnel(old) => Push::Tunnel(
+                store
+                    .forge_settings()
+                    .await
+                    .map_or(old, |settings| settings.tunnel_enabled),
+            ),
+            Push::Ai(old) => Push::Ai(self.ai_choice().await.unwrap_or(old)),
+            other => other,
+        })
+    }
+
+    async fn ai_choice(&self) -> Result<AiChoice, String> {
+        let settings = self
+            .inner
+            .store
+            .ai_permission_settings()
+            .await
+            .map_err(|error| format!("reading the local store: {error}"))?;
+        let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
+            .map_err(|error| format!("reading the local AI flavour: {error}"))?;
+        Ok(AiChoice {
+            enabled: settings.enabled,
+            thresholds: settings
+                .thresholds_hand_set
+                .then_some((settings.allow_threshold, settings.deny_threshold)),
+            flavour,
+        })
     }
 
     /// Read the digest of the host and answer the pushes of the items whose
