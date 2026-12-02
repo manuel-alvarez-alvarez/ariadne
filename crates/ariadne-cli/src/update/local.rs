@@ -160,25 +160,41 @@ impl Installation {
         let stage = tempfile::tempdir()?;
         let mut replacements = self.stage(stage.path(), repository, tag, platform).await?;
         progress("Waiting for the local daemon to finish active work.");
+        let mut restarted = false;
         let install = async {
-            loop {
-                let state = set_maintenance(&client, true).await?;
-                if state.ready {
-                    break;
+            let drain = async {
+                loop {
+                    let state = set_maintenance(&client, true).await?;
+                    if state.ready {
+                        return Ok::<(), anyhow::Error>(());
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
                 }
-                tokio::time::sleep(Duration::from_secs(2)).await;
+            };
+            tokio::select! {
+                result = drain => result?,
+                _ = tokio::signal::ctrl_c() => bail!("Cancelled while waiting for active work"),
             }
             progress("Replacing the installed programs.");
             for replacement in &mut replacements {
                 replacement.apply()?;
             }
             progress("Restarting the local daemon and checking its health.");
+            restarted = true;
             self.restart().await?;
             healthy(&client, tag.trim_start_matches('v'), Some(old_pid)).await
         }
         .await;
 
         if let Err(error) = install {
+            if restarted {
+                // The replacement daemon may have migrated the database, and
+                // the previous daemon rejects a migrated database. Keep the
+                // new files and leave admission closed.
+                bail!(
+                    "Update failed: {error:#}. The replacement daemon may have migrated the database, so the previous programs were not restored. Repair the daemon with the new release, check its health, then run ariadne daemon maintenance --active false."
+                );
+            }
             let changed = replacements.iter().any(|replacement| replacement.backed_up);
             let recovery = async {
                 let failures: Vec<_> = replacements
@@ -243,7 +259,7 @@ impl Installation {
                 };
                 checked(Command::new("launchctl").args(["kickstart", "-k", &service])).await?;
             }
-            return Ok(());
+            return Ok::<(), anyhow::Error>(());
         }
         checked(
             Command::new(self.prefix.join("ariadne"))

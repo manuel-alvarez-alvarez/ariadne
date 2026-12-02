@@ -1061,6 +1061,17 @@ printf '%s\n' "$HOME"
             }
             self.checkpoint(name, "replacement-capability")?;
         }
+        if update && verified && binaries && !installed {
+            // A daemon started by hand has no user service to restart, so
+            // replacing its binaries would leave the host offline.
+            let owned = match self.answering_pid(request, &worker_cli, &remote).await {
+                Some(pid) => self.service_pid(request, lines[0]).await? == Some(pid),
+                None => false,
+            };
+            if !owned {
+                return Err("the answering daemon does not belong to the ariadned user service; binaries were preserved; update that host manually".into());
+            }
+        }
         if update {
             self.begin(name, "maintenance")?;
             loop {
