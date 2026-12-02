@@ -144,9 +144,12 @@ every other kebab-case word in it; the wire spells the same gate
    `conflict-resolution`, which alone states the conflict method, and whose
    document the skill locates as `../conflict-resolution/SKILL.md` beside
    its own, since the briefing's index names a path only for a staffed
-   skill); squash onto the merge base with a message of a subject in the
-   repository's commit convention, a body of up to three sentences and no
-   other line; check `git diff --stat`; push `HEAD:<base>` where a remote
+   skill); note the head revision, then squash onto the merge base with a
+   message of a subject in the repository's commit convention, a body of up
+   to three sentences and no other line, and where the squash commit fails
+   restore the noted revision with `git reset --soft`, apply the failure
+   routing below for a hook failure, and return any other commit failure with
+   the cause, never running `git reset --hard`; check `git diff --stat`; push `HEAD:<base>` where a remote
    exists, one push at a time — a shell that returns before the hook ends
    is a push still running, waited for and never started again — then
    fast-forward the base branch in the primary checkout — the `Repo:` path
