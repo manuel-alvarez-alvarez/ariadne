@@ -290,6 +290,12 @@ impl Front {
                         // hold do.
                         let waiting = Waiting::new(&front.waiting);
                         let answered = front.answered.clone();
+                        // The headers go before the answer, so the answer
+                        // must not come compressed: they could not say so.
+                        let mut request = request;
+                        request
+                            .headers_mut()
+                            .remove(axum::http::header::ACCEPT_ENCODING);
                         let body = futures_util::stream::once(async move {
                             let _waiting = waiting;
                             let _ = held.wait_for(|held| !held.contains(&kind)).await;
