@@ -600,8 +600,10 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
     let prompt = unwrapped(default_skill_document(ORCHESTRATION_SKILL).unwrap());
     for phrase in [
         "Ask each question with the question tool, not in turn text.",
-        "Ask one question in a turn, then stop and wait for the answer.",
-        "Ask the next question only after the answer.",
+        "Ask one question in each call of the tool.",
+        "The answer of the tool is the tool result.",
+        "Read the answer and go on in the same turn.",
+        "Ask the next question after the answer.",
         "Put no second question in the context or in the options.",
         "A title with its position, for example \"Question 2 of 3: <topic>\".",
         "Ask only where the answer changes what gets built.",
@@ -614,12 +616,15 @@ fn the_orchestration_skill_asks_one_question_at_a_time_with_its_parts() {
         "Give each option its consequence.",
         "Put the recommended option first. End its label with \"(Recommended)\", and give the reason in its description.",
         "Answer the user and each agent.",
-        "\"Two short questions fit in one turn.\" -> Ask one; the user answers each one with its full context.",
+        "\"Two short questions fit in one call.\" -> Ask one; the user answers each one with its full context.",
     ] {
         assert!(
             prompt.contains(phrase),
             "the orchestration skill and \"{phrase}\": {prompt}"
         );
+    }
+    for gone in ["then stop", "wait for the answer", "end the turn"] {
+        assert!(!prompt.contains(gone), "{gone}: {prompt}");
     }
     assert!(
         !prompt.contains("numbered list"),
