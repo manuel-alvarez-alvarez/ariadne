@@ -210,10 +210,11 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    call (rule 5). `code-review` names
    the report and the return report by name, and restates no field
    of either. It reads the report as unverified claims before it
-   pins the scope to the diff, then runs the tests, the lint and the
-   format check of the files the diff changes itself, once for the
-   verdict. It is an independent gate, not an audit of the report: a
-   reported result stands only for a check outside those files, and only
+   pins the scope to the diff, then runs the tests of the files the diff
+   changes, and each check the repository runs before a push, itself. It
+   runs the tests once for the verdict. It is an independent gate, not an
+   audit of the report: a reported result stands only for a check it
+   cannot run here, and only
    where the report names its command, the reviewed revision and the
    result; the skill never reruns a check whose result it already holds.
    Evidence never replaces code inspection, acceptance review or
