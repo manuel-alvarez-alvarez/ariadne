@@ -36,6 +36,7 @@ pub mod scheduler;
 pub(crate) mod sleep;
 pub mod socket;
 pub mod source_posts;
+mod sync_digest;
 pub mod telemetry;
 pub mod timeouts;
 pub(crate) mod trajectory;

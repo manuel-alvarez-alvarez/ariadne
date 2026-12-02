@@ -164,7 +164,7 @@ impl AppState {
     ),
     paths(
         health,
-        config::status, config::apply,
+        config::status, config::apply, config::digest,
         version,
         doctor::report,
         agents::list, agents::update, acp_agents::list, acp_agents::refresh,
@@ -220,7 +220,7 @@ impl AppState {
         ariadne_api::hosts::HostColor, hosts::CreateHost, hosts::PatchHost,
         ariadne_api::hosts::HostDto, ariadne_api::hosts::HostKind, ariadne_api::hosts::HostStatus,
         ariadne_api::hosts::ConfigSyncDto, ariadne_api::hosts::PortableConfigDto,
-        ariadne_api::hosts::PortableAgentDto, ariadne_api::hosts::HostSyncDto, ariadne_api::hosts::SyncState,
+        ariadne_api::hosts::PortableAgentDto, ariadne_api::hosts::SyncDigestDto, ariadne_api::hosts::HostSyncDto, ariadne_api::hosts::SyncState,
         ariadne_api::hosts::MissingRepositoryDto,
         ariadne_api::hosts::HostStatsDto, ariadne_api::hosts::HostPressureDto,
         ariadne_api::hosts::PressureLevel, ariadne_api::hosts::HostLimitsDto,
@@ -333,6 +333,7 @@ pub fn router(state: AppState) -> Router {
             get(hosts::update_status).post(hosts::update),
         )
         .route("/v1/config/sync", get(config::status).put(config::apply))
+        .route("/v1/sync/digest", get(config::digest))
         .route("/v1/health", get(health))
         .route("/v1/version", get(version))
         .route("/v1/doctor", get(doctor::report))
@@ -535,7 +536,35 @@ pub fn router(state: AppState) -> Router {
             end_streams_on_close,
         ))
         .with_state(state)
+        .layer(compression())
         .layer(middleware::from_fn(record_request_duration))
+}
+
+/// The answer of a request that accepts `gzip`: a JSON body of 1 KiB or
+/// more is compressed. Below that the gain is small. An event stream is
+/// never compressed (041 rule 26).
+fn compression()
+-> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
+    use tower_http::compression::predicate::{Predicate, SizeAbove};
+    #[derive(Clone)]
+    struct Json;
+    impl Predicate for Json {
+        fn should_compress<B>(&self, response: &Response<B>) -> bool
+        where
+            B: axum::body::HttpBody,
+        {
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.starts_with("application/json"))
+        }
+    }
+    tower_http::compression::CompressionLayer::new()
+        .no_br()
+        .no_deflate()
+        .no_zstd()
+        .compress_when(SizeAbove::new(1024).and(Json))
 }
 
 /// End an event stream when shutdown starts. Its body otherwise lasts as

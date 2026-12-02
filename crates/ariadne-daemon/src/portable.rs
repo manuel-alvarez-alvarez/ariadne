@@ -164,6 +164,7 @@ impl PortableRuntime {
     ) -> Result<ConfigSyncDto> {
         let _admission = self.admission.write().await;
         validate(&desired)?;
+        let managed = crate::sync_digest::Managed::of(&desired);
         let current = cfg.live_settings();
         for agent in &mut desired.acp_agents {
             if let Some(worker) = current
@@ -218,6 +219,7 @@ impl PortableRuntime {
         staged
             .persist(cfg.root.join(FILE))
             .context("saving portable configuration")?;
+        managed.save(&cfg.root)?;
         for (id, flags) in &desired.agent_flags {
             store.update_agent_config(id, flags.clone()).await?;
         }

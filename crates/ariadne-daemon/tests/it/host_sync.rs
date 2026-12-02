@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::common::{
-    Harness, QUIET, RUNS_OUT, TIMEOUT, delete, eventually, eventually_some, get, harness,
-    next_event, post, post_json, put_json, roomy_hardware, sh,
+    Harness, QUIET, RUNS_OUT, TIMEOUT, assert_quiet, delete, eventually, eventually_some, get,
+    harness, next_event, post, post_json, put_json, roomy_hardware, sh,
 };
 use ariadne_api::hosts::{HostDto, HostStatus, HostSyncDto, MissingRepositoryDto, SyncState};
 use ariadne_api::permissions::{AiPermissionsStatusDto, LearnedPermissionsResponse};
@@ -47,6 +47,27 @@ async fn local_with_host_on(
     endpoint: &str,
     hardware: HardwareOverride,
 ) -> (Harness, tempfile::TempDir) {
+    local_with_host_reading(endpoint, hardware, RUNS_OUT / 10).await
+}
+
+/// [`local_with_host_on`], reading the digest of the host every `interval`.
+async fn local_with_host_reading(
+    endpoint: &str,
+    hardware: HardwareOverride,
+    interval: std::time::Duration,
+) -> (Harness, tempfile::TempDir) {
+    local_with_agents(endpoint, hardware, interval, None, RUNS_OUT).await
+}
+
+/// [`local_with_host_reading`] with `path` as the `PATH` that holds the
+/// agents, and a failed push tried again after `retry`.
+async fn local_with_agents(
+    endpoint: &str,
+    hardware: HardwareOverride,
+    interval: std::time::Duration,
+    path: Option<std::ffi::OsString>,
+    retry: std::time::Duration,
+) -> (Harness, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -56,17 +77,21 @@ async fn local_with_host_on(
     )
     .unwrap();
     std::fs::write(home.join("config.toml"), "").unwrap();
-    let h = harness()
+    let mut builder = harness()
         .ai_permissions_hardware(hardware)
         .home(home)
         .timeouts(Timeouts {
-            host_sync_retry: RUNS_OUT,
+            host_sync_retry: retry,
             // These cases test synchronization, not a health deadline.
             host_unanswered: TIMEOUT,
             host_check: RUNS_OUT / 10,
+            sync_digest_interval: interval,
             ..Timeouts::default()
-        })
-        .await;
+        });
+    if let Some(path) = path {
+        builder = builder.agents_on_path(path);
+    }
+    let h = builder.await;
     (h, dir)
 }
 
@@ -150,6 +175,10 @@ fn serve_gated(far: &Harness, listener: tokio::net::TcpListener, gate: &Gate) {
             let gate = gate.clone();
             async move {
                 let what = format!("{} {}", request.method(), request.uri());
+                // The digest read is no push: it neither waits nor takes a permit.
+                if request.uri().path() == "/v1/sync/digest" {
+                    return next.run(request).await;
+                }
                 if request.uri().path() == "/v1/health" {
                     if gate.health_off.load(Ordering::SeqCst) {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -763,6 +792,8 @@ async fn a_newer_push_of_an_item_ends_its_older_failed_push() {
     .await;
     let (status, _) = local.send(delete("/v1/skills/shared")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    gate.pass_until("DELETE /v1/skills/shared").await;
+    // The host refused the delete, which now waits for its retry.
     let _: SkillDto = local
         .json(
             post_json(
@@ -772,8 +803,7 @@ async fn a_newer_push_of_an_item_ends_its_older_failed_push() {
             StatusCode::CREATED,
         )
         .await;
-    // The host refuses the delete. Then it would take it, if it came again.
-    gate.pass_until("DELETE /v1/skills/shared").await;
+    // Then the host would take the delete, if it came again.
     let (status, _) = far.send(delete("/v1/workflows/far-flow")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     gate.release();
@@ -1703,6 +1733,10 @@ async fn the_full_push_sends_the_settings_in_the_stated_order() {
         move |request: axum::extract::Request, next: axum::middleware::Next| {
             let seen = seen.clone();
             async move {
+                // A host without the digest: the full push of 037 rule 23.
+                if request.uri().path() == "/v1/sync/digest" {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
                 if request.method() != axum::http::Method::GET {
                     seen.lock().unwrap().push(format!(
                         "{} {}",
@@ -2444,4 +2478,1435 @@ async fn a_staging_root_that_cannot_hold_the_clone_refuses_it_and_writes_nothing
         workspace_entries(&far)
     );
     assert_eq!(std::fs::read_to_string(&root).unwrap(), "not a directory");
+}
+
+// ---- the digest and the changed items (041, part B) ----
+
+/// How the far daemon answers `GET /v1/sync/digest`.
+#[derive(Clone, Copy)]
+enum Digest {
+    Real,
+    /// A host that has no such route.
+    Missing,
+    /// A host whose digest has a format this daemon does not know.
+    Format(u32),
+}
+
+/// What stands in front of the far daemon: it writes down each request, and
+/// answers the digest as `digest` says.
+#[derive(Clone)]
+struct Spy {
+    seen: Arc<Mutex<Vec<String>>>,
+    digest: Arc<Mutex<Digest>>,
+    connections: Arc<std::sync::atomic::AtomicUsize>,
+    /// A `PUT` path the host refuses with a 500 while it is set.
+    refuse: Arc<Mutex<Option<String>>>,
+    /// A `PUT` path the host accepts and does not keep, with the answer it
+    /// gives, while it is set.
+    swallow: Arc<Mutex<Option<(String, String, usize)>>>,
+    /// The directory of the agents on the `PATH` of both daemons, kept for as
+    /// long as the spy is.
+    _agents: Arc<dyn std::any::Any + Send + Sync>,
+}
+
+/// A listener that counts the connections it accepts.
+struct Counting {
+    listener: tokio::net::TcpListener,
+    connections: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl axum::serve::Listener for Counting {
+    type Io = tokio::net::TcpStream;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let accepted = axum::serve::Listener::accept(&mut self.listener).await;
+        self.connections.fetch_add(1, Ordering::SeqCst);
+        accepted
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.listener.local_addr()
+    }
+}
+
+impl Spy {
+    /// How many requests `METHOD path` the far daemon has seen.
+    fn count(&self, request: &str) -> usize {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| *seen == request)
+            .count()
+    }
+
+    /// Every request that is not a `GET`.
+    fn writes(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| !seen.starts_with("GET "))
+            .cloned()
+            .collect()
+    }
+
+    fn forget(&self) {
+        self.seen.lock().unwrap().clear();
+    }
+}
+
+/// The far daemon behind a [`Spy`], and a local daemon whose host `far`
+/// points at it.
+async fn spied(
+    digest: Digest,
+    interval: std::time::Duration,
+) -> (Harness, Spy, Harness, tempfile::TempDir) {
+    spied_retrying(digest, interval, RUNS_OUT).await
+}
+
+/// [`spied`], with a failed push tried again after `retry`.
+async fn spied_retrying(
+    digest: Digest,
+    interval: std::time::Duration,
+    retry: std::time::Duration,
+) -> (Harness, Spy, Harness, tempfile::TempDir) {
+    use crate::common::acp::{script, stub_acp_agent};
+    let agents = tempfile::tempdir().unwrap();
+    let agent = stub_acp_agent(agents.path(), script());
+    // `/bin` holds the `sh` that a pushed agent may name.
+    let path = std::env::join_paths([
+        std::path::PathBuf::from(agent.path_with(&["goose", "opencode"])),
+        "/usr/bin".into(),
+        "/bin".into(),
+    ])
+    .unwrap();
+    let far = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .agents_on_path(path.clone())
+        .await;
+    let spy = Spy {
+        seen: Arc::new(Mutex::new(Vec::new())),
+        digest: Arc::new(Mutex::new(digest)),
+        connections: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        refuse: Arc::new(Mutex::new(None)),
+        swallow: Arc::new(Mutex::new(None)),
+        _agents: Arc::new((agents, agent)),
+    };
+    let router = far.router.clone().layer(axum::middleware::from_fn({
+        let spy = spy.clone();
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let spy = spy.clone();
+            async move {
+                let path = request.uri().path().to_string();
+                spy.seen
+                    .lock()
+                    .unwrap()
+                    .push(format!("{} {path}", request.method()));
+                if request.method() == axum::http::Method::PUT {
+                    if spy.refuse.lock().unwrap().as_deref() == Some(path.as_str()) {
+                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                    }
+                    let kept = {
+                        let mut kept = spy.swallow.lock().unwrap();
+                        match kept.as_mut() {
+                            Some((swallowed, answer, times))
+                                if *swallowed == path && *times > 0 =>
+                            {
+                                *times -= 1;
+                                Some(answer.clone())
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(answer) = kept {
+                        return ([("content-type", "application/json")], answer).into_response();
+                    }
+                }
+                if path == "/v1/sync/digest" {
+                    match *spy.digest.lock().unwrap() {
+                        Digest::Real => {}
+                        Digest::Missing => return StatusCode::NOT_FOUND.into_response(),
+                        Digest::Format(format) => {
+                            return axum::Json(
+                                json!({"format": format, "digest": "x", "items": {}}),
+                            )
+                            .into_response();
+                        }
+                    }
+                }
+                next.run(request).await
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let counting = Counting {
+        listener,
+        connections: spy.connections.clone(),
+    };
+    tokio::spawn(async move { axum::serve(counting, router).await.unwrap() });
+    let (local, dir) = local_with_agents(
+        &format!("http://{address}"),
+        roomy_hardware(),
+        interval,
+        Some(path),
+        retry,
+    )
+    .await;
+    (far, spy, local, dir)
+}
+
+async fn workflow_on(h: &Harness, name: &str) -> Option<WorkflowDto> {
+    let (status, body) = h.send(get(&format!("/v1/workflows/{name}"))).await;
+    (status == StatusCode::OK).then(|| serde_json::from_slice(&body).unwrap())
+}
+
+/// A workflow document named `name`, whose one column says `words`.
+fn flow(name: &str, words: &str) -> String {
+    format!("workflow {name}\n  build[Build]\n    {words}\n    skills: coding\n")
+}
+
+async fn create_workflow(h: &Harness, name: &str, words: &str) {
+    let _: WorkflowDto = h
+        .json(
+            post_json(
+                "/v1/workflows",
+                json!({"name": name, "document": flow(name, words)}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+}
+
+/// One request to a harness router, with the headers given: the status, the
+/// headers and the body as the daemon wrote them.
+async fn raw(
+    h: &Harness,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    use tower::ServiceExt;
+    let mut request = axum::http::Request::builder().uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = h
+        .router
+        .clone()
+        .oneshot(request.body(axum::body::Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let (parts, body) = response.into_parts();
+    // A stream has no end: read its headers and leave it.
+    let body = if parts.headers.get("content-type").is_some_and(|value| {
+        value
+            .to_str()
+            .is_ok_and(|value| value.starts_with("text/event-stream"))
+    }) {
+        Vec::new()
+    } else {
+        axum::body::to_bytes(body, usize::MAX)
+            .await
+            .unwrap()
+            .to_vec()
+    };
+    (parts.status, parts.headers, body)
+}
+
+/// A host that has no digest, or one of an unknown format, gets the full
+/// push of 037 rule 23: an item the host already holds is written again, and
+/// the digest is not read again.
+#[tokio::test]
+async fn a_host_without_the_digest_gets_the_full_push() {
+    let (far, spy, local, _dir) = spied(Digest::Missing, RUNS_OUT / 10).await;
+    for h in [&far, &local] {
+        create_workflow(h, "same-flow", "same").await;
+    }
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(spy.count("PUT /v1/workflows/same-flow"), 1);
+    // Several intervals of the digest read, if there were one.
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_digest_format_falls_back_to_the_full_push() {
+    let (far, spy, local, _dir) = spied(Digest::Format(2), RUNS_OUT / 10).await;
+    for h in [&far, &local] {
+        create_workflow(h, "same-flow", "same").await;
+    }
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(spy.count("PUT /v1/workflows/same-flow"), 1);
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A `ready` host gets only the items whose digest differs. An item that
+/// only the host has is not touched.
+#[tokio::test]
+async fn a_ready_host_gets_only_the_items_whose_digest_differs() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    for h in [&far, &local] {
+        create_workflow(h, "same-flow", "same").await;
+    }
+    create_workflow(&far, "other-flow", "far words").await;
+    create_workflow(&local, "other-flow", "local words").await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the differing workflow on the host", || async {
+        workflow_on(&far, "other-flow")
+            .await
+            .is_some_and(|item| item.document == flow("other-flow", "local words"))
+    })
+    .await;
+    assert_eq!(spy.count("PUT /v1/workflows/same-flow"), 0);
+    assert_eq!(spy.count("PUT /v1/workflows/other-flow"), 1);
+    assert!(
+        spy.writes()
+            .iter()
+            .all(|write| !write.starts_with("PUT /v1/skills/")),
+        "{:?}",
+        spy.writes()
+    );
+}
+
+#[tokio::test]
+async fn a_host_only_item_is_not_touched() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&far, "far-only", "kept").await;
+    let _: SkillDto = far
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "far-only", "document": skill("far-only", "kept")}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_quiet(async || {
+        assert!(workflow_on(&far, "far-only").await.is_some());
+        assert_eq!(skill_on(&far, "far-only").await.unwrap().summary, "kept");
+        assert!(
+            spy.writes().iter().all(|write| !write.contains("far-only")),
+            "{:?}",
+            spy.writes()
+        );
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A host whose items all match is `in_sync`, and nothing is written to it
+/// again, whatever the kinds of its items.
+#[tokio::test]
+async fn matching_digests_are_in_sync() {
+    use ariadne_core::models::ModelRank;
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let mine = forge_repository(
+        &local,
+        "mine",
+        "acme/widgets",
+        json!({"description": "words"}),
+    )
+    .await;
+    let _theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local
+        .store
+        .record_learned_permission(approval(&mine.id, "cargo test"))
+        .await
+        .unwrap();
+    local
+        .store
+        .set_model_rank(MODEL, Some(ModelRank::Fast))
+        .await
+        .unwrap();
+    let _: AiPermissionsStatusDto = local
+        .json(
+            put_json(
+                "/v1/permissions/ai",
+                json!({"allow_threshold": 0.125, "deny_threshold": 0.875}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    // The pushes landed and the digest read after them agreed.
+    eventually(TIMEOUT, "the digest read after the pushes", || async {
+        spy.count("GET /v1/sync/digest") >= 3
+    })
+    .await;
+    let writes = spy.writes().len();
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "three more digest reads", || async {
+        spy.count("GET /v1/sync/digest") >= reads + 3
+    })
+    .await;
+    assert_eq!(spy.writes().len(), writes, "{:?}", spy.writes());
+    assert_eq!(sync_of(&local).await, HostSyncDto::in_sync());
+    local.state.hosts.shutdown().await;
+}
+
+/// A change made by hand on the host is repaired within the interval: the
+/// source value is written over it, and an item the host lost is written
+/// again.
+#[tokio::test]
+async fn a_change_made_on_the_host_is_pushed_again_within_the_interval() {
+    let (far, _spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    create_workflow(&local, "shared-flow", "mine").await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the workflow on the host", || async {
+        workflow_on(&far, "shared-flow").await.is_some()
+    })
+    .await;
+    let _: WorkflowDto = far
+        .json(
+            put_json(
+                "/v1/workflows/shared-flow",
+                json!({"document": flow("shared-flow", "edited")}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the source document on the host again", || async {
+        workflow_on(&far, "shared-flow")
+            .await
+            .is_some_and(|item| item.document == flow("shared-flow", "mine"))
+    })
+    .await;
+    let _ = far.send(delete("/v1/workflows/shared-flow")).await;
+    eventually(
+        TIMEOUT,
+        "the deleted workflow on the host again",
+        || async {
+            workflow_on(&far, "shared-flow")
+                .await
+                .is_some_and(|item| item.document == flow("shared-flow", "mine"))
+        },
+    )
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// The flag list of a managed agent that someone edits on the host is
+/// written back with a `PUT /v1/config/sync`. A worker-only flag list is
+/// left alone, and causes no push again.
+#[tokio::test]
+async fn a_host_edit_of_a_managed_flag_is_repaired_with_a_put() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let _: serde_json::Value = local
+        .json(
+            put_json("/v1/agents/goose", json!({"extra_flags": ["--shared"]})),
+            StatusCode::OK,
+        )
+        .await;
+    let flags = || async {
+        let status: serde_json::Value = far.get("/v1/config/sync").await;
+        status["configuration"]["agent_flags"]["goose"].clone()
+    };
+    eventually(TIMEOUT, "the flags on the host", || async {
+        flags().await == json!(["--shared"])
+    })
+    .await;
+    let puts = spy.count("PUT /v1/config/sync");
+    let _: serde_json::Value = far
+        .json(
+            put_json("/v1/agents/goose", json!({"extra_flags": ["--edited"]})),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the source flags back on the host", || async {
+        flags().await == json!(["--shared"])
+    })
+    .await;
+    assert!(spy.count("PUT /v1/config/sync") > puts);
+    local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_worker_command_or_worker_only_flag_list_causes_no_push_again() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let _: serde_json::Value = far
+        .json(
+            put_json(
+                "/v1/agents/goose",
+                json!({"extra_flags": ["--worker-only"]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "four digest reads", || async {
+        spy.count("GET /v1/sync/digest") >= reads + 4
+    })
+    .await;
+    let puts = spy.count("PUT /v1/config/sync");
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "four more digest reads", || async {
+        spy.count("GET /v1/sync/digest") >= reads + 4
+    })
+    .await;
+    assert_eq!(spy.count("PUT /v1/config/sync"), puts);
+    let status: serde_json::Value = far.get("/v1/config/sync").await;
+    assert_eq!(
+        status["configuration"]["agent_flags"]["goose"],
+        json!(["--worker-only"])
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A call to the host goes through one client, so through the connections it
+/// already holds: more calls open no more connection (041 rule 24).
+#[tokio::test]
+async fn calls_to_a_host_reuse_one_connection() {
+    let (_far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let _: serde_json::Value = local.get("/v1/hosts/far/models").await;
+    let opened = spy.connections.load(Ordering::SeqCst);
+    for _ in 0..8 {
+        let _: serde_json::Value = local.get("/v1/hosts/far/models").await;
+    }
+    assert_eq!(spy.connections.load(Ordering::SeqCst), opened);
+    local.state.hosts.shutdown().await;
+}
+
+/// A repository update pushes that repository alone, with no read of the
+/// host repository list.
+#[tokio::test]
+async fn an_updated_repository_pushes_only_itself() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let mine = forge_repository(&local, "mine", "acme/widgets", json!({})).await;
+    let theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    spy.forget();
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"description": "new words"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the description on the host", || async {
+        let far_side: RepositoryDto = far.get(&format!("/v1/repositories/{}", theirs.id)).await;
+        far_side.description.as_deref() == Some("new words")
+    })
+    .await;
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count(&format!("PUT /v1/repositories/{}", theirs.id)),
+            1,
+            "{:?}",
+            spy.writes()
+        );
+        assert_eq!(spy.count("GET /v1/repositories"), 0);
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A created repository reads the host list once, pairs again, and pushes
+/// only the repository whose pair is new. A repository with no checkout on
+/// the host is counted missing again.
+#[tokio::test]
+async fn a_created_repository_pairs_once_and_recounts_the_missing() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let first = forge_repository(&local, "first", "acme/widgets", json!({})).await;
+    let first_far = forge_repository(&far, "first", "acme/widgets", json!({})).await;
+    let _ = first;
+    let second_far = forge_repository(&far, "second", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    spy.forget();
+    let second = forge_repository(
+        &local,
+        "second",
+        "acme/gadgets",
+        json!({"description": "second words"}),
+    )
+    .await;
+    let lonely = plain_repository(&local, "lonely").await;
+    eventually(TIMEOUT, "the second repository on the host", || async {
+        let far_side: RepositoryDto = far
+            .get(&format!("/v1/repositories/{}", second_far.id))
+            .await;
+        far_side.description.as_deref() == Some("second words")
+    })
+    .await;
+    eventually(TIMEOUT, "the missing repository counted", || async {
+        sync_of(&local)
+            .await
+            .missing_repositories
+            .iter()
+            .any(|missing| missing.id == lonely.id)
+    })
+    .await;
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/repositories"),
+            2,
+            "one read for each created repository"
+        );
+        assert_eq!(
+            spy.count(&format!("PUT /v1/repositories/{}", first_far.id)),
+            0
+        );
+        assert_eq!(
+            spy.count(&format!("PUT /v1/repositories/{}", second_far.id)),
+            1
+        );
+    })
+    .await;
+    let _ = second;
+    local.state.hosts.shutdown().await;
+}
+
+/// A new base branch changes what the pair rests on: the host list is read
+/// again before the push.
+#[tokio::test]
+async fn a_changed_base_branch_pairs_again_before_its_push() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let mine = forge_repository(&local, "mine", "acme/widgets", json!({})).await;
+    let theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    spy.forget();
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"base_branch": "next"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the base branch on the host", || async {
+        let far_side: RepositoryDto = far.get(&format!("/v1/repositories/{}", theirs.id)).await;
+        far_side.base_branch == "next"
+    })
+    .await;
+    let seen = spy.seen.lock().unwrap().clone();
+    let read = seen
+        .iter()
+        .position(|seen| seen == "GET /v1/repositories")
+        .expect("a read");
+    let put = seen
+        .iter()
+        .position(|seen| *seen == format!("PUT /v1/repositories/{}", theirs.id))
+        .expect("a push");
+    assert!(read < put, "{seen:?}");
+    local.state.hosts.shutdown().await;
+}
+
+/// A JSON answer of 1 KiB or more is gzip where the request accepts it. A
+/// small one is not, and an event stream never is.
+#[tokio::test]
+async fn a_large_json_answer_is_gzip_and_a_stream_is_not() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let (status, headers, body) = raw(
+        &far,
+        "/api-docs/openapi.json",
+        &[("accept-encoding", "gzip")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-encoding"], "gzip");
+    assert_eq!(&body[..2], &[0x1f, 0x8b], "a gzip body");
+    let (_, headers, body) = raw(&far, "/api-docs/openapi.json", &[]).await;
+    assert!(headers.get("content-encoding").is_none());
+    assert!(body.starts_with(b"{"));
+    let (_, headers, _) = raw(&far, "/v1/health", &[("accept-encoding", "gzip")]).await;
+    assert!(headers.get("content-encoding").is_none(), "{headers:?}");
+    let (status, headers, _) = raw(
+        &far,
+        "/v1/events/stream",
+        &[("accept-encoding", "gzip"), ("accept", "text/event-stream")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("content-encoding").is_none(), "{headers:?}");
+}
+
+/// The digest has a key for each synced item, an `ETag`, and `304` for an
+/// equal `If-None-Match`.
+#[tokio::test]
+async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
+    use ariadne_core::models::ModelRank;
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let repository = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    far.store
+        .record_learned_permission(approval(&repository.id, "cargo test"))
+        .await
+        .unwrap();
+    far.store
+        .set_model_rank(MODEL, Some(ModelRank::Fast))
+        .await
+        .unwrap();
+    far.store
+        .set_model_enabled("other-model", false)
+        .await
+        .unwrap();
+    create_workflow(&far, "shared-flow", "mine").await;
+    let current: serde_json::Value = far.get("/v1/config/sync").await;
+    let _: serde_json::Value = far
+        .json(
+            put_json("/v1/config/sync", current["configuration"].clone()),
+            StatusCode::OK,
+        )
+        .await;
+
+    let (status, headers, body) = raw(&far, "/v1/sync/digest", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let digest: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(digest["format"], 1);
+    let whole = digest["digest"].as_str().unwrap();
+    assert_eq!(whole.len(), 64);
+    assert_eq!(headers["etag"], format!("\"{whole}\""));
+    let keys: Vec<&str> = digest["items"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let has = |prefix: &str| keys.iter().any(|key| key.starts_with(prefix));
+    for prefix in [
+        "skill:",
+        "workflow:shared-flow",
+        &format!("repository:{}", repository.id),
+        &format!("learned:{}:Bash:command:", repository.id),
+        &format!("model_rank:{MODEL}"),
+        "model_disabled:other-model",
+        "dashboard:",
+        "tunnel",
+        "ai",
+        "config",
+    ] {
+        assert!(has(prefix), "no {prefix} in {keys:?}");
+    }
+
+    let tag = headers["etag"].to_str().unwrap().to_string();
+    let (status, headers, body) = raw(&far, "/v1/sync/digest", &[("if-none-match", &tag)]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    assert_eq!(headers["etag"].to_str().unwrap(), tag);
+
+    create_workflow(&far, "another-flow", "mine").await;
+    let (status, headers, _) = raw(&far, "/v1/sync/digest", &[("if-none-match", &tag)]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(headers["etag"].to_str().unwrap(), tag);
+}
+
+#[tokio::test]
+async fn openapi_carries_the_digest_route() {
+    let far = harness().await;
+    let (_, _, body) = raw(&far, "/api-docs/openapi.json", &[]).await;
+    let document: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(document["paths"]["/v1/sync/digest"]["get"].is_object());
+}
+
+/// A changed `config.toml` is found by the one scan of the daemon and queues
+/// the configuration push on the host, with no digest read to find it.
+#[tokio::test]
+async fn a_changed_config_file_queues_the_configuration_push() {
+    let (far, _spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let source = local.launcher.cfg.root.join("config.toml");
+    let hosts = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, format!("telemetry_logs_days = 3\n{hosts}")).unwrap();
+    eventually(TIMEOUT, "the setting on the host", || async {
+        let status: serde_json::Value = far.get("/v1/config/sync").await;
+        status["configuration"]["telemetry_logs_days"] == 3
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A write of an agent's flags changes only the store: it queues the
+/// configuration push itself.
+#[tokio::test]
+async fn an_agent_flag_write_queues_the_configuration_push() {
+    let (far, _spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let _: serde_json::Value = local
+        .json(
+            put_json("/v1/agents/goose", json!({"extra_flags": ["--shared"]})),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the flags on the host", || async {
+        let status: serde_json::Value = far.get("/v1/config/sync").await;
+        status["configuration"]["agent_flags"]["goose"] == json!(["--shared"])
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A configuration that waits for a restart keeps the host `pending_restart`,
+/// and the pusher reads `GET /v1/config/sync` with each digest read.
+#[tokio::test]
+async fn a_pending_restart_stays_until_the_host_reports_in_sync() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let source = local.launcher.cfg.root.join("config.toml");
+    let hosts = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        format!("[[acp_agents]]\nid = \"portable-x\"\ncommand = [\"sh\"]\n{hosts}"),
+    )
+    .unwrap();
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host waits for a restart", || async {
+        sync_of(&local).await.state == SyncState::PendingRestart
+    })
+    .await;
+    let reads = spy.count("GET /v1/config/sync");
+    eventually(
+        TIMEOUT,
+        "a read of the configuration with a digest read",
+        || async { spy.count("GET /v1/config/sync") > reads + 2 },
+    )
+    .await;
+    assert_eq!(sync_of(&local).await.state, SyncState::PendingRestart);
+    let _ = far;
+    local.state.hosts.shutdown().await;
+}
+
+/// A host that accepts a write and does not keep it stays different: the
+/// host is not `in_sync`, and the pusher writes once for each digest read at
+/// most, never in a tight loop.
+#[tokio::test]
+async fn a_host_that_cannot_keep_a_value_is_never_in_sync_and_is_not_written_in_a_loop() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    create_workflow(&far, "stuck", "far words").await;
+    create_workflow(&local, "stuck", "local words").await;
+    let answer = far.get::<serde_json::Value>("/v1/workflows/stuck").await;
+    *spy.swallow.lock().unwrap() =
+        Some(("/v1/workflows/stuck".into(), answer.to_string(), usize::MAX));
+    local.state.hosts.start();
+    eventually(TIMEOUT, "two writes of the value", || async {
+        spy.count("PUT /v1/workflows/stuck") >= 2
+    })
+    .await;
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "six more digest reads", || async {
+        spy.count("GET /v1/sync/digest") >= reads + 6
+    })
+    .await;
+    assert_ne!(sync_of(&local).await.state, SyncState::InSync);
+    assert!(
+        spy.count("PUT /v1/workflows/stuck") <= spy.count("GET /v1/sync/digest"),
+        "one write for each digest read at most"
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A push that failed and waits for its retry does not write an old value
+/// over the one that replaced it.
+#[tokio::test]
+async fn a_retry_writes_the_current_value_and_not_the_one_that_failed() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&local, "moving", "one").await;
+    *spy.refuse.lock().unwrap() = Some("/v1/workflows/moving".into());
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the failed push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    let _: WorkflowDto = local
+        .json(
+            put_json(
+                "/v1/workflows/moving",
+                json!({"document": flow("moving", "two")}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    *spy.refuse.lock().unwrap() = None;
+    eventually(TIMEOUT, "the current value on the host", || async {
+        workflow_on(&far, "moving")
+            .await
+            .is_some_and(|item| item.document == flow("moving", "two"))
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_quiet(async || {
+        assert_eq!(
+            workflow_on(&far, "moving").await.unwrap().document,
+            flow("moving", "two")
+        );
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A workflow deleted and made again while both changes wait in the queue
+/// is never deleted on the host: the later change supersedes the deletion
+/// (037 rule 25).
+#[tokio::test]
+async fn a_workflow_made_again_supersedes_its_queued_deletion() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    create_workflow(&local, "again", "one").await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the workflow on the host", || async {
+        workflow_on(&far, "again").await.is_some()
+    })
+    .await;
+
+    // The host holds the push of a skill, so both changes are queued
+    // before either runs.
+    gate.hold();
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "lead", "document": skill("lead", "held")}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the push of the skill held", || async {
+        let held = gate.held_requests.lock().unwrap();
+        held.iter().any(|request| request == "PUT /v1/skills/lead")
+    })
+    .await;
+    let (status, _) = local.send(delete("/v1/workflows/again")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    create_workflow(&local, "again", "two").await;
+    gate.release();
+
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the new workflow on the host", || async {
+        workflow_on(&far, "again")
+            .await
+            .is_some_and(|item| item.document == flow("again", "two"))
+    })
+    .await;
+    assert!(
+        !gate
+            .answered
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request == "DELETE /v1/workflows/again"),
+        "the host was asked to delete the new workflow"
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A daemon with several hosts makes one scan, not one for each host
+/// (041 rule 30). With a `host_check` that never comes, the scan has made
+/// its first pass and no other.
+#[tokio::test]
+async fn one_scan_for_each_daemon_not_for_each_host() {
+    let mut endpoints = Vec::new();
+    let mut fars = Vec::new();
+    for _ in 0..3 {
+        let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        endpoints.push(format!("http://{}", listener.local_addr().unwrap()));
+        serve(&far, listener);
+        fars.push(far);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let hosts: String = endpoints
+        .iter()
+        .enumerate()
+        .map(|(at, endpoint)| format!("[hosts.far{at}]\nendpoint = \"{endpoint}\"\n"))
+        .collect();
+    std::fs::write(home.join("host-fixture.toml"), hosts).unwrap();
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    let local = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(Timeouts {
+            host_unanswered: TIMEOUT,
+            host_check: TIMEOUT,
+            ..Timeouts::default()
+        })
+        .await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the first pass of the scan", || async {
+        local.state.hosts.scan_passes() >= 1
+    })
+    .await;
+    eventually(TIMEOUT, "every host in sync", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts.len() == 4
+            && hosts
+                .iter()
+                .all(|host| host.sync.state == SyncState::InSync)
+    })
+    .await;
+    // The pass of a second scan would have come with the first.
+    assert_quiet(async || {
+        assert_eq!(local.state.hosts.scan_passes(), 1);
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// The digest is read again after a push, and a repair that follows a read
+/// is read too. A repair that holds ends in `in_sync`.
+#[tokio::test]
+async fn a_repair_after_a_differing_digest_is_read_again_and_holds() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&far, "stuck", "far words").await;
+    create_workflow(&local, "stuck", "local words").await;
+    let answer = far.get::<serde_json::Value>("/v1/workflows/stuck").await;
+    // The first write is not kept. The second one is.
+    *spy.swallow.lock().unwrap() = Some(("/v1/workflows/stuck".into(), answer.to_string(), 1));
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(
+        workflow_on(&far, "stuck").await.unwrap().document,
+        flow("stuck", "local words")
+    );
+    assert_eq!(spy.count("PUT /v1/workflows/stuck"), 2);
+    // The read after the repair agreed: no timed read was needed.
+    assert!(spy.count("GET /v1/sync/digest") >= 3);
+    local.state.hosts.shutdown().await;
+}
+
+/// A repair that does not hold is not written again until the timed read:
+/// the host stays `pending`.
+#[tokio::test]
+async fn a_repair_that_does_not_hold_waits_for_the_timed_read() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&far, "stuck", "far words").await;
+    create_workflow(&local, "stuck", "local words").await;
+    let answer = far.get::<serde_json::Value>("/v1/workflows/stuck").await;
+    *spy.swallow.lock().unwrap() =
+        Some(("/v1/workflows/stuck".into(), answer.to_string(), usize::MAX));
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the write and its repair", || async {
+        spy.count("PUT /v1/workflows/stuck") >= 2
+    })
+    .await;
+    // Listen: the timed read is 30 seconds away.
+    assert_quiet(async || {
+        assert_eq!(spy.count("PUT /v1/workflows/stuck"), 2);
+        assert_eq!(sync_of(&local).await.state, SyncState::Pending);
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A push that lands while the host waits for a restart is checked with a
+/// digest read, like any other.
+#[tokio::test]
+async fn a_push_is_checked_while_a_restart_waits() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let source = local.launcher.cfg.root.join("config.toml");
+    let hosts = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        format!("[[acp_agents]]\nid = \"portable-x\"\ncommand = [\"sh\"]\n{hosts}"),
+    )
+    .unwrap();
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host waits for a restart", || async {
+        sync_of(&local).await.state == SyncState::PendingRestart
+    })
+    .await;
+    // The timed read is 30 seconds away: listen for any read that is due.
+    let reads = spy.count("GET /v1/sync/digest");
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/sync/digest"),
+            reads,
+            "a read came with no change"
+        );
+    })
+    .await;
+    create_workflow(&local, "after", "words").await;
+    eventually(TIMEOUT, "the workflow on the host", || async {
+        workflow_on(&far, "after").await.is_some()
+    })
+    .await;
+    eventually(TIMEOUT, "the digest read after the push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A push that lands while another push has failed is checked too, and the
+/// failed one is left to its retry timer.
+#[tokio::test]
+async fn a_push_is_checked_while_another_push_has_failed() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    create_workflow(&local, "bad", "words").await;
+    *spy.refuse.lock().unwrap() = Some("/v1/workflows/bad".into());
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the failed push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    // The read after the first push, and the read that opened the sync.
+    eventually(TIMEOUT, "the two reads before the new push", || async {
+        spy.count("GET /v1/sync/digest") >= 2
+    })
+    .await;
+    let reads = spy.count("GET /v1/sync/digest");
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/sync/digest"),
+            reads,
+            "a read came with no change"
+        );
+    })
+    .await;
+    create_workflow(&local, "good", "words").await;
+    eventually(TIMEOUT, "the workflow on the host", || async {
+        workflow_on(&far, "good").await.is_some()
+    })
+    .await;
+    eventually(TIMEOUT, "the digest read after the push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    assert_eq!(sync_of(&local).await.state, SyncState::Failed);
+    local.state.hosts.shutdown().await;
+}
+
+/// A configuration change after the host is in sync is checked with a
+/// digest read, also where the host answers that a restart waits.
+#[tokio::test]
+async fn a_configuration_push_that_leaves_a_restart_waiting_is_checked() {
+    let (_far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    // The timed read is 30 seconds away: listen for any read that is due.
+    let reads = spy.count("GET /v1/sync/digest");
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/sync/digest"),
+            reads,
+            "a read came with no change"
+        );
+    })
+    .await;
+    let puts = spy.count("PUT /v1/config/sync");
+    let source = local.launcher.cfg.root.join("config.toml");
+    let hosts = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        format!("[[acp_agents]]\nid = \"portable-x\"\ncommand = [\"sh\"]\n{hosts}"),
+    )
+    .unwrap();
+    eventually(TIMEOUT, "the host waits for a restart", || async {
+        sync_of(&local).await.state == SyncState::PendingRestart
+    })
+    .await;
+    assert!(spy.count("PUT /v1/config/sync") > puts);
+    eventually(TIMEOUT, "the digest read after the push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A failed repository push waits for its retry timer: a digest read after
+/// another push does not try it again, with its own read of the host list.
+#[tokio::test]
+async fn a_failed_repository_push_waits_for_its_retry() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let mine = forge_repository(&local, "mine", "acme/widgets", json!({})).await;
+    let theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    *spy.refuse.lock().unwrap() = Some(format!("/v1/repositories/{}", theirs.id));
+    spy.forget();
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"description": "new words"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the failed push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    let reads = spy.count("GET /v1/sync/digest");
+    create_workflow(&local, "other", "words").await;
+    eventually(TIMEOUT, "the digest read after the other push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    // The retry of one repository needs no read of the host list.
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/repositories"), 0, "{:?}", spy.writes());
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// Two repositories changed on the host, and the host refuses one of them:
+/// the other is still repaired within the interval, while the refused one
+/// waits for its own retry.
+#[tokio::test]
+async fn a_refused_repository_holds_back_no_repair_of_another() {
+    let (far, spy, local, _dir) = spied_retrying(Digest::Real, RUNS_OUT / 10, TIMEOUT).await;
+    forge_repository(&local, "one", "acme/widgets", json!({"description": "one"})).await;
+    forge_repository(&local, "two", "acme/gadgets", json!({"description": "two"})).await;
+    let one_far = forge_repository(&far, "one", "acme/widgets", json!({})).await;
+    let two_far = forge_repository(&far, "two", "acme/gadgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    *spy.refuse.lock().unwrap() = Some(format!("/v1/repositories/{}", one_far.id));
+    let description = async |id: &str| {
+        let repository: RepositoryDto = far.get(&format!("/v1/repositories/{id}")).await;
+        repository.description
+    };
+    let edit = async |id: &str, words: &str| {
+        let _: RepositoryDto = far
+            .json(
+                put_json(
+                    &format!("/v1/repositories/{id}"),
+                    json!({"description": words}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+    };
+    edit(&one_far.id, "edited").await;
+    edit(&two_far.id, "edited").await;
+    eventually(TIMEOUT, "the refused repository failed", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    eventually(TIMEOUT, "the other repository repaired", || async {
+        description(&two_far.id).await.as_deref() == Some("two")
+    })
+    .await;
+    // The refused one keeps failing, and its retry is 30 seconds away.
+    edit(&two_far.id, "edited again").await;
+    eventually(TIMEOUT, "the other repository repaired again", || async {
+        description(&two_far.id).await.as_deref() == Some("two")
+    })
+    .await;
+    assert_eq!(description(&one_far.id).await.as_deref(), Some("edited"));
+    assert_eq!(sync_of(&local).await.state, SyncState::Failed);
+    local.state.hosts.shutdown().await;
+}
+
+/// A retry of a repository push that cannot read the local store stays
+/// failed and is tried again: only a repository that is gone is skipped.
+/// The host has no digest, so nothing else would repair it.
+#[tokio::test]
+async fn a_repository_retry_that_cannot_read_the_store_stays_failed() {
+    let (far, spy, local, _dir) = spied(Digest::Missing, TIMEOUT).await;
+    let mine = forge_repository(&local, "mine", "acme/widgets", json!({})).await;
+    let theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    *spy.refuse.lock().unwrap() = Some(format!("/v1/repositories/{}", theirs.id));
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"description": "new words"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the refused push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    // The store cannot be read, and the host would now take the push.
+    let database =
+        sqlx::SqlitePool::connect(&format!("sqlite://{}", local.at("test.db").display()))
+            .await
+            .unwrap();
+    sqlx::query("ALTER TABLE repositories RENAME TO repositories_away")
+        .execute(&database)
+        .await
+        .unwrap();
+    *spy.refuse.lock().unwrap() = None;
+    eventually(TIMEOUT, "the retry that cannot read the store", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::Failed
+            && sync
+                .error
+                .is_some_and(|error| error.contains("reading the local store"))
+    })
+    .await;
+    sqlx::query("ALTER TABLE repositories_away RENAME TO repositories")
+        .execute(&database)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the description on the host", || async {
+        let far_side: RepositoryDto = far.get(&format!("/v1/repositories/{}", theirs.id)).await;
+        far_side.description.as_deref() == Some("new words")
+    })
+    .await;
+    until_in_sync(&local).await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A created repository that the host clones takes one read of the host
+/// list: the clone answers the registration, which pairs with no second
+/// read (041 rule 29).
+#[tokio::test]
+async fn a_created_repository_that_the_host_clones_reads_the_list_once() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    far.forge_origin("acme/gadgets");
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    spy.forget();
+    forge_repository(
+        &local,
+        "gadgets-here",
+        "acme/gadgets",
+        json!({"description": "Local words."}),
+    )
+    .await;
+    let destination = workspace(&far, "gadgets");
+    let cloned = eventually_some(TIMEOUT, "the clone registered on the host", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    eventually(TIMEOUT, "the settings on the clone", || async {
+        let far_side: RepositoryDto = far.get(&format!("/v1/repositories/{}", cloned.id)).await;
+        far_side.description.as_deref() == Some("Local words.")
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(spy.count("POST /v1/repositories/clone"), 1);
+    assert_eq!(spy.count("GET /v1/repositories"), 1, "{:?}", spy.writes());
+    local.state.hosts.shutdown().await;
+}
+
+/// A deletion that waits for its retry behind another held retry is
+/// checked against the local state when it runs: a workflow made again in
+/// the meantime goes to the host, and is never deleted there (037 rule 25).
+#[tokio::test]
+async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    create_workflow(&local, "first", "one").await;
+    create_workflow(&local, "gone", "one").await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    // A repository of the host defaults to each workflow, so the host
+    // refuses to delete either.
+    let mut users = Vec::new();
+    for name in ["first", "gone"] {
+        let repository = plain_repository(&far, &format!("uses-{name}")).await;
+        let _: RepositoryDto = far
+            .json(
+                put_json(
+                    &format!("/v1/repositories/{}", repository.id),
+                    json!({"default_workflow": name}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        users.push(repository);
+    }
+    for name in ["first", "gone"] {
+        let (status, _) = local.send(delete(&format!("/v1/workflows/{name}"))).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    eventually(TIMEOUT, "both deletions refused", || async {
+        let answered = gate.answered.lock().unwrap();
+        answered
+            .iter()
+            .any(|seen| seen == "DELETE /v1/workflows/first")
+            && answered
+                .iter()
+                .any(|seen| seen == "DELETE /v1/workflows/gone")
+    })
+    .await;
+    // The retry of the first deletion waits at the host. The second waits
+    // behind it in the same round.
+    gate.hold_only(&["DELETE /v1/workflows/first"]);
+    eventually(TIMEOUT, "the retry of the first deletion held", || async {
+        gate.held_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|seen| seen == "DELETE /v1/workflows/first")
+    })
+    .await;
+    // The host would now take the second deletion, and the workflow is made
+    // again here.
+    let _: RepositoryDto = far
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", users[1].id),
+                json!({"default_workflow": "develop-review-merge"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let deletes_before = gate
+        .answered
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| *seen == "DELETE /v1/workflows/gone")
+        .count();
+    create_workflow(&local, "gone", "two").await;
+    gate.release();
+
+    eventually(TIMEOUT, "the workflow made again on the host", || async {
+        workflow_on(&far, "gone")
+            .await
+            .is_some_and(|item| item.document == flow("gone", "two"))
+    })
+    .await;
+    assert_quiet(async || {
+        let deletes_after = gate
+            .answered
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| *seen == "DELETE /v1/workflows/gone")
+            .count();
+        assert_eq!(
+            deletes_after, deletes_before,
+            "the host deleted the workflow made again"
+        );
+        assert!(workflow_on(&far, "gone").await.is_some());
+    })
+    .await;
+    local.state.hosts.shutdown().await;
 }

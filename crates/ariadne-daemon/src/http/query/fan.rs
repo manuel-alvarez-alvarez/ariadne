@@ -22,7 +22,7 @@ use utoipa::openapi::response::ResponseBuilder;
 use utoipa::openapi::{Object, OpenApi, Required};
 
 use ariadne_api::hosts::{HostDto, HostStatus};
-use ariadne_client::{Client, ForwardedResponse};
+use ariadne_client::ForwardedResponse;
 
 use super::super::AppState;
 use super::super::error::ApiError;
@@ -352,12 +352,9 @@ impl Relay {
             });
         }
         let endpoint = host.endpoint.as_deref().ok_or("no endpoint")?;
-        let client = if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
-            Client::tcp(endpoint)
-        } else {
-            Client::unix(endpoint)
-        };
-        client
+        state
+            .hosts
+            .client(&host.name, endpoint)
             .forward(
                 self.method.clone(),
                 &self.path,

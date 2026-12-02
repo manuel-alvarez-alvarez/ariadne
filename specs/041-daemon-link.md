@@ -1,6 +1,6 @@
 ---
 id: 041
-status: draft
+status: current
 updated: 2026-12-02
 areas: [api, client, daemon, store]
 commits: []
@@ -11,6 +11,7 @@ tests:
   - crates/ariadne-daemon/tests/it/fleet_state.rs
   - crates/ariadne-client/src/lib.rs
   - crates/ariadne-daemon/src/hosts.rs
+  - crates/ariadne-daemon/src/hosts/scan.rs
   - crates/ariadne-daemon/src/hosts/fleet.rs
 ---
 
@@ -247,8 +248,11 @@ changes them, toward a host that has the part:
 23. Rules 32 to 41 need `GET /v1/sync/digest` on the host. The pusher reads
     it on each `ready` (rule 35). The route never answers `404` itself, so a
     `404` means a host without it, and that host gets the full push of 037
-    rule 23. Part B adds nothing to the capabilities of rule 1. Rules 24 to
-    31 need no agreement: they change only what the source sends and how.
+    rule 23. A host with the digest also lists `sync-digest-v1` in the
+    `capabilities` of `GET /v1/remote-tasks/protocol`, for a client that
+    reads the list. The pusher does not read it: the `404` is its check.
+    Rules 24 to 31 need no agreement: they change only what the source sends
+    and how.
 
 #### Connection and compression
 
@@ -281,9 +285,12 @@ changes them, toward a host that has the part:
 29. A `repository_created` or `repository_deleted` event, an update that
     changes the forge repository or the base branch, and a pusher with no
     pairs yet read `GET /v1/repositories` of the host one time, and pair
-    again. The pusher then pushes the changed repository and each other
-    repository whose pair moved, and counts `missing_repositories` and
-    `skipped_permissions` again (037 rules 22 and 27).
+    again. A repository that the host clones (037 rule 119) joins the list
+    of that read with the registration that the clone answers, so the push
+    takes no second read. The pusher then pushes the changed repository and
+    each other repository whose pair moved, and counts
+    `missing_repositories` and `skipped_permissions` again (037 rules 22 and
+    27).
 30. One scan runs for each daemon at each `host_check`, not one for each
     host. It reads the stamp of each file of each skill directory and of
     `config.toml`: the size, the modification time, the inode and the mode.
@@ -306,11 +313,20 @@ changes them, toward a host that has the part:
       executable bit), as a skill push sends them (037 rule 43);
     - `workflow:<name>`: the document;
     - `repository:<host repository id>`: `default_workflow`, `description`,
-      `permission_mode`, `base_branch` and `forge.enabled` (037 rule 26);
+      `permission_mode`, `base_branch`, `forge.enabled`, `forge.webhook_enabled`
+      and `forge.poll_interval_minutes` (037 rules 26 and 122);
     - `learned:<host repository id>:<tool name>:<level>:<key>`: the fields
       that `POST /v1/permissions/learned` writes (037 rule 27);
     - `ai`: `enabled`, the thresholds or `default_thresholds`, and `flavour`,
       not `device` (037 rule 28);
+    - `model_rank:<model id>` and `model_disabled:<model id>`: the rank of a
+      model that has one, and a model that is turned off. A key exists only
+      where the setting does, so a rank or a flag that only the host has is
+      never compared (037 rule 120);
+    - `dashboard:<name>`: the document, or `default` for a shipped dashboard
+      at its default, so a reset agrees with the host whatever its default
+      is (037 rule 121);
+    - `tunnel`: the switch (037 rule 123);
     - `config`: the values that the host applies now for the fields that
       the source manages. These are each portable field (037 rule 64), each
       agent of the last accepted `PUT /v1/config/sync` body without its
@@ -319,7 +335,10 @@ changes them, toward a host that has the part:
       worker-only agent and flag list are left out. Reason: the host keeps
       those by design (037 rule 65), so a digest with them would push again
       for ever. A host edit of a managed value, for example a flag list
-      written with `PUT /v1/agents/{id}`, changes the digest.
+      written with `PUT /v1/agents/{id}`, changes the digest. The host keeps
+      the agent ids and the flag ids of the last accepted body in
+      `portable-managed.json` beside `portable-config.json`. A host that
+      has accepted no body has no `config` key, so the source pushes it.
     A digest is the lowercase hex SHA-256 of the canonical JSON of those
     fields: object keys sorted, no white space. `digest` is the SHA-256 of
     the keys and digests in key order.
@@ -449,11 +468,7 @@ changes them, toward a host that has the part:
 
 ## Acceptance criteria
 
-A test named here that does not exist yet is marked `(unbuilt)`
-(specs/AGENTS.md).
-The build task of each part writes the tests of its part, and removes the
-marks of its part. The last of the three build tasks to land also sets
-`status: current`.
+Every test of the three parts is built. No `(unbuilt)` mark is left.
 
 ### Part A
 
@@ -518,31 +533,50 @@ marks of its part. The last of the three build tasks to land also sets
 
 ### Part B
 
-- Rule 23: `host_sync.rs::a_host_without_the_digest_gets_the_full_push` (unbuilt).
-- Rule 24: `host_sync.rs::calls_to_a_host_reuse_one_connection` (unbuilt)
-  and `::part_b_works_on_a_host_without_a_link_stream_or_a_fleet_route` (unbuilt).
-- Rules 25 and 26: `ariadne-client/src/lib.rs::tests::a_gzip_answer_is_decoded` (unbuilt)
-  and `host_sync.rs::a_large_json_answer_is_gzip_and_a_stream_is_not` (unbuilt).
-- Rule 27: `hosts::tests::a_forward_does_not_set_compression` (unbuilt), in
+- Rules 23 and 40: `host_sync.rs::a_host_without_the_digest_gets_the_full_push`,
+  `::an_unknown_digest_format_falls_back_to_the_full_push` and
+  `::the_full_push_sends_the_settings_in_the_stated_order`.
+- Rule 24: `host_sync.rs::calls_to_a_host_reuse_one_connection`. Every other
+  test of the file runs part B on a host with no link stream and no fleet
+  route.
+- Rule 25: `ariadne-client/src/lib.rs::tests::a_gzip_answer_is_decoded`.
+- Rule 26: `host_sync.rs::a_large_json_answer_is_gzip_and_a_stream_is_not`.
+- Rule 27: `hosts::tests::a_forward_does_not_set_compression`, in
   `crates/ariadne-daemon/src/hosts.rs`.
-- Rule 28: `host_sync.rs::an_updated_repository_pushes_only_itself` (unbuilt).
-- Rule 29: `host_sync.rs::a_created_repository_pairs_once_and_recounts_the_missing` (unbuilt)
-  and `::a_changed_base_branch_pairs_again_before_its_push` (unbuilt).
-- Rules 30 and 31: `host_sync.rs::one_scan_for_each_daemon_reads_only_changed_files` (unbuilt),
-  `::a_changed_config_file_queues_the_configuration_push` (unbuilt)
-  and `::an_agent_flag_write_queues_the_configuration_push` (unbuilt).
-- Rules 32 and 33: `host_sync.rs::the_digest_covers_each_synced_item_and_answers_304_unchanged` (unbuilt)
-  and `::openapi_carries_the_digest_route` (unbuilt).
-- Rule 33, `config`: `host_sync.rs::a_worker_command_or_worker_only_flag_list_causes_no_push_again` (unbuilt)
-  and `::a_host_edit_of_a_managed_flag_is_repaired_with_a_put` (unbuilt).
-- Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs` (unbuilt)
-  and `::a_host_only_item_is_not_touched` (unbuilt).
-- Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval` (unbuilt).
-- Rule 38: `host_sync.rs::matching_digests_are_in_sync` (unbuilt).
-- Rule 39: `host_sync.rs::a_pending_restart_stays_until_the_host_reports_in_sync` (unbuilt).
-- Rule 40: `host_sync.rs::an_unknown_digest_format_falls_back_to_the_full_push` (unbuilt).
-- Rule 41: `host_sync.rs::a_deletion_waiting_over_a_reconnect_still_runs` (unbuilt)
-  and `::an_item_deleted_on_the_host_is_pushed_again` (unbuilt).
+- Rule 28: `host_sync.rs::an_updated_repository_pushes_only_itself`.
+- Rule 29: `host_sync.rs::a_created_repository_pairs_once_and_recounts_the_missing`,
+  `::a_created_repository_that_the_host_clones_reads_the_list_once`
+  and `::a_changed_base_branch_pairs_again_before_its_push`.
+- Rule 30: `hosts::scan::tests::a_pass_reads_a_file_only_where_its_stamp_moved`
+  and `::a_touch_is_no_change_but_a_new_file_and_a_mode_are`. One scan runs
+  for each daemon: `host_sync.rs::one_scan_for_each_daemon_not_for_each_host`.
+- Rule 31: `host_sync.rs::a_changed_config_file_queues_the_configuration_push`,
+  `::an_agent_flag_write_queues_the_configuration_push` and
+  `::supporting_files_reach_the_worker_and_later_changes_replace_them`.
+- Rules 32 and 33: `host_sync.rs::the_digest_covers_each_synced_item_and_answers_304_unchanged`
+  and `::openapi_carries_the_digest_route`.
+- Rule 33, `config`: `host_sync.rs::a_worker_command_or_worker_only_flag_list_causes_no_push_again`
+  and `::a_host_edit_of_a_managed_flag_is_repaired_with_a_put`.
+- Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
+  and `::a_host_only_item_is_not_touched`.
+- Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval`,
+  `::a_repair_after_a_differing_digest_is_read_again_and_holds`,
+  `::a_repair_that_does_not_hold_waits_for_the_timed_read`,
+  `::a_push_is_checked_while_a_restart_waits`,
+  `::a_push_is_checked_while_another_push_has_failed`,
+  `::a_configuration_push_that_leaves_a_restart_waiting_is_checked`,
+  `::a_failed_repository_push_waits_for_its_retry` and
+  `::a_refused_repository_holds_back_no_repair_of_another`.
+- Rule 38: `host_sync.rs::matching_digests_are_in_sync`.
+- Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
+  `pending_restart`: the read of `GET /v1/config/sync` with each digest
+  read is in `Pusher::drift_pushes`.
+- 037 rule 25 for a retry of part B: `host_sync.rs::a_repository_retry_that_cannot_read_the_store_stays_failed`.
+- Rule 41: `host_sync.rs::a_queued_skill_deletion_reaches_the_host_after_recovery`,
+  `::a_workflow_made_again_supersedes_its_queued_deletion`,
+  `::a_deletion_retry_after_the_item_is_made_again_writes_the_item`
+  and `::a_change_made_on_the_host_is_pushed_again_within_the_interval`
+  (a workflow deleted on the host is pushed again).
 
 ### Part C
 
@@ -580,8 +614,7 @@ marks of its part. The last of the three build tasks to land also sets
 
 ## Known gap
 
-This spec is a draft. Parts A (rules 1 to 22) and C (rules 42 to 57) are
-built. Part B is not.
+This spec is current. All three parts are built.
 
 The ring of rule 8 is memory. A host restart loses it, and the next
 reconnect takes the batched read of rule 10.

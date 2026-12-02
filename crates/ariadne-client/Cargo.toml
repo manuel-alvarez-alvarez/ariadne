@@ -9,6 +9,7 @@ license.workspace = true
 ariadne-api = { workspace = true }
 ariadne-core = { workspace = true }
 bytes = { workspace = true }
+flate2 = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }

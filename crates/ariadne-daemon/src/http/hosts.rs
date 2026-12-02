@@ -54,7 +54,9 @@ pub(super) async fn models(
             ));
         }
     };
-    let models = crate::hosts::client_for(endpoint)
+    let models = s
+        .hosts
+        .client(&host.name, endpoint)
         .get_json("/v1/models")
         .await
         .map_err(|error| {
