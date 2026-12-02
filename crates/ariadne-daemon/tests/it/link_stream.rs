@@ -1927,18 +1927,22 @@ async fn a_deleted_task_releases_its_hold() {
     // The answer of the send is lost, and the host's tasks cannot be
     // found: the send stays under way.
     p.front.lose_next("create task");
+    // The send waits after its first look for what the host made; each
+    // later look goes unanswered.
+    p.front.hold_before("create goal");
     activate(&p.local, &goal).await;
-    let made = far_task(&p.far, &goal, "Deleted").await;
-    eventually(TIMEOUT, "the answer lost", async || {
-        p.front.answers("create task") > 0
-    })
-    .await;
-    // Each look for what the host made goes unanswered from here.
+    eventually(TIMEOUT, "the send waits", async || p.front.waiting() > 0).await;
     p.front
         .refuse
         .lock()
         .unwrap()
         .extend(std::iter::repeat_n("find task", 50));
+    p.front.release();
+    let made = far_task(&p.far, &goal, "Deleted").await;
+    eventually(TIMEOUT, "the answer lost", async || {
+        p.front.answers("create task") > 0
+    })
+    .await;
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
@@ -1964,9 +1968,15 @@ async fn a_deleted_task_releases_its_hold() {
         .await;
     assert!(status.is_success(), "{status}");
     p.front.refuse.lock().unwrap().clear();
-    // The next pass ends the send of the deleted task, and the hold goes.
+    // The next pass ends the send of the deleted task, and the hold goes:
+    // the stream opens once for the `ready`, and once more for the replay.
+    let before = p.front.answers("stream");
     go_away(&p).await;
     back(&p).await;
+    eventually(TIMEOUT, "the stream opened for the replay", async || {
+        p.front.answers("stream") >= before + 2
+    })
+    .await;
     let mut loaded = far_itself(&p, "after the delete").await;
     loaded.stats = Some(stats(55.0));
     loaded.pressure = Some(ok_pressure());
