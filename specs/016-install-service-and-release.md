@@ -294,7 +294,11 @@ Out: what the daemon does once running (009, 012).
     release workflow, and tag. An asset failure leaves the installed files and
     admission unchanged. The daemon holds admission until active work drains.
     The updater releases maintenance after the restarted daemon passes health
-    and version checks. It attempts to restore the previous files on failure.
+    and version checks. Before restart begins, a failure triggers an attempt to
+    restore the previous files and resume scheduling. Once restart begins, a
+    failure retains the replacement programs and leaves admission closed because
+    the daemon may have migrated the database. Repair the daemon with the new
+    release, check its health, then run `ariadne daemon maintenance --active false`.
     Named SSH hosts use the worker flow in spec 037. Desktop uses spec 015.
 
 ## Acceptance criteria
