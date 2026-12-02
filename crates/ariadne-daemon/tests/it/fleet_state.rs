@@ -767,3 +767,28 @@ async fn an_edit_of_an_excluded_goal_does_not_move_it_into_the_state() {
         .unwrap();
     assert!(ids().await.contains(&oldest.id));
 }
+
+#[tokio::test]
+async fn an_edit_of_an_excluded_mirrored_task_does_not_move_it_into_the_state() {
+    let (_host, source, _wire, _dir) = pair().await;
+    let (goal, repo) = source.goal().await;
+    source
+        .mirrored_task("m1", &goal.id, &repo.id, "2020-01-01T00:00:00.000Z")
+        .await;
+    source
+        .mirrored_task("m2", &goal.id, &repo.id, "2020-01-02T00:00:00.000Z")
+        .await;
+    source
+        .mirrored_task("m3", &goal.id, &repo.id, "2020-01-03T00:00:00.000Z")
+        .await;
+    let ids = async || -> Vec<String> {
+        let work = source.store.fleet_work(100, 2).await.unwrap();
+        work.tasks.into_iter().map(|t| t.id).collect()
+    };
+    let before = ids().await;
+    assert_eq!(before, ["m2", "m3"]);
+    // A description-only update gives the oldest mirror the newest
+    // `updated_at`.
+    source.mirrored_task_edited("m1").await;
+    assert_eq!(ids().await, before);
+}

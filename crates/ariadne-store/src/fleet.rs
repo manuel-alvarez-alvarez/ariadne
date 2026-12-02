@@ -33,7 +33,9 @@ impl Store {
                  THEN MAX(created_at, COALESCE(
                      (SELECT MAX(t.created_at) FROM task_transitions t
                       WHERE t.task_id = task_index.id), created_at))
-                 ELSE updated_at END DESC, id DESC LIMIT ?",
+                 ELSE COALESCE((SELECT COALESCE(r.progress_at, r.created_at)
+                                FROM source_task_references r
+                                WHERE r.id = task_index.id), updated_at) END DESC, id DESC LIMIT ?",
         )
         .bind(max_tasks as i64 + 1)
         .fetch_all(self.r())

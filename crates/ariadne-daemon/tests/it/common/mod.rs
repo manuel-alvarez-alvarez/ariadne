@@ -2255,6 +2255,48 @@ impl Harness {
         .unwrap();
     }
 
+    /// A mirror of a far task in `goal_id`, as the source keeps it (037): its
+    /// last move to another status was at `moved_at`.
+    pub(crate) async fn mirrored_task(
+        &self,
+        id: &str,
+        goal_id: &str,
+        repo_id: &str,
+        moved_at: &str,
+    ) {
+        let cache =
+            serde_json::json!({"id": id, "title": id, "description": "d", "status": "in_progress"});
+        sqlx::query(
+            "INSERT INTO source_task_references
+             (id, goal_id, repo_id, host, worker_id, cache, stale, progress_at, created_at, updated_at)
+             VALUES (?, ?, ?, 'far', 'w', ?, 0, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(goal_id)
+        .bind(repo_id)
+        .bind(cache.to_string())
+        .bind(moved_at)
+        .bind(moved_at)
+        .bind(moved_at)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
+    /// What `cache_source_task` does to a mirror for an edit of a field the
+    /// fleet state does not hold: a new cache and a new `updated_at`.
+    pub(crate) async fn mirrored_task_edited(&self, id: &str) {
+        sqlx::query(
+            "UPDATE source_task_references
+             SET cache = json_set(cache, '$.description', 'edited'), updated_at = ? WHERE id = ?",
+        )
+        .bind(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .bind(id)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
     /// The revision of the last fleet state this daemon made, as the store
     /// keeps it (041).
     pub(crate) async fn stored_fleet_revision(&self) -> i64 {
