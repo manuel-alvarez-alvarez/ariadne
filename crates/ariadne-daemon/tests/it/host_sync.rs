@@ -3732,3 +3732,36 @@ async fn a_repository_retry_that_cannot_read_the_store_stays_failed() {
     until_in_sync(&local).await;
     local.state.hosts.shutdown().await;
 }
+
+/// A created repository that the host clones takes one read of the host
+/// list: the clone answers the registration, which pairs with no second
+/// read (041 rule 29).
+#[tokio::test]
+async fn a_created_repository_that_the_host_clones_reads_the_list_once() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    far.forge_origin("acme/gadgets");
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    spy.forget();
+    forge_repository(
+        &local,
+        "gadgets-here",
+        "acme/gadgets",
+        json!({"description": "Local words."}),
+    )
+    .await;
+    let destination = workspace(&far, "gadgets");
+    let cloned = eventually_some(TIMEOUT, "the clone registered on the host", || async {
+        registered_at(&far, &destination).await
+    })
+    .await;
+    eventually(TIMEOUT, "the settings on the clone", || async {
+        let far_side: RepositoryDto = far.get(&format!("/v1/repositories/{}", cloned.id)).await;
+        far_side.description.as_deref() == Some("Local words.")
+    })
+    .await;
+    until_in_sync(&local).await;
+    assert_eq!(spy.count("POST /v1/repositories/clone"), 1);
+    assert_eq!(spy.count("GET /v1/repositories"), 1, "{:?}", spy.writes());
+    local.state.hosts.shutdown().await;
+}

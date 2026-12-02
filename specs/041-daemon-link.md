@@ -282,9 +282,12 @@ changes them, toward a host that has the part:
 29. A `repository_created` or `repository_deleted` event, an update that
     changes the forge repository or the base branch, and a pusher with no
     pairs yet read `GET /v1/repositories` of the host one time, and pair
-    again. The pusher then pushes the changed repository and each other
-    repository whose pair moved, and counts `missing_repositories` and
-    `skipped_permissions` again (037 rules 22 and 27).
+    again. A repository that the host clones (037 rule 119) joins the list
+    of that read with the registration that the clone answers, so the push
+    takes no second read. The pusher then pushes the changed repository and
+    each other repository whose pair moved, and counts
+    `missing_repositories` and `skipped_permissions` again (037 rules 22 and
+    27).
 30. One scan runs for each daemon at each `host_check`, not one for each
     host. It reads the stamp of each file of each skill directory and of
     `config.toml`: the size, the modification time, the inode and the mode.
@@ -506,7 +509,8 @@ marks of its part. The last of the three build tasks to land also sets
 - Rule 27: `hosts::tests::a_forward_does_not_set_compression`, in
   `crates/ariadne-daemon/src/hosts.rs`.
 - Rule 28: `host_sync.rs::an_updated_repository_pushes_only_itself`.
-- Rule 29: `host_sync.rs::a_created_repository_pairs_once_and_recounts_the_missing`
+- Rule 29: `host_sync.rs::a_created_repository_pairs_once_and_recounts_the_missing`,
+  `::a_created_repository_that_the_host_clones_reads_the_list_once`
   and `::a_changed_base_branch_pairs_again_before_its_push`.
 - Rule 30: `hosts::scan::tests::a_pass_reads_a_file_only_where_its_stamp_moved`
   and `::a_touch_is_no_change_but_a_new_file_and_a_mode_are`. One scan runs

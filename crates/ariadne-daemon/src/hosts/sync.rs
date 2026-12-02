@@ -1267,6 +1267,13 @@ impl Pusher<'_> {
     /// The local repositories paired with the host's, and the host's
     /// repositories as read.
     async fn pairs(&self) -> Result<(HashMap<String, String>, Vec<Pair>), String> {
+        let (local, remote) = self.listed().await?;
+        Ok(pairing(local, remote))
+    }
+
+    /// The local repositories, and the host's as one read of its list
+    /// gives them.
+    async fn listed(&self) -> Result<(Vec<RepositoryDto>, Vec<RepositoryDto>), String> {
         let local: Vec<RepositoryDto> = self
             .inner
             .store
@@ -1281,12 +1288,7 @@ impl Pusher<'_> {
             .get_json("/v1/repositories")
             .await
             .map_err(|error| format!("listing repositories: {error}"))?;
-        let pairs = pair(local, remote);
-        let ids = pairs
-            .iter()
-            .filter_map(|pair| Some((pair.local.id.clone(), pair.remote.as_ref()?.id.clone())))
-            .collect();
-        Ok((ids, pairs))
+        Ok((local, remote))
     }
 
     /// Read the host repositories and pair them (041 rule 29): the pairs, the
@@ -1388,7 +1390,10 @@ impl Pusher<'_> {
     /// repository with the host's id for it.
     async fn repositories(&mut self, scope: Scope) -> Result<(), String> {
         let before = self.pairs.take();
-        let (mut ids, mut pairs) = self.pairs().await?;
+        // One read of the host list for the push (041 rule 29). A clone
+        // answers its registration, which joins that list.
+        let (local, mut listed) = self.listed().await?;
+        let (mut ids, mut pairs) = pairing(local.clone(), listed.clone());
         self.inner.set_sync(self.index, |sync| {
             sync.missing_repositories = missing(&pairs)
         });
@@ -1404,7 +1409,11 @@ impl Pusher<'_> {
                     continue;
                 }
                 match self.clone(local).await {
-                    Ok(done) => cloned |= done,
+                    Ok(Some(registered)) => {
+                        listed.push(registered);
+                        cloned = true;
+                    }
+                    Ok(None) => {}
                     Err(error) => {
                         self.refused_other = true;
                         refused.push(error);
@@ -1415,7 +1424,7 @@ impl Pusher<'_> {
         if cloned {
             // The new checkouts pair as any other does (rule 26).
             let known = ids;
-            (ids, pairs) = self.pairs().await?;
+            (ids, pairs) = pairing(local, listed);
             self.registered = ids
                 .keys()
                 .filter(|id| !known.contains_key(*id))
@@ -1477,15 +1486,15 @@ impl Pusher<'_> {
     }
 
     /// Ask the host to clone `local` into its workspace and register it
-    /// (rule 119). Answers whether the host registered it. A repository with
+    /// (rule 119). Answers the repository the host registered, if any. A repository with
     /// no forge remote is left alone: it stays missing, and nothing fails.
-    async fn clone(&self, local: &RepositoryDto) -> Result<bool, String> {
+    async fn clone(&self, local: &RepositoryDto) -> Result<Option<RepositoryDto>, String> {
         let (Some(client), Some(forge)) = (&self.clone_client, &local.forge) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(url) = crate::forge::configured_url(Path::new(&local.path), &forge.remote).await
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let names_the_forge = crate::forge::Remote::parse(&url).is_some_and(|remote| {
             remote.host.eq_ignore_ascii_case(&forge.host)
@@ -1493,7 +1502,7 @@ impl Pusher<'_> {
                 && remote.name.eq_ignore_ascii_case(&forge.name)
         });
         if !names_the_forge {
-            return Ok(false);
+            return Ok(None);
         }
         let known_hosts = match ssh_host(&url) {
             Some(host) => {
@@ -1520,7 +1529,7 @@ impl Pusher<'_> {
             .post_json::<RepositoryDto, _>("/v1/repositories/clone", &request)
             .await
         {
-            Ok(_) => Ok(true),
+            Ok(registered) => Ok(Some(registered)),
             Err(ClientError::Api { status, .. })
                 if status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED =>
             {
@@ -1860,6 +1869,19 @@ fn sent_again_without_limits(error: &ClientError, limits: &HostLimitsDto) -> boo
     *limits == HostLimitsDto::default()
         && matches!(error, ClientError::Api { code, message, .. }
             if code == "invalid_request" && message.contains("unknown field `host_limits`"))
+}
+
+/// The pairs of `local` with `remote`, and the host id of each paired local id.
+fn pairing(
+    local: Vec<RepositoryDto>,
+    remote: Vec<RepositoryDto>,
+) -> (HashMap<String, String>, Vec<Pair>) {
+    let pairs = pair(local, remote);
+    let ids = pairs
+        .iter()
+        .filter_map(|pair| Some((pair.local.id.clone(), pair.remote.as_ref()?.id.clone())))
+        .collect();
+    (ids, pairs)
 }
 
 /// The local repositories with no pair: those the host lacks.
