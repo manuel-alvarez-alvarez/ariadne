@@ -107,22 +107,73 @@ impl Store {
     /// Set `host_unreachable` on each far task of `host`, whatever its goal.
     /// Only a task that changes is written and announced.
     pub async fn set_host_unreachable(&self, host: &str, unreachable: bool) -> Result<()> {
+        self.set_host_unreachable_except(host, unreachable, &[])
+            .await
+    }
+
+    /// [`Store::set_host_unreachable`], except for the tasks in `except`,
+    /// which keep their flag: a link stream that caught up leaves stale the
+    /// tasks whose newest frame it has not written yet (041, rule 11).
+    pub async fn set_host_unreachable_except(
+        &self,
+        host: &str,
+        unreachable: bool,
+        except: &[String],
+    ) -> Result<()> {
         self.source_tasks_unreachable(host, unreachable).await?;
         let flag = i64::from(unreachable);
+        let except = serde_json::to_string(except).expect("ids serialize");
         let changed: Vec<String> = sqlx::query_scalar(
             "UPDATE tasks SET host_unreachable = ?, updated_at = ?
              WHERE host = ? AND host_unreachable <> ?
+               AND id NOT IN (SELECT value FROM json_each(?))
              RETURNING id",
         )
         .bind(flag)
         .bind(now())
         .bind(host)
         .bind(flag)
+        .bind(except)
         .fetch_all(self.w())
         .await?;
         for id in changed {
             self.publish_task_update(&id, 1).await?;
         }
+        Ok(())
+    }
+
+    /// Mark one far task stale or fresh.
+    pub async fn set_far_task_unreachable(&self, task_id: &str, unreachable: bool) -> Result<()> {
+        let flag = i64::from(unreachable);
+        let changed: Option<String> = sqlx::query_scalar(
+            "UPDATE tasks SET host_unreachable = ?, updated_at = ?
+             WHERE id = ? AND host_unreachable <> ?
+             RETURNING id",
+        )
+        .bind(flag)
+        .bind(now())
+        .bind(task_id)
+        .bind(flag)
+        .fetch_optional(self.w())
+        .await?;
+        if let Some(id) = changed {
+            self.publish_task_update(&id, 1).await?;
+        }
+        Ok(())
+    }
+
+    /// Record that the host has no task for legacy far task `task_id` any
+    /// more: its status there has ended, and no cancel is due (041, rule
+    /// 17). A later snapshot of the host still writes.
+    pub async fn far_task_gone(&self, task_id: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO far_task_versions (task_id, host_updated_at, host_status)
+             VALUES (?, '', 'cancelled')
+             ON CONFLICT (task_id) DO UPDATE SET host_status = 'cancelled'",
+        )
+        .bind(task_id)
+        .execute(self.w())
+        .await?;
         Ok(())
     }
 

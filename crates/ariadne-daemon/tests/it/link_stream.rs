@@ -1603,6 +1603,8 @@ async fn a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made() {
 #[tokio::test]
 async fn a_kept_frame_holds_the_cursor_before_it() {
     let (p, goal) = setup(pair().await).await;
+    // A task with no kept frame: fresh once the catch-up is over.
+    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
     let (legacy, made) = held_send(&p, &goal, "Kept frame").await;
     let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
     until_link(&mut raw).await;
@@ -1626,8 +1628,21 @@ async fn a_kept_frame_holds_the_cursor_before_it() {
     uncut(&p).await;
     let after = last_after(&p).expect("a cursor");
     assert!(seq(&after) < seq(&kept), "{after} is not before {kept}");
+    // The catch-up is over once the other task is fresh; the task of the
+    // kept frame stays stale until its send writes the frame.
+    eventually(TIMEOUT, "the catch-up done", async || {
+        !task(&p.local, &sentinel.id).await.host_unreachable
+    })
+    .await;
+    assert!(task(&p.local, &legacy.id).await.host_unreachable);
     p.front.release();
     until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+    eventually(
+        TIMEOUT,
+        "fresh once the kept frame is written",
+        async || !task(&p.local, &legacy.id).await.host_unreachable,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1659,4 +1674,165 @@ async fn a_local_cancel_after_the_record_reaches_the_host() {
     let cancels = p.front.count("cancel task");
     tokio::time::sleep(QUIET).await;
     assert_eq!(p.front.count("cancel task"), cancels);
+}
+
+#[tokio::test]
+async fn a_frame_that_no_send_made_holds_the_cursor_no_more() {
+    // No retry comes while the test runs.
+    let local = Timeouts {
+        far_retry: TIMEOUT,
+        ..pair_timeouts()
+    };
+    let (p, goal) = setup(timed(None, local).await).await;
+    // The answer of the linked goal is lost: any legacy task of the host
+    // may be the send's.
+    p.front.lose_next("create goal");
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Unanswered", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the answer lost", async || {
+        p.front.answers("create goal") > 0
+    })
+    .await;
+    // A legacy task of another source on the host, in a goal of its own.
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    let repos: Vec<ariadne_api::repositories::RepositoryDto> = p.far.get("/v1/repositories").await;
+    let other_goal = goal_on(&p.far, &repos[0]).await;
+    activate(&p.far, &other_goal).await;
+    let agents = other_goal
+        .steps
+        .iter()
+        .map(|step| {
+            ariadne_store::NewTaskAgent::new(
+                &step.id,
+                Vec::<String>::new(),
+                crate::common::test_pin(),
+            )
+        })
+        .collect();
+    let (other, _) = p
+        .far
+        .store
+        .create_linked_task(
+            ariadne_store::NewTask {
+                goal_id: other_goal.id.clone(),
+                repo_id: repos[0].id.clone(),
+                title: "Of another source".into(),
+                description: String::new(),
+                agents,
+                depends_on: vec![],
+            },
+            "another-origin",
+        )
+        .await
+        .unwrap();
+    let frame = loop {
+        let frame = next_of(&mut raw, "task_created").await;
+        if frame.data.contains(&other.id) {
+            break frame;
+        }
+    };
+    let position = frame.id.unwrap();
+    tokio::time::sleep(QUIET).await;
+    // The task here is cancelled: its send is over, and the host made no
+    // task of it.
+    p.local
+        .store
+        .transition_task(&legacy.id, TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the send looked for", async || {
+        p.front.count("find task") >= 2
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    // The next frame moves the cursor past the frame that waited: its load
+    // shows here once it is written.
+    let mut loaded = far_itself(&p, "after the release").await;
+    loaded.stats = Some(stats(77.0));
+    loaded.pressure = Some(ok_pressure());
+    p.far.bus.host_updated(loaded);
+    eventually(TIMEOUT, "the next frame written", async || {
+        host(&p.local, "far")
+            .await
+            .stats
+            .is_some_and(|stats| stats.cpu_percent == 77.0)
+    })
+    .await;
+    // The stream opens again at once on the next `ready`.
+    let opened = p.front.answers("stream");
+    go_away(&p).await;
+    back(&p).await;
+    eventually(TIMEOUT, "the stream opened again", async || {
+        p.front.answers("stream") > opened
+    })
+    .await;
+    let after = last_after(&p).expect("a cursor");
+    assert!(
+        seq(&after) >= seq(&position),
+        "{after} is before {position}"
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_of_a_task_the_host_lost_is_sent_once() {
+    let (p, goal) = setup(pair().await).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Lost there", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    let made = far_task(&p.far, &goal, "Lost there").await;
+    until_sent(&p.local, &legacy, &made).await;
+    // The host answers the cancel with 404: it has no such task.
+    p.front.absent.lock().unwrap().push("cancel task");
+    p.local
+        .store
+        .transition_task(&legacy.id, TaskStatus::Cancelled, Actor::User, None, None)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the cancel sent", async || {
+        p.front.count("cancel task") > 0
+    })
+    .await;
+    // More events of the goal: the cancel is due no more.
+    for status in [GoalStatus::Planning, GoalStatus::Active] {
+        p.local
+            .store
+            .set_goal_status(&goal.id, status)
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(p.front.count("cancel task"), 1);
+}
+
+fn stats(cpu: f64) -> ariadne_api::hosts::HostStatsDto {
+    serde_json::from_value(json!({
+        "sampled_at": "2026-12-01T00:00:00Z",
+        "cpu_percent": cpu,
+        "load_per_core": 0.5,
+        "cores": 8,
+        "memory_used_percent": 30.0,
+        "memory_total_bytes": 1000,
+        "memory_available_bytes": 700,
+        "swap_used_bytes": 0,
+        "disk_free_bytes": 500,
+        "disk_total_bytes": 1000,
+    }))
+    .unwrap()
+}
+
+fn ok_pressure() -> ariadne_api::hosts::HostPressureDto {
+    serde_json::from_value(json!({
+        "level": "ok", "cpu": "ok", "load": "ok", "memory": "ok", "swap": "ok", "disk": "ok",
+    }))
+    .unwrap()
 }

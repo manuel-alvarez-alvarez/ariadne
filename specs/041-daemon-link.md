@@ -7,6 +7,7 @@ commits: []
 tests:
   - crates/ariadne-daemon/tests/it/link_stream.rs
   - crates/ariadne-daemon/src/link.rs
+  - crates/ariadne-daemon/src/far.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/fleet_state.rs
   - crates/ariadne-client/src/lib.rs
@@ -469,9 +470,12 @@ marks of its part. The last of the three build tasks to land also sets
   `::a_change_during_the_replay_is_sent_once_and_in_order`
   `::a_burst_past_the_bus_capacity_keeps_the_ring`
   `::a_frame_before_a_held_send_answer_is_kept`
-  and `::a_kept_frame_holds_the_cursor_before_it`. The ring:
+  `::a_kept_frame_holds_the_cursor_before_it`
+  and `::a_frame_that_no_send_made_holds_the_cursor_no_more`. The ring:
   `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
-  `crates/ariadne-daemon/src/link.rs`.
+  `crates/ariadne-daemon/src/link.rs`. A kept frame of a new boot:
+  `far::tests::a_kept_frame_of_a_new_boot_holds_the_cursor_in_that_boot`, in
+  `crates/ariadne-daemon/src/far.rs`.
 - Rule 7, a new worker: `link_stream.rs::a_new_worker_of_the_same_host_resumes_from_the_cursor`.
 - Rule 9: `link_stream.rs::a_replay_never_sends_a_post_again`.
 - Rule 10: `link_stream.rs::a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request`,
@@ -496,7 +500,8 @@ marks of its part. The last of the three build tasks to land also sets
   `::a_mirror_write_sends_nothing_back_to_its_host`,
   `::a_cancel_during_a_send_reaches_the_task_the_host_made`,
   `::a_cancel_after_a_lost_send_answer_reaches_the_task_the_host_made`
-  and `::a_local_cancel_after_the_record_reaches_the_host`.
+  `::a_local_cancel_after_the_record_reaches_the_host`
+  and `::a_cancel_of_a_task_the_host_lost_is_sent_once`.
 - Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id`
   and `::a_lost_send_of_an_ended_goal_is_recorded_and_its_goal_ended`.
 - Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again`,
