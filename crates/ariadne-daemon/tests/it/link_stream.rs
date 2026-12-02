@@ -1794,3 +1794,75 @@ async fn a_cancelled_task_is_fresh_after_its_send_recovers() {
         TaskStatus::Cancelled
     );
 }
+
+#[tokio::test]
+async fn a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay() {
+    let (p, goal) = setup(pair().await).await;
+    // A task with no held frame: fresh once a catch-up is over.
+    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &goal, "Held frame").await;
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    start_on_far(&p.far, &made.id).await;
+    let frame = loop {
+        let frame = next_of(&mut raw, "task_updated").await;
+        if frame.data.contains(&made.id) {
+            break frame;
+        }
+    };
+    let held = frame.id.unwrap();
+    eventually(TIMEOUT, "the task of the send stale", async || {
+        task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
+    // The stream opens again while the send waits: from before the frame,
+    // and the task stays stale after the catch-up.
+    cut(&p).await;
+    uncut(&p).await;
+    let after = last_after(&p).expect("a cursor");
+    assert!(seq(&after) < seq(&held), "{after} is not before {held}");
+    eventually(TIMEOUT, "the catch-up done", async || {
+        !task(&p.local, &sentinel.id).await.host_unreachable
+    })
+    .await;
+    assert!(task(&p.local, &legacy.id).await.host_unreachable);
+    // The send ends: the stream opens again, and the replay writes the
+    // frame to the task the send recorded.
+    let opened = p.front.answers("stream");
+    p.front.release();
+    eventually(TIMEOUT, "the stream opened for the replay", async || {
+        p.front.answers("stream") > opened
+    })
+    .await;
+    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+    eventually(TIMEOUT, "fresh after the replay", async || {
+        !task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
+    assert_eq!(p.front.count("batch read"), 0);
+}
+
+#[tokio::test]
+async fn an_old_host_send_ends_at_its_answer_with_no_read() {
+    let (p, goal) = setup(pair_037().await).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Old send", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    let reads = p.front.count("read task");
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the send recorded", async || {
+        p.local
+            .store
+            .get_task(&legacy.id)
+            .await
+            .unwrap()
+            .far_task_id
+            .is_some()
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(p.front.count("read task"), reads);
+}

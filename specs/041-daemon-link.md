@@ -457,8 +457,9 @@ marks of its part. The last of the three build tasks to land also sets
 
 ### Part A
 
-- Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads`
-  and `::a_stream_that_opens_again_in_the_same_ready_agrees_once`.
+- Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads`,
+  `::a_stream_that_opens_again_in_the_same_ready_agrees_once`
+  and `::an_old_host_send_ends_at_its_answer_with_no_read`.
 - Rules 2 to 5: `link_stream.rs::a_link_stream_sends_only_the_frames_of_its_source`
   proves the kinds that pass and the kinds that do not, a task of another source,
   and a legacy task on every link stream.
@@ -468,7 +469,8 @@ marks of its part. The last of the three build tasks to land also sets
   `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed`,
   `::a_change_during_the_replay_is_sent_once_and_in_order`,
   `::a_burst_past_the_bus_capacity_keeps_the_ring`,
-  `::a_frame_before_a_held_send_answer_is_kept`
+  `::a_frame_before_a_held_send_answer_is_kept`,
+  `::a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay`
   and `::a_refused_send_with_an_active_goal_holds_nothing_back`. The ring:
   `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
   `crates/ariadne-daemon/src/link.rs`.

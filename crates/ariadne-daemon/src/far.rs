@@ -75,6 +75,8 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
         cursors: Arc::default(),
         ended: Arc::default(),
         sending: Arc::default(),
+        holds: Arc::default(),
+        reopen: Arc::default(),
         store: state.store.clone(),
         events: state.events.clone(),
         sched: state.sched_tx.clone(),
@@ -89,6 +91,15 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
 
 /// A host name and the id of a task: of the source, or of the host.
 type HostTask = (String, String);
+
+/// Frames that a link stream holds for a replay (041, rules 7 and 11).
+struct Hold {
+    /// The ring position of the first frame held.
+    position: String,
+    /// The local tasks whose send under way may have made the task of a
+    /// held frame. They stay stale until the replay writes the frames.
+    tasks: HashSet<String>,
+}
 
 /// What every worker shares.
 #[derive(Clone)]
@@ -105,6 +116,14 @@ struct Ctx {
     /// whose answer this daemon has not recorded, with the linked goal where
     /// its answer came (041, rules 18 and 21).
     sending: Arc<Mutex<HashMap<HostTask, Option<String>>>>,
+    /// For each host, the first frame that the link stream could not write
+    /// while sends to the host were under way, and the sends that may have
+    /// made its task: the cursor stays before the frame (041, rule 11).
+    holds: Arc<Mutex<HashMap<String, Hold>>>,
+    /// The hosts whose link stream opens again: the sends of a hold are
+    /// over, and the replay brings the held frames to the tasks they made
+    /// (041, rules 7 and 8).
+    reopen: Arc<Mutex<HashSet<String>>>,
     store: Store,
     events: crate::bus::EventBus,
     sched: Option<mpsc::UnboundedSender<SchedEvent>>,
@@ -1018,43 +1037,71 @@ impl Follower<'_> {
                 &far.id,
             )
             .await?;
-        self.mirror(&task.id, far).await;
-        self.confirm_send(&task.id, &far.id).await
-    }
-
-    /// Read the task that a send recorded, once, by its id (041, rule 20):
-    /// a frame of it that came before the record found no far task to
-    /// write to, and the read is as new as that frame. The version check
-    /// keeps the newer of the read and of any later frame. Until the read
-    /// is answered, the send stays under way, and its next try reads again.
-    /// A cancel made here while the send was under way then goes to the
-    /// task the host made. A cancel that lands after this check is due on
-    /// its own event: the host's status is recorded with the snapshot.
-    async fn confirm_send(&self, task_id: &str, far_id: &str) -> Result<(), Unsent> {
-        let read: TaskDto = self
-            .fenced(self.client.get_json(&format!("/v1/tasks/{far_id}")))
-            .await
-            .ok_or(Unsent::Left)??;
-        self.write(task_id, &read, true).await?;
-        self.send_ended(task_id).await;
-        if self.ctx.store.get_task(task_id).await?.status() == TaskStatus::Cancelled
-            && !read.status.is_terminal()
+        // A host without part A: the send of 037 ends here.
+        if self.worker_id.is_none() {
+            self.ctx
+                .sending
+                .lock()
+                .unwrap()
+                .remove(&(self.host.to_string(), task.id.clone()));
+            self.mirror(&task.id, far).await;
+            return Ok(());
+        }
+        // A task with held frames stays stale until the replay writes them.
+        let held = self.held(&task.id);
+        self.write(&task.id, far, !held).await?;
+        self.send_ended(&task.id).await;
+        // A cancel made here while the send was under way goes to the task
+        // the host made. A cancel that lands after this check is due on its
+        // own event: the host's status is recorded with the snapshot.
+        if self.ctx.store.get_task(&task.id).await?.status() == TaskStatus::Cancelled
+            && !far.status.is_terminal()
         {
-            self.cancel_far(task_id, far_id).await?;
+            self.cancel_far(&task.id, &far.id).await?;
         }
         Ok(())
     }
 
+    /// Whether frames held for a replay may be of the task of `task_id`.
+    fn held(&self, task_id: &str) -> bool {
+        self.ctx
+            .holds
+            .lock()
+            .unwrap()
+            .get(self.host)
+            .is_some_and(|hold| hold.tasks.contains(task_id))
+    }
+
     /// The send of legacy far task `task_id` is over: the host answered,
-    /// refused it, or made nothing of it. Its task is no longer stale on
-    /// account of the send.
+    /// refused it, or made nothing of it. Where frames are held for it, the
+    /// link stream opens again once no send of the hold is under way, and
+    /// the task stays stale until the replay. Else the task is no longer
+    /// stale on account of the send.
     async fn send_ended(&self, task_id: &str) {
         self.ctx
             .sending
             .lock()
             .unwrap()
             .remove(&(self.host.to_string(), task_id.to_string()));
-        if self.current()
+        let held = {
+            let mut holds = self.ctx.holds.lock().unwrap();
+            match holds.get_mut(self.host) {
+                Some(hold) => {
+                    let held = hold.tasks.remove(task_id);
+                    if held && hold.tasks.is_empty() {
+                        self.ctx
+                            .reopen
+                            .lock()
+                            .unwrap()
+                            .insert(self.host.to_string());
+                    }
+                    held
+                }
+                None => false,
+            }
+        };
+        if !held
+            && self.current()
             && let Err(error) = self
                 .ctx
                 .store

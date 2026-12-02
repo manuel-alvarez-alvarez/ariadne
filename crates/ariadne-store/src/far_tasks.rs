@@ -107,17 +107,33 @@ impl Store {
     /// Set `host_unreachable` on each far task of `host`, whatever its goal.
     /// Only a task that changes is written and announced.
     pub async fn set_host_unreachable(&self, host: &str, unreachable: bool) -> Result<()> {
+        self.set_host_unreachable_except(host, unreachable, &[])
+            .await
+    }
+
+    /// [`Store::set_host_unreachable`], except for the tasks in `except`,
+    /// which keep their flag: a link stream that caught up leaves stale the
+    /// tasks whose frames it holds for a replay (041, rule 11).
+    pub async fn set_host_unreachable_except(
+        &self,
+        host: &str,
+        unreachable: bool,
+        except: &[String],
+    ) -> Result<()> {
         self.source_tasks_unreachable(host, unreachable).await?;
         let flag = i64::from(unreachable);
+        let except = serde_json::to_string(except).expect("ids serialize");
         let changed: Vec<String> = sqlx::query_scalar(
             "UPDATE tasks SET host_unreachable = ?, updated_at = ?
              WHERE host = ? AND host_unreachable <> ?
+               AND id NOT IN (SELECT value FROM json_each(?))
              RETURNING id",
         )
         .bind(flag)
         .bind(now())
         .bind(host)
         .bind(flag)
+        .bind(except)
         .fetch_all(self.w())
         .await?;
         for id in changed {
