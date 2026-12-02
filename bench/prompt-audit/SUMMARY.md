@@ -113,8 +113,10 @@ has the cause. All 26 are still on main.
 - PA-17: Stop rules that the user overrode, and an attempt count that crosses
   a switch. Agent seat text and `pr-babysit`.
 - PA-18: Agents narrate progress in turn text. Session rule on turn text.
-- PA-19: Codex reviewers post inline findings on lines outside the diff, and
-  the forge refuses them. `pr-reviewer` step 8.
+- PA-19: Review diffs differ from the forge diff: five path refusals and
+  three line refusals. The reviewer skill lacks a recovery instruction.
+  Refresh forge paths and hunks before retrying; the exact source cause
+  remains unproved.
 - PA-20: The exhausted switch notice can reach an orchestrator that is out of
   quota too. EXHAUSTED_SWITCH_NOTICE delivery.
 - PA-21: Orchestrators answer posts that ask nothing. The post text.
