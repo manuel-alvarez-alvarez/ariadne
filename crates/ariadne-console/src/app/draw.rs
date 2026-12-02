@@ -26,7 +26,7 @@ use crate::trajectory::{kind, text};
 use crate::wrap;
 
 use super::scroll::{Block, Blocks};
-use super::{App, Choice, Detail, Entry, Item, LIVE_STEPS, Zone, detail, is_live, lane_of, status};
+use super::{App, Choice, Detail, Entry, Item, Zone, detail, is_live, lane_of, status};
 
 /// The mark of a question.
 pub(super) use crate::theme::WAITS;
@@ -787,38 +787,9 @@ impl App {
                 )),
             }
         } else {
-            let noticed: Vec<&str> = turn
-                .notices
-                .iter()
-                .map(crate::trajectory::step_id)
-                .collect();
-            if turn.state == TurnState::Running {
-                let live: Vec<&StepDto> = turn
-                    .steps
-                    .iter()
-                    .filter(|step| !noticed.contains(&crate::trajectory::step_id(step)))
-                    .filter(|step| lane_of(step) == MAIN_LANE || !self.has_tab(lane_of(step)))
-                    .filter(|step| !on_its_call(step, &turn.steps))
-                    .collect();
-                let skip = live.len().saturating_sub(LIVE_STEPS);
-                let entries = self.grouped(
-                    live.iter()
-                        .enumerate()
-                        .filter(|(at, step)| {
-                            *at >= skip || self.pending_for_step(&turn.id, step).is_some()
-                        })
-                        .map(|(_, step)| (0, *step))
-                        .collect(),
-                );
-                self.entry_rows(
-                    &turn.id,
-                    entries,
-                    width,
-                    &is_answer_step,
-                    &mut answer_in_step,
-                    rows,
-                );
-            } else {
+            // A folded running turn shows no step, not even a call that waits
+            // on a person: the status row says what runs.
+            if turn.state != TurnState::Running {
                 for step in &turn.attention {
                     if matches!(step, StepDto::Error(_)) {
                         rows.push(Row::of(
@@ -1725,16 +1696,6 @@ fn cursor_line(line: &Line<'static>, width: usize) -> Line<'static> {
     Line::styled(said, Style::new().add_modifier(Modifier::REVERSED))
 }
 
-/// Whether the call's row carries this permission.
-fn on_its_call(step: &StepDto, steps: &[StepDto]) -> bool {
-    let StepDto::Permission(permission) = step else {
-        return false;
-    };
-    steps.iter().any(|other| {
-            matches!(other, StepDto::ToolCall(call) if call.permission.as_deref() == Some(permission.id.as_str()))
-        })
-}
-
 /// Content blocks as lines: the text as markdown, and a block that is not
 /// text as one line with its type and its name.
 fn content_lines(
@@ -2279,7 +2240,7 @@ impl App {
                 .contains_key(&(turn.id.clone(), turn.lane.clone()));
         if !loaded
             && !lane_read
-            && (open || run.messages > 0 || run.questions > 0 || run.failed > 0)
+            && (open || ((run.messages > 0 || run.questions > 0) && run.failed == 0))
         {
             match read {
                 Some(read) => {
@@ -2307,39 +2268,18 @@ impl App {
                     crate::trajectory::step_id(notice) == crate::trajectory::step_id(step)
                 })
         };
-        // Live calls and failed calls always sit directly below the handle,
-        // outside the fold: a quiet summary never hides a failure.
-        let kept = |step: &&StepDto| {
-            is_live(step) || failed(step) || self.pending_for_step(&turn.id, step).is_some()
-        };
-        let ended = super::unmarked(
-            steps
-                .iter()
-                .copied()
-                .filter(|step| !kept(step) && !noticed(step))
-                .collect(),
-        );
-        // A failed call keeps a row of its own there, so a running read
-        // beside it never folds it into a group.
-        let mut live = Vec::new();
-        let mut reads = Vec::new();
-        for step in steps
-            .into_iter()
-            .filter(|step| kept(step) && !noticed(step))
-        {
-            if failed(&step) || self.pending_for_step(&turn.id, step).is_some() {
-                live.extend(self.grouped(std::mem::take(&mut reads)));
-                live.push(Entry::Step(0, step));
-            } else {
-                reads.push((0, step));
-            }
-        }
-        live.extend(self.grouped(reads));
-        self.entry_rows(&turn.id, live, width, &|_| false, &mut false, rows);
+        let shown: Vec<&StepDto> = steps.into_iter().filter(|step| !noticed(step)).collect();
+        // A closed run shows only its handle: every call, one that waits on a
+        // person too, is in its fold.
         if open {
             self.entry_rows(
                 &turn.id,
-                self.grouped(ended.into_iter().map(|step| (0, step)).collect()),
+                self.grouped(
+                    super::unmarked(shown)
+                        .into_iter()
+                        .map(|step| (0, step))
+                        .collect(),
+                ),
                 width,
                 &|_| false,
                 &mut false,
@@ -2527,11 +2467,6 @@ impl App {
             _ => {}
         }
     }
-}
-
-/// Whether `step` is a tool call that failed.
-fn failed(step: &&StepDto) -> bool {
-    matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed)
 }
 
 /// What the row of an answered question says: each field's header with its

@@ -468,13 +468,6 @@ function expandHistory(segments: TurnDto["segments"], ordered: readonly StepDto[
   return { segments: expanded, loaded, history }
 }
 
-/** A step that stays under the handle of its closed run: it runs, it failed, or it waits on a person. */
-function staysOut(step: StepDto, pending: ReadonlyMap<string, PermissionStep>): boolean {
-  if (step.type === "tool_call")
-    return step.status === "running" || step.status === "failed" || pending.has(step.tool_call_id)
-  return step.type === "subagent" && (!step.state || step.state === "running")
-}
-
 function RunView({
   host,
   sessionId,
@@ -512,12 +505,11 @@ function RunView({
     () => viewKey !== null && readViewState(viewKey).runReads[run.id] !== undefined,
   )
   const [attempt, setAttempt] = useState(0)
-  const [root, seen] = useSeen<HTMLDivElement>()
+  const root = useRef<HTMLDivElement>(null)
   const openRows = useOpenRows()
   const requests = useRequests()
-  // A run with a failed call is read once it comes into view, so a closed run
-  // shows the call that failed.
-  const wanted = open || (run.failed > 0 && seen)
+  // A closed run shows only its handle, so it reads its steps once it opens.
+  const wanted = open
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry repeats the read
   useEffect(() => {
     if (!wanted || complete) return
@@ -595,15 +587,12 @@ function RunView({
   const heldKey = heldFoldId(run.id)
   const heldIds = openRows[heldKey]
   const held = typeof heldIds === "string" ? heldIds.split(" ") : []
-  // An open run shows every step in its order; a closed one keeps what runs,
-  // what failed and what waits on a person under its handle.
+  // A closed run shows only its handle: every call, running, failed or
+  // waiting on a person, is in its fold. The one exception is a step whose
+  // detail the reader opened.
   const live = open
     ? []
-    : rows.filter(
-        (step) =>
-          staysOut(step, pending) ||
-          (held.includes(step.id) && openRows[detailFoldId(step.id)] === true),
-      )
+    : rows.filter((step) => held.includes(step.id) && openRows[detailFoldId(step.id)] === true)
   const holding = live
     .flatMap((step) => (openRows[detailFoldId(step.id)] === true ? [step.id] : []))
     .join(" ")
@@ -702,7 +691,7 @@ function RunView({
           </div>
         ))}
       <StepRows
-        label="Running steps of the run"
+        label="Held steps of the run"
         host={host}
         sessionId={sessionId}
         steps={live}

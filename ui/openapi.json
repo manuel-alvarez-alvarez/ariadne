@@ -15437,6 +15437,13 @@
           "lane": {
             "type": "string"
           },
+          "newest_running_tool_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The newest active tool in the main lane, including before the step window."
+          },
           "notices": {
             "type": "array",
             "items": {

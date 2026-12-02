@@ -130,6 +130,9 @@ Out:
     Snapshots, updates, step pages and cold reads retain both fields.
 14. A running turn carries its last 50 steps, and `earlier_steps` counts the
     rest. Fifty steps are about one screen of a client.
+    `newest_running_tool_title` supplies the main lane's newest running or pending
+    tool title, even before those steps. Snapshots and turn updates carry it.
+    It is null when no tool in the main lane is active or the turn ended.
 15. `answer` is the content of the newest message of the session's own agent
     in the turn. `answer_step_id` names that message step, or is null.
 16. `attention` holds, open turn or closed, the waiting permissions and the
@@ -646,6 +649,10 @@ Out:
    `fold.rs::a_prompt_keeps_its_submitted_text_beside_the_seat_brief`.
 10. A running turn carries its last steps (rule 14):
    `fold.rs::a_running_turn_carries_its_last_steps`.
+   `fold.rs::a_running_turn_names_its_newest_running_tool_before_the_steps_window`
+   proves the title in snapshots and updates.
+   `read.rs::a_cold_read_names_a_running_tool_before_the_steps_window`
+   proves it after a cold read.
 11. A call's preview, diff stat, subject and detail revision (rules 21, 22):
    `fold.rs::a_call_previews_its_output_and_counts_its_diff`,
    `read.rs::a_cold_read_keeps_the_fields_of_an_intermediate_update`,

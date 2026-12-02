@@ -317,13 +317,14 @@ it("draws the description and the hint of a command at the full muted colour", (
     expect(option?.innerHTML).not.toMatch(/opacity-\d|text-muted-foreground\/\d/)
 })
 
-it("spaces the step rows of a run by the one gap of a turn", () => {
+it("spaces the step rows of a run by the one gap of a turn", async () => {
   const turn = aTurn()
-  const tool = aToolStep(turn.id, { status: "running", ended_at: null })
+  const tool = aToolStep(turn.id)
   turn.steps = [tool]
-  turn.segments = [aRun(tool.id, { running: 1, completed: 0 })]
-  const { container } = renderTurn(turn)
-  expect(classes(container.querySelector('ul[aria-label="Running steps of the run"]'))).toContain(
+  turn.segments = [aRun(tool.id)]
+  daemonFetch.mockResolvedValue(Response.json({ steps: [tool], earlier_steps: 0 }))
+  renderTurn(turn, { folds: { [tool.id]: true } })
+  expect(classes(await screen.findByRole("list", { name: "Steps of the run" }))).toContain(
     "space-y-2",
   )
 })
@@ -341,16 +342,14 @@ it("puts the one gap between an open run handle and its steps", async () => {
   expect(classes(content)).toContain("empty:pt-0")
 })
 
-it("draws no empty list, so a closed run with nothing outside its fold adds no gap", async () => {
+it("draws no list under a closed run, whatever its calls do, so it adds no gap", async () => {
   const turn = aTurn({ state: "running", ended_at: null })
   const tool = aToolStep(turn.id, { status: "running", ended_at: null })
   turn.steps = [tool]
   turn.segments = [aRun(tool.id, { running: 1, completed: 0, ended_at: null })]
   daemonFetch.mockResolvedValue(Response.json({ steps: [tool], earlier_steps: 0 }))
   const closed = renderTurn(turn)
-  // Closed: only the running step's own list, and no list inside the handle's content.
-  expect(screen.queryByRole("list", { name: "Steps of the run" })).toBeNull()
-  expect(closed.container.querySelectorAll("ul")).toHaveLength(1)
+  expect(closed.container.querySelectorAll("ul")).toHaveLength(0)
   closed.unmount()
   const done = aTurn()
   const finished = aToolStep(done.id)
@@ -359,14 +358,13 @@ it("draws no empty list, so a closed run with nothing outside its fold adds no g
   const closedDone = renderTurn(done)
   expect(closedDone.container.querySelectorAll("ul")).toHaveLength(0)
   closedDone.unmount()
-  // Open: every step shows in the fold, in its order, and nothing stays under the handle.
+  // Open: every step shows in the fold, in its order.
   const open = renderTurn(turn, { folds: { [tool.id]: true } })
   await waitFor(() =>
     expect(open.container.querySelector("[data-slot=collapsible-content]")).not.toBeNull(),
   )
   const content = open.container.querySelector("[data-slot=collapsible-content]")
   expect(content?.querySelectorAll("ul")).toHaveLength(1)
-  expect(screen.queryByRole("list", { name: "Running steps of the run" })).toBeNull()
 })
 
 it("shows the whole step title on hover and keeps its clock time", () => {

@@ -192,6 +192,9 @@ pub struct TurnDto {
     pub started_at: String,
     pub ended_at: Option<String>,
     pub activity: ActivityDto,
+    /// The newest active tool in the main lane, including before the step window.
+    #[serde(default)]
+    pub newest_running_tool_title: Option<String>,
     /// The last steps of a running turn, oldest first. A closed turn
     /// carries none.
     pub steps: Vec<StepDto>,

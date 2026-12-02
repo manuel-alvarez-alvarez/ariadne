@@ -6725,6 +6725,8 @@ export interface components {
              */
             id: string;
             lane: string;
+            /** @description The newest active tool in the main lane, including before the step window. */
+            newest_running_tool_title?: string | null;
             /**
              * @description The warning notes and the compactions of the turn, newest first, up
              *     to 20, whatever the state of the turn. A compaction shows the status

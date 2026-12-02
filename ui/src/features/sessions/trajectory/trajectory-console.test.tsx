@@ -211,7 +211,7 @@ it("reads the steps of a turn with no segments, and shows them in its runs in th
   ).toBe(true)
 })
 
-it("keeps the running call of a running turn under the handle of its closed run, and streams its text", () => {
+it("keeps the running call of a running turn in the fold of its closed run, and streams its text", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const steps = [1, 2, 3].map((n) => aToolStep(turn.id, { title: `Step ${n}`, subject: null }))
   const message = aMessageStep(turn.id, { content: text("Half") })
@@ -241,12 +241,21 @@ it("keeps the running call of a running turn under the handle of its closed run,
   )
 
   within(transcript()).getByText("Half done")
-  const live = within(transcript()).getByRole("list", { name: "Running steps of the run" })
-  within(live).getByRole("button", { name: /running execute Step 4/ })
+  expect(within(transcript()).queryByText("Step 4")).toBeNull()
+  expect(within(transcript()).queryAllByRole("list")).toHaveLength(0)
 })
 
 /** A running turn with a call that waits on `permissions`, each under the row of its call. */
+/** Open the closed run of the transcript: the reader asks to see its calls. */
+function openRun() {
+  fireEvent.click(transcript().querySelector("[data-run-handle]") as Element)
+}
+
 function renderPermissions(...permissions: ReturnType<typeof aPermissionStep>[]) {
+  return renderPermissionsIn(true, ...permissions)
+}
+
+function renderPermissionsIn(open: boolean, ...permissions: ReturnType<typeof aPermissionStep>[]) {
   const turn = aTurn({ state: "running", ended_at: null })
   const calls = permissions.map((one) =>
     aToolStep(turn.id, {
@@ -261,6 +270,8 @@ function renderPermissions(...permissions: ReturnType<typeof aPermissionStep>[])
     aSnapshot([{ ...turn, steps: calls, attention: [...permissions].reverse() }]),
     "running",
   )
+  // The calls are in the fold of their closed run: the reader opens it.
+  if (open) fireEvent.click(transcript().querySelector("[data-run-handle]") as Element)
   return { ...rendered, turn, calls }
 }
 
@@ -276,13 +287,20 @@ const optionsOf = (permission: { id: string }) =>
     .getAllByRole("option")
     .map((option) => option.textContent)
 
-it("draws a pending permission under its call, and answers it with its keys from an empty input", async () => {
+it("keeps a pending permission in the fold of its closed run, opens the run from the waiting row, and answers it with its keys from an empty input", async () => {
   const user = userEvent.setup({ delay: null })
   const permission = aPermissionStep(anId())
-  const { calls } = renderPermissions(permission)
+  const { calls } = renderPermissionsIn(false, permission)
 
+  // The call and its picker are in the fold of the closed run: only the handle and the waiting row show.
+  const handle = transcript().querySelector("[data-run-handle]") as HTMLElement
+  expect(handle.getAttribute("aria-expanded")).toBe("false")
+  expect(transcript().querySelector(`button[data-step-id="${calls[0]?.id}"]`)).toBeNull()
+  expect(transcript().querySelector(`[data-request="${permission.id}"]`)).toBeNull()
+  await user.click(screen.getByRole("button", { name: "permission waiting" }))
+  expect(handle.getAttribute("aria-expanded")).toBe("true")
+  // The picker is under the row of its call.
   const block = picker(permission)
-  // The picker is under the row of its call, in the transcript.
   const row = transcript().querySelector(`button[data-step-id="${calls[0]?.id}"]`) as HTMLElement
   expect(row.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(within(block).getByText("permission").textContent).toBe("◇ permission")
@@ -464,6 +482,7 @@ it("makes an open question live on a click, and then the input's keys do not ans
     aSnapshot([{ ...turn, steps: [call], attention: [question, permission] }]),
     "running",
   )
+  openRun()
   // The permission is live by default: the question shows plain choices, and no form.
   const message = within(transcript()).getByRole("region", { name: "Question message" })
   expect(within(message).queryByRole("region", { name: "Question form" })).toBeNull()
@@ -757,7 +776,7 @@ it("keeps the steps of a subagent out of its parent's last rows", () => {
   expect(within(transcript()).queryByText("Child call")).toBeNull()
 })
 
-it("draws a pending permission once, under its call, also in an open run", async () => {
+it("draws a pending permission once, under its call in an open run, and not in a closed one", async () => {
   const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null })
   const permission = aPermissionStep(turn.id, { tool: { title: "Delete the build" } })
@@ -773,7 +792,7 @@ it("draws a pending permission once, under its call, also in an open run", async
     "running",
   )
 
-  expect(transcript().querySelectorAll(`[data-request="${permission.id}"]`)).toHaveLength(1)
+  expect(transcript().querySelectorAll(`[data-request="${permission.id}"]`)).toHaveLength(0)
   expect(transcript().querySelector(`[data-step-id="${permission.id}"]`)).toBeNull()
   await user.click(within(transcript()).getByRole("button", { name: /Ran 1 command/ }))
   const list = within(transcript()).getByRole("list", { name: "Steps of the run" })
@@ -1325,6 +1344,7 @@ it("sends one answer for a permission until it closes, also across a switch to a
     aSnapshot([{ ...turn, steps: [call], attention: [question, permission] }]),
     "running",
   )
+  openRun()
   const reject = () => within(picker(permission)).getByRole("option", { name: /Reject/ })
 
   await user.click(reject())

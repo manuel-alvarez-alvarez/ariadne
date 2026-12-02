@@ -581,7 +581,12 @@ it("shows the new progress of a subagent's running call in its tab", async () =>
 
   await user.click(row(subagent))
   const lane = await screen.findByRole("log", { name: "Subagent transcript" })
-  await user.click(await within(lane).findByRole("button", { name: /Run one test/ }))
+  // The call runs inside its closed run: the reader opens the run to reach it.
+  await waitFor(() => {
+    openRuns()
+    within(lane).getByRole("button", { name: /Run one test/ })
+  })
+  await user.click(within(lane).getByRole("button", { name: /Run one test/ }))
   await within(lane).findByText("first line")
 
   details[inner.id] = {
@@ -1025,6 +1030,7 @@ it("draws the picker of a subagent's permission under its call in the subagent's
     if (!found) throw new Error("no picker in the lane yet")
     return found
   })
+  // The waiting row opened the run of the call: the picker is under its row.
   const callRow = box.querySelector(`button[data-step-id="${call.id}"]`) as HTMLElement
   expect(callRow.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   // In view in its tab, it answers on a click.
@@ -1068,9 +1074,13 @@ it("marks the answer of a subagent's permission on its call in the tab, after th
     source.succeed()
     source.emit("snapshot", main([permission]))
   })
+  openRuns()
   await user.click(row(subagent))
   const box = await screen.findByRole("log", { name: "Subagent transcript" })
-  await waitFor(() => expect(box.querySelector(`[data-request="${permission.id}"]`)).not.toBeNull())
+  await waitFor(() => {
+    openRuns()
+    expect(box.querySelector(`[data-request="${permission.id}"]`)).not.toBeNull()
+  })
   const callRow = () => box.querySelector<HTMLElement>(`button[data-step-id="${call.id}"]`)
 
   // The daemon keeps the permission in main, answered; the lane's route sends no permission.
@@ -1089,13 +1099,19 @@ it("marks the answer of a subagent's permission on its call in the tab, after th
     ),
   )
   await waitFor(() => expect(box.querySelector(`[data-request="${permission.id}"]`)).toBeNull())
-  expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
+  await waitFor(() => {
+    openRuns()
+    expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
+  })
 
   // A later snapshot, as a reconnect sends, holds no step of the permission any more.
   act(() => {
     source.emit("snapshot", main([], [subagent]))
   })
-  expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
+  await waitFor(() => {
+    openRuns()
+    expect(callRow()?.querySelector("[data-permission-mark]")?.textContent).toBe("✗ Reject · you")
+  })
 })
 
 /** A running turn whose subagent asked `permission` for `call` of its lane, in the route's envelope. */
@@ -1165,12 +1181,16 @@ it("matches an answer to a call of a later turn only by its permission id, where
       ),
     )
   })
+  openRuns()
   await user.click(row(first.subagent))
   const box = await screen.findByRole("log", { name: "Subagent transcript" })
   const mark = (step: StepDto) =>
     box.querySelector(`button[data-step-id="${step.id}"]`)?.querySelector("[data-permission-mark]")
       ?.textContent ?? null
-  await waitFor(() => expect(mark(first.call)).toBe("✗ Reject · you"))
+  await waitFor(() => {
+    openRuns()
+    expect(mark(first.call)).toBe("✗ Reject · you")
+  })
   expect(box.querySelector(`button[data-step-id="${again.id}"]`)).not.toBeNull()
   expect(mark(again)).toBeNull()
 })
@@ -1224,13 +1244,14 @@ it("keeps the answer of a subagent's permission when a page read before the answ
     })[0] as HTMLElement,
   )
   const box = await screen.findByRole("log", { name: "Subagent transcript" })
-  await waitFor(() =>
+  await waitFor(() => {
+    openRuns()
     expect(
       box
         .querySelector(`button[data-step-id="${asks.call.id}"]`)
         ?.querySelector("[data-permission-mark]")?.textContent,
-    ).toBe("✗ Reject · you"),
-  )
+    ).toBe("✗ Reject · you")
+  })
 })
 
 /** A run segment of one step, from that step. */
@@ -1288,10 +1309,14 @@ it("keeps a subagent's answer off a call of main that shares its tool call id in
     return found.querySelector("[data-permission-mark]")?.textContent ?? null
   }
 
+  openRuns()
   expect(mark(transcript(), mainCall)).toBeNull()
   await user.click(row(asks.subagent))
   const box = await screen.findByRole("log", { name: "Subagent transcript" })
-  await waitFor(() => expect(mark(box, asks.call)).toBe("✗ Reject · you"))
+  await waitFor(() => {
+    openRuns()
+    expect(mark(box, asks.call)).toBe("✗ Reject · you")
+  })
   await user.click(screen.getByRole("button", { name: "main" }))
   expect(mark(transcript(), mainCall)).toBeNull()
 })

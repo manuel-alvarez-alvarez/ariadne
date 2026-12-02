@@ -94,6 +94,10 @@ it("gives no New output mark for a late read of a step detail or a page of older
   replies.older.push(aSnapshot(older, { rev: 0, has_older: false }))
   mountConsole(aSnapshot([...before, turn], { has_older: true }), "running")
   await frames()
+  // The running call is in the fold of its closed run: the reader opens the run.
+  const handle = transcript().querySelector(`[data-turn-id="${turn.id}"] [data-run-handle]`)
+  await userEvent.click(handle as Element)
+  await expect.poll(() => transcript().querySelector(`[data-step-id="${tool.id}"]`)).not.toBeNull()
   await scrollBy(offset(row(tool)) - 100)
   await userEvent.click(row(tool))
   expect(jump()?.textContent).not.toContain("New output")

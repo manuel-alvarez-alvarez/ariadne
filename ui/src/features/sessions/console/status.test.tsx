@@ -18,12 +18,12 @@ it("holds the turn activity to half of the row, cut with an ellipsis, and never 
   render(
     <StatusRow
       state="running"
-      turn={{ tool: "Bash\nnpm run build", seconds: 3 }}
+      turn={{ tools: 1, tool: "Bash\nnpm run build", seconds: 3 }}
       facts={[{ key: "context", text: "context 25%", name: "Context used: 25%" }]}
     />,
   )
 
-  const turn = screen.getByText("running Bash")
+  const turn = screen.getByText("running 1 tool · Bash")
   // Half of the whole row, not of the state group, which only sizes to its contents.
   expect(turn.style.maxWidth).toBe("200px")
   expect(turn.className).toContain("truncate")
@@ -38,10 +38,13 @@ it("holds the turn activity to half of the row, cut with an ellipsis, and never 
 
 it("shows only the first line of a multiline tool name, whole on hover", async () => {
   render(
-    <StatusRow state="running" turn={{ tool: "Bash\nnpm run build\n--verbose", seconds: 3 }} />,
+    <StatusRow
+      state="running"
+      turn={{ tools: 1, tool: "Bash\nnpm run build\n--verbose", seconds: 3 }}
+    />,
   )
 
-  const shown = screen.getByText("running Bash")
+  const shown = screen.getByText("running 1 tool · Bash")
   expect(shown.textContent).not.toContain("npm run build")
   expect(shown.className).toContain("truncate")
   const row = screen.getByRole("region", { name: "Session status" })

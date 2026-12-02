@@ -167,7 +167,7 @@ failed, cancelled and subagents, each only above zero. A prompt the daemon sent
 shows its first line with text after `» daemon`, without its Markdown mark.
 Move the cursor to that line and press Enter to read the whole prompt as
 Markdown, and Left to close it. The answer is markdown, and it streams while the
-turn runs. A turn that runs and is closed shows its last three steps, live.
+turn runs. A closed turn shows no step, also while it runs; the status row says what runs.
 
 A warning note and a compaction always show under the activity line of
 their turn, also while the turn is closed. Each one is a row the cursor can
@@ -275,8 +275,9 @@ Two rows sit under the input box, at every width.
 
 Row 1 is directly under the input box. On the left it shows the mark of the
 session state (`◐` running, `◉` idle, `◇` waiting for you, `✗` failed, `■`
-ended), the state word or `running <tool>`, the clock of the running turn,
-and the count of the subagents that run now. While the link is down the left
+ended), the state word or `running 2 tools · <title of the newest>`, the clock
+of the running turn, how many of its calls failed (`1 failed`), and the count of
+the subagents that run now. While the link is down the left
 side reads `reconnecting`, and after one Ctrl-C it reads `ctrl-c again to
 leave`.
 

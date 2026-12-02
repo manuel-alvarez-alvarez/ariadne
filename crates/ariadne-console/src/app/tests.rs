@@ -409,7 +409,7 @@ fn a_turn_shows_its_prompt_one_activity_line_and_its_answer() {
 }
 
 #[test]
-fn a_running_turn_shows_its_last_steps_live() {
+fn a_folded_running_turn_shows_no_step_and_a_new_call_adds_no_row() {
     let mut app = app_with(vec![running(
         "t1",
         "Build it",
@@ -420,35 +420,32 @@ fn a_running_turn_shows_its_last_steps_live() {
             call("c4", "t1", "Fourth", "running"),
         ],
     )]);
-    let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(count(&screen, "First"), 0, "{screen:#?}");
-    assert!(
-        screen[2] == flush("    ✓ $ Second · Second subject", "2s"),
-        "{screen:#?}"
-    );
-    assert!(
-        screen[4].starts_with("    ◐ $ Fourth · Fourth subject"),
-        "{screen:#?}"
-    );
+    let before = draw(&app, WIDTH, HEIGHT);
+    for title in ["First", "Second", "Third", "Fourth"] {
+        assert_eq!(count(&before, title), 0, "{before:#?}");
+    }
 
     app.frame(Frame::Update(update(
         2,
         json!([{"op": "item_upsert", "step": call("c5", "t1", "Fifth", "running")}]),
     )));
 
-    let screen = draw(&app, WIDTH, HEIGHT);
-    assert_eq!(count(&screen, "Second"), 0, "{screen:#?}");
-    assert!(screen[4].contains("Fifth"), "{screen:#?}");
+    assert_eq!(draw(&app, WIDTH, HEIGHT), before);
+    app.event(ctrl('o'));
+    let open = draw(&app, WIDTH, HEIGHT);
+    for title in ["First", "Second", "Third", "Fourth", "Fifth"] {
+        assert_eq!(count(&open, title), 1, "{title}: {open:#?}");
+    }
 }
 
 #[test]
-fn a_running_turn_draws_the_whole_answer_and_live_steps() {
+fn a_running_turn_draws_the_whole_answer_and_no_step() {
     let mut turn = running("t1", "Build it", vec![call("c1", "t1", "Work", "running")]);
     turn["answer"] = json!([{"type": "text", "text": "First paragraph.\n\nSecond paragraph."}]);
     let screen = draw(&app_with(vec![turn]), WIDTH, HEIGHT);
     assert_eq!(count(&screen, "First paragraph."), 1);
     assert_eq!(count(&screen, "Second paragraph."), 1);
-    assert_eq!(count(&screen, "Work subject"), 1);
+    assert_eq!(count(&screen, "Work subject"), 0, "{screen:#?}");
 }
 
 fn streaming_answer() -> Value {
@@ -1123,26 +1120,39 @@ fn step_item(step: &str) -> Item {
 #[test]
 fn the_cursor_stays_on_its_item_as_the_stream_changes_and_goes_to_the_nearest_drawn_item() {
     let mut app = app_with(vec![three_live_steps()]);
+    app.event(ctrl('o'));
     app.event(key(KeyCode::Tab));
     app.event(key(KeyCode::Up));
     assert_eq!(app.cursor, Some(step_item("c2")));
 
+    // A call that ends does not move the cursor, nor the row.
     app.frame(Frame::Update(update(
         2,
         json!([{"op": "item_upsert", "step": call("c3", "t1", "Third", "completed")}]),
     )));
     assert_eq!(app.cursor, Some(step_item("c2")));
-
-    // The step goes into the closed run, and the cursor to the step above.
     app.frame(Frame::Update(update(
         3,
         json!([{"op": "item_upsert", "step": call("c2", "t1", "Second", "completed")}]),
     )));
-    assert_eq!(app.cursor, Some(step_item("c1")));
+    assert_eq!(app.cursor, Some(step_item("c2")));
+    assert_eq!(count(&draw(&app, WIDTH, HEIGHT), "Second"), 1);
+
+    // The reader closes the run: its steps leave, and the cursor goes to a drawn item.
+    app.event(ctrl('o'));
+    app.frame(Frame::Update(update(
+        4,
+        json!([{"op": "item_upsert", "step": call("c3", "t1", "Third", "completed")}]),
+    )));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         !screen.iter().any(|row| row.contains("Second")),
         "{screen:#?}"
+    );
+    assert!(
+        app.cursor.is_some() && app.cursor != Some(step_item("c2")),
+        "{:?}",
+        app.cursor
     );
 }
 
@@ -1279,7 +1289,7 @@ async fn a_pending_permission_shows_under_its_call_and_enter_sends_the_picked_op
         &mut app,
         &mut stub,
         vec![snap(1, vec![asked])],
-        vec![key(KeyCode::Down), key(KeyCode::Enter)],
+        vec![ctrl('o'), key(KeyCode::Down), key(KeyCode::Enter)],
     )
     .await;
 
@@ -1880,7 +1890,8 @@ fn a_reconnect_shows_no_item_two_times() {
 
     assert!(bottom_row(&down).contains("reconnecting"), "{down:#?}");
     assert!(!bottom_row(&back).contains("reconnecting"), "{back:#?}");
-    assert_eq!(count(&back, "◐ message"), 1, "{back:#?}");
+    // The running turn is folded: its message is no row, only its answer.
+    assert_eq!(count(&back, "◐ message"), 0, "{back:#?}");
     for text in ["❯ One", "first answer", "Bash", "❯ Two", "second answer"] {
         assert_eq!(count(&back, text), 1, "{text}: {back:#?}");
     }
@@ -2428,6 +2439,7 @@ fn the_strip_and_plan_stay_below_the_permission_and_above_the_input() {
         .unwrap(),
     ];
     app.frame(Frame::Snapshot(Box::new(snapshot), None));
+    app.event(ctrl('o'));
 
     let screen = draw(&app, WIDTH, HEIGHT);
 
@@ -3667,6 +3679,7 @@ fn an_update_of_a_call_changes_its_row_in_place() {
         "Build it",
         vec![call("c1", "t1", "Work", "running")],
     )]);
+    app.event(ctrl('o'));
     app.frame(Frame::Update(update(
         2,
         json!([{"op": "item_upsert", "step": call("c1", "t1", "Work", "completed")}]),
@@ -3715,11 +3728,12 @@ async fn an_open_thought_shows_its_whole_markdown_dimmed() {
 fn a_permission_draws_its_call_undimmed_and_names_the_subagent_that_asks() {
     let mut asking = permission();
     asking["subagent"] = json!({"id": "sub1", "title": "explorer"});
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen
@@ -3744,11 +3758,12 @@ fn a_permission_draws_its_call_undimmed_and_names_the_subagent_that_asks() {
 fn the_permission_question_draws_as_markdown() {
     let mut asking = permission();
     asking["question"] = json!("Allow **Bash** now?");
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen.iter().any(|row| row == "  Allow Bash now?"),
@@ -4103,7 +4118,7 @@ fn a_group_of_one_kind_has_the_icon_of_that_kind() {
 }
 
 #[test]
-fn a_folded_running_turn_shows_its_last_three_steps_even_when_they_group() {
+fn a_folded_running_turn_shows_no_step_and_opens_to_its_group() {
     let steps: Vec<Value> = (1..=4)
         .map(|at| {
             let mut read = call(&format!("c{at}"), "t1", "Read", "completed");
@@ -4116,7 +4131,15 @@ fn a_folded_running_turn_shows_its_last_three_steps_even_when_they_group() {
 
     let screen = draw(&app, WIDTH, HEIGHT);
 
-    assert_eq!(screen[2], "    ✓ ≡ f2.rs, f3.rs, f4.rs", "{screen:#?}");
+    assert_eq!(count(&screen, "f4.rs"), 0, "{screen:#?}");
+    let mut app = app;
+    app.event(ctrl('o'));
+    let open = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        count(&open, "✓ ≡ f1.rs, f2.rs, f3.rs, f4.rs"),
+        1,
+        "{open:#?}"
+    );
 }
 
 #[test]
@@ -4935,10 +4958,11 @@ fn the_status_row_says_the_state_of_the_session_in_one_word() {
 
 #[test]
 fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_running_turn() {
-    let row = |steps: Vec<Value>| {
+    let row_at = |width: u16, steps: Vec<Value>| {
         let turns = vec![running("t1", "Work", steps)];
-        bottom_row(&draw(&in_state("running", Some("t1"), turns), 80, ALONE))
+        bottom_row(&draw(&in_state("running", Some("t1"), turns), width, ALONE))
     };
+    let row = |steps: Vec<Value>| row_at(80, steps);
     let after = |row: &str, lead: &str| {
         row.strip_prefix(lead)
             .unwrap_or_else(|| panic!("{row}"))
@@ -4946,11 +4970,24 @@ fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_runnin
     };
     let thinking = row(vec![]);
     assert!(after(&thinking, " ◐ thinking · "), "{thinking}");
-    // The last step that runs gives its title, not its subject, and a
-    // finished one does not.
+    // The calls that run give their count and the title of the newest, not
+    // its subject, and a finished one does not.
     let tool = row(vec![call("c1", "t1", "Bash", "running")]);
-    assert!(after(&tool, " ◐ running Bash · "), "{tool}");
+    assert!(after(&tool, " ◐ running 1 tool · Bash · "), "{tool}");
     assert!(!tool.contains("subject"), "{tool}");
+    let tools = row_at(
+        120,
+        vec![
+            call("c1", "t1", "Older", "running"),
+            call("c2", "t1", "Broken", "failed"),
+            call("c3", "t1", "Newest", "pending"),
+            call("c4", "t1", "Done", "completed"),
+        ],
+    );
+    assert!(after(&tools, " ◐ running 2 tools · Newest · "), "{tools}");
+    // The failed calls of the turn count apart.
+    assert!(tools.contains(" 1 failed"), "{tools}");
+    assert!(!tool.contains("failed"), "{tool}");
     let finished = row(vec![call("c1", "t1", "Bash", "completed")]);
     assert!(after(&finished, " ◐ thinking · "), "{finished}");
     // No turn runs where the trajectory names none, whatever its turn says.
@@ -4960,6 +4997,70 @@ fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_runnin
         ALONE,
     ));
     assert_eq!(named_none, keyed(&format!(" ◉ idle{SESSION_FACTS}"), 80));
+}
+
+#[test]
+fn the_status_row_counts_the_calls_of_the_whole_turn_also_those_before_its_steps() {
+    let mut run = one_run();
+    run["steps"] = json!(9);
+    run["completed"] = json!(4);
+    run["failed"] = json!(2);
+    run["running"] = json!(3);
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments": [run], "steps": [call("c1", "t1", "Newest", "running")]}),
+    );
+    let row = bottom_row(&draw(
+        &in_state("running", Some("t1"), vec![value]),
+        120,
+        ALONE,
+    ));
+    assert!(row.contains(" ◐ running 3 tools · Newest · "), "{row}");
+    assert!(row.contains(" 2 failed"), "{row}");
+}
+
+#[tokio::test]
+async fn a_closed_run_with_a_failed_call_and_a_message_reads_no_step_when_it_shows() {
+    let mut segment = one_run();
+    segment["steps"] = json!(3);
+    segment["completed"] = json!(1);
+    segment["failed"] = json!(1);
+    segment["messages"] = json!(1);
+    let value = turn("t1", "completed", json!({"segments": [segment]}));
+    let mut stub = Stub::default();
+    let mut app = App::new("s1");
+    let screen = run(&mut app, &mut stub, vec![snap(1, vec![value])], vec![]).await;
+    assert_eq!(count(&screen, "reading the steps"), 0, "{screen:#?}");
+    assert_eq!(stub.page_reads.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn the_status_row_uses_the_turn_title_for_a_call_before_the_steps_window() {
+    let mut run = one_run();
+    run["steps"] = json!(60);
+    run["completed"] = json!(59);
+    run["running"] = json!(1);
+    let value = turn(
+        "t1",
+        "running",
+        json!({
+            "segments": [run],
+            "steps": [call("c60", "t1", "Window call", "completed")],
+            "newest_running_tool_title": "Old long call",
+        }),
+    );
+    let mut app = in_state("running", Some("t1"), vec![value]);
+    let row = bottom_row(&draw(&app, 120, ALONE));
+    assert!(
+        row.contains(" ◐ running 1 tool · Old long call · "),
+        "{row}"
+    );
+    app.steps_read(
+        "t1".into(),
+        vec![serde_json::from_value(call("c1", "t1", "Stale title", "running")).unwrap()],
+    );
+    assert_eq!(bottom_row(&draw(&app, 120, ALONE)), row);
 }
 
 #[test]
@@ -5263,7 +5364,7 @@ fn segments_show_whole_messages_and_a_separate_run_handle() {
 }
 
 #[test]
-fn a_segment_run_folds_finished_steps_and_keeps_running_steps_visible() {
+fn a_segment_run_folds_every_step_and_opens_to_all_of_them() {
     let mut app = App::new("s1");
     let value = turn(
         "t1",
@@ -5277,7 +5378,7 @@ fn a_segment_run_folds_finished_steps_and_keeps_running_steps_visible() {
     );
     app.frame(Frame::Snapshot(Box::new(snapshot(1, vec![value])), None));
     let closed = draw(&app, 90, 30).join("\n");
-    assert!(closed.contains("live command"));
+    assert!(!closed.contains("live command"), "{closed}");
     assert!(!closed.contains("finished command"));
     app.event(ctrl('o'));
     let open = draw(&app, 90, 30).join("\n");
@@ -6409,8 +6510,8 @@ async fn a_cached_call_finishes_inside_its_closed_run(lane: &str, header_read: b
         );
     }
     assert!(
-        screen.contains("Cached command"),
-        "the running call stays outside the closed fold: {screen}"
+        !screen.contains("Cached command"),
+        "the running call stays inside the closed fold: {screen}"
     );
     running_call["status"] = json!("completed");
     running_call["ended_at"] = json!("2026-11-27T10:00:02Z");
@@ -6992,6 +7093,7 @@ fn a_draw_renders_no_markdown_again_for_an_unchanged_permission_or_a_new_pick() 
         "running",
         json!({"attention": [permission()], "steps": [permission()]}),
     )]);
+    app.event(ctrl('o'));
     draw(&app, WIDTH, HEIGHT);
 
     let before = renders();
@@ -7608,7 +7710,7 @@ async fn a_new_permission_starts_on_the_option_that_allows_once_and_tags_lasting
         &mut app,
         &mut stub,
         vec![snap(1, vec![asked])],
-        vec![key(KeyCode::Enter)],
+        vec![ctrl('o'), key(KeyCode::Enter)],
     )
     .await;
     // Enter on a new request allows once, never for good.
@@ -7630,7 +7732,7 @@ async fn a_new_permission_starts_on_the_option_that_allows_once_and_tags_lasting
 }
 
 #[test]
-fn a_failed_call_stays_under_its_closed_run_and_the_handle_says_what_the_run_did() {
+fn a_closed_run_hides_its_failed_call_and_the_handle_says_what_the_run_did() {
     let read = |id: &str, path: &str| {
         step(
             "tool_call",
@@ -7690,8 +7792,8 @@ fn a_failed_call_stays_under_its_closed_run_and_the_handle_says_what_the_run_did
         usize::from(WIDTH) - 2,
         "{changed:?}"
     );
-    // The closed run keeps its failed call in sight, and only it.
-    assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
+    // A closed run shows only its handle: the failed call is in the fold.
+    assert_eq!(count(&screen, "✗ $ cargo test"), 0, "{screen:#?}");
     assert_eq!(count(&screen, "src/a.rs"), 0, "{screen:#?}");
 }
 
@@ -7853,11 +7955,12 @@ fn a_lasting_option_whose_label_fills_its_row_keeps_its_whole_tag_inside_the_wid
         {"id": "always", "name": label, "kind": "allow_always"},
         {"id": "once", "name": "Allow", "kind": "allow_once"}
     ]);
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert!(
         screen
@@ -7895,7 +7998,7 @@ fn left_folds_a_long_prompt_that_a_click_on_its_more_lines_row_showed_whole() {
 }
 
 #[tokio::test]
-async fn a_finished_run_with_a_failure_reads_its_steps_and_shows_the_failed_call_closed() {
+async fn a_finished_run_with_a_failure_reads_no_step_and_shows_only_its_handle() {
     let mut segment = one_run();
     segment["steps"] = json!(2);
     segment["completed"] = json!(1);
@@ -7913,13 +8016,14 @@ async fn a_finished_run_with_a_failure_reads_its_steps_and_shows_the_failed_call
     };
     let mut app = App::new("s1");
     let screen = run(&mut app, &mut stub, vec![snap(1, vec![value])], vec![]).await;
-    assert_eq!(
-        count(&screen, "▸ Ran 2 commands · 1 failed"),
-        1,
-        "{screen:#?}"
-    );
-    assert_eq!(count(&screen, "✗ $ cargo test"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "▸ 2 tools · 1 failed"), 1, "{screen:#?}");
+    assert_eq!(count(&screen, "✗ $ cargo test"), 0, "{screen:#?}");
     assert_eq!(count(&screen, "Build"), 0, "{screen:#?}");
+    assert_eq!(
+        stub.page_reads.lock().unwrap().len(),
+        0,
+        "a closed run reads no step"
+    );
 }
 
 #[test]
@@ -8023,12 +8127,7 @@ async fn an_open_run_with_a_failure_shows_each_of_its_steps_once() {
         &mut app,
         &mut stub,
         vec![snap(2, vec![value])],
-        vec![
-            key(KeyCode::Tab),
-            key(KeyCode::Up),
-            key(KeyCode::Up),
-            key(KeyCode::Enter),
-        ],
+        vec![key(KeyCode::Tab), key(KeyCode::Up), key(KeyCode::Enter)],
     )
     .await;
     assert_eq!(count(&screen, "▾ "), 1, "{screen:#?}");
@@ -8093,11 +8192,12 @@ fn a_short_permission_bar_keeps_the_call_when_a_lasting_tag_wraps() {
             {"id": "always", "name": label, "kind": first},
             {"id": "once", "name": "Allow once", "kind": "allow_once"}
         ]);
-        let app = app_with(vec![turn(
+        let mut app = app_with(vec![turn(
             "t1",
             "running",
             json!({"attention": [asking.clone()], "steps": [asking]}),
         )]);
+        app.event(ctrl('o'));
         let screen = draw(&app, WIDTH, 12);
         // The call that Enter answers shows with the picked option.
         for expected in ["─ ◇ permission ─", "    $ cargo test", "  ❯ 2. Allow once"] {
@@ -8110,7 +8210,7 @@ fn a_short_permission_bar_keeps_the_call_when_a_lasting_tag_wraps() {
 }
 
 #[test]
-fn a_closed_run_keeps_a_failed_read_on_its_own_row_beside_a_running_read() {
+fn an_open_run_groups_a_failed_read_and_a_running_read_like_any_two_reads() {
     let read = |id: &str, path: &str, status: &str| {
         step(
             "tool_call",
@@ -8131,15 +8231,17 @@ fn a_closed_run_keeps_a_failed_read_on_its_own_row_beside_a_running_read() {
             "steps": [read("r1", "failed.txt", "failed"), read("r2", "running.txt", "running")]
         }),
     );
-    let screen = draw(&app_with(vec![value]), WIDTH, HEIGHT);
-    let failed: Vec<&String> = screen
-        .iter()
-        .filter(|row| row.contains("failed.txt"))
-        .collect();
-    assert_eq!(failed.len(), 1, "{screen:#?}");
-    assert!(failed[0].contains('✗'), "{screen:#?}");
-    assert!(!failed[0].contains("running.txt"), "{screen:#?}");
-    assert_eq!(count(&screen, "running.txt"), 1, "{screen:#?}");
+    let mut app = app_with(vec![value]);
+    let closed = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(count(&closed, "failed.txt"), 0, "{closed:#?}");
+    assert_eq!(count(&closed, "running.txt"), 0, "{closed:#?}");
+    app.event(ctrl('o'));
+    let screen = draw(&app, WIDTH, HEIGHT);
+    assert_eq!(
+        count(&screen, "◐ ≡ failed.txt, running.txt"),
+        1,
+        "{screen:#?}"
+    );
 }
 
 #[test]
@@ -8157,6 +8259,7 @@ fn enter_answers_no_permission_whose_call_and_pick_the_bar_cannot_show() {
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, 10);
     assert_eq!(
         count(&screen, "a taller terminal answers it"),
@@ -8187,6 +8290,7 @@ fn a_narrow_permission_picker_keeps_the_lasting_tag_inside_the_width() {
         "running",
         json!({"attention": [asking.clone()], "steps": [asking]}),
     )]);
+    app.event(ctrl('o'));
     app.event(key(KeyCode::Down));
     for width in [8, 12, 16, 20] {
         let screen = draw_whole(&app, width, HEIGHT);
@@ -9103,7 +9207,7 @@ fn a_copy_keeps_the_space_between_two_words_that_each_fill_more_than_a_row() {
 
 #[test]
 fn the_permission_picker_stays_under_its_call_before_later_transcript_text() {
-    let app = app_with(vec![turn(
+    let mut app = app_with(vec![turn(
         "t1",
         "running",
         json!({
@@ -9111,6 +9215,7 @@ fn the_permission_picker_stays_under_its_call_before_later_transcript_text() {
             "answer": [{"type":"text", "text":"Later transcript text"}]
         }),
     )]);
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     let picker = screen
         .iter()
@@ -9144,6 +9249,43 @@ fn two_permission_calls() -> App {
 }
 
 #[test]
+fn a_folded_turn_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown() {
+    let mut app = two_permission_calls();
+    let closed = draw(&app, 90, 40);
+    // The call and its picker are in the fold: only the waiting row shows.
+    assert_eq!(count(&closed, "First call"), 0, "{closed:#?}");
+    assert_eq!(count(&closed, "1. Allow"), 0, "{closed:#?}");
+    assert_eq!(count(&closed, "◇ permission waiting"), 1, "{closed:#?}");
+    // The first answer key shows the call, and that opens the fold.
+    app.event(key(KeyCode::Down));
+    let open = draw(&app, 90, 40);
+    assert_eq!(count(&open, "First call"), 1, "{open:#?}");
+    assert_eq!(count(&open, "1. Allow"), 2, "{open:#?}");
+}
+
+#[test]
+fn a_closed_run_keeps_the_call_that_waits_and_its_picker_in_its_fold_until_it_is_shown() {
+    let mut run = one_run();
+    run["completed"] = json!(0);
+    run["running"] = json!(1);
+    let mut asking = call("c1", "t1", "Ask call", "pending");
+    asking["permission"] = json!("p1");
+    let mut app = app_with(vec![turn(
+        "t1",
+        "running",
+        json!({"segments": [run], "steps": [asking, permission()], "attention": [permission()]}),
+    )]);
+    let closed = draw(&app, 90, 40);
+    assert_eq!(count(&closed, "◇ permission"), 1, "{closed:#?}");
+    assert_eq!(count(&closed, "1. Allow"), 0, "{closed:#?}");
+    assert_eq!(count(&closed, "awaiting answer"), 0, "{closed:#?}");
+    app.event(key(KeyCode::Down));
+    let open = draw(&app, 90, 40);
+    assert_eq!(count(&open, "Ask call"), 1, "{open:#?}");
+    assert_eq!(count(&open, "1. Allow"), 1, "{open:#?}");
+}
+
+#[test]
 fn the_live_permission_reveals_in_the_lane_of_its_call() {
     let pending = permission();
     let mut linked = call("c1", "t1", "Child call", "running");
@@ -9159,8 +9301,47 @@ fn the_live_permission_reveals_in_the_lane_of_its_call() {
 }
 
 #[test]
+fn a_permission_run_of_an_unread_lane_opens_when_the_lane_arrives() {
+    let mut linked = call("c1", "t1", "Child call", "running");
+    linked["permission"] = json!("p1");
+    linked["lane"] = json!("sub1");
+    let mut run = run_between("c1", None);
+    run["completed"] = json!(0);
+    run["running"] = json!(1);
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments": [one_run()], "steps": [linked.clone(), permission()],
+               "attention": [permission()]}),
+    );
+    let mut app = App::new("s1");
+    app.frame(with_subagents(1, vec![value], &explore_and_review()));
+    draw(&app, 90, 30);
+    // The first answer key shows the tab before the console read its lane.
+    app.event(key(KeyCode::Down));
+    let unread = draw(&app, 90, 30);
+    assert_eq!(count(&unread, "1. Allow"), 0, "{unread:#?}");
+    let header = turn(
+        "t1",
+        "running",
+        json!({"segments": [run], "steps": [linked]}),
+    );
+    app.took(reads::Read::Lane(
+        ("t1".into(), "sub1".into()),
+        Ok(reads::LaneRead::Turn(Box::new(
+            serde_json::from_value(header).unwrap(),
+        ))),
+    ));
+    let read = draw(&app, 90, 30);
+    assert_eq!(count(&read, "Child call"), 1, "{read:#?}");
+    assert_eq!(count(&read, "1. Allow"), 1, "{read:#?}");
+}
+
+#[test]
 fn permission_call_selection_and_offscreen_keys_use_the_shared_live_item() {
     let mut app = two_permission_calls();
+    // The calls are in the fold of the turn, and the reader opens it.
+    app.event(ctrl('o'));
     let screen = draw(&app, 90, 40);
     let first = row_of(&screen, "First call subject");
     let second = row_of(&screen, "Second call subject");
@@ -9405,17 +9586,14 @@ fn at_every_width_the_two_rows_keep_each_fact_whole_inside_the_edge_and_apart() 
         if let Some(at) = first.find("running ") {
             let rest = &first[at + "running".len()..];
             if !rest.starts_with(" · ") {
-                let shown = rest[1..]
-                    .split(" · ")
-                    .next()
-                    .unwrap()
-                    .trim_end_matches("? keys")
-                    .trim_end();
-                let cut = shown.strip_suffix('…').unwrap_or(shown);
-                assert!(
-                    !cut.is_empty() && title.starts_with(cut),
-                    "{width}: {first}"
-                );
+                let shown = rest[1..].trim_end_matches("? keys").trim_end();
+                let full = format!("1 tool · {title}");
+                let whole = shown.starts_with(&full);
+                let cut = full
+                    .char_indices()
+                    .skip(1)
+                    .any(|(at, _)| shown.starts_with(&format!("{}…", &full[..at])));
+                assert!(whole || cut, "{width}: {first}");
             }
         }
         if first.contains('?') {
@@ -9617,11 +9795,13 @@ fn dragged(app: &mut App, row: u16) -> Action {
 #[test]
 fn a_click_on_a_permission_option_answers_with_that_option() {
     let pending = || {
-        app_with(vec![turn(
+        let mut app = app_with(vec![turn(
             "t1",
             "running",
             json!({"attention": [permission()], "steps": [permission()]}),
-        )])
+        )]);
+        app.event(ctrl('o'));
+        app
     };
     let mut app = pending();
     let screen = draw(&app, WIDTH, HEIGHT);
@@ -9649,6 +9829,7 @@ fn a_click_on_an_option_of_a_permission_with_its_call_offscreen_scrolls_it_back_
     );
     value["answer"] = json!([{"type":"text", "text":"Later text\n\n".repeat(50)}]);
     let mut app = app_with(vec![value]);
+    app.event(ctrl('o'));
     let (width, height) = (60, 11);
     let mut screen = draw(&app, width, height);
     // Scroll up until the options show and the call is above the view.
@@ -9676,6 +9857,7 @@ fn a_click_on_an_option_of_a_permission_with_its_call_offscreen_scrolls_it_back_
 #[test]
 fn a_click_on_an_option_while_two_permissions_wait_picks_it_and_sends_nothing() {
     let mut app = two_permission_calls();
+    app.event(ctrl('o'));
     let screen = draw(&app, WIDTH, HEIGHT);
     assert_eq!(
         clicked(&mut app, click(row_of(&screen, "2. Reject"))),
@@ -10205,7 +10387,7 @@ async fn a_permission_that_is_sent_stays_quiet_when_it_scrolls_out_of_view() {
         &mut app,
         &mut stub,
         vec![snap(1, vec![asked])],
-        vec![key(KeyCode::Down), key(KeyCode::Enter)],
+        vec![ctrl('o'), key(KeyCode::Down), key(KeyCode::Enter)],
     )
     .await;
     assert_eq!(*stub.sent.lock().unwrap(), ["no"]);

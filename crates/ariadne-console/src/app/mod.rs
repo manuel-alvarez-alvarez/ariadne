@@ -43,7 +43,7 @@ use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
 use ariadne_api::trajectory::{
     MAIN_LANE, PermissionState, PermissionStepDto, PlanDto, PlanVariant, QuestionState,
     QuestionStepDto, StepDto, SubagentStepDto, ToolCallDetailDto, ToolDetailDto,
-    TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnState,
+    TrajectorySnapshotDto, TrajectoryUpdateDto, TurnDto, TurnSegmentDto, TurnState,
 };
 
 use ariadne_core::Seat;
@@ -80,9 +80,6 @@ const TICK: Duration = Duration::from_millis(120);
 
 /// How many lines one notch of the wheel scrolls.
 const WHEEL: usize = 3;
-
-/// How many of its newest steps a folded running turn shows live.
-const LIVE_STEPS: usize = 3;
 
 /// The most turns the console prints on the way out.
 const FAREWELL_TURNS: usize = 20;
@@ -502,6 +499,8 @@ pub struct App {
     /// The selected question or permission, retained when the input takes focus.
     live_item: Option<String>,
     reveal_item: Cell<bool>,
+    /// The lane and the step of a live item shown before its lane was read.
+    unread_reveal: Option<(Lane, String)>,
     /// The forms of the open questions, by question id.
     forms: HashMap<String, QuestionDto>,
     /// The questions the host was asked about once already.
@@ -589,6 +588,7 @@ impl App {
             form: HashMap::new(),
             live_item: None,
             reveal_item: Cell::new(false),
+            unread_reveal: None,
             forms: HashMap::new(),
             asked_questions: HashSet::new(),
             answered_questions: HashSet::new(),
@@ -1359,11 +1359,50 @@ impl App {
         let Some((turn, lane, _)) = self.live_step() else {
             return;
         };
-        let tab = (lane != MAIN_LANE && self.has_tab(&lane)).then_some(lane);
+        let tab = (lane != MAIN_LANE && self.has_tab(&lane)).then(|| lane.clone());
+        let in_tab = tab.is_some();
         self.show(tab);
+        // The call is in the fold of its run: showing it opens the run.
+        let (_, _, id) = self.live_step().unwrap_or_default();
+        let key = (turn.clone(), lane.clone());
+        self.unread_reveal =
+            (in_tab && !self.lane_turns.contains_key(&key)).then(|| (key, id.clone()));
+        let runs: Vec<Item> = self
+            .turns()
+            .iter()
+            .find(|held| held.id == turn && lane == MAIN_LANE)
+            .or_else(|| self.lane_turns.get(&(turn.clone(), lane.clone())))
+            .map(|turn| {
+                turn.segments
+                    .iter()
+                    .filter_map(|segment| match segment {
+                        TurnSegmentDto::Run(run) => Some(run),
+                        _ => None,
+                    })
+                    .filter(|run| {
+                        self.run_steps(turn, run)
+                            .iter()
+                            .any(|step| crate::trajectory::step_id(step) == id)
+                    })
+                    .map(|run| Self::run_item(turn, run))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.open.extend(runs);
         self.open.insert(Item::Turn(turn));
         self.reveal.set(false);
         self.reveal_item.set(true);
+    }
+
+    /// Finish the reveal that waited for the read of `lane`, while its tab
+    /// still shows and its item is still live.
+    fn lane_arrived(&mut self, lane: &Lane) {
+        let Some((_, id)) = self.unread_reveal.take_if(|(held, _)| held == lane) else {
+            return;
+        };
+        if self.tab.as_ref() == Some(&lane.1) && self.live_step().is_some_and(|live| live.2 == id) {
+            self.reveal_live_item();
+        }
     }
 
     /// Handle one terminal event other than a resize. The caller does what

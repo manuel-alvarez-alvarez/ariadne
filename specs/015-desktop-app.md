@@ -1902,23 +1902,30 @@ history and the `?` overlay (rules 120 to 124).
     The steps show in the order of the steps route and of the trajectory. The console compares no step ids as text:
     a message step id, `<id>:output:<n>`, does not sort by time against the other step ids.
     An open run shows all its steps in their order when an assistant message follows it, when a question follows it, and when it is the last run of the turn.
-    A run with a failed call is read once it comes into view, so its closed handle shows the call that failed.
+    A closed run reads no step, whatever its calls did: the run reads its steps once it opens.
     Each step disclosure and group disclosure has a chevron.
     (`ui/src/features/sessions/trajectory/segments.test.tsx::pages one open run by its cursor and keeps messages between run handles`,
     `::opens a run to its steps in the daemon's order when an assistant message follows it`,
     `::opens a run to its steps in the daemon's order when a question follows it`,
     `::opens a run to its steps in the daemon's order when it is the last run of the turn`).
-92. Running steps, failed calls and calls that wait on a permission show below
-    their closed run handle, outside the fold. A running step enters the fold
-    when it ends. An open run shows every step in the fold, in order.
-    A step whose detail the reader opened below the closed run is the one exception: when it
-    ends, it stays below the handle with its detail open, until the run opens or the reader
-    closes the detail (rule 96j).
+92. A closed run shows only its handle. Its running steps, its failed calls and
+    its calls that wait on a permission are in its fold, with its other steps,
+    and an open run shows every step in the fold, in order. The transcript
+    changes height only where the reader opens or closes a fold: a call that
+    starts, ends or fails adds no row outside its fold and removes none. The
+    handle counts the failed, cancelled and running calls, and row 1 of the
+    status rows says them while the turn runs (rule 99b). A step whose detail
+    the reader opened stays where it is, open, when it ends (rule 96j).
     The latest streamed step wins over a previously read step.
     Errors, warning notes and compactions remain visible when the run closes.
-    (`ui/src/features/sessions/trajectory/segments.test.tsx::keeps a running step outside a closed run and moves it into the fold when it ends`,
+    A call that waits on a permission is in the fold with its picker. The
+    waiting row of rule 89d, or the first answer key, opens the run that holds
+    the call (rule 93).
+    (`ui/src/features/sessions/trajectory/segments.test.tsx::keeps a running step in the fold of a closed run, and adds no row outside it when it ends`,
+    `::keeps a running step in the fold when its run starts outside the snapshot`,
+    `::keeps a failed call in the fold, and reads no step of a closed run that holds one`,
     `ui/src/features/sessions/trajectory/segments.test.tsx::keeps errors, warnings and compactions visible when a run closes`,
-    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::keeps the running call of a running turn under the handle of its closed run, and streams its text`).
+    `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::keeps the running call of a running turn in the fold of its closed run, and streams its text`).
 92a. A missing message or question loads when its turn enters view.
     A leading run with messages or questions reads from its cursor through all older pages.
     Once read, its messages and questions show whole between the tool runs, in the daemon's order.
@@ -1932,8 +1939,13 @@ history and the `?` overlay (rules 120 to 124).
     `::shows whole messages and answered questions between tool runs`,
     `::finds shown messages, seat briefs, question options and answers`).
 93. A pending permission in the `attention` of a turn draws its picker under
-    the row of its call in the transcript, once, in turn order, and outside
-    a closed run's fold (`trajectory/permission-block.tsx`). The picker has a
+    the row of its call in the transcript, once, in turn order, while its run
+    is open. While its run is closed, the call and the picker are in the fold,
+    and showing the request (the waiting row, a click on it, or the first
+    answer key) opens the run, in main and in a subagent tab
+    (`trajectory/permission-block.tsx`). The call is the one linked to the
+    permission, else the one of its tool call id in its own turn and lane
+    (`ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::opens the tab of a subagent's permission from the waiting row, and shows its call once the tab has loaded`). The picker has a
     top rule `◇ permission` in the warning colour, then the question, then
     the exact call it allows, bold and whole, the reason of the AI where it
     gave one, and the numbered options. An option whose answer lasts after
@@ -1942,8 +1954,9 @@ history and the `?` overlay (rules 120 to 124).
     lane of its call (rule 89d), draws as its own block at the end of its
     turn, with `asked by subagent <name>` where a subagent asked it. Nothing
     above the input repeats the permission or its options
-    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::draws a pending permission under its call, and answers it with its keys from an empty input`,
-    `::draws a pending permission once, under its call, also in an open run`).
+    (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::keeps a pending permission in the fold of its closed run, opens the run from the waiting row, and answers it with its keys from an empty input`,
+    `::draws a pending permission once, under its call in an open run, and not in a closed one`,
+    `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`).
 94. An open question and each error in the `attention` of a turn always
     show, whatever the fold. An open question draws one time in the
     transcript, as the message of rule 94a. The live question (rule 89c)
@@ -2150,8 +2163,8 @@ history and the `?` overlay (rules 120 to 124).
 96j. A step detail that the reader opened stays open, and in place, when its
     step ends. Its open state is the console's, not the row's
     (`trajectory/row-folds.ts`), so a row that moves between lists keeps it.
-    Below a closed run, the ended step stays where it was, open (rule 92)
-    (`ui/src/features/sessions/trajectory/console-state.test.tsx::keeps a step detail the reader opened open when its step ends`,
+    In an open run, the ended step stays where it was, open (rule 92)
+    (`ui/src/features/sessions/trajectory/console-state.test.tsx::keeps a step detail the reader opened open, and in place, when its step ends`,
     `ui/src/features/sessions/trajectory/transcript-hold.browser.test.tsx::keeps a step detail the reader opened open and in place when its step ends`).
     Rules 96 to 96j, 99f and 99h are proven with real layout in headless
     Chromium and headless WebKit, by `npm run test:browser` (`ui/AGENTS.md`,
@@ -2188,23 +2201,35 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     removed plan and a plan with no entries show nowhere
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::shows one plan line above the input while a plan has an open entry, and a finished plan in its turn`).
 99b. Two status rows show under the input, with the facts of 008, rule 57.
-    Row 1 shows, in this order: the state icon, the state word with the title
-    of the tool, the clock of the running turn and the count of the
-    subagents that run now (`2 agents running`). The state word is one of
-    `starting`, `idle`, `thinking`, `running <title of the tool>`, `waiting
-    for you`, `failed` and `ended`. It comes from the `session.status` of the
+    Row 1 shows, in this order: the state icon, the state word with the count
+    of the running tools and the title of the newest, the clock of the running
+    turn, the failed calls of the turn (`2 failed`, in the danger colour) and
+    the count of the subagents that run now (`2 agents running`). The state
+    word is one of `starting`, `idle`, `thinking`, `running <N tools · title
+    of the newest>`, `waiting for you`, `failed` and `ended`. While calls of
+    the running turn run, it says `running 2 tools · Run the tests`, and
+    `running 1 tool · Run the tests` for one: the count of the calls that run
+    or wait to run, and the title of the newest. The counts are the larger of the
+    calls in the live step window and the calls the runs of the turn count.
+    The trajectory supplies the newest title even before the window, without a
+    transcript page read. The failed fact counts the
+    failed calls of the running turn, and shows only where there is one. The
+    terminal console says the same text (008, rule 57). The state word comes from the `session.status` of the
     trajectory, and from the status of the session row only until the first
     snapshot. `thinking` and `running` show only while
     `session.running_turn_id` names a turn, and the composer shows Stop only
     then (rule 22). `waiting for you` shows in the warning colour while a
-    permission or a question is open, whether a turn runs or not. The title
-    of the tool is cut with an ellipsis and takes no more than half of the
+    permission or a question is open, whether a turn runs or not. The text
+    of the tools is cut with an ellipsis and takes no more than half of the
     row. Row 1 shows `? keys` at its right edge, as 008, rules 57 and 60
     state, and a click on it opens the overlay of rule 124
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
     `::shows waiting for you in the warning colour while a permission or a question is open`,
     `::shows waiting for you for an open question while no turn runs`,
     `::counts the subagents that run now in row 1`,
+    `::says how many tools run and the title of the newest, and how many calls of the turn failed`,
+    `::counts the calls of the whole turn in the status row, also those before the window of its steps`,
+    `::uses the turn title for a running call before the steps window`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the state word and the busy state from the trajectory once its snapshot came`,
     `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`).
@@ -2646,7 +2671,7 @@ content blocks that are not text.
       (`ui/src/features/sessions/trajectory/layout.test.tsx::separates the blocks of a turn by one gap, at one left edge, under a divider on each turn`,
       `::spaces the step rows of a run by the one gap of a turn`,
       `::puts the one gap between an open run handle and its steps`,
-      `::draws no empty list, so a closed run with nothing outside its fold adds no gap`,
+      `::draws no list under a closed run, whatever its calls do, so it adds no gap`,
       `::draws the description and the hint of a command at the full muted colour`).
     - A row that opens a block is a button of at least 28 CSS pixels, from
       its padding, across the full width: a step row, a group row, a plan
@@ -2827,7 +2852,7 @@ content blocks that are not text.
      input answers neither
      (`ui/src/features/sessions/trajectory/console-keys.test.tsx::walks the prompt history with Up and Down once the caret is on the first or the last row, and brings the draft back`,
      `::makes the request the cursor lands on live, and the input's keys then answer nothing while two wait`,
-     `::makes the request live that the cursor starts on when the transcript takes the keys`).
+     `::makes the request live that the cursor goes to on End when the transcript takes the keys`).
 124. `?` in the transcript or in an empty input, and a click on `? keys` in
      status row 1, open one overlay that lists every key by zone
      (`trajectory/console-keys.ts`). In an input with text, `?` is typed.
@@ -3478,7 +3503,7 @@ content blocks that are not text.
   `ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`,
   `::puts back the top block at its offset, Jump to latest and New output in a pane mounted again, through Expand and Collapse`,
   `ui/src/features/sessions/trajectory/console-state.test.tsx::brings back each open run, group and step detail through expand and collapse`,
-  `::keeps a step detail the reader opened open when its step ends`).
+  `::keeps a step detail the reader opened open, and in place, when its step ends`).
 - A prompt and a developer prompt render as
   Markdown, with a single newline kept and a fence a `CodeBlock` (rule 21)
   (`ui/src/features/sessions/console/blocks.test.tsx::renders a prompt as Markdown: headings, task lists, a fenced block, and a single newline still breaks`,

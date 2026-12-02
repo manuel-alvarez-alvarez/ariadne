@@ -49,6 +49,12 @@ async function permissionFirst(subject = "rm -rf build") {
     "running",
   )
   await frames(2)
+  // The call and its picker are in the fold of the closed run: the reader opens it.
+  ;(transcript().querySelector("[data-run-handle]") as HTMLElement).click()
+  await expect
+    .poll(() => transcript().querySelector(`[data-request="${permission.id}"]`))
+    .not.toBeNull()
+  await frames(2)
   const block = transcript().querySelector<HTMLElement>(
     `[data-request="${permission.id}"]`,
   ) as HTMLElement
@@ -165,8 +171,10 @@ it("opens the tab of a subagent's permission from the waiting row, and shows its
   ])
   const read = holdBack()
   replies.held["/trajectory"] = read.wait
+  // The session's own lane holds a call of the same tool call id.
+  const twin = aToolStep(turn.id, { tool_call_id: permission.tool_call_id })
   mountConsole(
-    aSnapshot([{ ...turn, steps: [subagent], attention: [permission] }], {
+    aSnapshot([{ ...turn, steps: [twin, subagent], attention: [permission] }], {
       subagents: [subagent],
     }),
     "running",

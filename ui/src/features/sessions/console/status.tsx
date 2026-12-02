@@ -84,6 +84,12 @@ function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`
 }
 
+/** What the running calls say in row 1: `3 tools · Run the tests`, the newest title last. */
+function toolsSaid(tools: number, title: string): string {
+  const count = `${tools} ${tools === 1 ? "tool" : "tools"}`
+  return title ? `${count} · ${title}` : count
+}
+
 /** One fact of the row: whole or not shown, never cut. */
 export interface StatusFact {
   key: string
@@ -136,11 +142,13 @@ export function StatusRow({
   facts = [],
 }: {
   state: StateWord
-  /** The running turn: the title of its tool, and its clock. */
-  turn?: { tool?: string; seconds?: number }
+  /** The running turn: how many calls run, the title of the newest, and its clock. */
+  turn?: { tools?: number; tool?: string; seconds?: number }
   facts?: StatusFact[]
 }) {
+  const tools = turn?.tools ?? 0
   const firstLine = turn?.tool?.split("\n")[0] ?? ""
+  const said = toolsSaid(tools, firstLine)
   const look = STATE_LOOKS[state]
   const Icon = look.icon
   const line = useRef<HTMLDivElement>(null)
@@ -195,7 +203,7 @@ export function StatusRow({
           className={cn("flex min-w-0 items-center gap-x-1.5", look.tone)}
         >
           <Icon className={cn("size-3 shrink-0", look.spin && "animate-spin")} aria-hidden />
-          {state === "running" && turn?.tool !== undefined ? (
+          {state === "running" && tools > 0 ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -206,9 +214,9 @@ export function StatusRow({
                   />
                 }
               >
-                running {firstLine}
+                running {said}
               </TooltipTrigger>
-              <TooltipContent className="break-words">{turn.tool}</TooltipContent>
+              <TooltipContent className="break-words">{turn?.tool ?? said}</TooltipContent>
             </Tooltip>
           ) : (
             <span>{state}</span>
