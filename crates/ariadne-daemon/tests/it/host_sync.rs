@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::common::{
-    Harness, QUIET, RUNS_OUT, TIMEOUT, delete, eventually, eventually_some, get, harness,
-    next_event, post, post_json, put_json, roomy_hardware, sh,
+    Harness, QUIET, RUNS_OUT, TIMEOUT, assert_quiet, delete, eventually, eventually_some, get,
+    harness, next_event, post, post_json, put_json, roomy_hardware, sh,
 };
 use ariadne_api::hosts::{HostDto, HostStatus, HostSyncDto, MissingRepositoryDto, SyncState};
 use ariadne_api::permissions::{AiPermissionsStatusDto, LearnedPermissionsResponse};
@@ -2728,8 +2728,10 @@ async fn a_host_without_the_digest_gets_the_full_push() {
     until_in_sync(&local).await;
     assert_eq!(spy.count("PUT /v1/workflows/same-flow"), 1);
     // Several intervals of the digest read, if there were one.
-    tokio::time::sleep(QUIET * 3).await;
-    assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
 
@@ -2742,8 +2744,10 @@ async fn an_unknown_digest_format_falls_back_to_the_full_push() {
     local.state.hosts.start();
     until_in_sync(&local).await;
     assert_eq!(spy.count("PUT /v1/workflows/same-flow"), 1);
-    tokio::time::sleep(QUIET * 3).await;
-    assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
 
@@ -2791,15 +2795,17 @@ async fn a_host_only_item_is_not_touched() {
         .await;
     local.state.hosts.start();
     until_in_sync(&local).await;
-    tokio::time::sleep(QUIET * 3).await;
-    assert!(workflow_on(&far, "far-only").await.is_some());
-    assert_eq!(skill_on(&far, "far-only").await.unwrap().summary, "kept");
-    assert!(
-        spy.writes().iter().all(|write| !write.contains("far-only")),
-        "{:?}",
-        spy.writes()
-    );
-    local.state.hosts.shutdown().await;
+    assert_quiet(async || {
+        assert!(workflow_on(&far, "far-only").await.is_some());
+        assert_eq!(skill_on(&far, "far-only").await.unwrap().summary, "kept");
+        assert!(
+            spy.writes().iter().all(|write| !write.contains("far-only")),
+            "{:?}",
+            spy.writes()
+        );
+        local.state.hosts.shutdown().await;
+    })
+    .await;
 }
 
 /// A host whose items all match is `in_sync`, and nothing is written to it
@@ -3006,14 +3012,16 @@ async fn an_updated_repository_pushes_only_itself() {
         far_side.description.as_deref() == Some("new words")
     })
     .await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        spy.count(&format!("PUT /v1/repositories/{}", theirs.id)),
-        1,
-        "{:?}",
-        spy.writes()
-    );
-    assert_eq!(spy.count("GET /v1/repositories"), 0);
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count(&format!("PUT /v1/repositories/{}", theirs.id)),
+            1,
+            "{:?}",
+            spy.writes()
+        );
+        assert_eq!(spy.count("GET /v1/repositories"), 0);
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
 
@@ -3053,20 +3061,22 @@ async fn a_created_repository_pairs_once_and_recounts_the_missing() {
             .any(|missing| missing.id == lonely.id)
     })
     .await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        spy.count("GET /v1/repositories"),
-        2,
-        "one read for each created repository"
-    );
-    assert_eq!(
-        spy.count(&format!("PUT /v1/repositories/{}", first_far.id)),
-        0
-    );
-    assert_eq!(
-        spy.count(&format!("PUT /v1/repositories/{}", second_far.id)),
-        1
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/repositories"),
+            2,
+            "one read for each created repository"
+        );
+        assert_eq!(
+            spy.count(&format!("PUT /v1/repositories/{}", first_far.id)),
+            0
+        );
+        assert_eq!(
+            spy.count(&format!("PUT /v1/repositories/{}", second_far.id)),
+            1
+        );
+    })
+    .await;
     let _ = second;
     local.state.hosts.shutdown().await;
 }
@@ -3340,11 +3350,13 @@ async fn a_retry_writes_the_current_value_and_not_the_one_that_failed() {
     })
     .await;
     until_in_sync(&local).await;
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        workflow_on(&far, "moving").await.unwrap().document,
-        flow("moving", "two")
-    );
+    assert_quiet(async || {
+        assert_eq!(
+            workflow_on(&far, "moving").await.unwrap().document,
+            flow("moving", "two")
+        );
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
 
@@ -3455,8 +3467,10 @@ async fn one_scan_for_each_daemon_not_for_each_host() {
     })
     .await;
     // The pass of a second scan would have come with the first.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(local.state.hosts.scan_passes(), 1);
+    assert_quiet(async || {
+        assert_eq!(local.state.hosts.scan_passes(), 1);
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
 
@@ -3498,9 +3512,11 @@ async fn a_repair_that_does_not_hold_waits_for_the_timed_read() {
     })
     .await;
     // Listen: the timed read is 30 seconds away.
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(spy.count("PUT /v1/workflows/stuck"), 2);
-    assert_eq!(sync_of(&local).await.state, SyncState::Pending);
+    assert_quiet(async || {
+        assert_eq!(spy.count("PUT /v1/workflows/stuck"), 2);
+        assert_eq!(sync_of(&local).await.state, SyncState::Pending);
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
 
@@ -3522,8 +3538,15 @@ async fn a_push_is_checked_while_a_restart_waits() {
     })
     .await;
     // The timed read is 30 seconds away: listen for any read that is due.
-    tokio::time::sleep(QUIET).await;
     let reads = spy.count("GET /v1/sync/digest");
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/sync/digest"),
+            reads,
+            "a read came with no change"
+        );
+    })
+    .await;
     create_workflow(&local, "after", "words").await;
     eventually(TIMEOUT, "the workflow on the host", || async {
         workflow_on(&far, "after").await.is_some()
@@ -3548,8 +3571,20 @@ async fn a_push_is_checked_while_another_push_has_failed() {
         sync_of(&local).await.state == SyncState::Failed
     })
     .await;
-    tokio::time::sleep(QUIET).await;
+    // The read after the first push, and the read that opened the sync.
+    eventually(TIMEOUT, "the two reads before the new push", || async {
+        spy.count("GET /v1/sync/digest") >= 2
+    })
+    .await;
     let reads = spy.count("GET /v1/sync/digest");
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/sync/digest"),
+            reads,
+            "a read came with no change"
+        );
+    })
+    .await;
     create_workflow(&local, "good", "words").await;
     eventually(TIMEOUT, "the workflow on the host", || async {
         workflow_on(&far, "good").await.is_some()
@@ -3571,8 +3606,15 @@ async fn a_configuration_push_that_leaves_a_restart_waiting_is_checked() {
     local.state.hosts.start();
     until_in_sync(&local).await;
     // The timed read is 30 seconds away: listen for any read that is due.
-    tokio::time::sleep(QUIET).await;
     let reads = spy.count("GET /v1/sync/digest");
+    assert_quiet(async || {
+        assert_eq!(
+            spy.count("GET /v1/sync/digest"),
+            reads,
+            "a read came with no change"
+        );
+    })
+    .await;
     let puts = spy.count("PUT /v1/config/sync");
     let source = local.launcher.cfg.root.join("config.toml");
     let hosts = std::fs::read_to_string(&source).unwrap();
@@ -3623,9 +3665,11 @@ async fn a_failed_repository_push_waits_for_its_retry() {
         spy.count("GET /v1/sync/digest") > reads
     })
     .await;
-    tokio::time::sleep(QUIET).await;
     // The retry of one repository needs no read of the host list.
-    assert_eq!(spy.count("GET /v1/repositories"), 0, "{:?}", spy.writes());
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/repositories"), 0, "{:?}", spy.writes());
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
 
@@ -3849,18 +3893,20 @@ async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
             .is_some_and(|item| item.document == flow("gone", "two"))
     })
     .await;
-    tokio::time::sleep(QUIET).await;
-    let deletes_after = gate
-        .answered
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|seen| *seen == "DELETE /v1/workflows/gone")
-        .count();
-    assert_eq!(
-        deletes_after, deletes_before,
-        "the host deleted the workflow made again"
-    );
-    assert!(workflow_on(&far, "gone").await.is_some());
+    assert_quiet(async || {
+        let deletes_after = gate
+            .answered
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| *seen == "DELETE /v1/workflows/gone")
+            .count();
+        assert_eq!(
+            deletes_after, deletes_before,
+            "the host deleted the workflow made again"
+        );
+        assert!(workflow_on(&far, "gone").await.is_some());
+    })
+    .await;
     local.state.hosts.shutdown().await;
 }
