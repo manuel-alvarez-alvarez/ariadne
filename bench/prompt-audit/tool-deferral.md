@@ -66,7 +66,7 @@ the [CLI reference](https://code.claude.com/docs/en/cli-reference).
 | Tool `_meta["anthropic/alwaysLoad"]` | `true`: that tool loads at start; `false`: stays deferred when the server sets `alwaysLoad: true` (v2.1.285 or later). Startup does not wait for it. | yes, the MCP server sets it in `tools/list` |
 | `--tools` without `ToolSearch` | MCP tools load at start. Measured. It also removes every built-in tool not in the list. | no: the launcher sends no options |
 | `permissions.deny: ["ToolSearch"]` | tools load at start (from the MCP page) | only through a settings file |
-| `MCP_CONNECTION_NONBLOCKING=0` | startup waits for all MCP servers before the first query | yes, an env var |
+| `MCP_CONNECTION_NONBLOCKING=0` | startup waits for MCP servers up to the connection deadline before the first query | yes, an env var |
 | `MCP_CONNECT_TIMEOUT_MS` (default 5000) | how long that blocking wait lasts; also bounds the wait for `alwaysLoad: true` servers | yes, an env var |
 | `MCP_TIMEOUT` (default 30000) | limit for one server connect attempt | yes, an env var |
 | Model | Claude Code forces upfront loading on models without tool search | no |
@@ -99,11 +99,12 @@ adapter starts the server another way. `ariadne mcp serve` answers
 `initialize` in 6 ms (measured), so a slow start is not the normal case.
 
 Is `MCP_CONNECTION_NONBLOCKING=0` necessary? No, not in any run here. It is
-the one documented control that makes the wait certain for every server,
-for the cost of a wait of up to `MCP_CONNECT_TIMEOUT_MS` (5 s) at each
-session start. Ariadne has one server, so the cost is the same as one
-connect, 6 ms when the server is up. Set it with the per-tool field only if
-the first-prompt guarantee is a requirement. The adapter run was not
+a documented control that waits for every server up to
+`MCP_CONNECT_TIMEOUT_MS` (5 s) at each session start. Servers still pending
+at the deadline continue connecting in the background and can miss the first
+prompt. Ariadne has one server, so the cost is the same as one connect,
+6 ms when the server is up. Use it with the per-tool field to reduce the
+chance of missing the first prompt, not to guarantee it. The adapter run was not
 tested, so keep it off until a run through the adapter shows a session that
 searched anyway.
 
