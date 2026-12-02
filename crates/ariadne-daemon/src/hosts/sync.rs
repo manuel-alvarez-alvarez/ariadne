@@ -499,8 +499,13 @@ impl Pushes {
         // A push that waited, for a retry or in the queue, carries the
         // value of its time. The item is read again, so no old value goes
         // over a newer one.
-        let Some(push) = pusher.fresh(push).await else {
-            return;
+        let push = match pusher.fresh(push.clone()).await {
+            Ok(Some(push)) => push,
+            Ok(None) => return,
+            Err(error) => {
+                self.fail(pusher, push, error);
+                return;
+            }
         };
         // The item's older failed push is spent: this one carries the newer
         // state, and a retry of the older would write it back over this.
@@ -844,28 +849,45 @@ impl Pusher<'_> {
     }
 
     /// `push` with the current local value of its item, or `None` where the
-    /// item is gone: its deletion is queued.
-    async fn fresh(&self, push: Push) -> Option<Push> {
+    /// item is gone: its deletion is queued. A failed read of the store is an
+    /// error, so the push stays failed and is tried again.
+    async fn fresh(&self, push: Push) -> Result<Option<Push>, String> {
+        use ariadne_store::StoreError;
         let store = &self.inner.store;
-        Some(match push {
+        let read = |error: StoreError| format!("reading the local store: {error}");
+        // `Ok(None)` for an item that is not there.
+        fn gone<T>(row: Result<T, StoreError>) -> Result<Option<T>, StoreError> {
+            match row {
+                Ok(row) => Ok(Some(row)),
+                Err(StoreError::NotFound { .. }) => Ok(None),
+                Err(error) => Err(error),
+            }
+        }
+        Ok(Some(match push {
             Push::Workflow(old) => {
-                Push::Workflow(workflow_dto(store.get_workflow(&old.name).await.ok()?))
+                match gone(store.get_workflow(&old.name).await).map_err(read)? {
+                    Some(row) => Push::Workflow(workflow_dto(row)),
+                    None => return Ok(None),
+                }
             }
             Push::Dashboard(old) => {
-                Push::Dashboard(dashboard_dto(store.get_dashboard(&old.name).await.ok()?))
+                match gone(store.get_dashboard(&old.name).await).map_err(read)? {
+                    Some(row) => Push::Dashboard(dashboard_dto(row)),
+                    None => return Ok(None),
+                }
             }
-            Push::Learned(old) => Push::Learned(learned_permission_dto(
-                store.get_learned_permission(&old.id).await.ok()?,
-            )),
-            Push::Tunnel(old) => Push::Tunnel(
-                store
-                    .forge_settings()
-                    .await
-                    .map_or(old, |settings| settings.tunnel_enabled),
-            ),
-            Push::Ai(old) => Push::Ai(self.ai_choice().await.unwrap_or(old)),
+            Push::Learned(old) => {
+                match gone(store.get_learned_permission(&old.id).await).map_err(read)? {
+                    Some(row) => Push::Learned(learned_permission_dto(row)),
+                    None => return Ok(None),
+                }
+            }
+            Push::Tunnel(_) => {
+                Push::Tunnel(store.forge_settings().await.map_err(read)?.tunnel_enabled)
+            }
+            Push::Ai(_) => Push::Ai(self.ai_choice().await?),
             other => other,
-        })
+        }))
     }
 
     async fn ai_choice(&self) -> Result<AiChoice, String> {
