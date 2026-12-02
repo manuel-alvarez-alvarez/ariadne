@@ -524,7 +524,9 @@ marks of its part. The last of the three build tasks to land also sets
   `::a_repair_after_a_differing_digest_is_read_again_and_holds` and
   `::a_repair_that_does_not_hold_waits_for_the_timed_read`,
   `::a_push_is_checked_while_a_restart_waits` and
-  `::a_push_is_checked_while_another_push_has_failed`.
+  `::a_push_is_checked_while_another_push_has_failed`,
+  `::a_configuration_push_that_leaves_a_restart_waiting_is_checked` and
+  `::a_failed_repository_push_waits_for_its_retry`.
 - Rule 38: `host_sync.rs::matching_digests_are_in_sync`.
 - Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
   `pending_restart`: the read of `GET /v1/config/sync` with each digest

@@ -3550,3 +3550,69 @@ async fn a_push_is_checked_while_another_push_has_failed() {
     assert_eq!(sync_of(&local).await.state, SyncState::Failed);
     local.state.hosts.shutdown().await;
 }
+
+/// A configuration change after the host is in sync is checked with a
+/// digest read, also where the host answers that a restart waits.
+#[tokio::test]
+async fn a_configuration_push_that_leaves_a_restart_waiting_is_checked() {
+    let (_far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    // The timed read is 30 seconds away: listen for any read that is due.
+    tokio::time::sleep(QUIET).await;
+    let reads = spy.count("GET /v1/sync/digest");
+    let puts = spy.count("PUT /v1/config/sync");
+    let source = local.launcher.cfg.root.join("config.toml");
+    let hosts = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        format!("[[acp_agents]]\nid = \"portable-x\"\ncommand = [\"sh\"]\n{hosts}"),
+    )
+    .unwrap();
+    eventually(TIMEOUT, "the host waits for a restart", || async {
+        sync_of(&local).await.state == SyncState::PendingRestart
+    })
+    .await;
+    assert!(spy.count("PUT /v1/config/sync") > puts);
+    eventually(TIMEOUT, "the digest read after the push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A failed repository push waits for its retry timer: a digest read after
+/// another push does not try it again, with its own read of the host list.
+#[tokio::test]
+async fn a_failed_repository_push_waits_for_its_retry() {
+    let (far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let mine = forge_repository(&local, "mine", "acme/widgets", json!({})).await;
+    let theirs = forge_repository(&far, "theirs", "acme/widgets", json!({})).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    *spy.refuse.lock().unwrap() = Some(format!("/v1/repositories/{}", theirs.id));
+    spy.forget();
+    let _: RepositoryDto = local
+        .json(
+            put_json(
+                &format!("/v1/repositories/{}", mine.id),
+                json!({"description": "new words"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the failed push", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    let reads = spy.count("GET /v1/sync/digest");
+    create_workflow(&local, "other", "words").await;
+    eventually(TIMEOUT, "the digest read after the other push", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    // The retry of one repository needs no read of the host list.
+    assert_eq!(spy.count("GET /v1/repositories"), 0, "{:?}", spy.writes());
+    local.state.hosts.shutdown().await;
+}

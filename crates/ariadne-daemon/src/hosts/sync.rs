@@ -488,6 +488,18 @@ impl Pushes {
                     }
                     items.retain(|item| !matches!(item, Push::Repositories(Scope::Ids(ids)) if ids.is_empty()));
                     // A failed push belongs to the retry timer.
+                    for (failed, _) in &self.failed {
+                        if let Push::Repository(id) = failed {
+                            for item in &mut items {
+                                if let Push::Repositories(Scope::Ids(ids)) = item {
+                                    ids.retain(|other| other != id);
+                                }
+                            }
+                        }
+                    }
+                    items.retain(|item| {
+                        !matches!(item, Push::Repositories(Scope::Ids(ids)) if ids.is_empty())
+                    });
                     items.retain(|item| {
                         !self
                             .failed
@@ -534,7 +546,8 @@ impl Pushes {
             self.queue.push_front(learned);
         }
         // The read of a restart that waits is no push that needs a check.
-        let restart_read = pusher.pending_restart && matches!(push, Push::Config);
+        let restart_read =
+            pusher.pending_restart && matches!(push, Push::Config) && !pusher.config_sent;
         if result.is_ok() && !restart_read && pusher.digest.supported() {
             self.verify = true;
         }
@@ -635,6 +648,8 @@ struct Pusher<'a> {
     /// Set by a full push: send every local entry again, beside the clears.
     models_resend: bool,
     pending_restart: bool,
+    /// Whether the last configuration push sent a `PUT`, not a status read.
+    config_sent: bool,
     /// The local repository ids paired with the host's, as the last push
     /// of the repositories read them.
     pairs: Option<HashMap<String, String>>,
@@ -717,6 +732,7 @@ impl<'a> Pusher<'a> {
             models_known,
             models_resend: false,
             pending_restart: false,
+            config_sent: false,
             pairs: None,
             pair_keys: HashMap::new(),
             remotes: HashMap::new(),
@@ -1589,7 +1605,8 @@ impl Pusher<'_> {
     async fn config(&mut self) -> Result<(), String> {
         let desired = self.source_config().await;
         let desired = desired?;
-        let status: ConfigSyncDto = if self.last_config.as_ref() == Some(&desired) {
+        self.config_sent = self.last_config.as_ref() != Some(&desired);
+        let status: ConfigSyncDto = if !self.config_sent {
             self.client.get_json("/v1/config/sync").await
         } else {
             self.put_config(&desired).await
