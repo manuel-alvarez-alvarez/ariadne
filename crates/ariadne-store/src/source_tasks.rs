@@ -76,7 +76,11 @@ impl Store {
             ));
         }
         tx.commit().await?;
-        if !reference.goal_id.is_empty() {
+        // A task of no goal has no goal to read again: the attention list is
+        // what its change publishes.
+        if reference.goal_id.is_empty() {
+            self.publish(Change::AttentionChanged);
+        } else {
             self.publish_goal_update(&reference.goal_id).await?;
         }
         Ok(())
@@ -271,10 +275,26 @@ impl Store {
     }
 
     pub async fn remove_source_task_reference(&self, id: &str) -> Result<()> {
+        let goal_id: Option<String> =
+            sqlx::query_scalar("SELECT goal_id FROM source_task_references WHERE id = ?")
+                .bind(id)
+                .fetch_optional(self.w())
+                .await?;
         sqlx::query("DELETE FROM source_task_references WHERE id = ?")
             .bind(id)
             .execute(self.w())
             .await?;
+        // The task is gone, so nothing refetches it: a client that holds it
+        // reads its goal again, or the attention list for a task of no goal.
+        match goal_id {
+            Some(goal) if !goal.is_empty() => {
+                if self.get_goal(&goal).await.is_ok() {
+                    self.publish_goal_update(&goal).await?;
+                }
+            }
+            Some(_) => self.publish(Change::AttentionChanged),
+            None => {}
+        }
         Ok(())
     }
 }

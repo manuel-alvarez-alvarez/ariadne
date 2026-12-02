@@ -14,6 +14,7 @@ mod dashboards;
 mod doctor;
 mod error;
 pub(crate) mod events;
+mod fleet;
 mod forge;
 mod goals;
 mod hosts;
@@ -98,6 +99,8 @@ pub struct AppState {
     pub tunnel: crate::forge::tunnel::Tunnel,
     /// The configured hosts and the forward of each `ssh://` one (037).
     pub hosts: crate::hosts::Hosts,
+    /// The fleet state that each source daemon pushed to this daemon (041).
+    pub fleet: Arc<crate::fleet::FleetStates>,
     /// One lock per pull request a reply posts to (026): held from before
     /// the once check through the forge call, so two replies racing for the
     /// same comment cannot both read it unanswered before either is stored.
@@ -166,7 +169,7 @@ impl AppState {
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
         workflows::delete, workflows::reset, workflows::parse,
-        hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
+        fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
         dashboards::create, dashboards::list, dashboards::get, dashboards::update, dashboards::delete, dashboards::reset,
         repositories::create, repositories::clone, repositories::list, repositories::get,
         repositories::update, repositories::delete,
@@ -208,6 +211,9 @@ impl AppState {
     components(schemas(
         ariadne_api::stream::DomainEvent, ariadne_api::stream::ResyncDto,
         ariadne_api::stream::HeartbeatDto, ariadne_api::messages::SourcePostDto,
+        ariadne_api::fleet::FleetStateDto, ariadne_api::fleet::FleetSourceDto, ariadne_api::fleet::FleetHostDto,
+        ariadne_api::fleet::FleetGoalDto, ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
+        ariadne_api::fleet::FleetStatesResponse,
         ariadne_api::hosts::HostColor, hosts::CreateHost, hosts::PatchHost,
         ariadne_api::hosts::HostDto, ariadne_api::hosts::HostKind, ariadne_api::hosts::HostStatus,
         ariadne_api::hosts::ConfigSyncDto, ariadne_api::hosts::PortableConfigDto,
@@ -356,6 +362,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/workflows/{name}/reset", post(workflows::reset))
         .route("/v1/workflows/parse", post(workflows::parse))
         .route("/v1/host-setups", get(hosts::list_setups))
+        .route("/v1/fleet", get(fleet::list).put(fleet::put))
         .route("/v1/hosts", get(hosts::list).post(hosts::create))
         .route(
             "/v1/hosts/{name}",

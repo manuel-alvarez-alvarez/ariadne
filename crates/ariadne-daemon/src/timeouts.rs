@@ -69,6 +69,9 @@ pub struct Timeouts {
     /// Each failure doubles it, up to 60 seconds; a push that succeeds
     /// resets it.
     pub host_sync_retry: Duration,
+    /// The shortest wait between two fleet pushes to one host, and between
+    /// two reads of what the fleet state holds (041, rule 48).
+    pub fleet_settle: Duration,
     /// The wait before the goal's daemon opens a lost event stream of a
     /// `ready` host again, or sends again a far task that the host did not
     /// answer (037).
@@ -239,6 +242,7 @@ impl Default for Timeouts {
             host_unanswered: Duration::from_secs(15),
             host_hold_settle: Duration::from_secs(60),
             host_sync_retry: Duration::from_secs(1),
+            fleet_settle: Duration::from_secs(1),
             far_retry: Duration::from_secs(1),
             far_call: Duration::from_secs(30),
             worker_maintenance: Duration::from_millis(100),

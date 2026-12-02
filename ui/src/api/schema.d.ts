@@ -274,6 +274,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/fleet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The fleet state of each source daemon that pushed one, sorted by its
+         *     daemon ID, with the time at which this host received it.
+         */
+        get: operations["fleet_get"];
+        /**
+         * Keep the fleet state of a source daemon where its revision is higher than
+         *     the one kept. A lower or equal revision changes nothing and answers the
+         *     state kept. A request with a session header is refused: no agent writes a
+         *     fleet state.
+         */
+        put: operations["hosts_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/forge/detect": {
         parameters: {
             query?: never;
@@ -483,7 +509,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["hosts_list"];
+        get: operations["hosts_get"];
         put?: never;
         post: operations["hosts_create"];
         delete?: never;
@@ -4180,6 +4206,11 @@ export interface components {
             data: components["schemas"]["HostDto"];
             /** @enum {string} */
             event: "host_deleted";
+        } | {
+            /** @description A source daemon pushed a new fleet state to this host (041). */
+            data: components["schemas"]["FleetStateDto"];
+            /** @enum {string} */
+            event: "fleet_updated";
         };
         /**
          * @description One reasoning effort an entry can be run at: the name it is passed by, and
@@ -4282,6 +4313,62 @@ export interface components {
         FlavourOptionsDto: {
             devices: components["schemas"]["DeviceOptionDto"][];
             flavour: components["schemas"]["Flavour"];
+        };
+        /** @description One open goal of the source. */
+        FleetGoalDto: {
+            id: string;
+            status: components["schemas"]["GoalStatus"];
+            title: string;
+        };
+        /** @description One host as the source sees it. */
+        FleetHostDto: {
+            color?: components["schemas"]["HostColor"] | null;
+            held: boolean;
+            held_reason?: string | null;
+            kind: components["schemas"]["HostKind"];
+            name: string;
+            pressure?: components["schemas"]["PressureLevel"] | null;
+            status: components["schemas"]["HostStatus"];
+            sync_state: components["schemas"]["SyncState"];
+        };
+        /** @description The source daemon that pushed a fleet state. */
+        FleetSourceDto: {
+            daemon_id: string;
+            version: string;
+        };
+        /** @description The whole fleet state of one source, read-only on the host. */
+        FleetStateDto: {
+            goals: components["schemas"]["FleetGoalDto"][];
+            hosts: components["schemas"]["FleetHostDto"][];
+            /**
+             * Format: int64
+             * @description Grows by one with each new content of the source, and survives its
+             *     restart: a newer state has a higher revision.
+             */
+            revision: number;
+            source: components["schemas"]["FleetSourceDto"];
+            tasks: components["schemas"]["FleetTaskDto"][];
+            /** @description True where a goal or a task was left out for the size limit. */
+            truncated: boolean;
+            /** @description The name that the source gives the receiving host. */
+            you: string;
+        };
+        /** @description The answer of `GET /v1/fleet`. */
+        FleetStatesResponse: {
+            /** @description One state for each source daemon, sorted by its daemon ID. */
+            states: components["schemas"]["ReceivedFleetStateDto"][];
+        };
+        /** @description One task of the source, and the host that runs it. */
+        FleetTaskDto: {
+            goal_id?: string | null;
+            /**
+             * @description The host that runs the task as the source names it: `local` for the
+             *     source.
+             */
+            host: string;
+            id: string;
+            status: components["schemas"]["TaskStatus"];
+            title: string;
         };
         /**
          * @description What `POST /v1/forge/detect` answers: the forge a checkout's remote
@@ -5381,6 +5468,14 @@ export interface components {
             output?: unknown;
             /** @description The original tool name supplied by the agent. */
             title?: string | null;
+        };
+        /**
+         * @description A fleet state with the time at which the host received it. The source
+         *     does not send `received_at`.
+         */
+        ReceivedFleetStateDto: components["schemas"]["FleetStateDto"] & {
+            /** @description When the host received this revision, as RFC 3339. */
+            received_at: string;
         };
         /**
          * @description One learned permission to write whole, as another daemon pushes it (037).
@@ -7154,6 +7249,61 @@ export interface operations {
             };
         };
     };
+    fleet_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetStatesResponse"];
+                };
+            };
+        };
+    };
+    hosts_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetStateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceivedFleetStateDto"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the request carries a session header */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     repositories_detect: {
         parameters: {
             query?: never;
@@ -7568,7 +7718,7 @@ export interface operations {
             };
         };
     };
-    hosts_list: {
+    hosts_get: {
         parameters: {
             query?: never;
             header?: never;
