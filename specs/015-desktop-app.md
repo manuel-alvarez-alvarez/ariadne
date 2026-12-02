@@ -2199,7 +2199,9 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     of the newest>`, `waiting for you`, `failed` and `ended`. While calls of
     the running turn run, it says `running 2 tools · Run the tests`, and
     `running 1 tool · Run the tests` for one: the count of the calls that run
-    or wait to run, and the title of the newest. The failed fact counts the
+    or wait to run, and the title of the newest. The counts are the larger of the
+    calls in the steps the console holds and the calls the runs of the turn count,
+    so calls before the window of the steps count too. The failed fact counts the
     failed calls of the running turn, and shows only where there is one. The
     terminal console says the same text (008, rule 57). The state word comes from the `session.status` of the
     trajectory, and from the status of the session row only until the first
@@ -2215,6 +2217,7 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     `::shows waiting for you for an open question while no turn runs`,
     `::counts the subagents that run now in row 1`,
     `::says how many tools run and the title of the newest, and how many calls of the turn failed`,
+    `::counts the calls of the whole turn in the status row, also those before the window of its steps`,
     `ui/src/features/sessions/console/status.test.tsx::holds the turn activity to half of the row, cut with an ellipsis, and never cuts a fact`,
     `ui/src/features/sessions/trajectory/trajectory-console.test.tsx::takes the state word and the busy state from the trajectory once its snapshot came`,
     `::shows a turn activity and Stop while running_turn_id names a turn, whatever the session row says`).

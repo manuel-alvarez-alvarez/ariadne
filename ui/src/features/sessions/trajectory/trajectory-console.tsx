@@ -1401,7 +1401,20 @@ function TrajectoryPane({
   const strip = stripSubagents(state)
   const calls = runningTurn?.steps.filter((step) => step.type === "tool_call") ?? []
   const working = calls.filter((step) => step.status === "running" || step.status === "pending")
-  const failedCalls = calls.filter((step) => step.status === "failed").length
+  // The runs count the calls before the window of the steps too.
+  const runsOf = (count: (run: Extract<TurnDto["segments"][number], { type: "run" }>) => number) =>
+    (runningTurn?.segments ?? []).reduce(
+      (sum, segment) => (segment.type === "run" ? sum + count(segment) : sum),
+      0,
+    )
+  const failedCalls = Math.max(
+    calls.filter((step) => step.status === "failed").length,
+    runsOf((run) => run.failed),
+  )
+  const workingCalls = Math.max(
+    working.length,
+    runsOf((run) => run.running),
+  )
 
   const lane = lanes.find((one) => one.subagent_id === tab)
   const lanesValue = useMemo<Lanes>(
@@ -1642,7 +1655,7 @@ function TrajectoryPane({
         turn={
           running
             ? {
-                tools: working.length,
+                tools: workingCalls,
                 tool: working.at(-1)?.title,
                 seconds: elapsedSeconds(startedAt, now),
               }

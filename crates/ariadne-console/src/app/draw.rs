@@ -2238,7 +2238,10 @@ impl App {
             && self
                 .lanes
                 .contains_key(&(turn.id.clone(), turn.lane.clone()));
-        if !loaded && !lane_read && (open || run.messages > 0 || run.questions > 0) {
+        if !loaded
+            && !lane_read
+            && (open || ((run.messages > 0 || run.questions > 0) && run.failed == 0))
+        {
             match read {
                 Some(read) => {
                     if let Err(reason) = &read.result {

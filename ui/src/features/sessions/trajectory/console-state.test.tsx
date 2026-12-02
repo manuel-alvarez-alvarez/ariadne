@@ -587,6 +587,21 @@ it("says how many tools run and the title of the newest, and how many calls of t
   )
 })
 
+it("counts the calls of the whole turn in the status row, also those before the window of its steps", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const newest = aToolStep(turn.id, { status: "running", title: "Newest run", ended_at: null })
+  turn.steps = [newest]
+  turn.segments = [aRun(newest, { steps: 9, completed: 4, failed: 2, running: 3, ended_at: null })]
+  const snapshot = aSnapshot([turn])
+  snapshot.session.status = "running"
+  renderConsole(snapshot, "running")
+  const row = screen.getByRole("region", { name: "Session status" })
+  expect(row.querySelector("[data-row=state]")?.textContent).toMatch(
+    /^running 3 tools · Newest run\d/,
+  )
+  expect(within(row).getByRole("listitem", { name: "Failed calls: 2" })).toBeTruthy()
+})
+
 it("links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab", async () => {
   const user = userEvent.setup()
   const older = aTurn()

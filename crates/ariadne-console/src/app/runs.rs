@@ -61,8 +61,9 @@ impl App {
         let item = Self::run_item(turn, run);
         self.open.contains(&item)
             // A run with a message or a question is read once it shows. A
-            // closed run with a failed call is not: it shows its handle only.
+            // run with a failed call is not: a closed run shows its handle only.
             || ((run.messages > 0 || run.questions > 0)
+                && run.failed == 0
                 && self.visible_runs.borrow().contains(&item))
     }
 

@@ -153,10 +153,12 @@ fn state_of(view: &View) -> State {
         .filter(|_| busy)
         .and_then(|turn| took(&turn.started_at, None));
     let failed = running.map_or(0, |turn| {
-        turn.steps
+        let held = turn
+            .steps
             .iter()
             .filter(|step| matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed))
-            .count()
+            .count();
+        held.max(run_total(turn, |run| run.failed))
     });
     if waiting(view) {
         return State {
@@ -188,13 +190,14 @@ fn state_of(view: &View) -> State {
                     .collect()
             })
             .unwrap_or_default();
+        // The runs count the calls before the window of the steps too.
+        let all = running.map_or(0, |turn| {
+            working.len().max(run_total(turn, |run| run.running))
+        });
         let (word, tool) = match working.last() {
             Some(newest) => (
                 "running",
-                Some(tools_said(
-                    working.len(),
-                    newest.lines().next().unwrap_or_default(),
-                )),
+                Some(tools_said(all, newest.lines().next().unwrap_or_default())),
             ),
             None => ("thinking", None),
         };
@@ -224,6 +227,21 @@ fn state_of(view: &View) -> State {
         failed,
         clock: None,
     }
+}
+
+/// The calls of a turn that its runs count, by `of`: the whole turn, not
+/// only the steps the console holds.
+fn run_total(
+    turn: &ariadne_api::trajectory::TurnDto,
+    of: fn(&ariadne_api::trajectory::RunSegmentDto) -> u64,
+) -> usize {
+    turn.segments
+        .iter()
+        .filter_map(|segment| match segment {
+            ariadne_api::trajectory::TurnSegmentDto::Run(run) => Some(of(run)),
+            _ => None,
+        })
+        .sum::<u64>() as usize
 }
 
 /// What the running calls say in row 1: `3 tools · Run the tests`, the title

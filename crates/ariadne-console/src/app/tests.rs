@@ -5000,6 +5000,42 @@ fn the_status_row_shows_thinking_or_the_running_tool_and_the_clock_of_the_runnin
 }
 
 #[test]
+fn the_status_row_counts_the_calls_of_the_whole_turn_also_those_before_its_steps() {
+    let mut run = one_run();
+    run["steps"] = json!(9);
+    run["completed"] = json!(4);
+    run["failed"] = json!(2);
+    run["running"] = json!(3);
+    let value = turn(
+        "t1",
+        "running",
+        json!({"segments": [run], "steps": [call("c1", "t1", "Newest", "running")]}),
+    );
+    let row = bottom_row(&draw(
+        &in_state("running", Some("t1"), vec![value]),
+        120,
+        ALONE,
+    ));
+    assert!(row.contains(" ◐ running 3 tools · Newest · "), "{row}");
+    assert!(row.contains(" 2 failed"), "{row}");
+}
+
+#[tokio::test]
+async fn a_closed_run_with_a_failed_call_and_a_message_reads_no_step_when_it_shows() {
+    let mut segment = one_run();
+    segment["steps"] = json!(3);
+    segment["completed"] = json!(1);
+    segment["failed"] = json!(1);
+    segment["messages"] = json!(1);
+    let value = turn("t1", "completed", json!({"segments": [segment]}));
+    let mut stub = Stub::default();
+    let mut app = App::new("s1");
+    let screen = run(&mut app, &mut stub, vec![snap(1, vec![value])], vec![]).await;
+    assert_eq!(count(&screen, "reading the steps"), 0, "{screen:#?}");
+    assert_eq!(stub.page_reads.lock().unwrap().len(), 0);
+}
+
+#[test]
 fn a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_the_context_and_the_keys()
  {
     let title = "Bash with a title that is quite long indeed";
