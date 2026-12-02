@@ -71,6 +71,11 @@ pub(super) fn identified_event(name: &str, payload: impl Serialize) -> Event {
         .data(encode(payload))
 }
 
+/// A frame of a link stream: its ring position as `id` (041, rule 7).
+pub(super) fn positioned_event(id: &str, name: &str, payload: impl Serialize) -> Event {
+    Event::default().id(id).event(name).data(encode(payload))
+}
+
 fn encode(payload: impl Serialize) -> String {
     serde_json::json!(payload).to_string()
 }

@@ -108,6 +108,8 @@ pub struct AppState {
     /// The open event streams of source daemons, which carry the posts of
     /// worker agents to the source orchestrator (039).
     pub source_posts: crate::source_posts::SourcePosts,
+    /// The ring that each link stream of a source reads (041).
+    pub link: crate::link::Ring,
     /// Cancelled when shutdown starts: every open event stream ends then, so
     /// the HTTP drain does not wait on a client that never hangs up (016).
     pub closing: tokio_util::sync::CancellationToken,
@@ -123,6 +125,7 @@ impl AppState {
             started_at: self
                 .started_at_utc
                 .to_rfc3339_opts(SecondsFormat::Millis, true),
+            cursor: None,
         }
     }
 
@@ -188,7 +191,7 @@ impl AppState {
         goals::create, goals::list, goals::get, goals::delete,
         goals::cancel, goals::complete, goals::finalize,
         tasks::create, tasks::create_standalone, tasks::list, tasks::get, tasks::update,
-        remote_tasks::protocol, remote_tasks::create, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
+        remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
         tasks::transition, tasks::cancel, tasks::retry, tasks::list_transitions,
         posts::post_to_session, posts::post_from_source, channel::diff,
         channel::open_pull_request, steps::complete, steps::fail,
@@ -210,7 +213,7 @@ impl AppState {
     ),
     components(schemas(
         ariadne_api::stream::DomainEvent, ariadne_api::stream::ResyncDto,
-        ariadne_api::stream::HeartbeatDto, ariadne_api::messages::SourcePostDto,
+        ariadne_api::stream::HeartbeatDto, ariadne_api::stream::LinkDto, ariadne_api::messages::SourcePostDto,
         ariadne_api::fleet::FleetStateDto, ariadne_api::fleet::FleetSourceDto, ariadne_api::fleet::FleetHostDto,
         ariadne_api::fleet::FleetGoalDto, ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
         ariadne_api::fleet::FleetStatesResponse,
@@ -442,6 +445,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks", get(tasks::list).post(tasks::create_standalone))
         .route("/v1/tasks/{id}", get(tasks::get).patch(tasks::update))
         .route("/v1/remote-tasks/protocol", get(remote_tasks::protocol))
+        .route("/v1/remote-tasks/read", post(remote_tasks::read))
         .route("/v1/remote-tasks/{id}", put(remote_tasks::create))
         .route(
             "/v1/remote-tasks/{id}/authorize",

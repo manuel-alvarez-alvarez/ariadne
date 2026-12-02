@@ -607,6 +607,7 @@ async fn ls(
             goal: goal.clone(),
             task: None,
             source: None,
+            ..Default::default()
         },
     )?;
     follow::watch(client, &path, relevant, async || {

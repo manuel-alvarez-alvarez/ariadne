@@ -152,6 +152,7 @@ pub(super) async fn create(
                 &id,
                 &protocol.daemon_id,
                 &serde_json::to_value(task).unwrap(),
+                true,
             )
             .await?;
     }
@@ -392,6 +393,7 @@ async fn route(
                 id,
                 &reference.worker_id,
                 &serde_json::to_value(task).unwrap(),
+                true,
             )
             .await?;
         state.notify_scheduler(id);

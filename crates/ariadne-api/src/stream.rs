@@ -64,6 +64,22 @@ pub struct HeartbeatDto {
     pub version: String,
     /// When this daemon started, RFC 3339 in UTC.
     pub started_at: String,
+    /// On a link stream (041), an idle heartbeat after the `link` frame
+    /// carries the newest position that the host sent or left out for this
+    /// stream. Absent on every other heartbeat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+/// Payload of the `link` control event of a link stream (041, rule 8).
+///
+/// Sent once, after the opening `heartbeat` and after the replay, if any.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LinkDto {
+    /// True where the host sent each frame after `after` again.
+    pub resumed: bool,
+    /// The position of the newest ring entry when the host followed the ring.
+    pub cursor: String,
 }
 
 /// Payload of the `resync` control event.
@@ -234,4 +250,10 @@ pub struct EventStreamQuery {
     /// The stream also carries `source_post` frames (`SourcePostDto`): the
     /// posts of worker agents to the orchestrator of that source.
     pub source: Option<String>,
+    /// `v1` opens a link stream (041): only the frames of the source's
+    /// tasks, each with its ring position as `id`, then a `link` frame.
+    pub link: Option<String>,
+    /// On a link stream, the position of the last frame the source applied.
+    /// The host sends each later frame again where its ring still holds it.
+    pub after: Option<String>,
 }

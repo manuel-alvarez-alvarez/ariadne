@@ -202,6 +202,10 @@ pub struct Store {
     /// since the scheduler sets it again on its first pass after a restart.
     /// Shared by every clone.
     task_waits: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    /// Held by each write of a legacy far task's host snapshot, so its wait
+    /// goes in after its commit, in commit order (041, rule 10). Shared by
+    /// every clone.
+    far_mirrors: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Store {
@@ -278,6 +282,7 @@ impl Store {
             attention_order: Arc::default(),
             pr_locks: Arc::default(),
             task_waits: Arc::default(),
+            far_mirrors: Arc::default(),
         };
         // The facts migration 0031 added are filled for the rows before it
         // once, here, before any read leans on them (040).
@@ -311,6 +316,7 @@ impl Store {
             attention_order: Arc::default(),
             pr_locks: Arc::default(),
             task_waits: Arc::default(),
+            far_mirrors: Arc::default(),
         })
     }
 

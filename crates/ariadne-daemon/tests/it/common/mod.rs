@@ -682,6 +682,7 @@ impl HarnessBuilder {
             ai_permissions,
             reply_locks: Default::default(),
             source_posts: Default::default(),
+            link: ariadne_daemon::link::Ring::start(store.clone(), &bus),
             closing: Default::default(),
             fleet: Arc::new(ariadne_daemon::fleet::FleetStates::open(&launcher.cfg.root)),
             trajectories: Default::default(),

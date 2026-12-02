@@ -120,6 +120,9 @@ struct Inner {
     /// The endpoint of each configured host while it is `ready`, else
     /// `None`: what its sync waits on.
     ready: Vec<watch::Sender<Option<String>>>,
+    /// The link stream that a far worker holds open on each configured
+    /// host, and when its last frame came (041, rules 13 and 14).
+    links: Vec<watch::Sender<Option<Beat>>>,
     /// For each configured host, which `ready` it is in: a number that no
     /// other `ready` of any host has, set where the host enters `ready` and
     /// kept while it stays. The fleet pusher tells a new `ready` at the same
@@ -252,8 +255,10 @@ impl Hosts {
                 (send, Some(receive))
             })
             .unzip();
+        let links = hosts.iter().map(|_| watch::Sender::new(None)).collect();
         let entered = hosts.iter().map(|_| AtomicU64::new(0)).collect();
         Self(Arc::new(Inner {
+            links,
             cfg,
             colors: Mutex::new(Default::default()),
             setup: Mutex::new(records),
@@ -549,6 +554,56 @@ fn with_load(host: &mut HostDto, stats: Option<HostStatsDto>, pressure: Option<H
     host.pressure = pressure;
 }
 
+/// An open link stream of a host: which open it is, and when its last frame
+/// came.
+#[derive(Debug, Clone, Copy)]
+struct Beat {
+    open: u64,
+    last: Instant,
+}
+
+/// Tells each open of a link stream from the one before.
+static NEXT_LINK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A link stream that a far worker holds open on a host (041, rules 12 to
+/// 14). Its drop starts the health checks of the host again.
+pub(crate) struct LinkGuard {
+    inner: Arc<Inner>,
+    index: usize,
+    open: u64,
+}
+
+impl LinkGuard {
+    /// A frame came on the stream: the host answered.
+    pub(crate) fn beat(&self) {
+        self.inner.links[self.index].send_if_modified(|beat| match beat {
+            Some(beat) if beat.open == self.open => {
+                beat.last = Instant::now();
+                true
+            }
+            _ => false,
+        });
+    }
+
+    /// The host published its own load (rule 12).
+    pub(crate) fn load(&self, local: &HostDto) {
+        self.inner
+            .set_load_of(self.index, local.stats.clone(), local.pressure);
+    }
+}
+
+impl Drop for LinkGuard {
+    fn drop(&mut self) {
+        self.inner.links[self.index].send_if_modified(|beat| {
+            let ours = beat.is_some_and(|beat| beat.open == self.open);
+            if ours {
+                *beat = None;
+            }
+            ours
+        });
+    }
+}
+
 /// The endpoint a sync pushes to, where the host is `ready`.
 pub(crate) fn ready_endpoint(host: &HostDto) -> Option<String> {
     match host.status {
@@ -764,6 +819,10 @@ impl Inner {
             host.status = status;
             host.endpoint = endpoint;
             host.error = error;
+            // A link stream of a host that left `ready` answers for nothing.
+            if status != HostStatus::Ready {
+                self.links[index].send_if_modified(|beat| beat.take().is_some());
+            }
             // A host that is not `ready` reports nothing about its machine.
             match health {
                 Some(health) if status == HostStatus::Ready => {
@@ -795,11 +854,24 @@ impl Inner {
     /// Keep what host `index` reported about its machine in `health`, and
     /// publish the host where its stats, pressure or hold changed.
     fn set_load(&self, index: usize, health: HealthResponse) {
+        self.set_load_of(index, health.stats, health.pressure);
+    }
+
+    /// [`Self::set_load`] from the stats and pressure alone.
+    fn set_load_of(
+        &self,
+        index: usize,
+        stats: Option<HostStatsDto>,
+        pressure: Option<HostPressureDto>,
+    ) {
         let changed = {
             let mut hosts = self.hosts.lock().unwrap();
             let host = &mut hosts[index];
+            if host.status != HostStatus::Ready {
+                return;
+            }
             let before = (host.stats.clone(), host.pressure);
-            with_load(host, health.stats, health.pressure);
+            with_load(host, stats, pressure);
             ((host.stats.clone(), host.pressure) != before).then(|| host.clone())
         };
         if let Some(host) = changed {
@@ -1198,12 +1270,34 @@ impl Inner {
 
     /// Check a `ready` host every `host_check` until it has given no good
     /// answer for `host_unanswered`, and keep what each good answer says
-    /// about the machine of host `index`. Answers why it is `down`.
+    /// about the machine of host `index`. Answers why it is `down`. While a
+    /// far worker holds the link stream of the host open, no check runs: a
+    /// stream with no frame for `host_unanswered` makes the host `down`
+    /// (041, rules 13 and 14).
     async fn until_silent(&self, index: usize, client: &Client, endpoint: &str) -> String {
         let unanswered = self.timeouts.host_unanswered;
         let mut answered = Instant::now();
         let mut why = String::from("no answer");
+        let mut link = self.links[index].subscribe();
         loop {
+            let open = *link.borrow_and_update();
+            if let Some(beat) = open {
+                tokio::select! {
+                    _ = link.changed() => {
+                        // The stream closed: the checks start again, with
+                        // the whole of `host_unanswered` before them.
+                        if link.borrow().is_none() {
+                            answered = Instant::now();
+                        }
+                    }
+                    () = sleep_until(beat.last + unanswered) => {
+                        return format!(
+                            "{endpoint} has not answered for {unanswered:?}: the event stream is silent"
+                        );
+                    }
+                }
+                continue;
+            }
             let next = async {
                 sleep(self.timeouts.host_check).await;
                 check(client, self.timeouts.ssh_probe).await
@@ -1216,6 +1310,8 @@ impl Inner {
                     }
                     Err(error) => why = error,
                 },
+                // A link stream opened: its frames answer from now on.
+                _ = link.changed() => {}
                 () = sleep_until(answered + unanswered) => {
                     return format!("{endpoint} has not answered for {unanswered:?}: {why}");
                 }
@@ -1340,6 +1436,32 @@ impl Hosts {
         let mut extra = self.0.extra.lock().unwrap();
         let index = extra.iter().position(|h| h.0.cfg.hosts[0].0 == name)?;
         Some((index, extra.remove(index)))
+    }
+
+    /// Note that a far worker holds the link stream of host `name` open
+    /// (041): while the guard lives, the frames of the stream stand in for
+    /// the health checks of the host. `None` for a name with no host.
+    pub(crate) fn open_link(&self, name: &str) -> Option<LinkGuard> {
+        let extra: Vec<Arc<Inner>> = self
+            .0
+            .extra
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|h| h.0.clone())
+            .collect();
+        let inners = std::iter::once(self.0.clone()).chain(extra);
+        for inner in inners {
+            if let Some(index) = inner.cfg.hosts.iter().position(|(n, _)| n == name) {
+                let open = NEXT_LINK.fetch_add(1, Ordering::SeqCst);
+                inner.links[index].send_replace(Some(Beat {
+                    open,
+                    last: Instant::now(),
+                }));
+                return Some(LinkGuard { inner, index, open });
+            }
+        }
+        None
     }
 
     pub(crate) fn connection(&self, name: &str) -> Option<HostConfig> {

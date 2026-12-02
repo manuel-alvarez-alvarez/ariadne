@@ -260,6 +260,14 @@ export interface paths {
          *     goes on the newest open stream of the source alone, at once, and no stream
          *     gets it again.
          *
+         *     A source daemon that sends `link=v1` opens a link stream (041). It
+         *     carries only the task, branch and session frames of the source's tasks,
+         *     `host_updated` and `host_deleted` of `local`, and the posts. Each such
+         *     frame has its ring position as `id`. With `after`, a position of the
+         *     current ring, the stream sends each later frame again. A `link` frame
+         *     (`LinkDto`) then says whether it did, and an idle stream sends a
+         *     `heartbeat` with its `cursor` at each host check.
+         *
          *     A client that falls too far behind loses events. It is never left silently
          *     stale: the daemon sends a final `resync` event (`{"missed": n}`) and closes
          *     the connection, so an `EventSource` reconnects and takes the refetch path
@@ -2198,6 +2206,28 @@ export interface paths {
         get: operations["tasks_protocol"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/remote-tasks/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read many tasks in one request: what a source reads again after a link
+         *     stream that did not resume (041, rule 10). The answer keeps the order of
+         *     `ids`. An id that names no task is in `missing`. A request takes 500 ids
+         *     at most.
+         */
+        post: operations["tasks_read"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4569,6 +4599,12 @@ export interface components {
          *     the daemon does.
          */
         HeartbeatDto: {
+            /**
+             * @description On a link stream (041), an idle heartbeat after the `link` frame
+             *     carries the newest position that the host sent or left out for this
+             *     stream. Absent on every other heartbeat.
+             */
+            cursor?: string | null;
             /** @description When this daemon started, RFC 3339 in UTC. */
             started_at: string;
             /** @description The daemon's version, as `GET /v1/version` reports it. */
@@ -4874,6 +4910,17 @@ export interface components {
         LearnedPermissionTarget: "auto" | "ask" | "learn" | "ai";
         LearnedPermissionsResponse: {
             items: components["schemas"]["LearnedPermissionDto"][];
+        };
+        /**
+         * @description Payload of the `link` control event of a link stream (041, rule 8).
+         *
+         *     Sent once, after the opening `heartbeat` and after the replay, if any.
+         */
+        LinkDto: {
+            /** @description The position of the newest ring entry when the host followed the ring. */
+            cursor: string;
+            /** @description True where the host sent each frame after `after` again. */
+            resumed: boolean;
         };
         /** @description The origin of a goal that receives tasks from another daemon. */
         LinkedGoalDto: {
@@ -5468,6 +5515,17 @@ export interface components {
             output?: unknown;
             /** @description The original tool name supplied by the agent. */
             title?: string | null;
+        };
+        /** @description Body of `POST /v1/remote-tasks/read`: the tasks a source reads again. */
+        ReadRemoteTasksRequest: {
+            /** @description 500 ids at most. */
+            ids: string[];
+        };
+        /** @description Answer of `POST /v1/remote-tasks/read`, in the order of the ids asked. */
+        ReadRemoteTasksResponse: {
+            /** @description The ids that name no task on this daemon. */
+            missing: string[];
+            tasks: components["schemas"]["TaskDto"][];
         };
         /**
          * @description A fleet state with the time at which the host received it. The source
@@ -7231,6 +7289,16 @@ export interface operations {
                  *     posts of worker agents to the orchestrator of that source.
                  */
                 source?: string | null;
+                /**
+                 * @description `v1` opens a link stream (041): only the frames of the source's
+                 *     tasks, each with its ring position as `id`, then a `link` frame.
+                 */
+                link?: string | null;
+                /**
+                 * @description On a link stream, the position of the last frame the source applied.
+                 *     The host sends each later frame again where its ring still holds it.
+                 */
+                after?: string | null;
             };
             header?: never;
             path?: never;
@@ -7238,7 +7306,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description SSE stream of domain events (text/event-stream). No replay on reconnect: refetch REST state first. A `heartbeat` event (HeartbeatDto) opens the connection and repeats every 15 idle seconds. A lagging client gets a final `resync` event (ResyncDto) and the connection is closed. `task_branch_updated` (TaskBranchDto) comes from the daemon's watch on the task branch rather than from a store write: it says a commit landed and the task's diff has moved. A stream with `source` also carries `source_post` (SourcePostDto). */
+            /** @description SSE stream of domain events (text/event-stream). No replay on reconnect: refetch REST state first. A `heartbeat` event (HeartbeatDto) opens the connection and repeats every 15 idle seconds. A lagging client gets a final `resync` event (ResyncDto) and the connection is closed. `task_branch_updated` (TaskBranchDto) comes from the daemon's watch on the task branch rather than from a store write: it says a commit landed and the task's diff has moved. A stream with `source` also carries `source_post` (SourcePostDto). A stream with `link=v1` is a link stream: frames of the source's tasks only, positions as `id`, a replay from `after`, and a `link` frame (LinkDto). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9116,6 +9184,41 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RemoteTaskProtocol"];
                 };
+            };
+        };
+    };
+    tasks_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadRemoteTasksRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadRemoteTasksResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

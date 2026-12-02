@@ -182,6 +182,8 @@ async fn main() -> Result<()> {
     );
     // Installed before anything writes, so no state change goes unannounced.
     let events = ariadne_daemon::bus::start(store.clone());
+    // Fed from the first event on, so a link stream resumes across them (041).
+    let link = ariadne_daemon::link::Ring::start(store.clone(), &events);
 
     let unix_listener = bind_unix_socket(&config).await?;
     let socket_file = file_identity(&config.socket_path);
@@ -308,6 +310,7 @@ async fn main() -> Result<()> {
         hosts: hosts.clone(),
         reply_locks: Default::default(),
         source_posts: Default::default(),
+        link,
         closing: Default::default(),
         fleet: std::sync::Arc::new(ariadne_daemon::fleet::FleetStates::open(&config.root)),
         trajectories: Default::default(),

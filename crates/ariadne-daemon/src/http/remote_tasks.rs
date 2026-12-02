@@ -5,7 +5,8 @@ use super::{
     error::{ApiError, ApiResult, Json},
 };
 use ariadne_api::tasks::{
-    AuthorizeRemoteTaskRequest, CreateRemoteTaskRequest, RemoteTaskProtocol, TaskDto,
+    AuthorizeRemoteTaskRequest, CreateRemoteTaskRequest, READ_BATCH, ReadRemoteTasksRequest,
+    ReadRemoteTasksResponse, RemoteTaskProtocol, TaskDto,
 };
 use ariadne_store::{GoalStep, NewRemoteTask};
 use axum::extract::{Path, State};
@@ -27,12 +28,43 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
         capabilities: vec![
             ariadne_api::tasks::SOURCE_DEPENDENCY_CONTROLS.into(),
             "goal-less-tasks-v1".into(),
+            ariadne_api::tasks::LINK_STREAM.into(),
             "sync-digest-v1".into(),
             ariadne_api::fleet::FLEET_STATE.into(),
         ],
         protocol: "remote-tasks-v1".into(),
         daemon_id: state.store.daemon_id().await?,
     }))
+}
+
+/// Read many tasks in one request: what a source reads again after a link
+/// stream that did not resume (041, rule 10). The answer keeps the order of
+/// `ids`. An id that names no task is in `missing`. A request takes 500 ids
+/// at most.
+#[utoipa::path(post, path = "/v1/remote-tasks/read", tag = "tasks",
+    request_body = ReadRemoteTasksRequest,
+    responses((status = 200, body = ReadRemoteTasksResponse), (status = 400), (status = 403)))]
+pub(super) async fn read(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ReadRemoteTasksRequest>,
+) -> ApiResult<Json<ReadRemoteTasksResponse>> {
+    source_only(&headers)?;
+    if req.ids.len() > READ_BATCH {
+        return Err(ApiError::bad_request(format!(
+            "a read takes {READ_BATCH} ids at most"
+        )));
+    }
+    let mut tasks = Vec::with_capacity(req.ids.len());
+    let mut missing = Vec::new();
+    for id in req.ids {
+        match state.store.get_task(&id).await {
+            Ok(task) => tasks.push(task_dto_of(&state.store, task).await?),
+            Err(ariadne_store::StoreError::NotFound { .. }) => missing.push(id),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(Json(ReadRemoteTasksResponse { tasks, missing }))
 }
 
 #[utoipa::path(put, path = "/v1/remote-tasks/{id}", tag = "tasks",

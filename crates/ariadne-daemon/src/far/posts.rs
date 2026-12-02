@@ -37,18 +37,25 @@ impl Follower<'_> {
         // The worker that holds the stream, by its persistent ID, must own the
         // task. A host name may point to a replacement daemon, or share a
         // worker with an alias.
-        let Some(protocol) = self
-            .fenced(
-                self.client
-                    .get_json::<ariadne_api::tasks::RemoteTaskProtocol>(
-                        "/v1/remote-tasks/protocol",
-                    ),
-            )
-            .await
-        else {
-            return Ok(());
+        // A link stream read the ID once for this `ready` (041, rule 1).
+        let worker_id = match &self.worker_id {
+            Some(id) => id.clone(),
+            None => {
+                let Some(protocol) = self
+                    .fenced(
+                        self.client
+                            .get_json::<ariadne_api::tasks::RemoteTaskProtocol>(
+                                "/v1/remote-tasks/protocol",
+                            ),
+                    )
+                    .await
+                else {
+                    return Ok(());
+                };
+                protocol?.daemon_id
+            }
         };
-        if protocol?.daemon_id != reference.worker_id {
+        if worker_id != reference.worker_id {
             warn!(host = self.host, task = %post.task_id, "a post names a task of another worker");
             return Ok(());
         }

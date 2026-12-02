@@ -46,6 +46,7 @@ mod host_sync;
 mod hosts;
 mod issues;
 mod learned_permissions;
+mod link_stream;
 mod linked_goals;
 mod logs;
 mod managers;

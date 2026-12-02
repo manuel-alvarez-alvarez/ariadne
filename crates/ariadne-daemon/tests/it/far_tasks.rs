@@ -36,24 +36,39 @@ use crate::common::{
 /// off, answers lost after the far daemon made them, and requests held. It
 /// records each request it passes, and each it answers, by its [`kind`].
 #[derive(Clone)]
-struct Front {
-    health_off: Arc<AtomicBool>,
-    protocol_override: Arc<Mutex<Option<Value>>>,
-    stream_cut: Arc<watch::Sender<bool>>,
+pub(crate) struct Front {
+    pub(crate) health_off: Arc<AtomicBool>,
+    pub(crate) protocol_override: Arc<Mutex<Option<Value>>>,
+    pub(crate) stream_cut: Arc<watch::Sender<bool>>,
     /// Frames put into each open stream among the ones the far daemon sends.
-    stream_frames: tokio::sync::broadcast::Sender<&'static str>,
+    pub(crate) stream_frames: tokio::sync::broadcast::Sender<&'static str>,
     /// The kinds of request whose next answer is lost, once each, and the
     /// kind to hold from then on.
-    lose: Arc<Mutex<Vec<Loss>>>,
+    pub(crate) lose: Arc<Mutex<Vec<Loss>>>,
     /// The kinds of request whose answer's body waits until they are no
     /// longer held.
-    held: Arc<watch::Sender<Vec<&'static str>>>,
+    pub(crate) held: Arc<watch::Sender<Vec<&'static str>>>,
     /// The kinds of request that wait, headers and all, until they are no
     /// longer held: the far daemon gets them only then.
-    held_before: Arc<watch::Sender<Vec<&'static str>>>,
-    waiting: Arc<AtomicUsize>,
-    seen: Arc<Mutex<Vec<&'static str>>>,
-    answered: Arc<Mutex<Vec<&'static str>>>,
+    pub(crate) held_before: Arc<watch::Sender<Vec<&'static str>>>,
+    /// The kinds of request that the far daemon answers at once, and whose
+    /// answer waits until they are no longer held.
+    pub(crate) held_after: Arc<watch::Sender<Vec<&'static str>>>,
+    pub(crate) waiting: Arc<AtomicUsize>,
+    pub(crate) seen: Arc<Mutex<Vec<&'static str>>>,
+    pub(crate) answered: Arc<Mutex<Vec<&'static str>>>,
+    /// The query of each event stream the source opened, in order.
+    pub(crate) stream_queries: Arc<Mutex<Vec<String>>>,
+    /// The kinds of request whose next one the far daemon never gets: the
+    /// front answers it `502` itself.
+    pub(crate) refuse: Arc<Mutex<Vec<&'static str>>>,
+    /// The kinds of request that the front answers `404`, as a far daemon
+    /// without the route does.
+    pub(crate) absent: Arc<Mutex<Vec<&'static str>>>,
+    /// The kinds of request whose next one the front answers `409` itself.
+    pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
+    /// While set, an event stream ends where the host would send `link`.
+    pub(crate) cut_at_link: Arc<AtomicBool>,
 }
 
 /// The kind of request whose next answer is lost, and the kind to hold
@@ -69,7 +84,28 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
         ("POST", path) if path.ends_with("/retry-dependency") => "dependency retry",
         ("POST", path) if path.ends_with("/tasks") => "create task",
         ("GET", "/v1/events/stream") => "stream",
+        ("POST", "/v1/remote-tasks/read") => "batch read",
+        ("GET", "/v1/goals") => "list goals",
+        ("GET", path) if path.starts_with("/v1/goals/") => "read goal",
+        ("POST", path)
+            if path.starts_with("/v1/goals/")
+                && (path.ends_with("/complete") || path.ends_with("/cancel")) =>
+        {
+            "end goal"
+        }
+        ("POST", path) if path.ends_with("/authorize") => "authorize",
+        ("POST", path) if path.starts_with("/v1/tasks/") && path.ends_with("/retry") => {
+            "retry task"
+        }
+        ("POST", path) if path.starts_with("/v1/remote-tasks/") && path.ends_with("/posts") => {
+            "post"
+        }
+        ("POST", path) if path.starts_with("/v1/tasks/") && path.ends_with("/cancel") => {
+            "cancel task"
+        }
         ("GET", "/v1/remote-tasks/protocol") => "protocol",
+        (_, "/v1/fleet") => "fleet",
+        (_, "/v1/sync/digest") => "digest",
         ("GET", "/v1/tasks") => "find task",
         ("GET", path) if path.starts_with("/v1/tasks/") => "read task",
         ("GET", "/v1/health") => "health",
@@ -93,9 +129,15 @@ impl Default for Front {
             lose: Arc::default(),
             held: Arc::new(watch::Sender::new(Vec::new())),
             held_before: Arc::new(watch::Sender::new(Vec::new())),
+            held_after: Arc::new(watch::Sender::new(Vec::new())),
             waiting: Arc::default(),
             seen: Arc::default(),
             answered: Arc::default(),
+            stream_queries: Arc::default(),
+            refuse: Arc::default(),
+            conflict: Arc::default(),
+            absent: Arc::default(),
+            cut_at_link: Arc::default(),
         }
     }
 }
@@ -103,54 +145,92 @@ impl Default for Front {
 impl Front {
     /// Put a `resync` frame into each open stream, as the far daemon does
     /// when a client lags (012).
-    fn resync(&self) {
+    pub(crate) fn resync(&self) {
         let _ = self
             .stream_frames
             .send("event: resync\ndata: {\"missed\":1}\n\n");
     }
 
-    fn set_health_off(&self, off: bool) {
+    /// Answer the protocol route as a host without part A of spec 041.
+    pub(crate) async fn speak_037(&self, far: &Harness) {
+        let mut protocol: Value = far.get("/v1/remote-tasks/protocol").await;
+        protocol["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|c| c != ariadne_api::tasks::LINK_STREAM);
+        *self.protocol_override.lock().unwrap() = Some(protocol);
+    }
+
+    pub(crate) fn set_health_off(&self, off: bool) {
         self.health_off.store(off, Ordering::SeqCst);
     }
 
-    fn lose_next(&self, kind: &'static str) {
+    /// Answer the next request of `kind` with `502`, before the far daemon
+    /// gets it.
+    pub(crate) fn refuse_next(&self, kind: &'static str) {
+        self.refuse.lock().unwrap().push(kind);
+    }
+
+    /// Answer the next request of `kind` with `409`, before the far daemon
+    /// gets it.
+    pub(crate) fn conflict_next(&self, kind: &'static str) {
+        self.conflict.lock().unwrap().push(kind);
+    }
+
+    pub(crate) fn lose_next(&self, kind: &'static str) {
         self.lose.lock().unwrap().push((kind, None));
     }
 
     /// Lose the next answer of `kind`, then hold each request of `then`.
-    fn lose_next_then_hold(&self, kind: &'static str, then: &'static str) {
+    pub(crate) fn lose_next_then_hold(&self, kind: &'static str, then: &'static str) {
         self.lose.lock().unwrap().push((kind, Some(then)));
     }
 
-    fn count(&self, kind: &str) -> usize {
+    pub(crate) fn count(&self, kind: &str) -> usize {
         count_of(&self.seen, kind)
     }
 
-    fn answers(&self, kind: &str) -> usize {
+    pub(crate) fn answers(&self, kind: &str) -> usize {
         count_of(&self.answered, kind)
     }
 
     /// How many requests wait while they are held.
-    fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self) -> usize {
         self.waiting.load(Ordering::SeqCst)
     }
 
-    fn hold(&self, kind: &'static str) {
+    pub(crate) fn hold(&self, kind: &'static str) {
         self.held.send_modify(|held| held.push(kind));
     }
 
+    /// Let the far daemon answer each request of `kind`, and hold the
+    /// answer.
+    pub(crate) fn hold_after(&self, kind: &'static str) {
+        self.held_after.send_modify(|held| held.push(kind));
+    }
+
     /// Hold each request of `kind` before the far daemon gets it.
-    fn hold_before(&self, kind: &'static str) {
+    pub(crate) fn hold_before(&self, kind: &'static str) {
         self.held_before.send_modify(|held| held.push(kind));
     }
 
-    fn release(&self) {
+    /// Stop holding each request of `kind`, and no other.
+    pub(crate) fn release_kind(&self, kind: &'static str) {
+        self.held.send_modify(|held| held.retain(|k| *k != kind));
+        self.held_before
+            .send_modify(|held| held.retain(|k| *k != kind));
+        self.held_after
+            .send_modify(|held| held.retain(|k| *k != kind));
+    }
+
+    pub(crate) fn release(&self) {
         self.held.send_modify(Vec::clear);
         self.held_before.send_modify(Vec::clear);
+        self.held_after.send_modify(Vec::clear);
     }
 
     /// `far`'s router behind this front, on a loopback TCP port.
-    async fn serve(&self, far: &Harness) -> String {
+    pub(crate) async fn serve(&self, far: &Harness) -> String {
         let front = self.clone();
         let router = far.router.clone().layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
@@ -158,6 +238,31 @@ impl Front {
                 async move {
                     let kind = kind(request.method(), request.uri().path());
                     front.seen.lock().unwrap().push(kind);
+                    if kind == "stream" {
+                        front
+                            .stream_queries
+                            .lock()
+                            .unwrap()
+                            .push(request.uri().query().unwrap_or_default().to_string());
+                    }
+                    {
+                        let mut refuse = front.refuse.lock().unwrap();
+                        if let Some(at) = refuse.iter().position(|k| *k == kind) {
+                            refuse.remove(at);
+                            return StatusCode::BAD_GATEWAY.into_response();
+                        }
+                    }
+                    if front.absent.lock().unwrap().contains(&kind) {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    {
+                        let mut conflict = front.conflict.lock().unwrap();
+                        if let Some(at) = conflict.iter().position(|k| *k == kind) {
+                            conflict.remove(at);
+                            let body = json!({"error": {"code": "conflict", "message": "a race"}});
+                            return (StatusCode::CONFLICT, axum::Json(body)).into_response();
+                        }
+                    }
                     if kind == "health" && front.health_off.load(Ordering::SeqCst) {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
@@ -185,6 +290,12 @@ impl Front {
                         // hold do.
                         let waiting = Waiting::new(&front.waiting);
                         let answered = front.answered.clone();
+                        // The headers go before the answer, so the answer
+                        // must not come compressed: they could not say so.
+                        let mut request = request;
+                        request
+                            .headers_mut()
+                            .remove(axum::http::header::ACCEPT_ENCODING);
                         let body = futures_util::stream::once(async move {
                             let _waiting = waiting;
                             let _ = held.wait_for(|held| !held.contains(&kind)).await;
@@ -206,6 +317,11 @@ impl Front {
                     };
                     let answer = next.run(request).await;
                     front.answered.lock().unwrap().push(kind);
+                    let mut after = front.held_after.subscribe();
+                    if after.borrow().contains(&kind) {
+                        let _waiting = Waiting::new(&front.waiting);
+                        let _ = after.wait_for(|held| !held.contains(&kind)).await;
+                    }
                     if let Some((_, then)) = lost {
                         if let Some(then) = then {
                             front.hold(then);
@@ -217,16 +333,24 @@ impl Front {
                         use futures_util::StreamExt;
                         let cut = front.stream_cut.subscribe();
                         let frames = front.stream_frames.subscribe();
+                        let at_link = front.cut_at_link.clone();
                         let (parts, body) = answer.into_parts();
                         let stream = futures_util::stream::unfold(
-                            (body.into_data_stream(), cut, frames),
-                            |(mut body, mut cut, mut frames)| async move {
+                            (body.into_data_stream(), cut, frames, at_link),
+                            |(mut body, mut cut, mut frames, at_link)| async move {
                                 let frame = tokio::select! {
                                     frame = body.next() => frame,
                                     Ok(frame) = frames.recv() => Some(Ok(frame.into())),
                                     _ = cut.wait_for(|cut| *cut) => None,
                                 };
-                                frame.map(|frame| (frame, (body, cut, frames)))
+                                // The connection drops before the `link` frame.
+                                if at_link.load(Ordering::SeqCst)
+                                    && let Some(Ok(bytes)) = &frame
+                                    && bytes.windows(11).any(|w| w == b"event: link")
+                                {
+                                    return None;
+                                }
+                                frame.map(|frame| (frame, (body, cut, frames, at_link)))
                             },
                         );
                         return axum::response::Response::from_parts(
@@ -266,28 +390,60 @@ fn count_of(kinds: &Mutex<Vec<&'static str>>, kind: &str) -> usize {
 }
 
 /// The goal's daemon, the far daemon, and what keeps them up.
-struct Pair {
-    local: Harness,
-    far: Harness,
-    front: Front,
+pub(crate) struct Pair {
+    pub(crate) local: Harness,
+    pub(crate) far: Harness,
+    pub(crate) front: Front,
+    /// Where the front of the far daemon listens.
+    pub(crate) address: String,
     /// The model the far daemon lists, and the local one need not.
-    model: String,
-    _stub_dir: tempfile::TempDir,
+    pub(crate) model: String,
+    pub(crate) _stub_dir: tempfile::TempDir,
 }
 
-async fn pair() -> Pair {
+pub(crate) async fn pair() -> Pair {
     pair_on(false).await
 }
 
 /// [`pair`], with a scheduler on the goal's daemon where `scheduler`.
-async fn pair_on(scheduler: bool) -> Pair {
+pub(crate) async fn pair_on(scheduler: bool) -> Pair {
     let pair = pair_setup(scheduler).await;
     ariadne_daemon::far::start(&pair.local.state, pair.local.timeouts);
     pair
 }
 
-async fn pair_setup(scheduler: bool) -> Pair {
-    let far = harness().await;
+/// [`pair`] with a far daemon that does not list `link-stream-v1`: the host
+/// gets the stream, the health checks and the dispatch of spec 037 (041,
+/// rule 1).
+pub(crate) async fn pair_037() -> Pair {
+    let pair = pair_setup(false).await;
+    pair.front.speak_037(&pair.far).await;
+    ariadne_daemon::far::start(&pair.local.state, pair.local.timeouts);
+    pair
+}
+
+pub(crate) async fn pair_setup(scheduler: bool) -> Pair {
+    pair_timed(scheduler, None, pair_timeouts()).await
+}
+
+/// What the goal's daemon of a [`pair`] waits.
+pub(crate) fn pair_timeouts() -> Timeouts {
+    Timeouts {
+        far_retry: RUNS_OUT / 10,
+        // A call to the host that nothing ends outlasts each wait of a test:
+        // only the readiness fence ends it.
+        far_call: TIMEOUT * 4,
+        ..Timeouts::default()
+    }
+}
+
+/// [`pair_setup`] with the timeouts of the far daemon, where not the
+/// harness's own, and of the goal's daemon.
+pub(crate) async fn pair_timed(scheduler: bool, far: Option<Timeouts>, local: Timeouts) -> Pair {
+    let far = match far {
+        Some(timeouts) => harness().timeouts(timeouts).await,
+        None => harness().await,
+    };
     let front = Front::default();
     let address = front.serve(&far).await;
     let models: Vec<ModelDto> = far.get("/v1/models").await;
@@ -310,13 +466,7 @@ async fn pair_setup(scheduler: bool) -> Pair {
     )
     .unwrap();
     // A send that the host did not answer is tried again soon.
-    let local = harness().home(home).timeouts(Timeouts {
-        far_retry: RUNS_OUT / 10,
-        // A call to the host that nothing ends outlasts each wait of a test:
-        // only the readiness fence ends it.
-        far_call: TIMEOUT * 4,
-        ..Timeouts::default()
-    });
+    let local = harness().home(home).timeouts(local);
     let local = if scheduler { local.scheduler() } else { local }.await;
     local.state.hosts.start();
     until_far_is(&local, HostStatus::Ready).await;
@@ -324,18 +474,19 @@ async fn pair_setup(scheduler: bool) -> Pair {
         local,
         far,
         front,
+        address,
         model,
         _stub_dir: stub_dir,
     }
 }
 
-async fn host(h: &Harness, name: &str) -> HostDto {
+pub(crate) async fn host(h: &Harness, name: &str) -> HostDto {
     let hosts: Vec<HostDto> = h.get("/v1/hosts").await;
     hosts.into_iter().find(|host| host.name == name).unwrap()
 }
 
 /// Make the host `far` leave `ready`.
-async fn go_away(p: &Pair) {
+pub(crate) async fn go_away(p: &Pair) {
     p.front.set_health_off(true);
     let _: HostDto = p
         .local
@@ -345,7 +496,7 @@ async fn go_away(p: &Pair) {
 }
 
 /// Bring the host `far` back to `ready`, at the same endpoint.
-async fn back(p: &Pair) {
+pub(crate) async fn back(p: &Pair) {
     p.front.set_health_off(false);
     let _: HostDto = p
         .local
@@ -354,7 +505,7 @@ async fn back(p: &Pair) {
     until_far_is(&p.local, HostStatus::Ready).await;
 }
 
-async fn until_far_is(h: &Harness, status: HostStatus) {
+pub(crate) async fn until_far_is(h: &Harness, status: HostStatus) {
     eventually(TIMEOUT, "the host far in the status", || async {
         host(h, "far").await.status == status
     })
@@ -362,7 +513,7 @@ async fn until_far_is(h: &Harness, status: HostStatus) {
 }
 
 /// A checkout under `h` whose `origin` is `owner/name` on GitHub.
-async fn forge_repository(h: &Harness, dir: &str, owner_name: &str) -> RepositoryDto {
+pub(crate) async fn forge_repository(h: &Harness, dir: &str, owner_name: &str) -> RepositoryDto {
     let path: PathBuf = h.git_repo(dir);
     sh(
         &path,
@@ -378,7 +529,7 @@ async fn forge_repository(h: &Harness, dir: &str, owner_name: &str) -> Repositor
     .await
 }
 
-async fn goal_on(h: &Harness, repo: &RepositoryDto) -> GoalDto {
+pub(crate) async fn goal_on(h: &Harness, repo: &RepositoryDto) -> GoalDto {
     goal_on_all(h, &[repo]).await
 }
 
@@ -401,7 +552,7 @@ async fn goal_on_all(h: &Harness, repos: &[&RepositoryDto]) -> GoalDto {
 
 /// Wait until the goal's daemon has recorded what the host made of `task`:
 /// the far task's branch is the branch here.
-async fn until_sent(h: &Harness, task: &TaskDto, far: &TaskDto) {
+pub(crate) async fn until_sent(h: &Harness, task: &TaskDto, far: &TaskDto) {
     eventually(TIMEOUT, "the far task recorded here", || async {
         self::task(h, &task.id).await.branch == far.branch
     })
@@ -409,7 +560,7 @@ async fn until_sent(h: &Harness, task: &TaskDto, far: &TaskDto) {
 }
 
 /// A task body staffed with `model` on every column of `goal`.
-fn task_body(goal: &GoalDto, title: &str, model: &str, extra: Value) -> Value {
+pub(crate) fn task_body(goal: &GoalDto, title: &str, model: &str, extra: Value) -> Value {
     let agents: Vec<Value> = goal
         .steps
         .iter()
@@ -423,7 +574,7 @@ fn task_body(goal: &GoalDto, title: &str, model: &str, extra: Value) -> Value {
 }
 
 /// Seed an existing mirror. New HTTP creation uses source references instead.
-async fn create_task(h: &Harness, goal: &GoalDto, body: Value) -> TaskDto {
+pub(crate) async fn create_task(h: &Harness, goal: &GoalDto, body: Value) -> TaskDto {
     if let Some(host) = body["host"].as_str().filter(|h| *h != "local") {
         let agents: Vec<ariadne_api::tasks::AgentAssignment> =
             serde_json::from_value(body["agents"].clone()).unwrap();
@@ -477,7 +628,7 @@ async fn refusal(h: &Harness, goal: &GoalDto, body: Value, status: StatusCode) -
     .message
 }
 
-async fn activate(h: &Harness, goal: &GoalDto) {
+pub(crate) async fn activate(h: &Harness, goal: &GoalDto) {
     h.store
         .set_goal_status(&goal.id, GoalStatus::Active)
         .await
@@ -485,7 +636,7 @@ async fn activate(h: &Harness, goal: &GoalDto) {
 }
 
 /// The linked goals on the far daemon that `goal` feeds.
-async fn linked_goals(far: &Harness, goal: &GoalDto) -> Vec<GoalDto> {
+pub(crate) async fn linked_goals(far: &Harness, goal: &GoalDto) -> Vec<GoalDto> {
     let goals: Vec<GoalDto> = far.get("/v1/goals").await;
     goals
         .into_iter()
@@ -498,7 +649,7 @@ async fn linked_goals(far: &Harness, goal: &GoalDto) -> Vec<GoalDto> {
 }
 
 /// The far daemon's tasks in the linked goal of `goal`.
-async fn far_tasks(far: &Harness, goal: &GoalDto) -> Vec<TaskDto> {
+pub(crate) async fn far_tasks(far: &Harness, goal: &GoalDto) -> Vec<TaskDto> {
     let mut tasks = Vec::new();
     for linked in linked_goals(far, goal).await {
         let more: Vec<TaskDto> = far.get(&format!("/v1/tasks?goal={}", linked.id)).await;
@@ -508,7 +659,7 @@ async fn far_tasks(far: &Harness, goal: &GoalDto) -> Vec<TaskDto> {
 }
 
 /// The far task titled `title`, once the far daemon has it.
-async fn far_task(far: &Harness, goal: &GoalDto, title: &str) -> TaskDto {
+pub(crate) async fn far_task(far: &Harness, goal: &GoalDto, title: &str) -> TaskDto {
     eventually_some(TIMEOUT, "the far task on the host", async || {
         far_tasks(far, goal)
             .await
@@ -518,7 +669,7 @@ async fn far_task(far: &Harness, goal: &GoalDto, title: &str) -> TaskDto {
     .await
 }
 
-async fn task(h: &Harness, id: &str) -> TaskDto {
+pub(crate) async fn task(h: &Harness, id: &str) -> TaskDto {
     h.get(&format!("/v1/tasks/{id}")).await
 }
 
@@ -910,7 +1061,7 @@ async fn not_sent(events: &mut Receiver<BusEvent>, title: &str) {
 }
 
 /// Walk a far daemon's task to its first column, as its scheduler would.
-async fn start_on_far(far: &Harness, id: &str) -> TaskDto {
+pub(crate) async fn start_on_far(far: &Harness, id: &str) -> TaskDto {
     far.store
         .transition_task(id, TaskStatus::Ready, Actor::Daemon, None, None)
         .await
@@ -920,7 +1071,7 @@ async fn start_on_far(far: &Harness, id: &str) -> TaskDto {
 }
 
 /// Merge a far daemon's task from the column it is in.
-async fn merge_on_far(far: &Harness, id: &str, commit: &str) -> TaskDto {
+pub(crate) async fn merge_on_far(far: &Harness, id: &str, commit: &str) -> TaskDto {
     let step = task(far, id).await.step.unwrap();
     far.store
         .end_step_by_daemon(id, &step, "merged", commit)
@@ -1387,7 +1538,9 @@ async fn a_repository_set_up_later_joins_the_same_linked_goal() {
 
 #[tokio::test]
 async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
-    let p = pair().await;
+    // Spec 037 toward a host without part A of spec 041: the host gets no
+    // cancel of a task cancelled here alone, and goes on with it.
+    let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let cancelled_goal = goal_on(&p.local, &repo).await;
@@ -1470,7 +1623,8 @@ async fn a_far_task_cancelled_here_stays_cancelled_whatever_its_host_reports() {
 
 #[tokio::test]
 async fn a_far_task_of_a_completed_goal_is_unreachable_while_its_host_is_away() {
-    let p = pair().await;
+    // Spec 037 toward a host without part A of spec 041.
+    let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let goal = goal_on(&p.local, &repo).await;
@@ -1512,7 +1666,8 @@ async fn a_far_task_of_a_completed_goal_is_unreachable_while_its_host_is_away() 
 
 #[tokio::test]
 async fn a_host_back_at_the_same_endpoint_is_read_again_while_its_worker_is_busy() {
-    let p = pair().await;
+    // Spec 037 toward a host without part A of spec 041.
+    let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let goal = goal_on(&p.local, &repo).await;
@@ -1635,7 +1790,8 @@ async fn a_task_the_host_made_is_found_again_after_its_linked_goal_ended() {
 
 #[tokio::test]
 async fn a_read_that_answers_after_the_host_left_writes_nothing() {
-    let p = pair().await;
+    // Spec 037 toward a host without part A of spec 041.
+    let p = pair_037().await;
     let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
     forge_repository(&p.far, "theirs", "acme/widgets").await;
     let goal = goal_on(&p.local, &repo).await;
@@ -2043,5 +2199,5 @@ async fn a_linked_goal_with_an_admitted_task_cannot_complete() {
     assert_eq!(kept.status, GoalStatus::Active);
 }
 
-mod posts;
+pub(crate) mod posts;
 mod source_references;

@@ -71,6 +71,9 @@ pub struct EventBus {
     /// How many agent events the pump has dropped, per session and in all,
     /// shared by every clone.
     dropped: Dropped,
+    /// Each lossless follower of the bus ([`EventBus::tap`]). Held while an
+    /// event goes out, so each tap and the broadcast see the same order.
+    taps: Arc<Mutex<Vec<mpsc::UnboundedSender<BusEvent>>>>,
 }
 
 /// What the pump could not publish, counted for the consoles that lost it.
@@ -109,6 +112,7 @@ impl EventBus {
             tx: broadcast::Sender::new(capacity),
             drains,
             dropped: Dropped::default(),
+            taps: Arc::default(),
         }
     }
 
@@ -128,7 +132,22 @@ impl EventBus {
 
     /// Broadcast an event; dropped when nobody is listening.
     pub fn publish(&self, event: BusEvent) {
+        let mut taps = self.taps.lock().unwrap();
+        // A tap never gets an agent event: the transcript is the console's.
+        if !matches!(event.event, DomainEvent::AgentEvent(_)) {
+            taps.retain(|tap| tap.send(event.clone()).is_ok());
+        }
         let _ = self.tx.send(event);
+    }
+
+    /// Every event from now on but agent events, with no capacity: a tap
+    /// that falls behind loses nothing. The link ring follows the bus here
+    /// (041, rule 8): a lag would cost it the entries a source resumes
+    /// from.
+    pub(crate) fn tap(&self) -> mpsc::UnboundedReceiver<BusEvent> {
+        let (tap, events) = mpsc::unbounded_channel();
+        self.taps.lock().unwrap().push(tap);
+        events
     }
 
     /// Publish the AI permission settings as they now stand (022).
