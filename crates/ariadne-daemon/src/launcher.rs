@@ -713,6 +713,77 @@ impl Launcher {
         ))
     }
 
+    /// The briefing of the column's entry that `transitions` ends on, and
+    /// whether it is the full briefing.
+    ///
+    /// A first entry is the first briefing, with the report that brought the
+    /// task in as `Previous:`. A later entry is the return: what sent the
+    /// task to the column and its reason, whole. A `fresh` conversation on a
+    /// later entry has read nothing, so it is briefed on the task first, with
+    /// the report of the column before as `Previous:`, and told the return.
+    pub(crate) async fn column_entry_briefing(
+        &self,
+        task: &Task,
+        steps: &[ariadne_store::GoalStep],
+        step: &ariadne_store::GoalStep,
+        transitions: &[ariadne_store::TaskTransition],
+        fresh: bool,
+    ) -> Result<(String, bool)> {
+        let Some((entry, before)) = transitions.split_last() else {
+            return Ok((self.step_first_briefing(task, step, "").await?, true));
+        };
+        let seen = before
+            .iter()
+            .any(|t| t.to_status == "in_progress" && t.to_step.as_ref() == Some(&step.id));
+        let retry = entry.from_status == "ready"
+            && transitions
+                .iter()
+                .any(|t| t.from_status == "failed" && t.to_status == "ready");
+        let reason = entry
+            .reason
+            .as_deref()
+            .or_else(|| {
+                if retry {
+                    transitions
+                        .iter()
+                        .rev()
+                        .find(|t| t.to_status == "failed")
+                        .and_then(|t| t.reason.as_deref())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or("");
+        if !seen {
+            return Ok((self.step_first_briefing(task, step, reason).await?, true));
+        }
+        let direction = if retry {
+            "retry"
+        } else if entry.from_step.as_ref().is_some_and(|id| {
+            steps
+                .iter()
+                .any(|s| &s.id == id && s.ordinal > step.ordinal)
+        }) {
+            "back"
+        } else {
+            "forward"
+        };
+        let ret = prompts::step_return(
+            prompts::template_for(PromptKind::StepReturn),
+            task,
+            step,
+            direction,
+            reason,
+        );
+        if !fresh {
+            return Ok((ret, false));
+        }
+        // The return reason is in the return part only.
+        let previous = previous_report(transitions, steps, step);
+        let first = self.step_first_briefing(task, step, previous).await?;
+        Ok((format!("{first}\n\n{ret}"), true))
+    }
+
     /// The first briefing of a task with no workflow: the task and the two
     /// calls that end it.
     pub async fn task_first_briefing(&self, task: &Task) -> Result<String> {
@@ -883,7 +954,7 @@ impl Launcher {
     }
 
     /// Switch a session onto another pin. Keep its conversation when the
-    /// registry agent stays the same.
+    /// registry agent stays the same, and tell an idle agent there to go on.
     ///
     /// The old agent is cancelled, killed and reaped before anything new
     /// starts, so two agents never work on one seat. The old row is marked
@@ -954,6 +1025,13 @@ impl Launcher {
                     }),
                 })
                 .await?;
+            // A turn that runs or is owed goes on by itself on the new pin.
+            // An idle agent gets no other turn: tell it to go on.
+            if self.acp.owes_turn(&old.id).await == Some(false)
+                && let Some((text, kind)) = self.seat_resume(&old).await?
+            {
+                self.acp.send_prompt_of_kind(&old.id, text, kind)?;
+            }
             return Ok(session);
         }
         self.acp.kill_and_wait(&old.id).await;
@@ -1052,6 +1130,52 @@ impl Launcher {
         Ok(())
     }
 
+    /// The nudge that restarts the work of `session`'s seat, with its prompt
+    /// kind: the orchestrator's resume, or the resume of its column. A
+    /// request's session has none: the next news is what it works on.
+    async fn seat_resume(&self, session: &AgentSession) -> Result<Option<(String, PromptKind)>> {
+        if session.pull_request_id.is_some() {
+            return Ok(None);
+        }
+        match session.seat() {
+            Some(Seat::Orchestrator) => {
+                let goal = self.store.session_goal(session).await?;
+                let template = prompts::template_for(PromptKind::OrchestratorResume);
+                Ok(Some((
+                    prompts::orchestrator_resume_briefing(template, &goal),
+                    PromptKind::OrchestratorResume,
+                )))
+            }
+            Some(Seat::Agent) => {
+                let Some(task_id) = session.task_id.as_deref() else {
+                    return Ok(None);
+                };
+                let task = self.store.get_task(task_id).await?;
+                let steps = self.store.task_steps(&task).await?;
+                if !steps.is_empty() {
+                    let Some(agent_id) = session.task_agent_id.as_deref() else {
+                        return Ok(None);
+                    };
+                    let agent = self.store.get_task_agent(agent_id).await?;
+                    if task.step.as_deref() != Some(agent.step.as_str()) {
+                        return Ok(None);
+                    }
+                }
+                let text = match steps.iter().find(|s| Some(&s.id) == task.step.as_ref()) {
+                    Some(step) => prompts::agent_resume(
+                        prompts::template_for(PromptKind::AgentResume),
+                        &task,
+                        step,
+                    ),
+                    None if steps.is_empty() => prompts::task_resume(&task),
+                    None => return Ok(None),
+                };
+                Ok(Some((text, PromptKind::AgentResume)))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// The orchestrator's switch: the first repository, the goal's briefing,
     /// and the nudge a quiet orchestrator gets.
     async fn orchestrator_switch(&self, old: &AgentSession) -> Result<SwitchPlan> {
@@ -1070,9 +1194,10 @@ impl Launcher {
         })
     }
 
-    /// A column agent's switch: the task's one worktree, and its column's
-    /// first briefing. The scheduler's next pass hands it the column entry
-    /// where the task is in its column.
+    /// A column agent's switch: the task's one worktree, the briefing a fresh
+    /// session reads on the column's last entry, the return report whole
+    /// included, and the nudge a quiet agent gets. The old session read that
+    /// entry already, so the scheduler sends it again to nobody.
     async fn agent_switch(&self, old: &AgentSession) -> Result<SwitchPlan> {
         let task = self
             .store
@@ -1099,14 +1224,33 @@ impl Launcher {
                     .map(PathBuf::from),
             )
             .await?;
+        let (briefing, resume) = match step {
+            Some(step) => {
+                let mut transitions = self.store.list_task_transitions(&task.id).await?;
+                let entry = transitions.iter().rposition(|t| {
+                    t.to_status == "in_progress" && t.to_step.as_ref() == Some(&step.id)
+                });
+                transitions.truncate(entry.map_or(0, |i| i + 1));
+                let (mut briefing, _) = self
+                    .column_entry_briefing(&task, &steps, step, &transitions, true)
+                    .await?;
+                if let Some(brief) = &agent.brief {
+                    briefing.push_str("\n\n");
+                    briefing.push_str(brief);
+                }
+                let template = prompts::template_for(PromptKind::AgentResume);
+                (briefing, prompts::agent_resume(template, &task, step))
+            }
+            None => (
+                self.task_first_briefing(&task).await?,
+                prompts::task_resume(&task),
+            ),
+        };
         Ok(SwitchPlan {
             worktree: Some(worktree.display().to_string()),
             cwd: worktree,
-            briefing: Some(match step {
-                Some(step) => self.step_first_briefing(&task, step, "").await?,
-                None => self.task_first_briefing(&task).await?,
-            }),
-            resume: None,
+            briefing: Some(briefing),
+            resume: Some(resume),
         })
     }
 
@@ -2069,6 +2213,33 @@ const HANDOFF_BUDGET: usize = 240_000;
 
 /// What a switch starts its new session with, by seat: where it runs, and
 /// the briefing and resume text around the handoff.
+/// The report of the column before `step`, as the last forward move into
+/// `step` carried it, before the entry `transitions` ends on. The entry is
+/// left out: where the task came forward, its reason is the return part's
+/// `Reason:`, and it is said there only: what a fresh session that goes back
+/// to a column it saw before has as `Previous:`. Empty when no column came
+/// before it.
+pub(crate) fn previous_report<'a>(
+    transitions: &'a [ariadne_store::TaskTransition],
+    steps: &[ariadne_store::GoalStep],
+    step: &ariadne_store::GoalStep,
+) -> &'a str {
+    transitions[..transitions.len().saturating_sub(1)]
+        .iter()
+        .rev()
+        .find(|t| {
+            t.to_status == "in_progress"
+                && t.to_step.as_ref() == Some(&step.id)
+                && t.from_step.as_ref().is_some_and(|id| {
+                    steps
+                        .iter()
+                        .any(|s| &s.id == id && s.ordinal < step.ordinal)
+                })
+        })
+        .and_then(|t| t.reason.as_deref())
+        .unwrap_or("")
+}
+
 struct SwitchPlan {
     /// The worktree the new row records.
     worktree: Option<String>,

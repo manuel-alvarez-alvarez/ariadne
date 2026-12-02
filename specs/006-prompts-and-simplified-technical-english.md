@@ -1,7 +1,7 @@
 ---
 id: prompts-and-simplified-technical-english
 status: current
-updated: 2026-11-28
+updated: 2026-12-02
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
@@ -26,6 +26,7 @@ tests:
   - crates/ariadne-daemon/tests/it/standalone_tasks.rs
   - crates/ariadne-daemon/tests/it/skill_documents.rs
   - crates/ariadne-daemon/tests/it/seat_brief.rs
+  - crates/ariadne-daemon/tests/it/switch.rs
   - crates/ariadne-daemon/tests/it/adapters.rs
   - crates/ariadne-cli/src/commands/mcp.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
@@ -304,6 +305,12 @@ they describe (003, 030) — what a skill is (017), and the switch itself
     folds the events into the typed turns of the trajectory fold (040), and
     opens the text with one line that names it as the history of the session the agent
     continues and tells it to go on from where that history ends.
+    A column's agent switched to another agent reads first what a fresh
+    session reads on the last entry of its column: the column's first
+    briefing, and the return whole where the task came back to the column.
+    The handoff follows, and the column's resume ends the prompt. The
+    handoff folds a daemon prompt (rule 15), so the briefing carries the
+    return report, never the handoff.
 15. One entry follows per kept event, oldest first, each under its own
     marker: a `user_prompt_submit` whole under `user` where its source is
     `console`, and folded to its first six lines with a count of the rest
@@ -693,6 +700,10 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   (`handoff.rs::a_console_prompt_renders_whole_and_a_daemon_prompt_folds_to_six_lines_with_a_count`),
   and an agent message renders whole
   (`::an_agent_message_renders_whole`).
+- A column's agent switched to another agent reads the whole last return
+  report of its column, then the handoff, then the column's resume
+  (`switch.rs::a_switched_agent_reads_the_whole_last_return_report_of_its_column`,
+  `::a_switched_agent_starts_a_new_session_briefed_on_its_column`).
 - A thought is left out of the handoff
   (`handoff.rs::a_thought_is_left_out`), and so are `stop`, `session_start`
   and `session_end`

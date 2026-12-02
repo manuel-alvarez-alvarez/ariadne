@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-11-28
+updated: 2026-12-02
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -92,8 +92,10 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      exception to rule 14), `list_skills`, `finalize_plan`, `list_tasks`, `retry_task`,
      `cancel_task`, `switch_session` (which moves a session, named by the
      `session_id` `get_task` carries beside its agent, to the model or agent
-     it is given, refusing `default` as a model the way `update_task` does —
-     the new session is briefed with a handoff of the old conversation),
+     it is given, refusing `default` as a model the way `update_task` does;
+     its description says what each switch does: a switch to another agent
+     starts a new session on a briefing, a handoff of the old conversation
+     and a resume, and a switch on the same agent keeps the conversation),
      `complete_goal` — the last five are what it supervises the goal with
      once the plan is under way (003) — and `post_to_session` (039).
    - **agent**: `get_task`, `complete_step`, `fail_step`, `fail_task`,

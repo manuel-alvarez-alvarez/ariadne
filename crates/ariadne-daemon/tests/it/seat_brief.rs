@@ -64,6 +64,30 @@ async fn turn(h: &Harness, session: &AgentSession, text: &str) -> String {
     h.prompts_to(session).remove(before)
 }
 
+/// The resume of the develop column, which an idle agent gets after a
+/// switch on the same agent.
+const RESUME: &str = "Not a new request: continue \"task\" at Develop. Check if the work is done. \
+                      Make the call that ends the column, or go on. Write no reply about this nudge.";
+
+/// Switch `session` to `stub:b`, on the same agent, and answer what its
+/// agent was sent in the turn the switch starts, once that turn is over.
+async fn switch_turn(h: &Harness, session: &AgentSession) -> String {
+    let before = h.prompts_to(session).len();
+    let (status, _) = h
+        .send(post_json(
+            &format!("/v1/sessions/{}/switch", session.id),
+            json!({ "model": "stub:b" }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    eventually(TIMEOUT, "the resume to reach the agent and end", || async {
+        h.prompts_to(session).len() > before
+            && h.session_status(session).await == SessionStatus::Idle
+    })
+    .await;
+    h.prompts_to(session).remove(before)
+}
+
 /// Wait until the first turn of `session` is over, and answer what it sent.
 async fn first_turn(h: &Harness, session: &AgentSession) -> String {
     eventually(TIMEOUT, "the first turn to end", || async {
@@ -106,17 +130,9 @@ async fn an_agent_gets_the_seat_brief_on_the_first_turn_and_after_a_switch() {
     );
     assert_eq!(turn(&h, &session, "Go on.").await, "Go on.");
 
-    let (status, _) = h
-        .send(post_json(
-            &format!("/v1/sessions/{}/switch", session.id),
-            json!({ "model": "stub:b" }),
-        ))
-        .await;
-    assert_eq!(status, StatusCode::OK);
-
     assert_eq!(
-        turn(&h, &session, "After the switch.").await,
-        format!("{brief}\n\nAfter the switch.")
+        switch_turn(&h, &session).await,
+        format!("{brief}\n\n{RESUME}")
     );
     assert_eq!(turn(&h, &session, "Later.").await, "Later.");
 }
@@ -132,13 +148,7 @@ async fn a_prompt_of_the_trajectory_holds_the_seat_brief_it_carried() {
     let brief = h.launch_file(&session.id).unwrap().system_prompt;
     first_turn(&h, &session).await;
     turn(&h, &session, "Go on.").await;
-    let (status, _) = h
-        .send(post_json(
-            &format!("/v1/sessions/{}/switch", session.id),
-            json!({ "model": "stub:b" }),
-        ))
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    switch_turn(&h, &session).await;
     turn(&h, &session, "After the switch.").await;
 
     let snapshot: serde_json::Value = h
@@ -166,10 +176,11 @@ async fn a_prompt_of_the_trajectory_holds_the_seat_brief_it_carried() {
                 format!("{brief}\n\n{briefing}")
             ),
             ("Go on.".into(), json!(null), "Go on.".into()),
+            (RESUME.into(), json!(brief), format!("{brief}\n\n{RESUME}")),
             (
                 "After the switch.".into(),
-                json!(brief),
-                format!("{brief}\n\nAfter the switch.")
+                json!(null),
+                "After the switch.".into()
             ),
         ]
     );

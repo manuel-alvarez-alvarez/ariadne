@@ -620,7 +620,7 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "Move a session to another `model`, by the `session_id` beside its agent on `get_task`. The new session is briefed with a handoff of the old conversation."
+        description = "Move a session to another `model`, by the `session_id` beside its agent on `get_task`. Another agent starts a new session on its briefing, its column's last return whole, a handoff and a resume. The same agent keeps the conversation and tells an idle session to go on."
     )]
     async fn switch_session(
         &self,
