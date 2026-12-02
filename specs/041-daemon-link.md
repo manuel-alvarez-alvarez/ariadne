@@ -1,11 +1,12 @@
 ---
 id: 041
 status: draft
-updated: 2026-12-01
+updated: 2026-12-02
 areas: [api, client, daemon, store]
 commits: []
 tests:
-  - crates/ariadne-daemon/tests/it/link_stream.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/link_stream.rs
+  - crates/ariadne-daemon/src/link.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/fleet_state.rs (unbuilt)
   - crates/ariadne-client/src/lib.rs
@@ -435,46 +436,48 @@ changes them, toward a host that has the part:
 
 ## Acceptance criteria
 
-Every test named here is unbuilt, and is marked `(unbuilt)` (specs/AGENTS.md).
-The build task of each part writes the tests of its part, and removes the
-marks of its part. The last of the three build tasks to land also sets
-`status: current`.
+Each test of a part that is not built yet is marked `(unbuilt)`
+(specs/AGENTS.md). The build task of each part writes the tests of its part,
+and removes the marks of its part. The last of the three build tasks to land
+also sets `status: current`.
 
 ### Part A
 
-- Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads` (unbuilt).
-- Rules 2 to 5: `link_stream.rs::a_link_stream_sends_only_the_frames_of_its_source` (unbuilt)
+- Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads`.
+- Rules 2 to 5: `link_stream.rs::a_link_stream_sends_only_the_frames_of_its_source`
   proves the kinds that pass and the kinds that do not, a task of another source,
   and a legacy task on every link stream.
-- Rule 6: `link_stream.rs::a_session_frame_is_followed_by_its_task_and_no_read` (unbuilt)
-  and `::a_break_between_a_session_frame_and_its_task_frame_resumes_with_the_task` (unbuilt).
-- Rules 7 and 8: `link_stream.rs::a_reconnect_replays_the_missed_frames_from_the_cursor` (unbuilt),
-  `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed` (unbuilt)
-  and `::a_change_during_the_replay_is_sent_once_and_in_order` (unbuilt).
-- Rule 7, a new worker: `link_stream.rs::a_new_worker_of_the_same_host_resumes_from_the_cursor` (unbuilt).
-- Rule 9: `link_stream.rs::a_replay_never_sends_a_post_again` (unbuilt).
-- Rule 10: `link_stream.rs::a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request` (unbuilt),
-  `::a_change_during_the_batched_read_is_applied_after_it` (unbuilt)
-  and `::the_batched_read_takes_at_most_500_ids` (unbuilt).
-  The route in OpenAPI: `link_stream.rs::openapi_carries_the_batched_read` (unbuilt).
-- Rule 11: `link_stream.rs::host_unreachable_clears_after_the_replay_or_the_batched_read` (unbuilt)
-  and `::a_heartbeat_moves_the_cursor_of_a_quiet_source` (unbuilt).
-  The cursor: `link_stream.rs::a_drop_before_the_replay_is_done_keeps_the_cursor` (unbuilt),
-  `::a_drop_before_the_batched_read_is_done_keeps_the_cursor` (unbuilt),
-  `::the_opening_heartbeat_does_not_move_the_cursor` (unbuilt)
-  and `::the_cursor_never_moves_back_after_kept_frames` (unbuilt).
-- Rules 12 and 13: `link_stream.rs::the_load_of_a_host_comes_from_its_stream_with_no_health_check` (unbuilt).
-- Rule 14: `link_stream.rs::a_silent_link_stream_makes_the_host_down` (unbuilt)
-  and `::the_health_checks_start_again_when_the_link_stream_closes` (unbuilt).
-- Rules 15 and 16: `link_stream.rs::a_local_task_change_reaches_only_its_host_with_no_list` (unbuilt)
-  and `::a_merged_dependency_reaches_the_host_of_the_task_that_waits` (unbuilt).
-- Rules 17 and 19: `link_stream.rs::a_routed_event_sends_only_a_due_action` (unbuilt)
-  and `::a_mirror_write_sends_nothing_back_to_its_host` (unbuilt).
-- Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id` (unbuilt).
-- Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again` (unbuilt)
-  and `::a_lost_goal_end_is_confirmed_by_the_goal_id` (unbuilt).
-- Rule 21: `link_stream.rs::each_open_of_the_stream_makes_one_pass_over_the_host` (unbuilt).
-- Rule 22: `link_stream.rs::part_a_works_on_a_host_without_the_digest_and_the_fleet_routes` (unbuilt).
+- Rule 6: `link_stream.rs::a_session_frame_is_followed_by_its_task_and_no_read`
+  and `::a_break_between_a_session_frame_and_its_task_frame_resumes_with_the_task`.
+- Rules 7 and 8: `link_stream.rs::a_reconnect_replays_the_missed_frames_from_the_cursor`,
+  `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed`
+  and `::a_change_during_the_replay_is_sent_once_and_in_order`. The ring:
+  `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
+  `crates/ariadne-daemon/src/link.rs`.
+- Rule 7, a new worker: `link_stream.rs::a_new_worker_of_the_same_host_resumes_from_the_cursor`.
+- Rule 9: `link_stream.rs::a_replay_never_sends_a_post_again`.
+- Rule 10: `link_stream.rs::a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request`,
+  `::a_change_during_the_batched_read_is_applied_after_it`
+  and `::the_batched_read_takes_at_most_500_ids`.
+  The route in OpenAPI: `link_stream.rs::openapi_carries_the_batched_read`.
+- Rule 11: `link_stream.rs::host_unreachable_clears_after_the_replay_or_the_batched_read`
+  and `::a_heartbeat_moves_the_cursor_of_a_quiet_source`.
+  The cursor: `link_stream.rs::a_drop_before_the_replay_is_done_keeps_the_cursor`,
+  `::a_drop_before_the_batched_read_is_done_keeps_the_cursor`,
+  `::the_opening_heartbeat_does_not_move_the_cursor`
+  and `::the_cursor_never_moves_back_after_kept_frames`.
+- Rules 12 and 13: `link_stream.rs::the_load_of_a_host_comes_from_its_stream_with_no_health_check`.
+- Rule 14: `link_stream.rs::a_silent_link_stream_makes_the_host_down`
+  and `::the_health_checks_start_again_when_the_link_stream_closes`.
+- Rules 15 and 16: `link_stream.rs::a_local_task_change_reaches_only_its_host_with_no_list`
+  and `::a_merged_dependency_reaches_the_host_of_the_task_that_waits`.
+- Rules 17 and 19: `link_stream.rs::a_routed_event_sends_only_a_due_action`
+  and `::a_mirror_write_sends_nothing_back_to_its_host`.
+- Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id`.
+- Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again`
+  and `::a_lost_goal_end_is_confirmed_by_the_goal_id`.
+- Rule 21: `link_stream.rs::each_open_of_the_stream_makes_one_pass_over_the_host`.
+- Rule 22: `link_stream.rs::part_a_works_on_a_host_without_the_digest_and_the_fleet_routes`.
 
 ### Part B
 
@@ -526,7 +529,8 @@ marks of its part. The last of the three build tasks to land also sets
 
 ## Known gap
 
-This spec is a draft. No rule is built yet.
+This spec is a draft. Part A (rules 1 to 22) is built. Parts B and C are not
+built yet.
 
 The ring of rule 8 is memory. A host restart loses it, and the next
 reconnect takes the batched read of rule 10.

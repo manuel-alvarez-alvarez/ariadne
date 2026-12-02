@@ -206,6 +206,7 @@ pub(crate) async fn run(
             goal: filters.goal.clone(),
             task: filters.task.clone(),
             source: None,
+            ..Default::default()
         },
     )?;
     follow::frames_reconnecting(client, &path, |frame| {

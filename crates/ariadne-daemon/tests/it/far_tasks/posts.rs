@@ -9,14 +9,14 @@ use ariadne_store::AgentSession;
 
 /// A goal on the source, its worker-protocol task in its first column on the
 /// worker, and a live, idle worker session for that column.
-struct Posting {
-    p: Pair,
-    goal: GoalDto,
-    task: TaskDto,
-    worker: AgentSession,
+pub(crate) struct Posting {
+    pub(crate) p: Pair,
+    pub(crate) goal: GoalDto,
+    pub(crate) task: TaskDto,
+    pub(crate) worker: AgentSession,
 }
 
-async fn posting(p: Pair) -> Posting {
+pub(crate) async fn posting(p: Pair) -> Posting {
     let repo = forge_repository(&p.local, "source", "owner/posts").await;
     forge_repository(&p.far, "worker", "owner/posts").await;
     let goal = goal_on(&p.local, &repo).await;
@@ -101,7 +101,7 @@ async fn post_from(
 
 /// Post from the worker agent to `orchestrator` until the worker takes it:
 /// the source opens its stream on the worker in its own time.
-async fn worker_posts_to_orchestrator(s: &Posting, body: &str) {
+pub(crate) async fn worker_posts_to_orchestrator(s: &Posting, body: &str) {
     eventually(TIMEOUT, "the worker to take the post", async || {
         post_from(&s.p.far, &s.task, &s.worker.id, "orchestrator", body)
             .await
@@ -256,14 +256,14 @@ async fn the_source_tells_a_worker_agent_that_its_post_was_dropped() {
         "{pasted}"
     );
 
-    // A `resync` frame makes the source read the far tasks again. It makes no
-    // notice for a post it dropped before.
-    let refreshed = s.p.front.count("read task");
+    // A `resync` frame makes the source open its link stream again from its
+    // cursor (041, rule 7). It makes no notice for a post it dropped before.
+    let opened = s.p.front.count("stream");
     s.p.front.resync();
     eventually(
         TIMEOUT,
-        "the source to read the far tasks again",
-        async || s.p.front.count("read task") > refreshed,
+        "the source to open the link stream again",
+        async || s.p.front.count("stream") > opened,
     )
     .await;
     worker_posts_to_orchestrator(&s, "Third try.").await;

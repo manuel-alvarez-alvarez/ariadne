@@ -33,6 +33,32 @@ impl Store {
         .await?)
     }
 
+    /// The hosts other than `local` of the tasks and source references of
+    /// goal `goal_id` (041, rule 15).
+    pub async fn far_hosts_of_goal(&self, goal_id: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT host FROM tasks WHERE goal_id = ? AND host <> 'local'
+             UNION SELECT host FROM source_task_references WHERE goal_id = ?",
+        )
+        .bind(goal_id)
+        .bind(goal_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// The tasks on a host other than `local` that depend on `task_id`, and
+    /// the host of each (041, rule 15).
+    pub async fn far_dependents(&self, task_id: &str) -> Result<Vec<(String, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT t.id, t.host FROM task_dependencies d
+               JOIN task_index t ON t.id = d.task_id
+             WHERE d.depends_on_task_id = ? AND t.host <> 'local'",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
     /// The far tasks that went to `host`, whatever their goal and status,
     /// oldest first: what the goal's daemon reads again on the host's next
     /// `ready`.

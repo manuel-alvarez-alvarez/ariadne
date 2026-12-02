@@ -10,9 +10,14 @@ use futures_util::stream::once;
 use futures_util::{Stream, StreamExt};
 use tracing::warn;
 
+use futures_util::stream::BoxStream;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::time::Instant;
+
 use super::AppState;
 use super::sse;
-use ariadne_api::stream::{DomainEvent, EventStreamQuery, ResyncDto};
+use crate::link::{Entry, Live};
+use ariadne_api::stream::{DomainEvent, EventStreamQuery, HeartbeatDto, LinkDto, ResyncDto};
 
 /// Subscribe to the live domain-event stream.
 ///
@@ -45,6 +50,14 @@ use ariadne_api::stream::{DomainEvent, EventStreamQuery, ResyncDto};
 /// goes on the newest open stream of the source alone, at once, and no stream
 /// gets it again.
 ///
+/// A source daemon that sends `link=v1` opens a link stream (041). It
+/// carries only the task, branch and session frames of the source's tasks,
+/// `host_updated` and `host_deleted` of `local`, and the posts. Each such
+/// frame has its ring position as `id`. With `after`, a position of the
+/// current ring, the stream sends each later frame again. A `link` frame
+/// (`LinkDto`) then says whether it did, and an idle stream sends a
+/// `heartbeat` with its `cursor` at each host check.
+///
 /// A client that falls too far behind loses events. It is never left silently
 /// stale: the daemon sends a final `resync` event (`{"missed": n}`) and closes
 /// the connection, so an `EventSource` reconnects and takes the refetch path
@@ -59,7 +72,10 @@ use ariadne_api::stream::{DomainEvent, EventStreamQuery, ResyncDto};
                        and the connection is closed. `task_branch_updated` (TaskBranchDto) \
                        comes from the daemon's watch on the task branch rather than from a \
                        store write: it says a commit landed and the task's diff has moved. \
-                       A stream with `source` also carries `source_post` (SourcePostDto).",
+                       A stream with `source` also carries `source_post` (SourcePostDto). \
+                       A stream with `link=v1` is a link stream: frames of the source's \
+                       tasks only, positions as `id`, a replay from `after`, and a `link` \
+                       frame (LinkDto).",
         content_type = "text/event-stream", body = DomainEvent)))]
 pub(super) async fn stream(
     State(state): State<AppState>,
@@ -86,24 +102,36 @@ pub(super) async fn stream(
     let client = crate::metrics::EventStreamClient::open();
     let ended = Arc::new(AtomicBool::new(false));
     let resync_sent = ended.clone();
-    let events = sse::follow(
-        state.events.subscribe(),
-        move |event| {
-            // Held by the stream, so the follower is counted until it goes.
-            let _ = &client;
-            // Filtered out: keep waiting rather than end the stream.
-            event
-                .matches(goal.as_deref(), task.as_deref())
-                .then(|| sse::identified_event(event.event.kind(), event.event.payload()))
-        },
-        move |missed| {
-            // `resync` is the last frame: no post follows it.
-            resync_sent.store(true, Ordering::SeqCst);
-            warn!(missed, "event stream subscriber lagged; signalling resync");
-            crate::metrics::record_events_resync();
-            Some(sse::identified_event("resync", ResyncDto { missed }))
-        },
-    );
+    let events: BoxStream<'static, Result<Event, Infallible>> = if q.link.as_deref() == Some("v1") {
+        link_frames(
+            &state,
+            q.source.clone(),
+            q.after.as_deref(),
+            client,
+            ended.clone(),
+        )
+        .boxed()
+    } else {
+        sse::follow(
+            state.events.subscribe(),
+            move |event| {
+                // Held by the stream, so the follower is counted until it goes.
+                let _ = &client;
+                // Filtered out: keep waiting rather than end the stream.
+                event
+                    .matches(goal.as_deref(), task.as_deref())
+                    .then(|| sse::identified_event(event.event.kind(), event.event.payload()))
+            },
+            move |missed| {
+                // `resync` is the last frame: no post follows it.
+                resync_sent.store(true, Ordering::SeqCst);
+                warn!(missed, "event stream subscriber lagged; signalling resync");
+                crate::metrics::record_events_resync();
+                Some(sse::identified_event("resync", ResyncDto { missed }))
+            },
+        )
+        .boxed()
+    };
     let posts = futures_util::stream::unfold(posts, |posts| async move {
         let (open, mut rx) = posts?;
         let post = rx.recv().await?;
@@ -112,6 +140,115 @@ pub(super) async fn stream(
     });
     let merged = with_posts(events, posts, ended);
     sse::respond_alive(hello.chain(merged), beat)
+}
+
+/// The frames of a link stream after its opening `heartbeat` (041, rules 3
+/// to 8 and 14): the replay from `after` where the ring still holds it, the
+/// `link` frame, then each newer entry that the filter of `source` passes.
+/// An idle stream sends a `heartbeat` with its cursor each `host_check`.
+fn link_frames(
+    state: &AppState,
+    source: Option<String>,
+    after: Option<&str>,
+    client: crate::metrics::EventStreamClient,
+    ended: Arc<AtomicBool>,
+) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
+    let (snapshot, live) = state.link.follow();
+    let cursor = snapshot.newest_position();
+    let resumed = snapshot.resume_from(after);
+    let mut opening: Vec<Event> = Vec::new();
+    if let Some(after) = resumed {
+        opening.extend(
+            snapshot
+                .entries
+                .iter()
+                .filter(|entry| entry.seq > after && entry.passes(source.as_deref()))
+                .filter_map(frame_of),
+        );
+    }
+    opening.push(sse::json_event(
+        "link",
+        LinkDto {
+            resumed: resumed.is_some(),
+            cursor: cursor.clone(),
+        },
+    ));
+    let beat = state.heartbeat();
+    let idle = state.hosts.timeouts().host_check;
+    let live = futures_util::stream::unfold(
+        LiveLink {
+            live,
+            source,
+            cursor,
+            deadline: Instant::now() + idle,
+            closing: false,
+            _client: client,
+            ended,
+        },
+        move |mut link| {
+            let beat = beat.clone();
+            async move {
+                if link.closing {
+                    return None;
+                }
+                loop {
+                    let next = tokio::time::timeout_at(link.deadline, link.live.recv()).await;
+                    let entry = match next {
+                        Err(_) => {
+                            link.deadline = Instant::now() + idle;
+                            let beat = HeartbeatDto {
+                                cursor: Some(link.cursor.clone()),
+                                ..beat
+                            };
+                            return Some((Ok(sse::json_event("heartbeat", beat)), link));
+                        }
+                        Ok(Ok(Live::Entry(entry))) => entry,
+                        Ok(Ok(Live::Reset)) | Ok(Err(RecvError::Lagged(_))) => {
+                            // `resync` is the last frame: no post follows it.
+                            link.ended.store(true, Ordering::SeqCst);
+                            link.closing = true;
+                            crate::metrics::record_events_resync();
+                            let resync = sse::json_event("resync", ResyncDto { missed: 1 });
+                            return Some((Ok(resync), link));
+                        }
+                        Ok(Err(RecvError::Closed)) => return None,
+                    };
+                    link.cursor = entry.position.clone();
+                    if entry.passes(link.source.as_deref())
+                        && let Some(frame) = frame_of(&entry)
+                    {
+                        link.deadline = Instant::now() + idle;
+                        return Some((Ok(frame), link));
+                    }
+                }
+            }
+        },
+    );
+    futures_util::stream::iter(opening.into_iter().map(Ok)).chain(live)
+}
+
+/// What a live link stream holds between two frames.
+struct LiveLink {
+    live: tokio::sync::broadcast::Receiver<Live>,
+    source: Option<String>,
+    /// The newest position this stream sent or left out.
+    cursor: String,
+    /// When the stream sends a `heartbeat` if no frame goes before.
+    deadline: Instant,
+    closing: bool,
+    /// Held by the stream, so the follower is counted until it goes.
+    _client: crate::metrics::EventStreamClient,
+    ended: Arc<AtomicBool>,
+}
+
+/// The frame of a ring entry, with its position as `id`.
+fn frame_of(entry: &Arc<Entry>) -> Option<Event> {
+    let event = entry.event.as_ref()?;
+    Some(sse::positioned_event(
+        &entry.position,
+        event.kind(),
+        event.payload(),
+    ))
 }
 
 /// The domain events and the posts as one stream. The domain events end it,

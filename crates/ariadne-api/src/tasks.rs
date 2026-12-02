@@ -398,6 +398,28 @@ pub struct RetryRemoteDependencyRequest {
 /// Both fenced source dependency operations are required for new source references.
 pub const SOURCE_DEPENDENCY_CONTROLS: &str = "source-dependency-controls-v1";
 
+/// The filtered, resumable event stream and the batched read (041, part A).
+pub const LINK_STREAM: &str = "link-stream-v1";
+
+/// The most ids that one `POST /v1/remote-tasks/read` takes (041, rule 10).
+pub const READ_BATCH: usize = 500;
+
+/// Body of `POST /v1/remote-tasks/read`: the tasks a source reads again.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadRemoteTasksRequest {
+    /// 500 ids at most.
+    pub ids: Vec<String>,
+}
+
+/// Answer of `POST /v1/remote-tasks/read`, in the order of the ids asked.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReadRemoteTasksResponse {
+    pub tasks: Vec<TaskDto>,
+    /// The ids that name no task on this daemon.
+    pub missing: Vec<String>,
+}
+
 /// Create user-owned local work with its own saved columns.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

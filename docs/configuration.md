@@ -195,6 +195,11 @@ The daemon checks the status of each host again and again, so
   good answer for 15 seconds, it is `down`, and its `error` says why. An
   `ssh://` host then loses its forward, and the daemon starts a new one with
   the wait above.
+- A host of this version or later sends a link stream with its own load and
+  a frame at least every 5 seconds. While that stream is open, the daemon
+  does not ask the host for `/v1/health`. When the stream sends no frame for
+  15 seconds, the host is `down` with the error `the event stream is
+  silent`. When the stream closes, the health checks start again.
 - An `http://` host or a socket path host is `connecting` at startup. It is
   `ready` on its first good answer. When no good answer comes in 15
   seconds, it is `down` with the reason. A socket path host is checked

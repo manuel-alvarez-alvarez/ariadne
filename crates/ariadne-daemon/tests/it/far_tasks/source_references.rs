@@ -927,6 +927,10 @@ async fn changing_the_host_endpoint_cannot_replace_the_recorded_execution_owner(
     let source = draft(&p, &goal, "Keep worker ownership", &[]).await;
     *p.front.protocol_override.lock().unwrap() =
         Some(json!({"protocol":"remote-tasks-v1","daemon_id":"another-daemon"}));
+    // The source reads the identity of the host once for each `ready` (041,
+    // rule 1): the endpoint now leads to another daemon.
+    go_away(&p).await;
+    back(&p).await;
     p.local
         .error(
             patch_json(

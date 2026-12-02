@@ -14,10 +14,17 @@
 //! On the next `ready`, the worker opens the host's event stream, reads each
 //! far task again, and clears `host_unreachable`. A [`Link`] epoch makes a
 //! return at the same endpoint a next `ready` too.
+//!
+//! A host that lists `link-stream-v1` gets the link of spec 041, part A,
+//! instead ([`link`]): a filtered stream that resumes from a cursor, one
+//! batched read where it cannot, and requests only for the actions that are
+//! due.
 
+mod link;
 mod posts;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ariadne_api::goals::{CreateGoalRequest, GoalDto, LinkedGoalDto};
@@ -64,6 +71,9 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
     // is on the receiver, however late the task runs.
     let events = state.events.subscribe();
     let ctx = Ctx {
+        hosts: state.hosts.clone(),
+        cursors: Arc::default(),
+        ended: Arc::default(),
         store: state.store.clone(),
         events: state.events.clone(),
         sched: state.sched_tx.clone(),
@@ -79,6 +89,14 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
 /// What every worker shares.
 #[derive(Clone)]
 struct Ctx {
+    /// Where a link stream stands in for the health checks of its host.
+    hosts: Hosts,
+    /// The cursor of the link stream of each host, by host name (041, rule
+    /// 7): a new worker of the same host uses it.
+    cursors: Arc<Mutex<HashMap<String, String>>>,
+    /// The legacy linked goals, by host and id, whose end the host took
+    /// (041, rule 18).
+    ended: Arc<Mutex<HashSet<(String, String)>>>,
     store: Store,
     events: crate::bus::EventBus,
     sched: Option<mpsc::UnboundedSender<SchedEvent>>,
@@ -112,18 +130,37 @@ struct Link {
     endpoint: Option<String>,
 }
 
+/// What a local event asks of a worker.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Kick {
+    /// Look at every far task and source reference of the host.
+    All,
+    /// A local task changed: act on it, and on each task of the host that
+    /// depends on it (041, rule 15).
+    Task(String),
+    /// A local goal changed: act on its far tasks and source references on
+    /// the host, and on its linked goal there.
+    Goal(String),
+}
+
 /// One host's worker: its [`Link`], and a nudge to look for far tasks that
 /// are free to start.
 struct Worker {
     ready: watch::Sender<Link>,
-    kick: mpsc::Sender<()>,
+    kick: mpsc::UnboundedSender<Kick>,
+    /// Whether the worker follows a link stream (041): it then gets only
+    /// the events of rule 15.
+    linked: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
 impl Worker {
-    fn kick(&self) {
-        // One nudge waiting is enough: the worker reads every far task.
-        let _ = self.kick.try_send(());
+    fn kick(&self, kick: Kick) {
+        let _ = self.kick.send(kick);
+    }
+
+    fn linked(&self) -> bool {
+        self.linked.load(Ordering::SeqCst)
     }
 }
 
@@ -138,10 +175,14 @@ async fn supervise(ctx: Ctx, hosts: Hosts, mut events: broadcast::Receiver<BusEv
                 DomainEvent::HostUpdated(host) => see(&ctx, &mut workers, &host),
                 // The worker sees its endpoint go, marks its tasks and ends.
                 DomainEvent::HostDeleted(host) => drop(workers.remove(&host.name)),
-                DomainEvent::TaskCreated(_)
-                | DomainEvent::TaskUpdated(_)
-                | DomainEvent::GoalUpdated(_)
-                | DomainEvent::GoalDeleted(_) => workers.values().for_each(Worker::kick),
+                DomainEvent::TaskCreated(task) => {
+                    route_task(&ctx, &workers, &task.id, &task.host).await
+                }
+                DomainEvent::TaskUpdated(update) => {
+                    route_task(&ctx, &workers, &update.task.id, &update.task.host).await;
+                }
+                DomainEvent::GoalUpdated(goal) => route_goal(&ctx, &workers, &goal.id).await,
+                DomainEvent::GoalDeleted(goal) => route_goal(&ctx, &workers, &goal.id).await,
                 _ => {}
             },
             Err(RecvError::Lagged(_)) => {
@@ -153,13 +194,61 @@ async fn supervise(ctx: Ctx, hosts: Hosts, mut events: broadcast::Receiver<BusEv
                 for host in hosts.list() {
                     see(&ctx, &mut workers, &host);
                 }
-                workers.values().for_each(Worker::kick);
+                workers.values().for_each(|worker| worker.kick(Kick::All));
             }
             Err(RecvError::Closed) => break,
         }
     }
     for (_, worker) in workers {
         worker.task.abort();
+    }
+}
+
+/// Send a local task event to the worker of the task's host and of each
+/// host with a task that depends on it (041, rule 15). A worker that follows
+/// no link stream gets every event, as in 037.
+async fn route_task(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str, host: &str) {
+    let mut to: HashSet<String> = HashSet::new();
+    if workers.values().any(Worker::linked) {
+        to.insert(host.to_string());
+        match ctx.store.far_dependents(id).await {
+            Ok(dependents) => to.extend(dependents.into_iter().map(|(_, host)| host)),
+            Err(error) => {
+                warn!(task = id, %error, "cannot read the tasks that depend on a task");
+                workers.values().for_each(|worker| worker.kick(Kick::All));
+                return;
+            }
+        }
+    }
+    for (name, worker) in workers {
+        if !worker.linked() {
+            worker.kick(Kick::All);
+        } else if to.contains(name) {
+            worker.kick(Kick::Task(id.to_string()));
+        }
+    }
+}
+
+/// Send a local goal event to the worker of each host with a far task or a
+/// source reference in the goal (041, rule 15).
+async fn route_goal(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str) {
+    let mut to: HashSet<String> = HashSet::new();
+    if workers.values().any(Worker::linked) {
+        match ctx.store.far_hosts_of_goal(id).await {
+            Ok(hosts) => to.extend(hosts),
+            Err(error) => {
+                warn!(goal = id, %error, "cannot read the hosts of a goal");
+                workers.values().for_each(|worker| worker.kick(Kick::All));
+                return;
+            }
+        }
+    }
+    for (name, worker) in workers {
+        if !worker.linked() {
+            worker.kick(Kick::All);
+        } else if to.contains(name) {
+            worker.kick(Kick::Goal(id.to_string()));
+        }
     }
 }
 
@@ -182,9 +271,24 @@ fn see(ctx: &Ctx, workers: &mut HashMap<String, Worker>, host: &HostDto) {
         return;
     }
     let (ready, ready_rx) = watch::channel(Link { epoch: 0, endpoint });
-    let (kick, kicks) = mpsc::channel(1);
-    let task = tokio::spawn(work(ctx.clone(), host.name.clone(), ready_rx, kicks));
-    workers.insert(host.name.clone(), Worker { ready, kick, task });
+    let (kick, kicks) = mpsc::unbounded_channel();
+    let linked = Arc::new(AtomicBool::new(false));
+    let task = tokio::spawn(work(
+        ctx.clone(),
+        host.name.clone(),
+        ready_rx,
+        kicks,
+        linked.clone(),
+    ));
+    workers.insert(
+        host.name.clone(),
+        Worker {
+            ready,
+            kick,
+            linked,
+            task,
+        },
+    );
 }
 
 /// Why a worker stopped following a host.
@@ -195,13 +299,16 @@ enum Lost {
     Left,
     /// The host's event stream ended, or the host did not answer.
     Stream,
+    /// The host's link stream lost frames: open it again at once.
+    Resync,
 }
 
 async fn work(
     ctx: Ctx,
     host: String,
     mut ready: watch::Receiver<Link>,
-    mut kicks: mpsc::Receiver<()>,
+    mut kicks: mpsc::UnboundedReceiver<Kick>,
+    linked: Arc<AtomicBool>,
 ) {
     loop {
         let Link { epoch, endpoint } = ready.borrow_and_update().clone();
@@ -211,20 +318,35 @@ async fn work(
                 changed = ready.changed() => if changed.is_err() { return },
                 kick = kicks.recv() => if kick.is_none() { return },
             }
+            // The next `ready` looks at every far task: no nudge that waits
+            // adds to it.
+            while kicks.try_recv().is_ok() {}
             continue;
         };
-        let follower = Follower {
+        let mut follower = Follower {
             ctx: &ctx,
             host: &host,
             client: client_for(&endpoint).with_request_timeout(ctx.timeouts.far_call),
             epoch,
             link: ready.clone(),
+            worker_id: None,
         };
-        let lost = follower.follow(epoch, &mut ready, &mut kicks).await;
+        let lost = match follower.agree().await {
+            Agreed::Link => {
+                linked.store(true, Ordering::SeqCst);
+                follower.follow_link(&mut ready, &mut kicks).await
+            }
+            Agreed::Old => {
+                linked.store(false, Ordering::SeqCst);
+                follower.follow(epoch, &mut ready, &mut kicks).await
+            }
+            Agreed::Left => Lost::Left,
+            Agreed::Unanswered => Lost::Stream,
+        };
         ctx.unreachable(&host, true).await;
         match lost {
             Lost::Closed => return,
-            Lost::Left => {}
+            Lost::Left | Lost::Resync => {}
             Lost::Stream => {
                 // The host may still be `ready`: open its stream again after
                 // a wait, unless it changes first.
@@ -274,6 +396,21 @@ struct Follower<'a> {
     /// The epoch this follower follows, and the host's link as it is now.
     epoch: u64,
     link: watch::Receiver<Link>,
+    /// The daemon ID of the host, where it lists `link-stream-v1`: read once
+    /// for each `ready` (041, rule 1).
+    worker_id: Option<String>,
+}
+
+/// What a follower found the host to speak.
+enum Agreed {
+    /// The link of spec 041, part A.
+    Link,
+    /// The stream, health checks and dispatch of spec 037.
+    Old,
+    /// The host left `ready` meanwhile.
+    Left,
+    /// The host did not answer.
+    Unanswered,
 }
 
 impl Follower<'_> {
@@ -298,11 +435,45 @@ impl Follower<'_> {
         self.current().then_some(answer)
     }
 
+    /// Read `GET /v1/remote-tasks/protocol` once for this `ready` (041, rule
+    /// 1). A host that answers `404`, or lists no `link-stream-v1`, speaks
+    /// spec 037.
+    async fn agree(&mut self) -> Agreed {
+        let protocol = self
+            .fenced(
+                self.client
+                    .get_json::<ariadne_api::tasks::RemoteTaskProtocol>(
+                        "/v1/remote-tasks/protocol",
+                    ),
+            )
+            .await;
+        match protocol {
+            None => Agreed::Left,
+            Some(Ok(protocol))
+                if protocol
+                    .capabilities
+                    .iter()
+                    .any(|c| c == ariadne_api::tasks::LINK_STREAM) =>
+            {
+                self.worker_id = Some(protocol.daemon_id);
+                Agreed::Link
+            }
+            Some(Ok(_)) => Agreed::Old,
+            Some(Err(ClientError::Api { status, .. })) if status == StatusCode::NOT_FOUND => {
+                Agreed::Old
+            }
+            Some(Err(error)) => {
+                warn!(host = self.host, %error, "cannot read the protocol of the host");
+                Agreed::Unanswered
+            }
+        }
+    }
+
     async fn follow(
         &self,
         epoch: u64,
         ready: &mut watch::Receiver<Link>,
-        kicks: &mut mpsc::Receiver<()>,
+        kicks: &mut mpsc::UnboundedReceiver<Kick>,
     ) -> Lost {
         // The stream opens before the far tasks are read again, so no change
         // of the host falls between the read and the stream.
@@ -344,6 +515,9 @@ impl Follower<'_> {
                     if kick.is_none() {
                         return Lost::Closed;
                     }
+                    // One pass answers each nudge that waits: it reads every
+                    // far task.
+                    while kicks.try_recv().is_ok() {}
                     retry = self.dispatch_all().await;
                 }
                 _ = sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => {
