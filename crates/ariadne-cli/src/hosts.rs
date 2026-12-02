@@ -412,6 +412,8 @@ const KINDS: &[(&str, Kind)] = &[
     ("task ls", Kind::List),
     ("task retry", Kind::Write),
     ("task update", Kind::Write),
+    ("update check", Kind::ReadOne),
+    ("update install", Kind::Write),
     ("version", Kind::ReadEach),
     ("workflow check", Kind::ReadEach),
     ("workflow create", Kind::Local(SYNCED)),
@@ -471,8 +473,8 @@ pub(crate) async fn run(cli: Cli, local: Arc<Client>, path: &str) -> Result<Exit
         )
         .err());
     }
-    // The local daemon fans a query out itself, under `/v1/hosts/{host}` (037).
-    if path == "query" {
+    // These commands resolve the targets on the controller themselves.
+    if path == "query" || matches!(cli.command, Command::Update { .. }) {
         return crate::run(cli, local).await;
     }
     let kind = kind(path, &cli.command);

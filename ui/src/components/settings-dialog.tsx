@@ -12,6 +12,7 @@ import { toast } from "sonner"
 
 import { DEFAULT_BASE_URL, normalizeBaseUrl } from "@/api"
 import { IconButton } from "@/components/icon-button"
+import { ReleaseUpdates } from "@/components/release-updates"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -140,6 +141,7 @@ export function SettingsDialog({
                 </FieldDescription>
               )}
             </Field>
+            <ReleaseUpdates />
             <p className="text-sm text-muted-foreground">The settings below apply immediately.</p>
             <Field orientation="horizontal">
               <div className="flex-1">

@@ -70,6 +70,7 @@ version = "1.0.0"
 dependencies = [
  "log",
  "objc2-foundation",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-log",

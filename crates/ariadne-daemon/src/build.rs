@@ -81,3 +81,49 @@ impl Build {
         Ok(())
     }
 }
+
+/// Recognize a managed release by the path of the running executable.
+pub(crate) fn release_prefix(root: &std::path::Path) -> Option<String> {
+    use std::path::{Path, PathBuf};
+
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let record = std::fs::read_to_string(root.join("install.env"));
+    let prefix = match record {
+        Ok(record) => {
+            let mut paths = record
+                .lines()
+                .filter_map(|line| line.strip_prefix("ARIADNE_PREFIX="));
+            let path = paths.next()?;
+            if paths.next().is_some() {
+                return None;
+            }
+            PathBuf::from(
+                path.strip_prefix('"')
+                    .and_then(|path| path.strip_suffix('"'))
+                    .unwrap_or(path),
+            )
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let home = PathBuf::from(std::env::var_os("HOME")?);
+            let unit = if cfg!(target_os = "macos") {
+                home.join("Library/LaunchAgents/dev.ariadne.daemon.plist")
+            } else {
+                home.join(".config/systemd/user/ariadned.service")
+            };
+            if !unit.is_file() {
+                return None;
+            }
+            home.join(".local/bin")
+        }
+        Err(_) => return None,
+    };
+    if !prefix.is_absolute()
+        || !prefix.join("ariadne").is_file()
+        || !prefix.join("ariadned").symlink_metadata().ok()?.is_file()
+        || prefix.join("ariadned").canonicalize().ok()? != exe
+    {
+        return None;
+    }
+    let prefix = Path::new(&prefix).to_str()?;
+    (!prefix.chars().any(char::is_control)).then(|| prefix.to_owned())
+}

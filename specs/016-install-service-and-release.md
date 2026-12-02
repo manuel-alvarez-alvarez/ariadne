@@ -1,10 +1,11 @@
 ---
 id: install-service-and-release
 status: current
-updated: 2026-11-25
-areas: [daemon, install, scripts, store, workflows]
+updated: 2026-12-02
+areas: [cli, daemon, install, scripts, store, workflows]
 commits: [affda30b, 7ac6b2e3, 60905e41, b0ab8333, 1bbd6251, d5d971a5, 03f9c8b7]
 tests:
+  - crates/ariadne-cli/tests/update.rs
   - crates/ariadne-daemon/tests/it/portable_config.rs
   - crates/ariadne-daemon/tests/it/shutdown.rs
   - crates/ariadne-daemon/tests/it/tunnel.rs
@@ -276,7 +277,34 @@ Out: what the daemon does once running (009, 012).
     On exit the daemon removes the socket file only while it is still the file it bound, and the pidfile only while it still holds its own pid.
     A daemon started after this one closed its listeners keeps both files.
 
+### Verified release updates
+
+22. `ariadne update check` reports the selected installation, installed version,
+    release repository, and latest stable tag. It distinguishes current versions,
+    missing releases, missing assets, and check errors. The local installation
+    is the default. `--host NAME` selects a host on the controller. An explicit
+    endpoint alone permits a version check and gives manual upgrade guidance.
+23. `ariadne update install` installs a newer stable release on the supported
+    macOS and Linux targets. `--tag` requires the tag found by the check.
+    The local updater uses the prefix and app path in `install.env`. Older
+    installer records can use the release repository recorded by the build.
+    Source and unmanaged installations use their original installation method.
+24. The local updater stages the CLI, daemon, and recorded Desktop app before
+    replacement. GitHub CLI verifies each selected archive against the repository,
+    release workflow, and tag. An asset failure leaves the installed files and
+    admission unchanged. The daemon holds admission until active work drains.
+    The updater releases maintenance after the restarted daemon passes health
+    and version checks. It attempts to restore the previous files on failure.
+    Named SSH hosts use the worker flow in spec 037. Desktop uses spec 015.
+
 ## Acceptance criteria
+
+- Rules 22–23: `update.rs::check_identifies_the_local_installation_without_a_daemon`,
+  `::check_distinguishes_release_results`, and
+  `::direct_endpoint_has_release_information_and_manual_upgrade_guidance`.
+  `scripts/tests/install-linux.sh release` and `source` prove the repository record.
+- Rule 24: `update.rs::verification_failure_preserves_the_install_and_admission`
+  and `::install_waits_for_drain_and_checks_the_restarted_release`.
 
 - Rule 21: a start beside a daemon that answers exits with an error and creates neither database:
   `shutdown.rs::a_start_beside_a_running_daemon_opens_no_database`.

@@ -61,6 +61,7 @@ memory-stats = "1"
 # The machine's CPU, load, memory and swap behind each host's stats (037):
 # the safe read of Mach's host statistics on macOS and of `/proc` on Linux.
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+semver = "1"
 serde = { workspace = true }
 # `raw_value`: the tunnel passes a smee.io delivery body on as smee wrote it (027).
 serde_json = { workspace = true, features = ["raw_value"] }

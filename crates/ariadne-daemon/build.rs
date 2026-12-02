@@ -10,6 +10,10 @@ fn git(args: &[&str]) -> String {
 }
 
 fn main() {
+    println!(
+        "cargo:rustc-env=ARIADNE_RELEASE_TARGET={}",
+        std::env::var("TARGET").unwrap()
+    );
     println!("cargo:rerun-if-env-changed=ARIADNE_RELEASE_REPOSITORY");
     println!("cargo:rerun-if-env-changed=ARIADNE_SOURCE_COMMIT");
     println!(

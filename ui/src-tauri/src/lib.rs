@@ -1,8 +1,10 @@
 //! Tauri shell for Ariadne Desktop.
 //!
 //! The window is a pure REST/SSE client of `ariadned`: everything the UI needs
-//! it gets over HTTP from the daemon's TCP listener, so this shell stays empty
-//! on purpose — no commands, no daemon internals.
+//! it gets over HTTP from the daemon's TCP listener. Release updates use the
+//! installed CLI so Desktop can also check and update its own machine.
+
+mod update;
 
 /// WebKitGTK's DMA-BUF renderer aborts on some Linux systems with
 /// "Could not create default EGL display: EGL_BAD_PARAMETER. Aborting...".
@@ -43,6 +45,7 @@ pub fn run() {
 
     // Windows uses WebView2, and CI does not build this shell on Windows.
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![update::release_update])
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.handle().plugin(

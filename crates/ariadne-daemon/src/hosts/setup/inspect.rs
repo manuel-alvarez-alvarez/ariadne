@@ -322,7 +322,10 @@ if [ -s "$HOME/.claude/.credentials.json" ]; then echo credential-file:claude; f
                         .into(),
                 );
             }
-            BinarySource::Release { repository, tag } => actions.push(format!(
+            BinarySource::Release { repository, tag }
+            | BinarySource::InstalledRelease {
+                repository, tag, ..
+            } => actions.push(format!(
                 "Download and verify release {repository} at {tag} before transfer."
             )),
         }
@@ -552,7 +555,8 @@ impl Hosts {
                 "Ariadne cannot use the selected programs.",
                 manual("install"),
             ),
-            BinarySource::Release { repository, tag } => item(
+            BinarySource::Release { repository, tag }
+            | BinarySource::InstalledRelease { repository, tag, .. } => item(
                 "install".into(),
                 SetupGroup::AriadneInstalls,
                 format!("Download release {tag} of {repository}, verify it, and install it in ~/.local/bin."),

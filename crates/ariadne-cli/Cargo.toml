@@ -46,6 +46,7 @@ rmcp = { version = "3", features = ["server", "transport-io", "macros"] }
 # terminal is (`ioctl(TIOCGWINSZ)`). rustix is the workspace's wrapper over the
 # POSIX calls behind both.
 rustix = { workspace = true }
+semver = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = { workspace = true }
@@ -54,6 +55,7 @@ serde_urlencoded = { workspace = true }
 # macro. The workspace forbids `unsafe_code`, so the `signal(2)` call has to
 # live in a dependency.
 sigpipe = "0.1.3"
+tempfile = "3"
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -65,7 +67,6 @@ axum = { workspace = true }
 # Only to plant the migration row that makes a database a pre-squash one, for
 # the doctor check that reports it.
 sqlx = { workspace = true }
-tempfile = "3"
 # `start_paused`: the console's turn clock is asserted at a minute without
 # waiting one out.
 tokio = { workspace = true, features = ["test-util"] }
