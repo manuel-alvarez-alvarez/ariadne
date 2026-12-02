@@ -602,33 +602,26 @@ it("counts the calls of the whole turn in the status row, also those before the 
   expect(within(row).getByRole("listitem", { name: "Failed calls: 2" })).toBeTruthy()
 })
 
-it("says running with the count where a call runs before the window of the steps", () => {
-  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+it("uses the turn title for a running call before the steps window", () => {
+  const turn = aTurn({
+    state: "running",
+    ended_at: null,
+    answer: [],
+    newest_running_tool_title: "Old long call",
+  })
   const inside = aToolStep(turn.id, { status: "completed", title: "Window call" })
   turn.steps = [inside]
-  turn.segments = [aRun(inside, { steps: 60, completed: 59, running: 1, ended_at: null })]
-  const snapshot = aSnapshot([turn])
-  snapshot.session.status = "running"
-  renderConsole(snapshot, "running")
-  const row = screen.getByRole("region", { name: "Session status" })
-  expect(row.querySelector("[data-row=state]")?.textContent).toMatch(/^running 1 tool\d/)
-})
-
-it("counts a call once where a read and the window both hold it, as the live copy", () => {
-  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
-  const live = aToolStep(turn.id, { status: "running", title: "Live title", ended_at: null })
-  turn.steps = [live]
-  const run = aRun(live, { steps: 1, completed: 0, running: 1, ended_at: null })
+  const run = aRun(inside, { steps: 60, completed: 59, running: 1, ended_at: null })
   turn.segments = [run]
   updateViewState(consoleViewKey("local", "http://127.0.0.1:7676", SESSION_ID), {
-    runReads: { [run.id]: [{ ...live, title: "Stale title" }] },
+    runReads: { [run.id]: [aToolStep(turn.id, { status: "running", title: "Stale title" })] },
   })
   const snapshot = aSnapshot([turn])
   snapshot.session.status = "running"
   renderConsole(snapshot, "running")
   const row = screen.getByRole("region", { name: "Session status" })
   expect(row.querySelector("[data-row=state]")?.textContent).toMatch(
-    /^running 1 tool · Live title\d/,
+    /^running 1 tool · Old long call\d/,
   )
 })
 

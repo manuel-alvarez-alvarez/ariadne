@@ -1399,20 +1399,7 @@ function TrajectoryPane({
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
   const strip = stripSubagents(state)
-  // The steps the console holds: those it read before the window of the turn, then the window.
-  const readRuns = readViewState(key).runReads
-  const calls = [
-    ...(runningTurn?.segments.flatMap((segment) =>
-      segment.type === "run" ? (readRuns[segment.id] ?? []) : [],
-    ) ?? []),
-    ...(runningTurn ? (state.pages[runningTurn.id]?.steps ?? []) : []),
-    ...(runningTurn?.steps ?? []),
-  ].filter(
-    // A call in both a read and the window counts once, as the live copy.
-    (step, at, all): step is Extract<(typeof all)[number], { type: "tool_call" }> =>
-      step.type === "tool_call" && all.findLastIndex((one) => one.id === step.id) === at,
-  )
-
+  const calls = (runningTurn?.steps ?? []).filter((step) => step.type === "tool_call")
   const working = calls.filter((step) => step.status === "running" || step.status === "pending")
   // The runs count the calls before the window of the steps too.
   const runsOf = (count: (run: Extract<TurnDto["segments"][number], { type: "run" }>) => number) =>
@@ -1669,7 +1656,7 @@ function TrajectoryPane({
           running
             ? {
                 tools: workingCalls,
-                tool: working.at(-1)?.title,
+                tool: runningTurn?.newest_running_tool_title ?? working.at(-1)?.title,
                 seconds: elapsedSeconds(startedAt, now),
               }
             : undefined

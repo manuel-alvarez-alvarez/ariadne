@@ -140,7 +140,7 @@ fn waiting(view: &View) -> bool {
 /// `running <N tools · title>`: how many calls of the turn have not ended and
 /// the title of the newest, else `thinking`; else the status of the session.
 /// The calls of the running turn that failed count apart.
-fn state_of(view: &View, held: &[&StepDto]) -> State {
+fn state_of(view: &View) -> State {
     let session = view.session();
     // Once a snapshot came, a turn runs only where the trajectory names it.
     let busy = session.running_turn_id.is_some();
@@ -152,21 +152,7 @@ fn state_of(view: &View, held: &[&StepDto]) -> State {
     let clock = running
         .filter(|_| busy)
         .and_then(|turn| took(&turn.started_at, None));
-    // The steps the console holds: those it read before the window of the
-    // turn, then the window, oldest first.
-    let steps: Vec<&StepDto> = running
-        .map(|turn| {
-            held.iter()
-                .copied()
-                .filter(|step| {
-                    !turn.steps.iter().any(|live| {
-                        crate::trajectory::step_id(live) == crate::trajectory::step_id(step)
-                    })
-                })
-                .chain(turn.steps.iter())
-                .collect()
-        })
-        .unwrap_or_default();
+    let steps = running.map_or(&[][..], |turn| turn.steps.as_slice());
     let failed = running.map_or(0, |turn| {
         let seen = steps
             .iter()
@@ -211,9 +197,10 @@ fn state_of(view: &View, held: &[&StepDto]) -> State {
                 "running",
                 Some(tools_said(
                     all,
-                    working
-                        .last()
-                        .and_then(|newest| newest.lines().next())
+                    running
+                        .and_then(|turn| turn.newest_running_tool_title.as_deref())
+                        .or_else(|| working.last().map(|title| title.as_str()))
+                        .and_then(|title| title.lines().next())
                         .unwrap_or_default(),
                 )),
             ),
@@ -436,7 +423,6 @@ pub(super) fn model_of(session: &SessionStateDto, stored: Option<&str>) -> Optio
 /// row.
 pub(super) fn state_row(
     view: Option<&View>,
-    held: &[&StepDto],
     stored_model: Option<&str>,
     said: Option<&str>,
     alone: bool,
@@ -452,7 +438,7 @@ pub(super) fn state_row(
     let Some(view) = view else {
         return compose(Vec::new(), Some(u8::MAX), width);
     };
-    let state = state_of(view, held);
+    let state = state_of(view);
     let mut facts = vec![
         Fact::new(7, state.mark, state.style),
         Fact::new(6, state.word, state.word_style).after(" "),

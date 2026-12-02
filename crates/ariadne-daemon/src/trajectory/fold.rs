@@ -30,9 +30,9 @@ use ariadne_store::{EventHead, SessionDisplayState};
 
 use super::read::{READ_EVENTS, Whole, choose};
 use super::steps::{
-    append_text, apply_display, blocks_of, brief_of, commands_of, content_of, is_terminal, lane_of,
-    locations_of, merge_call, merge_call_facts, new_call, permission_options, status_of, step_id,
-    string_at, subagent_ref, subject_of, text_step,
+    UNNAMED_TOOL, append_text, apply_display, blocks_of, brief_of, commands_of, content_of,
+    display_title, is_terminal, lane_of, locations_of, merge_call, merge_call_facts, new_call,
+    permission_options, status_of, step_id, string_at, subagent_ref, subject_of, text_step,
 };
 
 /// How many errors a turn's `attention` holds, the newest first: a screen of
@@ -177,6 +177,8 @@ pub(crate) struct Lane {
     /// The status of each call step. A reused ACP call id opens a new step,
     /// and the step before it keeps its own status here.
     statuses: HashMap<String, ToolCallStatus>,
+    /// Titles of active calls, including those outside the steps held by a read.
+    running_titles: HashMap<String, String>,
     /// The segments before the oldest of the newest `SHOWN` entries, as one
     /// leading run: `segments[..cut]`, counted and timed as a whole.
     cut: usize,
@@ -475,6 +477,9 @@ impl Lane {
 
     /// The call step `step` is now in `status`.
     fn set_status(&mut self, step: &str, status: ToolCallStatus) {
+        if !matches!(status, ToolCallStatus::Running | ToolCallStatus::Pending) {
+            self.running_titles.remove(step);
+        }
         let old = self.statuses.insert(step.to_string(), status);
         if old == Some(status) {
             return;
@@ -2098,6 +2103,20 @@ impl Fold {
         // another step.
         if let Some(status) = lane.calls.get(&call_id).map(|call| call.status) {
             lane.set_status(&target, status);
+            if matches!(status, ToolCallStatus::Running | ToolCallStatus::Pending) {
+                let title = lane
+                    .running_titles
+                    .entry(target.clone())
+                    .or_insert_with(|| UNNAMED_TOOL.into());
+                if let Some(newest) = input
+                    .facts
+                    .title
+                    .as_deref()
+                    .filter(|title| *title != UNNAMED_TOOL)
+                {
+                    *title = display_title(newest);
+                }
+            }
         }
         if target != input.id && input.stored {
             lane.touch(&target, input.id, input.created_at);
@@ -2859,6 +2878,17 @@ impl Turn {
             started_at: self.started_at.clone(),
             ended_at: self.ended_at.clone(),
             activity: main.activity(),
+            newest_running_tool_title: if self.state == TurnState::Running
+                && !main.running_titles.is_empty()
+            {
+                main.openers
+                    .iter()
+                    .rev()
+                    .find_map(|opener| main.running_titles.get(&opener.step))
+                    .cloned()
+            } else {
+                None
+            },
             steps: Vec::new(),
             earlier_steps: 0,
             attention: waits
@@ -3534,6 +3564,37 @@ mod tests {
             panic!("{:?}", turn.steps.last());
         };
         assert_eq!(last.tool_call_id, format!("call-{}", STEP_WINDOW + 9));
+    }
+
+    #[test]
+    fn a_running_turn_names_its_newest_running_tool_before_the_steps_window() {
+        let mut s = Session::new();
+        s.prompt("Read everything");
+        s.call("earlier", "read", "running", "earlier.rs");
+        for n in 0..STEP_WINDOW {
+            s.call(&format!("call-{n}"), "read", "completed", "a.rs");
+        }
+        let snapshot = s.fold.snapshot(0, 20, None);
+        let turn = &snapshot.turns[0];
+        assert_eq!(turn.earlier_steps, 1);
+        assert_eq!(turn.newest_running_tool_title.as_deref(), Some("Edit"));
+
+        for (status, expected) in [("running", "Run tests"), ("completed", "Edit")] {
+            let (_, ops) = s.event(
+                if status == "running" {
+                    "pre_tool_use"
+                } else {
+                    "post_tool_use"
+                },
+                json!({"tool_name": "Run tests",
+                       "acp": {"toolCallId": "newest", "status": status}}),
+            );
+            assert!(ops.iter().any(|op| matches!(
+                op,
+                TrajectoryOpDto::TurnUpsert { turn }
+                    if turn.newest_running_tool_title.as_deref() == Some(expected)
+            )));
+        }
     }
 
     /// A pending permission, an open question and an error stay in the

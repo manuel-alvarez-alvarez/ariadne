@@ -3350,6 +3350,24 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_cold_read_names_a_running_tool_before_the_steps_window() {
+        let (store, session, _dir) = session().await;
+        prompt(&store, &session).await;
+        let old = call(&store, &session, "old", "read", "running").await;
+        for n in 0..super::STEP_WINDOW {
+            call(&store, &session, &format!("c{n}"), "read", "completed").await;
+        }
+
+        let read = read_turns(&store, &session, None, 20, None, super::READ_EVENTS)
+            .await
+            .unwrap();
+        let snapshot = folded(&session, read).snapshot(0, 20, None);
+        let turn = &snapshot.turns[0];
+        assert!(!turn.steps.iter().any(|step| step_id(step) == old));
+        assert_eq!(turn.newest_running_tool_title.as_deref(), Some("Edit"));
+    }
+
     /// Twenty closed turns of 25 messages and 20 warnings each, read with
     /// the budget of a read: each turn the read shows holds its whole
     /// `shown`, the plan and the subagent load, and a warm snapshot of the
