@@ -152,7 +152,7 @@ impl Follower<'_> {
         // The cursor stays before a held frame, so this connection sends it
         // again: the hold goes, and a frame that still finds no task holds
         // anew.
-        self.ctx.holds.lock().unwrap().remove(self.host);
+        let dropped = self.ctx.holds.lock().unwrap().remove(self.host);
         let link = loop {
             let frame = next_frame(self.host, stream).await?;
             guard.beat();
@@ -198,6 +198,34 @@ impl Follower<'_> {
         self.advance(&link.cursor, true);
         for frame in &kept {
             self.pass_frame(frame);
+        }
+        // A stream that did not resume sent no held frame again: the sends
+        // of the hold that are still under way keep their tasks stale until
+        // they end (rule 11).
+        if !link.resumed
+            && let Some(dropped) = dropped
+        {
+            let under_way: Vec<String> = {
+                let sending = self.ctx.sending.lock().unwrap();
+                dropped
+                    .tasks
+                    .into_iter()
+                    .filter(|task| sending.contains_key(&(self.host.to_string(), task.clone())))
+                    .collect()
+            };
+            if !under_way.is_empty() {
+                self.ctx
+                    .holds
+                    .lock()
+                    .unwrap()
+                    .entry(self.host.to_string())
+                    .or_insert_with(|| super::Hold {
+                        position: None,
+                        tasks: Default::default(),
+                    })
+                    .tasks
+                    .extend(under_way);
+            }
         }
         // Fresh, but for the tasks of the sends whose frames are held again.
         let held: Vec<String> = self
@@ -308,34 +336,48 @@ impl Follower<'_> {
         let Some(position) = position else {
             return Ok(());
         };
-        let sends: Vec<String> = self
-            .ctx
-            .sending
-            .lock()
-            .unwrap()
-            .keys()
-            .filter(|(host, _)| host == self.host)
-            .map(|(_, task)| task.clone())
-            .collect();
-        if sends.is_empty() {
-            return Ok(());
-        }
+        // Under the lock of the sends: a send that ends meanwhile is either
+        // still in the hold it ends, or not in it at all.
         let added: Vec<String> = {
-            let mut holds = self.ctx.holds.lock().unwrap();
-            let hold = holds
-                .entry(self.host.to_string())
-                .or_insert_with(|| super::Hold {
-                    position: position.to_string(),
-                    tasks: Default::default(),
-                });
-            sends
-                .into_iter()
-                .filter(|task| hold.tasks.insert(task.clone()))
-                .collect()
+            let sending = self.ctx.sending.lock().unwrap();
+            let sends: Vec<String> = sending
+                .keys()
+                .filter(|(host, _)| host == self.host)
+                .map(|(_, task)| task.clone())
+                .collect();
+            if sends.is_empty() {
+                Vec::new()
+            } else {
+                let mut holds = self.ctx.holds.lock().unwrap();
+                let hold = holds
+                    .entry(self.host.to_string())
+                    .or_insert_with(|| super::Hold {
+                        position: None,
+                        tasks: Default::default(),
+                    });
+                if hold.position.is_none() {
+                    hold.position = Some(position.to_string());
+                }
+                sends
+                    .into_iter()
+                    .filter(|task| hold.tasks.insert(task.clone()))
+                    .collect()
+            }
         };
-        for task in added {
+        for task in &added {
             store
-                .set_far_task_unreachable(&task, true)
+                .set_far_task_unreachable(task, true)
+                .await
+                .map_err(local_store)?;
+        }
+        // A send that ended between the first look and the hold recorded
+        // its task: write the frame to it.
+        if let Some(task) = store
+            .far_task_by_far_id(self.host, &far.id)
+            .await
+            .map_err(local_store)?
+        {
+            self.write(&task.id, far, fresh)
                 .await
                 .map_err(local_store)?;
         }
@@ -467,7 +509,7 @@ impl Follower<'_> {
         };
         // Not past a held frame: the replay sends it again.
         if let Some(hold) = self.ctx.holds.lock().unwrap().get(self.host)
-            && let Some((held_boot, held)) = parse(&hold.position)
+            && let Some((held_boot, held)) = hold.position.as_deref().and_then(parse)
             && held_boot == boot
             && seq >= held
         {
@@ -632,7 +674,19 @@ impl Follower<'_> {
                     self.act_on_far_task(&task, again).await?;
                     self.recover_sends(Sends::Task(id), again).await?;
                 }
-                Ok(_) | Err(ariadne_store::StoreError::NotFound { .. }) => {}
+                Ok(_) => {}
+                // Deleted here: a send of it under way is over.
+                Err(ariadne_store::StoreError::NotFound { .. }) => {
+                    let sending = self
+                        .ctx
+                        .sending
+                        .lock()
+                        .unwrap()
+                        .contains_key(&(self.host.to_string(), id.to_string()));
+                    if sending {
+                        self.send_ended(id).await;
+                    }
+                }
                 Err(_) => retry(again),
             },
             Err(_) => retry(again),
@@ -734,8 +788,14 @@ impl Follower<'_> {
             .map(|((_, task), linked)| (task.clone(), linked.clone()))
             .collect();
         for (task_id, linked) in sending {
-            let Ok(task) = store.get_task(&task_id).await else {
-                continue;
+            let task = match store.get_task(&task_id).await {
+                Ok(task) => task,
+                // Deleted here, with its goal: no send of it comes again.
+                Err(ariadne_store::StoreError::NotFound { .. }) => {
+                    self.send_ended(&task_id).await;
+                    continue;
+                }
+                Err(_) => continue,
             };
             let goal_id = task.goal_id.clone().unwrap_or_default();
             let ours = match sends {

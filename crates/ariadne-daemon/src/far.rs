@@ -94,8 +94,11 @@ type HostTask = (String, String);
 
 /// Frames that a link stream holds for a replay (041, rules 7 and 11).
 struct Hold {
-    /// The ring position of the first frame held.
-    position: String,
+    /// The ring position of the first frame held. `None` where the replay
+    /// could not send it again (a new boot, or out of the ring): the send
+    /// that ends records the host's task as it is then, from its own look
+    /// for what the host made.
+    position: Option<String>,
     /// The local tasks whose send under way may have made the task of a
     /// held frame. They stay stale until the replay writes the frames.
     tasks: HashSet<String>,
@@ -1078,29 +1081,35 @@ impl Follower<'_> {
     /// the task stays stale until the replay. Else the task is no longer
     /// stale on account of the send.
     async fn send_ended(&self, task_id: &str) {
-        self.ctx
-            .sending
-            .lock()
-            .unwrap()
-            .remove(&(self.host.to_string(), task_id.to_string()));
-        let held = {
+        // Under the lock of the sends: a frame that holds for the sends
+        // under way sees this send either under way or over, not between.
+        let fresh = {
+            let mut sending = self.ctx.sending.lock().unwrap();
+            sending.remove(&(self.host.to_string(), task_id.to_string()));
             let mut holds = self.ctx.holds.lock().unwrap();
             match holds.get_mut(self.host) {
-                Some(hold) => {
-                    let held = hold.tasks.remove(task_id);
-                    if held && hold.tasks.is_empty() {
-                        self.ctx
-                            .reopen
-                            .lock()
-                            .unwrap()
-                            .insert(self.host.to_string());
+                Some(hold) if hold.tasks.contains(task_id) => {
+                    hold.tasks.remove(task_id);
+                    let carried = hold.position.is_none();
+                    if hold.tasks.is_empty() {
+                        if carried {
+                            holds.remove(self.host);
+                        } else {
+                            self.ctx
+                                .reopen
+                                .lock()
+                                .unwrap()
+                                .insert(self.host.to_string());
+                        }
                     }
-                    held
+                    // A carried hold has no frame to replay: the send wrote
+                    // the task as the host has it now.
+                    carried
                 }
-                None => false,
+                _ => true,
             }
         };
-        if !held
+        if fresh
             && self.current()
             && let Err(error) = self
                 .ctx

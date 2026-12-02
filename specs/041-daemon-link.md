@@ -470,7 +470,9 @@ marks of its part. The last of the three build tasks to land also sets
   `::a_change_during_the_replay_is_sent_once_and_in_order`,
   `::a_burst_past_the_bus_capacity_keeps_the_ring`,
   `::a_frame_before_a_held_send_answer_is_kept`,
-  `::a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay`
+  `::a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay`,
+  `::a_held_send_stays_stale_across_a_stream_that_did_not_resume`,
+  `::a_deleted_task_releases_its_hold`
   and `::a_refused_send_with_an_active_goal_holds_nothing_back`. The ring:
   `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
   `crates/ariadne-daemon/src/link.rs`.

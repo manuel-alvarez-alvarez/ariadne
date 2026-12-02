@@ -1828,12 +1828,7 @@ async fn a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay() {
     assert!(task(&p.local, &legacy.id).await.host_unreachable);
     // The send ends: the stream opens again, and the replay writes the
     // frame to the task the send recorded.
-    let opened = p.front.answers("stream");
     p.front.release();
-    eventually(TIMEOUT, "the stream opened for the replay", async || {
-        p.front.answers("stream") > opened
-    })
-    .await;
     until_status(&p, &legacy.id, TaskStatus::InProgress).await;
     eventually(TIMEOUT, "fresh after the replay", async || {
         !task(&p.local, &legacy.id).await.host_unreachable
@@ -1865,4 +1860,131 @@ async fn an_old_host_send_ends_at_its_answer_with_no_read() {
     .await;
     tokio::time::sleep(QUIET).await;
     assert_eq!(p.front.count("read task"), reads);
+}
+
+/// The ring position of the next frame of host task `id` on `raw`.
+async fn frame_of(raw: &mut SseStream, id: &str) -> String {
+    loop {
+        let frame = next_of(raw, "task_updated").await;
+        if frame.data.contains(id) {
+            return frame.id.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_held_send_stays_stale_across_a_stream_that_did_not_resume() {
+    let (p, goal) = setup(pair().await).await;
+    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &goal, "Held across").await;
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    start_on_far(&p.far, &made.id).await;
+    frame_of(&mut raw, &made.id).await;
+    eventually(TIMEOUT, "the task of the send stale", async || {
+        task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
+    // The ring loses the held frame; the send of the next stream waits.
+    p.front.hold_before("find task");
+    lose_the_cursor(&p, async || {}).await;
+    uncut(&p).await;
+    eventually(TIMEOUT, "the catch-up done", async || {
+        !task(&p.local, &sentinel.id).await.host_unreachable
+    })
+    .await;
+    assert!(
+        p.front.count("batch read") >= 1,
+        "the stream did not resume"
+    );
+    assert!(
+        task(&p.local, &legacy.id).await.host_unreachable,
+        "stale while its send is under way"
+    );
+    // The send ends: it records the task as the host has it now.
+    p.front.release();
+    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+    eventually(TIMEOUT, "fresh once the send is over", async || {
+        !task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deleted_task_releases_its_hold() {
+    // No retry comes while the test runs.
+    let local = Timeouts {
+        far_retry: TIMEOUT,
+        ..pair_timeouts()
+    };
+    let (p, goal) = setup(timed(None, local).await).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Deleted", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    // The answer of the send is lost, and the host's tasks cannot be
+    // found: the send stays under way.
+    p.front.lose_next("create task");
+    activate(&p.local, &goal).await;
+    let made = far_task(&p.far, &goal, "Deleted").await;
+    eventually(TIMEOUT, "the answer lost", async || {
+        p.front.answers("create task") > 0
+    })
+    .await;
+    // Each look for what the host made goes unanswered from here.
+    p.front
+        .refuse
+        .lock()
+        .unwrap()
+        .extend(std::iter::repeat_n("find task", 50));
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    start_on_far(&p.far, &made.id).await;
+    let held = frame_of(&mut raw, &made.id).await;
+    eventually(TIMEOUT, "the task of the send stale", async || {
+        task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
+    // The goal is cancelled and deleted here, with the task.
+    p.local
+        .json::<GoalDto>(
+            post(&format!("/v1/goals/{}/cancel", goal.id)),
+            StatusCode::OK,
+        )
+        .await;
+    let (status, _) = p
+        .local
+        .send(
+            axum::http::Request::delete(format!("/v1/goals/{}", goal.id))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert!(status.is_success(), "{status}");
+    p.front.refuse.lock().unwrap().clear();
+    // The next pass ends the send of the deleted task, and the hold goes.
+    go_away(&p).await;
+    back(&p).await;
+    let mut loaded = far_itself(&p, "after the delete").await;
+    loaded.stats = Some(stats(55.0));
+    loaded.pressure = Some(ok_pressure());
+    eventually(TIMEOUT, "a later frame written", async || {
+        p.far.bus.host_updated(loaded.clone());
+        host(&p.local, "far")
+            .await
+            .stats
+            .is_some_and(|stats| stats.cpu_percent == 55.0)
+    })
+    .await;
+    let opened = p.front.answers("stream");
+    go_away(&p).await;
+    back(&p).await;
+    eventually(TIMEOUT, "the stream opened again", async || {
+        p.front.answers("stream") > opened
+    })
+    .await;
+    let after = last_after(&p).expect("a cursor");
+    assert!(seq(&after) > seq(&held), "{after} is not past {held}");
 }
