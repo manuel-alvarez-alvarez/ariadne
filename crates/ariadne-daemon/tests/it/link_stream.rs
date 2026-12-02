@@ -1248,8 +1248,17 @@ async fn part_a_works_on_a_host_without_the_digest_and_the_fleet_routes() {
 
 #[tokio::test]
 async fn a_stream_that_opens_again_in_the_same_ready_agrees_once() {
-    let (p, goal) = setup(pair().await).await;
+    // The fleet pusher of part C reads the protocol too. A host without the
+    // fleet route stops it after its first push, until the next `ready`.
+    let p = pair_setup(false).await;
+    p.front.absent.lock().unwrap().push("fleet");
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    let (p, goal) = setup(p).await;
     draft(&p, &goal, "Agreed", &[]).await;
+    eventually(TIMEOUT, "the fleet push refused", async || {
+        p.front.count("fleet") > 0
+    })
+    .await;
     let agreed = p.front.count("protocol");
     let opened = p.front.answers("stream");
     cut(&p).await;
