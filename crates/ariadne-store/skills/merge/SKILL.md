@@ -30,8 +30,9 @@ Use `pr-babysit` when the task lands through a request.
    Take the subject from the repository's commit convention. Write a body of
    up to three sentences on what changed and why. Write no other line.
    Where the squash commit fails, restore the noted revision with
-   `git reset --soft <noted revision>`. Then return the work, with the
-   cause as the return report.
+   `git reset --soft <noted revision>`. For a hook failure, follow
+   `Where a failure goes`. For any other commit failure, return the work
+   with the cause as the return report.
 
    Done when one commit holds the task.
 4. Run `git diff --stat <upstream> HEAD`. It names only files of the task.
