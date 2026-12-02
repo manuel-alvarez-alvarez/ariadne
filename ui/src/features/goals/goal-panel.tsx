@@ -18,7 +18,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import { useRef, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { ApiError, type GoalDto, type Host } from "@/api"
 import { CopyableId, CopyableIdMenu } from "@/components/copyable-id"
@@ -47,7 +47,7 @@ import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { goalCopyEntries } from "@/lib/clipboard"
 import { folderName } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { paths, taskPanelTo, usePanelSessionNavigation } from "@/routes/paths"
+import { paths, taskPanelFrom, usePanelSessionNavigation } from "@/routes/paths"
 import { GoalActions } from "./goal-actions"
 import { GoalSessions, GoalSessionView } from "./goal-sessions"
 import { GoalTasks } from "./goal-tasks"
@@ -162,6 +162,8 @@ function GoalView({
   onDeleted: () => void
 }) {
   const [search, setSearch] = useSearchParams()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
   const [newTaskOpen, setNewTaskOpen] = useState(false)
   const tab = TABS.find((value) => value === search.get("tab")) ?? DEFAULT_TAB
   // The two counted tabs, on the very keys their own tabs read, so the numbers
@@ -291,7 +293,7 @@ function GoalView({
         // Replaced rather than pushed — the task's panel takes this goal's
         // place in the pane, not a step stacked over it.
         onCreated={(task) =>
-          setSearch(taskPanelTo(search, task.id, host).search, { replace: true })
+          void navigate(taskPanelFrom(pathname, search, task.id, host), { replace: true })
         }
       />
     </>

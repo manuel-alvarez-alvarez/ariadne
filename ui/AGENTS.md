@@ -751,6 +751,39 @@ redirects onto the board with the panel open.
 The pane defaults to an overlay. Explicit pinning reserves its width through
 `InspectorLayoutContext` in the shell without moving or remounting its content.
 Pinned mode removes the scrim and Tab trap; nested dialogs remain modal.
+
+Keep these pin rules (spec 015, "Behavior"). Each test path is under `src/`.
+
+- Keep the pin in the shell, in `InspectorLayoutContext`. `DetailPanels` forgets
+  it when no pane is open (`components/pinned-navigation.test.tsx::keeps the pin
+  from goal to task, back by the breadcrumb, and from row to row`, `::closes a
+  carried panel in place, and opens the next one as an overlay`).
+- Build a link that keeps a pinned panel with `carriedPanelSearch`. The sidebar
+  and the Forge tabs use it (`components/pinned-navigation.test.tsx::carries a
+  pinned goal panel to every entry of the sidebar`, `::carries a pinned task
+  panel to each screen the sidebar opens, on the same tab`).
+- Return each panel bare from `DetailPanels`, so a carried one stays mounted
+  (`components/pinned-navigation.test.tsx::keeps a console draft and the
+  focus-return target of a pinned session panel`).
+- Read the open panel with `shownPanel`, not with a param name of your own
+  (`routes/paths.test.ts::reads no panel from the sessions screen's filters`,
+  `features/command-palette/command-palette.test.tsx::acts on the goal and the
+  task of a panel carried onto the sessions screen`).
+- Send an unpinned `?goal=` link from another screen to the board. Keep a pinned
+  goal panel, or one the pane already holds, where it is
+  (`components/pinned-navigation.test.tsx::keeps a pinned goal panel open on
+  every screen, and keeps it there once unpinned`, `::still sends an unpinned
+  goal link followed from another screen to the board`).
+- Rewrite the entry on close where it was pushed over a pinned pane
+  (`useCloseOutright`; `components/pinned-navigation.test.tsx::still closes a
+  carried panel in place once it is unpinned`,
+  `routes/panel-history.test.ts::rewrites the entry in place where the one behind
+  holds a panel too`).
+- Give a screen's own tab a param other than `?tab=`, which is a panel's. The
+  Permissions screen uses `?section=`
+  (`components/pinned-navigation.test.tsx::keeps a carried panel's tab apart from
+  the Permissions screen's tab`).
+
 The pane floats over the screen at the window's right edge by default, so `<main>` keeps
 its full width and layout behind it; the shell mounts `DetailPanels` outside
 its row, and a scrim's click closes it the same as the close button does. See
@@ -770,9 +803,22 @@ two things: there `?goal=` and `?task=` are what the *list* is narrowed to — t
 daemon's own filters on `GET /v1/sessions`, shown as a chip above the table —
 so `#/sessions?goal=<id>` is every agent that has run for one goal rather than
 a redirect to that goal's panel. Nothing but the session panel opens over that
-screen, and the Context column links to those filters instead of to a panel;
-the work itself is one step further on, from the session panel's own Goal and
-Task links. See `src/features/sessions/filters.ts`.
+screen from its own params, and the Context column links to those filters
+instead of to a panel; the work itself is one step further on, from the session
+panel's own Goal and Task links. See `src/features/sessions/filters.ts`.
+
+A pinned goal or task panel that the sidebar carries there also shows. Name it
+with `?panel_goal=` or `?panel_task=`, which filter nothing
+(`components/pinned-navigation.test.tsx::shows a carried goal panel on Sessions
+without filtering the list by it`, `routes/paths.test.ts::names a goal or task
+panel apart from the sessions screen's filters, both ways`). Keep the filter
+links as they are (`components/pinned-navigation.test.tsx::narrows Sessions by
+the filter in its own link, opening no panel`). Open a task from there with
+`taskPanelFrom`
+(`features/goals/goal-panel-carried.test.tsx::opens a task made in a goal panel
+on Sessions on the board, filtering nothing`). Close such a panel as `carried`,
+which leaves the filters (`routes/panel-history.test.ts::takes a panel off the
+sessions screen and leaves its filters`).
 
 That exception is why the helpers that open a panel take the screen they are
 opened **from**: `taskPanelFrom(pathname, …)` lands on the board from the

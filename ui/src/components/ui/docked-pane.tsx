@@ -6,6 +6,8 @@
  * button expands it to near-fullscreen, centered like a dialog, and a second
  * press collapses it back to its docked width; the resize handle hides while
  * it is expanded, and the choice is forgotten the next time the pane opens.
+ * The pin is the shell's (`inspector-layout-context.ts`), so a panel that
+ * replaces another finds it as it was.
  */
 
 import { Maximize2Icon, Minimize2Icon, PinIcon, XIcon } from "lucide-react"
@@ -60,7 +62,8 @@ export function DockedPane({
   ...props
 }: ComponentProps<"div"> & { onClose: () => void }) {
   const layout = useContext(InspectorLayoutContext)
-  const [pinned, setPinned] = useState(false)
+  const pinned = layout?.pinned ?? false
+  const reserve = layout?.reserve
   const titleId = useId()
   const [expanded, setExpanded] = useState(false)
   const focused = useRef<{ pane: HTMLDivElement; control: Element } | null>(null)
@@ -104,9 +107,9 @@ export function DockedPane({
   const width = clamp(dragWidth ?? savedWidth)
 
   useEffect(() => {
-    layout?.reserve(split ? width : 0)
-    return () => layout?.reserve(0)
-  }, [layout, split, width])
+    reserve?.(split ? width : 0)
+    return () => reserve?.(0)
+  }, [reserve, split, width])
 
   useEffect(() => {
     // A narrow window restores the overlay trap without remounting content.
@@ -181,7 +184,7 @@ export function DockedPane({
               aria-label={pinned ? "Unpin inspector" : "Pin inspector"}
               title={pinned ? "Unpin inspector" : "Pin inspector"}
               aria-pressed={pinned}
-              onClick={() => setPinned((value) => !value)}
+              onClick={() => layout?.setPinned(!pinned)}
             >
               <PinIcon />
             </Button>

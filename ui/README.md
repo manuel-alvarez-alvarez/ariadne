@@ -224,6 +224,9 @@ Select **Unpin inspector** to restore the overlay. Expansion also uses the
 overlay. Narrow windows use the overlay automatically. Collapsing or widening
 restores your pin choice until you close the inspector. These mode changes
 preserve the current selection, history, console draft, and transcript position.
+
+A pinned inspector stays open when you select another screen in the sidebar.
+It stays pinned until you close it. On Sessions, it does not filter the list.
 See [the desktop specification](../specs/015-desktop-app.md) for the layout rules.
 
 ## Find text in a console

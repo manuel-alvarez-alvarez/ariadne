@@ -10,6 +10,7 @@ tests:
   - ui/src/features/**/*.browser.test.tsx
   - ui/src/features/**/*.test.ts
   - ui/src/routes/**/*.test.tsx
+  - ui/src/routes/**/*.test.ts
   - ui/src/api/**/*.test.ts
   - ui/src/api/**/*.test.tsx
   - ui/src/events/**/*.test.ts
@@ -85,9 +86,32 @@ Out: the daemon endpoints themselves (012).
    Pinned resizing leaves at least 48rem for the sidebar and overview.
    Unpinning, expansion, or a window narrower than 72rem restores the overlay.
    Collapsing or widening restores the explicit pin choice for this inspector.
-   Closing forgets that choice. Mode changes keep the same content mounted,
-   without URL or history writes, preserving drafts, transcript position and
-   the original focus-return target.
+   Mode changes keep the same content mounted, without URL or history writes,
+   preserving drafts, transcript position and the original focus-return target.
+   The pin lasts until the pane closes. It stays when one panel replaces
+   another in the open pane: a task replaces its goal, the breadcrumb brings
+   the goal back, or one row replaces another. Closing forgets the pin. The
+   next pane opens as an overlay.
+   A pinned pane follows the left sidebar. A sidebar entry opens its screen
+   with the same panel open and pinned. The link takes the panel's own params:
+   `?pr=`, `?task=`, `?goal=` or `?session=`, with `?tab=`, `?session=` and
+   `?host=`. It takes no filter of the screen it leaves. A panel of the same
+   entity stays mounted, with its drafts, transcript position and focus-return
+   target. A Forge tab takes a pinned panel along in the same way. An unpinned
+   pane does not follow: the sidebar link opens the bare screen.
+   A pinned goal panel stays open on every screen. Unpinning it there leaves
+   it on that screen as an overlay. An unpinned `?goal=` link from another
+   screen still goes to the goals board.
+   On the sessions screen, `?panel_goal=` and `?panel_task=` name a carried
+   goal or task panel. They filter nothing. `?goal=` and `?task=` stay the
+   list's filters. A session picked from the list replaces the carried panel.
+   A task picked inside a carried goal panel opens on the goals board and
+   takes that panel's history entry. The command palette acts on a carried
+   panel's goal or task.
+   Close closes a pinned pane outright. A sidebar link or a row beside the
+   pinned pane can push an entry over it. Close rewrites such an entry and
+   does not step back to the earlier panel. That entry still closes in place
+   after the pin is off.
    On Linux (WebKitGTK) every scroll area gets a thin scrollbar in theme
    colours, light and dark, from one rule in `index.css` keyed on a
    `data-platform="linux"` marker; macOS keeps its overlay scrollbars.
@@ -701,8 +725,8 @@ Out: the daemon endpoints themselves (012).
     `scope` to `PUT /v1/permissions/learned/{id}`. A refusal toasts the
     daemon's message and restores the stored scope.
     Which tab is
-    open lives in the URL the way every other panel's does — `?tab=learned` or
-    `?tab=ai`, Learned by default, since it is where every mode leaves what it
+    open lives in the URL — `?section=learned` or `?section=ai`, apart from the
+    `?tab=` of a panel open beside it. Learned is the default, since it is where every mode leaves what it
     decided — and the repository filter lives beside it as `?repository=`
     (`ui/src/features/permissions/permissions-page.test.tsx::opens the Learned
     tab when the URL says nothing`, `::puts the picked tab on the URL`,
@@ -2995,6 +3019,47 @@ content blocks that are not text.
   (`ui/src/components/pinned-inspector.test.tsx::shows an icon-only pin control without focus buttons`).
 - Nested confirmations remain modal and own Escape
   (`ui/src/components/pinned-inspector.test.tsx::keeps nested confirmations modal and gives Escape to the dialog first`).
+- A sidebar entry opens its screen with the pinned panel open, pinned and
+  mounted, and a Forge tab takes it along
+  (`ui/src/components/pinned-navigation.test.tsx::carries a pinned goal panel to every entry of the sidebar`,
+  `::carries a pinned task panel to each screen the sidebar opens, on the same tab`).
+- The carried link takes the panel's own params and no filter of the screen
+  (`ui/src/routes/paths.test.ts::takes the panel's own params and leaves the screen's behind`).
+- A carried session panel keeps its console draft and its focus-return target
+  (`ui/src/components/pinned-navigation.test.tsx::keeps a console draft and the focus-return target of a pinned session panel`).
+- A carried panel's `?tab=` stays apart from the Permissions screen's tab
+  (`ui/src/components/pinned-navigation.test.tsx::keeps a carried panel's tab apart from the Permissions screen's tab`).
+- An unpinned pane does not follow the sidebar
+  (`ui/src/components/pinned-navigation.test.tsx::leaves an unpinned panel behind when the sidebar opens another screen`).
+- A pinned goal panel stays on every screen, also after it is unpinned there,
+  and an unpinned goal link still goes to the board
+  (`ui/src/components/pinned-navigation.test.tsx::keeps a pinned goal panel open on every screen, and keeps it there once unpinned`,
+  `::carries a pinned goal panel to every entry of the sidebar`,
+  `::still sends an unpinned goal link followed from another screen to the board`).
+- A carried goal or task panel shows on Sessions and filters nothing
+  (`ui/src/components/pinned-navigation.test.tsx::shows a carried goal panel on Sessions without filtering the list by it`,
+  `::shows a carried task panel on Sessions beside the filter the screen remembers`,
+  `ui/src/routes/paths.test.ts::names a goal or task panel apart from the sessions screen's filters, both ways`).
+- The sessions filter links narrow the list and open no panel
+  (`ui/src/components/pinned-navigation.test.tsx::narrows Sessions by the filter in its own link, opening no panel`,
+  `ui/src/routes/paths.test.ts::reads no panel from the sessions screen's filters`).
+- A session picked from the list replaces a carried panel, still pinned
+  (`ui/src/components/pinned-navigation.test.tsx::replaces a carried panel with the session picked from the list, still pinned`,
+  `ui/src/routes/paths.test.ts::gives way to a session picked from the list and to a pull request`).
+- A task from a carried goal panel opens on the board in its history entry
+  (`ui/src/routes/paths.test.ts::gives its history entry to a task opened from a goal panel on the sessions screen`,
+  `ui/src/features/goals/goal-panel-carried.test.tsx::opens a task made in a goal panel on Sessions on the board, filtering nothing`).
+- The command palette acts on the goal or task of a carried panel
+  (`ui/src/features/command-palette/command-palette.test.tsx::acts on the goal and the task of a panel carried onto the sessions screen`,
+  `::offers the attach command for a task panel carried onto the sessions screen`).
+- The pin stays from goal to task, back by the breadcrumb and from row to row
+  (`ui/src/components/pinned-navigation.test.tsx::keeps the pin from goal to task, back by the breadcrumb, and from row to row`).
+- Close closes a pinned or carried pane outright, and forgets the pin
+  (`ui/src/components/pinned-navigation.test.tsx::closes a carried panel in place, and opens the next one as an overlay`,
+  `::still closes a carried panel in place once it is unpinned`,
+  `::keeps the pin from goal to task, back by the breadcrumb, and from row to row`,
+  `ui/src/routes/panel-history.test.ts::rewrites the entry in place where the one behind holds a panel too`,
+  `::takes a panel off the sessions screen and leaves its filters`).
 
 
 - A task card of a named host links to its panel on that host

@@ -1,22 +1,32 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { expect, it, vi } from "vitest"
 import { renderScreen } from "@/test/harness"
 import { InspectorLayoutContext } from "./inspector-layout-context"
 import { PanelSheet } from "./panel-sheet"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog"
 
+/** The shell's half of the pane: it holds the pin and takes the width. */
+function Shell({ reserve, children }: { reserve: (width: number) => void; children: ReactNode }) {
+  const [pinned, setPinned] = useState(false)
+  return (
+    <InspectorLayoutContext.Provider value={{ reserve, pinned, setPinned }}>
+      {children}
+    </InspectorLayoutContext.Provider>
+  )
+}
+
 it("reserves overview space only when pinned and preserves content through fallback and expansion", () => {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 })
   const reserve = vi.fn()
   renderScreen(
-    <InspectorLayoutContext.Provider value={{ reserve }}>
+    <Shell reserve={reserve}>
       <PanelSheet onClose={() => {}}>
         <textarea aria-label="Draft" defaultValue="Keep this" />
       </PanelSheet>
-    </InspectorLayoutContext.Provider>,
+    </Shell>,
   )
   const draft = screen.getByRole("textbox")
   const pane = screen.getByRole("region")
@@ -46,9 +56,9 @@ it("reserves overview space only when pinned and preserves content through fallb
 it("shows an icon-only pin control without focus buttons", () => {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 })
   renderScreen(
-    <InspectorLayoutContext.Provider value={{ reserve: () => {} }}>
+    <Shell reserve={() => {}}>
       <PanelSheet onClose={() => {}}>Details</PanelSheet>
-    </InspectorLayoutContext.Provider>,
+    </Shell>,
   )
   const pin = screen.getByRole("button", { name: "Pin inspector" })
   expect(pin.textContent).toBe("")
@@ -82,11 +92,11 @@ it("keeps nested confirmations modal and gives Escape to the dialog first", asyn
     )
   }
   renderScreen(
-    <InspectorLayoutContext.Provider value={{ reserve: () => {} }}>
+    <Shell reserve={() => {}}>
       <PanelSheet onClose={close}>
         <Content />
       </PanelSheet>
-    </InspectorLayoutContext.Provider>,
+    </Shell>,
   )
   const user = userEvent.setup({ delay: null })
   fireEvent.click(screen.getByRole("button", { name: "Pin inspector" }))

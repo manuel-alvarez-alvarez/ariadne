@@ -62,7 +62,7 @@ it("lists an unreachable host in the goal dialog's model picker as a disabled ro
 
 it("shows the reason of an unreachable host on the AI tab, with no skeleton", async () => {
   stubHosts({ local: { "/v1/permissions/ai": anAiPermissionsStatus() } }, [LOCAL, DOWN])
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   await screen.findByText(byContent("Host box is not reachable"))
   expect(screen.getByText(REASON)).toBeTruthy()

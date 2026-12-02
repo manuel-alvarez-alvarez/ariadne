@@ -103,7 +103,8 @@ function AriadneMark() {
 
 export function AppShell() {
   const [inspectorWidth, reserve] = useState(0)
-  const inspectorLayout = useMemo(() => ({ reserve }), [])
+  const [pinned, setPinned] = useState(false)
+  const inspectorLayout = useMemo(() => ({ reserve, pinned, setPinned }), [pinned])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createGoalOpen, setCreateGoalOpen] = useState(false)

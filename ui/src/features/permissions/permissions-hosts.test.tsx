@@ -28,7 +28,7 @@ it("shows each host's own device and writes a device change to that host alone",
           : jsonResponse(anAiPermissionsStatus({ device: "cuda" })),
     },
   })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   await screen.findByRole("heading", { name: "AI on box" })
   const devices = screen.getAllByRole("combobox", { name: "Device" })
