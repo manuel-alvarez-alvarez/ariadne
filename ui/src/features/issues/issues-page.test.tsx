@@ -10,7 +10,7 @@ import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 
 import { IssuesPage } from "./issues-page"
 
-it("lists forge issues and fills the goal dialog from a chosen issue", async () => {
+it("lists forge issues with their facts and fills the goal dialog from a chosen issue", async () => {
   const user = userEvent.setup({ delay: null })
   const repository = aRepository({
     id: "repo-1",
@@ -50,8 +50,16 @@ it("lists forge issues and fills the goal dialog from a chosen issue", async () 
 
   const link = await screen.findByRole("link", { name: "#12 Fix the widget" })
   expect(link.getAttribute("href")).toBe(url)
-  expect(screen.getByText("bug")).toBeDefined()
-  expect(screen.getByText("octocat")).toBeDefined()
+  expect(link.textContent).toBe("Fix the widget")
+  // The number and the repository are the title's line of facts.
+  const row = link.closest("tr") as HTMLElement
+  const headers = screen.getAllByRole("columnheader").map((header) => header.textContent)
+  expect(headers).toEqual(["Issue", "Labels", "Assignees", "Updated", "Actions"])
+  const [issue, labels, assignees, updated] = row.querySelectorAll("td")
+  expect(issue?.textContent).toBe("Fix the widget#12·acme/widgets")
+  expect(labels?.textContent).toBe("bug")
+  expect(assignees?.textContent).toBe("Assigned to octocat")
+  expect(updated?.querySelector("time")?.getAttribute("datetime")).toBe("2026-10-01T00:00:00Z")
   await user.click(screen.getByRole("button", { name: "Create goal" }))
   const dialog = await screen.findByRole("dialog", { name: "New goal" })
   expect(within(dialog).getByRole("textbox", { name: "Title" })).toHaveProperty(

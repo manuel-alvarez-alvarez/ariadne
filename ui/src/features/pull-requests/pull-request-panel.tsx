@@ -27,7 +27,7 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { BotIcon, BotOffIcon } from "lucide-react"
+import { BotIcon, BotOffIcon, EllipsisIcon } from "lucide-react"
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 
@@ -451,16 +451,17 @@ export function PullRequestHeader({
           <DropdownMenuTrigger
             render={
               <Button
-                variant="outline"
-                size="sm"
+                variant="ghost"
+                size="icon-sm"
                 aria-label={`Actions for #${pull.number}`}
+                title="Actions"
                 pending={
                   ask.isPending || round.isPending || keeperTurn.isPending || babysit.isPending
                 }
               />
             }
           >
-            Actions
+            <EllipsisIcon />
           </DropdownMenuTrigger>
           <DropdownMenuContent>{controls}</DropdownMenuContent>
         </DropdownMenu>

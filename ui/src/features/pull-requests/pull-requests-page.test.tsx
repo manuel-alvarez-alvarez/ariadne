@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 import { DetailPanels } from "@/components/detail-panels"
@@ -103,26 +103,31 @@ async function cellOf(number: number, column: string) {
   return row.querySelectorAll("td")[headers.indexOf(column)] as HTMLElement
 }
 
-/** Each row of the Status column of request `number`: its label, then its pill. */
-async function statusRowsOf(number: number) {
-  const rows = (await cellOf(number, "Status")).querySelectorAll("[data-status-row]")
-  return [...rows].map((row) => [...row.children].map((part) => part.textContent).join(" "))
+/** Each Status pill of request `number`: its block, then the word it shows. */
+async function statusPillsOf(number: number) {
+  const pills = (await cellOf(number, "Status")).querySelectorAll("[data-status-pill]")
+  return [...pills].map(
+    (pill) =>
+      `${pill.getAttribute("data-status-pill")} ${pill.querySelector("[data-pill-value]")?.textContent}`,
+  )
 }
 
-/** Each row of the Session column of request `number`: its label, then its link pill. */
+/** Each line of the Ariadne column of request `number`: the work's name, then how it stands. */
 async function sessionRowsOf(number: number) {
-  const rows = (await cellOf(number, "Session")).querySelectorAll("[data-session-line]")
-  return [...rows].map((row) => [...row.children].map((part) => part.textContent).join(" "))
+  const rows = (await cellOf(number, "Ariadne")).querySelectorAll("[data-session-line]")
+  return [...rows].map((row) => row.querySelector("a")?.textContent)
 }
 
-it("shows the Session column right after the Status column", async () => {
+it("reads each row in one order: the request, its status, Ariadne's work, its activity, its actions", async () => {
   renderRows([pull])
   await cellOf(42, "Status")
   const headers = screen.getAllByRole("columnheader").map((header) => header.textContent)
-  expect(headers.slice(0, 3)).toEqual(["Request", "Status", "Session"])
+  expect(headers).toEqual(["Request", "Status", "Ariadne", "Activity", "Actions"])
+  // The actions column is named for a screen reader alone.
+  expect(screen.getAllByRole("columnheader")[4]?.querySelector(".sr-only")).toBeTruthy()
 })
 
-it("shows the CI, forge approval and request state blocks in that order, one labelled row each, in the Status column", async () => {
+it("shows the CI, forge approval and request state pills in that order in the Status column", async () => {
   renderRows([
     { ...pull, number: 1, checks: "pending", review_decision: "review_required", draft: true },
     { ...pull, number: 2, checks: "success", review_decision: "approved" },
@@ -135,11 +140,62 @@ it("shows the CI, forge approval and request state blocks in that order, one lab
     },
     { ...pull, number: 4, checks: "none", review_decision: "none", state: "closed" },
   ])
-  expect(await statusRowsOf(1)).toEqual(["CI Pending", "Forge Review required", "State Draft"])
-  expect(await statusRowsOf(2)).toEqual(["CI Passing", "Forge Approved", "State Active"])
-  expect(await statusRowsOf(3)).toEqual(["CI Failing", "Forge Changes requested", "State Merged"])
-  expect(await statusRowsOf(4)).toEqual(["CI No checks", "Forge No decision", "State Closed"])
+  expect(await statusPillsOf(1)).toEqual(["CI Pending", "Forge Review required", "State Draft"])
+  expect(await statusPillsOf(2)).toEqual(["CI Passing", "Forge Approved", "State Active"])
+  expect(await statusPillsOf(3)).toEqual(["CI Failing", "Forge Changes requested", "State Merged"])
+  expect(await statusPillsOf(4)).toEqual(["CI No checks", "Forge No decision", "State Closed"])
   expect((await cellOf(1, "Request")).textContent).not.toContain("Draft")
+})
+
+it("shows Unknown in a Status pill whose value it does not know", async () => {
+  renderRows([
+    {
+      ...pull,
+      checks: "stale" as typeof pull.checks,
+      review_decision: "dismissed" as typeof pull.review_decision,
+      state: "locked" as typeof pull.state,
+    },
+  ])
+  expect(await statusPillsOf(42)).toEqual(["CI Unknown", "Forge Unknown", "State Unknown"])
+})
+
+it("names the block of each Status pill and draws an icon beside its word, so no status is a colour alone", async () => {
+  renderRows([{ ...pull, checks: "failure", review_decision: "approved" }])
+  const pills = (await cellOf(42, "Status")).querySelectorAll("[data-status-pill]")
+  expect([...pills].map((pill) => pill.textContent)).toEqual([
+    "CI checks: Failing",
+    "Forge approval: Approved",
+    "Request state: Active",
+  ])
+  for (const pill of pills) {
+    expect(pill.querySelector("svg[aria-hidden='true']")).toBeTruthy()
+    expect(pill.getAttribute("title")).toBe(pill.textContent)
+  }
+})
+
+it("names the request's repository in its group heading and not in its row", async () => {
+  daemonFetch.mockImplementation(async (input) => {
+    const path = new URL((input as Request).url).pathname
+    if (path === "/v1/repositories")
+      return jsonResponse([aRepository({ id: "repo", forge: aForge({ enabled: true }) })])
+    if (path === "/v1/pull-requests") return page([pull])
+    return jsonResponse([])
+  })
+  renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
+  const heading = await waitFor(() => {
+    const found = document.querySelector("[data-repository]")
+    expect(found).toBeTruthy()
+    return found as Element
+  })
+  expect(heading.textContent).toBe("github.com/acme/widgets")
+  const request = await cellOf(42, "Request")
+  expect(request.textContent).not.toContain("acme/widgets")
+  // The author and the branches stay on the row; the link names the repository.
+  expect(request.textContent).toContain("by someone")
+  expect(request.querySelector("[data-branches]")?.textContent).toBe("fix → main")
+  expect(
+    within(request).getByRole("link", { name: "Pull request #42 in acme/widgets: Fix widgets" }),
+  ).toBeTruthy()
 })
 
 it("has no Ariadne review column and no Ariadne pill in the Request column", async () => {
@@ -169,11 +225,11 @@ it("shows a Review row whose pill links to the review session while Ariadne revi
     { ...pull, number: 2 },
   ])
   const link = await screen.findByRole("link", { name: "Open the review session of #1" })
-  expect(link.textContent).toBe("Ongoing")
+  expect(link.textContent).toBe("Review Ongoing")
   expect(link.getAttribute("href")).toContain("session=review-1")
   // The newest session is the review session, so there is no Open link.
   expect(await sessionRowsOf(1)).toEqual(["Review Ongoing"])
-  expect((await cellOf(2, "Session")).textContent).toBe("")
+  expect((await cellOf(2, "Ariadne")).textContent).toBe("")
 })
 
 it("shows the Review pill Approved only when Ariadne approves the current head, else Ongoing", async () => {
@@ -202,7 +258,7 @@ it("shows a Babysit row whose pill links to the babysit session while Ariadne ba
     },
   ])
   const link = await screen.findByRole("link", { name: "Open the babysit session of #42" })
-  expect(link.textContent).toBe("Ongoing")
+  expect(link.textContent).toBe("Babysit Ongoing")
   expect(link.getAttribute("href")).toContain("session=keeper-1")
   expect(await sessionRowsOf(42)).toEqual(["Babysit Ongoing"])
 })
@@ -240,10 +296,33 @@ it("shows an Open link only for the session of the task that opened the request"
     { ...pull, number: 2, session_id: "review-old" },
   ])
   const open = await screen.findByRole("link", { name: "Open the session of #1" })
-  expect(open.textContent).toBe("Open")
+  expect(open.textContent).toBe("Task Open")
   expect(open.getAttribute("href")).toContain("session=author-1")
   expect(await sessionRowsOf(1)).toEqual(["Task Open"])
-  expect((await cellOf(2, "Session")).textContent).toBe("")
+  expect((await cellOf(2, "Ariadne")).textContent).toBe("")
+})
+
+it("opens the request's panel from a click on empty space in the Ariadne cell, and its session from the pill", async () => {
+  const { location } = renderRows([
+    { ...pull, number: 1, review_asked: true, review_session_id: "review-1" },
+    { ...pull, number: 2 },
+  ])
+  // An empty Ariadne cell, and the space beside a pill in a full one.
+  fireEvent.click(await cellOf(2, "Ariadne"))
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A2")
+  fireEvent.click((await cellOf(1, "Ariadne")).querySelector("[data-session-line]") as Element)
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A1")
+  fireEvent.click(screen.getByRole("link", { name: "Open the review session of #1" }))
+  expect(location.url).toBe("/forge/pull-requests?session=review-1")
+})
+
+it("opens the request's panel from a click beside the Actions button, and only the menu from the button", async () => {
+  const { location } = renderRows([pull])
+  fireEvent.click(await screen.findByRole("button", { name: "Actions for #42" }))
+  expect(location.url).toBe("/forge/pull-requests")
+  const row = screen.getByRole("row", { name: /^Open #42 / })
+  fireEvent.click(row.querySelectorAll("td")[4] as Element)
+  expect(location.url).toBe("/forge/pull-requests?pr=repo%3A42")
 })
 
 it("lists every open request by default, narrows to mine or to review requests, and adds none by hand", async () => {
@@ -388,12 +467,12 @@ it("loads the next page near the end, and an event reads the list again from its
   // The first page alone, until the table scrolls near its end.
   expect(screen.queryByRole("link", { name: /^Pull request #7\b/ })).toBeNull()
   expect(listsOf(requests).map((p) => p.get("cursor"))).toEqual([null])
-  expect(screen.getByText("(1 loaded)")).toBeTruthy()
+  const count = () => document.querySelector("[data-group-count]")?.textContent
+  expect(count()).toBe("1 loaded")
 
   observer.reach()
   expect(await screen.findByRole("link", { name: /^Pull request #7\b/ })).toBeTruthy()
-  expect(screen.getByText("(2)")).toBeTruthy()
-  expect(screen.queryByText(/loaded\)/)).toBeNull()
+  expect(count()).toBe("2")
   // The last page has no cursor, so nothing is left to watch for.
   const observers = observer.count()
   observer.reach()
@@ -519,7 +598,11 @@ it("groups repository requests alphabetically and orders numbers descending", as
     return jsonResponse([])
   })
   renderScreen(<PullRequestsPage />, { route: "/forge/pull-requests" })
-  await screen.findByText("github.com/org/apple")
+  await waitFor(() =>
+    expect(
+      [...document.querySelectorAll("[data-repository]")].map((group) => group.textContent),
+    ).toEqual(["github.com/org/apple", "github.com/org/zebra"]),
+  )
   expect(
     screen
       .getAllByRole("row")

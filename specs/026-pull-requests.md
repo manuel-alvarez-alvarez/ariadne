@@ -1,7 +1,7 @@
 ---
 id: pull-requests
 status: current
-updated: 2026-11-30
+updated: 2026-12-02
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -41,6 +41,7 @@ tests:
   - crates/ariadne-store/src/skill_tests/operate.rs
   - crates/ariadne-store/src/skill_tests/template.rs
   - ui/src/features/pull-requests/pull-requests-page.test.tsx
+  - ui/src/features/forge/forge-tables.browser.test.tsx
   - ui/src/features/pull-requests/hosts.test.tsx
   - ui/src/features/forge/forge-page.test.tsx
   - ui/src/features/forge/forge-hosts.test.tsx
@@ -320,22 +321,26 @@ The screen sends the text to the daemon as `q`, which filters every request befo
 The table groups requests by forge hostname and owner/repository, alphabetically, with PR numbers descending. It recalculates this order after each page or refresh. A group count says `loaded` until all selected hosts finish all pages under the active filters. PR links reach the desktop opener without opening the panel. Cross-host identity includes the forge hostname, so matching repository names on different forges stay separate.
 
 The screen shows the first page, and loads the next page when the user scrolls near the end of the table.
-The Request column shows the linked number and the title, with no pill.
-Its second line shows the repository, author, and head and base branches.
-Status shows three blocks, in this order, each a pill on its own row after a short label, as the Hosts table shows its load meters:
+A group heading names the forge hostname, muted, and the owner/repository, with the group's count beside it. While the repositories have not answered, the heading shows a Skeleton (015 rule 113).
+A row reads in one order: Request, Status, Ariadne, Activity, then the actions. The actions column has a heading for screen readers alone.
+The Request column shows the title, with no pill. Under it, one muted line shows the linked number, the author, and the head and base branches. The row does not repeat the repository of its group heading; the link's accessible name names it.
+Status shows three pills on the title's line, in this order. Each pill has an icon and a word, and names its block to a screen reader and in its hint:
 - CI: Pending, Passing, Failing or No checks.
 - Forge, the forge approval: Approved, Changes requested, Review required or No decision.
 - State, the request state: Draft for an open draft, Active for another open request, Merged or Closed.
-An unknown value gets an explicit "Unknown" label in its block.
+An unknown value shows "Unknown" in its pill, with a question icon.
 The table has no Ariadne review column.
-Session comes right after Status. It shows one row for each piece of Ariadne work, in this order, each a pill after a short label, laid as the Status rows. The pill links to the session panel:
+Ariadne comes right after Status. It shows one line for each piece of Ariadne work, in this order. Each line is one link pill to the session panel: the work's name, then how it stands, with an icon:
 - Review, while `review_session_id` names a review session. The pill is Approved when the Ariadne result for the current head (029 rule 19) is `no_changes_required`, else Ongoing.
 - Babysit, while `babysit_session_id` names a keeper session. The pill is Approved when the forge approval is Approved, else Ongoing.
 - Task, when `session_id` names the session of the task that opened the request. Its pill is Open. A review or keeper session gets no Task row.
-With no row, the Session column is empty. With many hosts, each row names its host (015 rule 74).
-Unanswered shows the unanswered comment count. Updated shows the update age.
-Actions offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
-A click on a row, or Enter on it, opens the request's panel.
+With no line, the Ariadne column is empty. With many hosts, each line names its host (015 rule 74). A host label wraps under its pill, and a long host name wraps inside the label.
+Activity shows the unanswered comment count and the update age, right-aligned. A count above zero is drawn in the text colour, and zero is muted.
+The actions are one icon button named "Actions for #N". It offers a menu with the panel controls, using the same dialogs, eligibility rules, and host targeting.
+The Forge tables share one look (028 rule 6): a heading cell, a cell inset, a title and a line of facts, pills, and an empty state with an icon. The filter bar is one row of controls of one height, eight pixels apart; the text box takes the rest of the line, and the bar wraps where the screen is narrow.
+A long author login, branch name or host name breaks inside its cell, never past it. From 60rem of table up, the wide columns fit with no sideways scroll.
+Below 60rem of table, a row folds into lines: the request across the row, then the Status pills, then the Ariadne lines with the activity and the actions at the end of the last line. A row with no Ariadne work puts the activity and the actions on the Status line. The column headings are then for screen readers alone. Down to the 33.9rem the Forge screen has beside a pinned pane (015 rule 2), nothing scrolls sideways and no cell leaves its row.
+A click on a row, or Enter on it, opens the request's panel. That includes a click on the empty space of a cell. A click on a link, on the Actions button or in its menu or dialogs does not.
 The header offers Refresh only while a repository in view is not pushed live: the tunnel is off, the tunnel or its hook is down, or the last fetch failed. With every webhook live the events bring each change and there is no Refresh.
 A row opens the floating pane through `?pr=<repository>:<number>` and `paths.pullRequest`. Attention links may supply an Ariadne PR id instead; the panel reads that id through the Ariadne PR endpoint (`pull-request-panel.test.tsx::opens the request named by an attention link`).
 The panel reads the request off the forge by its repository and number. Its header carries the number and title, pills for the state, the checks, the review decision, an Ariadne review and Ariadne babysitting, Ariadne's id where it works on it, and when it opened and moved.
@@ -540,37 +545,61 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 - The panel reads the request by its repository and number, its facts by name, renders the description, links the forge and each failed check, lists the review sessions, and removes nothing:
   `pull-request-panel.test.tsx::reads its facts by name, renders its description, links the forge, and removes nothing`,
   `::links each failed check to its run, and lists the request's review sessions`.
-- Start babysit and Stop babysit run a keeper session on the model and skills picked, open its console, and offer themselves on a request of mine that no task keeps alone:
-  `pull-request-panel.test.tsx::starts Ariadne babysitting of a request of mine on the model and skills picked, opens its console, and stops it`,
-  `::offers Start babysit on a request of mine that no task keeps, and on no other request`,
-  `::offers no Start babysit on a request that asks for my review`,
+- Start babysit and Stop babysit run a keeper session on the model and skills picked and open its console, on a request with no review assignment:
+  `pull-request-panel.test.tsx::starts and stops babysitting a Dependabot request without a review assignment`.
+  Start babysit is offered on any open request that no task keeps, a request of mine or one that asks for my review, and on no request a task keeps:
+  `::offers Start babysit on a request of mine that no task keeps`,
+  `::offers Start babysit on a request that asks for my review`,
   `::offers no Start babysit on a request of mine a task already keeps`.
-- The Status column shows the CI, forge approval and request state blocks in that order, one labelled row each, with Draft out of the Request column:
-  `pull-requests-page.test.tsx::shows the CI, forge approval and request state blocks in that order, one labelled row each, in the Status column`.
-- In Chromium and WebKit, each Status block is a pill on its own row, the labels and the pills in two aligned columns:
-  `pull-requests-page.browser.test.tsx::shows each Status block as a pill on its own row, the labels and pills in two aligned columns`.
-- The Session column comes right after the Status column:
-  `pull-requests-page.test.tsx::shows the Session column right after the Status column`.
-- In Chromium and WebKit, the Review and Babysit rows of the Session column are laid as the Status rows, and each pill is a link to its session:
-  `pull-requests-page.browser.test.tsx::shows the Review and Babysit rows of the Session column as the Status rows, each pill a link`.
+- A row reads Request, Status, Ariadne, Activity and the actions, in that order, the actions heading for screen readers alone:
+  `pull-requests-page.test.tsx::reads each row in one order: the request, its status, Ariadne's work, its activity, its actions`.
+- The Status column shows the CI, forge approval and request state pills in that order, with Draft out of the Request column:
+  `pull-requests-page.test.tsx::shows the CI, forge approval and request state pills in that order in the Status column`.
+- An unknown status value shows "Unknown" in its pill:
+  `pull-requests-page.test.tsx::shows Unknown in a Status pill whose value it does not know`.
+- Each Status pill names its block to a screen reader and in its hint, and draws an icon beside its word:
+  `pull-requests-page.test.tsx::names the block of each Status pill and draws an icon beside its word, so no status is a colour alone`.
+- The group heading names the repository and the row does not; the row keeps the author and the branches, and its link names the repository:
+  `pull-requests-page.test.tsx::names the request's repository in its group heading and not in its row`.
+- In Chromium and WebKit, a wide row lays its columns left to right in that order, each Status pill on the title's line, at most 64 pixels high, with nothing scrolled:
+  `forge-tables.browser.test.tsx::lays a wide request row in one order of columns, each Status pill on the title's line, and keeps the row short`.
+- In Chromium and WebKit, at the narrowest Forge width, in the light and the dark theme, a row folds into its lines, nothing scrolls sideways and no cell leaves its row:
+  `forge-tables.browser.test.tsx::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::folds each request row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`.
+- In Chromium and WebKit, the keyboard meets a row's controls in the order the row reads, wide and narrow:
+  `forge-tables.browser.test.tsx::keeps the keyboard order of a wide request row the order it reads in`,
+  `::keeps the keyboard order of a narrow request row the order it reads in`.
+- In Chromium and WebKit, every Status and Ariadne pill reads at WCAG AA in the light and the dark theme:
+  `forge-tables.browser.test.tsx::reads every Status and Ariadne pill at AA contrast in the light theme`,
+  `::reads every Status and Ariadne pill at AA contrast in the dark theme`.
+- In Chromium and WebKit, the Pull requests and Issues tables share one type scale and one inset:
+  `forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`.
+- A click on the empty space of the Ariadne cell or beside the Actions button opens the request's panel; a session pill opens its session, and the Actions button opens only its menu:
+  `pull-requests-page.test.tsx::opens the request's panel from a click on empty space in the Ariadne cell, and its session from the pill`,
+  `::opens the request's panel from a click beside the Actions button, and only the menu from the button`.
+- In Chromium and WebKit, an author login with no break in it and a long host name stay inside their cells, at the narrowest Forge width and from the 60rem threshold up:
+  `forge-tables.browser.test.tsx::folds each request row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`,
+  `::fits the wide request columns in 960 pixels, with a long login and a long host name`,
+  `::fits the wide request columns in 1024 pixels, with a long login and a long host name`,
+  `::fits the wide request columns in 1100 pixels, with a long login and a long host name`.
 - The table has no Ariadne review column and the Request column has no Ariadne pill:
   `pull-requests-page.test.tsx::has no Ariadne review column and no Ariadne pill in the Request column`.
-- The Session column shows a Review row, its pill linked to the review session, while Ariadne reviews, and is empty with no row:
+- The Ariadne column shows a Review line, its pill linked to the review session, while Ariadne reviews, and is empty with no line:
   `pull-requests-page.test.tsx::shows a Review row whose pill links to the review session while Ariadne reviews`.
 - The Review pill is Approved only when Ariadne approves the current head, else Ongoing:
   `pull-requests-page.test.tsx::shows the Review pill Approved only when Ariadne approves the current head, else Ongoing`.
-- The Session column shows a Babysit row, its pill linked to the keeper session, while Ariadne babysits:
+- The Ariadne column shows a Babysit line, its pill linked to the keeper session, while Ariadne babysits:
   `pull-requests-page.test.tsx::shows a Babysit row whose pill links to the babysit session while Ariadne babysits`.
 - The Babysit pill is Approved only when the forge approves the request, else Ongoing:
   `pull-requests-page.test.tsx::shows the Babysit pill Approved only when the forge approves the request, else Ongoing`.
-- The Review row comes before the Babysit row:
+- The Review line comes before the Babysit line:
   `pull-requests-page.test.tsx::shows the Review row above the Babysit row when Ariadne does both`.
-- The Review row comes before the Babysit row when another host holds each:
+- The Review line comes before the Babysit line when another host holds each:
   `hosts.test.tsx::keeps the Review row above the Babysit row when the newest host only babysits`.
-- The Session column shows Open only for the session of the task that opened the request:
+- The Ariadne column shows a Task line, its pill Open, only for the session of the task that opened the request:
   `pull-requests-page.test.tsx::shows an Open link only for the session of the task that opened the request`.
-- With many hosts, each Review and Babysit row names its host:
-  `forge-hosts.test.tsx::names the host of each Review and Babysit row in the Session column`.
+- With many hosts, each Review and Babysit line names its host:
+  `forge-hosts.test.tsx::names the host of each Review and Babysit line in the Ariadne column`.
 - A request row names no session with no ask, one with one ask and both with both. Stopped and asked again, a seat's field names no session until the new operation's session starts, and then that one:
   `pull_request_babysit.rs::a_row_names_only_the_review_session_of_the_current_review`,
   `::a_row_names_only_the_keeper_session_of_the_current_babysit`.

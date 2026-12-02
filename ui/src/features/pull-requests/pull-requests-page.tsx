@@ -4,14 +4,17 @@
  * for their review. The author of the task that opened a request of the
  * user's keeps it (005).
  *
- * A row is the request and what it waits on: its checks, its review decision,
- * its state and the threads nobody answered, then the sessions that work on
- * it: a Review row, a Babysit row and the task's own session, each a label and
- * a pill that opens the session, laid as the Status rows. The
- * repository, the author and the branches are the request's second line, so
- * the table reads at a glance without a column for each. The row holds an
- * Actions menu with the panel controls. A click on the row opens the panel.
- * Both offer an Ariadne review and babysitting by hand (032).
+ * A row reads in one order: the request, its status, Ariadne's work on it,
+ * its activity, and its actions. The request is its title over a line of
+ * facts: the link to the forge, the author and the branches. The repository
+ * is the heading of the row's group, so no row repeats it. Status is three
+ * pills on one line: the checks, the forge approval and the state, each with
+ * an icon and a word. Ariadne is one link pill per session: the work's name,
+ * then how it stands. Activity is the unanswered count and the age. The row
+ * ends in an Actions menu with the panel controls, and a click on the row
+ * opens the panel. Both offer an Ariadne review and babysitting by hand (032).
+ * The look is the Forge tables' own (`forge-table.tsx`).
+ *
  * The daemon sends the list a page of 25 at a time, with the text filter
  * applied to every request first. The next
  * page loads as the table scrolls near its end. Every `pull_requests_changed`
@@ -19,12 +22,34 @@
  *
  * Under many hosts a request every host lists is one row, matched by its forge
  * repository and its number. The row reads the newest forge facts among them,
- * and its Session column names the host of each session it links.
+ * and its Ariadne column names the host of each session it links.
  */
 
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { RefreshCwIcon } from "lucide-react"
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import {
+  ArrowRightIcon,
+  BookMarkedIcon,
+  CheckIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleDotDashedIcon,
+  CircleHelpIcon,
+  CircleMinusIcon,
+  CircleXIcon,
+  EllipsisIcon,
+  EyeIcon,
+  FileDiffIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
+  type LucideIcon,
+  MessageSquareIcon,
+  RefreshCwIcon,
+  UserCheckIcon,
+  UserMinusIcon,
+} from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { api, type Host, type HostRow, LOCAL_HOST, type PullRequestDto, unwrap } from "@/api"
@@ -34,18 +59,12 @@ import { ErrorState } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { PageHeader } from "@/components/page-header"
 import { PrLink } from "@/components/pr-link"
-import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableCell, TableRow } from "@/components/ui/table"
 import { When } from "@/components/when"
-import {
-  ForgeFilters,
-  forgeName,
-  useNeedsRefresh,
-  useSearchFilter,
-} from "@/features/forge/forge-filters"
+import { ForgeFilters, useNeedsRefresh, useSearchFilter } from "@/features/forge/forge-filters"
 import {
   distinctEnabled,
   filterOption,
@@ -54,6 +73,23 @@ import {
   repositoryOn,
   useHostRepositories,
 } from "@/features/forge/forge-hosts"
+import {
+  ACTIVITY_CELL,
+  Activity,
+  CELL,
+  CONTROL_CELL,
+  FactGap,
+  FORGE_TABLE,
+  HEAD,
+  ITEM_CELL,
+  Item,
+  ItemTitle,
+  LINE,
+  NO_LINE,
+  Pills,
+  ROW,
+  ROW_HOST,
+} from "@/features/forge/forge-table"
 import { tunnelQueryOptions } from "@/features/repositories/queries"
 import { useHostFilter, useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
@@ -70,6 +106,7 @@ import {
   requestState,
   SESSION_PROGRESS,
   TABLE_CHECKS_LABEL,
+  UNKNOWN,
 } from "./status"
 
 /**
@@ -86,7 +123,7 @@ const WHOSE = [
 type Listing = HostRow<PullRequestDto>[]
 
 /**
- * A line of the Session column: the review session, the keeper session, or
+ * A line of the Ariadne column: the review session, the keeper session, or
  * the session of the task that opened the request, on one host.
  */
 type SessionLine = {
@@ -103,45 +140,115 @@ const SESSION_LINE = {
   author: { label: "Task", name: "the session" },
 } as const
 
-/** The order of the Session lines of one request, whatever host holds each. */
+/** The order of the Ariadne lines of one request, whatever host holds each. */
 const SESSION_KINDS = Object.keys(SESSION_LINE) as SessionLine["kind"][]
 
-/** The pill text and tone of a Session line. */
-function sessionPill(line: SessionLine): { text: string; tone?: string } {
-  if (line.kind === "author") return { text: "Open" }
+/** How a line's work stands: its word, icon and tone. A task line only opens. */
+function sessionPill(line: SessionLine): { text: string; icon?: LucideIcon; tone?: string } {
+  if (line.kind === "author") return { text: "Open", icon: ArrowRightIcon }
   const progress = line.approved ? SESSION_PROGRESS.approved : SESSION_PROGRESS.ongoing
-  return { text: progress.label, tone: progress.tone }
+  return {
+    text: progress.label,
+    tone: progress.tone,
+    icon: line.approved ? CheckIcon : CircleDotDashedIcon,
+  }
 }
 
-/** The shape of a pill, for a Session row's link, which a `StatusBadge` cannot be. */
-const LINK_PILL =
-  "inline-flex h-5 w-fit items-center rounded-full border px-1.5 text-xs font-medium whitespace-nowrap underline-offset-3 hover:underline"
+/** A Status pill: what it is a pill of, its word, its icon and its tone. */
+type StatusPill = { block: string; label: string; icon: LucideIcon; tone?: string; dot?: string }
 
 /**
- * One labelled row of the Status or Session column: the block's short name,
- * then its pill, laid on the column's grid as the Hosts table lays its meters.
+ * Each block's icons, by value. The icon tells the blocks apart and the word
+ * says the value, so no pill leans on its colour alone.
  */
-function StatusRow({
-  name,
-  line,
-  children,
-}: {
-  name: string
-  /** The kind of a Session line, which the row then names in place of its label. */
-  line?: SessionLine["kind"]
-  children: ReactNode
-}) {
+const CHECK_ICONS: Record<string, LucideIcon | undefined> = {
+  success: CircleCheckIcon,
+  failure: CircleXIcon,
+  pending: CircleDashedIcon,
+  none: CircleMinusIcon,
+}
+const REVIEW_ICONS: Record<string, LucideIcon | undefined> = {
+  approved: UserCheckIcon,
+  changes_requested: FileDiffIcon,
+  review_required: EyeIcon,
+  none: UserMinusIcon,
+}
+const STATE_ICONS: Record<string, LucideIcon | undefined> = {
+  draft: GitPullRequestDraftIcon,
+  active: GitPullRequestIcon,
+  merged: GitMergeIcon,
+  closed: GitPullRequestClosedIcon,
+}
+
+/**
+ * The three Status pills of a request, in their order: the checks, the forge
+ * approval and the state. A value this app does not know reads "Unknown".
+ */
+function statusPills(row: PullRequestDto): StatusPill[] {
+  const checks = CHECKS[row.checks]
+  const checksLabel = TABLE_CHECKS_LABEL[row.checks] ?? checks?.label
+  const review = REVIEW[row.review_decision]
+  const reviewLabel = review?.label ?? (row.review_decision === "none" ? "No decision" : undefined)
+  const state = REQUEST_STATE[requestState(row)]
+  return [
+    {
+      block: "CI",
+      label: checksLabel ?? UNKNOWN,
+      icon: (checksLabel && CHECK_ICONS[row.checks]) || CircleHelpIcon,
+      tone: checks?.tone,
+    },
+    {
+      block: "Forge",
+      label: reviewLabel ?? UNKNOWN,
+      icon: (reviewLabel && REVIEW_ICONS[row.review_decision]) || CircleHelpIcon,
+      tone: review?.tone,
+    },
+    {
+      block: "State",
+      label: state?.label ?? UNKNOWN,
+      icon: (state && STATE_ICONS[requestState(row)]) || CircleHelpIcon,
+      tone: state?.tone,
+    },
+  ]
+}
+
+/** What the hint of each Status pill names its block as. */
+const BLOCK_NAME: Record<string, string> = {
+  CI: "CI checks",
+  Forge: "Forge approval",
+  State: "Request state",
+}
+
+/**
+ * One Status pill: the icon and the word, its block named to a screen reader
+ * first and in the hint. A pill with no tone is drawn outlined.
+ */
+function StatusPillView({ pill }: { pill: StatusPill }) {
+  const Icon = pill.icon
   return (
     <span
-      data-status-row={line ? undefined : name}
-      data-session-line={line}
-      className="col-span-2 grid grid-cols-subgrid items-center"
+      data-status-pill={pill.block}
+      title={`${BLOCK_NAME[pill.block]}: ${pill.label}`}
+      className={cn(
+        "inline-flex h-5 max-w-full items-center gap-1 rounded-full border px-1.5 text-xs font-medium whitespace-nowrap",
+        pill.tone ? `border-transparent ${pill.tone}` : "border-border text-foreground",
+      )}
     >
-      <span className="text-[0.625rem] leading-none text-muted-foreground">{name}</span>
-      {children}
+      <Icon aria-hidden="true" className="size-3 shrink-0" />
+      <span className="sr-only">{BLOCK_NAME[pill.block]}: </span>
+      <span data-pill-value className="truncate">
+        {pill.label}
+      </span>
     </span>
   )
 }
+
+/**
+ * The link pill of an Ariadne line: the work's name, muted, then how it
+ * stands, in its tone. The whole pill opens the session.
+ */
+const WORK_PILL =
+  "inline-flex h-5 items-stretch overflow-hidden rounded-full border text-xs font-medium whitespace-nowrap outline-none transition-colors hover:border-ring focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
 
 /** Whether Ariadne works on the request on its row's host. */
 function holdsWork(row: PullRequestDto): boolean {
@@ -162,12 +269,12 @@ function panelRow(listing: Listing): HostRow<PullRequestDto> {
 }
 
 const COLUMNS = [
-  { header: "Request", className: "min-w-72" },
-  { header: "Status" },
-  { header: "Session" },
-  { header: "Unanswered", className: "text-right" },
-  { header: "Updated" },
-  { header: "Actions" },
+  { header: "Request", className: HEAD },
+  { header: "Status", className: HEAD },
+  { header: "Ariadne", className: HEAD },
+  { header: "Activity", className: `${HEAD} text-right` },
+  // The actions column: named for screen readers alone.
+  { className: HEAD },
 ]
 
 export function PullRequestsPage() {
@@ -278,68 +385,68 @@ export function PullRequestsPage() {
         </ButtonGroup>
       </ForgeFilters>
       {refresh.error ? <ErrorState title="Could not refresh" error={refresh.error} /> : null}
-      <DataTable
-        query={query}
-        errorTitle="Could not load pull requests"
-        columns={COLUMNS}
-        empty={
-          <EmptyState
-            emphasis="quiet"
-            className="border-0 py-10"
-            title={
-              whose.value === "author"
-                ? "You have no open pull requests"
-                : whose.value === "reviewer"
-                  ? "No pull requests ask for your review"
-                  : "No open pull requests"
-            }
-            description="The open requests of the repositories with their forge enabled show up here."
-          />
-        }
-        rowKey={(listing) => {
-          const row = listing[0] as HostRow<PullRequestDto>
-          return forgeItemKey(repositories.known, row.host, row.repository_id, row.number)
-        }}
-        renderRow={(listing) => {
-          const row = listing[0] as HostRow<PullRequestDto>
-          const opens = panelRow(listing)
-          const label = repositoryLabel(row)
-          const index = listed?.indexOf(listing) ?? 0
-          const previous = listed?.[index - 1]?.[0]
-          const groupStart = !previous || repositoryLabel(previous) !== label
-          const count =
-            listed?.filter((each) => each[0] && repositoryLabel(each[0]) === label).length ?? 0
-          return (
-            <>
-              {groupStart ? (
-                <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableCell colSpan={COLUMNS.length}>
-                    <span className="font-medium">{label}</span>{" "}
-                    <span className="text-muted-foreground">
-                      ({count}
-                      {!rows.isComplete ? " loaded" : ""})
-                    </span>
-                  </TableCell>
-                </TableRow>
-              ) : null}
-              <PullRequestRow
-                row={row}
-                repositoryPending={hostsPending || !repositories.isSettled}
-                repository={forgeName(
-                  repositories.rows.find((r) => r.host === row.host && r.id === row.repository_id),
-                )}
-                showHost={showHost}
-                sessions={sessionLines(listing, showHost, (id, host) =>
-                  sessionPanelFrom(pathname, search, id, host),
-                )}
-                onInspect={() =>
-                  navigate(paths.pullRequest(pullRequestKey(opens), search, opens.host))
-                }
-              />
-            </>
-          )
-        }}
-      />
+      <div className={FORGE_TABLE}>
+        <DataTable
+          query={query}
+          errorTitle="Could not load pull requests"
+          columns={COLUMNS}
+          empty={
+            <EmptyState
+              emphasis="quiet"
+              icon={<GitPullRequestIcon className="size-5" />}
+              className="border-0 py-10"
+              title={
+                whose.value === "author"
+                  ? "You have no open pull requests"
+                  : whose.value === "reviewer"
+                    ? "No pull requests ask for your review"
+                    : "No open pull requests"
+              }
+              description="The open requests of the repositories with their forge enabled show up here."
+            />
+          }
+          rowKey={(listing) => {
+            const row = listing[0] as HostRow<PullRequestDto>
+            return forgeItemKey(repositories.known, row.host, row.repository_id, row.number)
+          }}
+          renderRow={(listing) => {
+            const row = listing[0] as HostRow<PullRequestDto>
+            const opens = panelRow(listing)
+            const label = repositoryLabel(row)
+            const index = listed?.indexOf(listing) ?? 0
+            const previous = listed?.[index - 1]?.[0]
+            const groupStart = !previous || repositoryLabel(previous) !== label
+            const count =
+              listed?.filter((each) => each[0] && repositoryLabel(each[0]) === label).length ?? 0
+            return (
+              <>
+                {groupStart ? (
+                  <RepositoryGroup
+                    forge={
+                      repositories.known.find(
+                        (r) => r.host === row.host && r.id === row.repository_id,
+                      )?.forge ?? null
+                    }
+                    label={label}
+                    pending={hostsPending || !repositories.isSettled}
+                    count={`${count}${rows.isComplete ? "" : " loaded"}`}
+                  />
+                ) : null}
+                <PullRequestRow
+                  row={row}
+                  showHost={showHost}
+                  sessions={sessionLines(listing, showHost, (id, host) =>
+                    sessionPanelFrom(pathname, search, id, host),
+                  )}
+                  onInspect={() =>
+                    navigate(paths.pullRequest(pullRequestKey(opens), search, opens.host))
+                  }
+                />
+              </>
+            )
+          }}
+        />
+      </div>
       <NearEnd
         armed={rows.hasNextPage && !rows.isFetchingNextPage && rows.errors.length === 0}
         pages={rows.pages}
@@ -350,7 +457,7 @@ export function PullRequestsPage() {
 }
 
 /**
- * The Session column of one request: per host, the review session and the
+ * The Ariadne column of one request: per host, the review session and the
  * keeper session while each is asked, and the session of the task that
  * opened it. With one host named nowhere, one line of each kind.
  *
@@ -436,28 +543,75 @@ function NearEnd({
   return <div ref={mark} aria-hidden="true" />
 }
 
+/**
+ * The heading of a repository's group: the forge host, muted, then the
+ * repository, and how many of its requests the table holds. The count says
+ * "loaded" while a host still has pages to send.
+ */
+function RepositoryGroup({
+  forge,
+  label,
+  pending,
+  count,
+}: {
+  forge: { host: string; owner: string; name: string } | null
+  /** The group's whole name, which stands in where no forge is known. */
+  label: string
+  /** The repositories have not answered: the name is not known yet. */
+  pending: boolean
+  count: string
+}) {
+  return (
+    <TableRow data-forge-group className="bg-muted/40 hover:bg-muted/40">
+      <TableCell colSpan={COLUMNS.length} className="px-3 py-1.5">
+        <span className="flex min-w-0 items-center gap-2 text-xs">
+          <BookMarkedIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          {pending ? (
+            <Skeleton aria-label="Loading repository" className="h-4 w-40" />
+          ) : (
+            <span data-repository={label} className="min-w-0 truncate font-mono">
+              {forge ? (
+                <>
+                  <span className="text-muted-foreground">{forge.host}/</span>
+                  <span className="font-medium">
+                    {forge.owner}/{forge.name}
+                  </span>
+                </>
+              ) : (
+                <span className="font-medium">{label}</span>
+              )}
+            </span>
+          )}
+          <span
+            data-group-count
+            className="shrink-0 rounded-full border bg-background px-1.5 leading-4 text-muted-foreground tabular-nums"
+          >
+            {count}
+          </span>
+        </span>
+      </TableCell>
+    </TableRow>
+  )
+}
+
 function PullRequestRow({
   row,
-  repository,
-  repositoryPending,
   showHost,
   sessions,
   onInspect,
 }: {
   /** The newest of the request's rows: its forge facts. */
   row: HostRow<PullRequestDto>
-  repositoryPending: boolean
-  repository: string
-  /** Whether the row names the host of each session line. */
+  /** Whether the row names the host of each Ariadne line. */
   showHost: boolean
   sessions: SessionLine[]
   onInspect: () => void
 }) {
-  const checks = CHECKS[row.checks]
-  const review = REVIEW[row.review_decision]
-  const state = REQUEST_STATE[requestState(row)]
+  const unanswered = row.unanswered_comments ?? 0
+  const working = sessions.length > 0
   return (
     <TableRow
+      data-forge-row
       onClick={(event) => {
         if (!(event.target as Element).closest("a")) onInspect()
       }}
@@ -466,107 +620,110 @@ function PullRequestRow({
       }}
       tabIndex={0}
       aria-label={`Open #${row.number} ${row.title}`}
-      className="cursor-pointer"
+      className={cn(ROW, "cursor-pointer")}
     >
-      <TableCell className="max-w-md whitespace-normal">
-        <div className="flex flex-col gap-0.5">
-          <span className="flex flex-wrap items-center gap-2">
-            <PrLink url={row.url} number={row.number} context={row.title} className="font-medium" />
-            <span className="font-medium">{row.title}</span>
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {repositoryPending ? (
-              <Skeleton aria-label="Loading repository" className="inline-block h-4 w-28" />
-            ) : (
-              <span className="font-mono">{repository || row.repository_id}</span>
-            )}{" "}
-            · {row.role === "author" ? "by you" : `by ${row.author_login}`} ·{" "}
-            <span className="font-mono">{row.head_branch}</span> →{" "}
-            <span className="font-mono">{row.base_branch}</span>
-          </span>
-        </div>
+      <TableCell className={ITEM_CELL}>
+        <Item
+          title={<ItemTitle>{row.title}</ItemTitle>}
+          facts={
+            <>
+              <PrLink url={row.url} number={row.number} context={row.title} />
+              <FactGap />
+              {/* A login with no break in it breaks inside, never past the cell. */}
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {row.role === "author" ? "by you" : `by ${row.author_login}`}
+              </span>
+              <FactGap />
+              {/* A long branch name breaks where it must, never past the cell. */}
+              <span data-branches className="min-w-0 font-mono [overflow-wrap:anywhere]">
+                {row.head_branch} → {row.base_branch}
+              </span>
+            </>
+          }
+        />
       </TableCell>
-      <TableCell>
-        <div className="grid w-fit grid-cols-[auto_auto] gap-x-1.5 gap-y-1">
-          <StatusRow name="CI">
-            <StatusBadge
-              size="sm"
-              label={TABLE_CHECKS_LABEL[row.checks] ?? checks?.label ?? "Unknown checks"}
-              tone={checks?.tone}
-              dot={checks?.dot}
-            />
-          </StatusRow>
-          <StatusRow name="Forge">
-            <StatusBadge
-              size="sm"
-              label={
-                review?.label ??
-                (row.review_decision === "none" ? "No decision" : "Unknown forge review decision")
-              }
-              tone={review?.tone}
-            />
-          </StatusRow>
-          <StatusRow name="State">
-            <StatusBadge
-              size="sm"
-              box={state?.tone ? "plain" : "outlined"}
-              label={state?.label ?? "Unknown state"}
-              tone={state?.tone}
-            />
-          </StatusRow>
-        </div>
+      {/* With Ariadne at work the pills take a line of their own when the
+          table is narrow; without, they share the activity's line. */}
+      <TableCell className={cn(CELL, "whitespace-normal", working && LINE)}>
+        <Pills inline>
+          {statusPills(row).map((pill) => (
+            <StatusPillView key={pill.block} pill={pill} />
+          ))}
+        </Pills>
       </TableCell>
-      {/* The sessions that work on the request, one labelled row each as the
-          Status rows: each pill opens its own panel, over this screen. */}
-      <TableCell onClick={(event) => event.stopPropagation()}>
-        {sessions.length > 0 ? (
-          <div className="grid w-fit grid-cols-[auto_auto] gap-x-1.5 gap-y-1">
+      {/* The sessions that work on the request, one line each: each pill
+          opens its own panel, over this screen. The row ignores a click on
+          a link, so the space around the pills opens the request's panel. */}
+      {/* Its minimum width lets a long host name wrap onto a second line,
+          not a column of short ones. */}
+      <TableCell className={cn(CELL, "min-w-48", !working && NO_LINE)}>
+        {working ? (
+          <div className="flex min-w-0 flex-col items-start gap-1">
             {sessions.map((session) => {
               const line = SESSION_LINE[session.kind]
               const pill = sessionPill(session)
+              const Icon = pill.icon
               return (
-                <StatusRow
+                <span
                   key={`${session.kind}-${session.host}`}
-                  name={line.label}
-                  line={session.kind}
+                  data-session-line={session.kind}
+                  className="flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
                 >
-                  <span className="flex items-center gap-1.5">
-                    <Link
-                      to={session.to}
-                      aria-label={
-                        showHost
-                          ? `Open ${line.name} of #${row.number} on ${session.host}`
-                          : `Open ${line.name} of #${row.number}`
-                      }
+                  <Link
+                    to={session.to}
+                    aria-label={
+                      showHost
+                        ? `Open ${line.name} of #${row.number} on ${session.host}`
+                        : `Open ${line.name} of #${row.number}`
+                    }
+                    className={WORK_PILL}
+                  >
+                    <span data-work-kind className="flex items-center px-1.5 text-muted-foreground">
+                      {line.label}
+                    </span>{" "}
+                    <span
+                      data-work-state
                       className={cn(
-                        LINK_PILL,
-                        pill.tone ? `border-transparent ${pill.tone}` : "border-border",
+                        "flex items-center gap-1 border-l px-1.5",
+                        pill.tone ? `border-transparent ${pill.tone}` : "text-foreground",
                       )}
                     >
+                      {Icon ? <Icon aria-hidden="true" className="size-3 shrink-0" /> : null}
                       {pill.text}
-                    </Link>
-                    {showHost ? <HostLabel host={session.host} /> : null}
-                  </span>
-                </StatusRow>
+                    </span>
+                  </Link>
+                  {showHost ? <HostLabel host={session.host} className={ROW_HOST} /> : null}
+                </span>
               )
             })}
           </div>
         ) : null}
       </TableCell>
-      <TableCell
-        className={
-          (row.unanswered_comments ?? 0) > 0
-            ? "text-right font-medium tabular-nums"
-            : "text-right text-muted-foreground tabular-nums"
-        }
-      >
-        {row.unanswered_comments ?? 0}
+      <TableCell className={ACTIVITY_CELL}>
+        <Activity>
+          <span
+            data-unanswered
+            title="Unanswered comments"
+            className={cn(
+              "inline-flex items-center gap-1",
+              unanswered > 0 && "font-medium text-foreground",
+            )}
+          >
+            <MessageSquareIcon aria-hidden="true" className="size-3.5" />
+            {unanswered}
+            <span className="sr-only"> unanswered</span>
+          </span>
+          <When at={row.updated_at} format="age" label="updated" />
+        </Activity>
       </TableCell>
-      <TableCell className="text-muted-foreground">
-        <When at={row.updated_at} format="age" label="updated" />
-      </TableCell>
+      {/* The menu and its dialogs render in portals, and React still
+          bubbles their clicks through this cell: only a click on the cell
+          itself, beside the button, reaches the row. */}
       <TableCell
-        onClick={(event) => event.stopPropagation()}
+        className={CONTROL_CELL}
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) event.stopPropagation()
+        }}
         onKeyDown={(event) => event.stopPropagation()}
       >
         <RowActions row={row} />
@@ -575,18 +732,23 @@ function PullRequestRow({
   )
 }
 
+/**
+ * The Actions trigger, before it loads its menu. It looks as the menu's own
+ * trigger does (`PullRequestHeader`), so the load moves nothing.
+ */
 function RowActions({ row }: { row: HostRow<PullRequestDto> }) {
   const [opened, setOpened] = useState(false)
   return opened ? (
     <LoadedRowActions row={row} />
   ) : (
     <Button
-      variant="outline"
-      size="sm"
+      variant="ghost"
+      size="icon-sm"
       aria-label={`Actions for #${row.number}`}
+      title="Actions"
       onClick={() => setOpened(true)}
     >
-      Actions
+      <EllipsisIcon />
     </Button>
   )
 }

@@ -3,16 +3,23 @@
  * and in its panel alike. The table labels missing and unknown states explicitly.
  */
 
-/** What the table's CI block reads where it names a state the panel does not. */
+/** What a table pill reads for a value this app does not know. */
+export const UNKNOWN = "Unknown"
+
+/** What the table's CI pill reads where it names a state the panel does not. */
 export const TABLE_CHECKS_LABEL: Record<string, string | undefined> = {
   pending: "Pending",
   none: "No checks",
 }
 
-/** The request's own state, the third block of the table's Status column. */
+/**
+ * The request's own state, the third pill of the table's Status column. An
+ * open request is the list's usual case, so Draft and Active wear no colour
+ * and leave it to the checks and the approval; their icons tell them apart.
+ */
 export const REQUEST_STATE: Record<string, { label: string; tone?: string } | undefined> = {
   draft: { label: "Draft" },
-  active: { label: "Active", tone: "bg-status-active-soft text-status-active-fg" },
+  active: { label: "Active" },
   merged: { label: "Merged", tone: "bg-status-review-soft text-status-review-fg" },
   closed: { label: "Closed", tone: "bg-status-danger-soft text-status-danger-fg" },
 }
@@ -62,7 +69,7 @@ export const ARIADNE_BABYSITTING = {
 }
 
 /**
- * The pill of a Review or Babysit row of the table's Session column: Approved
+ * The pill of a Review or Babysit line of the table's Ariadne column: Approved
  * once its work is approved, else Ongoing.
  */
 export const SESSION_PROGRESS = {

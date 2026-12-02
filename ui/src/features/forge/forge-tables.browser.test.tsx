@@ -1,0 +1,362 @@
+/**
+ * The two Forge tables in real layout, in Chromium and WebKit (026, 028):
+ * what jsdom cannot lay out. A row reads in one order and stays short; at the
+ * narrowest Forge width, beside a pinned pane, nothing scrolls sideways and
+ * no cell leaves its row; the keyboard meets the controls in the order the
+ * eye does; the pills read in both themes; and both tables share one type
+ * scale and one inset.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
+import { afterEach, expect, it } from "vitest"
+import { page } from "vitest/browser"
+
+import type { IssueDto, PullRequestDto } from "@/api"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { IssuesPage } from "@/features/issues/issues-page"
+import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
+import { daemonFetch } from "@/test/browser-setup"
+import { aForge, aRepository } from "@/test/fixtures"
+import { pull } from "@/test/pull-request"
+
+/** The overview beside a pinned pane at the narrowest window (015 rule 2). */
+const NARROWEST = 33.9 * 16
+/** A laptop window with the sidebar open. */
+const WIDE = 1100
+/** The widest table that still folds is under 60rem; from here the columns lie side by side. */
+const THRESHOLD = 60 * 16
+
+const SYNC = { state: "in_sync", error: null, missing_repositories: [], skipped_permissions: 0 }
+const LOCAL = {
+  name: "local",
+  kind: "local",
+  status: "ready",
+  endpoint: "http://127.0.0.1:7676",
+  error: null,
+  remote: null,
+  sync: SYNC,
+}
+/**
+ * A named worker with a long name, so every row names its host (015 rule
+ * 74). It answers at its own path of the stubbed daemon.
+ */
+const WORKER = {
+  ...LOCAL,
+  name: "desktop-build-worker-for-the-integration-test-environment-west-01",
+  kind: "direct",
+  endpoint: "http://127.0.0.1:7676/worker",
+}
+
+const repository = aRepository({ id: "repo", forge: aForge({ enabled: true }) })
+
+/** A login with no break in it, longer than any column of the narrow layout. */
+const LONG_LOGIN = "enterpriseserviceaccountloginthatgoesonandonwithoutanybreakinitatall_acme"
+
+/** A request with every Status block, and Ariadne reviewing and babysitting it. */
+const worked: PullRequestDto = {
+  ...pull,
+  title: "Refactor the scheduler so that a held host releases its permits before the next pass",
+  author_login: LONG_LOGIN,
+  checks: "failure",
+  review_decision: "changes_requested",
+  review_asked: true,
+  review_session_id: "review-1",
+  babysit_asked: true,
+  babysit_session_id: "keeper-1",
+  head_branch: "dependabot/npm_and_yarn/ui/vite-7.3.1",
+}
+/** A request nobody works on. */
+const quiet: PullRequestDto = {
+  ...pull,
+  id: "pull-7",
+  number: 7,
+  title: "Bump the gadget client",
+}
+
+const issue: IssueDto = {
+  number: 12,
+  title: "Document how a goal becomes a landed change, with every step of the workflow named",
+  body: "",
+  url: "https://github.com/acme/widgets/issues/12",
+  labels: ["documentation", "good first issue", "help wanted"],
+  // A login longer than its column is wide: it breaks inside, never past it.
+  assignees: ["octocat", LONG_LOGIN, "monalisa"],
+  updated_at: "2026-10-01T00:00:00Z",
+}
+
+/**
+ * Answer both daemons: one repository each, its requests and its issues. The
+ * worker works on request 42, so its sessions carry the worker's long name.
+ */
+function answer() {
+  daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    const url = new URL(request.url)
+    const worker = url.pathname.startsWith("/worker/")
+    const path = url.pathname.replace(/^\/worker/, "")
+    if (path === "/v1/hosts") return Response.json([LOCAL, WORKER])
+    if (path === "/v1/repositories") return Response.json([repository])
+    if (path === "/v1/pull-requests")
+      return Response.json({ pull_requests: worker ? [worked] : [quiet], next_cursor: null })
+    if (path === "/v1/repositories/repo/issues") return Response.json([issue])
+    return Response.json([])
+  })
+}
+
+/** Mount `screen` in a box `width` CSS pixels wide, in `theme`. */
+async function mount(tab: "pulls" | "issues", width: number, theme: "light" | "dark" = "light") {
+  await page.viewport(Math.max(width + 40, 640), 900)
+  if (theme === "dark") document.documentElement.classList.add("dark")
+  answer()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider delay={0}>
+        <MemoryRouter
+          initialEntries={[tab === "pulls" ? "/forge/pull-requests" : "/forge/issues?assigned=all"]}
+        >
+          <div data-testid="overview" className="bg-background" style={{ width: `${width}px` }}>
+            {tab === "pulls" ? <PullRequestsPage /> : <IssuesPage />}
+          </div>
+        </MemoryRouter>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  )
+  if (tab === "pulls") {
+    await screen.findByRole("row", { name: /^Open #42 / })
+    await screen.findByRole("row", { name: /^Open #7 / })
+  } else {
+    await screen.findByRole("link", { name: /^#12 / })
+  }
+  // The host labels come in once the hosts answer.
+  await expect.poll(() => document.querySelectorAll("[title='Host']").length).toBeGreaterThan(0)
+}
+
+afterEach(() => {
+  document.documentElement.classList.remove("dark")
+})
+
+/** The rows of items, as the table draws them. */
+function itemRows(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>("tr[data-forge-row]")]
+}
+
+function box(element: Element) {
+  return element.getBoundingClientRect()
+}
+
+/** Every drawn part of `row` stays inside the row, and every cell's parts inside their cell. */
+function expectContained(row: HTMLElement) {
+  const outer = box(row)
+  for (const cell of row.querySelectorAll("td")) {
+    const edge = box(cell)
+    if (edge.width === 0) continue
+    expect(edge.left, `a cell of ${row.ariaLabel} starts in its row`).toBeGreaterThanOrEqual(
+      outer.left - 1,
+    )
+    expect(edge.right, `a cell of ${row.ariaLabel} ends in its row`).toBeLessThanOrEqual(
+      outer.right + 1,
+    )
+    for (const part of cell.querySelectorAll("span, a, button, time, svg")) {
+      const drawn = box(part)
+      if (drawn.width === 0 || getComputedStyle(part).position === "absolute") continue
+      expect(drawn.right, `"${part.textContent}" stays in its cell`).toBeLessThanOrEqual(
+        edge.right + 1,
+      )
+      expect(drawn.left, `"${part.textContent}" stays in its cell`).toBeGreaterThanOrEqual(
+        edge.left - 1,
+      )
+    }
+  }
+}
+
+/** The table's own scrollport: it scrolls sideways when the table is wider than it. */
+function scrollport(): HTMLElement {
+  return document.querySelector("[data-slot=table-container]") as HTMLElement
+}
+
+/** Whether box `b` comes after box `a` as the eye reads: on a lower line, or further right. */
+function after(a: DOMRect, b: DOMRect): boolean {
+  return b.top >= a.bottom - 1 || (b.left >= a.right - 1 && b.top < a.bottom)
+}
+
+/**
+ * Each focusable part of `row` comes after the one before it in reading
+ * order: within one cell on a lower line or further right, and from one cell
+ * to the next a cell that comes after the other as the eye reads.
+ */
+function expectReadingOrder(row: HTMLElement) {
+  const stops = [...row.querySelectorAll<HTMLElement>("a, button, [tabindex='0']")].filter(
+    (each) => each.tabIndex >= 0 && box(each).width > 0,
+  )
+  expect(stops.length).toBeGreaterThan(2)
+  for (const [index, stop] of stops.entries()) {
+    const before = stops[index - 1]
+    if (!before) continue
+    const name = stop.ariaLabel ?? stop.textContent
+    const [cellA, cellB] = [before.closest("td"), stop.closest("td")] as HTMLElement[]
+    if (cellA === cellB) {
+      const [a, b] = [box(before), box(stop)]
+      const sameLine = Math.abs(a.top - b.top) < a.height / 2
+      expect(sameLine ? b.left > a.left : b.top > a.top, `${name} follows in its cell`).toBe(true)
+    } else {
+      expect(after(box(cellA as Element), box(cellB as Element)), `${name} follows`).toBe(true)
+    }
+  }
+}
+
+it("lays a wide request row in one order of columns, each Status pill on the title's line, and keeps the row short", async () => {
+  await mount("pulls", WIDE)
+  const row = screen.getByRole("row", { name: /^Open #7 / })
+  const cells = [...row.querySelectorAll("td")].map(box)
+  // Request, Status, Ariadne, Activity, Actions: left to right.
+  for (const [index, cell] of cells.entries())
+    if (index > 0) expect(cell.left).toBeGreaterThan((cells[index - 1] as DOMRect).left)
+
+  const pills = [...row.querySelectorAll("[data-status-pill]")].map(box)
+  expect(pills).toHaveLength(3)
+  const title = box(row.querySelector("td span") as Element)
+  for (const pill of pills) expect(Math.abs(pill.top - title.top)).toBeLessThan(2)
+  // Three pill rows under one another took 88 pixels; the row is now the
+  // title and its facts.
+  expect(box(row).height).toBeLessThanOrEqual(64)
+  expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+})
+
+for (const width of [THRESHOLD, 1024, WIDE]) {
+  it(`fits the wide request columns in ${width} pixels, with a long login and a long host name`, async () => {
+    await mount("pulls", width)
+    // The columns lie side by side: the Status pills are right of the request.
+    const row = screen.getByRole("row", { name: /^Open #42 / })
+    const [request, status] = [...row.querySelectorAll("td")].map(box)
+    expect(status?.left).toBeGreaterThanOrEqual(request?.right ?? 0)
+    expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+    for (const each of itemRows()) expectContained(each)
+  })
+}
+
+for (const theme of ["light", "dark"] as const) {
+  it(`folds each request row at the narrowest Forge width, in the ${theme} theme, with nothing scrolled or cut`, async () => {
+    await mount("pulls", NARROWEST, theme)
+    expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+    for (const row of itemRows()) expectContained(row)
+
+    const row = screen.getByRole("row", { name: /^Open #42 / })
+    const [request, status, work, activity, actions] = [...row.querySelectorAll("td")].map(box)
+    // The request across the row, then the Status pills, then Ariadne's work
+    // with the activity and the actions at the end of its line.
+    expect(request?.width).toBeGreaterThan(box(row).width * 0.8)
+    expect(status?.top).toBeGreaterThanOrEqual(request?.bottom ?? 0)
+    expect(work?.top).toBeGreaterThanOrEqual(status?.bottom ?? 0)
+    expect(activity?.left).toBeGreaterThan(work?.right ?? 0)
+    expect(actions?.left).toBeGreaterThan(activity?.right ?? 0)
+    // A row with no work puts the activity on the Status pills' line.
+    const plain = [...screen.getByRole("row", { name: /^Open #7 / }).querySelectorAll("td")]
+    expect(box(plain[2] as Element).height).toBe(0)
+    expect(Math.abs(box(plain[3] as Element).top - box(plain[1] as Element).top)).toBeLessThan(8)
+  })
+}
+
+it("keeps the keyboard order of a wide request row the order it reads in", async () => {
+  await mount("pulls", WIDE)
+  expectReadingOrder(screen.getByRole("row", { name: /^Open #42 / }))
+})
+
+it("keeps the keyboard order of a narrow request row the order it reads in", async () => {
+  await mount("pulls", NARROWEST)
+  expectReadingOrder(screen.getByRole("row", { name: /^Open #42 / }))
+})
+
+it("lays a wide issue row in one order of columns, with nothing scrolled", async () => {
+  await mount("issues", WIDE)
+  const row = itemRows()[0] as HTMLElement
+  const cells = [...row.querySelectorAll("td")].map(box)
+  for (const [index, cell] of cells.entries())
+    if (index > 0) expect(cell.left).toBeGreaterThan((cells[index - 1] as DOMRect).left)
+  expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+  expectContained(row)
+  expectReadingOrder(row)
+})
+
+for (const theme of ["light", "dark"] as const) {
+  it(`folds each issue row at the narrowest Forge width, in the ${theme} theme, with nothing scrolled or cut`, async () => {
+    await mount("issues", NARROWEST, theme)
+    expect(scrollport().scrollWidth).toBeLessThanOrEqual(scrollport().clientWidth)
+    const row = itemRows()[0] as HTMLElement
+    expectContained(row)
+    const [item, labels, assignees, updated, control] = [...row.querySelectorAll("td")].map(box)
+    expect(labels?.top).toBeGreaterThanOrEqual(item?.bottom ?? 0)
+    expect(assignees?.top).toBeGreaterThanOrEqual(labels?.bottom ?? 0)
+    expect(updated?.left).toBeGreaterThan(assignees?.left ?? 0)
+    expect(control?.left).toBeGreaterThan(updated?.right ?? 0)
+    expectReadingOrder(row)
+  })
+}
+
+/** A colour as the browser draws it over `under`, as 0..255 channels. */
+function drawn(css: string, under: string): [number, number, number] {
+  const canvas = document.createElement("canvas")
+  canvas.width = canvas.height = 1
+  const context = canvas.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D
+  context.fillStyle = under
+  context.fillRect(0, 0, 1, 1)
+  context.fillStyle = css
+  context.fillRect(0, 0, 1, 1)
+  const [r, g, b] = context.getImageData(0, 0, 1, 1).data
+  return [r ?? 0, g ?? 0, b ?? 0]
+}
+
+function luminance([r, g, b]: [number, number, number]) {
+  const [x, y, z] = [r, g, b].map((v) => {
+    const s = v / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }) as [number, number, number]
+  return 0.2126 * x + 0.7152 * y + 0.0722 * z
+}
+
+/** The contrast of `element`'s text on its own background over the page's. */
+function contrastOf(element: Element): number {
+  const page = getComputedStyle(screen.getByTestId("overview")).backgroundColor
+  const style = getComputedStyle(element)
+  const ground = drawn(style.backgroundColor, page)
+  const ink = drawn(style.color, `rgb(${ground.join(",")})`)
+  const [x, y] = [luminance(ground), luminance(ink)]
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+}
+
+for (const theme of ["light", "dark"] as const) {
+  it(`reads every Status and Ariadne pill at AA contrast in the ${theme} theme`, async () => {
+    await mount("pulls", WIDE, theme)
+    const pills = [
+      ...document.querySelectorAll("[data-status-pill]"),
+      ...document.querySelectorAll("[data-work-kind], [data-work-state]"),
+    ]
+    expect(pills.length).toBeGreaterThan(6)
+    for (const pill of pills)
+      expect(contrastOf(pill), `${pill.textContent} in ${theme}`).toBeGreaterThanOrEqual(4.5)
+  })
+}
+
+it("draws both tables in one type scale and one inset", async () => {
+  await mount("pulls", WIDE)
+  const pullRow = screen.getByRole("row", { name: /^Open #7 / })
+  const look = (row: Element) => {
+    const [head] = document.querySelectorAll("th")
+    const title = row.querySelector("td span") as Element
+    const facts = row.querySelector("td span + span") as Element
+    const cell = row.querySelector("td") as Element
+    const style = (element: Element) => getComputedStyle(element)
+    return {
+      heading: [style(head as Element).fontSize, style(head as Element).color],
+      title: [style(title).fontSize, style(title).fontWeight, style(title).lineHeight],
+      facts: [style(facts).fontSize, style(facts).color],
+      inset: [style(cell).paddingLeft, style(cell).paddingTop],
+    }
+  }
+  const pulls = look(pullRow)
+  cleanup()
+  await mount("issues", WIDE)
+  expect(look(itemRows()[0] as Element)).toEqual(pulls)
+})

@@ -1,8 +1,10 @@
 /**
  * Open issues read directly from enabled repository forges (028), the second
- * tab of the Forge screen. A row is the issue, its labels and who it is
- * assigned to, and the goal it can start: the repository is the issue's
- * second line rather than a column of its own.
+ * tab of the Forge screen. A row reads in one order: the issue, its labels,
+ * who it is assigned to, its age, and the goal it can start. The issue is its
+ * title, a link to the forge, over a line of facts: its number, its
+ * repository and, under many hosts, the hosts that list it. The look is the
+ * Forge tables' own (`forge-table.tsx`), the Pull requests tab's.
  *
  * Under many hosts an issue every host lists is one row, matched by its forge
  * repository and its number, with the newest facts among them. Create goal
@@ -10,7 +12,7 @@
  * the first host that has it.
  */
 import { useQueries } from "@tanstack/react-query"
-import { RefreshCwIcon, TargetIcon } from "lucide-react"
+import { CircleDotIcon, RefreshCwIcon, TargetIcon, UsersIcon } from "lucide-react"
 import { useState } from "react"
 
 import {
@@ -47,9 +49,27 @@ import {
   repositoryOn,
   useHostRepositories,
 } from "@/features/forge/forge-hosts"
+import {
+  ACTIVITY_CELL,
+  Activity,
+  CELL,
+  CONTROL_CELL,
+  FactGap,
+  FORGE_TABLE,
+  HEAD,
+  ITEM_CELL,
+  Item,
+  ItemTitle,
+  LINE,
+  NO_LINE,
+  Pills,
+  ROW,
+  ROW_HOST,
+} from "@/features/forge/forge-table"
 import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
 import { useHostSelection, usePickedHost } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
+import { cn } from "@/lib/format"
 
 type Row = { host: Host; repository: RepositoryDto; issue: IssueDto }
 
@@ -77,11 +97,12 @@ function goalHost(
 }
 
 const COLUMNS = [
-  { header: "Issue", className: "min-w-72" },
-  { header: "Labels" },
-  { header: "Assignees" },
-  { header: "Updated" },
-  { className: "w-32 text-right" },
+  { header: "Issue", className: HEAD },
+  { header: "Labels", className: HEAD },
+  { header: "Assignees", className: HEAD },
+  { header: "Updated", className: `${HEAD} text-right` },
+  // The actions column: named for screen readers alone.
+  { className: HEAD },
 ]
 
 export function IssuesPage() {
@@ -199,89 +220,131 @@ export function IssuesPage() {
           onChange: (checked) => setAssignedParam(checked ? null : "all"),
         }}
       />
-      <DataTable
-        keepRowsWhilePending
-        query={query}
-        errorTitle="Could not load issues"
-        columns={COLUMNS}
-        empty={
-          <EmptyState
-            emphasis="quiet"
-            className="border-0 py-10"
-            title={assignedToMe ? "No open issues are assigned to you" : "No open issues"}
-            description={
-              assignedToMe
-                ? "Turn off Assigned to me to see every open issue of the enabled repositories."
-                : "Open issues of the repositories with their forge enabled show up here."
-            }
-          />
-        }
-        rowKey={(group) => {
-          const row = group[0] as Row
-          return forgeItemKey(repositories.known, row.host, row.repository.id, row.issue.number)
-        }}
-        renderRow={(group) => {
-          const row = group[0] as Row
-          return (
-            <TableRow>
-              <TableCell className="max-w-md whitespace-normal">
-                <div className="flex flex-col gap-0.5">
-                  <a
-                    href={row.issue.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-medium underline-offset-3 hover:underline"
-                  >
-                    #{row.issue.number} {row.issue.title}
-                  </a>
-                  <span className="text-xs text-muted-foreground">
-                    {showHost
-                      ? group.map((each) => (
-                          <span key={each.host}>
-                            <HostLabel host={each.host} />{" "}
-                          </span>
-                        ))
-                      : null}
-                    <span className="font-mono">{forgeName(row.repository)}</span>
-                  </span>
-                </div>
-              </TableCell>
-              <TableCell className="max-w-64 whitespace-normal">
-                {row.issue.labels.length > 0 ? (
-                  <span className="flex flex-wrap gap-1">
-                    {row.issue.labels.map((label) => (
-                      <Badge key={label} variant="outline">
-                        {label}
-                      </Badge>
-                    ))}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">-</span>
-                )}
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                {row.issue.assignees.length > 0 ? row.issue.assignees.join(", ") : "-"}
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                <When at={row.issue.updated_at} format="age" label="updated" />
-              </TableCell>
-              <TableCell className="text-right">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setSelected({ row, ...goalHost(repositories.known, row, picked) })
-                    setDialogOpen(true)
-                  }}
+      <div className={FORGE_TABLE}>
+        <DataTable
+          keepRowsWhilePending
+          query={query}
+          errorTitle="Could not load issues"
+          columns={COLUMNS}
+          empty={
+            <EmptyState
+              emphasis="quiet"
+              icon={<CircleDotIcon className="size-5" />}
+              className="border-0 py-10"
+              title={assignedToMe ? "No open issues are assigned to you" : "No open issues"}
+              description={
+                assignedToMe
+                  ? "Turn off Assigned to me to see every open issue of the enabled repositories."
+                  : "Open issues of the repositories with their forge enabled show up here."
+              }
+            />
+          }
+          rowKey={(group) => {
+            const row = group[0] as Row
+            return forgeItemKey(repositories.known, row.host, row.repository.id, row.issue.number)
+          }}
+          renderRow={(group) => {
+            const row = group[0] as Row
+            const labelled = row.issue.labels.length > 0
+            return (
+              <TableRow data-forge-row className={ROW}>
+                <TableCell className={ITEM_CELL}>
+                  <Item
+                    title={
+                      <ItemTitle>
+                        <a
+                          href={row.issue.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`#${row.issue.number} ${row.issue.title}`}
+                          className="underline-offset-3 hover:underline"
+                        >
+                          {row.issue.title}
+                        </a>
+                      </ItemTitle>
+                    }
+                    facts={
+                      <>
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <CircleDotIcon aria-hidden="true" className="size-3.5 shrink-0" />#
+                          {row.issue.number}
+                        </span>
+                        <FactGap />
+                        <span className="min-w-0 font-mono break-all">
+                          {forgeName(row.repository)}
+                        </span>
+                        {showHost
+                          ? group.map((each) => (
+                              <HostLabel key={each.host} host={each.host} className={ROW_HOST} />
+                            ))
+                          : null}
+                      </>
+                    }
+                  />
+                </TableCell>
+                {/* No label takes no line when the table is narrow. */}
+                <TableCell
+                  className={cn(
+                    CELL,
+                    "max-w-72 min-w-44 whitespace-normal",
+                    labelled ? LINE : NO_LINE,
+                  )}
                 >
-                  <TargetIcon />
-                  Create goal
-                </Button>
-              </TableCell>
-            </TableRow>
-          )
-        }}
-      />
+                  {labelled ? (
+                    <Pills>
+                      {row.issue.labels.map((label) => (
+                        <Badge
+                          key={label}
+                          variant="outline"
+                          title={label}
+                          className="max-w-full justify-start"
+                        >
+                          <span className="truncate">{label}</span>
+                        </Badge>
+                      ))}
+                    </Pills>
+                  ) : null}
+                </TableCell>
+                <TableCell className={cn(CELL, "min-w-32 whitespace-normal")}>
+                  {row.issue.assignees.length > 0 ? (
+                    <span
+                      data-assignees
+                      className="flex min-h-5 items-start gap-1 text-xs leading-5 text-muted-foreground"
+                    >
+                      <UsersIcon aria-hidden="true" className="mt-0.75 size-3.5 shrink-0" />
+                      <span className="sr-only">Assigned to </span>
+                      {/* A list breaks between two names first. A login
+                          longer than the cell breaks inside, never past it;
+                          the cell's minimum width keeps the column readable. */}
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
+                        {row.issue.assignees.join(", ")}
+                      </span>
+                    </span>
+                  ) : null}
+                </TableCell>
+                <TableCell className={ACTIVITY_CELL}>
+                  <Activity>
+                    <When at={row.issue.updated_at} format="age" label="updated" />
+                  </Activity>
+                </TableCell>
+                <TableCell className={CONTROL_CELL}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setSelected({ row, ...goalHost(repositories.known, row, picked) })
+                      setDialogOpen(true)
+                    }}
+                  >
+                    <TargetIcon />
+                    Create goal
+                  </Button>
+                </TableCell>
+              </TableRow>
+            )
+          }}
+        />
+      </div>
       <CreateGoalDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
