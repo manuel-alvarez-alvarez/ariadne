@@ -1418,7 +1418,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its error apart, and the rows of the other hosts stay.
     - A request that many hosts list is one row, matched by its forge
       repository and its number. The row shows the newest forge facts among
-      those hosts. Its Session column has one line per host for each review,
+      those hosts. Its Ariadne column has one line per host for each review,
       keeper and task session on the request (026), each a link to the session
       panel on that host. Under rule 74 each line names its host, and a
       request with no Ariadne work names no host. A click opens the panel on a host that lists
@@ -1432,7 +1432,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Tests in `ui/src/features/forge/forge-hosts.test.tsx`:
     “shows one row for a request two hosts list, with the newest forge facts”
     proves the match and the facts;
-    “names the host of each Review and Babysit row in the Session column”
+    “names the host of each Review and Babysit line in the Ariadne column”
     proves the work labels;
     “links the task session of each host that has one, each on its host” proves
     the session links;

@@ -199,8 +199,8 @@ reads behind them ([026](026-pull-requests.md)).
     closes the dialog and, once the daemon has the keeper session up, opens
     its console in the panel, the same way starting a review does (029); an
     "Ariadne babysitting" pill marks the panel header while one is asked,
-    beside "Ariadne reviewing". The table row shows a Babysit row in its
-    Session column instead (026). The panel links the babysit's task as
+    beside "Ariadne reviewing". The table row shows a Babysit line in its
+    Ariadne column instead (026). The panel links the babysit's task as
     **Babysit task**. The panel's Sessions tab lists the
     keeper session beside a review's, since both carry the request's id.
 

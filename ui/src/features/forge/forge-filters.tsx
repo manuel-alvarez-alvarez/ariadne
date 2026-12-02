@@ -102,8 +102,10 @@ export function ForgeFilters({
     ...repositories.map((each) => ({ value: each.id, label: forgeName(each) })),
   ]
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-      <div className="relative w-72">
+    // One bar of controls of one height, eight pixels apart: the search takes
+    // what is left of the line, and the bar wraps where the screen is narrow.
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative max-w-sm min-w-48 flex-1 basis-60">
         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           type="search"
@@ -119,7 +121,7 @@ export function ForgeFilters({
         onValueChange={(value) => onRepository(value === ALL ? null : (value as string))}
         items={items}
       >
-        <SelectTrigger aria-label="Filter by repository" className="w-56">
+        <SelectTrigger aria-label="Filter by repository" className="w-52 max-w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false} className="w-72">
@@ -136,8 +138,15 @@ export function ForgeFilters({
       </Select>
       {children}
       {toggle ? (
-        <div className="flex items-center gap-2">
-          <Switch id={toggle.id} checked={toggle.checked} onCheckedChange={toggle.onChange} />
+        // The switch sits in a box of the other controls' height and border,
+        // so the bar reads as one row of controls.
+        <div className="flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 dark:bg-input/30">
+          <Switch
+            id={toggle.id}
+            size="sm"
+            checked={toggle.checked}
+            onCheckedChange={toggle.onChange}
+          />
           <Label htmlFor={toggle.id} className="text-sm font-normal">
             {toggle.label}
           </Label>

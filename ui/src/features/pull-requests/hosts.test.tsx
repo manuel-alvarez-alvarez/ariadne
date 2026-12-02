@@ -106,7 +106,8 @@ it("shows one row for the same request on two hosts, with the session link of ea
   expect(box.getAttribute("href")).toContain("session=session-42")
   expect(box.getAttribute("href")).toContain("host=box")
   const review = within(row).getByRole("link", { name: "Open the review session of #42 on box" })
-  expect(review.textContent).toBe("Approved")
+  // The pill names the work, then how it stands.
+  expect(review.textContent).toBe("Review Approved")
   const local = within(row).getByRole("link", { name: "Open the session of #42 on local" })
   expect(local.getAttribute("href")).not.toContain("host=")
   expect(screen.getAllByRole("row", { name: "Open #42 Fix widgets" })).toHaveLength(1)

@@ -449,22 +449,27 @@ The desktop app's **Forge** screen opens on its Pull requests tab, which
 lists every open request of your enabled repositories. **All**, **Mine**
 and **Review requests** narrow it; a repository picker and a text box —
 the number, title, description, author or branch — narrow it further, and
-every filter stays in the address. A row shows "by you" on a request of
-yours. Its Status column shows three pills, one row each: **CI**, the
-checks (Pending, Passing, Failing or No checks), **Forge**, the forge review
-decision (Approved, Changes requested, Review required or No decision), and
-**State**, the request state (Draft, Active, Merged or Closed). The
-Session column comes right after it, with a labelled row for each session
-that works on the request, and the row's pill opens that session:
-**Review** while Ariadne reviews it, Approved once Ariadne approves the
-current head and Ongoing before, **Babysit** while a keeper session
-babysits it by hand, Approved once the forge approves the request and
-Ongoing before, and **Task**, an **Open** pill, for the session of the task
-that opened it. A row holds no button: a
-click on it opens the request's panel — its state and checks, its facts with
-links to the forge and to each failed check, its description rendered, and
-its sessions — where **Start review** and **Stop review** are, and, on a
-request of yours that no task keeps, **Start babysit** and **Stop
+every filter stays in the address. The requests are grouped under their
+repository. A row reads left to right: the request, its status, Ariadne's
+work on it, its activity and its actions. The request is its title, with a
+line under it that holds the link to the forge, the author ("by you" on a
+request of yours) and the branches. Status is three pills on one line, each
+with an icon and a word: the checks (Pending, Passing, Failing or No
+checks), the forge review decision (Approved, Changes requested, Review
+required or No decision), and the request state (Draft, Active, Merged or
+Closed). A value Ariadne does not know reads **Unknown**. The Ariadne
+column has one link pill for each session that works on the request, which
+opens that session: **Review** while Ariadne reviews it, Approved once
+Ariadne approves the current head and Ongoing before, **Babysit** while a
+keeper session babysits it by hand, Approved once the forge approves the
+request and Ongoing before, and **Task** (**Open**) for the session of the
+task that opened it. Activity is the count of unanswered comments and how
+long ago the request moved. The **…** button at the end of a row offers
+the panel's controls without opening the panel. A click on a row opens the
+request's panel — its state and checks, its facts with links to the forge
+and to each failed check, its description rendered, and its sessions —
+where **Start review** and **Stop review** are, and, on a request of yours
+that no task keeps, **Start babysit** and **Stop
 babysit**. The list uses each repository's last fetch. Opening a request
 reads its panel from the forge. Both update as a fetch finds a change. While
 a repository in view polls, or its webhook is down, **Refresh** asks for a
@@ -512,7 +517,11 @@ lists open issues from an enabled repository — by default only the ones
 assigned to the login the integration stored, or every open one with
 `--all`. The Issues tab of the desktop app's **Forge** screen does the same,
 with a repository filter, an "Assigned to me" switch on by default, a text
-box over the title and description. It reads the issues again on its own
+box over the title and description. Its rows have the look of the Pull
+requests rows: the title links to the issue, with its number and repository
+under it, then the labels, the assignees, the age and **Create goal**. On a
+narrow window, or beside a pinned panel, the rows of both tabs fold into
+lines rather than scroll sideways. It reads the issues again on its own
 when a fetch finds they moved, and offers **Refresh** only while a
 repository in view polls or its webhook is down.
 

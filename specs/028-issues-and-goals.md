@@ -1,7 +1,7 @@
 ---
 id: issues-and-goals
 status: current
-updated: 2026-10-10
+updated: 2026-12-02
 areas: [api, daemon, store, cli, ui, prompts]
 commits: []
 tests:
@@ -12,6 +12,7 @@ tests:
   - crates/ariadne-cli/src/commands/issue.rs
   - crates/ariadne-cli/src/cli/tests.rs
   - ui/src/features/issues/issues-page.test.tsx
+  - ui/src/features/forge/forge-tables.browser.test.tsx
   - crates/ariadne-daemon/tests/it/pull_requests.rs
   - ui/src/events/dispatch.test.ts
 ---
@@ -31,7 +32,11 @@ The CLI and desktop conventions are in 014 and 015.
 3. Each issue has its number, title, body, URL, labels, assignees, and update time. It is read through `gh api` on the integration's own host, every page of them, a hundred a page: `gh api --paginate repos/<owner>/<name>/issues?state=open` (with `assignee`), leaving out the pull requests that endpoint lists too. One issue is `.../issues/<number>`. The CLI's own `issue list` reads one page and, without a host, the default one.
 4. A goal can store a nullable `issue_url`. Its DTO carries the URL. An orchestrator briefing for such a goal names the issue and requires every author request body to say `Closes <url>`.
 5. `ariadne issue ls --repo <id|path> [--all]` reads the issue list. `ariadne goal create --from-issue <url> --model ...` reads the issue detail and uses its title and body when `--title` and `-d` are absent. `ariadne goal inspect` prints the issue URL.
-6. The Issues tab of the Forge screen, at `#/forge/issues`, lists issues from enabled repositories. It filters by repository and has an Assigned to me switch on by default, both kept in the URL. Each row shows the linked issue number and title with the repository under it, the labels as pills, the assignees, and the update age.
+6. The Issues tab of the Forge screen, at `#/forge/issues`, lists issues from enabled repositories. It filters by repository and has an Assigned to me switch on by default, both kept in the URL. The switch sits in a box of the other filters' height and border. A row reads in one order: Issue, Labels, Assignees, Updated, then Create goal, whose heading is for screen readers alone.
+   - Issue shows the title, a link to the issue named by its number and title. Under it, one muted line shows the number, the repository and, by 015 rule 74, each host that lists it.
+   - Labels shows each label as a pill. Assignees shows the logins after an icon, and breaks only between two logins. Updated shows the update age, right-aligned. A row with no label or no assignee leaves that cell empty.
+   - The table has the look of the Pull requests table (026): one heading cell, one cell inset, a title and a line of facts, and an empty state with an icon.
+   - Below 60rem of table, a row folds into lines: the issue across the row, then the labels, then the assignees with the age and Create goal at the end of the line. A row with no label takes no line for it. Down to the 33.9rem the Forge screen has beside a pinned pane (015 rule 2), nothing scrolls sideways and no cell leaves its row.
 7. Each repository fetch (026 rule 6) reads the open issues too, and publishes `issues_changed` with the repository id where they moved since that fetch worker's last read (012). A webhook delivery of an issue event wakes that fetch (027). The desktop reads that repository's issue lists again on the event, both assignment filters; the issues of other repositories stay.
 8. A text box narrows the Issues tab to the words of the number, title, body, labels or assignees, kept in the URL. `issues_changed` reads them again on its own. Refresh, offered only while a repository in view polls or its webhook is down (026), reads the issues from the forge again.
 9. Create goal on an issue opens the existing dialog with its title, body, issue URL, and repository. The description ends with a blank line and `Issue: <url>`. The goal panel links to the issue.
@@ -43,7 +48,9 @@ The CLI and desktop conventions are in 014 and 015.
 - The CLI creates a goal using the issue title and body (`goal.rs::create_from_issue_reads_its_title_and_body_through_the_route`).
 - The CLI issue list selects the repository and assignment filter (`issue.rs::issue_ls_uses_the_repository_and_assignment_filter`).
 - The CLI accepts issue creation and issue listing flags (`cli/tests.rs::an_issue_can_supply_the_goal_title_and_repository`).
-- The Issues screen lists an issue and opens a filled goal dialog (`issues-page.test.tsx::lists forge issues and fills the goal dialog from a chosen issue`).
+- The Issues screen lists an issue with its facts in the order of rule 6 and opens a filled goal dialog (`issues-page.test.tsx::lists forge issues with their facts and fills the goal dialog from a chosen issue`).
+- In Chromium and WebKit, a wide issue row lays its columns left to right in that order with nothing scrolled, and at the narrowest Forge width, in the light and the dark theme, it folds into its lines with no cell outside its row; the keyboard meets its controls in the order it reads (`forge-tables.browser.test.tsx::lays a wide issue row in one order of columns, with nothing scrolled`, `::folds each issue row at the narrowest Forge width, in the light theme, with nothing scrolled or cut`, `::folds each issue row at the narrowest Forge width, in the dark theme, with nothing scrolled or cut`).
+- Both Forge tables share one type scale and one inset (`forge-tables.browser.test.tsx::draws both tables in one type scale and one inset`).
 - It asks for the issues assigned to me first, and for every open one once the switch is off, and Refresh reads them again (`issues-page.test.tsx::asks for issues assigned to me first, and for every open one once the switch is off`).
 - It narrows the issues by text (`issues-page.test.tsx::narrows the issues to the words of their title or description`).
 - A fetch publishes `issues_changed` only when the open issues moved (`pull_requests.rs::a_fetch_publishes_issues_changed_only_when_the_open_issues_moved`).
@@ -54,4 +61,5 @@ The CLI and desktop conventions are in 014 and 015.
 `crates/ariadne-daemon/src/forge/`, `crates/ariadne-daemon/src/http/issues.rs`,
 `crates/ariadne-api/src/issues.rs`, `crates/ariadne-store/migrations/0001_init.sql`,
 `crates/ariadne-cli/src/commands/issue.rs`, `crates/ariadne-daemon/src/forge/poll.rs`,
-`ui/src/features/issues/issues-page.tsx`, `ui/src/events/dispatch.ts`.
+`ui/src/features/issues/issues-page.tsx`, `ui/src/features/forge/forge-table.tsx`,
+`ui/src/events/dispatch.ts`.
