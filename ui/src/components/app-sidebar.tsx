@@ -28,6 +28,9 @@
  * entry keeps its name as an `aria-label`, and a pointer gets it back as a
  * tooltip on the icon. The tooltip is inside the link and takes no tab stop of
  * its own — the link is already the stop, and its name already says this.
+ *
+ * A link goes to its screen's bare address, except while the inspector is
+ * pinned: then it takes the open panel along (`carriedPanelSearch`).
  */
 
 import {
@@ -41,13 +44,15 @@ import {
   TargetIcon,
   WorkflowIcon,
 } from "lucide-react"
-import { NavLink } from "react-router-dom"
+import { useContext } from "react"
+import { NavLink, useLocation } from "react-router-dom"
 
+import { InspectorLayoutContext } from "@/components/inspector-layout-context"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { AttentionBadge } from "@/features/goals/attention-alerts"
 import { cn } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { paths } from "@/routes/paths"
+import { carriedPanelSearch, paths } from "@/routes/paths"
 
 /**
  * `counts` is what needs attention, on the entry the strip that lists it lives
@@ -91,10 +96,16 @@ function NavEntry({
   item: NavItem
   collapsed: boolean
 }) {
+  const location = useLocation()
+  const pinned = useContext(InspectorLayoutContext)?.pinned
+  const search = pinned
+    ? carriedPanelSearch(location.pathname, new URLSearchParams(location.search), to)
+    : ""
+
   return (
     <NavLink
       key={to}
-      to={to}
+      to={{ pathname: to, search }}
       aria-label={label}
       className={({ isActive }) =>
         cn(

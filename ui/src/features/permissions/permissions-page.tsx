@@ -33,16 +33,19 @@ import { aiPermissionsStatusQueryOptions } from "./queries"
 const TABS = ["learned", "ai"] as const
 type Tab = (typeof TABS)[number]
 
+/** The screen's tab in the URL. `?tab=` is a panel's, and one can be open beside the screen. */
+const SECTION_PARAM = "section"
+
 /** Where the screen opens when the URL does not say: Learned, where every mode leaves what it decided. */
 const DEFAULT_TAB: Tab = "learned"
 
 export function PermissionsPage() {
   const [search, setSearch] = useSearchParams()
-  const tab = TABS.find((value) => value === search.get("tab")) ?? DEFAULT_TAB
+  const tab = TABS.find((value) => value === search.get(SECTION_PARAM)) ?? DEFAULT_TAB
 
   function setTab(next: Tab) {
     const params = new URLSearchParams(search)
-    params.set("tab", next)
+    params.set(SECTION_PARAM, next)
     setSearch(params, { replace: true })
   }
 

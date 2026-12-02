@@ -19,7 +19,16 @@
  * `features/tasks/task-card.tsx` and `task-panel.tsx`'s breadcrumb, which is
  * why a task and a goal never share a history entry's params for `closePanel`
  * to have to tell apart.
+ *
+ * Stepping back is wrong where the entry behind holds a panel as well: the
+ * sidebar carries a pinned panel onto the next screen by pushing, and a pinned
+ * pane stays beside the screen while a row pushes the next panel. A close
+ * there rewrites the entry, so the pane closes outright
+ * ({@link useCloseOutright}).
  */
+
+import { useLayoutEffect, useRef } from "react"
+import { useLocation, useNavigationType } from "react-router-dom"
 
 /**
  * The params each panel owns. A closing panel takes its own state with it:
@@ -37,6 +46,8 @@ const PANEL_PARAMS = {
   goal: ["goal", "task", "tab", "session", "host"],
   task: ["task", "goal", "tab", "session", "host"],
   session: ["session", "tab", "host"],
+  /** A goal or task panel on the sessions screen, whose `goal` and `task` are filters. */
+  carried: ["panel_goal", "panel_task", "tab", "session", "host"],
 } as const satisfies Record<string, readonly string[]>
 
 export type Panel = keyof typeof PANEL_PARAMS
@@ -48,10 +59,50 @@ export function closePanel(
   panel: Panel,
   search: URLSearchParams,
   historyState: unknown,
+  outright = false,
 ): CloseStep {
-  return canStepBack(historyState)
+  return !outright && canStepBack(historyState)
     ? { kind: "back" }
     : { kind: "rewrite", search: withoutPanel(panel, search) }
+}
+
+/**
+ * Whether a close has to leave history alone and rewrite this entry: it was
+ * pushed while a pane was up, and the pin was on then or is on now. An
+ * unpinned pane over an entry pushed unpinned steps back as any other.
+ */
+export function useCloseOutright(open: boolean, pinned: boolean): () => boolean {
+  const { key } = useLocation()
+  const type = useNavigationType()
+  const seen = useRef(key)
+  const wasOpen = useRef(open)
+  /** The entries pushed over an open pane, by history index: whether it was pinned then. */
+  const overPane = useRef(new Map<number, boolean>())
+
+  useLayoutEffect(() => {
+    if (seen.current !== key) {
+      seen.current = key
+      const index = historyIndex(window.history.state)
+      // A replace keeps the entry behind, so its mark stays. A push makes a new one.
+      if (index !== null && type === "PUSH") {
+        if (wasOpen.current && open) overPane.current.set(index, pinned)
+        else overPane.current.delete(index)
+      }
+    }
+    wasOpen.current = open
+  })
+
+  return () => {
+    const index = historyIndex(window.history.state)
+    const pinnedThen = index === null ? undefined : overPane.current.get(index)
+    return pinnedThen !== undefined && (pinnedThen || pinned)
+  }
+}
+
+/** React Router's number for the current entry, or `null` for a state that is not its own. */
+function historyIndex(historyState: unknown): number | null {
+  const idx = (historyState as { idx?: unknown } | null | undefined)?.idx
+  return typeof idx === "number" ? idx : null
 }
 
 /**
@@ -63,8 +114,7 @@ export function closePanel(
  * which is the conservative answer: the panel closes in place.
  */
 function canStepBack(historyState: unknown): boolean {
-  const idx = (historyState as { idx?: unknown } | null | undefined)?.idx
-  return typeof idx === "number" && idx > 0
+  return (historyIndex(historyState) ?? 0) > 0
 }
 
 /** The same search params with the panel, and everything inside it, gone. */

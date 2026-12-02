@@ -86,7 +86,7 @@ import { useHasNamedHosts, useReachableHosts } from "@/hooks/use-host-filter"
 import { attachCommand } from "@/lib/clipboard"
 import { shortId } from "@/lib/format"
 import { keySequenceLabel, shortcutLabel } from "@/lib/shortcuts"
-import { hostOf, paths, taskPanelFrom } from "@/routes/paths"
+import { hostOf, paths, shownPanel, taskPanelFrom } from "@/routes/paths"
 
 import { splitDetail } from "./detail"
 import {
@@ -144,12 +144,15 @@ export function CommandPalette({
   // What the screen underneath is showing, which is what the actions below act
   // on: the goal a task would be created in, and the task or session an attach
   // command would be for. The goal is read on its own host, whatever the pick.
-  const openGoal = useOpenGoal(open, search.get("goal"), panelHost)
-  const attachTo = search.get("session") ?? search.get("task")
+  // A panel on the sessions screen goes by its own params there (`shownPanel`).
+  const panel = shownPanel(pathname, search)
+  const goalId = panel?.kind === "goal" ? panel.id : search.get("goal")
+  const openGoal = useOpenGoal(open, goalId, panelHost)
+  const attachTo = search.get("session") ?? (panel?.kind === "task" ? panel.id : search.get("task"))
   // A screen with a goal open already has a "New task" for it, so the one for
   // a task outside any goal goes by another name there. Read off the URL, not
   // off the goal's own query, so the name does not change as that loads.
-  const standaloneLabel = search.get("goal") ? "Add a task outside any goal" : "New task"
+  const standaloneLabel = goalId ? "Add a task outside any goal" : "New task"
   /**
    * The goal the create-task dialog is open for. Held here rather than by the
    * shell, which knows nothing about which goal is on screen — and held as the

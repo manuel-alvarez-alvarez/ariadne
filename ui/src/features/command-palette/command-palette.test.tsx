@@ -220,6 +220,19 @@ it("offers the attach command for the session the screen has open", async () => 
   expect(await screen.findByText("Copy attach command")).toBeTruthy()
 })
 
+it("acts on the goal and the task of a panel carried onto the sessions screen", async () => {
+  renderPalette(`/sessions?panel_goal=${GOAL.id}`)
+
+  expect(await screen.findByText("New task")).toBeTruthy()
+  expect(screen.getByText("Add a task outside any goal")).toBeTruthy()
+})
+
+it("offers the attach command for a task panel carried onto the sessions screen", async () => {
+  renderPalette(`/sessions?panel_task=${TASK.id}`)
+
+  expect(await screen.findByText("Copy attach command")).toBeTruthy()
+})
+
 it("has nothing to attach to where neither a task nor a session is open", async () => {
   renderPalette()
 

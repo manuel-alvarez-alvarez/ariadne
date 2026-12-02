@@ -7,14 +7,17 @@
  * neither list is Ariadne's own work, and both come from the same forge. Each
  * tab is a route of its own (`#/forge/pull-requests`, `#/forge/issues`), so a
  * link and a reload land on the tab, and the panels and filters a tab keeps
- * in its search params stay its own when the other is picked.
+ * in its search params stay its own when the other is picked. A pinned panel
+ * is the one thing that goes along.
  */
 
-import { Outlet, useLocation, useNavigate } from "react-router-dom"
+import { useContext } from "react"
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom"
 
+import { InspectorLayoutContext } from "@/components/inspector-layout-context"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TAB_ICONS } from "@/lib/tab-icons"
-import { paths } from "@/routes/paths"
+import { carriedPanelSearch, paths } from "@/routes/paths"
 
 const TABS = [
   {
@@ -26,9 +29,16 @@ const TABS = [
   { value: "issues", label: "Issues", icon: TAB_ICONS.issues, to: paths.issues() },
 ] as const
 
+/** The Forge screen's own address opens its first tab, params and all. */
+export function ForgeIndex() {
+  const { search } = useLocation()
+  return <Navigate to={{ pathname: paths.pullRequests(), search }} replace />
+}
+
 export function ForgePage() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const navigate = useNavigate()
+  const pinned = useContext(InspectorLayoutContext)?.pinned
   const tab = TABS.find((each) => pathname.startsWith(each.to)) ?? TABS[0]
 
   return (
@@ -37,7 +47,11 @@ export function ForgePage() {
         value={tab.value}
         onValueChange={(value) => {
           const next = TABS.find((each) => each.value === value)
-          if (next) navigate(next.to)
+          if (!next) return
+          const kept = pinned
+            ? carriedPanelSearch(pathname, new URLSearchParams(search), next.to)
+            : ""
+          navigate({ pathname: next.to, search: kept })
         }}
       >
         <TabsList>

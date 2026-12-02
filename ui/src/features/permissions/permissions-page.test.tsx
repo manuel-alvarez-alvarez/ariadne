@@ -84,7 +84,7 @@ beforeEach(() => {
 })
 
 it("renders the switch, model pickers, thresholds, Refresh and facts without a refresh time", async () => {
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   expect(
     await screen.findByRole("switch", { name: "Enable the AI permission model" }),
@@ -109,7 +109,7 @@ it("renders the switch, model pickers, thresholds, Refresh and facts without a r
 })
 
 it("shows the Thresholds, Model and Status and hardware section headings", async () => {
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   expect(await screen.findByRole("heading", { name: "Thresholds" })).toBeDefined()
   expect(screen.getByRole("heading", { name: "Model" })).toBeDefined()
@@ -117,7 +117,7 @@ it("shows the Thresholds, Model and Status and hardware section headings", async
 })
 
 it("joins Test a request and Refresh in one button group in the card header", async () => {
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   const testButton = await screen.findByRole("button", { name: "Test a request" })
   const refreshButton = screen.getByRole("button", { name: "Refresh" })
@@ -130,7 +130,7 @@ it("joins Test a request and Refresh in one button group in the card header", as
 
 it("opens the test dialog from the header's Test a request button", async () => {
   const user = userEvent.setup({ delay: null })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   await user.click(await screen.findByRole("button", { name: "Test a request" }))
 
@@ -138,7 +138,7 @@ it("opens the test dialog from the header's Test a request button", async () => 
 })
 
 it("puts the title, the badge, the switch and both icon buttons in one header row", async () => {
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   const header = (await screen.findByRole("heading", { name: "AI" })).closest("header")
   expect(header).not.toBeNull()
@@ -151,7 +151,7 @@ it("puts the title, the badge, the switch and both icon buttons in one header ro
 })
 
 it("drops the old description line under the title", async () => {
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   await screen.findByRole("switch", { name: "Enable the AI permission model" })
   expect(screen.queryByText(/A model that runs on this machine/)).toBeNull()
@@ -160,28 +160,28 @@ it("drops the old description line under the title", async () => {
 describe("the state badge", () => {
   it("shows Disabled for the disabled state", async () => {
     current = anAiPermissionsStatus({ state: "disabled" })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     expect(await screen.findByText("Disabled")).toBeDefined()
   })
 
   it("shows Installing for the installing state", async () => {
     current = anAiPermissionsStatus({ state: "installing" })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     expect(await screen.findByText("Installing")).toBeDefined()
   })
 
   it("shows Ready for the ready state", async () => {
     current = anAiPermissionsStatus({ state: "ready" })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     expect(await screen.findByText("Ready")).toBeDefined()
   })
 
   it("shows Failed for the failed state", async () => {
     current = anAiPermissionsStatus({ state: "failed" })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     expect(await screen.findByText("Failed")).toBeDefined()
   })
@@ -197,7 +197,7 @@ it("shows every fact the daemon answered with, with no Details button", async ()
     last_refresh_at: "2026-01-01T00:00:00Z",
     last_error: null,
   })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   expect(await screen.findByText("Ready")).toBeDefined()
   expect(screen.queryByRole("button", { name: "Details" })).toBeNull()
@@ -215,7 +215,7 @@ it("shows the last error as an alert at the top of the card", async () => {
     state: "failed",
     last_error: "the package could not be installed",
   })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   const alert = await screen.findByRole("alert")
   expect(alert.textContent).toContain("the package could not be installed")
@@ -224,7 +224,7 @@ it("shows the last error as an alert at the top of the card", async () => {
 describe("the enabled switch", () => {
   it("sends enabled: true the moment it is turned on", async () => {
     const user = userEvent.setup({ delay: null })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     await user.click(await screen.findByRole("switch", { name: "Enable the AI permission model" }))
 
@@ -235,7 +235,7 @@ describe("the enabled switch", () => {
     current = anAiPermissionsStatus({
       python: { path: "/usr/bin/python3", version: "3.9.1", ok: false },
     })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     const switchEl = await screen.findByRole("switch", { name: "Enable the AI permission model" })
     expect(switchEl.getAttribute("data-disabled")).not.toBeNull()
@@ -245,7 +245,7 @@ describe("the enabled switch", () => {
 
   it("is disabled and says not found, where no interpreter was found at all", async () => {
     current = anAiPermissionsStatus({ python: { path: null, version: null, ok: false } })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     expect(await screen.findByText(/not found/)).toBeDefined()
   })
@@ -253,7 +253,7 @@ describe("the enabled switch", () => {
 
 it("sends the allow threshold typed, once the field is left", async () => {
   const user = userEvent.setup({ delay: null })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   const allowThreshold = await screen.findByRole("spinbutton", { name: "Allow threshold" })
   await user.clear(allowThreshold)
@@ -265,7 +265,7 @@ it("sends the allow threshold typed, once the field is left", async () => {
 
 it("sends the deny threshold typed, once the field is left", async () => {
   const user = userEvent.setup({ delay: null })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   const denyThreshold = await screen.findByRole("spinbutton", { name: "Deny threshold" })
   await user.clear(denyThreshold)
@@ -277,7 +277,7 @@ it("sends the deny threshold typed, once the field is left", async () => {
 
 it("sends default_thresholds alone from the reset button of a hand-set pair", async () => {
   const user = userEvent.setup({ delay: null })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   expect(await screen.findByText("Set by hand; a flavour change keeps it")).toBeDefined()
   await user.click(screen.getByRole("button", { name: "Use the flavour default" }))
@@ -287,7 +287,7 @@ it("sends default_thresholds alone from the reset button of a hand-set pair", as
 
 it("names the flavour default and offers no reset while the pair is the default", async () => {
   current = anAiPermissionsStatus({ thresholds_default: true, flavour: "9b" })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
   expect(await screen.findByText("The default pair of 9b")).toBeDefined()
   expect(screen.queryByRole("button", { name: "Use the flavour default" })).toBeNull()
@@ -304,7 +304,7 @@ it("toasts the daemon's own message on a refused threshold, and puts the value b
       <Toaster />
       <PermissionsPage />
     </>,
-    { route: "/permissions?tab=ai" },
+    { route: "/permissions?section=ai" },
   )
 
   const allowThreshold = (await screen.findByRole("spinbutton", {
@@ -322,7 +322,7 @@ it("toasts the daemon's own message on a refused threshold, and puts the value b
 
 describe("the model pickers", () => {
   it("puts Flavour and Device in one inline row", async () => {
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     const flavourField = (await screen.findByRole("combobox", { name: "Flavour" })).closest(
       '[data-slot="field"]',
@@ -336,7 +336,7 @@ describe("the model pickers", () => {
 
   it("disables an unsupported flavour and shows its reason", async () => {
     const user = userEvent.setup({ delay: null })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     await user.click(await screen.findByRole("combobox", { name: "Flavour" }))
 
@@ -380,7 +380,7 @@ describe("the model pickers", () => {
           : option,
       ),
     }
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     await user.click(await screen.findByRole("combobox", { name: "Flavour" }))
 
@@ -392,7 +392,7 @@ describe("the model pickers", () => {
   it("disables an unavailable device and notes a slow one", async () => {
     const user = userEvent.setup({ delay: null })
     current = anAiPermissionsStatus({ flavour: "0.8b", device: "mlx" })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     await user.click(await screen.findByRole("combobox", { name: "Device" }))
 
@@ -406,7 +406,7 @@ describe("the model pickers", () => {
 
   it("sends a flavour alone, then sends a device alone", async () => {
     const user = userEvent.setup({ delay: null })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     await user.click(await screen.findByRole("combobox", { name: "Flavour" }))
     await user.click(await screen.findByRole("option", { name: /^0\.8b/ }))
@@ -419,7 +419,7 @@ describe("the model pickers", () => {
 
   it("disables both pickers while installing", async () => {
     current = anAiPermissionsStatus({ state: "installing" })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     expect(
       (await screen.findByRole("combobox", { name: "Flavour" })).hasAttribute("disabled"),
@@ -435,7 +435,7 @@ describe("the model pickers", () => {
         <Toaster />
         <PermissionsPage />
       </>,
-      { route: "/permissions?tab=ai" },
+      { route: "/permissions?section=ai" },
     )
 
     await user.click(await screen.findByRole("combobox", { name: "Flavour" }))
@@ -446,7 +446,7 @@ describe("the model pickers", () => {
 })
 
 it("shows what runs, the memory and the GPU as facts", async () => {
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
   expect(await screen.findByText("4b on mlx")).toBeDefined()
   expect(screen.getByText("64 GB")).toBeDefined()
   expect(screen.getByText("Apple M4 Max (48 GB)")).toBeDefined()
@@ -456,7 +456,7 @@ it("shows no GPU where the hardware probe found none", async () => {
   current = anAiPermissionsStatus({
     hardware: { os: "linux", arch: "x86_64", memory_bytes: 1536 * 1024 ** 3, gpu: null },
   })
-  renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+  renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
   expect(await screen.findByText("1.5 TB")).toBeDefined()
   expect(screen.getByText("No GPU")).toBeDefined()
   expect(screen.getByText("linux · x86_64")).toBeDefined()
@@ -466,7 +466,7 @@ describe("Refresh", () => {
   it("posts to the refresh endpoint", async () => {
     current = anAiPermissionsStatus({ enabled: true, state: "ready" })
     const user = userEvent.setup({ delay: null })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     await user.click(await screen.findByRole("button", { name: "Refresh" }))
 
@@ -476,7 +476,7 @@ describe("Refresh", () => {
   })
 
   it("is disabled while the model is off", async () => {
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     const button = (await screen.findByRole("button", { name: "Refresh" })) as HTMLButtonElement
     expect(button.disabled).toBe(true)
@@ -484,7 +484,7 @@ describe("Refresh", () => {
 
   it("is disabled while an install is already running", async () => {
     current = anAiPermissionsStatus({ enabled: true, state: "installing" })
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=ai" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=ai" })
 
     const button = (await screen.findByRole("button", { name: "Refresh" })) as HTMLButtonElement
     expect(button.disabled).toBe(true)
@@ -500,7 +500,7 @@ it("toasts the daemon's own message on a refusal", async () => {
       <Toaster />
       <PermissionsPage />
     </>,
-    { route: "/permissions?tab=ai" },
+    { route: "/permissions?section=ai" },
   )
 
   await user.click(await screen.findByRole("button", { name: "Refresh" }))
@@ -516,7 +516,7 @@ describe("tabs", () => {
   })
 
   it("opens the Learned tab the URL asks for", async () => {
-    renderScreen(<PermissionsPage />, { route: "/permissions?tab=learned" })
+    renderScreen(<PermissionsPage />, { route: "/permissions?section=learned" })
 
     expect(await screen.findByRole("tab", { name: "Learned", selected: true })).toBeDefined()
   })
@@ -527,6 +527,6 @@ describe("tabs", () => {
 
     await user.click(await screen.findByRole("tab", { name: "AI" }))
 
-    expect(location.url).toBe("/permissions?tab=ai")
+    expect(location.url).toBe("/permissions?section=ai")
   })
 })

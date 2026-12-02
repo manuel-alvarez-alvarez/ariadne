@@ -23,7 +23,7 @@ import { createHashRouter, Navigate, type RouteObject, useParams } from "react-r
 
 import { AppShell, type PageHandle } from "@/components/app-shell"
 import { AgentsPage } from "@/features/agents/agents-page"
-import { ForgePage } from "@/features/forge/forge-page"
+import { ForgeIndex, ForgePage } from "@/features/forge/forge-page"
 import { GoalsListPage } from "@/features/goals/goals-list-page"
 import { HostsPage } from "@/features/hosts/hosts-page"
 import { IssuesPage } from "@/features/issues/issues-page"
@@ -60,7 +60,7 @@ const routes: RouteObject[] = [
     element: <ForgePage />,
     handle: { title: "Forge" } satisfies PageHandle,
     children: [
-      { index: true, element: <Navigate to={paths.pullRequests()} replace /> },
+      { index: true, element: <ForgeIndex /> },
       { path: "pull-requests", element: <PullRequestsPage /> },
       { path: "issues", element: <IssuesPage /> },
     ],

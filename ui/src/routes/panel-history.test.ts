@@ -118,3 +118,19 @@ describe("closing a panel", () => {
     expect(history.entries).toHaveLength(1)
   })
 })
+
+describe("closing a panel the pin carried", () => {
+  it("rewrites the entry in place where the one behind holds a panel too", () => {
+    const step = closePanel("goal", new URLSearchParams("goal=g1&tab=tasks"), { idx: 2 }, true)
+    expect(step.kind === "rewrite" && step.search.toString()).toBe("")
+  })
+
+  it("takes a panel off the sessions screen and leaves its filters", () => {
+    const step = closePanel(
+      "carried",
+      new URLSearchParams("panel_goal=g1&goal=g2&task=t2&tab=sessions&session=s1&host=box"),
+      { idx: 0 },
+    )
+    expect(step.kind === "rewrite" && step.search.toString()).toBe("goal=g2&task=t2")
+  })
+})
