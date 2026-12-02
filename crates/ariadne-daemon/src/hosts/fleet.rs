@@ -9,7 +9,7 @@
 //! each failure up to 60 seconds. It changes no `sync.state`, and holds back
 //! no other push: it shares nothing with the sync of `sync.rs`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -65,9 +65,9 @@ enum Ended {
 /// What the task knows of one `ready` host.
 struct Slot {
     endpoint: String,
-    /// Which `ready` of the host this slot is: a push of an earlier one
-    /// that ends late changes nothing.
-    generation: u64,
+    /// Which `ready` of the host this slot is, by the host's own number of
+    /// it: a push of an earlier one that ends late changes nothing.
+    ready: u64,
     /// The client of this `ready`, shared by every push of it.
     client: Arc<Client>,
     /// The revision the host took last.
@@ -89,9 +89,6 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
     let mut work: Option<Work> = None;
     let mut current: Option<(Arc<Content>, u64)> = None;
     let mut dirty = true;
-    // The hosts seen not `ready` since the last pass, whatever they are now.
-    let mut left: HashSet<String> = HashSet::new();
-    let mut generations = 0u64;
     let mut work_stale = true;
     let mut last_pass: Option<Instant> = None;
     loop {
@@ -125,7 +122,7 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
                     Err(error) => warn!(%error, "cannot read the fleet state"),
                 }
             }
-            reconcile(&hosts, &mut slots, &mut left, &mut generations);
+            reconcile(&hosts, &mut slots);
             if let Some((content, revision)) = current.clone() {
                 for (name, slot) in slots.iter_mut() {
                     if slot.sent == Some(revision)
@@ -136,8 +133,7 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
                         continue;
                     }
                     slot.in_flight = true;
-                    let (name, generation, client) =
-                        (name.clone(), slot.generation, slot.client.clone());
+                    let (name, ready, client) = (name.clone(), slot.ready, slot.client.clone());
                     let state = FleetStateDto {
                         source: content.source.clone(),
                         revision,
@@ -149,7 +145,7 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
                     };
                     pushes.spawn(async move {
                         let ended = push(&client, &state).await;
-                        (name, generation, ended)
+                        (name, ready, ended)
                     });
                 }
             }
@@ -170,22 +166,19 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
         };
         tokio::select! {
             event = events.recv() => match event {
-                Ok(event) => note(&event.event, &mut dirty, &mut work_stale, &mut left),
+                Ok(event) => note(&event.event, &mut dirty, &mut work_stale),
                 Err(RecvError::Lagged(_)) => {
-                    // Events were lost, and with them any host that left
-                    // `ready`: every host starts again, as at its `ready`.
-                    // A host that took the content takes it twice, and the
-                    // second push changes nothing there.
+                    // Events were lost. What they changed is read again. Which
+                    // `ready` each host is in is not an event: reconcile reads it.
                     dirty = true;
                     work_stale = true;
-                    slots.clear();
                 }
                 Err(RecvError::Closed) => return,
             },
             Some(done) = pushes.join_next(), if !pushes.is_empty() => {
-                let Ok((name, generation, ended)) = done else { continue };
+                let Ok((name, ready, ended)) = done else { continue };
                 let Some(slot) = slots.get_mut(&name) else { continue };
-                if slot.generation != generation {
+                if slot.ready != ready {
                     continue;
                 }
                 slot.in_flight = false;
@@ -219,7 +212,7 @@ pub(super) async fn run(hosts: Hosts, mut events: Receiver<BusEvent>) {
 
 /// Mark what an event makes stale. Only a change of a goal, a task or a
 /// host can change the content.
-fn note(event: &DomainEvent, dirty: &mut bool, work_stale: &mut bool, left: &mut HashSet<String>) {
+fn note(event: &DomainEvent, dirty: &mut bool, work_stale: &mut bool) {
     match event {
         DomainEvent::GoalCreated(_)
         | DomainEvent::GoalUpdated(_)
@@ -229,52 +222,41 @@ fn note(event: &DomainEvent, dirty: &mut bool, work_stale: &mut bool, left: &mut
             *dirty = true;
             *work_stale = true;
         }
-        // A task of no goal that was removed publishes only this.
+        // A task of no goal that was removed or reserved publishes only this.
         DomainEvent::AttentionChanged(_) => {
             *dirty = true;
             *work_stale = true;
         }
-        DomainEvent::HostUpdated(host) => {
-            *dirty = true;
-            if super::ready_endpoint(host).is_none() {
-                left.insert(host.name.clone());
-            }
-        }
-        DomainEvent::HostDeleted(host) => {
-            *dirty = true;
-            left.insert(host.name.clone());
-        }
+        DomainEvent::HostUpdated(_) | DomainEvent::HostDeleted(_) => *dirty = true,
         _ => {}
     }
 }
 
 /// Keep a slot for each `ready` host, and none for another. A host whose
 /// endpoint moved starts again, as at its `ready`.
-fn reconcile(
-    hosts: &Hosts,
-    slots: &mut HashMap<String, Slot>,
-    left: &mut HashSet<String>,
-    generations: &mut u64,
-) {
+fn reconcile(hosts: &Hosts, slots: &mut HashMap<String, Slot>) {
+    let numbers = hosts.ready_numbers();
     let mut ready = HashMap::new();
     for host in hosts.list() {
         if host.name == "local" {
             continue;
         }
         if let Some(endpoint) = super::ready_endpoint(&host) {
-            ready.insert(host.name, endpoint);
+            let number = numbers.get(&host.name).copied().unwrap_or(0);
+            ready.insert(host.name, (endpoint, number));
         }
     }
-    // A host that left `ready` since the last pass starts again at its next
-    // `ready`, though it is `ready` at the same endpoint now.
-    slots.retain(|name, slot| !left.contains(name) && ready.get(name) == Some(&slot.endpoint));
-    left.clear();
-    for (name, endpoint) in ready {
+    // A host that entered `ready` again since its slot was made starts
+    // again, at the same endpoint too. The `ready` is the host's own number,
+    // not an event, so a lost event hides none.
+    slots.retain(|name, slot| {
+        ready
+            .get(name)
+            .is_some_and(|(endpoint, number)| *endpoint == slot.endpoint && *number == slot.ready)
+    });
+    for (name, (endpoint, number)) in ready {
         slots.entry(name).or_insert_with(|| Slot {
-            generation: {
-                *generations += 1;
-                *generations
-            },
+            ready: number,
             client: Arc::new(super::client_for(&endpoint)),
             endpoint,
             sent: None,

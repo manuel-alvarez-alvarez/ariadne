@@ -33,6 +33,8 @@ struct Wire {
     puts: Arc<Mutex<Vec<(Instant, Value)>>>,
     /// How many of the next pushes to refuse with `503`.
     refuse: Arc<AtomicUsize>,
+    /// While set, a push is answered `404`, as by a host without part C.
+    not_found: Arc<AtomicBool>,
     /// While set, the health check of the host answers `503`.
     health_off: Arc<AtomicBool>,
     /// While set, the next push waits at the wire for `release`.
@@ -92,6 +94,9 @@ fn serve(host: &Harness, listener: tokio::net::TcpListener, wire: &Wire) {
                     if wire.hold.swap(false, Ordering::SeqCst) {
                         wire.release.notified().await;
                     }
+                    if wire.not_found.load(Ordering::SeqCst) {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
                     let refused = wire
                         .refuse
                         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -111,11 +116,15 @@ fn serve(host: &Harness, listener: tokio::net::TcpListener, wire: &Wire) {
 
 /// A source whose host `far` is `endpoint`. Its hosts are not started.
 async fn source(endpoint: &str) -> (Harness, tempfile::TempDir) {
-    source_on_bus(endpoint, None).await
+    source_on_bus(endpoint, None, RUNS_OUT / 10).await
 }
 
 /// [`source`] with a bus that buffers `capacity` events, where one is given.
-async fn source_on_bus(endpoint: &str, capacity: Option<usize>) -> (Harness, tempfile::TempDir) {
+async fn source_on_bus(
+    endpoint: &str,
+    capacity: Option<usize>,
+    host_check: Duration,
+) -> (Harness, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -137,7 +146,7 @@ async fn source_on_bus(endpoint: &str, capacity: Option<usize>) -> (Harness, tem
             host_sync_retry: SETTLE,
             fleet_settle: SETTLE,
             host_unanswered: TIMEOUT,
-            host_check: RUNS_OUT / 10,
+            host_check,
             ..Timeouts::default()
         })
         .await;
@@ -948,36 +957,144 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
     assert!(task.goal_id.is_none());
 }
 
-#[tokio::test]
-async fn a_host_that_returned_to_ready_while_the_pusher_lagged_gets_a_push() {
+/// A source on a bus that buffers two events, with its host in sync, and
+/// the host behind its wire.
+async fn lagging_pair(host_check: Duration) -> (Harness, Harness, Wire, tempfile::TempDir) {
     let host = harness().ai_permissions_hardware(roomy_hardware()).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let wire = Wire::default();
     serve(&host, listener, &wire);
-    let (source, _dir) = source_on_bus(&format!("http://{address}"), Some(2)).await;
-    let _ = source.goal().await;
-    source.state.hosts.start();
+    let (source, dir) = source_on_bus(&format!("http://{address}"), Some(2), host_check).await;
+    (host, source, wire, dir)
+}
+
+/// Events that no fleet state holds, more than the bus buffers, with no wait
+/// between them. A test runs on one thread, so the pusher reads none of them:
+/// it lags.
+async fn make_the_pusher_lag(source: &Harness) {
+    let far: HostDto = source.get::<Vec<HostDto>>("/v1/hosts").await.remove(1);
+    for _ in 0..10 {
+        source.bus.host_updated(far.clone());
+    }
+}
+
+/// Listen for `window`, and fail where `check` fails at any time in it.
+async fn quiet_for(window: Duration, mut check: impl FnMut()) {
+    let _ = tokio::time::timeout(window, async {
+        loop {
+            check();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    check();
+}
+
+async fn until_in_sync(host: &Harness) {
     let _ = eventually_some(TIMEOUT, "the host in sync in its fleet state", || async {
-        let state = states(&host).await.into_iter().next()?.state;
+        let state = states(host).await.into_iter().next()?.state;
         let far = state.hosts.iter().find(|h| h.name == "far")?;
         (far.sync_state == SyncState::InSync).then_some(state)
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_lag_with_no_ready_or_content_change_sends_no_push() {
+    let (host, source, wire, _dir) = lagging_pair(TIMEOUT).await;
+    let (goal, repo) = source.goal().await;
+    source.state.hosts.start();
+    until_in_sync(&host).await;
+    make_the_pusher_lag(&source).await;
+    // The sync state of the host can still move on its own, and that is a
+    // change of the content with a new revision. A push of the same revision
+    // twice is the one a lag must not cause.
+    quiet_for(SETTLE * 3, || {
+        let revisions: Vec<i64> = wire
+            .bodies()
+            .iter()
+            .map(|b| b["revision"].as_i64().unwrap())
+            .collect();
+        assert!(
+            revisions.windows(2).all(|w| w[0] < w[1]),
+            "a revision was pushed twice: {revisions:?}"
+        );
+    })
+    .await;
     let before = wire.count();
-    // The host leaves `ready` and returns at the same endpoint, and more
-    // events follow than the bus buffers. No task runs while the test does
-    // not wait, so the pusher reads none of them: it lags, and the leaving
-    // is lost.
-    let mut far: HostDto = source.get::<Vec<HostDto>>("/v1/hosts").await.remove(1);
-    let ready = far.clone();
-    far.status = HostStatus::Down;
-    source.bus.host_updated(far);
-    for _ in 0..10 {
-        source.bus.host_updated(ready.clone());
-    }
+    // A change of the content still goes out.
+    source
+        .task_on(&goal, &repo, "After the lag", test_pin())
+        .await;
+    eventually(TIMEOUT, "the change on the host", || async {
+        states(&host).await[0]
+            .state
+            .tasks
+            .iter()
+            .any(|t| t.title == "After the lag")
+    })
+    .await;
+    assert!(wire.count() > before);
+}
+
+#[tokio::test]
+async fn a_host_that_stays_unsupported_through_a_lag_is_not_asked_again() {
+    let (_host, source, wire, _dir) = lagging_pair(TIMEOUT).await;
+    wire.not_found.store(true, Ordering::SeqCst);
+    let _ = source.goal().await;
+    source.state.hosts.start();
+    eventually(TIMEOUT, "the refused push", || async { wire.count() == 1 }).await;
+    make_the_pusher_lag(&source).await;
+    quiet_for(SETTLE * 3, || {
+        assert_eq!(wire.count(), 1);
+        assert_eq!(wire.protocol_reads.load(Ordering::SeqCst), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_reconnect_that_the_pusher_missed_in_a_lag_gets_a_push() {
+    let (host, source, wire, _dir) = lagging_pair(RUNS_OUT / 10).await;
+    let _ = source.goal().await;
+    source.state.hosts.start();
+    until_in_sync(&host).await;
+    let before = wire.count();
+    // Events keep coming, more than the bus buffers, while the host goes down
+    // and returns at the same endpoint: the pusher lags, and may lose the
+    // events of the leaving.
+    let stop = Arc::new(AtomicBool::new(false));
+    let flood = {
+        let (bus, stop) = (source.bus.clone(), stop.clone());
+        let far: HostDto = source.get::<Vec<HostDto>>("/v1/hosts").await.remove(1);
+        tokio::spawn(async move {
+            while !stop.load(Ordering::SeqCst) {
+                for _ in 0..5 {
+                    bus.host_updated(far.clone());
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+    };
+    let status = async || {
+        let hosts: Vec<HostDto> = source.get("/v1/hosts").await;
+        hosts[1].status
+    };
+    wire.health_off.store(true, Ordering::SeqCst);
+    source.state.hosts.reconnect("far").await.unwrap();
+    eventually(TIMEOUT, "the host down", || async {
+        status().await == HostStatus::Down
+    })
+    .await;
+    wire.health_off.store(false, Ordering::SeqCst);
+    eventually(TIMEOUT, "the host ready again", || async {
+        status().await == HostStatus::Ready
+    })
+    .await;
     eventually(TIMEOUT, "a push for the new ready", || async {
         wire.count() > before
     })
     .await;
+    stop.store(true, Ordering::SeqCst);
+    flood.await.unwrap();
 }
