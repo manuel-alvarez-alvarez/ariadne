@@ -435,6 +435,19 @@ pub struct PortableAgentDto {
     pub command: Vec<String>,
 }
 
+/// What a daemon holds of each setting a source syncs to it: a digest for
+/// each item key, and one for the whole (041 rules 32 and 33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SyncDigestDto {
+    /// The format of the digests. A source that does not know it pushes
+    /// everything.
+    pub format: u32,
+    /// The lowercase hex SHA-256 of the keys and digests in key order.
+    pub digest: String,
+    /// The digest of each item, by key.
+    pub items: std::collections::BTreeMap<String, String>,
+}
+
 /// The worker's effective live settings and pending registry changes.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ConfigSyncDto {

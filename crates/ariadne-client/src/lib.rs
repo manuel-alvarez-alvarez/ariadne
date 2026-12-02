@@ -170,6 +170,7 @@ fn is_url(endpoint: &str) -> bool {
     endpoint.starts_with("http://") || endpoint.starts_with("https://")
 }
 
+#[derive(Clone)]
 enum Transport {
     Unix {
         client: HyperClient<UnixConnector, Full<Bytes>>,
@@ -188,7 +189,9 @@ pub struct ForwardedResponse {
     pub body: Vec<u8>,
 }
 
-/// REST client for `ariadned`.
+/// REST client for `ariadned`. A clone shares the connections of its
+/// original, so one client serves every call to one daemon.
+#[derive(Clone)]
 pub struct Client {
     transport: Transport,
     endpoint: String,
@@ -525,6 +528,38 @@ impl Client {
         }
     }
 
+    /// GET a JSON document with `If-None-Match: etag`. `None` is a `304`: the
+    /// document is the one the caller holds. Else the document and its
+    /// `ETag`.
+    pub async fn get_json_if_none_match<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        etag: Option<&str>,
+    ) -> Result<Option<(T, Option<String>)>, ClientError> {
+        let mut builder = Request::builder().method(Method::GET);
+        if let Some(etag) = etag {
+            builder = builder.header(header::IF_NONE_MATCH, etag);
+        }
+        if let Some(session) = &self.session_id {
+            builder = builder.header(ariadne_api::SESSION_HEADER, session);
+        }
+        let response = self.send(builder, path, Bytes::new()).await?;
+        let status = response.status();
+        let tag = response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let bytes = self.collect(response).await?;
+        if status == StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(self.api_error(status, bytes));
+        }
+        Ok(Some((serde_json::from_slice(&bytes)?, tag)))
+    }
+
     pub async fn put_json<T: DeserializeOwned, B: Serialize>(
         &self,
         path: &str,
@@ -676,6 +711,7 @@ impl Client {
         path: &str,
         payload: Bytes,
     ) -> Result<Response<Incoming>, ClientError> {
+        let builder = builder.header(header::ACCEPT_ENCODING, "gzip");
         match &self.transport {
             Transport::Unix { client, socket } => {
                 let uri: http::Uri = UnixUri::new(socket, path).into();
@@ -691,13 +727,25 @@ impl Client {
     }
 
     /// A whole response body, however many frames it arrived in.
+    /// A `gzip` body is decoded (041 rule 25).
     async fn collect(&self, response: Response<Incoming>) -> Result<Bytes, ClientError> {
-        Ok(response
+        let gzip = response
+            .headers()
+            .get(header::CONTENT_ENCODING)
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"gzip"));
+        let bytes = response
             .into_body()
             .collect()
             .await
             .map_err(|e| self.unreachable(e))?
-            .to_bytes())
+            .to_bytes();
+        if !gzip {
+            return Ok(bytes);
+        }
+        let mut decoded = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut decoded)
+            .map_err(|e| self.unreachable(e))?;
+        Ok(Bytes::from(decoded))
     }
 
     /// A failed response as an error: the uniform envelope where the daemon
@@ -1280,5 +1328,44 @@ mod tests {
             matches!(&err, ClientError::Api { code, .. } if code == "not_found"),
             "{err:?}"
         );
+    }
+
+    /// A client asks for `gzip` (041 rule 25) and decodes the answer.
+    #[tokio::test]
+    async fn a_gzip_answer_is_decoded() {
+        use std::io::Write;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.unwrap();
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder
+                .write_all(br#"{"status": "ok", "daemon_id": "d"}"#)
+                .unwrap();
+            let body = encoder.finish().unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-encoding: gzip\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+            String::from_utf8(request).unwrap().to_lowercase()
+        });
+        let client = Client::tcp(format!("http://{address}"));
+
+        let value: serde_json::Value = client.get_json("/v1/anything").await.unwrap();
+
+        assert_eq!(value["status"], "ok");
+        let request = server.await.unwrap();
+        assert!(request.contains("accept-encoding: gzip\r\n"), "{request}");
     }
 }

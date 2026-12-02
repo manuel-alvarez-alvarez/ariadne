@@ -25,7 +25,7 @@ use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tracing::{info, warn};
@@ -40,6 +40,7 @@ pub(crate) use clone::{CloneRefusal, clone_into_workspace};
 mod setup;
 pub(crate) use setup::{DiscardError, SkipError};
 mod fleet;
+mod scan;
 mod sync;
 
 /// The last number given to a `ready` of a host (`Inner::entered`).
@@ -131,6 +132,33 @@ struct Inner {
     asked: Mutex<Vec<Option<mpsc::UnboundedReceiver<Reconnect>>>>,
     started: AtomicBool,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// What every host of this daemon shares.
+    shared: Shared,
+    /// Whether this one runs the scan: the daemon's own, not a child's.
+    scans: bool,
+}
+
+/// What the children of one [`Hosts`] share.
+#[derive(Clone)]
+struct Shared {
+    /// The one client of each host, with the endpoint it was made for
+    /// (041 rule 24).
+    clients: Arc<Mutex<std::collections::HashMap<String, (String, Client)>>>,
+    /// The changes of the files that the one scan of this daemon finds, and
+    /// of the agent flags (041 rule 31). Each host sync follows it.
+    changes: broadcast::Sender<scan::Change>,
+    /// How many passes the scan has made.
+    scans: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Self {
+            clients: Default::default(),
+            changes: broadcast::channel(64).0,
+            scans: Default::default(),
+        }
+    }
 }
 
 impl Hosts {
@@ -156,12 +184,15 @@ impl Hosts {
         let root_cfg = Arc::new(cfg.clone());
         let mut root = cfg;
         root.hosts.clear();
+        let shared = Shared::new();
         let result = Self::configured(
             Arc::new(root),
             store.clone(),
             events.clone(),
             timeouts,
             records,
+            shared.clone(),
+            true,
         );
         for entry in &root_cfg.hosts {
             let mut child = (*root_cfg).clone();
@@ -172,6 +203,8 @@ impl Hosts {
                 events.clone(),
                 timeouts,
                 Default::default(),
+                shared.clone(),
+                false,
             ));
         }
         *result.0.colors.lock().unwrap() = stored
@@ -200,6 +233,8 @@ impl Hosts {
         events: EventBus,
         timeouts: Timeouts,
         records: std::collections::BTreeMap<String, setup::Record>,
+        shared: Shared,
+        scans: bool,
     ) -> Self {
         let hosts: Vec<HostDto> = cfg
             .hosts
@@ -234,6 +269,8 @@ impl Hosts {
             asked: Mutex::new(asked),
             started: AtomicBool::new(false),
             tasks: Mutex::new(Vec::new()),
+            shared,
+            scans,
         }))
     }
 
@@ -248,12 +285,22 @@ impl Hosts {
             host.start();
         }
         let mut tasks = self.0.tasks.lock().unwrap();
+        if self.0.scans {
+            tasks.push(tokio::spawn(scan::run(
+                self.0.cfg.clone(),
+                self.0.store.clone(),
+                self.0.shared.changes.clone(),
+                self.0.shared.scans.clone(),
+                self.0.timeouts.host_check,
+            )));
+        }
         for index in 0..self.0.cfg.hosts.len() {
             // Subscribed here, not in the task: a change made after `start`
             // returns is on the receiver, however late the task runs.
             let events = self.0.events.subscribe();
+            let changes = self.0.shared.changes.subscribe();
             let inner = self.0.clone();
-            tasks.push(tokio::spawn(sync::run(inner, index, events)));
+            tasks.push(tokio::spawn(sync::run(inner, index, events, changes)));
         }
         // The root of the hosts has none of its own: its children hold them.
         if self.0.cfg.hosts.is_empty() {
@@ -527,10 +574,44 @@ pub(crate) async fn host_repositories(
 /// A client for the endpoint of a host: an `http://` address, else a
 /// socket path.
 pub(crate) fn client_for(endpoint: &str) -> Client {
-    if endpoint.starts_with("http://") {
+    if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
         Client::tcp(endpoint)
     } else {
         Client::unix(endpoint)
+    }
+}
+
+impl Hosts {
+    /// The one client of the host `name` at `endpoint`: every call to the
+    /// host goes through it, and so through its open connections. A changed
+    /// endpoint gets a new client (041 rule 24).
+    pub(crate) fn client(&self, name: &str, endpoint: &str) -> Client {
+        self.0.client(name, endpoint)
+    }
+
+    /// How many passes the one scan of this daemon has made (041 rule 30).
+    pub fn scan_passes(&self) -> u64 {
+        self.0.shared.scans.load(Ordering::SeqCst)
+    }
+
+    /// An agent's flags changed in the store, which no file shows: each
+    /// `ready` host gets the configuration push (041 rule 31).
+    pub(crate) fn config_changed(&self) {
+        let _ = self.0.shared.changes.send(scan::Change::Config);
+    }
+}
+
+impl Inner {
+    fn client(&self, name: &str, endpoint: &str) -> Client {
+        let mut clients = self.shared.clients.lock().unwrap();
+        match clients.get(name) {
+            Some((made_for, client)) if made_for == endpoint => client.clone(),
+            _ => {
+                let client = client_for(endpoint);
+                clients.insert(name.to_string(), (endpoint.to_string(), client.clone()));
+                client
+            }
+        }
     }
 }
 
@@ -1233,6 +1314,8 @@ impl Hosts {
                 self.0.events.clone(),
                 self.0.timeouts,
                 Default::default(),
+                self.0.shared.clone(),
+                false,
             );
             child.0.hosts.lock().unwrap()[0].color = color;
             child.start();
@@ -1337,6 +1420,18 @@ mod tests {
         let next = Instant::now();
         assert!(backoff.rest(&mut requests).await.is_none());
         assert_eq!(next.elapsed(), base, "not the 8 bases it was cut from");
+    }
+
+    /// The forward also carries the desktop app and agent text, so it never
+    /// asks `ssh` for compression (041 rule 27).
+    #[test]
+    fn a_forward_does_not_set_compression() {
+        let args = ssh_args("ssh://me@box:2222", "/run/a.sock", 4100).unwrap();
+        assert!(
+            args.iter()
+                .all(|arg| !arg.to_lowercase().contains("compression") && arg != "-C"),
+            "{args:?}"
+        );
     }
 
     #[test]

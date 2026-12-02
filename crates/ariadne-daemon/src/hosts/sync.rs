@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use ariadne_api::dashboards::{CreateDashboardRequest, DashboardDto, UpdateDashboardRequest};
 use ariadne_api::hosts::{
-    ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncState,
+    ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncDigestDto, SyncState,
 };
 use ariadne_api::models::{SyncModelEntry, SyncModelsRequest};
 use ariadne_api::permissions::{
@@ -28,7 +28,7 @@ use ariadne_api::repositories::{
     CloneRepositoryRequest, ForgeTunnelDto, ForgeUpdate, RepositoryDto, SetTunnelRequest,
     UpdateRepositoryRequest,
 };
-use ariadne_api::skills::{CreateSkillRequest, SkillDto, SkillFile, UpdateSkillRequest};
+use ariadne_api::skills::{CreateSkillRequest, SkillDto, UpdateSkillRequest};
 use ariadne_api::stream::DomainEvent;
 use ariadne_api::workflows::{CreateWorkflowRequest, UpdateWorkflowRequest, WorkflowDto};
 use ariadne_client::{Client, ClientError};
@@ -41,6 +41,7 @@ use tracing::warn;
 
 use super::Inner;
 use super::clone::{known_host_entries, ssh_host};
+use super::scan::Change;
 use crate::bus::BusEvent;
 use crate::http::convert::{
     dashboard_dto, learned_permission_dto, repository_dto, skill_dto, workflow_dto,
@@ -72,23 +73,14 @@ pub(super) async fn after_registration(hosts: &super::Hosts, name: &str) -> Resu
     let Some(endpoint) = owner.0.ready[index].borrow().clone() else {
         return Ok(());
     };
-    let mut pusher = Pusher {
-        inner: &owner.0,
+    let mut pusher = Pusher::new(
+        &owner.0,
         index,
-        client: super::client_for(&endpoint),
-        clone_client: None,
-        registered: Vec::new(),
-        last_ai: None,
-        last_config: None,
-        last_tunnel: None,
-        models_sent: Default::default(),
-        models_resend: false,
-        config_attempt: None,
-        pending_restart: false,
-        pairs: None,
-        bundles: HashMap::new(),
-        warnings: HashMap::new(),
-    };
+        owner.0.client(&owner.0.cfg.hosts[index].0, &endpoint),
+        None,
+        ModelSettings::default(),
+        false,
+    );
     for push in pusher.everything().await? {
         pusher.push(&push).await?;
     }
@@ -106,9 +98,15 @@ enum Push {
     SkillDeleted(String),
     Workflow(WorkflowDto),
     WorkflowDeleted(String),
-    /// The settings of every repository the host has a checkout of, and the
-    /// list of those it lacks. Read afresh when pushed.
-    Repositories,
+    /// The settings of the repositories of a scope. The host repository list
+    /// is read afresh when pushed.
+    Repositories(Scope),
+    /// The settings of one repository, to the host repository of its pair
+    /// (041 rule 28).
+    Repository(String),
+    /// Read the digest of the host and push what differs (041 rule 35). `bool`:
+    /// the read follows a push, and is not the periodic one.
+    Drift(bool),
     Learned(LearnedPermissionDto),
     LearnedDeleted(LearnedPermissionDto),
     Ai(AiChoice),
@@ -116,6 +114,9 @@ enum Push {
     /// The ranks and disabled flags of the models, diffed against what the
     /// host last took. Read afresh when pushed.
     Models,
+    /// The ranks and disabled flags of these models, each with what the
+    /// digest found different: `(id, rank, disabled)`.
+    ModelEntries(Vec<(String, bool, bool)>),
     Dashboard(DashboardDto),
     DashboardDeleted(String),
     /// The local tunnel switch. Only the switch goes: the host opens its own
@@ -123,14 +124,31 @@ enum Push {
     Tunnel(bool),
 }
 
+/// Which repositories a push of the repositories covers.
+#[derive(Clone, Debug, PartialEq)]
+enum Scope {
+    /// Each paired repository.
+    All,
+    /// This repository, and each other one whose pair moved since the last
+    /// read (041 rule 29).
+    Moved(String),
+    /// These repositories, whose digest differs.
+    Ids(Vec<String>),
+    /// Only the repositories that the host has just cloned.
+    Missing,
+}
+
 /// The item a push is about: a later push of the same item replaces a
 /// failed one.
 #[derive(PartialEq)]
 enum Item<'a> {
     All,
+    Drift,
     Skill(&'a str),
     Workflow(&'a str),
     Repositories,
+    Repository(&'a str),
+    ModelEntries,
     Learned(&'a str, &'a str, LearnedPermissionLevel, &'a str),
     Ai,
     Config,
@@ -157,7 +175,10 @@ impl Push {
             Push::SkillDeleted(name) => Item::Skill(name),
             Push::Workflow(workflow) => Item::Workflow(&workflow.name),
             Push::WorkflowDeleted(name) => Item::Workflow(name),
-            Push::Repositories => Item::Repositories,
+            Push::Repositories(_) => Item::Repositories,
+            Push::Repository(id) => Item::Repository(id),
+            Push::Drift(_) => Item::Drift,
+            Push::ModelEntries(_) => Item::ModelEntries,
             Push::Learned(row) | Push::LearnedDeleted(row) => {
                 Item::Learned(&row.repository_id, &row.tool_name, row.level, &row.key)
             }
@@ -197,16 +218,21 @@ pub(super) async fn run(
     inner: Arc<Inner>,
     index: usize,
     mut events: broadcast::Receiver<BusEvent>,
+    mut changes: broadcast::Receiver<Change>,
 ) {
     let mut ready = inner.ready[index].subscribe();
     let base = inner.timeouts.host_sync_retry;
+    let name = inner.cfg.hosts[index].0.clone();
     // What the host last took of the models. It outlives a recovery, so the
-    // full push can still send a clear that was made while the host was away.
-    let mut models_sent = ModelSettings::default();
+    // next push can still send a clear that was made while the host was
+    // away. `None` until the first push.
+    let mut models_sent: Option<ModelSettings> = None;
     let mut pushes = Pushes {
         queue: VecDeque::new(),
         failed: Vec::new(),
         pending_deletions: Vec::new(),
+        verify: false,
+        after_drift: false,
     };
     loop {
         // Until the host is ready, a change waits for the push of
@@ -224,30 +250,24 @@ pub(super) async fn run(
                 },
             }
         };
-        let mut pusher = Pusher {
-            inner: &inner,
+        // What the files and the flags did meanwhile is in the push of
+        // everything.
+        while matches!(changes.try_recv(), Ok(_) | Err(TryRecvError::Lagged(_))) {}
+        let client = inner.client(&name, &endpoint);
+        let mut pusher = Pusher::new(
+            &inner,
             index,
-            client: super::client_for(&endpoint),
-            clone_client: Some(
-                super::client_for(&endpoint)
-                    .with_request_timeout(inner.timeouts.repository_clone + CLONE_ANSWER),
-            ),
-            registered: Vec::new(),
-            last_ai: None,
-            last_config: None,
-            last_tunnel: None,
-            models_sent: models_sent.clone(),
-            models_resend: false,
-            config_attempt: None,
-            pending_restart: false,
-            pairs: None,
-            bundles: HashMap::new(),
-            warnings: HashMap::new(),
-        };
+            client.clone(),
+            Some(client.with_request_timeout(inner.timeouts.repository_clone + CLONE_ANSWER)),
+            models_sent.clone().unwrap_or_default(),
+            models_sent.is_some(),
+        );
         pushes.failed.clear();
+        pushes.verify = false;
+        pushes.after_drift = false;
         pushes.enqueue_all();
-        let mut scan = tokio::time::interval(inner.timeouts.host_check);
-        scan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut models_tick = tokio::time::interval(inner.timeouts.host_check);
+        models_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut backoff = base;
         // When the failed pushes are next tried; `None` while none failed.
         let mut retry_at: Option<Instant> = None;
@@ -262,6 +282,20 @@ pub(super) async fn run(
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Closed) => return,
                 }
+            }
+            loop {
+                match changes.try_recv() {
+                    Ok(change) => pusher.on_change(&mut pushes, change).await,
+                    Err(TryRecvError::Lagged(_)) => pushes.enqueue_all(),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Closed) => return,
+                }
+            }
+            // The pushes of a queue are done: read the digest again, to see
+            // that they landed (041 rule 37).
+            if pushes.queue.is_empty() && pushes.verify && pusher.digest.supported() {
+                pushes.verify = false;
+                pushes.queue.push_back(Push::Drift(true));
             }
             pushes.show(&inner, index, &pusher.warnings, pusher.pending_restart);
             if let Some(push) = pushes.queue.pop_front() {
@@ -279,24 +313,10 @@ pub(super) async fn run(
                 pushes.show(&inner, index, &pusher.warnings, pusher.pending_restart);
                 continue;
             }
-            let Some(at) = retry_at else {
-                tokio::select! {
-                    _ = scan.tick() => pusher.scan(&mut pushes).await,
-                    changed = ready.changed() => {
-                        if changed.is_err() { return }
-                        if ready.borrow().as_deref() != Some(endpoint.as_str()) { break 'ready }
-                    }
-                    event = events.recv() => match event {
-                        Ok(event) => pushes.enqueue(&event.event),
-                        Err(RecvError::Lagged(_)) => pushes.enqueue_all(),
-                        Err(RecvError::Closed) => return,
-                    },
-                }
-                continue;
-            };
+            let far = Instant::now() + Duration::from_secs(86_400);
             tokio::select! {
-                _ = scan.tick() => pusher.scan(&mut pushes).await,
-                () = sleep_until(at) => {
+                _ = models_tick.tick() => pusher.models_tick(&mut pushes).await,
+                () = sleep_until(retry_at.unwrap_or(far)), if retry_at.is_some() => {
                     tokio::select! {
                         biased;
                         _ = ready.changed() => break 'ready,
@@ -308,6 +328,11 @@ pub(super) async fn run(
                         backoff = base;
                     }
                 }
+                () = sleep_until(pusher.next_digest.unwrap_or(far)), if pusher.next_digest.is_some() => {
+                    pusher.next_digest = None;
+                    pushes.supersede(&Push::Drift(false));
+                    pushes.queue.push_back(Push::Drift(false));
+                }
                 changed = ready.changed() => {
                     if changed.is_err() { return }
                     if ready.borrow().as_deref() != Some(endpoint.as_str()) { break 'ready }
@@ -317,9 +342,16 @@ pub(super) async fn run(
                     Err(RecvError::Lagged(_)) => pushes.enqueue_all(),
                     Err(RecvError::Closed) => return,
                 },
+                change = changes.recv() => match change {
+                    Ok(change) => pusher.on_change(&mut pushes, change).await,
+                    Err(broadcast::error::RecvError::Lagged(_)) => pushes.enqueue_all(),
+                    Err(broadcast::error::RecvError::Closed) => return,
+                },
             }
         }
-        models_sent = pusher.models_sent.clone();
+        if pusher.models_known {
+            models_sent = Some(pusher.models_sent.clone());
+        }
         // The host left `ready`: what is left waits for the next push of
         // everything.
         inner.set_sync(index, |sync| {
@@ -339,6 +371,14 @@ struct Pushes {
     /// Deletes cannot be reconstructed from the current catalog after reconnect.
     /// Keep them until delivered or superseded, including during a cancelled retry.
     pending_deletions: Vec<Push>,
+    /// A push has run since the last read of the digest, so the next read
+    /// checks that it landed (041 rule 37).
+    verify: bool,
+    /// A read of the digest found items and pushed them, and no later change
+    /// came. The read after those pushes checks them, but if the host still
+    /// differs it pushes nothing: the next timed read does. So a host that
+    /// never agrees is written once for each interval, not in a loop.
+    after_drift: bool,
 }
 
 impl Pushes {
@@ -355,9 +395,11 @@ impl Pushes {
                 Push::Workflow(workflow.clone())
             }
             DomainEvent::WorkflowDeleted(deleted) => Push::WorkflowDeleted(deleted.id.clone()),
-            DomainEvent::RepositoryCreated(_)
-            | DomainEvent::RepositoryUpdated(_)
-            | DomainEvent::RepositoryDeleted(_) => Push::Repositories,
+            DomainEvent::RepositoryUpdated(repository) => Push::Repository(repository.id.clone()),
+            DomainEvent::RepositoryCreated(RepositoryDto { id, .. })
+            | DomainEvent::RepositoryDeleted(ariadne_api::stream::DeletedDto { id, .. }) => {
+                Push::Repositories(Scope::Moved(id.clone()))
+            }
             DomainEvent::LearnedPermissionCreated(row)
             | DomainEvent::LearnedPermissionUpdated(row) => Push::Learned(row.clone()),
             DomainEvent::LearnedPermissionDeleted(row) => Push::LearnedDeleted(row.clone()),
@@ -371,18 +413,23 @@ impl Pushes {
             DomainEvent::ForgeSettingsUpdated(tunnel) => Push::Tunnel(tunnel.enabled),
             _ => return,
         };
+        self.after_drift = false;
         self.pending_deletions
             .retain(|pending| pending.item() != push.item());
+        // A deletion that still waits in the queue is superseded too: it
+        // would delete what this push is about to write (037 rule 25).
+        self.queue
+            .retain(|queued| !(queued.is_deletion() && queued.item() == push.item()));
         if push.is_deletion() {
             self.pending_deletions.push(push.clone());
         }
         self.supersede(&push);
         // A push that reads its state afresh covers a later one of its kind.
-        let covered = matches!(push, Push::Repositories)
+        let covered = matches!(push, Push::Repositories(_) | Push::Repository(_))
             && self
                 .queue
                 .iter()
-                .any(|queued| matches!(queued, Push::All | Push::Repositories));
+                .any(|queued| matches!(queued, Push::All | Push::Repositories(Scope::All)));
         if !covered {
             self.queue.push_back(push);
         }
@@ -406,6 +453,7 @@ impl Pushes {
     /// head of the queue, so one item the host refuses holds back no other.
     async fn run(&mut self, pusher: &mut Pusher<'_>, push: Push) {
         if let Push::All = push {
+            self.after_drift = false;
             match pusher.everything().await {
                 Ok(items) => {
                     for item in items.into_iter().rev() {
@@ -417,6 +465,82 @@ impl Pushes {
             }
             return;
         }
+        if let Push::Drift(after_push) = push {
+            self.supersede(&push);
+            if !after_push {
+                self.after_drift = false;
+            }
+            match pusher.drift().await {
+                Ok(mut items) => {
+                    // A change of the bus that is queued is about to push
+                    // the same item.
+                    for queued in &self.queue {
+                        match queued {
+                            Push::Repository(id) => {
+                                for item in &mut items {
+                                    if let Push::Repositories(Scope::Ids(ids)) = item {
+                                        ids.retain(|other| other != id);
+                                    }
+                                }
+                            }
+                            other => items.retain(|item| item.item() != other.item()),
+                        }
+                    }
+                    items.retain(|item| !matches!(item, Push::Repositories(Scope::Ids(ids)) if ids.is_empty()));
+                    // A failed push belongs to the retry timer.
+                    for (failed, _) in &self.failed {
+                        if let Push::Repository(id) = failed {
+                            for item in &mut items {
+                                if let Push::Repositories(Scope::Ids(ids)) = item {
+                                    ids.retain(|other| other != id);
+                                }
+                            }
+                        }
+                    }
+                    items.retain(|item| {
+                        !matches!(item, Push::Repositories(Scope::Ids(ids)) if ids.is_empty())
+                    });
+                    items.retain(|item| {
+                        !self
+                            .failed
+                            .iter()
+                            .any(|(failed, _)| failed.item() == item.item())
+                    });
+                    if items.is_empty() {
+                        self.after_drift = false;
+                    } else if after_push && self.after_drift {
+                        // The repair did not hold: the timed read tries again.
+                        items.clear();
+                    } else {
+                        self.after_drift = true;
+                    }
+                    for item in items.into_iter().rev() {
+                        self.supersede(&item);
+                        self.queue.push_front(item);
+                    }
+                }
+                Err(error) => self.fail(pusher, push, error),
+            }
+            return;
+        }
+        // A push that waited, for a retry or in the queue, carries the
+        // value of its time. The item is read again, so no old value goes
+        // over a newer one.
+        let push = match pusher.fresh(push.clone()).await {
+            Ok(Some(fresh)) => {
+                // A deletion that the item made again superseded is spent.
+                if push.is_deletion() && !fresh.is_deletion() {
+                    self.pending_deletions
+                        .retain(|pending| pending.item() != fresh.item());
+                }
+                fresh
+            }
+            Ok(None) => return,
+            Err(error) => {
+                self.fail(pusher, push, error);
+                return;
+            }
+        };
         // The item's older failed push is spent: this one carries the newer
         // state, and a retry of the older would write it back over this.
         self.supersede(&push);
@@ -428,11 +552,29 @@ impl Pushes {
             self.supersede(&learned);
             self.queue.push_front(learned);
         }
+        // The read of a restart that waits is no push that needs a check.
+        let restart_read =
+            pusher.pending_restart && matches!(push, Push::Config) && !pusher.config_sent;
+        if result.is_ok() && !restart_read && pusher.digest.supported() {
+            self.verify = true;
+        }
         match result {
             Ok(()) if push.is_deletion() => self
                 .pending_deletions
                 .retain(|pending| pending.item() != push.item()),
             Ok(()) => {}
+            Err(error) if matches!(push, Push::Repositories(_)) => {
+                // Each refused repository fails on its own, so its retry holds
+                // back no repair of another (041 rule 37).
+                let refused = std::mem::take(&mut pusher.refused_repositories);
+                let whole = refused.is_empty() || pusher.refused_other;
+                for (id, why) in refused {
+                    self.fail(pusher, Push::Repository(id), why);
+                }
+                if whole {
+                    self.fail(pusher, push, error);
+                }
+            }
             Err(error) => self.fail(pusher, push, error),
         }
     }
@@ -461,7 +603,13 @@ impl Pushes {
     ) {
         let (state, error) = match self.failed.last() {
             Some((_, error)) => (SyncState::Failed, Some(error.clone())),
-            None if self.queue.is_empty() => {
+            None if self.queue.iter().all(|push| {
+                // The read of a restart that waits is no new push.
+                matches!(push, Push::Drift(false))
+                    || (pending_restart && matches!(push, Push::Config))
+            }) && !self.verify
+                && (!self.after_drift || pending_restart) =>
+            {
                 let mut messages: Vec<_> = warnings
                     .iter()
                     .flat_map(|(name, rows)| {
@@ -513,31 +661,155 @@ struct Pusher<'a> {
     last_tunnel: Option<bool>,
     /// The model ranks and disabled models the host last took.
     models_sent: ModelSettings,
+    /// Whether `models_sent` is what a push left, not a guess: the host has
+    /// had a push of the models since this daemon started.
+    models_known: bool,
     /// Set by a full push: send every local entry again, beside the clears.
     models_resend: bool,
-    config_attempt: Option<Result<PortableConfigDto, String>>,
     pending_restart: bool,
+    /// Whether the last configuration push sent a `PUT`, not a status read.
+    config_sent: bool,
+    /// The repositories the last push of the repositories could not write,
+    /// each with why: each one is a failed push of its own.
+    refused_repositories: Vec<(String, String)>,
+    /// Whether that push also failed for a reason of no one repository, such
+    /// as a clone.
+    refused_other: bool,
     /// The local repository ids paired with the host's, as the last push
     /// of the repositories read them.
     pairs: Option<HashMap<String, String>>,
-    bundles: HashMap<String, (String, Vec<SkillFile>)>,
+    /// The forge repository and base branch of each local repository at the
+    /// last read of the host repositories (041 rule 28).
+    pair_keys: HashMap<String, PairKey>,
+    /// The host repositories as the last read or push left them, by id.
+    remotes: HashMap<String, RepositoryDto>,
     warnings: HashMap<String, Vec<String>>,
+    digest: Digest,
+    /// When the digest is next read, while the host has one.
+    next_digest: Option<Instant>,
+}
+
+/// What a pair rests on: the forge repository (kind, host, owner, name) and
+/// the base branch.
+type PairKey = (
+    Option<(ariadne_core::ForgeKind, String, String, String)>,
+    String,
+);
+
+fn pair_key(repository: &RepositoryDto) -> PairKey {
+    (
+        repository.forge.as_ref().map(|forge| {
+            (
+                forge.kind,
+                forge.host.clone(),
+                forge.owner.clone(),
+                forge.name.clone(),
+            )
+        }),
+        repository.base_branch.clone(),
+    )
+}
+
+/// Whether the host answers the digest of 041 rule 32.
+#[derive(Default)]
+struct Digest {
+    mode: Mode,
+    /// The `ETag` and the items of the last answer.
+    last: Option<(Option<String>, BTreeMap<String, String>)>,
+}
+
+#[derive(Default, PartialEq)]
+enum Mode {
+    /// Not asked yet.
+    #[default]
+    Unknown,
+    Supported,
+    /// A `404`, or a format this daemon does not know: the full push of 037
+    /// rule 23 (041 rules 23 and 40).
+    Absent,
+}
+
+impl Digest {
+    fn supported(&self) -> bool {
+        self.mode == Mode::Supported
+    }
+}
+
+impl<'a> Pusher<'a> {
+    fn new(
+        inner: &'a Inner,
+        index: usize,
+        client: Client,
+        clone_client: Option<Client>,
+        models_sent: ModelSettings,
+        models_known: bool,
+    ) -> Self {
+        Self {
+            inner,
+            index,
+            client,
+            clone_client,
+            registered: Vec::new(),
+            last_ai: None,
+            last_config: None,
+            last_tunnel: None,
+            models_sent,
+            models_known,
+            models_resend: false,
+            pending_restart: false,
+            config_sent: false,
+            refused_repositories: Vec::new(),
+            refused_other: false,
+            pairs: None,
+            pair_keys: HashMap::new(),
+            remotes: HashMap::new(),
+            warnings: HashMap::new(),
+            digest: Digest::default(),
+            next_digest: None,
+        }
+    }
 }
 
 impl Pusher<'_> {
-    async fn scan(&mut self, pushes: &mut Pushes) {
-        let desired = self.source_config().await;
-        let changed = self.config_attempt.as_ref() != Some(&desired);
-        let failed = pushes
-            .failed
-            .iter()
-            .any(|(push, _)| push.item() == Item::Config);
-        if (changed || (self.pending_restart && !failed))
-            && !pushes.queue.iter().any(|push| push.item() == Item::Config)
-        {
-            pushes.supersede(&Push::Config);
-            pushes.queue.push_back(Push::Config);
+    /// Queue what a change that the scan or an agent write found asks for
+    /// (041 rule 31).
+    async fn on_change(&mut self, pushes: &mut Pushes, change: Change) {
+        match change {
+            Change::Config => {
+                if !pushes.queue.iter().any(|push| push.item() == Item::Config) {
+                    pushes.supersede(&Push::Config);
+                    pushes.queue.push_back(Push::Config);
+                }
+            }
+            Change::Skills(names) => {
+                for name in names {
+                    let skill = match self.inner.store.get_skill(&name).await {
+                        Ok(skill) => skill,
+                        // Deleted since: its deletion event goes to the host.
+                        Err(ariadne_store::StoreError::NotFound { .. }) => continue,
+                        // The change cannot be read now: push everything, so
+                        // no change is lost.
+                        Err(_) => {
+                            pushes.enqueue_all();
+                            return;
+                        }
+                    };
+                    let push = Push::Skill(skill_dto(skill));
+                    if !pushes
+                        .queue
+                        .iter()
+                        .any(|queued| queued.item() == push.item())
+                    {
+                        pushes.supersede(&push);
+                        pushes.queue.push_back(push);
+                    }
+                }
+            }
         }
+    }
+
+    /// Queue the push of the models where they moved since the host took them.
+    async fn models_tick(&mut self, pushes: &mut Pushes) {
         if let Ok(local) = self.local_models().await
             && local != self.models_sent
             && !pushes.queue.iter().any(|push| push.item() == Item::Models)
@@ -548,46 +820,18 @@ impl Pusher<'_> {
         {
             pushes.queue.push_back(Push::Models);
         }
-        let _guard = crate::agents::SKILLS_SYNC_LOCK.lock().await;
-        let Ok(skills) = self.inner.store.list_skills().await else {
-            return;
-        };
-        for skill in skills {
-            // Failed items belong to the retry timer. Scanning must not
-            // requeue them or read their supporting files before it expires.
-            if pushes
-                .failed
-                .iter()
-                .any(|(failed, _)| failed.item() == Item::Skill(&skill.name))
-            {
-                continue;
-            }
-            let skill = skill_dto(skill);
-            let current =
-                crate::skill_bundle::snapshot(&self.inner.cfg.skills_dir.join(&skill.name));
-            let unchanged = current.as_ref().ok().is_some_and(|files| {
-                self.bundles.get(&skill.name) == Some(&(skill.document.clone(), files.clone()))
-            });
-            if !unchanged
-                && !pushes
-                    .queue
-                    .iter()
-                    .any(|p| p.item() == Item::Skill(&skill.name))
-            {
-                pushes.queue.push_back(Push::Skill(skill));
-            }
-        }
     }
 
     async fn push(&mut self, push: &Push) -> Result<(), String> {
         match push {
-            Push::All => unreachable!("the push of everything runs as one push per item"),
+            Push::All | Push::Drift(_) => {
+                unreachable!("the push of everything runs as one push per item")
+            }
             Push::Skill(skill) => self.skill(skill).await,
             Push::SkillDeleted(name) => {
                 self.delete(&format!("/v1/skills/{name}"))
                     .await
                     .map_err(|error| format!("skill {name}: {error}"))?;
-                self.bundles.remove(name);
                 self.warnings.remove(name);
                 Ok(())
             }
@@ -596,7 +840,8 @@ impl Pusher<'_> {
                 .delete(&format!("/v1/workflows/{name}"))
                 .await
                 .map_err(|error| format!("workflow {name}: {error}")),
-            Push::Repositories => self.repositories().await,
+            Push::Repositories(scope) => self.repositories(scope.clone()).await,
+            Push::Repository(id) => self.repository(id).await,
             Push::Learned(row) => {
                 let pairs = self.paired().await?;
                 self.learned(row, &pairs).await?;
@@ -610,6 +855,7 @@ impl Pusher<'_> {
             Push::Ai(choice) => self.ai(choice).await,
             Push::Config => self.config().await,
             Push::Models => self.models().await,
+            Push::ModelEntries(entries) => self.model_entries(entries).await,
             Push::Dashboard(dashboard) => self.dashboard(dashboard).await,
             Push::DashboardDeleted(name) => self
                 .delete(&format!("/v1/dashboards/{}", path_segment(name)))
@@ -625,6 +871,11 @@ impl Pusher<'_> {
     /// learned permissions. The settings follow in the order of spec 037,
     /// rule 23: models, dashboards, tunnel, AI permissions, configuration.
     async fn everything(&mut self) -> Result<Vec<Push>, String> {
+        if self.digest.mode != Mode::Absent
+            && let Some(items) = self.drift_pushes().await?
+        {
+            return Ok(items);
+        }
         let store = &self.inner.store;
         let local = |error: ariadne_store::StoreError| format!("reading the local store: {error}");
         let mut pushes: Vec<Push> = Vec::new();
@@ -634,7 +885,7 @@ impl Pusher<'_> {
         for workflow in store.list_workflows().await.map_err(local)? {
             pushes.push(Push::Workflow(workflow_dto(workflow)));
         }
-        pushes.push(Push::Repositories);
+        pushes.push(Push::Repositories(Scope::All));
         for row in store.list_learned_permissions(None).await.map_err(local)? {
             pushes.push(Push::Learned(learned_permission_dto(row)));
         }
@@ -659,6 +910,272 @@ impl Pusher<'_> {
         }));
         pushes.push(Push::Config);
         Ok(pushes)
+    }
+
+    /// `push` with the current local value of its item, or `None` where the
+    /// item is gone: its deletion is queued. A failed read of the store is an
+    /// error, so the push stays failed and is tried again.
+    async fn fresh(&self, push: Push) -> Result<Option<Push>, String> {
+        use ariadne_store::StoreError;
+        let store = &self.inner.store;
+        let read = |error: StoreError| format!("reading the local store: {error}");
+        // `Ok(None)` for an item that is not there.
+        fn gone<T>(row: Result<T, StoreError>) -> Result<Option<T>, StoreError> {
+            match row {
+                Ok(row) => Ok(Some(row)),
+                Err(StoreError::NotFound { .. }) => Ok(None),
+                Err(error) => Err(error),
+            }
+        }
+        Ok(Some(match push {
+            Push::Workflow(old) => {
+                match gone(store.get_workflow(&old.name).await).map_err(read)? {
+                    Some(row) => Push::Workflow(workflow_dto(row)),
+                    None => return Ok(None),
+                }
+            }
+            Push::Dashboard(old) => {
+                match gone(store.get_dashboard(&old.name).await).map_err(read)? {
+                    Some(row) => Push::Dashboard(dashboard_dto(row)),
+                    None => return Ok(None),
+                }
+            }
+            Push::Learned(old) => {
+                match gone(store.get_learned_permission(&old.id).await).map_err(read)? {
+                    Some(row) => Push::Learned(learned_permission_dto(row)),
+                    None => return Ok(None),
+                }
+            }
+            Push::Tunnel(_) => {
+                Push::Tunnel(store.forge_settings().await.map_err(read)?.tunnel_enabled)
+            }
+            Push::Ai(_) => Push::Ai(self.ai_choice().await?),
+            // A deletion holds only while the item is still gone. An item
+            // made again supersedes it (037 rule 25): its current value goes.
+            Push::SkillDeleted(name) => match gone(store.get_skill(&name).await).map_err(read)? {
+                Some(row) => Push::Skill(skill_dto(row)),
+                None => Push::SkillDeleted(name),
+            },
+            Push::WorkflowDeleted(name) => {
+                match gone(store.get_workflow(&name).await).map_err(read)? {
+                    Some(row) => Push::Workflow(workflow_dto(row)),
+                    None => Push::WorkflowDeleted(name),
+                }
+            }
+            Push::DashboardDeleted(name) => {
+                match gone(store.get_dashboard(&name).await).map_err(read)? {
+                    Some(row) => Push::Dashboard(dashboard_dto(row)),
+                    None => Push::DashboardDeleted(name),
+                }
+            }
+            Push::LearnedDeleted(old) => {
+                let again = store
+                    .list_learned_permissions(Some(&old.repository_id))
+                    .await
+                    .map_err(read)?
+                    .into_iter()
+                    .map(learned_permission_dto)
+                    .find(|row| {
+                        row.tool_name == old.tool_name
+                            && row.level == old.level
+                            && row.key == old.key
+                    });
+                match again {
+                    Some(row) => Push::Learned(row),
+                    None => Push::LearnedDeleted(old),
+                }
+            }
+            other => other,
+        }))
+    }
+
+    async fn ai_choice(&self) -> Result<AiChoice, String> {
+        let settings = self
+            .inner
+            .store
+            .ai_permission_settings()
+            .await
+            .map_err(|error| format!("reading the local store: {error}"))?;
+        let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
+            .map_err(|error| format!("reading the local AI flavour: {error}"))?;
+        Ok(AiChoice {
+            enabled: settings.enabled,
+            thresholds: settings
+                .thresholds_hand_set
+                .then_some((settings.allow_threshold, settings.deny_threshold)),
+            flavour,
+        })
+    }
+
+    /// Read the digest of the host and answer the pushes of the items whose
+    /// digest differs from the host's (041 rules 34 and 35). Nothing is
+    /// pushed for a key that only the host has.
+    async fn drift(&mut self) -> Result<Vec<Push>, String> {
+        Ok(self.drift_pushes().await?.unwrap_or_default())
+    }
+
+    /// [`Pusher::drift`], or `None` for a host that has no digest, or one of
+    /// a format this daemon does not know (041 rules 23 and 40).
+    async fn drift_pushes(&mut self) -> Result<Option<Vec<Push>>, String> {
+        use crate::sync_digest as digest;
+        self.next_digest = Some(Instant::now() + self.inner.timeouts.sync_digest_interval);
+        let held = self.digest.last.as_ref().and_then(|(tag, _)| tag.clone());
+        let read = self
+            .client
+            .get_json_if_none_match::<SyncDigestDto>("/v1/sync/digest", held.as_deref())
+            .await;
+        let (tag, host) = match read {
+            Err(error) if not_found(&error) => {
+                self.digest.mode = Mode::Absent;
+                self.next_digest = None;
+                return Ok(None);
+            }
+            Err(error) => return Err(format!("sync digest: {error}")),
+            Ok(None) => match &self.digest.last {
+                Some((tag, items)) => (tag.clone(), items.clone()),
+                None => return Err("sync digest: the host answered 304 to no tag".into()),
+            },
+            Ok(Some((answer, _))) if answer.format != digest::FORMAT => {
+                self.digest.mode = Mode::Absent;
+                self.next_digest = None;
+                return Ok(None);
+            }
+            Ok(Some((answer, tag))) => (tag, answer.items),
+        };
+        self.digest.mode = Mode::Supported;
+        self.digest.last = Some((tag, host.clone()));
+
+        let first = self.pairs.is_none();
+        let store = &self.inner.store;
+        let local = |error: ariadne_store::StoreError| format!("reading the local store: {error}");
+        let mut unpaired = false;
+        if first {
+            unpaired = self
+                .refresh_pairs()
+                .await?
+                .iter()
+                .any(|pair| pair.remote.is_none());
+        }
+        let pairs = self.pairs.clone().unwrap_or_default();
+        let differs = |key: &str, mine: &str| host.get(key).map(String::as_str) != Some(mine);
+        let mut pushes: Vec<Push> = Vec::new();
+        for skill in store.list_skills().await.map_err(local)? {
+            let dto = skill_dto(skill);
+            let files = {
+                let _guard = crate::agents::SKILLS_SYNC_LOCK.lock().await;
+                crate::skill_bundle::snapshot(&self.inner.cfg.skills_dir.join(&dto.name))
+            };
+            // A bundle that cannot be read is pushed, so its failure shows.
+            let mine = files
+                .map(|files| digest::skill(&dto.document, &files))
+                .unwrap_or_default();
+            if differs(&format!("skill:{}", dto.name), &mine) {
+                pushes.push(Push::Skill(dto));
+            }
+        }
+        for workflow in store.list_workflows().await.map_err(local)? {
+            let dto = workflow_dto(workflow);
+            if differs(
+                &format!("workflow:{}", dto.name),
+                &digest::workflow(&dto.document),
+            ) {
+                pushes.push(Push::Workflow(dto));
+            }
+        }
+        let mut repositories = Vec::new();
+        for row in store.list_repositories().await.map_err(local)? {
+            let dto = repository_dto(row);
+            if let Some(host_id) = pairs.get(&dto.id)
+                && differs(&format!("repository:{host_id}"), &digest::repository(&dto))
+            {
+                repositories.push(dto.id);
+            }
+        }
+        // A repository that the host lacks is cloned on each `ready`.
+        if unpaired {
+            pushes.push(Push::Repositories(Scope::Missing));
+        }
+        if !repositories.is_empty() {
+            pushes.push(Push::Repositories(Scope::Ids(repositories)));
+        }
+        for row in store.list_learned_permissions(None).await.map_err(local)? {
+            let dto = learned_permission_dto(row);
+            if let Some(host_id) = pairs.get(&dto.repository_id)
+                && differs(&digest::learned_key(host_id, &dto), &digest::learned(&dto))
+            {
+                pushes.push(Push::Learned(dto));
+            }
+        }
+        let now = self
+            .local_models()
+            .await
+            .map_err(|error| format!("reading the local store: {error}"))?;
+        if !self.models_known {
+            self.models_sent = now.clone();
+            self.models_known = true;
+        } else if self.models_sent != now {
+            pushes.push(Push::Models);
+        }
+        let mut entries: BTreeMap<String, (bool, bool)> = BTreeMap::new();
+        for (id, rank) in &now.ranks {
+            if differs(&format!("model_rank:{id}"), &digest::model_rank(rank)) {
+                entries.entry(id.clone()).or_default().0 = true;
+            }
+        }
+        for id in &now.disabled {
+            if differs(&format!("model_disabled:{id}"), &digest::model_disabled()) {
+                entries.entry(id.clone()).or_default().1 = true;
+            }
+        }
+        if !entries.is_empty() {
+            pushes.push(Push::ModelEntries(
+                entries
+                    .into_iter()
+                    .map(|(id, (rank, disabled))| (id, rank, disabled))
+                    .collect(),
+            ));
+        }
+        for dashboard in store.list_dashboards().await.map_err(local)? {
+            let dto = dashboard_dto(dashboard);
+            if differs(&format!("dashboard:{}", dto.name), &digest::dashboard(&dto)) {
+                pushes.push(Push::Dashboard(dto));
+            }
+        }
+        let tunnel = store.forge_settings().await.map_err(local)?.tunnel_enabled;
+        if differs("tunnel", &digest::tunnel(tunnel)) {
+            self.last_tunnel = None;
+            pushes.push(Push::Tunnel(tunnel));
+        }
+        let settings = store.ai_permission_settings().await.map_err(local)?;
+        let flavour: Flavour = serde_json::from_value(serde_json::Value::String(settings.flavour))
+            .map_err(|error| format!("reading the local AI flavour: {error}"))?;
+        let choice = AiChoice {
+            enabled: settings.enabled,
+            thresholds: settings
+                .thresholds_hand_set
+                .then_some((settings.allow_threshold, settings.deny_threshold)),
+            flavour,
+        };
+        if differs(
+            "ai",
+            &digest::ai(choice.enabled, choice.thresholds, &choice.flavour),
+        ) {
+            self.last_ai = None;
+            pushes.push(Push::Ai(choice));
+        }
+        // A configuration that cannot be read is pushed, so its failure shows.
+        let config_differs = match self.source_config().await {
+            Ok(desired) => differs("config", &digest::config(&desired)),
+            Err(_) => true,
+        };
+        if config_differs {
+            self.last_config = None;
+        }
+        // A restart that waits is read with each digest (041 rule 39).
+        if config_differs || self.pending_restart {
+            pushes.push(Push::Config);
+        }
+        Ok(Some(pushes))
     }
 
     /// The pairs of the last push of the repositories, else read afresh.
@@ -738,8 +1255,6 @@ impl Pusher<'_> {
             skill.name.clone(),
             crate::skill_bundle::warnings(&root, &skill.document, &files),
         );
-        self.bundles
-            .insert(skill.name.clone(), (skill.document.clone(), files));
         Ok(())
     }
 
@@ -794,6 +1309,13 @@ impl Pusher<'_> {
     /// The local repositories paired with the host's, and the host's
     /// repositories as read.
     async fn pairs(&self) -> Result<(HashMap<String, String>, Vec<Pair>), String> {
+        let (local, remote) = self.listed().await?;
+        Ok(pairing(local, remote))
+    }
+
+    /// The local repositories, and the host's as one read of its list
+    /// gives them.
+    async fn listed(&self) -> Result<(Vec<RepositoryDto>, Vec<RepositoryDto>), String> {
         let local: Vec<RepositoryDto> = self
             .inner
             .store
@@ -808,90 +1330,187 @@ impl Pusher<'_> {
             .get_json("/v1/repositories")
             .await
             .map_err(|error| format!("listing repositories: {error}"))?;
-        let pairs = pair(local, remote);
-        let ids = pairs
+        Ok((local, remote))
+    }
+
+    /// Read the host repositories and pair them (041 rule 29): the pairs, the
+    /// forge repository and base branch each pair rests on, and the count
+    /// of the missing repositories and of the skipped permissions.
+    async fn refresh_pairs(&mut self) -> Result<Vec<Pair>, String> {
+        let (ids, pairs) = self.pairs().await?;
+        self.remember(&pairs);
+        self.inner.set_sync(self.index, |sync| {
+            sync.missing_repositories = missing(&pairs)
+        });
+        self.count_skipped(&ids).await?;
+        self.pairs = Some(ids);
+        Ok(pairs)
+    }
+
+    fn remember(&mut self, pairs: &[Pair]) {
+        self.pair_keys = pairs
             .iter()
-            .filter_map(|pair| Some((pair.local.id.clone(), pair.remote.as_ref()?.id.clone())))
+            .map(|pair| (pair.local.id.clone(), pair_key(&pair.local)))
             .collect();
-        Ok((ids, pairs))
+        self.remotes = pairs
+            .iter()
+            .filter_map(|pair| pair.remote.clone())
+            .map(|remote| (remote.id.clone(), remote))
+            .collect();
+    }
+
+    /// The `PUT` body of one paired repository: its settings, and the base
+    /// branch and forge fields only where they differ from the host's.
+    fn repository_request(
+        local: &RepositoryDto,
+        remote: &RepositoryDto,
+    ) -> UpdateRepositoryRequest {
+        // Sent only where it moves: turning the integration on asks the
+        // host's forge CLI who is signed in.
+        let forge = local.forge.as_ref().and_then(|local| {
+            let host = remote.forge.as_ref();
+            let update = ForgeUpdate {
+                enabled: (Some(local.enabled) != host.map(|forge| forge.enabled))
+                    .then_some(local.enabled),
+                webhook: (Some(local.webhook_enabled) != host.map(|forge| forge.webhook_enabled))
+                    .then_some(local.webhook_enabled),
+                poll_interval_minutes: (Some(local.poll_interval_minutes)
+                    != host.map(|forge| forge.poll_interval_minutes))
+                .then_some(local.poll_interval_minutes),
+            };
+            (update.enabled.is_some()
+                || update.webhook.is_some()
+                || update.poll_interval_minutes.is_some())
+            .then_some(update)
+        });
+        UpdateRepositoryRequest {
+            default_workflow: Some(local.default_workflow.clone()),
+            path: None,
+            // Sent only where it moves: a sent branch is checked against
+            // the host's checkout.
+            base_branch: (local.base_branch != remote.base_branch)
+                .then(|| local.base_branch.clone()),
+            // An empty description clears the host's.
+            description: Some(local.description.clone().unwrap_or_default()),
+            permission_mode: Some(local.permission_mode),
+            forge,
+        }
+    }
+
+    /// Push one repository to the host repository of its pair, with no read of
+    /// the host list while the pair still rests on the same forge repository
+    /// and base branch (041 rule 28). Else read, pair again and push.
+    async fn repository(&mut self, id: &str) -> Result<(), String> {
+        let local = match self.inner.store.get_repository(id).await {
+            Ok(row) => repository_dto(row),
+            // Deleted since: its deletion event pairs again.
+            Err(ariadne_store::StoreError::NotFound { .. }) => return Ok(()),
+            // The push stays failed, and is tried again.
+            Err(error) => {
+                return Err(format!("repository {id}: reading the local store: {error}"));
+            }
+        };
+        let host_id = self.pairs.as_ref().and_then(|pairs| pairs.get(id)).cloned();
+        let unchanged = self.pair_keys.get(id) == Some(&pair_key(&local));
+        let remote = host_id.as_ref().and_then(|host| self.remotes.get(host));
+        let (Some(host_id), Some(remote), true) = (host_id.as_ref(), remote, unchanged) else {
+            return self.repositories(Scope::Moved(id.to_string())).await;
+        };
+        let request = Self::repository_request(&local, remote);
+        let updated = self
+            .client
+            .put_json::<RepositoryDto, _>(&format!("/v1/repositories/{host_id}"), &request)
+            .await
+            .map_err(|error| format!("repository {id}: {error}"))?;
+        self.remotes.insert(updated.id.clone(), updated);
+        Ok(())
     }
 
     /// Register each forge repository the host has no checkout of, then push
-    /// the settings of each paired repository, and record the local ones the
-    /// host still lacks. Keeps the local id of each paired repository with
-    /// the host's id for it.
-    async fn repositories(&mut self) -> Result<(), String> {
-        let (mut ids, mut pairs) = self.pairs().await?;
+    /// the settings of each paired repository of the scope, and record the
+    /// local ones the host still lacks. Keeps the local id of each paired
+    /// repository with the host's id for it.
+    async fn repositories(&mut self, scope: Scope) -> Result<(), String> {
+        let before = self.pairs.take();
+        // One read of the host list for the push (041 rule 29). A clone
+        // answers its registration, which joins that list.
+        let (local, mut listed) = self.listed().await?;
+        let (mut ids, mut pairs) = pairing(local.clone(), listed.clone());
         self.inner.set_sync(self.index, |sync| {
             sync.missing_repositories = missing(&pairs)
         });
         // A host may refuse one repository's clone or settings: the others
         // still go, and the missing checkouts are still recorded.
         let mut refused = Vec::new();
+        self.refused_repositories.clear();
+        self.refused_other = false;
         let mut cloned = false;
-        for Pair { local, remote } in &pairs {
-            if remote.is_some() {
-                continue;
-            }
-            match self.clone(local).await {
-                Ok(done) => cloned |= done,
-                Err(error) => refused.push(error),
+        if !matches!(scope, Scope::Ids(_)) {
+            for Pair { local, remote } in &pairs {
+                if remote.is_some() {
+                    continue;
+                }
+                match self.clone(local).await {
+                    Ok(Some(registered)) => {
+                        listed.push(registered);
+                        cloned = true;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.refused_other = true;
+                        refused.push(error);
+                    }
+                }
             }
         }
         if cloned {
             // The new checkouts pair as any other does (rule 26).
-            let before = ids;
-            (ids, pairs) = self.pairs().await?;
+            let known = ids;
+            (ids, pairs) = pairing(local, listed);
             self.registered = ids
                 .keys()
-                .filter(|id| !before.contains_key(*id))
+                .filter(|id| !known.contains_key(*id))
                 .cloned()
                 .collect();
             self.inner.set_sync(self.index, |sync| {
                 sync.missing_repositories = missing(&pairs)
             });
         }
+        self.remember(&pairs);
+        let registered = self.registered.clone();
+        let wanted = |id: &String| match &scope {
+            Scope::All => true,
+            Scope::Moved(changed) => {
+                id == changed
+                    || before
+                        .as_ref()
+                        .is_none_or(|before| before.get(id) != ids.get(id))
+            }
+            Scope::Ids(only) => only.contains(id),
+            Scope::Missing => registered.contains(id),
+        };
         for Pair { local, remote } in &pairs {
             let Some(remote) = remote else {
                 continue;
             };
-            // Sent only where it moves: turning the integration on asks the
-            // host's forge CLI who is signed in.
-            let forge = local.forge.as_ref().and_then(|local| {
-                let host = remote.forge.as_ref();
-                let update = ForgeUpdate {
-                    enabled: (Some(local.enabled) != host.map(|forge| forge.enabled))
-                        .then_some(local.enabled),
-                    webhook: (Some(local.webhook_enabled)
-                        != host.map(|forge| forge.webhook_enabled))
-                    .then_some(local.webhook_enabled),
-                    poll_interval_minutes: (Some(local.poll_interval_minutes)
-                        != host.map(|forge| forge.poll_interval_minutes))
-                    .then_some(local.poll_interval_minutes),
-                };
-                (update.enabled.is_some()
-                    || update.webhook.is_some()
-                    || update.poll_interval_minutes.is_some())
-                .then_some(update)
-            });
-            let request = UpdateRepositoryRequest {
-                default_workflow: Some(local.default_workflow.clone()),
-                path: None,
-                // Sent only where it moves: a sent branch is checked against
-                // the host's checkout.
-                base_branch: (local.base_branch != remote.base_branch)
-                    .then(|| local.base_branch.clone()),
-                // An empty description clears the host's.
-                description: Some(local.description.clone().unwrap_or_default()),
-                permission_mode: Some(local.permission_mode),
-                forge,
-            };
-            if let Err(error) = self
+            if !wanted(&local.id) {
+                continue;
+            }
+            let request = Self::repository_request(local, remote);
+            match self
                 .client
                 .put_json::<RepositoryDto, _>(&format!("/v1/repositories/{}", remote.id), &request)
                 .await
             {
-                refused.push(format!("repository {}: {error}", local.id));
+                Ok(updated) => {
+                    self.remotes.insert(updated.id.clone(), updated);
+                }
+                Err(error) => {
+                    let why = format!("repository {}: {error}", local.id);
+                    self.refused_repositories
+                        .push((local.id.clone(), why.clone()));
+                    refused.push(why);
+                }
             }
         }
         self.count_skipped(&ids).await?;
@@ -899,20 +1518,25 @@ impl Pusher<'_> {
         if refused.is_empty() {
             Ok(())
         } else {
+            // A refused repository is retried on its own, with these pairs.
+            // A clone that failed makes the next push read and pair again.
+            if self.refused_other {
+                self.pairs = None;
+            }
             Err(refused.join("; "))
         }
     }
 
     /// Ask the host to clone `local` into its workspace and register it
-    /// (rule 119). Answers whether the host registered it. A repository with
+    /// (rule 119). Answers the repository the host registered, if any. A repository with
     /// no forge remote is left alone: it stays missing, and nothing fails.
-    async fn clone(&self, local: &RepositoryDto) -> Result<bool, String> {
+    async fn clone(&self, local: &RepositoryDto) -> Result<Option<RepositoryDto>, String> {
         let (Some(client), Some(forge)) = (&self.clone_client, &local.forge) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(url) = crate::forge::configured_url(Path::new(&local.path), &forge.remote).await
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let names_the_forge = crate::forge::Remote::parse(&url).is_some_and(|remote| {
             remote.host.eq_ignore_ascii_case(&forge.host)
@@ -920,7 +1544,7 @@ impl Pusher<'_> {
                 && remote.name.eq_ignore_ascii_case(&forge.name)
         });
         if !names_the_forge {
-            return Ok(false);
+            return Ok(None);
         }
         let known_hosts = match ssh_host(&url) {
             Some(host) => {
@@ -947,7 +1571,7 @@ impl Pusher<'_> {
             .post_json::<RepositoryDto, _>("/v1/repositories/clone", &request)
             .await
         {
-            Ok(_) => Ok(true),
+            Ok(registered) => Ok(Some(registered)),
             Err(ClientError::Api { status, .. })
                 if status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED =>
             {
@@ -1075,9 +1699,9 @@ impl Pusher<'_> {
 
     async fn config(&mut self) -> Result<(), String> {
         let desired = self.source_config().await;
-        self.config_attempt = Some(desired.clone());
         let desired = desired?;
-        let status: ConfigSyncDto = if self.last_config.as_ref() == Some(&desired) {
+        self.config_sent = self.last_config.as_ref() != Some(&desired);
+        let status: ConfigSyncDto = if !self.config_sent {
             self.client.get_json("/v1/config/sync").await
         } else {
             self.put_config(&desired).await
@@ -1165,7 +1789,52 @@ impl Pusher<'_> {
                 .map_err(|error| format!("model settings: {error}"))?;
         }
         self.models_sent = now;
+        self.models_known = true;
         self.models_resend = false;
+        Ok(())
+    }
+
+    /// Send the entries of these models that the digest found different,
+    /// with the local value, and note them as taken (041 rules 33 and 34).
+    async fn model_entries(&mut self, entries: &[(String, bool, bool)]) -> Result<(), String> {
+        let now = self
+            .local_models()
+            .await
+            .map_err(|error| format!("reading the local store: {error}"))?;
+        let models: Vec<SyncModelEntry> = entries
+            .iter()
+            .map(|(id, rank, disabled)| SyncModelEntry {
+                id: id.clone(),
+                rank: rank.then(|| now.ranks.get(id).copied()),
+                enabled: disabled.then(|| !now.disabled.contains(id)),
+            })
+            .collect();
+        if models.is_empty() {
+            return Ok(());
+        }
+        self.client
+            .send_no_content(
+                Method::PUT,
+                "/v1/models/sync",
+                Some(&SyncModelsRequest { models }),
+            )
+            .await
+            .map_err(|error| format!("model settings: {error}"))?;
+        for (id, rank, disabled) in entries {
+            if *rank {
+                match now.ranks.get(id) {
+                    Some(value) => self.models_sent.ranks.insert(id.clone(), *value),
+                    None => self.models_sent.ranks.remove(id),
+                };
+            }
+            if *disabled {
+                if now.disabled.contains(id) {
+                    self.models_sent.disabled.insert(id.clone());
+                } else {
+                    self.models_sent.disabled.remove(id);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1242,6 +1911,19 @@ fn sent_again_without_limits(error: &ClientError, limits: &HostLimitsDto) -> boo
     *limits == HostLimitsDto::default()
         && matches!(error, ClientError::Api { code, message, .. }
             if code == "invalid_request" && message.contains("unknown field `host_limits`"))
+}
+
+/// The pairs of `local` with `remote`, and the host id of each paired local id.
+fn pairing(
+    local: Vec<RepositoryDto>,
+    remote: Vec<RepositoryDto>,
+) -> (HashMap<String, String>, Vec<Pair>) {
+    let pairs = pair(local, remote);
+    let ids = pairs
+        .iter()
+        .filter_map(|pair| Some((pair.local.id.clone(), pair.remote.as_ref()?.id.clone())))
+        .collect();
+    (ids, pairs)
 }
 
 /// The local repositories with no pair: those the host lacks.
