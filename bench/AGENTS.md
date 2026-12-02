@@ -24,6 +24,9 @@ Experiments do not run in ordinary CI.
   enter Git.
 
 - [`build-test-latency/`](build-test-latency/README.md) — historical build and test latency reports.
+- [`prompt-audit/`](prompt-audit/README.md) — a verdict for each agent-facing
+  text from the sessions of one week. Only its aggregate summary enters Git;
+  the full report, with session ids and session text, stays outside it.
 
 ## Checks
 
@@ -38,6 +41,8 @@ one. Today:
   bench/ai-opportunities/handoff/tests -q`.
 - `build-test-latency/` — `git diff --check`, relative Markdown link validation, as in [its README](build-test-latency/README.md#report-checks).
 - `token-usage/` — `python3 bench/token-usage/test_followup.py`.
+- `prompt-audit/` — `python3 bench/prompt-audit/check.py` and `git diff
+  --check`, as in [its README](prompt-audit/README.md#checks).
 
 Read the experiment's own README before changing it: a benchmark's cases,
 runner and evaluators are its own convention, not a shared one.
