@@ -257,7 +257,12 @@ it("shows one plan line above the input while a plan has an open entry, and a fi
 it("shows the state and the clock in row 1, and the seat, the host, the model, the mode, the context, the tokens and the cost in row 2", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const snapshot = aSnapshot([
-    { ...turn, steps: [aToolStep(turn.id, { status: "running", subject: "npm test" })] },
+    {
+      ...turn,
+      steps: [
+        aToolStep(turn.id, { status: "running", title: "Run the tests", subject: "npm test" }),
+      ],
+    },
   ])
   snapshot.session = {
     ...snapshot.session,
@@ -286,7 +291,9 @@ it("shows the state and the clock in row 1, and the seat, the host, the model, t
 
   const row = screen.getByRole("region", { name: "Session status" })
   const state = row.querySelector("[data-row=state]") as HTMLElement
-  expect(state.textContent).toMatch(/^running npm test\d+s$|^running npm test.*\d+m \d+s$/)
+  expect(state.textContent).toMatch(
+    /^running 1 tool · Run the tests\d+s$|^running 1 tool · Run the tests.*\d+m \d+s$/,
+  )
   // While row 2 shows, row 1 shows no model, context or cost: its one fact is `? keys`.
   expect(
     within(within(row).getByRole("list", { name: "Session facts" }))
@@ -545,12 +552,39 @@ it("words the state as starting, idle, thinking, running with the tool, failed o
 
   cleanup()
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
-  const tool = aToolStep(turn.id, { status: "running", subject: "npm test" })
+  const tool = aToolStep(turn.id, {
+    status: "running",
+    title: "Run the tests",
+    subject: "npm test",
+  })
   const snapshot = aSnapshot([{ ...turn, steps: [tool] }])
   snapshot.session.status = "running"
   renderConsole(snapshot, "running")
   const row = screen.getByRole("region", { name: "Session status" })
-  expect(row.querySelector("[data-row=state]")?.textContent).toMatch(/^running npm test\d/)
+  expect(row.querySelector("[data-row=state]")?.textContent).toMatch(
+    /^running 1 tool · Run the tests\d/,
+  )
+})
+
+it("says how many tools run and the title of the newest, and how many calls of the turn failed", () => {
+  const turn = aTurn({ state: "running", ended_at: null, answer: [] })
+  const steps = [
+    aToolStep(turn.id, { status: "running", title: "Older run", ended_at: null }),
+    aToolStep(turn.id, { status: "failed", title: "Broken call" }),
+    aToolStep(turn.id, { status: "failed", title: "Broken again" }),
+    aToolStep(turn.id, { status: "completed", title: "Done call" }),
+    aToolStep(turn.id, { status: "running", title: "Newest run", ended_at: null }),
+  ]
+  const snapshot = aSnapshot([{ ...turn, steps }])
+  snapshot.session.status = "running"
+  renderConsole(snapshot, "running")
+  const row = screen.getByRole("region", { name: "Session status" })
+  expect(row.querySelector("[data-row=state]")?.textContent).toMatch(
+    /^running 2 tools · Newest run\d/,
+  )
+  expect(within(row).getByRole("listitem", { name: "Failed calls: 2" }).textContent).toBe(
+    "2 failed",
+  )
 })
 
 it("links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab", async () => {
@@ -619,8 +653,10 @@ it("opens a subagent row in the transcript and keeps its content during a live r
   )
   const composer = input()
   const status = screen.getByRole("region", { name: "Session status" })
+  // The running subagent is in the fold of its closed run.
+  await user.click(runHead())
   await user.click(
-    within(article(turn)).getByRole("button", { name: "Open subagent Explore the tests" }),
+    await within(article(turn)).findByRole("button", { name: "Open subagent Explore the tests" }),
   )
   const lane = screen.getByRole("log", { name: "Subagent transcript" })
   await within(lane).findByText("Child prompt")
@@ -693,8 +729,9 @@ it("reads a subagent tab again after a new snapshot, not the read from before it
     source.succeed()
     source.emit("snapshot", aSnapshot([{ ...turn, steps: [started] }], { subagents: [started] }))
   })
+  await user.click(runHead())
   await user.click(
-    within(article(turn)).getByRole("button", { name: "Open subagent Explore the tests" }),
+    await within(article(turn)).findByRole("button", { name: "Open subagent Explore the tests" }),
   )
   const lane = screen.getByRole("log", { name: "Subagent transcript" })
   await within(lane).findByLabelText("Subagent turns")
@@ -1316,14 +1353,20 @@ it("brings back each open run, group and step detail through expand and collapse
   expect(opened()).toEqual({ run: "true", group: "true", detail: true })
 })
 
-it("keeps a step detail the reader opened open when its step ends", () => {
+it("keeps a step detail the reader opened open, and in place, when its step ends", async () => {
   const turn = aTurn({ state: "running", ended_at: null })
   const tool = aToolStep(turn.id, { status: "running", ended_at: null })
   turn.steps = [tool]
   turn.segments = [aRun(tool, { steps: 1, completed: 0, running: 1, ended_at: null })]
   const { source } = renderConsole(aSnapshot([turn]), "running")
-  fireEvent.click(within(transcript()).getByRole("button", { name: /running execute/ }))
+  fireEvent.click(runHead())
+  fireEvent.click(await within(transcript()).findByRole("button", { name: /running execute/ }))
   expect(transcript().querySelector(`[data-step-detail="${tool.id}"]`)).not.toBeNull()
+  const place = () =>
+    [...transcript().querySelectorAll("[data-step-id]")].map((row) =>
+      row.getAttribute("data-step-id"),
+    )
+  const before = place()
 
   act(() =>
     source.emit(
@@ -1332,8 +1375,9 @@ it("keeps a step detail the reader opened open when its step ends", () => {
     ),
   )
 
-  expect(runHead().getAttribute("aria-expanded")).toBe("false")
+  expect(runHead().getAttribute("aria-expanded")).toBe("true")
   const row = within(transcript()).getByRole("button", { name: /completed execute/ })
   expect(row.getAttribute("aria-expanded")).toBe("true")
   expect(transcript().querySelector(`[data-step-detail="${tool.id}"]`)).not.toBeNull()
+  expect(place()).toEqual(before)
 })

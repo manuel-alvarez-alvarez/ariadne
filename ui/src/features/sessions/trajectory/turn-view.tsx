@@ -468,12 +468,7 @@ function expandHistory(segments: TurnDto["segments"], ordered: readonly StepDto[
   return { segments: expanded, loaded, history }
 }
 
-/** A step that stays under the handle of its closed run: it runs, it failed, or it waits on a person. */
-function staysOut(step: StepDto, pending: ReadonlyMap<string, PermissionStep>): boolean {
-  if (step.type === "tool_call")
-    return step.status === "running" || step.status === "failed" || pending.has(step.tool_call_id)
-  return step.type === "subagent" && (!step.state || step.state === "running")
-}
+const NO_PENDING: ReadonlyMap<string, PermissionStep> = new Map()
 
 function RunView({
   host,
@@ -512,12 +507,11 @@ function RunView({
     () => viewKey !== null && readViewState(viewKey).runReads[run.id] !== undefined,
   )
   const [attempt, setAttempt] = useState(0)
-  const [root, seen] = useSeen<HTMLDivElement>()
+  const root = useRef<HTMLDivElement>(null)
   const openRows = useOpenRows()
   const requests = useRequests()
-  // A run with a failed call is read once it comes into view, so a closed run
-  // shows the call that failed.
-  const wanted = open || (run.failed > 0 && seen)
+  // A closed run shows only its handle, so it reads its steps once it opens.
+  const wanted = open
   // biome-ignore lint/correctness/useExhaustiveDependencies: a retry repeats the read
   useEffect(() => {
     if (!wanted || complete) return
@@ -595,15 +589,12 @@ function RunView({
   const heldKey = heldFoldId(run.id)
   const heldIds = openRows[heldKey]
   const held = typeof heldIds === "string" ? heldIds.split(" ") : []
-  // An open run shows every step in its order; a closed one keeps what runs,
-  // what failed and what waits on a person under its handle.
+  // A closed run shows only its handle: every call, running, failed or
+  // waiting on a person, is in its fold. The one exception is a step whose
+  // detail the reader opened.
   const live = open
     ? []
-    : rows.filter(
-        (step) =>
-          staysOut(step, pending) ||
-          (held.includes(step.id) && openRows[detailFoldId(step.id)] === true),
-      )
+    : rows.filter((step) => held.includes(step.id) && openRows[detailFoldId(step.id)] === true)
   const holding = live
     .flatMap((step) => (openRows[detailFoldId(step.id)] === true ? [step.id] : []))
     .join(" ")
@@ -615,6 +606,14 @@ function RunView({
       updateViewState(viewKey, { rowFolds: { ...kept, [heldKey]: holding } })
   }, [viewKey, heldKey, holding])
   const folded = rows.filter((step) => !live.includes(step))
+  // A call that waits on a person stays in the fold, but its picker is a
+  // request, so it shows under the closed handle, as a question does.
+  const asking = open
+    ? []
+    : folded.flatMap((step) => {
+        const asks = step.type === "tool_call" ? pending.get(step.tool_call_id) : undefined
+        return asks ? [asks] : []
+      })
   // The console holds every step of the run: the handle says what it did.
   const all = merged.length > 0 && merged.length >= run.steps ? merged : undefined
   const label = runLabel(run, all)
@@ -678,7 +677,7 @@ function RunView({
               steps={folded}
               now={now}
               answered={answered}
-              pending={pending}
+              pending={open ? pending : NO_PENDING}
             />
           ) : null}
           <LoadLine load={load} />
@@ -701,8 +700,17 @@ function RunView({
             )}
           </div>
         ))}
+      {asking.length > 0 ? (
+        <ul aria-label="Permissions of the run" className="space-y-2 pl-4">
+          {asking.map((step) => (
+            <li key={step.id}>
+              <PermissionBlock step={step} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <StepRows
-        label="Running steps of the run"
+        label="Held steps of the run"
         host={host}
         sessionId={sessionId}
         steps={live}

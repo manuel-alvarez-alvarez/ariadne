@@ -327,6 +327,9 @@ it("keeps a step detail the reader opened open and in place when its step ends",
   }
   mountConsole(aSnapshot([...earlier, turn]), "running")
   await frames()
+  // The call runs in the fold of its closed run: the reader opens the run, then its detail.
+  await userEvent.click(runHandle(turn))
+  await expect.poll(() => transcript().querySelector(`[data-step-id="${tool.id}"]`)).not.toBeNull()
   await userEvent.click(row(tool))
   await expect.poll(() => section(tool, "output")).toBeTruthy()
   await frames()

@@ -26,7 +26,7 @@ use crate::trajectory::{kind, text};
 use crate::wrap;
 
 use super::scroll::{Block, Blocks};
-use super::{App, Choice, Detail, Entry, Item, LIVE_STEPS, Zone, detail, is_live, lane_of, status};
+use super::{App, Choice, Detail, Entry, Item, Zone, detail, is_live, lane_of, status};
 
 /// The mark of a question.
 pub(super) use crate::theme::WAITS;
@@ -793,31 +793,17 @@ impl App {
                 .map(crate::trajectory::step_id)
                 .collect();
             if turn.state == TurnState::Running {
-                let live: Vec<&StepDto> = turn
+                // A folded running turn shows no step: a call that waits on
+                // a person shows its picker, and the status row says the rest.
+                for step in turn
                     .steps
                     .iter()
                     .filter(|step| !noticed.contains(&crate::trajectory::step_id(step)))
                     .filter(|step| lane_of(step) == MAIN_LANE || !self.has_tab(lane_of(step)))
                     .filter(|step| !on_its_call(step, &turn.steps))
-                    .collect();
-                let skip = live.len().saturating_sub(LIVE_STEPS);
-                let entries = self.grouped(
-                    live.iter()
-                        .enumerate()
-                        .filter(|(at, step)| {
-                            *at >= skip || self.pending_for_step(&turn.id, step).is_some()
-                        })
-                        .map(|(_, step)| (0, *step))
-                        .collect(),
-                );
-                self.entry_rows(
-                    &turn.id,
-                    entries,
-                    width,
-                    &is_answer_step,
-                    &mut answer_in_step,
-                    rows,
-                );
+                {
+                    self.asking_rows(&turn.id, step, width, rows);
+                }
             } else {
                 for step in &turn.attention {
                     if matches!(step, StepDto::Error(_)) {
@@ -1180,6 +1166,25 @@ impl App {
             spans.extend(tail);
         }
         (Line::from(spans), shown)
+    }
+
+    /// The picker of a call that waits on a person, for a fold that is
+    /// closed: its own head row, then the picker. The call stays in the fold.
+    fn asking_rows(&self, turn: &str, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
+        let mut picker = Vec::new();
+        self.permission_rows(turn, step, width, &mut picker);
+        if picker.is_empty() {
+            return;
+        }
+        let item = Item::Step {
+            turn: turn.to_string(),
+            step: crate::trajectory::step_id(step).to_string(),
+        };
+        rows.push(Row::head(
+            Line::styled("    ◇ awaiting answer", WARNING),
+            &item,
+        ));
+        rows.extend(picker);
     }
 
     fn permission_rows(&self, turn: &str, step: &StepDto, width: usize, rows: &mut Vec<Row>) {
@@ -2277,10 +2282,7 @@ impl App {
             && self
                 .lanes
                 .contains_key(&(turn.id.clone(), turn.lane.clone()));
-        if !loaded
-            && !lane_read
-            && (open || run.messages > 0 || run.questions > 0 || run.failed > 0)
-        {
+        if !loaded && !lane_read && (open || run.messages > 0 || run.questions > 0) {
             match read {
                 Some(read) => {
                     if let Err(reason) = &read.result {
@@ -2307,44 +2309,27 @@ impl App {
                     crate::trajectory::step_id(notice) == crate::trajectory::step_id(step)
                 })
         };
-        // Live calls and failed calls always sit directly below the handle,
-        // outside the fold: a quiet summary never hides a failure.
-        let kept = |step: &&StepDto| {
-            is_live(step) || failed(step) || self.pending_for_step(&turn.id, step).is_some()
-        };
-        let ended = super::unmarked(
-            steps
-                .iter()
-                .copied()
-                .filter(|step| !kept(step) && !noticed(step))
-                .collect(),
-        );
-        // A failed call keeps a row of its own there, so a running read
-        // beside it never folds it into a group.
-        let mut live = Vec::new();
-        let mut reads = Vec::new();
-        for step in steps
-            .into_iter()
-            .filter(|step| kept(step) && !noticed(step))
-        {
-            if failed(&step) || self.pending_for_step(&turn.id, step).is_some() {
-                live.extend(self.grouped(std::mem::take(&mut reads)));
-                live.push(Entry::Step(0, step));
-            } else {
-                reads.push((0, step));
-            }
-        }
-        live.extend(self.grouped(reads));
-        self.entry_rows(&turn.id, live, width, &|_| false, &mut false, rows);
+        let shown: Vec<&StepDto> = steps.into_iter().filter(|step| !noticed(step)).collect();
         if open {
             self.entry_rows(
                 &turn.id,
-                self.grouped(ended.into_iter().map(|step| (0, step)).collect()),
+                self.grouped(
+                    super::unmarked(shown)
+                        .into_iter()
+                        .map(|step| (0, step))
+                        .collect(),
+                ),
                 width,
                 &|_| false,
                 &mut false,
                 rows,
             );
+        } else {
+            // A closed run shows only its handle. A call that waits on a
+            // person stays in the fold, and its picker shows under the handle.
+            for step in shown {
+                self.asking_rows(&turn.id, step, width, rows);
+            }
         }
         for row in &mut rows[first_row..] {
             row.parents.push(item.clone());
@@ -2527,11 +2512,6 @@ impl App {
             _ => {}
         }
     }
-}
-
-/// Whether `step` is a tool call that failed.
-fn failed(step: &&StepDto) -> bool {
-    matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed)
 }
 
 /// What the row of an answered question says: each field's header with its

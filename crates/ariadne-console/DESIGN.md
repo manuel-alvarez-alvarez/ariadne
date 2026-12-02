@@ -60,7 +60,7 @@ and a running subagent, a plan, and a running command.
   (rules 46 and 47).
 - Requests that keep the call and selected choice in sight on a short screen (rule 48).
   Permissions now draw under their call in the transcript.
-- Folded runs with live steps under the handle, and read and search groups
+- Folded runs that show only their handle, and read and search groups
   (rules 42 and 59).
 - One meaning for each glyph, held by a test (`theme.rs`).
 - The untrusted highlight (rule 62), copy as `ariadne session logs` prints
@@ -251,10 +251,10 @@ brief row is the place they would take.
 | State | Appearance |
 | --- | --- |
 | Pending | `○ $ cargo test`, dim mark |
-| Awaiting approval | the call row and its permission picker, outside the folded step cap |
-| Running | `◐ $ cargo test   3s` in cyan, under its run handle, outside the fold |
+| Awaiting approval | the call row in the fold, and its permission picker under the closed run handle |
+| Running | `◐ $ cargo test   3s` in cyan, in the fold of its run |
 | Completed | `✓ $ cargo test   5s`, green mark |
-| Failed | `✗ $ cargo test   5s`, red mark, under its run handle even while the run is closed |
+| Failed | `✗ $ cargo test   5s`, red mark, in the fold; the handle and the status row count it |
 | Cancelled or interrupted | `⊘ $ cargo test`, dim |
 | Denied | a red `✗` in the tail (rule 56) |
 | Expanded | the detail under the row (rule 51) |

@@ -211,7 +211,7 @@ it("reads the steps of a turn with no segments, and shows them in its runs in th
   ).toBe(true)
 })
 
-it("keeps the running call of a running turn under the handle of its closed run, and streams its text", () => {
+it("keeps the running call of a running turn in the fold of its closed run, and streams its text", () => {
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const steps = [1, 2, 3].map((n) => aToolStep(turn.id, { title: `Step ${n}`, subject: null }))
   const message = aMessageStep(turn.id, { content: text("Half") })
@@ -241,8 +241,8 @@ it("keeps the running call of a running turn under the handle of its closed run,
   )
 
   within(transcript()).getByText("Half done")
-  const live = within(transcript()).getByRole("list", { name: "Running steps of the run" })
-  within(live).getByRole("button", { name: /running execute Step 4/ })
+  expect(within(transcript()).queryByText("Step 4")).toBeNull()
+  expect(within(transcript()).queryAllByRole("list")).toHaveLength(0)
 })
 
 /** A running turn with a call that waits on `permissions`, each under the row of its call. */
@@ -276,15 +276,17 @@ const optionsOf = (permission: { id: string }) =>
     .getAllByRole("option")
     .map((option) => option.textContent)
 
-it("draws a pending permission under its call, and answers it with its keys from an empty input", async () => {
+it("draws a pending permission under the handle of its closed run, and answers it with its keys from an empty input", async () => {
   const user = userEvent.setup({ delay: null })
   const permission = aPermissionStep(anId())
   const { calls } = renderPermissions(permission)
 
   const block = picker(permission)
-  // The picker is under the row of its call, in the transcript.
-  const row = transcript().querySelector(`button[data-step-id="${calls[0]?.id}"]`) as HTMLElement
-  expect(row.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // The call stays in the fold of its closed run, and the picker is under the handle.
+  expect(transcript().querySelector(`button[data-step-id="${calls[0]?.id}"]`)).toBeNull()
+  const handle = transcript().querySelector("[data-run-handle]") as HTMLElement
+  expect(handle.getAttribute("aria-expanded")).toBe("false")
+  expect(handle.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(within(block).getByText("permission").textContent).toBe("◇ permission")
   within(block).getByText("Allow the command?")
   expect(block.querySelector("[data-request-call]")?.textContent).toBe("rm -rf build")

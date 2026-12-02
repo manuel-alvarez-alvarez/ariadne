@@ -2,9 +2,10 @@
  * The two status rows under the input (008, rule 57), and the subtitle of
  * the console.
  *
- * Row 1 shows the state icon, the state word with the title of the running
- * tool, the clock of the running turn and the count of the subagents that
- * run now (`2 agents running`). Row 2 shows the seat with its step, the host,
+ * Row 1 shows the state icon, the state word with the count of the running
+ * tools and the title of the newest (`running 2 tools · Run the tests`), the
+ * clock of the running turn, the failed calls of the turn (`1 failed`) and
+ * the count of the subagents that run now (`2 agents running`). Row 2 shows the seat with its step, the host,
  * the model and the mode on its left side, and the context meter, the session
  * tokens and the cost against the right edge. Each fact comes from the
  * session state of the trajectory, and a fact the state does not have does
@@ -38,7 +39,7 @@ const CONTEXT_DANGER = 95
 const BAR_CELLS = 8
 
 /** The rank at which each fact of row 1 leaves it: the highest first. */
-const ROW1 = { agents: 1, keys: 2 } as const
+const ROW1 = { failed: 1, agents: 1, keys: 2 } as const
 
 /** The rank at which each fact of row 2 leaves it: the highest first. */
 const ROW2 = {
@@ -56,13 +57,16 @@ const ROW2 = {
 export function TrajectoryStatus({
   status,
   turn,
+  failed = 0,
   waiting,
   agents,
   session,
   onKeys,
 }: {
   status: SessionStatus
-  turn?: { tool?: string; seconds?: number }
+  turn?: { tools?: number; tool?: string; seconds?: number }
+  /** How many calls of the current turn failed. */
+  failed?: number
   waiting: boolean
   /** How many subagents run now. */
   agents: number
@@ -74,6 +78,14 @@ export function TrajectoryStatus({
   const details = session ? detailFacts(session) : { left: [], right: [] }
   const second = details.left.length + details.right.length > 0
   const facts: StatusFact[] = []
+  if (failed > 0)
+    facts.push({
+      key: "failed",
+      text: `${failed} failed`,
+      name: `Failed calls: ${failed}`,
+      drop: ROW1.failed,
+      tone: "text-status-danger-fg",
+    })
   if (agents > 0)
     facts.push({
       key: "agents",
@@ -102,7 +114,7 @@ export function TrajectoryStatus({
         state={stateWord(
           session?.status ?? status,
           turn !== undefined,
-          turn?.tool !== undefined,
+          (turn?.tools ?? 0) > 0,
           waiting,
         )}
         turn={turn}

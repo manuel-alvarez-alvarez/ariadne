@@ -110,8 +110,11 @@ struct State {
     style: Style,
     word: String,
     word_style: Style,
-    /// The title of the tool a running turn waits on, cut to its room first.
+    /// How many tools run, and the title of the newest: `2 tools · Run the
+    /// tests`. It is cut to its room first.
     tool: Option<String>,
+    /// How many calls of the running turn failed.
+    failed: usize,
     clock: Option<String>,
 }
 
@@ -134,8 +137,9 @@ fn waiting(view: &View) -> bool {
 
 /// The state of the session as the web console derives it (015, rule 99b):
 /// `waiting for you` while a person has to answer; while a turn runs,
-/// `running <tool>` for the last tool call of the turn that has not ended,
-/// else `thinking`; else the status of the session.
+/// `running <N tools · title>`: how many calls of the turn have not ended and
+/// the title of the newest, else `thinking`; else the status of the session.
+/// The calls of the running turn that failed count apart.
 fn state_of(view: &View) -> State {
     let session = view.session();
     // Once a snapshot came, a turn runs only where the trajectory names it.
@@ -148,6 +152,12 @@ fn state_of(view: &View) -> State {
     let clock = running
         .filter(|_| busy)
         .and_then(|turn| took(&turn.started_at, None));
+    let failed = running.map_or(0, |turn| {
+        turn.steps
+            .iter()
+            .filter(|step| matches!(step, StepDto::ToolCall(call) if call.status == ToolCallStatus::Failed))
+            .count()
+    });
     if waiting(view) {
         return State {
             mark: WAITS,
@@ -155,27 +165,36 @@ fn state_of(view: &View) -> State {
             word: "waiting for you".to_string(),
             word_style: WARNING,
             tool: None,
+            failed,
             clock,
         };
     }
     if busy {
-        let tool = running.and_then(|turn| {
-            turn.steps.iter().rev().find_map(|step| match step {
-                StepDto::ToolCall(call)
-                    if matches!(
-                        call.status,
-                        ToolCallStatus::Running | ToolCallStatus::Pending
-                    ) =>
-                {
-                    Some(&call.title)
-                }
-                _ => None,
+        let working: Vec<&String> = running
+            .map(|turn| {
+                turn.steps
+                    .iter()
+                    .filter_map(|step| match step {
+                        StepDto::ToolCall(call)
+                            if matches!(
+                                call.status,
+                                ToolCallStatus::Running | ToolCallStatus::Pending
+                            ) =>
+                        {
+                            Some(&call.title)
+                        }
+                        _ => None,
+                    })
+                    .collect()
             })
-        });
-        let (word, tool) = match tool {
-            Some(tool) => (
+            .unwrap_or_default();
+        let (word, tool) = match working.last() {
+            Some(newest) => (
                 "running",
-                Some(tool.lines().next().unwrap_or_default().to_string()).filter(|t| !t.is_empty()),
+                Some(tools_said(
+                    working.len(),
+                    newest.lines().next().unwrap_or_default(),
+                )),
             ),
             None => ("thinking", None),
         };
@@ -185,6 +204,7 @@ fn state_of(view: &View) -> State {
             word: word.to_string(),
             word_style: Style::new(),
             tool,
+            failed,
             clock,
         };
     }
@@ -201,7 +221,18 @@ fn state_of(view: &View) -> State {
         word: word.to_string(),
         word_style,
         tool: None,
+        failed,
         clock: None,
+    }
+}
+
+/// What the running calls say in row 1: `3 tools · Run the tests`, the title
+/// of the newest last. The web console says the same.
+fn tools_said(tools: usize, title: &str) -> String {
+    let count = format!("{tools} {}", if tools == 1 { "tool" } else { "tools" });
+    match title {
+        "" => count,
+        title => format!("{count}{}{title}", theme::SEPARATOR),
     }
 }
 
@@ -396,6 +427,10 @@ pub(super) fn state_row(
             .map(|tool| Fact::new(0, tool, Style::new()).after(" ").cut()),
     );
     facts.extend(state.clock.map(|clock| Fact::new(5, clock, DIM)));
+    // The calls of the turn that failed: a closed run hides them.
+    if state.failed > 0 {
+        facts.push(Fact::new(4, format!("{} failed", state.failed), FAIL));
+    }
     // The subagents that run now, so a background agent is never out of
     // sight. The hint drops before them.
     let agents = view

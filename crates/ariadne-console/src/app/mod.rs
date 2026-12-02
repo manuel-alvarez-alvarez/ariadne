@@ -81,9 +81,6 @@ const TICK: Duration = Duration::from_millis(120);
 /// How many lines one notch of the wheel scrolls.
 const WHEEL: usize = 3;
 
-/// How many of its newest steps a folded running turn shows live.
-const LIVE_STEPS: usize = 3;
-
 /// The most turns the console prints on the way out.
 const FAREWELL_TURNS: usize = 20;
 

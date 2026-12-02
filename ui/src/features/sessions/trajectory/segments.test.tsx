@@ -77,7 +77,7 @@ it("shows the seat brief as one folded row above the whole prompt, and keeps the
   expect(container.querySelectorAll("mark")).toHaveLength(3)
 })
 
-import { fireEvent, waitFor } from "@testing-library/react"
+import { act, fireEvent, waitFor } from "@testing-library/react"
 import { beforeEach, vi } from "vitest"
 import type { StepDto, TurnDto } from "@/api"
 import { daemonFetch } from "@/test/harness"
@@ -172,29 +172,45 @@ it("pages one open run by its cursor and keeps messages between run handles", as
   )
 })
 
-it("keeps a running step outside a closed run and moves it into the fold when it ends", async () => {
+it("keeps a running step in the fold of a closed run, and adds no row outside it when it ends", async () => {
   const turn = aTurn({ state: "running", ended_at: null })
   const tool = aToolStep(turn.id, { status: "running", ended_at: null })
   turn.steps = [tool]
   turn.segments = [{ ...run(tool.id), running: 1, completed: 0, failed: 0, ended_at: null }]
   const view = renderTurn(turn)
-  screen.getByRole("button", { name: /running execute Run the tests/ })
+  const handle = screen.getByRole("button", { name: /running/ })
+  expect(handle.getAttribute("aria-expanded")).toBe("false")
+  expect(screen.queryByRole("button", { name: /execute Run the tests/ })).toBeNull()
+  expect(screen.queryAllByRole("list")).toHaveLength(0)
   const ended = { ...turn, steps: [{ ...tool, status: "completed" as const }] }
   view.update({ turn: ended })
   expect(screen.queryByRole("button", { name: /execute Run the tests/ })).toBeNull()
+  expect(screen.queryAllByRole("list")).toHaveLength(0)
   daemonFetch.mockResolvedValue(Response.json({ steps: ended.steps, earlier_steps: 0 }))
   view.update({ turn: ended, folds: { [tool.id]: true } })
   await screen.findByRole("button", { name: /completed execute Run the tests/ })
 })
 
-it("keeps a running step visible when its run starts outside the snapshot", () => {
+it("keeps a running step in the fold when its run starts outside the snapshot", () => {
   const turn = aTurn({ state: "running", ended_at: null })
   const first = aToolStep(turn.id, { title: "Outside the window" })
   const tail = aToolStep(turn.id, { status: "running", ended_at: null })
   turn.steps = [tail]
   turn.segments = [{ ...run(first.id), steps: 2, running: 1, completed: 1, failed: 0 }]
   renderTurn(turn)
-  screen.getByRole("button", { name: /running execute Run the tests/ })
+  expect(screen.queryByRole("button", { name: /running execute Run the tests/ })).toBeNull()
+})
+
+it("keeps a failed call in the fold, and reads no step of a closed run that holds one", async () => {
+  const turn = aTurn()
+  const tool = aToolStep(turn.id, { status: "failed" })
+  turn.steps = [tool]
+  turn.segments = [{ ...run(tool.id), completed: 0, failed: 1 }]
+  renderTurn(turn)
+  await act(async () => {})
+  screen.getByRole("button", { name: /1 failed/ })
+  expect(screen.queryByRole("button", { name: /failed execute Run the tests/ })).toBeNull()
+  expect(daemonFetch).not.toHaveBeenCalled()
 })
 
 it("reads missing older messages when the turn enters view and shows a loading line", async () => {

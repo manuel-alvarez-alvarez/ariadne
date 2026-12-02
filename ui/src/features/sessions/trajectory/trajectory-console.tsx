@@ -1360,9 +1360,9 @@ function TrajectoryPane({
   const finished = useMemo(() => finishedPlans(state.plans), [state.plans])
   const docked = openPlan(state.plans)
   const strip = stripSubagents(state)
-  const runningTool = runningTurn?.steps.findLast(
-    (step) => step.type === "tool_call" && (step.status === "running" || step.status === "pending"),
-  )
+  const calls = runningTurn?.steps.filter((step) => step.type === "tool_call") ?? []
+  const working = calls.filter((step) => step.status === "running" || step.status === "pending")
+  const failedCalls = calls.filter((step) => step.status === "failed").length
 
   const lane = lanes.find((one) => one.subagent_id === tab)
   const lanesValue = useMemo<Lanes>(
@@ -1603,14 +1603,13 @@ function TrajectoryPane({
         turn={
           running
             ? {
-                tool:
-                  runningTool?.type === "tool_call"
-                    ? (runningTool.subject ?? runningTool.title)
-                    : undefined,
+                tools: working.length,
+                tool: working.at(-1)?.title,
                 seconds: elapsedSeconds(startedAt, now),
               }
             : undefined
         }
+        failed={failedCalls}
         waiting={waiting}
         agents={runningSubagents(state).length}
         session={sessionState}
