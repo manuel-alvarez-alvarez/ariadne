@@ -188,6 +188,15 @@ written into the system prompt (006), and the lifecycle the seats sit in
     then continues with that pick.
     It uses independent expected values and public-interface assertions that
     detect a breach of every required part of the claim.
+    On a return from review it searches the code, tests and documents for each
+    finding's pattern. It fixes each finding and each instance in the task
+    scope, and reports excluded instances to the requester. It reads each test
+    that a document cites as proof and confirms that the test exists and
+    asserts the claim. A criterion with no proof is not done on any path, structure and prose
+    included: it fixes the
+    criterion or reports the blocker, and never passes it as an open concern.
+    Its check step runs the tests of the files it touched whole and each
+    check the repository runs before a push.
     It runs each touched test file whole after focused checks.
     It writes the simplest code that meets the criteria in its build step.
     It refers prose-only tasks to `documentation` and checks prose changed with code.
