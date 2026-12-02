@@ -510,6 +510,7 @@ async fn far_transition(state: &AppState, task: &Task, action: &str) -> ApiResul
                 merge_commit: far.merge_commit,
                 reason: far.reason.clone(),
             },
+            true,
         )
         .await?;
     let wait = (!far.status.is_terminal())

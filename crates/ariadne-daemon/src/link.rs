@@ -18,7 +18,7 @@ use ariadne_api::stream::{DomainEvent, TaskUpdatedDto};
 use ariadne_api::tasks::LOCAL_HOST;
 use ariadne_core::id::new_id;
 use ariadne_store::Store;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::{broadcast, mpsc};
 use tracing::warn;
 
 use crate::bus::{BusEvent, EventBus};
@@ -82,15 +82,6 @@ impl Entry {
     }
 }
 
-/// What a live follower of the ring gets.
-#[derive(Debug, Clone)]
-pub(crate) enum Live {
-    Entry(Arc<Entry>),
-    /// The ring lost events and started a new boot: the follower must start
-    /// over.
-    Reset,
-}
-
 /// The ring as a new link stream finds it.
 pub(crate) struct Snapshot {
     pub(crate) boot: String,
@@ -139,7 +130,7 @@ pub struct Ring(Arc<Inner>);
 
 struct Inner {
     state: Mutex<State>,
-    live: broadcast::Sender<Live>,
+    live: broadcast::Sender<Arc<Entry>>,
 }
 
 impl Ring {
@@ -153,15 +144,17 @@ impl Ring {
             }),
             live: broadcast::Sender::new(RING),
         }));
-        // Subscribed here, not in the task: no event falls before it.
-        let rx = events.subscribe();
+        // Tapped here, not in the task: no event falls before it. A tap has
+        // no capacity, so the ring loses no event and keeps its boot for as
+        // long as the daemon runs.
+        let rx = events.tap();
         tokio::spawn(pump(ring.clone(), store, rx));
         ring
     }
 
     /// The ring now, and each later entry: taken under one lock, so no entry
     /// is in both and none falls between (rule 8).
-    pub(crate) fn follow(&self) -> (Snapshot, broadcast::Receiver<Live>) {
+    pub(crate) fn follow(&self) -> (Snapshot, broadcast::Receiver<Arc<Entry>>) {
         let state = self.0.state.lock().unwrap();
         let live = self.0.live.subscribe();
         let snapshot = Snapshot {
@@ -187,35 +180,16 @@ impl Ring {
         }
         state.entries.push_back(entry.clone());
         // Sent under the lock, so a follower sees the entries in order.
-        let _ = self.0.live.send(Live::Entry(entry));
-    }
-
-    /// The ring lost events: no position of the old boot resumes, and each
-    /// live follower starts over.
-    fn reset(&self) {
-        let mut state = self.0.state.lock().unwrap();
-        state.boot = new_id();
-        state.seq = 0;
-        state.entries.clear();
-        let _ = self.0.live.send(Live::Reset);
+        let _ = self.0.live.send(entry);
     }
 }
 
-async fn pump(ring: Ring, store: Store, mut rx: broadcast::Receiver<BusEvent>) {
+async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent>) {
     // The source of a task never changes once it has one.
     let mut sources: HashMap<String, Source> = HashMap::new();
     loop {
-        let event = match rx.recv().await {
-            Ok(event) => event,
-            Err(RecvError::Lagged(missed)) => {
-                warn!(
-                    missed,
-                    "the link ring lost events; each link stream starts over"
-                );
-                ring.reset();
-                continue;
-            }
-            Err(RecvError::Closed) => return,
+        let Some(event) = rx.recv().await else {
+            return;
         };
         let session = matches!(
             event.event,

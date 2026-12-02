@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use super::AppState;
 use super::sse;
-use crate::link::{Entry, Live};
+use crate::link::Entry;
 use ariadne_api::stream::{DomainEvent, EventStreamQuery, HeartbeatDto, LinkDto, ResyncDto};
 
 /// Subscribe to the live domain-event stream.
@@ -202,8 +202,8 @@ fn link_frames(
                             };
                             return Some((Ok(sse::json_event("heartbeat", beat)), link));
                         }
-                        Ok(Ok(Live::Entry(entry))) => entry,
-                        Ok(Ok(Live::Reset)) | Ok(Err(RecvError::Lagged(_))) => {
+                        Ok(Ok(entry)) => entry,
+                        Ok(Err(RecvError::Lagged(_))) => {
                             // `resync` is the last frame: no post follows it.
                             link.ended.store(true, Ordering::SeqCst);
                             link.closing = true;
@@ -229,7 +229,7 @@ fn link_frames(
 
 /// What a live link stream holds between two frames.
 struct LiveLink {
-    live: tokio::sync::broadcast::Receiver<Live>,
+    live: tokio::sync::broadcast::Receiver<Arc<Entry>>,
     source: Option<String>,
     /// The newest position this stream sent or left out.
     cursor: String,

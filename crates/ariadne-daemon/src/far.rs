@@ -74,6 +74,8 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
         hosts: state.hosts.clone(),
         cursors: Arc::default(),
         ended: Arc::default(),
+        versions: Arc::default(),
+        sending: Arc::default(),
         store: state.store.clone(),
         events: state.events.clone(),
         sched: state.sched_tx.clone(),
@@ -86,6 +88,9 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
     ))))))
 }
 
+/// A host name and the id of a task: of the source, or of the host.
+type HostTask = (String, String);
+
 /// What every worker shares.
 #[derive(Clone)]
 struct Ctx {
@@ -97,6 +102,14 @@ struct Ctx {
     /// The legacy linked goals, by host and id, whose end the host took
     /// (041, rule 18).
     ended: Arc<Mutex<HashSet<(String, String)>>>,
+    /// The `updated_at` of the newest host snapshot written of each legacy
+    /// far task, by host and far task id: an older one writes nothing (041,
+    /// rule 10).
+    versions: Arc<Mutex<HashMap<HostTask, String>>>,
+    /// The sends of legacy far tasks, by host and task id, that went out and
+    /// whose answer this daemon has not recorded, with the linked goal where
+    /// its answer came (041, rules 18 and 21).
+    sending: Arc<Mutex<HashMap<HostTask, Option<String>>>>,
     store: Store,
     events: crate::bus::EventBus,
     sched: Option<mpsc::UnboundedSender<SchedEvent>>,
@@ -323,6 +336,8 @@ async fn work(
             while kicks.try_recv().is_ok() {}
             continue;
         };
+        // One agreement and one client for each `ready` (041, rule 1): a
+        // stream that opens again in it uses both.
         let mut follower = Follower {
             ctx: &ctx,
             host: &host,
@@ -331,25 +346,45 @@ async fn work(
             link: ready.clone(),
             worker_id: None,
         };
-        let lost = match follower.agree().await {
-            Agreed::Link => {
-                linked.store(true, Ordering::SeqCst);
-                follower.follow_link(&mut ready, &mut kicks).await
+        let agreed = follower.agree().await;
+        let lost = loop {
+            let lost = match agreed {
+                Agreed::Link => {
+                    linked.store(true, Ordering::SeqCst);
+                    follower.follow_link(&mut ready, &mut kicks).await
+                }
+                Agreed::Old => {
+                    linked.store(false, Ordering::SeqCst);
+                    follower.follow(epoch, &mut ready, &mut kicks).await
+                }
+                Agreed::Left => break Lost::Left,
+                Agreed::Unanswered => break Lost::Stream,
+            };
+            ctx.unreachable(&host, true).await;
+            match lost {
+                Lost::Stream => {
+                    // The host may still be `ready`: open its stream again
+                    // after a wait, unless it changes first.
+                    let again = Instant::now() + ctx.timeouts.far_retry;
+                    tokio::select! {
+                        changed = ready.changed() => if changed.is_err() { return },
+                        _ = sleep_until(again) => {}
+                    }
+                }
+                Lost::Resync => {}
+                lost => break lost,
             }
-            Agreed::Old => {
-                linked.store(false, Ordering::SeqCst);
-                follower.follow(epoch, &mut ready, &mut kicks).await
+            if !follower.current() {
+                break Lost::Left;
             }
-            Agreed::Left => Lost::Left,
-            Agreed::Unanswered => Lost::Stream,
         };
         ctx.unreachable(&host, true).await;
         match lost {
             Lost::Closed => return,
             Lost::Left | Lost::Resync => {}
             Lost::Stream => {
-                // The host may still be `ready`: open its stream again after
-                // a wait, unless it changes first.
+                // The host did not agree: ask again after a wait, unless it
+                // changes first.
                 let again = Instant::now() + ctx.timeouts.far_retry;
                 tokio::select! {
                     changed = ready.changed() => if changed.is_err() { return },
@@ -402,6 +437,7 @@ struct Follower<'a> {
 }
 
 /// What a follower found the host to speak.
+#[derive(Clone, Copy)]
 enum Agreed {
     /// The link of spec 041, part A.
     Link,
@@ -698,15 +734,47 @@ impl Follower<'_> {
     /// Write what the host reports of a far task, and wake the scheduler
     /// when its status moved: a task that depends on it may start now.
     async fn mirror(&self, task_id: &str, far: &TaskDto) {
-        if let Ok(Some(reference)) = self.ctx.store.source_task_reference(task_id).await {
-            if let Err(error) = self.cache_reference(&reference, far).await {
-                let _ = error;
-                self.ctx.unreachable(self.host, true).await;
-            }
-            return;
+        if let Err(error) = self.write(task_id, far, true).await {
+            warn!(host = self.host, task = task_id, %error, "cannot mirror a far task");
+        }
+    }
+
+    /// Write what the host reports of a far task or source reference, and
+    /// wake the scheduler when its status moved: a task that depends on it
+    /// may start now. Where `fresh`, the task is no longer
+    /// `host_unreachable`. A snapshot of a legacy far task older than the
+    /// newest one written writes nothing (041, rule 10).
+    async fn write(
+        &self,
+        task_id: &str,
+        far: &TaskDto,
+        fresh: bool,
+    ) -> Result<(), ariadne_store::StoreError> {
+        if let Some(reference) = self.ctx.store.source_task_reference(task_id).await? {
+            return match self.cache_reference_as(&reference, far, fresh).await {
+                Ok(()) | Err(Unsent::Left) => Ok(()),
+                // Another worker or another source: nothing of it is
+                // written, and the task stays stale.
+                Err(Unsent::Refused(_)) => {
+                    self.ctx.unreachable(self.host, true).await;
+                    Ok(())
+                }
+                Err(Unsent::Unanswered(error)) => Err(ariadne_store::StoreError::Invalid(error)),
+            };
         }
         if !self.current() {
-            return;
+            return Ok(());
+        }
+        let key = (self.host.to_string(), far.id.clone());
+        if self
+            .ctx
+            .versions
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|newest| *newest > far.updated_at)
+        {
+            return Ok(());
         }
         let state = FarTaskState {
             status: far.status,
@@ -716,21 +784,26 @@ impl Follower<'_> {
             merge_commit: far.merge_commit.clone(),
             reason: far.reason.clone(),
         };
-        match self.ctx.store.mirror_far_task(task_id, &state).await {
-            Ok(true) => self.ctx.wake(task_id),
-            Ok(false) => {}
-            Err(error) => {
-                warn!(host = self.host, task = task_id, %error, "cannot mirror a far task")
-            }
+        if self
+            .ctx
+            .store
+            .mirror_far_task(task_id, &state, fresh)
+            .await?
+        {
+            self.ctx.wake(task_id);
         }
         // What the worker says holds the task back, kept or cleared on every
         // update, also one that leaves the status as it was.
         let wait = (!far.status.is_terminal())
             .then_some(far.reason.as_deref())
             .flatten();
-        if let Err(error) = self.ctx.store.set_task_wait(task_id, wait).await {
-            warn!(host = self.host, task = task_id, %error, "cannot keep a far task's wait");
-        }
+        self.ctx.store.set_task_wait(task_id, wait).await?;
+        self.ctx
+            .versions
+            .lock()
+            .unwrap()
+            .insert(key, far.updated_at.clone());
+        Ok(())
     }
 
     /// Send each far task that is free to start to the host. Answers when to
@@ -921,10 +994,24 @@ impl Follower<'_> {
             model,
             effort: None,
         };
+        // From here the host may make the goal and the task with no answer
+        // that arrives: a send that recovers them needs to know (041).
+        let sending = (self.host.to_string(), task.id.clone());
+        self.ctx
+            .sending
+            .lock()
+            .unwrap()
+            .entry(sending.clone())
+            .or_insert(None);
         let linked: GoalDto = self
             .fenced(self.client.post_json("/v1/goals", &goal_request))
             .await
             .ok_or(Unsent::Left)??;
+        self.ctx
+            .sending
+            .lock()
+            .unwrap()
+            .insert(sending, Some(linked.id.clone()));
         let task_request = CreateTaskRequest {
             title: task.title.clone(),
             description: task.description.clone(),
@@ -958,6 +1045,11 @@ impl Follower<'_> {
                 &far.id,
             )
             .await?;
+        self.ctx
+            .sending
+            .lock()
+            .unwrap()
+            .remove(&(self.host.to_string(), task.id.clone()));
         self.mirror(&task.id, far).await;
         Ok(())
     }
@@ -1149,6 +1241,16 @@ impl Follower<'_> {
         reference: &ariadne_store::SourceTaskReference,
         far: &TaskDto,
     ) -> Result<(), Unsent> {
+        self.cache_reference_as(reference, far, true).await
+    }
+
+    /// [`Self::cache_reference`], fresh or not (041, rule 11).
+    async fn cache_reference_as(
+        &self,
+        reference: &ariadne_store::SourceTaskReference,
+        far: &TaskDto,
+        fresh: bool,
+    ) -> Result<(), Unsent> {
         if !self.current() {
             return Err(Unsent::Left);
         }
@@ -1158,8 +1260,13 @@ impl Follower<'_> {
                 &reference.id,
                 &reference.worker_id,
                 &serde_json::to_value(far).map_err(|e| Unsent::Refused(e.to_string()))?,
+                fresh,
             )
-            .await?;
+            .await
+            .map_err(|error| match error {
+                ariadne_store::StoreError::Conflict(reason) => Unsent::Refused(reason),
+                error => Unsent::from(error),
+            })?;
         self.ctx.wake(&reference.id);
         // A goal-less task (037 rule 111) has no goal to reconcile: waking
         // one for the empty id fails on every refresh of its cache.

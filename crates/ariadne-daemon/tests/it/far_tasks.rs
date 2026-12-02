@@ -59,6 +59,8 @@ pub(crate) struct Front {
     /// The kinds of request whose next one the far daemon never gets: the
     /// front answers it `502` itself.
     pub(crate) refuse: Arc<Mutex<Vec<&'static str>>>,
+    /// The kinds of request whose next one the front answers `409` itself.
+    pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
     pub(crate) cut_at_link: Arc<AtomicBool>,
 }
@@ -124,6 +126,7 @@ impl Default for Front {
             answered: Arc::default(),
             stream_queries: Arc::default(),
             refuse: Arc::default(),
+            conflict: Arc::default(),
             cut_at_link: Arc::default(),
         }
     }
@@ -156,6 +159,12 @@ impl Front {
     /// gets it.
     pub(crate) fn refuse_next(&self, kind: &'static str) {
         self.refuse.lock().unwrap().push(kind);
+    }
+
+    /// Answer the next request of `kind` with `409`, before the far daemon
+    /// gets it.
+    pub(crate) fn conflict_next(&self, kind: &'static str) {
+        self.conflict.lock().unwrap().push(kind);
     }
 
     pub(crate) fn lose_next(&self, kind: &'static str) {
@@ -215,6 +224,14 @@ impl Front {
                         if let Some(at) = refuse.iter().position(|k| *k == kind) {
                             refuse.remove(at);
                             return StatusCode::BAD_GATEWAY.into_response();
+                        }
+                    }
+                    {
+                        let mut conflict = front.conflict.lock().unwrap();
+                        if let Some(at) = conflict.iter().position(|k| *k == kind) {
+                            conflict.remove(at);
+                            let body = json!({"error": {"code": "conflict", "message": "a race"}});
+                            return (StatusCode::CONFLICT, axum::Json(body)).into_response();
                         }
                     }
                     if kind == "health" && front.health_off.load(Ordering::SeqCst) {

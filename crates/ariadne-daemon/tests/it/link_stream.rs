@@ -609,13 +609,19 @@ async fn a_change_during_the_batched_read_is_applied_after_it() {
         .unwrap();
     next_of(&mut raw, "task_updated").await;
     tokio::time::sleep(QUIET).await;
+    let waiting = task(&p.local, &source.id).await;
     assert_eq!(
-        task(&p.local, &source.id).await.status,
+        waiting.status,
         TaskStatus::Pending,
         "a frame kept during the read waits for it"
     );
+    assert!(waiting.host_unreachable, "stale until the catch-up is done");
     p.front.release();
     until_status(&p, &source.id, TaskStatus::Cancelled).await;
+    eventually(TIMEOUT, "fresh after the kept frames", async || {
+        !task(&p.local, &source.id).await.host_unreachable
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -735,11 +741,22 @@ async fn a_drop_before_the_replay_is_done_keeps_the_cursor() {
     // Each connection drops after the replay, before `link`.
     p.front.cut_at_link.store(true, Ordering::SeqCst);
     let opened = p.front.answers("stream");
+    let mut local_events = p.local.bus.subscribe();
     p.front.stream_cut.send_replace(false);
     eventually(TIMEOUT, "two opens that drop before link", async || {
         p.front.answers("stream") >= opened + 2
     })
     .await;
+    // The replay is written, and the task stays stale: no replay that is
+    // not done makes it fresh.
+    until_status(&p, &source.id, TaskStatus::Cancelled).await;
+    while let Ok(event) = local_events.try_recv() {
+        if let DomainEvent::TaskUpdated(update) = event.event
+            && update.task.id == source.id
+        {
+            assert!(update.task.host_unreachable, "{:?}", update.task);
+        }
+    }
     let kept = last_after(&p);
     assert!(kept.is_some());
     p.front.cut_at_link.store(false, Ordering::SeqCst);
@@ -754,7 +771,10 @@ async fn a_drop_before_the_replay_is_done_keeps_the_cursor() {
         .collect();
     assert!(afters.iter().all(|a| *a == afters[0]), "{afters:?}");
     let _ = before;
-    until_status(&p, &source.id, TaskStatus::Cancelled).await;
+    eventually(TIMEOUT, "fresh once the replay is done", async || {
+        !task(&p.local, &source.id).await.host_unreachable
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -808,6 +828,11 @@ async fn the_cursor_never_moves_back_after_kept_frames() {
     let kept = kept.id.unwrap();
     p.front.release();
     until_status(&p, &source.id, TaskStatus::Cancelled).await;
+    // The catch-up is done once the task is fresh: the cursor is committed.
+    eventually(TIMEOUT, "the catch-up done", async || {
+        !task(&p.local, &source.id).await.host_unreachable
+    })
+    .await;
     cut(&p).await;
     uncut(&p).await;
     let after = last_after(&p).expect("a cursor");
@@ -1217,4 +1242,185 @@ async fn part_a_works_on_a_host_without_the_digest_and_the_fleet_routes() {
         .unwrap();
     until_status(&p, &source.id, TaskStatus::Cancelled).await;
     assert_eq!(p.front.count("read task"), 0);
+}
+
+#[tokio::test]
+async fn a_stream_that_opens_again_in_the_same_ready_agrees_once() {
+    let (p, goal) = setup(pair().await).await;
+    draft(&p, &goal, "Agreed", &[]).await;
+    let agreed = p.front.count("protocol");
+    let opened = p.front.answers("stream");
+    cut(&p).await;
+    uncut(&p).await;
+    assert!(p.front.answers("stream") > opened);
+    assert_eq!(p.front.count("protocol"), agreed);
+    // A next `ready` agrees again.
+    go_away(&p).await;
+    back(&p).await;
+    eventually(TIMEOUT, "the agreement of the next ready", async || {
+        p.front.count("protocol") > agreed
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_burst_past_the_bus_capacity_keeps_the_ring() {
+    let p = pair().await;
+    let source = daemon_id(&p.local).await;
+    let mut raw = open_raw(&p, &source, None).await;
+    let (_, link) = until_link(&mut raw).await;
+    // More events at once than the bus holds for a subscriber (1024).
+    let mut other = far_itself(&p, "burst").await;
+    other.name = "elsewhere".into();
+    for _ in 0..1500 {
+        p.far.bus.host_updated(other.clone());
+    }
+    p.far
+        .bus
+        .host_updated(far_itself(&p, "after the burst").await);
+    while !next_of(&mut raw, "host_updated")
+        .await
+        .data
+        .contains("after the burst")
+    {}
+    let mut again = open_raw(&p, &source, Some(&link.cursor)).await;
+    let (replay, resumed) = until_link(&mut again).await;
+    assert!(resumed.resumed, "the ring kept each entry of its boot");
+    assert_eq!(
+        resumed.cursor.rsplit_once('-').unwrap().0,
+        link.cursor.rsplit_once('-').unwrap().0
+    );
+    assert!(replay.iter().any(|f| f.data.contains("after the burst")));
+}
+
+#[tokio::test]
+async fn an_older_snapshot_of_a_legacy_task_writes_nothing() {
+    let (p, goal) = setup(pair().await).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Legacy", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    activate(&p.local, &goal).await;
+    let sent = far_task(&p.far, &goal, "Legacy").await;
+    until_sent(&p.local, &legacy, &sent).await;
+    let older: TaskDto = p.far.get(&format!("/v1/tasks/{}", sent.id)).await;
+    start_on_far(&p.far, &sent.id).await;
+    until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+    // The older snapshot comes after the newer one, as a frame kept during
+    // a batched read would.
+    let frame = format!("event: task_updated\ndata: {}\n\n", json!({"task": older}));
+    let _ = p
+        .front
+        .stream_frames
+        .send(Box::leak(frame.into_boxed_str()));
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(
+        task(&p.local, &legacy.id).await.status,
+        TaskStatus::InProgress
+    );
+}
+
+#[tokio::test]
+async fn a_request_longer_than_the_silence_bound_keeps_the_host_ready() {
+    let local = Timeouts {
+        host_check: RUNS_OUT / 10,
+        host_unanswered: RUNS_OUT,
+        ..pair_timeouts()
+    };
+    let p = timed(Some(beating()), local).await;
+    let (p, goal) = setup(p).await;
+    let source = draft(&p, &goal, "Slow", &[]).await;
+    let mut local_events = p.local.bus.subscribe();
+    // The authorization waits longer than `host_unanswered`.
+    p.front.hold("authorize");
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the authorization waits", async || {
+        p.front.waiting() > 0
+    })
+    .await;
+    let mut raw = open_raw(&p, "an-observer", None).await;
+    until_link(&mut raw).await;
+    for _ in 0..20 {
+        next_of(&mut raw, "heartbeat").await;
+    }
+    assert_eq!(host(&p.local, "far").await.status, HostStatus::Ready);
+    while let Ok(event) = local_events.try_recv() {
+        if let DomainEvent::HostUpdated(host) = event.event {
+            assert_ne!(host.status, HostStatus::Down, "{:?}", host.error);
+        }
+    }
+    p.front.release();
+    eventually(TIMEOUT, "the authorization cached here", async || {
+        task(&p.local, &source.id)
+            .await
+            .execution_context
+            .is_some_and(|c| c.authorized)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_lost_send_of_an_ended_goal_is_recorded_and_its_goal_ended() {
+    // No retry comes while the test runs: the end of the goal recovers it.
+    let local = Timeouts {
+        far_retry: TIMEOUT,
+        ..pair_timeouts()
+    };
+    let p = timed(None, local).await;
+    let (p, goal) = setup(p).await;
+    let legacy = create_task(
+        &p.local,
+        &goal,
+        task_body(&goal, "Lost send", &p.model, json!({"host": "far"})),
+    )
+    .await;
+    // The host makes the task, and its answer is lost.
+    p.front.lose_next("create task");
+    activate(&p.local, &goal).await;
+    far_task(&p.far, &goal, "Lost send").await;
+    eventually(TIMEOUT, "the answer lost", async || {
+        p.front.answers("create task") > 0
+    })
+    .await;
+    p.local
+        .store
+        .end_goal(&goal.id, GoalStatus::Cancelled)
+        .await
+        .unwrap();
+    let linked = linked_goals(&p.far, &goal).await.remove(0);
+    eventually(TIMEOUT, "the linked goal cancelled on far", async || {
+        let far: GoalDto = p.far.get(&format!("/v1/goals/{}", linked.id)).await;
+        far.status == GoalStatus::Cancelled
+    })
+    .await;
+    assert_eq!(p.front.count("list goals"), 0);
+    let recorded = p.local.store.get_task(&legacy.id).await.unwrap();
+    assert_eq!(recorded.far_goal_id.as_deref(), Some(linked.id.as_str()));
+}
+
+#[tokio::test]
+async fn an_action_conflict_reads_that_one_task_again() {
+    let (p, goal) = setup(pair().await).await;
+    let source = draft(&p, &goal, "Conflicted", &[]).await;
+    let reads = p.front.count("read task");
+    p.front.conflict_next("authorize");
+    activate(&p.local, &goal).await;
+    eventually(
+        TIMEOUT,
+        "the one task read after the conflict",
+        async || p.front.count("read task") > reads,
+    )
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(p.front.count("read task"), reads + 1);
+    assert_eq!(p.front.count("list goals"), 0);
+    // The read shows the task still waits: a later event authorizes it.
+    eventually(TIMEOUT, "the authorization", async || {
+        let far: TaskDto = p.far.get(&format!("/v1/tasks/{}", source.id)).await;
+        far.execution_context.unwrap().authorized
+    })
+    .await;
+    assert_eq!(p.front.count("read task"), reads + 1);
 }

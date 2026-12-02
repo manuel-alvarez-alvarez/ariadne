@@ -82,8 +82,16 @@ impl Store {
         Ok(())
     }
 
-    /// Cache only an answer from the persistent execution owner.
-    pub async fn cache_source_task(&self, id: &str, worker_id: &str, cache: &Value) -> Result<()> {
+    /// Cache only an answer from the persistent execution owner. Where
+    /// `fresh`, the reference is no longer stale; a link stream that catches
+    /// up caches with `fresh` false (041, rule 11).
+    pub async fn cache_source_task(
+        &self,
+        id: &str,
+        worker_id: &str,
+        cache: &Value,
+        fresh: bool,
+    ) -> Result<()> {
         let source_id = self.daemon_id().await?;
         let mut tx = self.w().begin().await?;
         let reference: SourceTaskReference =
@@ -128,7 +136,7 @@ impl Store {
         {
             return Ok(());
         }
-        if old == *cache && reference.stale == 0 && reference.request.is_none() {
+        if old == *cache && (reference.stale == 0 || !fresh) && reference.request.is_none() {
             return Ok(());
         }
         let changed = old["status"] != cache["status"];
@@ -160,8 +168,8 @@ impl Store {
         } else {
             reference.failure_revision
         };
-        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=0,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=? WHERE id=?")
-            .bind(cache.to_string()).bind(now()).bind(progress_id).bind(progress_at)
+        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=CASE WHEN ? THEN 0 ELSE stale END,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=? WHERE id=?")
+            .bind(cache.to_string()).bind(fresh).bind(now()).bind(progress_id).bind(progress_at)
             .bind(if status == Some("failed") { reference.retry_requested } else { 0 })
             .bind(failure).bind(operation).bind(failure_revision).bind(id).execute(&mut *tx).await?;
         tx.commit().await?;

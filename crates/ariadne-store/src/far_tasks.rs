@@ -135,7 +135,16 @@ impl Store {
     /// A far task whose state is final here is never written: one that is
     /// `finished` or `cancelled`, and one whose goal is over. So a host that
     /// goes on with a task cancelled here cannot undo the cancellation.
-    pub async fn mirror_far_task(&self, task_id: &str, state: &FarTaskState) -> Result<bool> {
+    /// Write what the host reports of a far task. Where `fresh`, the task is
+    /// no longer `host_unreachable`. A link stream that catches up writes
+    /// with `fresh` false: the task stays stale until the catch-up ends
+    /// (041, rule 11).
+    pub async fn mirror_far_task(
+        &self,
+        task_id: &str,
+        state: &FarTaskState,
+        fresh: bool,
+    ) -> Result<bool> {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
         let goal: crate::Goal = Self::fetch_by_in_tx(
@@ -154,14 +163,15 @@ impl Store {
             && task.branch == state.branch
             && task.pr_url == state.pr_url
             && task.merge_commit == state.merge_commit
-            && !task.is_host_unreachable()
+            && !(fresh && task.is_host_unreachable())
         {
             return Ok(false);
         }
         let timestamp = now();
         sqlx::query(
             "UPDATE tasks SET status = ?, step = ?, branch = ?, pr_url = ?, merge_commit = ?,
-                              host_unreachable = 0, updated_at = ?
+                              host_unreachable = CASE WHEN ? THEN 0 ELSE host_unreachable END,
+                              updated_at = ?
              WHERE id = ?",
         )
         .bind(state.status.as_str())
@@ -169,6 +179,7 @@ impl Store {
         .bind(&state.branch)
         .bind(&state.pr_url)
         .bind(&state.merge_commit)
+        .bind(fresh)
         .bind(&timestamp)
         .bind(task_id)
         .execute(&mut *tx)

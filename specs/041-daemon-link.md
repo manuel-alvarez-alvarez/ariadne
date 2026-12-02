@@ -443,7 +443,8 @@ also sets `status: current`.
 
 ### Part A
 
-- Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads`.
+- Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads`
+  and `::a_stream_that_opens_again_in_the_same_ready_agrees_once`.
 - Rules 2 to 5: `link_stream.rs::a_link_stream_sends_only_the_frames_of_its_source`
   proves the kinds that pass and the kinds that do not, a task of another source,
   and a legacy task on every link stream.
@@ -451,14 +452,16 @@ also sets `status: current`.
   and `::a_break_between_a_session_frame_and_its_task_frame_resumes_with_the_task`.
 - Rules 7 and 8: `link_stream.rs::a_reconnect_replays_the_missed_frames_from_the_cursor`,
   `::a_cursor_of_another_boot_or_out_of_the_ring_is_not_resumed`
-  and `::a_change_during_the_replay_is_sent_once_and_in_order`. The ring:
+  `::a_change_during_the_replay_is_sent_once_and_in_order`
+  and `::a_burst_past_the_bus_capacity_keeps_the_ring`. The ring:
   `link::tests::a_cursor_resumes_only_in_its_boot_and_inside_the_ring`, in
   `crates/ariadne-daemon/src/link.rs`.
 - Rule 7, a new worker: `link_stream.rs::a_new_worker_of_the_same_host_resumes_from_the_cursor`.
 - Rule 9: `link_stream.rs::a_replay_never_sends_a_post_again`.
 - Rule 10: `link_stream.rs::a_reconnect_that_is_not_resumed_reads_the_open_tasks_in_one_request`,
   `::a_change_during_the_batched_read_is_applied_after_it`
-  and `::the_batched_read_takes_at_most_500_ids`.
+  `::the_batched_read_takes_at_most_500_ids`
+  and `::an_older_snapshot_of_a_legacy_task_writes_nothing`.
   The route in OpenAPI: `link_stream.rs::openapi_carries_the_batched_read`.
 - Rule 11: `link_stream.rs::host_unreachable_clears_after_the_replay_or_the_batched_read`
   and `::a_heartbeat_moves_the_cursor_of_a_quiet_source`.
@@ -468,13 +471,16 @@ also sets `status: current`.
   and `::the_cursor_never_moves_back_after_kept_frames`.
 - Rules 12 and 13: `link_stream.rs::the_load_of_a_host_comes_from_its_stream_with_no_health_check`.
 - Rule 14: `link_stream.rs::a_silent_link_stream_makes_the_host_down`
-  and `::the_health_checks_start_again_when_the_link_stream_closes`.
+  `::the_health_checks_start_again_when_the_link_stream_closes`
+  and `::a_request_longer_than_the_silence_bound_keeps_the_host_ready`.
 - Rules 15 and 16: `link_stream.rs::a_local_task_change_reaches_only_its_host_with_no_list`
   and `::a_merged_dependency_reaches_the_host_of_the_task_that_waits`.
 - Rules 17 and 19: `link_stream.rs::a_routed_event_sends_only_a_due_action`
   and `::a_mirror_write_sends_nothing_back_to_its_host`.
-- Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id`.
-- Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again`
+- Rule 18: `link_stream.rs::a_legacy_linked_goal_ends_by_its_recorded_id`
+  and `::a_lost_send_of_an_ended_goal_is_recorded_and_its_goal_ended`.
+- Rule 20: `link_stream.rs::a_conflict_reads_that_one_task_again`,
+  `::an_action_conflict_reads_that_one_task_again`
   and `::a_lost_goal_end_is_confirmed_by_the_goal_id`.
 - Rule 21: `link_stream.rs::each_open_of_the_stream_makes_one_pass_over_the_host`.
 - Rule 22: `link_stream.rs::part_a_works_on_a_host_without_the_digest_and_the_fleet_routes`.
