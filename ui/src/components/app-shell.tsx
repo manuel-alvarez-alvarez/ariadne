@@ -40,6 +40,7 @@ import { DetailPanels } from "@/components/detail-panels"
 import { HostPicker } from "@/components/host-picker"
 import { IconButton } from "@/components/icon-button"
 import { InspectorLayoutContext } from "@/components/inspector-layout-context"
+import { useInspectorPin } from "@/components/inspector-prefs"
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog"
 import { PageHeaderContext, type PageHeaderSlot } from "@/components/page-header-context"
 import { SettingsDialog } from "@/components/settings-dialog"
@@ -103,8 +104,8 @@ function AriadneMark() {
 
 export function AppShell() {
   const [inspectorWidth, reserve] = useState(0)
-  const [pinned, setPinned] = useState(false)
-  const inspectorLayout = useMemo(() => ({ reserve, pinned, setPinned }), [pinned])
+  const { pinned, setPinned } = useInspectorPin()
+  const inspectorLayout = useMemo(() => ({ reserve, pinned, setPinned }), [pinned, setPinned])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createGoalOpen, setCreateGoalOpen] = useState(false)

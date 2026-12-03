@@ -37,7 +37,6 @@ export function DetailPanels() {
   const [search, setSearch] = useSearchParams()
   const layout = useContext(InspectorLayoutContext)
   const pinned = layout?.pinned ?? false
-  const setPinned = layout?.setPinned
 
   // The host the panel's entity lives on; a link without `?host=` is `local`'s.
   const host = hostOf(search)
@@ -52,10 +51,11 @@ export function DetailPanels() {
   const held = useRef<string | null>(null)
   // The goal panel belongs to the board, so a `?goal=` link followed from
   // anywhere else goes there rather than doing nothing where it was clicked.
+  // An open pinned goal pane takes the next goal where it is.
   const stray =
     shown?.param === "goal" &&
     location.pathname !== paths.goals() &&
-    !pinned &&
+    !(pinned && held.current !== null) &&
     held.current !== goalKey
   const open = shown !== null && !stray
   const closesOutright = useCloseOutright(open, pinned)
@@ -63,11 +63,6 @@ export function DetailPanels() {
   useEffect(() => {
     held.current = stray ? null : goalKey
   })
-
-  // A close forgets the pin: the next pane opens as an overlay.
-  useEffect(() => {
-    if (!open) setPinned?.(false)
-  }, [open, setPinned])
 
   // Replaced, so Back returns to the screen the link was on.
   if (stray) {

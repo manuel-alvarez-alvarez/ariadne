@@ -5,7 +5,7 @@
  * screen under it and the pane the URL names. Spec 015.
  */
 
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createBrowserRouter, Link, RouterProvider, useLocation } from "react-router-dom"
 import { beforeEach, expect, it, vi } from "vitest"
@@ -31,6 +31,7 @@ let sessionQueries: URLSearchParams[] = []
 
 beforeEach(() => {
   sessionQueries = []
+  localStorage.clear()
   stubEventSource()
   vi.stubGlobal("innerWidth", 1440)
   useSettingsStore.setState({
@@ -344,10 +345,19 @@ it("keeps the pin from goal to task, back by the breadcrumb, and from row to row
   expect(url()).toBe("/goals")
 })
 
-it("closes a carried panel in place, and opens the next one as an overlay", async () => {
-  const { url } = mount("/goals")
+async function openGoalFromBoard() {
+  sidebar("Goals")
   fireEvent.click(screen.getByRole("link", { name: "Goal line" }))
   await screen.findByRole("heading", { name: GOAL.title })
+}
+
+function unpin() {
+  fireEvent.click(within(pane()).getByRole("button", { name: "Unpin inspector" }))
+}
+
+it("closes a carried panel in place, and opens the next one pinned", async () => {
+  const { url } = mount("/goals")
+  await openGoalFromBoard()
   pin()
   sidebar("Skills")
 
@@ -355,13 +365,122 @@ it("closes a carried panel in place, and opens the next one as an overlay", asyn
   await waitFor(() => expect(noPane()).toBe(true))
   expect(url()).toBe("/skills")
 
-  sidebar("Goals")
-  fireEvent.click(screen.getByRole("link", { name: "Goal line" }))
-  await screen.findByRole("heading", { name: GOAL.title })
+  await openGoalFromBoard()
+  expectPinned(pane())
+
+  // A pane opened from a list with none open steps back on close, pinned or not.
+  close()
+  await waitFor(() => expect(noPane()).toBe(true))
+  expect(url()).toBe("/goals")
+  fireEvent.click(screen.getByRole("link", { name: "First row" }))
+  await screen.findByRole("heading", { name: TASK.title })
+  expectPinned(pane())
+})
+
+it("opens the next pane as an overlay once the user unpins", async () => {
+  mount("/goals")
+  await openGoalFromBoard()
+  pin()
+  unpin()
+  close()
+  await waitFor(() => expect(noPane()).toBe(true))
+
+  await openGoalFromBoard()
   expect(pane().getAttribute("data-pinned")).toBeNull()
   expect(
     within(pane()).getByRole("button", { name: "Pin inspector" }).getAttribute("aria-pressed"),
   ).toBe("false")
+})
+
+it("keeps the pin, and its removal, across an app restart", async () => {
+  mount("/goals")
+  await openGoalFromBoard()
+  pin()
+  cleanup()
+
+  mount("/goals")
+  await openGoalFromBoard()
+  expectPinned(pane())
+  unpin()
+  cleanup()
+
+  mount("/goals")
+  await openGoalFromBoard()
+  expect(pane().getAttribute("data-pinned")).toBeNull()
+})
+
+it("sends a goal link to the board when no pane is open, with the pin on", async () => {
+  const { router, url } = mount("/goals")
+  await openGoalFromBoard()
+  pin()
+  close()
+  await waitFor(() => expect(noPane()).toBe(true))
+  sidebar("Skills")
+
+  await act(() => router.navigate("/skills?goal=g1"))
+  await screen.findByRole("heading", { name: GOAL.title })
+  expect(url()).toBe("/goals?goal=g1")
+  expectPinned(pane())
+
+  // The same on the first screen of a restarted app.
+  cleanup()
+  const restarted = mount("/skills?goal=g1")
+  await screen.findByRole("heading", { name: GOAL.title })
+  expect(restarted.url()).toBe("/goals?goal=g1")
+  expectPinned(pane())
+})
+
+it.each([
+  ["task", "t1", TASK.title],
+  ["session", "s1", null],
+])("sends a goal link followed beside a pinned %s pane to the board", async (kind, id, title) => {
+  const { router, url } = mount(`/goals?${kind}=${id}`)
+  if (title) await screen.findByRole("heading", { name: title })
+  else await waitFor(() => pane())
+  pin()
+  sidebar("Skills")
+  expect(url()).toBe(`/skills?${kind}=${id}`)
+
+  await act(() => router.navigate("/skills?goal=g1"))
+  await screen.findByRole("heading", { name: GOAL.title })
+  expect(url()).toBe("/goals?goal=g1")
+  expectPinned(pane())
+})
+
+it("opens the bare screen from a sidebar link with no pane open, with the pin on", async () => {
+  const { url } = mount("/goals")
+  await openGoalFromBoard()
+  pin()
+  close()
+  await waitFor(() => expect(noPane()).toBe(true))
+
+  sidebar("Skills")
+  expect(url()).toBe("/skills")
+  expect(noPane()).toBe(true)
+  sidebar("Forge")
+  await screen.findByText("Requests tab")
+  fireEvent.click(screen.getByRole("tab", { name: "Issues" }))
+  await screen.findByText("Issues tab")
+  expect(url()).toBe("/forge/issues")
+  expect(noPane()).toBe(true)
+})
+
+it("returns focus to the opener of a pane opened in a narrow window with the pin on", async () => {
+  const { router } = mount("/goals")
+  await openGoalFromBoard()
+  pin()
+  close()
+  await waitFor(() => expect(noPane()).toBe(true))
+  vi.stubGlobal("innerWidth", 1000)
+  const opener = screen.getByRole("button", { name: "Search" })
+  opener.focus()
+
+  await act(() => router.navigate("/goals?goal=g1"))
+  await screen.findByRole("heading", { name: GOAL.title })
+  expect(pane().getAttribute("data-pinned")).toBeNull()
+  close()
+  await waitFor(() => expect(noPane()).toBe(true))
+  await waitFor(() => expect(document.activeElement).toBe(opener))
 })
 
 it("still closes a carried panel in place once it is unpinned", async () => {

@@ -85,23 +85,29 @@ Out: the daemon endpoints themselves (012).
    retain their modal semantics, focus handling and Escape ownership.
    Pinned resizing leaves at least 48rem for the sidebar and overview.
    Unpinning, expansion, or a window narrower than 72rem restores the overlay.
-   Collapsing or widening restores the explicit pin choice for this inspector.
+   Collapsing or widening restores the explicit pin choice.
    Mode changes keep the same content mounted, without URL or history writes,
    preserving drafts, transcript position and the original focus-return target.
-   The pin lasts until the pane closes. It stays when one panel replaces
-   another in the open pane: a task replaces its goal, the breadcrumb brings
-   the goal back, or one row replaces another. Closing forgets the pin. The
-   next pane opens as an overlay.
+   The pin is a lasting preference of the reader. It stays when one panel
+   replaces another in the open pane: a task replaces its goal, the breadcrumb
+   brings the goal back, or one row replaces another. A close keeps the pin,
+   and so does an app restart: it is held in `localStorage`. The next pane
+   opens pinned from a window width of 72rem. Only **Unpin inspector** clears
+   the pin. The next pane then opens as an overlay. A pane that opens in a
+   narrower window with the pin on keeps its opener as the focus-return target.
    A pinned pane follows the left sidebar. A sidebar entry opens its screen
    with the same panel open and pinned. The link takes the panel's own params:
    `?pr=`, `?task=`, `?goal=` or `?session=`, with `?tab=`, `?session=` and
    `?host=`. It takes no filter of the screen it leaves. A panel of the same
    entity stays mounted, with its drafts, transcript position and focus-return
    target. A Forge tab takes a pinned panel along in the same way. An unpinned
-   pane does not follow: the sidebar link opens the bare screen.
+   pane does not follow: the sidebar link opens the bare screen. With no pane
+   open, a sidebar link or a Forge tab also opens the bare screen.
    A pinned goal panel stays open on every screen. Unpinning it there leaves
    it on that screen as an overlay. An unpinned `?goal=` link from another
-   screen still goes to the goals board.
+   screen still goes to the goals board. With the pin on, such a link also
+   goes to the board, unless a goal pane is open. This includes a link beside
+   a pinned task or session pane, and the breadcrumb of such a task pane.
    On the sessions screen, `?panel_goal=` and `?panel_task=` name a carried
    goal or task panel. They filter nothing. `?goal=` and `?task=` stay the
    list's filters. A session picked from the list replaces the carried panel.
@@ -3054,8 +3060,23 @@ content blocks that are not text.
   `::offers the attach command for a task panel carried onto the sessions screen`).
 - The pin stays from goal to task, back by the breadcrumb and from row to row
   (`ui/src/components/pinned-navigation.test.tsx::keeps the pin from goal to task, back by the breadcrumb, and from row to row`).
-- Close closes a pinned or carried pane outright, and forgets the pin
-  (`ui/src/components/pinned-navigation.test.tsx::closes a carried panel in place, and opens the next one as an overlay`,
+- A close keeps the pin, and the next pane opens pinned
+  (`ui/src/components/pinned-navigation.test.tsx::closes a carried panel in place, and opens the next one pinned`).
+- Only the Unpin control clears the pin, and the next pane opens as an overlay
+  (`ui/src/components/pinned-navigation.test.tsx::opens the next pane as an overlay once the user unpins`).
+- The pin, and its removal, survive an app restart
+  (`ui/src/components/pinned-navigation.test.tsx::keeps the pin, and its removal, across an app restart`).
+- With the pin on, a goal link followed beside a task or session pane goes to
+  the board, still pinned
+  (`ui/src/components/pinned-navigation.test.tsx::sends a goal link followed beside a pinned %s pane to the board`).
+- With no pane open and the pin on, a goal link from another screen goes to
+  the board, and a sidebar link or a Forge tab opens the bare screen
+  (`ui/src/components/pinned-navigation.test.tsx::sends a goal link to the board when no pane is open, with the pin on`,
+  `::opens the bare screen from a sidebar link with no pane open, with the pin on`).
+- A pane opened in a narrow window with the pin on returns focus to its opener
+  (`ui/src/components/pinned-navigation.test.tsx::returns focus to the opener of a pane opened in a narrow window with the pin on`).
+- Close closes a pinned or carried pane outright
+  (`ui/src/components/pinned-navigation.test.tsx::closes a carried panel in place, and opens the next one pinned`,
   `::still closes a carried panel in place once it is unpinned`,
   `::keeps the pin from goal to task, back by the breadcrumb, and from row to row`,
   `ui/src/routes/panel-history.test.ts::rewrites the entry in place where the one behind holds a panel too`,
