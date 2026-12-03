@@ -439,8 +439,30 @@ struct ListIncidents {
     kind: Option<String>,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct WriteNotes {
+    body: String,
+}
+
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
+    #[tool(description = "Read the watchdog notes.")]
+    async fn read_notes(&self) -> Result<CallToolResult, McpError> {
+        json_result(self.get::<serde_json::Value>("/v1/watchdog/notes").await?)
+    }
+
+    #[tool(description = "Replace the watchdog notes with the supplied body.")]
+    async fn write_notes(
+        &self,
+        Parameters(req): Parameters<WriteNotes>,
+    ) -> Result<CallToolResult, McpError> {
+        let value: serde_json::Value = self
+            .client
+            .put_json("/v1/watchdog/notes", &serde_json::json!({"body": req.body}))
+            .await
+            .map_err(super::to_mcp_err)?;
+        json_result(value)
+    }
     #[tool(
         description = "List watchdog incidents. Omit state for rows that are not closed. Use all for every row."
     )]
@@ -2909,6 +2931,30 @@ mod tests {
             r#"{"id":"01GOAL","status":"completed"}"#
         );
     }
+    #[tokio::test]
+    async fn the_notes_tools_read_and_replace_the_body() {
+        let (endpoint, seen) = recording_daemon().await;
+        let mcp = server_at(
+            McpSeat::Watchdog,
+            Client::resolve(Some(&endpoint), None).with_session("watchdog"),
+        );
+        mcp.read_notes().await.unwrap();
+        mcp.write_notes(Parameters(WriteNotes {
+            body: "Remember".into(),
+        }))
+        .await
+        .unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].method, "GET");
+        assert_eq!(seen[0].path, "/v1/watchdog/notes");
+        assert_eq!(seen[1].method, "PUT");
+        assert_eq!(seen[1].path, "/v1/watchdog/notes");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(),
+            serde_json::json!({"body":"Remember"})
+        );
+    }
+
     #[tokio::test]
     async fn each_watchdog_tool_calls_its_route() {
         let (endpoint, seen) = recording_daemon().await;

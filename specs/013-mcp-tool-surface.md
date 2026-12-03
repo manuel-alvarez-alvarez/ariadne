@@ -79,7 +79,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    - **watchdog**: `get_task`, `get_session`, `list_incidents`, `get_incident`,
      `resolve_incident`, `raise_user_item`, `send_to_session`,
      `relaunch_session`, `switch_session`, `fail_task`, `retry_task` and
-     `cancel_task`, with the routes and fields of 042 rules 45 and 46a.
+     `cancel_task`, `read_notes` and `write_notes`, with the routes and fields of
+     042 rules 19, 45, 46a and 59.
      Later tasks add the tools assigned to them in 042 rule 42.
    - **orchestrator**: `get_task`, `create_task` (staffing the task with
      `agents`, one per column of the goal's workflow, each naming its

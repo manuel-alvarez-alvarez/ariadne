@@ -316,6 +316,10 @@ it leaves nothing to delete.
    (006 rule 8): the calls were stopped, and nobody refused them. A prompt
    typed at the console and a slash command carry no note.
 9. A watchdog session uses the fixed policy of 042 rules 32 and 32a.
+   The scheduler renews an idle watchdog under 042 rules 56 and 57.
+   Each `user_prompt_submit` carries its launch id for the fallback turn count.
+   A new launch clears the previous context window report.
+   `store.rs::a_new_launch_has_no_context_window_until_it_reports_one` proves the reset.
    Other sessions use the repository's permission mode (002), read at launch: a
    task's sessions take its repository's, an orchestrator its goal's first
    repository's, and a PR session its request's repository's. `auto` selects the

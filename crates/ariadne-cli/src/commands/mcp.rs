@@ -54,6 +54,8 @@ impl McpSeat {
                 "get_session",
                 "list_incidents",
                 "get_incident",
+                "read_notes",
+                "write_notes",
                 "resolve_incident",
                 "raise_user_item",
                 "send_to_session",
@@ -586,7 +588,7 @@ pub(crate) mod tests {
     fn the_watchdog_seat_is_told_its_seat_and_no_id() {
         let seat = mcp_seat("watchdog", false).expect("watchdog needs no owner");
         assert_eq!(seat.as_str(), "watchdog");
-        assert_eq!(seat.tools().len(), 12);
+        assert_eq!(seat.tools().len(), 14);
         assert!(seat_text(&seat).contains("watchdog"));
         let mcp = server_at(seat, Client::resolve(Some("http://127.0.0.1:1"), None));
         assert!(mcp.goal_id.is_none());
@@ -610,11 +612,13 @@ pub(crate) mod tests {
                 "get_task",
                 "list_incidents",
                 "raise_user_item",
+                "read_notes",
                 "relaunch_session",
                 "resolve_incident",
                 "retry_task",
                 "send_to_session",
-                "switch_session"
+                "switch_session",
+                "write_notes"
             ]
         );
     }
@@ -777,6 +781,7 @@ pub(crate) mod tests {
             "open_pull_request",
             "post_to_session",
             "raise_user_item",
+            "read_notes",
             "relaunch_session",
             "reply_comment",
             "resolve_incident",
@@ -786,6 +791,7 @@ pub(crate) mod tests {
             "submit_review",
             "switch_session",
             "update_task",
+            "write_notes",
         ];
         assert_eq!(distinct_tools(), EVERY_TOOL);
         for gone in [

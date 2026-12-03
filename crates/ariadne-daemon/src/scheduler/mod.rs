@@ -99,6 +99,13 @@ pub const START_GRACE_SECS: i64 = 30;
 /// Spawn attempts before the daemon stops trying: per task, after which it is
 /// failed, and per goal, after which its orchestrator is left alone.
 pub const SPAWN_RETRY_BUDGET: u32 = 3;
+/// Renew the idle watchdog before its conversation exhausts its window (042).
+const WATCHDOG_RENEW_CONTEXT_PERCENT: i64 = 70;
+/// Fallback for an agent that reports no context window size (042).
+const WATCHDOG_RENEW_TURNS: usize = 100;
+/// Notes writes permitted per watchdog in one hour (042).
+pub(crate) const WATCHDOG_NOTES_WRITES: i64 = 30;
+pub(crate) const WATCHDOG_NOTES_WINDOW_SECS: i64 = 3600;
 /// A process-wide descriptor shortage cannot clear between adjacent scheduler
 /// wakes. Leave time for another task to end before spending another attempt.
 const DESCRIPTOR_RETRY: Duration = Duration::from_secs(30);
