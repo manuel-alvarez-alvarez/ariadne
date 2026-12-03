@@ -4812,6 +4812,7 @@
           "204": {
             "description": "Permission answer or prompt accepted"
           },
+          "403": {},
           "404": {},
           "409": {}
         }
@@ -4840,6 +4841,7 @@
           "101": {
             "description": "WebSocket. Client to server: JSON text frames, one `TerminalClientMessage` each — `resize` first, then `key`, `paste` and `mouse`. Server to client: binary frames of the terminal bytes that draw the full-screen console, and JSON text frames of `TerminalServerMessage`."
           },
+          "403": {},
           "404": {}
         }
       }
@@ -6289,6 +6291,37 @@
           },
           "403": {},
           "422": {}
+        }
+      }
+    },
+    "/v1/watchdog/sessions/{id}": {
+      "get": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchdogSessionDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {}
         }
       }
     },
@@ -13061,7 +13094,8 @@
           "orchestrator",
           "agent",
           "reviewer",
-          "keeper"
+          "keeper",
+          "watchdog"
         ]
       },
       "SessionDto": {
@@ -13947,6 +13981,7 @@
         "type": "string",
         "description": "Where a skill is used: by the orchestrator, or to staff a task agent.",
         "enum": [
+          "watchdog",
           "orchestrator",
           "task",
           "pull_request"
@@ -16465,6 +16500,91 @@
           },
           "state": {
             "type": "string"
+          }
+        }
+      },
+      "WatchdogSessionDto": {
+        "type": "object",
+        "description": "The session evidence available to the watchdog, without the full transcript.",
+        "required": [
+          "id",
+          "status",
+          "model",
+          "last_turn"
+        ],
+        "properties": {
+          "attention_reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context_size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "context_used": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "goal_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_activity_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_turn": {
+            "type": "string",
+            "description": "At most 2,000 characters, enclosed in an untrusted data fence."
+          },
+          "model": {
+            "type": "string"
+          },
+          "seat": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Seat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SessionStatus"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

@@ -19,6 +19,7 @@ mod pull_requests;
 mod quiet;
 mod sweeps;
 mod tasks;
+mod watchdog;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -175,6 +176,7 @@ pub(crate) struct Scheduler {
     /// What the quiet-clock watchdog has done about each session it has had
     /// to act on, by session id (in memory like the map above).
     quiet: HashMap<String, Quiet>,
+    watchdog_state: Option<(String, Option<String>)>,
     /// What each goal's orchestrator was last told its tasks needed, by goal
     /// id, so a situation that has not changed is not sent to it every tick.
     /// In memory like the maps below: a daemon that restarts over a failed
@@ -240,6 +242,7 @@ pub fn start(
         dead_launch: HashMap::new(),
         refunded_launch: HashMap::new(),
         quiet: HashMap::new(),
+        watchdog_state: None,
         goal_told: HashMap::new(),
         goal_held: HashMap::new(),
         goal_done: HashMap::new(),
@@ -258,6 +261,7 @@ pub fn start(
         // An agent reports far more often than its task changes, so its wakes
         // are folded per session rather than acted on one by one.
         let mut wakes = Coalesced::new(timeouts.session_wake);
+        scheduler.reconcile_watchdog().await;
         loop {
             tokio::select! {
                 event = rx.recv() => {
@@ -513,6 +517,7 @@ impl Scheduler {
             tracing::warn!(%error,"cannot maintain watchdog incidents");
         }
         self.exhausted_sweep().await;
+        self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;
         self.reconcile_entities().await;
         self.reconcile_pull_requests_at(now).await;
@@ -595,6 +600,10 @@ impl Scheduler {
             return;
         }
         self.auto_switch_exhausted(&session).await;
+        if session.seat() == Some(Seat::Watchdog) {
+            self.reconcile_watchdog().await;
+            return;
+        }
         match (&session.task_id, &session.goal_id, &session.pull_request_id) {
             // A request's own session is the request's to reconcile, even
             // where an operation's goal and task stand behind it (029).

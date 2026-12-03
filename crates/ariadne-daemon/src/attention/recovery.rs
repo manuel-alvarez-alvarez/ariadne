@@ -258,6 +258,9 @@ async fn quota_items(store: &Store, launcher: &Launcher) -> Result<Vec<Attention
         .await?;
     let mut groups: BTreeMap<(String, &'static str), QuotaGroup> = BTreeMap::new();
     for session in sessions {
+        if session.seat() == Some(Seat::Watchdog) {
+            continue;
+        }
         if session.attention_reason() != Some(AttentionReason::Exhausted)
             || session.status() != SessionStatus::Exited
             || !work_is_active_checked(store, &session).await?

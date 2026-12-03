@@ -151,6 +151,11 @@ impl Launcher {
             };
         }
         Ok(match seat {
+            Seat::Watchdog => vec![
+                self.store
+                    .get_skill(ariadne_store::defaults::WATCHDOG_SKILL)
+                    .await?,
+            ],
             Seat::Orchestrator => vec![
                 self.store
                     .get_skill(ariadne_store::defaults::ORCHESTRATION_SKILL)
@@ -228,6 +233,7 @@ impl Launcher {
         if session.goal_id.is_none()
             && session.pull_request_id.is_none()
             && session.task_id.is_none()
+            && seat != Seat::Watchdog
         {
             anyhow::bail!("a staffed session needs a goal, task, or pull request");
         }
@@ -327,12 +333,17 @@ impl Launcher {
                     .next()
                     .context("the session's goal has no repository")?,
             ),
+            None if session.seat() == Some(Seat::Watchdog) => None,
             None => anyhow::bail!("session has no repository"),
-        }
-        .context("session has no repository")?;
-        let permission_mode = repository.permission_mode();
-        let repository_id = repository.id;
-        let repository_path = repository.path;
+        };
+        let (permission_mode, repository_id, repository_path) = match repository {
+            Some(repository) => (repository.permission_mode(), repository.id, repository.path),
+            None => (
+                ariadne_core::PermissionMode::Ask,
+                String::new(),
+                self.watchdog_dir().display().to_string(),
+            ),
+        };
         self.acp.set_task_branch(&session.id, task_branch);
         let agent_id = agent_of(&session.model);
         let command = self.registry.command_of(agent_id).with_context(|| {
@@ -885,10 +896,49 @@ impl Launcher {
         previous: AgentSession,
         instruction: Option<&str>,
     ) -> Result<AgentSession> {
+        let _watchdog_guard = if previous.seat() == Some(Seat::Watchdog) {
+            Some(self.store.lock_watchdog_session().await)
+        } else {
+            None
+        };
+        if previous.seat() == Some(Seat::Watchdog) {
+            anyhow::ensure!(
+                self.store.watchdog_setting().await?.enabled,
+                "the watchdog is switched off"
+            );
+            self.assert_current_watchdog(&previous.id).await?;
+            std::fs::create_dir_all(self.watchdog_dir())?;
+        }
         anyhow::ensure!(
             self.cfg.portable.allows_session(&previous),
             "worker maintenance blocks new work"
         );
+        if previous.seat() == Some(Seat::Watchdog) && previous.internal_session_id.is_none() {
+            let setting = self.store.watchdog_setting().await?;
+            let pin = AgentPin {
+                model: setting.model.context("the watchdog needs a model")?,
+                effort: setting.effort,
+            };
+            self.store.set_session_pin(&previous.id, &pin).await?;
+            let session = self.store.restart_session(&previous.id, None).await?;
+            if let Err(error) = self
+                .spawn(
+                    &session,
+                    self.watchdog_dir(),
+                    instruction.unwrap_or("").to_string(),
+                )
+                .await
+            {
+                let _ = self
+                    .store
+                    .set_session_status(&session.id, SessionStatus::Exited)
+                    .await;
+                self.store.notify_watchdog_updated();
+                return Err(error);
+            }
+            self.store.notify_watchdog_updated();
+            return Ok(self.store.get_session(&session.id).await?);
+        }
         let internal = previous
             .internal_session_id
             .as_deref()
@@ -928,6 +978,7 @@ impl Launcher {
                             .context("goal has no repositories")?
                             .path,
                     ),
+                    None if previous.seat() == Some(Seat::Watchdog) => self.watchdog_dir(),
                     None => anyhow::bail!("session has no goal, task or pull request"),
                 },
             },
@@ -949,8 +1000,17 @@ impl Launcher {
             self.acp.preserve_user_resume(&previous.id);
         }
         let session = self.store.restart_session(&previous.id, None).await?;
-        self.launch_resumed(&session, cwd, internal, instruction.unwrap_or(""))
-            .await
+        let result = self
+            .launch_resumed(&session, cwd, internal, instruction.unwrap_or(""))
+            .await;
+        if result.is_err() && session.seat() == Some(Seat::Watchdog) {
+            let _ = self
+                .store
+                .set_session_status(&session.id, SessionStatus::Exited)
+                .await;
+            self.store.notify_watchdog_updated();
+        }
+        result
     }
 
     /// Switch a session onto another pin. Keep its conversation when the
@@ -973,6 +1033,27 @@ impl Launcher {
         reason: &str,
     ) -> Result<AgentSession> {
         let old = self.store.get_session(session_id).await?;
+        let _watchdog_guard = if old.seat() == Some(Seat::Watchdog) {
+            Some(self.store.lock_watchdog_session().await)
+        } else {
+            None
+        };
+        if old.seat() == Some(Seat::Watchdog) {
+            anyhow::ensure!(
+                self.store.watchdog_setting().await?.enabled,
+                "the watchdog is switched off"
+            );
+            self.assert_current_watchdog(&old.id).await?;
+            if agent_of(&old.model) != agent_of(model) {
+                anyhow::ensure!(
+                    matches!(
+                        agent_of(model),
+                        "claude-acp" | "codex-acp" | "opencode" | "opencode-v2"
+                    ),
+                    "the agent has no watchdog launch restriction"
+                );
+            }
+        }
         anyhow::ensure!(
             self.cfg.portable.allows_session(&old),
             "worker maintenance blocks new work"
@@ -1054,6 +1135,12 @@ impl Launcher {
             Some(Seat::Orchestrator) => self.orchestrator_switch(&old).await?,
             Some(_) if old.pull_request_id.is_some() => self.pull_request_switch(&old).await?,
             Some(Seat::Agent) => self.agent_switch(&old).await?,
+            Some(Seat::Watchdog) => SwitchPlan {
+                worktree: None,
+                cwd: self.watchdog_dir(),
+                briefing: None,
+                resume: None,
+            },
             Some(Seat::Reviewer | Seat::Keeper) => {
                 anyhow::bail!("a review or keeper session works for a request")
             }
@@ -1908,6 +1995,66 @@ impl Launcher {
             &worktree.display().to_string(),
             &login,
         )
+    }
+
+    async fn assert_current_watchdog(&self, id: &str) -> Result<()> {
+        let latest = self
+            .store
+            .list_sessions(SessionFilter::default())
+            .await?
+            .into_iter()
+            .filter(|s| s.seat() == Some(Seat::Watchdog))
+            .max_by(|a, b| a.id.cmp(&b.id));
+        anyhow::ensure!(
+            latest.is_some_and(|s| s.id == id),
+            "a newer watchdog session exists"
+        );
+        Ok(())
+    }
+
+    /// The watchdog has its own directory and no repository checkout.
+    pub(crate) fn watchdog_dir(&self) -> PathBuf {
+        self.cfg.root.join("watchdog")
+    }
+
+    /// Start the one daemon-owned watchdog seat.
+    pub async fn spawn_watchdog_session(&self, pin: AgentPin) -> Result<AgentSession> {
+        let _guard = self.store.lock_watchdog_session().await;
+        self.assert_no_live_session(None, None, Seat::Watchdog, None)
+            .await?;
+        let cwd = self.watchdog_dir();
+        std::fs::create_dir_all(&cwd)?;
+        let session = self
+            .store
+            .create_session(NewSession {
+                goal_id: None,
+                task_id: None,
+                seat: Some(Seat::Watchdog),
+                task_agent_id: None,
+                model: pin.model,
+                effort: pin.effort,
+                worktree_path: None,
+                pull_request_id: None,
+            })
+            .await?;
+        self.store
+            .create_event(NewAgentEvent {
+                session_id: Some(session.id.clone()),
+                task_id: None,
+                kind: "watchdog.pin".into(),
+                payload: serde_json::json!({"model":session.model,"effort":session.effort}),
+            })
+            .await?;
+        if let Err(error) = self.spawn(&session, cwd, String::new()).await {
+            let _ = self
+                .store
+                .set_session_status(&session.id, SessionStatus::Exited)
+                .await;
+            self.store.notify_watchdog_updated();
+            return Err(error);
+        }
+        self.store.notify_watchdog_updated();
+        Ok(self.store.get_session(&session.id).await?)
     }
 
     /// Start a fresh keeper session on a request asked

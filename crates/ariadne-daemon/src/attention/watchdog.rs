@@ -63,5 +63,106 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             target,
         });
     }
+    if store.watchdog_setting().await?.enabled {
+        let sessions: Vec<_> = store
+            .list_sessions(ariadne_store::SessionFilter::default())
+            .await?
+            .into_iter()
+            .filter(|s| s.seat() == Some(ariadne_core::Seat::Watchdog))
+            .collect();
+        if let Some(session) = sessions.last() {
+            let events = store.list_session_events(&session.id).await?;
+            let terminal = crate::watchdog::stopped(session, &events);
+            let exhausted =
+                session.attention_reason() == Some(ariadne_core::AttentionReason::Exhausted);
+            let stalled =
+                session.attention_reason() == Some(ariadne_core::AttentionReason::Stalled);
+            if terminal || exhausted || stalled {
+                let failure = events.iter().rev().find(|e| {
+                    matches!(
+                        e.kind.as_str(),
+                        "watchdog.given_up" | "watchdog_policy_violation"
+                    )
+                });
+                let summary = if terminal {
+                    let p: serde_json::Value = failure
+                        .and_then(|e| serde_json::from_str(&e.payload).ok())
+                        .unwrap_or_default();
+                    p["reason"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                        format!(
+                            "The watchdog agent {} used forbidden tool {}.",
+                            p["agent"].as_str().unwrap_or(&session.model),
+                            p["tool"].as_str().unwrap_or("unknown")
+                        )
+                    })
+                } else if stalled {
+                    "The watchdog stopped reporting during its turn.".into()
+                } else {
+                    format!(
+                        "The watchdog model {} is exhausted. No supported model remains or automatic switching is disabled.",
+                        session.model
+                    )
+                };
+                items.push(AttentionItemDto {
+                    id: "watchdog:session".into(),
+                    occurrence: session
+                        .launch_id
+                        .clone()
+                        .unwrap_or_else(|| session.id.clone()),
+                    producer: AttentionProducer::Watchdog,
+                    reason: AttentionCause::Unknown,
+                    summary,
+                    required_action: "Open the watchdog console and resume the session.".into(),
+                    since: failure
+                        .map(|e| e.created_at.clone())
+                        .or_else(|| session.attention_since.clone())
+                        .unwrap_or_else(|| session.created_at.clone()),
+                    affected: vec![AttentionSubjectDto {
+                        kind: AttentionSubjectKind::Session,
+                        id: session.id.clone(),
+                        label: session.model.clone(),
+                    }],
+                    target: AttentionTarget::Console {
+                        session_id: session.id.clone(),
+                    },
+                });
+            }
+            // A fresh session on the requested pin clears each older switch notice.
+            let requested = store.watchdog_setting().await?.model;
+            let reset = requested.as_deref() == Some(session.model.as_str())
+                && !events.iter().any(|e| e.kind == "watchdog.switched");
+            if !reset {
+                for row in sessions {
+                    if let Some(event) = store
+                        .list_session_events(&row.id)
+                        .await?
+                        .into_iter()
+                        .rev()
+                        .find(|e| e.kind == "watchdog.switched")
+                    {
+                        let p: serde_json::Value =
+                            serde_json::from_str(&event.payload).unwrap_or_default();
+                        items.push(AttentionItemDto {
+                            id: format!("watchdog:switched:{}", row.id),
+                            occurrence: event.id,
+                            producer: AttentionProducer::Watchdog,
+                            reason: AttentionCause::Unknown,
+                            summary: format!(
+                                "The watchdog switched from {} to {}.",
+                                p["old_model"].as_str().unwrap_or_default(),
+                                p["new_model"].as_str().unwrap_or_default()
+                            ),
+                            required_action: "Read the watchdog model change.".into(),
+                            since: event.created_at,
+                            affected: vec![],
+                            target: AttentionTarget::Console {
+                                session_id: row.id.clone(),
+                            },
+                        });
+                    }
+                }
+            }
+        }
+    }
     Ok(items)
 }

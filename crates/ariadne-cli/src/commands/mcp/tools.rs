@@ -393,8 +393,26 @@ fn goal_ack(goal: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"id": goal["id"], "status": goal["status"]})
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+struct ReadSessionReq {
+    session_id: String,
+}
+
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
+    #[tool(
+        description = "Read one session by session_id. The result gives its identity, state, attention, context window and bounded last turn text."
+    )]
+    async fn get_session(
+        &self,
+        Parameters(req): Parameters<ReadSessionReq>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.get::<serde_json::Value>(&format!("/v1/watchdog/sessions/{}", req.session_id))
+                .await?,
+        )
+    }
+
     #[tool(
         description = "Read one task: its title, description, status, column, branch, dependencies, `pr_url` and `reason`. Each agent gives its `id`, column, model, skills and `session_id`. `goal_steps` gives each column's ranks and gate. Omit `task_id` for your own task."
     )]
@@ -402,6 +420,12 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<TaskIdOpt>,
     ) -> Result<CallToolResult, McpError> {
+        if self.seat == super::McpSeat::Watchdog {
+            return json_result(
+                self.get::<serde_json::Value>(&self.task_path(req.task_id, "")?)
+                    .await?,
+            );
+        }
         self.task_with_steps(req.task_id).await
     }
 
@@ -1666,6 +1690,39 @@ mod tests {
                 "body": "## Summary\n- adds `ariadne repo inspect`",
             })
         );
+    }
+
+    #[tokio::test]
+    async fn the_watchdog_read_tools_call_their_routes() {
+        let (endpoint, seen) =
+            recording_daemon_answering(r#"{"id":"subject","goal_id":"goal"}"#).await;
+        let mut mcp = server_at(
+            McpSeat::Watchdog,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        mcp.goal_id = None;
+        mcp.task_id = None;
+        mcp.get_task(Parameters(TaskIdOpt {
+            task_id: Some("subject".into()),
+        }))
+        .await
+        .unwrap();
+        mcp.get_session(Parameters(ReadSessionReq {
+            session_id: "session".into(),
+        }))
+        .await
+        .unwrap();
+        assert!(
+            mcp.get_task(Parameters(TaskIdOpt { task_id: None }))
+                .await
+                .is_err()
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].method, "GET");
+        assert_eq!(seen[0].path, "/v1/tasks/subject");
+        assert_eq!(seen[1].method, "GET");
+        assert_eq!(seen[1].path, "/v1/watchdog/sessions/session");
     }
 
     /// Giving a task up moves it to `failed` with the reason on it, which is

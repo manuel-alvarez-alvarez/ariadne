@@ -60,7 +60,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
    is on is the task's `step`, not a status (030).
 5. Ordinary status changes are checked against one transition table
    (`ariadne_core::state_machine`), which names both the move and the actor
-   allowed to make it — `orchestrator`, `agent`, `daemon`, `user`. The legal
+   allowed to make it — `orchestrator`, `agent`, `daemon`, `user`.
+   The `watchdog` identity (042) currently has no task transition. The legal
    moves are:
    - `pending → ready` (daemon), when every dependency has finished
    - `ready → pending` (orchestrator, daemon), when dependencies are added
@@ -221,7 +222,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   `::cancelling_a_goal_cancels_its_linked_goal`); a host that returns closes it
   then (`::a_cancelled_goal_closes_its_linked_goal_when_the_host_returns`).
 
-- Every `(from, to, actor)` triple of the six statuses and four actors is
+- Every `(from, to, actor)` triple of the six statuses and five actors is
   legal or refused exactly as the table says — checked against a second
   reading of the table (`state_machine.rs::exhaustive_transition_table`),
   and a refusal names the command that was refused in status words

@@ -3292,6 +3292,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/watchdog/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["watchdog_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows": {
         parameters: {
             query?: never;
@@ -5907,7 +5923,7 @@ export interface components {
          *     only what the state machine and the launcher need to know about it.
          * @enum {string}
          */
-        Seat: "orchestrator" | "agent" | "reviewer" | "keeper";
+        Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "watchdog";
         SessionDto: {
             attention_reason?: components["schemas"]["AttentionReason"] | null;
             /** @description When the current `attention_reason` was first raised. */
@@ -6203,7 +6219,7 @@ export interface components {
          * @description Where a skill is used: by the orchestrator, or to staff a task agent.
          * @enum {string}
          */
-        SkillSeat: "orchestrator" | "task" | "pull_request";
+        SkillSeat: "watchdog" | "orchestrator" | "task" | "pull_request";
         /** @description Durable source identity. Connection aliases and tunnel addresses are not identities. */
         SourceGoalReference: {
             daemon_id: string;
@@ -7047,6 +7063,24 @@ export interface components {
             open_incidents: number;
             session_id?: string | null;
             state: string;
+        };
+        /** @description The session evidence available to the watchdog, without the full transcript. */
+        WatchdogSessionDto: {
+            attention_reason?: components["schemas"]["AttentionReason"] | null;
+            /** Format: int64 */
+            context_size?: number | null;
+            /** Format: int64 */
+            context_used?: number | null;
+            goal_id?: string | null;
+            id: string;
+            last_activity_at?: string | null;
+            /** @description At most 2,000 characters, enclosed in an untrusted data fence. */
+            last_turn: string;
+            model: string;
+            seat?: components["schemas"]["Seat"] | null;
+            status: components["schemas"]["SessionStatus"];
+            step?: string | null;
+            task_id?: string | null;
         };
         /** @description Public hook status. The hook secret is never serialized. */
         WebhookDto: {
@@ -10347,6 +10381,12 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -10375,6 +10415,12 @@ export interface operations {
         responses: {
             /** @description WebSocket. Client to server: JSON text frames, one `TerminalClientMessage` each — `resize` first, then `key`, `paste` and `mouse`. Server to client: binary frames of the terminal bytes that draw the full-screen console, and JSON text frames of `TerminalServerMessage`. */
             101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11615,6 +11661,39 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchdogSessionDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

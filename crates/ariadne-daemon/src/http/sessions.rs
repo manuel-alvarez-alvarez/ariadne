@@ -204,6 +204,18 @@ pub(super) async fn switch(
         )
         .await?
     };
+    if session.seat() == Some(ariadne_core::Seat::Watchdog)
+        && !matches!(
+            ariadne_core::models::agent_of(&pin.model),
+            "claude-acp" | "codex-acp" | "opencode" | "opencode-v2"
+        )
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "watchdog_agent_unsupported",
+            "The agent has no watchdog launch restriction.",
+        ));
+    }
     if session.goal_id.is_some()
         && state.store.session_goal(&session).await?.status() == ariadne_core::GoalStatus::Cancelled
     {
@@ -242,6 +254,7 @@ pub(super) async fn debug_spawn(
                 .ok_or_else(|| ApiError::bad_request("goal_id required"))?;
             state.launcher.spawn_orchestrator(&goal).await
         }
+        Seat::Watchdog => return Err(ApiError::conflict("the daemon starts the watchdog session")),
         Seat::Agent | Seat::Reviewer | Seat::Keeper => {
             return Err(ApiError::conflict(
                 "the scheduler starts the current column agent and every review or keeper session",

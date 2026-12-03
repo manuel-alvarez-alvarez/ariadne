@@ -10,6 +10,16 @@ pub struct WatchdogSetting {
 }
 
 impl Store {
+    /// Publish a change of the daemon-owned watchdog session.
+    pub fn notify_watchdog_updated(&self) {
+        self.publish(crate::Change::WatchdogUpdated);
+    }
+
+    /// Serialize launches, resumes and switches of the daemon-owned seat.
+    pub async fn lock_watchdog_session(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.watchdog_session_order.lock().await
+    }
+
     /// Serialize the read, catalog validation and update across daemon clients.
     pub async fn lock_watchdog_setting(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.watchdog_setting_order.lock().await

@@ -135,6 +135,7 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
 pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
     match session.seat() {
         None => session.status().is_live(),
+        Some(Seat::Watchdog) => store.watchdog_setting().await.is_ok_and(|s| s.enabled),
         // Only the current column's agent is owed anything.
         Some(Seat::Agent) => {
             let Some(task) = task_of(store, session).await else {
@@ -187,6 +188,7 @@ async fn task_of(store: &Store, session: &AgentSession) -> Option<Task> {
 pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession) -> Result<bool> {
     Ok(match session.seat() {
         None => session.status().is_live(),
+        Some(Seat::Watchdog) => store.watchdog_setting().await?.enabled,
         Some(Seat::Agent) => {
             let Some(task_id) = session.task_id.as_deref() else {
                 return Ok(false);

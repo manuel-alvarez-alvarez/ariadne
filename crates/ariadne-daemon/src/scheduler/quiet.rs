@@ -224,7 +224,17 @@ impl super::Scheduler {
         done.nudged = false;
         done.flagged = false;
         let spent = done.relaunches;
-        if spent >= SPAWN_RETRY_BUDGET {
+        if (session.seat() == Some(Seat::Watchdog) && spent > SPAWN_RETRY_BUDGET)
+            || (session.seat() != Some(Seat::Watchdog) && spent >= SPAWN_RETRY_BUDGET)
+        {
+            if session.seat() == Some(Seat::Watchdog) {
+                self.give_up_watchdog(
+                    &session.id,
+                    "The watchdog reported nothing after three relaunches.",
+                )
+                .await?;
+                return Ok(());
+            }
             warn!(session = %session.id, seat = ?session.seat, relaunches = spent - 1, "the agent went quiet again after every relaunch");
             // A request's own session has no task to fail even where an
             // operation's task stands behind it: the request carries the

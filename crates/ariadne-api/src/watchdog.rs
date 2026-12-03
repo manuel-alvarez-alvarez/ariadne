@@ -93,3 +93,21 @@ pub struct IncidentQuery {
     pub kind: Option<String>,
     pub limit: Option<i64>,
 }
+
+/// The session evidence available to the watchdog, without the full transcript.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WatchdogSessionDto {
+    pub id: String,
+    pub seat: Option<ariadne_core::Seat>,
+    pub status: ariadne_core::SessionStatus,
+    pub model: String,
+    pub goal_id: Option<String>,
+    pub task_id: Option<String>,
+    pub step: Option<String>,
+    pub attention_reason: Option<ariadne_core::AttentionReason>,
+    pub last_activity_at: Option<String>,
+    pub context_used: Option<u64>,
+    pub context_size: Option<u64>,
+    /// At most 2,000 characters, enclosed in an untrusted data fence.
+    pub last_turn: String,
+}

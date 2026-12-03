@@ -48,6 +48,7 @@ pub enum TaskStatus {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Actor {
+    Watchdog,
     Orchestrator,
     Agent,
     Daemon,
@@ -122,6 +123,7 @@ wire_enum! { TaskStatus, "task status", [
 ]}
 
 wire_enum! { Actor, "actor", [
+    Watchdog = "watchdog",
     Orchestrator = "orchestrator",
     Agent = "agent",
     Daemon = "daemon",
@@ -239,12 +241,12 @@ mod tests {
     }
 
     /// Exhaustively check every (from, to, actor) combination of the six
-    /// statuses and the four actors against the reference predicate: nothing
+    /// statuses and the five actors against the reference predicate: nothing
     /// extra is allowed, nothing legal rejected.
     #[test]
     fn exhaustive_transition_table() {
         assert_eq!(S::ALL.len(), 6);
-        assert_eq!(A::ALL.len(), 4);
+        assert_eq!(A::ALL.len(), 5);
         for from in S::ALL {
             for to in S::ALL {
                 for actor in A::ALL {

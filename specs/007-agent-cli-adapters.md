@@ -1,7 +1,7 @@
 ---
 id: agent-cli-adapters
 status: current
-updated: 2026-11-25
+updated: 2026-12-03
 areas: [daemon, core]
 commits: [ed1c40d3, 03fbf02d, 090c5158, e94647fd, a69b953f, 03f9c8b7]
 tests:
@@ -174,7 +174,8 @@ skill says (017).
    `ARIADNE_SEAT`, `ARIADNE_SOCKET`, and `ARIADNE_TASK_ID` for a task seat —
    and runs in the seat's worktree, or the repository for the orchestrator.
    Every `codex-acp` process also carries `INITIAL_AGENT_MODE` set to
-   `agent-full-access`, so its sessions never hand an approval to Codex's
+   `agent-full-access`, except a watchdog carries `read-only` (042 rule 32a).
+   Ordinary sessions never hand an approval to Codex's
    guardian sub-agent. It also carries `CODEX_CONFIG` with the feature
    `default_mode_request_user_input` on, so Codex asks the user with its own
    tool in its default mode (021, rule 21). A `CODEX_CONFIG` the daemon was
@@ -187,6 +188,8 @@ skill says (017).
    do not receive this variable. The setting applies to that process and does
    not edit the user's OpenCode configuration. A pull-request session
    carries `ARIADNE_PULL_REQUEST_ID` and no goal id.
+   A watchdog carries no owner id and works in its own directory (042 rule 30).
+   Its client launch restrictions follow 042 rule 32a.
 11. The launch id is fresh for every process started under a session row,
     and the row is told it before the process starts. That is what tells the
     events of a replaced agent from those of the agent that replaces it.

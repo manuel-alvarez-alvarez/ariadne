@@ -138,3 +138,33 @@ async fn incidents_prints_the_columns_and_all_adds_the_closed_rows() {
         assert!(text.contains("Repository"));
     }
 }
+
+#[tokio::test]
+async fn attach_reads_the_selected_hosts_watchdog() {
+    let remote = server(Router::new().route(
+        "/v1/watchdog",
+        get(async || {
+            Json(
+                json!({"enabled":true,"model":"codex-acp:model","effort":null,
+            "state":"exhausted","session_id":null,"open_incidents":0}),
+            )
+        }),
+    ))
+    .await;
+    let endpoint = remote.endpoint.clone();
+    let local = server(Router::new().route(
+        "/v1/hosts",
+        get(move || {
+            let endpoint = endpoint.clone();
+            async move {
+                Json(json!([{"name":"build","kind":"direct","status":"ready",
+            "endpoint":endpoint,"error":null,"remote":null,"sync":{"state":"in_sync",
+            "error":null,"missing_repositories":[],"skipped_permissions":0}}]))
+            }
+        }),
+    ))
+    .await;
+    let output = run(&local.endpoint, &["--host", "build", "watchdog", "attach"]).await;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exhausted"));
+}

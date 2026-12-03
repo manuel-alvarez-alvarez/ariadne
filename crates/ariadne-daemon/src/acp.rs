@@ -113,9 +113,17 @@ pub(crate) fn apply_agent_launch_environment(
     command: &mut Command,
     agent_id: &str,
     config: Option<&LaunchConfig>,
-) {
+) -> Result<()> {
+    let watchdog = config.is_some_and(crate::acp_watchdog::is_watchdog);
     if agent_id == CODEX_AGENT_ID {
-        command.env("INITIAL_AGENT_MODE", CODEX_INITIAL_AGENT_MODE);
+        command.env(
+            "INITIAL_AGENT_MODE",
+            if watchdog {
+                "read-only"
+            } else {
+                CODEX_INITIAL_AGENT_MODE
+            },
+        );
         command.env(
             "CODEX_CONFIG",
             codex_config(std::env::var("CODEX_CONFIG").ok().as_deref()),
@@ -131,20 +139,32 @@ pub(crate) fn apply_agent_launch_environment(
             .iter()
             .map(|variable| (variable.name.clone(), Value::String(variable.value.clone())))
             .collect();
-        command.env(
-            "OPENCODE_CONFIG_CONTENT",
-            json!({
-                "mcp": {
-                    "ariadne": {
-                        "type": "local",
-                        "command": command_args,
-                        "environment": environment,
-                    }
+        let mut content = json!({
+            "mcp": {
+                "ariadne": {
+                    "type": "local",
+                    "command": command_args,
+                    "environment": environment,
                 }
-            })
-            .to_string(),
-        );
+            }
+        });
+        if watchdog {
+            content["permission"] = json!({"edit":"deny", "bash":"deny", "webfetch":"deny"});
+        }
+        command.env("OPENCODE_CONFIG_CONTENT", content.to_string());
     }
+    if watchdog && agent_id == "claude-acp" {
+        let cwd = command
+            .as_std()
+            .get_current_dir()
+            .context("watchdog launch has no working directory")?;
+        let directory = cwd.join(".claude");
+        std::fs::create_dir_all(&directory)?;
+        std::fs::write(directory.join("settings.json"), json!({"permissions": {"deny": [
+            "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task"
+        ]}}).to_string())?;
+    }
+    Ok(())
 }
 
 /// Everything one launch of an ACP agent is made of. The launcher builds it
@@ -1849,7 +1869,7 @@ impl AcpRuntime {
                 .stderr(Stdio::piped())
                 .process_group(0)
                 .kill_on_drop(true);
-            apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config));
+            apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config))?;
             let mut child = match command.spawn() {
                 Ok(child) => child,
                 Err(error) => {
@@ -2003,8 +2023,10 @@ impl AcpRuntime {
             )?;
         }
         let mut command = Command::new(&launch.program);
-        command.envs(launch.env.iter().cloned());
-        apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config));
+        command
+            .envs(launch.env.iter().cloned())
+            .current_dir(&launch.cwd);
+        apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config))?;
         let env = command
             .as_std()
             .get_envs()
@@ -2309,6 +2331,9 @@ impl AcpRuntime {
             turn: turn.clone(),
             repository_id: launch.repository_id.clone(),
             permission_mode: launch.permission_mode,
+            watchdog: crate::acp_watchdog::is_watchdog(&launch.config),
+            agent_id: launch.agent_id.clone(),
+            watchdog_allowed: Arc::new(Mutex::new(std::collections::HashSet::new())),
             workspace: launch.cwd.display().to_string(),
             key_facts: Facts {
                 repository: launch.repository_path.clone(),
@@ -3165,6 +3190,9 @@ struct RuntimeIncoming {
     turn: Arc<tokio::sync::Mutex<Turn>>,
     repository_id: String,
     permission_mode: PermissionMode,
+    watchdog: bool,
+    agent_id: String,
+    watchdog_allowed: Arc<Mutex<std::collections::HashSet<String>>>,
     workspace: String,
     /// What a learned key replaces with placeholders, but the branch.
     key_facts: Facts,
@@ -3463,6 +3491,9 @@ impl RuntimeIncoming {
             Some("tool_call") => {
                 self.end_text().await;
                 let (id, call) = tool_call_of(&update);
+                if self.watchdog_violation(&id, &call).await? {
+                    return Ok(());
+                }
                 let mut turn = self.turn.lock().await;
                 let stored = self
                     .sink
@@ -3528,6 +3559,9 @@ impl RuntimeIncoming {
                     .stored_at
                     .is_none_or(|stored| stored.elapsed() >= interval);
                 let merged = call.call.clone();
+                if self.watchdog_violation(&id, &merged).await? {
+                    return Ok(());
+                }
                 let opened = call.order == order;
                 if opened {
                     turn.next_tool += 1;
@@ -3725,6 +3759,39 @@ impl RuntimeIncoming {
         );
         payload["options"] = params.get("options").cloned().unwrap_or_default();
         let signature = permission_signature(&params["toolCall"]);
+        if self.watchdog {
+            let allowed = self.is_ariadne_tool(&signature.tool_name)
+                || crate::acp_watchdog::permits_read(
+                    &self.sink.runtime.inner.store,
+                    &self.workspace,
+                    &params["toolCall"],
+                )
+                .await;
+            let selected = if allowed {
+                allowing_agent_option(params)
+            } else {
+                console_rejecting_option(params)
+            };
+            if allowed
+                && selected.is_some()
+                && let Some(id) = params["toolCall"]["toolCallId"].as_str()
+            {
+                self.watchdog_allowed
+                    .lock()
+                    .expect("watchdog policy lock")
+                    .insert(id.into());
+            }
+            return Ok(self
+                .answer_fixed_policy(
+                    params,
+                    session_id,
+                    payload,
+                    requested_at,
+                    selected,
+                    "watchdog_policy",
+                )
+                .await);
+        }
         if signature.tool_name == EXIT_PLAN_MODE && self.goal_in_planning().await {
             let selected = console_rejecting_option(params);
             return Ok(self
@@ -4023,6 +4090,43 @@ impl RuntimeIncoming {
         Ok(json!({"outcome": outcome}))
     }
 
+    /// Stop a client that reports an operation outside its fixed boundary.
+    async fn watchdog_violation(&self, id: &str, call: &Value) -> Result<bool> {
+        if !self.watchdog || call["status"] == "pending" {
+            return Ok(false);
+        }
+        if self
+            .watchdog_allowed
+            .lock()
+            .expect("watchdog policy lock")
+            .contains(id)
+            || self.is_ariadne_tool(&tool_name_of(call))
+            || matches!(call["kind"].as_str(), Some("read" | "search" | "think"))
+            || (self.agent_id == CODEX_AGENT_ID && call["kind"] == "execute")
+        {
+            return Ok(false);
+        }
+        let tool = tool_name_of(call);
+        self.sink
+            .emit(
+                "watchdog_policy_violation",
+                json!({"agent": self.agent_id, "tool": tool, "launch_id": self.sink.launch_id}),
+            )
+            .await;
+        self.sink.emit("session.error", json!({"message": format!("Watchdog agent {} reported forbidden tool {}.", self.agent_id, tool)})).await;
+        self.sink
+            .runtime
+            .inner
+            .store
+            .set_session_attention(
+                &self.sink.session_id,
+                ariadne_core::AttentionReason::AgentError,
+            )
+            .await?;
+        self.sink.runtime.take_down(&self.sink.session_id);
+        Ok(true)
+    }
+
     /// Whether this session orchestrates a goal that is in planning now.
     async fn goal_in_planning(&self) -> bool {
         let Some(goal_id) = &self.orchestrated_goal else {
@@ -4054,11 +4158,23 @@ impl RuntimeIncoming {
         &self,
         params: &Value,
         session_id: Value,
-        mut payload: Value,
+        payload: Value,
         requested_at: Instant,
         selected: Option<String>,
     ) -> Value {
-        let decided_by = "plan";
+        self.answer_fixed_policy(params, session_id, payload, requested_at, selected, "plan")
+            .await
+    }
+
+    async fn answer_fixed_policy(
+        &self,
+        params: &Value,
+        session_id: Value,
+        mut payload: Value,
+        requested_at: Instant,
+        selected: Option<String>,
+        decided_by: &str,
+    ) -> Value {
         payload["decided_by"] = json!(decided_by);
         payload["waiting"] = json!(false);
         self.end_text().await;
@@ -6022,7 +6138,7 @@ mod tests {
             .unwrap();
             let server = &launch["mcpServers"][0];
             let mut command = tokio::process::Command::new("ignored");
-            apply_agent_launch_environment(&mut command, agent_id, Some(&plan.config));
+            apply_agent_launch_environment(&mut command, agent_id, Some(&plan.config)).unwrap();
             let content = command
                 .as_std()
                 .get_envs()
@@ -6055,13 +6171,72 @@ mod tests {
         }
 
         let mut command = tokio::process::Command::new("ignored");
-        apply_agent_launch_environment(&mut command, "stub", None);
+        apply_agent_launch_environment(&mut command, "stub", None).unwrap();
         assert!(
             command
                 .as_std()
                 .get_envs()
                 .all(|(name, _)| name != "OPENCODE_CONFIG_CONTENT")
         );
+    }
+
+    #[test]
+    fn each_supported_agent_is_launched_with_its_restriction() {
+        let config: ariadne_core::acp::LaunchConfig = serde_json::from_value(json!({
+            "version": 1, "systemPrompt": "", "initialPrompt": null,
+            "model": "model", "effort": null, "resumeSessionId": null,
+            "mcpServers": [{"name": "ariadne", "command": "ariadne", "args": ["mcp", "serve"],
+                "env": [{"name": "ARIADNE_SEAT", "value": "watchdog"}]}]
+        }))
+        .unwrap();
+        for agent in ["codex-acp", "claude-acp", "opencode", "opencode-v2"] {
+            let home = tempfile::tempdir().unwrap();
+            let mut command = tokio::process::Command::new("ignored");
+            command.current_dir(home.path());
+            apply_agent_launch_environment(&mut command, agent, Some(&config)).unwrap();
+            let vars: std::collections::HashMap<_, _> = command
+                .as_std()
+                .get_envs()
+                .filter_map(|(name, value)| {
+                    value.map(|value| {
+                        (
+                            name.to_string_lossy().to_string(),
+                            value.to_string_lossy().to_string(),
+                        )
+                    })
+                })
+                .collect();
+            match agent {
+                "codex-acp" => assert_eq!(vars["INITIAL_AGENT_MODE"], "read-only"),
+                "claude-acp" => {
+                    let value: serde_json::Value = serde_json::from_slice(
+                        &std::fs::read(home.path().join(".claude/settings.json")).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        value["permissions"]["deny"],
+                        json!([
+                            "Bash",
+                            "Edit",
+                            "Write",
+                            "MultiEdit",
+                            "NotebookEdit",
+                            "WebFetch",
+                            "WebSearch",
+                            "Task"
+                        ])
+                    );
+                }
+                _ => {
+                    let value: serde_json::Value =
+                        serde_json::from_str(&vars["OPENCODE_CONFIG_CONTENT"]).unwrap();
+                    assert_eq!(
+                        value["permission"],
+                        json!({"edit":"deny", "bash":"deny", "webfetch":"deny"})
+                    );
+                }
+            }
+        }
     }
 
     #[test]

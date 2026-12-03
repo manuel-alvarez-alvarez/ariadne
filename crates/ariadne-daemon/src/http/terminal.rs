@@ -81,15 +81,21 @@ const STEP_PAGE: u32 = 200;
                        `paste` and `mouse`. Server to client: binary frames of the \
                        terminal bytes that draw the full-screen console, and JSON text \
                        frames of `TerminalServerMessage`."),
-        (status = 404)))]
+        (status = 403), (status = 404)))]
 pub(super) async fn terminal(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     // A session that does not exist is a 404 before the upgrade, in the
     // envelope every other handler answers with.
-    state.store.get_session(&id).await?;
+    let session = state.store.get_session(&id).await?;
+    if headers.contains_key(ariadne_api::SESSION_HEADER) && session.seat() == Some(Seat::Watchdog) {
+        return Err(super::error::ApiError::forbidden(
+            "Only the user can open the watchdog terminal.",
+        ));
+    }
     Ok(ws.on_upgrade(move |socket| async move {
         if let Err(error) = run(state, id.clone(), socket).await {
             tracing::warn!(session = %id, error = %format!("{error:#}"), "terminal console ended");

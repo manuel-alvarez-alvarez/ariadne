@@ -59,6 +59,8 @@ pub struct BuiltinSkill {
 /// playbook a goal is planned and seen through on. The name is the whole of
 /// the marking — [`crate::Skill::seat`] reads it, no column stores it — and
 /// the launcher loads this skill for every orchestrator session.
+pub const WATCHDOG_SKILL: &str = "supervision";
+
 pub const ORCHESTRATION_SKILL: &str = "orchestration";
 
 /// The skill that keeps an open request moving (026, 030): the `pr` column
@@ -80,7 +82,11 @@ pub const PR_REVIEWER_SKILL: &str = "pr-reviewer";
 /// adding a kind of work Ariadne knows how to staff. One skill is nobody's to
 /// staff: [`ORCHESTRATION_SKILL`] belongs to the orchestrator's seat, and the
 /// store refuses a task agent staffed on it.
-pub const BUILTIN_SKILLS: [BuiltinSkill; 11] = [
+pub const BUILTIN_SKILLS: [BuiltinSkill; 12] = [
+    builtin(
+        WATCHDOG_SKILL,
+        include_str!("../skills/supervision/SKILL.md"),
+    ),
     // Orchestrating.
     builtin(
         ORCHESTRATION_SKILL,
@@ -172,7 +178,12 @@ pub(crate) struct SkillSupplement {
 
 /// Every supplement Ariadne ships. A pair of skill and seat that is not here
 /// adds no text.
-pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 8] = [
+pub(crate) const SKILL_SUPPLEMENTS: [SkillSupplement; 9] = [
+    SkillSupplement {
+        skill: WATCHDOG_SKILL,
+        seat: Seat::Watchdog,
+        text: include_str!("../supplements/supervision/watchdog.md"),
+    },
     SkillSupplement {
         skill: ORCHESTRATION_SKILL,
         seat: Seat::Orchestrator,
@@ -372,6 +383,9 @@ pub fn default_system_prompt(seat: Seat) -> &'static str {
         Seat::Orchestrator => ORCHESTRATOR_SYSTEM_PROMPT,
         Seat::Agent => AGENT_SYSTEM_PROMPT,
         Seat::Reviewer => PULL_REQUEST_REVIEW_SYSTEM_PROMPT,
+        Seat::Watchdog => {
+            "You watch the work of this daemon as its watchdog. Read your skill before you act. Wait between turns for the daemon or the user."
+        }
         Seat::Keeper => PULL_REQUEST_KEEPER_SYSTEM_PROMPT,
     }
 }
@@ -892,7 +906,8 @@ pub(crate) mod tests {
         // rose from 3400 to 3600 with the agent seat text, for the line that
         // binds the plain words of a shipped skill (006 rule 21), and to 3800 with
         // the turn-end rule and the field names of the step calls (006 rule 3).
-        const GRAND_TOTAL: usize = 3800;
+        // The watchdog adds a fifth seat text, with a 200-character budget.
+        const GRAND_TOTAL: usize = 4000;
 
         // A cap per seat. The orchestrator's carried its playbook up to
         // 1750; the playbook is the `orchestration` skill now, and 200 holds
@@ -910,6 +925,7 @@ pub(crate) mod tests {
             Seat::Orchestrator => 200,
             Seat::Reviewer => 400,
             Seat::Keeper => 400,
+            Seat::Watchdog => 400,
         };
         let cap = |kind: PromptKind| match kind {
             PromptKind::OrchestratorResume | PromptKind::AgentResume => 200,
@@ -1010,6 +1026,7 @@ pub(crate) mod tests {
     fn supplement_size_caps_hold() {
         const TOTAL: usize = 5_650;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
+            (WATCHDOG_SKILL, Seat::Watchdog) => 1000,
             (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_800,
             ("code-review", Seat::Agent) => 300,
             ("code-review", Seat::Reviewer) => 200,
