@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-02
+updated: 2026-12-03
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -36,6 +36,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    enforces the scoping itself. A review session (029) or a keeper session
    (032) carries `ARIADNE_PULL_REQUEST_ID` in place of a goal and a task,
    and tools act on that request.
+   A watchdog carries its session and seat, with no goal, task or request id (042 rule 33).
 2. The server's instructions, which every session receives before its first
    prompt, open with "Ariadne tools for this {seat} session." and name no
    session, goal, task, column or pull request id. They carry the session rules
@@ -72,9 +73,11 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    rule, prompt, skill or tool description names one. The routes, tables
    and views behind them stay (018, 031).
 4. Tools are filtered by seat both in the listing and on the call, so a tool a
-   seat may not use is one it never sees. There are four seats
+   seat may not use is one it never sees. There are five seats
    (`McpSeat`): `Orchestrator`, `Agent`, `PullRequestReviewer` and
-   `PullRequestKeeper`.
+   `PullRequestKeeper` and `Watchdog`.
+   - **watchdog**: `get_task` and `get_session`, with the routes and fields of 042 rules 45 and 46a.
+     Later tasks add the tools assigned to them in 042 rule 42.
    - **orchestrator**: `get_task`, `create_task` (staffing the task with
      `agents`, one per column of the goal's workflow, each naming its
      `step`, its `skills` — the column's own where empty — its `model`, and
@@ -204,7 +207,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
 15. Every tool description says, in this order and only where the tool
     needs it: what the tool does, when to call it and when not, the field
     the agent fills by name, and what the result holds. It stays under 300
-    characters, since four seats read their listing on every session and
+    characters, since five seats read their listing on every session and
     small local models read it too. A parameter text says what the value
     is and where it comes from. So `complete_step` and `fail_step` say "in
     `reason`", `get_comment`, `reply_comment` and `resolve_thread` say "by

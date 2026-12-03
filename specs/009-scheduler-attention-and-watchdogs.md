@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-11-29
+updated: 2026-12-03
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -241,7 +241,10 @@ the ACP runtime that takes a prompt (021).
 40. An automatic switch uses the target agent's default effort and records
     `exhausted` as its reason. It tells the task's orchestrator once and names
     both models.
-41. A review session (029), idle between turns, is waiting on the forge, as
+41. A watchdog session (042), idle between turns, waits on the daemon.
+    It is never nudged, flagged or relaunched for sitting idle.
+    The fixed rules still apply to its running turn, whatever the watchdog switch.
+    A review session (029), idle between turns, is waiting on the forge, as
     an idle planning orchestrator waits on the user (rule 31): it is never
     nudged, never flagged stalled and never relaunched for sitting idle. A
     turn that never ends is still flagged and relaunched, and the relaunch

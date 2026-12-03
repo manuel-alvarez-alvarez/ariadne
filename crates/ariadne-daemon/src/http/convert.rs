@@ -57,6 +57,7 @@ dto! {
     }
     pub(crate) fn skill_dto(s: store::Skill) -> SkillDto {
         seat: match s.seat() {
+            store::SkillSeat::Watchdog => SkillSeat::Watchdog,
             store::SkillSeat::Orchestrator => SkillSeat::Orchestrator,
             store::SkillSeat::Task => SkillSeat::Task,
             store::SkillSeat::PullRequest => SkillSeat::PullRequest,

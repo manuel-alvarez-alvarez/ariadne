@@ -6086,6 +6086,33 @@ async fn a_workflow_save_refuses_an_unknown_skill_naming_it() {
     assert!(message.contains("telepathy"), "{message}");
 }
 
+#[tokio::test]
+async fn a_task_agent_cannot_load_the_watchdogs_skill() {
+    let (store, _dir) = test_store().await;
+    let (goal, repo) = seed_goal(&store).await;
+    let refused = store
+        .create_task(NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: repo.id.clone(),
+            title: "Watch".into(),
+            description: "Observe work".into(),
+            agents: vec![NewTaskAgent::new("develop", ["supervision"], default_pin())],
+            depends_on: vec![],
+        })
+        .await;
+    let message = format!("{:?}", refused.expect_err("watchdog skill"));
+    assert!(message.contains("supervision"), "{message}");
+    assert!(message.contains("watchdog"), "{message}");
+    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let agent = agent_of(&store, &task, "review").await;
+    assert!(
+        store
+            .set_agent_skills(&agent.id, &["supervision".into()])
+            .await
+            .is_err()
+    );
+}
+
 /// A workflow column cannot staff the orchestrator's skill or the one a
 /// reviewer pull request session loads; `pr-babysit` is allowed, since the
 /// shipped `develop-review-pr` workflow stages it on its last column.
@@ -6093,7 +6120,7 @@ async fn a_workflow_save_refuses_an_unknown_skill_naming_it() {
 async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessions_skill() {
     let (store, _dir) = test_store().await;
 
-    for forbidden in ["orchestration", "pr-reviewer"] {
+    for forbidden in ["orchestration", "pr-reviewer", "supervision"] {
         let refused = store
             .create_workflow(NewWorkflow {
                 name: "api-design".into(),

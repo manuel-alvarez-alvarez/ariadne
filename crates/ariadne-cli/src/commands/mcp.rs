@@ -19,6 +19,7 @@ use ariadne_client::{Client, ClientError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum McpSeat {
+    Watchdog,
     Orchestrator,
     /// The agent of one workflow column of a task.
     Agent,
@@ -36,6 +37,7 @@ pub(crate) enum McpSeat {
 impl McpSeat {
     fn as_str(&self) -> &'static str {
         match self {
+            McpSeat::Watchdog => "watchdog",
             McpSeat::Orchestrator => "orchestrator",
             McpSeat::Agent => "agent",
             McpSeat::PullRequestReviewer => "pull request reviewer",
@@ -47,6 +49,7 @@ impl McpSeat {
     /// the same list, the only ones it ever sees.
     fn tools(&self) -> &'static [&'static str] {
         match self {
+            McpSeat::Watchdog => &["get_task", "get_session"],
             McpSeat::Orchestrator => &[
                 "get_task",
                 "create_task",
@@ -146,7 +149,8 @@ impl AriadneMcp {
             pull_request_id.is_some(),
         )?;
         let goal_id = std::env::var("ARIADNE_GOAL_ID").ok();
-        if goal_id.is_none()
+        if seat != McpSeat::Watchdog
+            && goal_id.is_none()
             && pull_request_id.is_none()
             && std::env::var("ARIADNE_TASK_ID").is_err()
         {
@@ -305,6 +309,9 @@ fn drop_empty_fields(v: &mut serde_json::Value) {
 /// and no copy goes stale.
 fn ask_rule(seat: &McpSeat) -> String {
     let opening = match seat {
+        McpSeat::Watchdog => {
+            "Ask the user only when the evidence needs a user decision. Use the question tool of your client."
+        }
         McpSeat::Orchestrator => {
             "To ask the user, use the question tool of your own client. Ask every question with it. Never ask a question in your turn text."
         }
@@ -337,7 +344,7 @@ const ASK_RULE_TAIL: &str = "Put the recommended option first. End its label wit
 /// it has.
 fn request_news_rule(seat: &McpSeat) -> &'static str {
     match seat {
-        McpSeat::Orchestrator => "",
+        McpSeat::Orchestrator | McpSeat::Watchdog => "",
         McpSeat::Agent | McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
             "\n\nWhere you keep or review a pull or merge request, Ariadne wakes the session with its news. Do not wait on a timer or check it on your own."
         }
@@ -351,6 +358,7 @@ fn mcp_seat(seat: &str, pull_request: bool) -> Result<McpSeat> {
     Ok(match (seat, pull_request) {
         ("reviewer", true) => McpSeat::PullRequestReviewer,
         ("keeper", true) => McpSeat::PullRequestKeeper,
+        ("watchdog", false) => McpSeat::Watchdog,
         ("orchestrator", false) => McpSeat::Orchestrator,
         ("agent", false) => McpSeat::Agent,
         (other, _) => anyhow::bail!("unknown ARIADNE_SEAT for this session: {other:?}"),
@@ -423,7 +431,7 @@ Write no trailer anywhere: no `Co-Authored-By`, no "Generated with", no tool nam
 /// the ties in their own seat texts.
 fn request_words_rule(seat: &McpSeat) -> String {
     let end = match seat {
-        McpSeat::Orchestrator | McpSeat::Agent => return String::new(),
+        McpSeat::Orchestrator | McpSeat::Agent | McpSeat::Watchdog => return String::new(),
         McpSeat::PullRequestReviewer => "submit the round with `submit_review`",
         McpSeat::PullRequestKeeper => "write the result in your turn text",
     };
@@ -435,7 +443,7 @@ fn request_words_rule(seat: &McpSeat) -> String {
 /// How a check runs. The orchestrator runs none, so its seat has no block.
 fn check_rule(seat: &McpSeat) -> &'static str {
     match seat {
-        McpSeat::Orchestrator => "",
+        McpSeat::Orchestrator | McpSeat::Watchdog => "",
         McpSeat::Agent | McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
             "Run every check this way:
 - Run it in the foreground, with a timeout up to ten minutes.
@@ -458,6 +466,7 @@ fn seat_text(seat: &McpSeat) -> &'static str {
         default_system_prompt, pull_request_keeper_system_prompt, pull_request_system_prompt,
     };
     match seat {
+        McpSeat::Watchdog => default_system_prompt(ariadne_core::Seat::Watchdog),
         McpSeat::Orchestrator => default_system_prompt(ariadne_core::Seat::Orchestrator),
         McpSeat::Agent => default_system_prompt(ariadne_core::Seat::Agent),
         McpSeat::PullRequestReviewer => pull_request_system_prompt(),
@@ -560,6 +569,27 @@ pub(crate) mod tests {
         McpSeat::PullRequestKeeper,
     ];
 
+    #[test]
+    fn the_watchdog_seat_is_told_its_seat_and_no_id() {
+        let seat = mcp_seat("watchdog", false).expect("watchdog needs no owner");
+        assert_eq!(seat.as_str(), "watchdog");
+        assert_eq!(seat.tools(), &["get_task", "get_session"]);
+        assert!(seat_text(&seat).contains("watchdog"));
+        let mcp = server_at(seat, Client::resolve(Some("http://127.0.0.1:1"), None));
+        assert!(mcp.goal_id.is_none());
+        assert!(mcp.task_id.is_none());
+        assert!(mcp.pull_request_id.is_none());
+        let instructions = mcp.get_info().instructions.unwrap();
+        assert!(instructions.starts_with("Ariadne tools for this watchdog session."));
+        let mut tools: Vec<_> = mcp
+            .listed_tools()
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        tools.sort();
+        assert_eq!(tools, ["get_session", "get_task"]);
+    }
+
     /// What the launcher's skill index opens with.
     const SKILL_INDEX_HEADER: &str =
         "Your skills. Read the document of a skill before you do the work it covers:";
@@ -567,6 +597,7 @@ pub(crate) mod tests {
     /// The one skill a test session of `seat` is indexed with.
     fn skill_of(seat: &McpSeat) -> &'static str {
         match seat {
+            McpSeat::Watchdog => "supervision",
             McpSeat::Orchestrator => "orchestration",
             McpSeat::Agent => "coding",
             McpSeat::PullRequestReviewer => "pr-reviewer",
@@ -579,13 +610,14 @@ pub(crate) mod tests {
             seat,
             McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper
         );
+        let ownerless = pull_request || seat == McpSeat::Watchdog;
         let skill_index = format!("{SKILL_INDEX_HEADER}\n- {}: Do the work.", skill_of(&seat));
         AriadneMcp {
             client: std::sync::Arc::new(client),
             seat,
             session_id: "01SESSION".into(),
-            goal_id: (!pull_request).then(|| "01GOAL".into()),
-            task_id: (!pull_request).then(|| "01TASK".into()),
+            goal_id: (!ownerless).then(|| "01GOAL".into()),
+            task_id: (!ownerless).then(|| "01TASK".into()),
             pull_request_id: pull_request.then(|| "01PR".into()),
             found_pull_request_id: Default::default(),
             skill_index: Some(skill_index),
@@ -704,6 +736,7 @@ pub(crate) mod tests {
             "get_comment",
             "get_diff",
             "get_pull_request",
+            "get_session",
             "get_task",
             "list_comments",
             "list_hosts",
@@ -897,6 +930,7 @@ pub(crate) mod tests {
             .flat_map(|seat| seat.tools())
             .copied()
             .collect();
+        tools.extend(McpSeat::Watchdog.tools().iter().copied());
         tools.sort_unstable();
         tools.dedup();
         tools
@@ -1240,6 +1274,7 @@ pub(crate) mod tests {
     /// session reads.
     fn store_seat(seat: &McpSeat) -> ariadne_core::Seat {
         match seat {
+            McpSeat::Watchdog => ariadne_core::Seat::Watchdog,
             McpSeat::Orchestrator => ariadne_core::Seat::Orchestrator,
             McpSeat::Agent => ariadne_core::Seat::Agent,
             McpSeat::PullRequestReviewer => ariadne_core::Seat::Reviewer,
@@ -1253,6 +1288,7 @@ pub(crate) mod tests {
     fn fixed_skill(seat: &McpSeat) -> Option<&'static str> {
         use ariadne_store::defaults::{ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, PR_REVIEWER_SKILL};
         match seat {
+            McpSeat::Watchdog => Some(ariadne_store::defaults::WATCHDOG_SKILL),
             McpSeat::Orchestrator => Some(ORCHESTRATION_SKILL),
             McpSeat::Agent => None,
             McpSeat::PullRequestReviewer => Some(PR_REVIEWER_SKILL),
@@ -1272,7 +1308,7 @@ pub(crate) mod tests {
             .map(|skill| skill.name)
             .filter(|name| SkillSeat::of(name) == SkillSeat::Task);
         match seat {
-            McpSeat::Orchestrator => fixed_skill(seat).into_iter().collect(),
+            McpSeat::Orchestrator | McpSeat::Watchdog => fixed_skill(seat).into_iter().collect(),
             McpSeat::Agent => tasks.chain([PR_BABYSIT_SKILL]).collect(),
             McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
                 fixed_skill(seat).into_iter().chain(tasks).collect()

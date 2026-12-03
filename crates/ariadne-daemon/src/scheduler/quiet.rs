@@ -224,7 +224,17 @@ impl super::Scheduler {
         done.nudged = false;
         done.flagged = false;
         let spent = done.relaunches;
-        if spent >= SPAWN_RETRY_BUDGET {
+        if (session.seat() == Some(Seat::Watchdog) && spent > SPAWN_RETRY_BUDGET)
+            || (session.seat() != Some(Seat::Watchdog) && spent >= SPAWN_RETRY_BUDGET)
+        {
+            if session.seat() == Some(Seat::Watchdog) {
+                self.give_up_watchdog(
+                    &session.id,
+                    "The watchdog reported nothing after three relaunches.",
+                )
+                .await?;
+                return Ok(());
+            }
             warn!(session = %session.id, seat = ?session.seat, relaunches = spent - 1, "the agent went quiet again after every relaunch");
             // A request's own session has no task to fail even where an
             // operation's task stands behind it: the request carries the
@@ -296,6 +306,7 @@ impl super::Scheduler {
 /// has a direct, process-free regression as well as its scheduler path.
 async fn record_taskless_relaunch_give_up(store: &Store, session: &AgentSession) {
     match (session.seat(), &session.goal_id, &session.pull_request_id) {
+        (Some(Seat::Watchdog), _, _) => unreachable!("the watchdog seat records its own give-up"),
         (Some(Seat::Orchestrator), Some(goal_id), _) => {
             let _ = store.set_goal_orchestrator_given_up(goal_id, true).await;
         }

@@ -6,7 +6,11 @@ areas: [api, cli, core, daemon, mcp, store, ui]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/watchdog.rs
-  - crates/ariadne-daemon/tests/it/watchdog_session.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/watchdog_session.rs
+  - crates/ariadne-daemon/tests/it/watchdog_chat.rs
+  - crates/ariadne-daemon/tests/it/watchdog_policy.rs
+  - crates/ariadne-daemon/tests/it/watchdog_recovery.rs
+  - crates/ariadne-daemon/tests/it/watchdog_read.rs
   - crates/ariadne-daemon/tests/it/watchdog_actions.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_renewal.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
@@ -63,7 +67,7 @@ spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 | Task | Builds | Rules |
 | --- | --- | --- |
 | 2 | setting, schema, incident record, every route and command, backstop, the forge fetch failure | 1 to 26 |
-| 3 | watchdog session and chat | 27 to 37 |
+| 3 | watchdog session, chat and read tools | 27 to 37; the read tools of 42 and 45 |
 | 4 | delivery, incident tools and action tools | 38 to 55 |
 | 5 | renewal and notes tools | 56 to 60 |
 | 6 | quiet sessions and failures | 61 to 69 |
@@ -402,8 +406,9 @@ the watchdog acts only on its own daemon (rule 51).
 ### Tools (task 4)
 
 42. The seat `watchdog` lists these tools, and each task adds its own:
+    - task 3: `get_task` and `get_session`;
     - task 4: `list_incidents`, `get_incident`, `resolve_incident`,
-      `raise_user_item`, `get_task`, `get_session`, `send_to_session`,
+      `raise_user_item`, `send_to_session`,
       `relaunch_session`, `switch_session`, `fail_task`, `retry_task` and
       `cancel_task`;
     - task 5: `read_notes` and `write_notes`;
@@ -920,22 +925,34 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 3
 
-- Rules 28 and 29: `watchdog_session.rs::turning_the_switch_on_starts_one_session_with_no_goal_or_task` (unbuilt),
-  `::a_daemon_start_starts_the_watchdog_session` (unbuilt)
-  and `::a_watchdog_whose_agent_went_away_is_resumed_in_its_row` (unbuilt).
-- Rules 30 and 31: `watchdog_session.rs::the_session_works_in_its_own_directory_on_the_setting_model` (unbuilt)
-  and `::a_model_change_switches_the_live_session` (unbuilt).
-- Rule 32: `watchdog_session.rs::the_watchdog_may_read_and_call_ariadne_and_nothing_else` (unbuilt)
-  and `::a_read_outside_the_home_and_the_repositories_is_rejected` (unbuilt).
-- Rule 32a: `watchdog_session.rs::each_supported_agent_is_launched_with_its_restriction` (unbuilt),
-  `::a_client_that_runs_a_command_without_asking_ends_the_watchdog` (unbuilt)
-  and `::a_codex_command_in_the_read_only_sandbox_does_not_end_the_watchdog` (unbuilt).
-- Rule 33: `mcp.rs::the_watchdog_seat_is_told_its_seat_and_no_id` (unbuilt).
-- Rules 34 and 35: `watchdog_session.rs::console_input_reaches_the_watchdog` (unbuilt)
-  and `posts.rs::no_post_reaches_the_watchdog_session` (unbuilt).
-- Rule 36: `watchdog_session.rs::an_idle_watchdog_is_never_nudged` (unbuilt).
-- Rule 2, the events of the session: `watchdog_session.rs::a_start_and_an_end_publish_watchdog_updated` (unbuilt).
-- Rule 37: `watchdog_session.rs::turning_the_switch_off_closes_each_incident_as_switched_off_and_keeps_its_disposition` (unbuilt).
+- Rules 28 and 29: `watchdog_session.rs::turning_the_switch_on_starts_one_session_with_no_goal_or_task`,
+  `::a_daemon_start_starts_the_watchdog_session`
+  and `::a_watchdog_whose_agent_went_away_is_resumed_in_its_row`.
+- Rules 30 and 31: `watchdog_session.rs::the_session_works_in_its_own_directory_on_the_setting_model`
+  and `::a_model_change_switches_the_live_session`.
+- Rule 32: `watchdog_policy.rs::the_watchdog_may_read_and_call_ariadne_and_nothing_else`
+  and `::a_read_outside_the_home_and_the_repositories_is_rejected`.
+- Rule 32a: `acp.rs::tests::each_supported_agent_is_launched_with_its_restriction`,
+  `watchdog_policy.rs::a_client_that_runs_a_command_without_asking_ends_the_watchdog`
+  and `::a_codex_command_in_the_read_only_sandbox_does_not_end_the_watchdog`.
+- Rule 33: `mcp.rs::the_watchdog_seat_is_told_its_seat_and_no_id`.
+- Rules 42 and 45: `tools.rs::tests::the_watchdog_read_tools_call_their_routes`,
+  `watchdog_read.rs::only_the_live_watchdog_and_user_read_session_evidence`
+  and `::a_far_session_is_refused_with_its_host`.
+  Task 4 takes these read tools as existing interfaces.
+- Rules 34 and 35: `watchdog_chat.rs::console_input_reaches_the_watchdog_and_its_trajectory`
+  and `posts.rs::no_post_reaches_the_watchdog_session`.
+- Rule 35 also rejects agent console routes: `watchdog_chat.rs::an_agent_cannot_send_console_input_to_the_watchdog`
+  and `::an_agent_cannot_open_the_watchdogs_terminal`.
+- Rule 36: `watchdog_session.rs::an_idle_watchdog_is_never_nudged`.
+- Rule 2, the events of the session: `watchdog_session.rs::a_start_and_an_end_publish_watchdog_updated`.
+- Rule 37: `watchdog_session.rs::turning_the_switch_off_closes_each_incident_as_switched_off_and_keeps_its_disposition`.
+
+- A pending pin keeps quiet recovery active: `watchdog_recovery.rs::a_pending_model_change_does_not_suspend_quiet_recovery`
+  and `::a_pending_effort_change_does_not_suspend_quiet_recovery`.
+- The fixed recovery rules: `watchdog_recovery.rs::a_wedged_watchdog_is_relaunched_three_times_then_one_item`
+  and `::an_exhausted_watchdog_moves_by_the_ladder_and_names_both_models`.
+- Named-host attach: `crates/ariadne-cli/tests/watchdog.rs::attach_reads_the_selected_hosts_watchdog`.
 
 ### Task 4
 
@@ -994,11 +1011,9 @@ Each test that is not built is marked `(unbuilt)`
   The last test removes the process, fails the resume, and proves that the
   row stays open with no flag and no item until the deadline, then gives
   the item.
-- Rule 65: `watchdog_quiet.rs::a_wedged_watchdog_is_relaunched_three_times_then_one_item` (unbuilt)
-  and `::the_watchdog_session_records_no_incident_of_its_own` (unbuilt).
+- Rule 65: `watchdog_quiet.rs::the_watchdog_session_records_no_incident_of_its_own` (unbuilt).
 - Rule 66: `watchdog_quiet.rs::a_watchdog_that_cannot_start_gives_one_item` (unbuilt).
-- Rules 67 and 68: `watchdog_quiet.rs::an_exhausted_watchdog_moves_by_the_ladder_and_names_both_models` (unbuilt),
-  `::an_automatic_switch_never_selects_an_unsupported_agent` (unbuilt),
+- Rules 67 and 68: `watchdog_quiet.rs::an_automatic_switch_never_selects_an_unsupported_agent` (unbuilt),
   `::an_exhausted_watchdog_with_only_unsupported_candidates_gives_one_item` (unbuilt),
   `::the_next_watchdog_session_tries_the_users_model_again` (unbuilt)
   and `::an_exhausted_watchdog_with_no_candidate_gives_one_item` (unbuilt).

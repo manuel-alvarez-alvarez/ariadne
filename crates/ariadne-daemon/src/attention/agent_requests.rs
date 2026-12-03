@@ -19,6 +19,12 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
         })
         .await?
     {
+        if session.seat() == Some(ariadne_core::Seat::Watchdog) {
+            let events = store.list_session_events(&session.id).await?;
+            if crate::watchdog::stopped(&session, &events) {
+                continue;
+            }
+        }
         let Some(reason) = session.attention_reason() else {
             continue;
         };

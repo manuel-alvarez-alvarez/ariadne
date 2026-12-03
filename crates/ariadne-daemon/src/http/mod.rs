@@ -41,6 +41,7 @@ mod tasks;
 mod terminal;
 mod trajectory;
 mod watchdog;
+mod watchdog_sessions;
 mod workflows;
 
 use std::sync::Arc;
@@ -164,6 +165,7 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
+        watchdog_sessions::get,
         watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
         health,
         config::status, config::apply, config::digest,
@@ -425,6 +427,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/permissions/ai",
             get(permissions::get).put(permissions::update),
         )
+        .route("/v1/watchdog/sessions/{id}", get(watchdog_sessions::get))
         .route("/v1/watchdog", get(watchdog::get).put(watchdog::update))
         .route("/v1/watchdog/incidents", get(watchdog::incidents))
         .route("/v1/watchdog/incidents/{id}", get(watchdog::incident))

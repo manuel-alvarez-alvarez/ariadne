@@ -79,6 +79,7 @@ pub(super) async fn update(
     s.store
         .update_watchdog_setting(req.enabled, req.model.as_deref(), req.effort.as_deref())
         .await?;
+    s.wake(crate::scheduler::SchedEvent::FullReconcile);
     Ok(Json(setting(&s.store).await?))
 }
 #[utoipa::path(get,path="/v1/watchdog/incidents",tag="watchdog",params(IncidentQuery),responses((status=200,body=IncidentsResponse)))]
