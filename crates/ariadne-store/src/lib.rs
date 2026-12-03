@@ -37,8 +37,10 @@ mod task_agents;
 mod tasks;
 pub mod telemetry;
 mod usage;
+mod watchdog;
 mod webhooks;
 mod workflows;
+pub use watchdog::*;
 
 pub use ai_permissions::AiPermissionSettingsUpdate;
 pub use change::Change;

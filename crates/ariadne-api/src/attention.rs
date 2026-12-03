@@ -55,6 +55,7 @@ pub enum AttentionSubjectKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionProducer {
+    Watchdog,
     /// `crate::attention::recovery` (`ariadne-daemon`): a blocker automatic
     /// recovery has given up on, or that no retry loop covers at all.
     Recovery,
@@ -81,16 +82,29 @@ pub struct AttentionSubjectDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AttentionTarget {
+    Watchdog {
+        incident_id: String,
+    },
     /// The console of the named session.
-    Console { session_id: String },
+    Console {
+        session_id: String,
+    },
     /// The named task.
-    Task { task_id: String },
+    Task {
+        task_id: String,
+    },
     /// The active goal responsible for recovery.
-    Goal { goal_id: String },
+    Goal {
+        goal_id: String,
+    },
     /// The named pull request.
-    PullRequest { pull_request_id: String },
+    PullRequest {
+        pull_request_id: String,
+    },
     /// A settings section, named for the client's own routing.
-    Settings { section: String },
+    Settings {
+        section: String,
+    },
 }
 
 /// One item on the Needs attention list.

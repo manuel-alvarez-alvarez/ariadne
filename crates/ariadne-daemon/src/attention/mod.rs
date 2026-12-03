@@ -13,6 +13,7 @@ pub(crate) mod planning;
 pub(crate) mod pull_requests;
 pub(crate) mod questions;
 pub(crate) mod recovery;
+pub(crate) mod watchdog;
 
 use ariadne_api::attention::AttentionListDto;
 use ariadne_core::{GoalStatus, Seat, TaskStatus};
@@ -32,6 +33,13 @@ use crate::launcher::Launcher;
 pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> AttentionListDto {
     let mut items = Vec::new();
     let mut complete = true;
+    match watchdog::items(store).await {
+        Ok(found) => items.extend(found),
+        Err(error) => {
+            tracing::warn!(%error,"cannot read watchdog attention");
+            complete = false;
+        }
+    }
     match recovery::items(store, launcher).await {
         Ok(found) => items.extend(found),
         Err(error) => {

@@ -509,6 +509,9 @@ impl Scheduler {
         if let Some(live) = self.liveness_sweep().await {
             self.sleep.set_active(self.prevent_sleep && live > 0);
         }
+        if let Err(error) = self.store.maintain_watchdog_incidents().await {
+            tracing::warn!(%error,"cannot maintain watchdog incidents");
+        }
         self.exhausted_sweep().await;
         self.tell_exhausted_notices().await;
         self.reconcile_entities().await;

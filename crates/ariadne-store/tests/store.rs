@@ -7401,3 +7401,192 @@ async fn a_review_result_is_explicit_and_bound_to_its_commit() {
         None
     );
 }
+
+#[tokio::test]
+async fn the_watchdog_setting_is_one_row_that_starts_off() {
+    let (store, _dir) = test_store().await;
+    let setting = store.watchdog_setting().await.unwrap();
+    assert!(!setting.enabled);
+    assert_eq!(setting.model, None);
+    assert_eq!(setting.effort, None);
+    let changed = store
+        .update_watchdog_setting(Some(false), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    assert_eq!(changed.model.as_deref(), Some("codex-acp:model"));
+    assert_eq!(store.watchdog_setting().await.unwrap().model, changed.model);
+}
+
+#[tokio::test]
+async fn watchdog_observations_fold_until_the_cause_ends() {
+    let (store, _dir) = test_store().await;
+    let subject = serde_json::json!({"type":"repository","id":"repo","label":"Repository"});
+    assert!(
+        store
+            .observe_watchdog_incident(
+                "forge_fetch_failed",
+                &subject,
+                "forge:repo",
+                &serde_json::json!({"error":"offline"})
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+    store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let first = store
+        .observe_watchdog_incident(
+            "forge_fetch_failed",
+            &subject,
+            "forge:repo",
+            &serde_json::json!({"error":"offline"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let repeat = store
+        .observe_watchdog_incident(
+            "forge_fetch_failed",
+            &subject,
+            "forge:repo",
+            &serde_json::json!({"error":"again"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(repeat.id, first.id);
+    assert_eq!(repeat.count, 2);
+    assert_eq!(repeat.deadline_at, first.deadline_at);
+    store
+        .close_watchdog_incidents("forge:repo", "cause_ended", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.watchdog_incident(&first.id).await.unwrap().state,
+        "closed"
+    );
+    let next = store
+        .observe_watchdog_incident(
+            "forge_fetch_failed",
+            &subject,
+            "forge:repo",
+            &serde_json::json!({}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(next.id, first.id);
+}
+
+#[tokio::test]
+async fn an_action_row_names_its_incident_and_goes_with_it() {
+    let (store, dir) = test_store().await;
+    store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let row = store
+        .observe_watchdog_incident(
+            "forge_fetch_failed",
+            &serde_json::json!({"type":"repository","id":"repo","label":"Repository"}),
+            "repo",
+            &serde_json::json!({}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .record_watchdog_action(WatchdogAction {
+            id: "action".into(),
+            incident_id: Some(row.id.clone()),
+            action: "read_task".into(),
+            subject: serde_json::json!({"id":"task"}),
+            arguments: serde_json::json!({}),
+            outcome: "done".into(),
+            reason: None,
+            at: "2000-01-01T00:00:00.000Z".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        store.watchdog_actions(&row.id).await.unwrap()[0]
+            .incident_id
+            .as_deref(),
+        Some(row.id.as_str())
+    );
+    store
+        .close_watchdog_incidents("repo", "cause_ended", None)
+        .await
+        .unwrap();
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("UPDATE watchdog_incidents SET closed_at='2000-01-01T00:00:00.000Z'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    store.maintain_watchdog_incidents().await.unwrap();
+    assert!(store.watchdog_incident(&row.id).await.is_err());
+    assert!(store.watchdog_actions(&row.id).await.unwrap().is_empty());
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn the_seat_rebuild_keeps_every_session_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    let all = sqlx::migrate::Migrator::new(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations"),
+    )
+    .await
+    .unwrap();
+    let old = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all.migrations
+                .iter()
+                .filter(|m| m.version < 42)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    old.run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO agent_sessions(id,seat,model,created_at,display_launch_id,display_state) VALUES('session','keeper','stub:model','2000-01-01','launch','{}')").execute(&pool).await.unwrap();
+    let indexes:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_sessions' ORDER BY name").fetch_all(&pool).await.unwrap();
+    let triggers:Vec<(String,String)>=sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name='agent_sessions' OR sql LIKE '%agent_sessions%') ORDER BY name").fetch_all(&pool).await.unwrap();
+    pool.close().await;
+    let store = Store::open(&path).await.unwrap();
+    let session = store.get_session("session").await.unwrap();
+    assert_eq!(session.model, "stub:model");
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    let preserved:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_sessions' ORDER BY name").fetch_all(&pool).await.unwrap();
+    assert_eq!(indexes, preserved);
+    let after:Vec<(String,String)>=sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name='agent_sessions' OR sql LIKE '%agent_sessions%') ORDER BY name").fetch_all(&pool).await.unwrap();
+    assert_eq!(triggers, after);
+    let display: (String, String) = sqlx::query_as(
+        "SELECT display_launch_id,display_state FROM agent_sessions WHERE id='session'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(display, ("launch".into(), "{}".into()));
+    sqlx::query("INSERT INTO agent_sessions(id,seat,model,created_at) VALUES('watchdog','watchdog','stub:model','2000-01-01')").execute(&pool).await.unwrap();
+    pool.close().await;
+}
