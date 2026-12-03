@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { type ReactNode, useState } from "react"
+import { PinIcon, PinOffIcon } from "lucide-react"
+import { type ReactElement, type ReactNode, useState } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it, vi } from "vitest"
 import { renderScreen } from "@/test/harness"
 import { InspectorLayoutContext } from "./inspector-layout-context"
@@ -70,6 +72,29 @@ it("shows an icon-only pin control without focus buttons", () => {
   expect(pin.getAttribute("aria-pressed")).toBe("true")
   expect(screen.queryByRole("button", { name: "Focus overview" })).toBeNull()
   expect(screen.queryByRole("button", { name: "Focus inspector" })).toBeNull()
+})
+
+/** The body of lucide's own SVG for an icon, to compare with what the button draws. */
+function iconBody(icon: ReactElement) {
+  const host = document.createElement("div")
+  host.innerHTML = renderToStaticMarkup(icon)
+  return host.querySelector("svg")?.innerHTML
+}
+
+it("shows a pin icon while unpinned and an unpin icon while pinned", () => {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 })
+  renderScreen(
+    <Shell reserve={() => {}}>
+      <PanelSheet onClose={() => {}}>Details</PanelSheet>
+    </Shell>,
+  )
+  const pin = screen.getByRole("button", { name: "Pin inspector" })
+  const body = () => pin.querySelector("svg")?.innerHTML
+  expect(body()).toBe(iconBody(<PinIcon />))
+  fireEvent.click(pin)
+  expect(
+    screen.getByRole("button", { name: "Unpin inspector" }).querySelector("svg")?.innerHTML,
+  ).toBe(iconBody(<PinOffIcon />))
 })
 
 it("keeps nested confirmations modal and gives Escape to the dialog first", async () => {
