@@ -277,6 +277,7 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
             .map(|id| PortableAgentDto {
                 id: id.clone(),
                 command: Vec::new(),
+                icon: None,
             })
             .collect();
         applied.agent_flags.clear();

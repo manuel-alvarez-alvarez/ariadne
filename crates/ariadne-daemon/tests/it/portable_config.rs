@@ -759,3 +759,18 @@ async fn an_agent_resumed_by_hand_between_turns_does_not_hold_maintenance() {
         SessionStatus::Running
     );
 }
+
+#[tokio::test]
+async fn configured_agent_icon_survives_portable_sync_and_restore() {
+    let h = harness().await;
+    let icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg";
+    let mut request = settings();
+    request["acp_agents"] = json!([{"id": "stub", "command": ["/source/bin/stub"], "icon": icon}]);
+    let result: Value = h
+        .json(put_json("/v1/config/sync", request), StatusCode::OK)
+        .await;
+    assert_eq!(result["configuration"]["acp_agents"][0]["icon"], icon);
+    let restored = ariadne_daemon::config::Config::load(Some(h.launcher.cfg.root.clone())).unwrap();
+    let stub = restored.acp_agents.iter().find(|a| a.id == "stub").unwrap();
+    assert_eq!(stub.icon.as_deref(), Some(icon));
+}

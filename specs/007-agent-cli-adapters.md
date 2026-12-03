@@ -40,10 +40,12 @@ skill says (017).
 
 1. The registry holds the agents of the ACP registry index that the daemon's
    `PATH` holds, and every `[[acp_agents]]` entry of the daemon config, each
-   an `id` and a `command`. `GET /v1/acp-agents` lists them all, the
-   discovered ones first, each with the `source` it came from — `registry` or
-   `config`. Each also carries an optional `icon`: the URL the index gives
-   the agent, and null for an `[[acp_agents]]` entry. Ariadne installs nothing: the index is vendored as a snapshot
+   an `id`, a `command`, and an optional `icon`. `GET /v1/acp-agents` lists them
+   all, the discovered ones first, each with the `source` it came from —
+   `registry` or `config`. Each also carries an optional `icon`: the `icon`
+   configured on an `[[acp_agents]]` entry, else the URL the index gives its
+   id, and null where neither names one. Ariadne installs nothing: the index is
+   vendored as a snapshot
    (`crates/ariadne-daemon/acp-registry/`), and what exists here is whatever
    `PATH` answers for.
 
@@ -238,8 +240,12 @@ skill says (017).
   (`acp_runtime.rs::every_supported_agent_launches_with_the_mcp_server_and_the_skills`).
 
 - A registry agent carries the `icon` URL of the index, and a configured
-  agent's `icon` is null
+  agent without an icon or index entry has a null `icon`
   (`acp_discovery.rs::the_api_lists_an_installed_index_agent_and_one_user_agent`).
+- A configured agent carries its own `icon` when set, falls back to the index
+  `icon` when its id appears in the index, and has a null `icon` for a blank
+  value on an unlisted id
+  (`acp_discovery.rs::a_configured_agent_carries_its_own_icon_and_falls_back_to_the_index_icon`).
 
 - Refresh downloads the configured index and registers its installed agent
   (`acp_discovery.rs::refresh_downloads_the_configured_index_and_registers_its_installed_agent`).

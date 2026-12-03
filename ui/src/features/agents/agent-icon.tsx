@@ -22,6 +22,7 @@ const BUNDLED: Record<string, string> = {
   opencode: "/agent-icons/opencode.svg",
   "opencode-v2": "/agent-icons/opencode.svg",
   gemini: "/agent-icons/gemini.svg",
+  "antigravity-acp": "/agent-icons/antigravity.svg",
 }
 
 export function AgentIcon({

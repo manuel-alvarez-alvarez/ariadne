@@ -6578,7 +6578,7 @@
               "string",
               "null"
             ],
-            "description": "The URL of the agent's icon in the ACP registry. Null for an agent\nwithout one, such as an `[[acp_agents]]` config entry."
+            "description": "The URL of the agent's icon: set on the `[[acp_agents]]` config entry,\nelse taken from the ACP registry index for its id, or null where\nneither names one."
           },
           "id": {
             "type": "string",
@@ -11956,6 +11956,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional icon URL configured on the agent."
           },
           "id": {
             "type": "string"

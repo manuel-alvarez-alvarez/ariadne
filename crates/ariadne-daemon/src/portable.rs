@@ -69,6 +69,7 @@ impl Config {
                 .map(|agent| PortableAgentDto {
                     id: agent.id.clone(),
                     command: agent.command.clone(),
+                    icon: agent.icon.clone(),
                 })
                 .collect(),
             agent_flags: BTreeMap::new(),
@@ -173,6 +174,9 @@ impl PortableRuntime {
                 .find(|worker| worker.id == agent.id)
             {
                 agent.command = worker.command.clone();
+                if agent.icon.is_none() {
+                    agent.icon = worker.icon.clone();
+                }
             } else if agent.command.iter().any(|arg| machine_path(arg)) {
                 bail!(
                     "agent {} needs a worker command mapping for its source path",
@@ -495,6 +499,7 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
         .map(|agent| ariadne_client::endpoint::AcpAgentConfig {
             id: agent.id,
             command: agent.command,
+            icon: agent.icon,
         })
         .collect();
     for worker in worker_agents {
@@ -504,6 +509,9 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
             .find(|agent| agent.id == worker.id)
         {
             agent.command = worker.command;
+            if agent.icon.is_none() {
+                agent.icon = worker.icon;
+            }
         } else {
             cfg.acp_agents.push(worker);
         }

@@ -3398,8 +3398,9 @@ export interface components {
             /** @description One flag for every optional capability that is absent. */
             degraded: components["schemas"]["AcpDegradation"][];
             /**
-             * @description The URL of the agent's icon in the ACP registry. Null for an agent
-             *     without one, such as an `[[acp_agents]]` config entry.
+             * @description The URL of the agent's icon: set on the `[[acp_agents]]` config entry,
+             *     else taken from the ACP registry index for its id, or null where
+             *     neither names one.
              */
             icon?: string | null;
             /** @description Stable id used as the model-id prefix. */
@@ -5446,6 +5447,8 @@ export interface components {
         /** @description An agent command, keyed by its stable registry identifier. */
         PortableAgentDto: {
             command: string[];
+            /** @description Optional icon URL configured on the agent. */
+            icon?: string | null;
             id: string;
         };
         /** @description Settings shared between machines. Worker locations never enter this payload. */

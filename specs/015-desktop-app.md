@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-02
+updated: 2026-12-03
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -3334,11 +3334,13 @@ content blocks that are not text.
   `::puts each model in the tab of the agent that runs it`,
   `::counts each agent's catalog on its tab`,
   `::sends the whole list, added row included, to that agent's endpoint`).
-- Each agent's tab shows its icon: the SVG bundled for it, else the registry
-  `icon` URL of `GET /v1/acp-agents`, else the first letter of its id. An image that
+- Each agent's tab shows its icon: the SVG bundled for it (Claude, Codex,
+  opencode, Gemini and Google Antigravity), else the `icon` URL of
+  `GET /v1/acp-agents`, else the first letter of its id. An image that
   fails to load hands over to the next source in that order, so a failed
-  bundled SVG tries the registry URL, and a failed URL leaves the letter
-  (`ui/src/features/agents/agent-icon.test.tsx::tries the registry URL when the bundled image fails, then the letter when it fails too`,
+  bundled SVG tries the icon URL, and a failed URL leaves the letter
+  (`ui/src/features/agents/agent-icon.test.tsx::bundles an icon for Claude, both opencode ids, Gemini and Antigravity`,
+  `ui/src/features/agents/agent-icon.test.tsx::tries the registry URL when the bundled image fails, then the letter when it fails too`,
   `ui/src/features/agents/agents-page.test.tsx::draws each agent's icon beside its tab, from the registry URL where nothing is bundled`).
   The webview's `img-src` adds `https://cdn.agentclientprotocol.com` and no
   other host

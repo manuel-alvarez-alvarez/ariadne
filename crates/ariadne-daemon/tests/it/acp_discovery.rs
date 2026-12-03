@@ -1882,3 +1882,46 @@ async fn a_registry_id_with_the_catalog_delimiter_is_rejected() {
     assert!(h.launcher.registry.command_of("my:agent").is_none());
     assert!(h.launcher.registry.command_of("my").is_none());
 }
+
+/// A configured `[[acp_agents]]` entry carries its own `icon` when set,
+/// falls back to the ACP registry index's `icon` when its id appears in the
+/// index (even if the index binary is not on `PATH`), and returns `null` for
+/// a blank icon on an unlisted id.
+#[tokio::test]
+async fn a_configured_agent_carries_its_own_icon_and_falls_back_to_the_index_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = stub_acp_agent(dir.path(), script());
+    let path = agent.path_with(&["goose"]);
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let agy_icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg";
+    let custom_goose_icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/gemini.svg";
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[[acp_agents]]\nid = \"custom-icon\"\ncommand = [{bin:?}]\nicon = {agy_icon:?}\n\n\
+             [[acp_agents]]\nid = \"antigravity-acp\"\ncommand = [{bin:?}]\n\n\
+             [[acp_agents]]\nid = \"goose\"\ncommand = [{bin:?}]\nicon = {custom_goose_icon:?}\n\n\
+             [[acp_agents]]\nid = \"blank-icon\"\ncommand = [{bin:?}]\nicon = \"   \"\n",
+            bin = agent.bin
+        ),
+    )
+    .unwrap();
+    let h = settled(harness().home(home).agents_on_path(path), "antigravity-acp").await;
+
+    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
+    let by_id = |id: &str| {
+        agents
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap_or_else(|| panic!("missing agent {id}: {agents:#?}"))
+    };
+    assert_eq!(by_id("custom-icon")["source"], "config");
+    assert_eq!(by_id("custom-icon")["icon"], agy_icon);
+    assert_eq!(by_id("antigravity-acp")["source"], "config");
+    assert_eq!(by_id("antigravity-acp")["icon"], agy_icon);
+    assert_eq!(by_id("goose")["source"], "config");
+    assert_eq!(by_id("goose")["icon"], custom_goose_icon);
+    assert_eq!(by_id("blank-icon")["source"], "config");
+    assert!(by_id("blank-icon")["icon"].is_null());
+}

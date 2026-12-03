@@ -80,7 +80,8 @@ struct RegistryEntry {
     /// is never probed and never resolved, and its rejection carries this
     /// reason.
     refused: Option<String>,
-    /// The registry's icon URL for the agent; none for a configured entry.
+    /// The icon URL for the agent: configured on `[[acp_agents]]`, else the
+    /// ACP registry index's URL for its id, if any.
     icon: Option<String>,
 }
 
@@ -261,11 +262,19 @@ impl AgentRegistry {
         // discovered agent stands: the user's command is the one to run.
         // Every other id is kept by the first entry that holds it, in
         // configuration order.
+        let index_icons = acp_index::icons(index);
         let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
         for agent in custom {
             let refused = refusal(&agent.id, &taken);
             taken.insert(agent.id.clone());
             let replaces = refused.is_none();
+            let icon = agent
+                .icon
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .or_else(|| index_icons.get(&agent.id).cloned());
             let entry = RegistryEntry {
                 id: agent.id.clone(),
                 command: agent.command.clone(),
@@ -274,7 +283,7 @@ impl AgentRegistry {
                 named_by_package: false,
                 unproven_package: None,
                 refused,
-                icon: None,
+                icon,
             };
             let discovered = entries
                 .iter_mut()

@@ -22,8 +22,8 @@ describe("AgentIcon", () => {
     )
   })
 
-  it("bundles an icon for Claude, both opencode ids and Gemini", () => {
-    for (const id of ["claude-acp", "opencode", "opencode-v2", "gemini"]) {
+  it("bundles an icon for Claude, both opencode ids, Gemini and Antigravity", () => {
+    for (const id of ["claude-acp", "opencode", "opencode-v2", "gemini", "antigravity-acp"]) {
       const { container, unmount } = render(<AgentIcon agentId={id} />)
       expect(container.querySelector("img")?.getAttribute("src")).toMatch(/^\/agent-icons\//)
       unmount()
