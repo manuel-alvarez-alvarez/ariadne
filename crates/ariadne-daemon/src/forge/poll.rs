@@ -264,7 +264,9 @@ pub fn start(
     };
     let mut urls = webhook_url.subscribe();
     let mut events = events.subscribe();
+    let loop_store = store.clone();
     tokio::spawn(async move {
+        crate::watchdog::typed::guard(loop_store, "forge_reconcile", async move {
         let mut workers = HashMap::new();
         let mut public_url = urls.borrow_and_update().clone();
         reconcile(&store, &cfg, timeouts, &mut workers, &public_url, &handoff).await;
@@ -312,6 +314,7 @@ pub fn start(
                 }
             }
         }
+        }).await;
     });
     ForgePoll {
         commands,
@@ -331,13 +334,18 @@ async fn reconcile(
 ) {
     match store.list_repositories().await {
         Ok(repositories) => {
+            crate::watchdog::typed::background(store, "forge_reconcile", None).await;
             let ids: HashSet<_> = repositories.iter().map(|r| r.id.clone()).collect();
             workers.retain(|id, _| ids.contains(id));
             for repo in repositories {
                 sync(store, cfg, timeouts, workers, &repo.id, public_url, handoff).await;
             }
         }
-        Err(error) => warn!(%error, "cannot reconcile forge fetches"),
+        Err(error) => {
+            warn!(incident="background_loop_failed", %error, "cannot reconcile forge fetches");
+            crate::watchdog::typed::background(store, "forge_reconcile", Some(error.to_string()))
+                .await;
+        }
     }
 }
 
@@ -377,7 +385,7 @@ async fn sync(
                 && let Err(error) =
                     super::hooks::reconcile(store, cfg, row, &Public::default()).await
             {
-                warn!(%error, repository = id, "cannot remove forge hook");
+                warn!(incident="hook_reconcile_error", %error, repository = id, "cannot remove forge hook");
             }
         }
         // With the integration off nothing reads the forge for its
@@ -453,7 +461,7 @@ async fn sync(
         match super::hooks::reconcile(store, cfg, fresh, public_url).await {
             Ok(current) => row = current,
             Err(error) => {
-                warn!(%error, repository = id, "cannot reconcile forge hook");
+                warn!(incident="hook_reconcile_error", %error, repository = id, "cannot reconcile forge hook");
                 return;
             }
         }
@@ -534,7 +542,9 @@ async fn retry_hook(store: &Store, cfg: &Arc<Config>, handoff: &Handoff, id: &st
             }
         }
         Ok(_) => {}
-        Err(error) => warn!(%error, repository = id, "cannot retry forge hook"),
+        Err(error) => {
+            warn!(incident="hook_reconcile_error", %error, repository = id, "cannot retry forge hook")
+        }
     }
 }
 

@@ -694,3 +694,214 @@ async fn an_encoded_webhook_repository_keeps_its_subject_before_extraction() {
         assert_eq!(rows[0].count, count);
     }
 }
+
+async fn existing_far_failures(start_enabled: bool) {
+    let h = harness()
+        .timeouts(ariadne_daemon::timeouts::Timeouts {
+            watchdog_infrastructure_wait: RUNS_OUT,
+            ..Default::default()
+        })
+        .await;
+    let cast = h.cast().await;
+    h.task_runs_on_host(&cast.task, "worker").await;
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        h.dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tasks SET host_unreachable=1 WHERE id=?")
+        .bind(&cast.task.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO source_task_references (id,goal_id,repo_id,host,worker_id,cache,stale,created_at,updated_at) VALUES ('old-reference',?,?, 'source-worker','remote',?,1,'now','now')").bind(&cast.goal.id).bind(&cast.repo.id).bind(json!({"title":"Reference", "description":"Existing far task", "status":"pending", "branch":"reference", "step":null}).to_string()).execute(&pool).await.unwrap();
+    if start_enabled {
+        h.store
+            .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+            .await
+            .unwrap();
+    }
+    h.state.hosts.start();
+    if !start_enabled {
+        h.store
+            .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+            .await
+            .unwrap();
+    }
+    eventually(TIMEOUT, "both existing far failures", async || {
+        h.store
+            .watchdog_incidents(None, Some("far_host_unreachable"), 100)
+            .await
+            .unwrap()
+            .len()
+            == 2
+    })
+    .await;
+    let rows = h
+        .store
+        .watchdog_incidents(None, Some("far_host_unreachable"), 100)
+        .await
+        .unwrap();
+    for id in ["worker", "source-worker"] {
+        let row = rows.iter().find(|row| row.subject["id"] == id).unwrap();
+        assert_eq!(row.subject["type"], "host");
+        assert_eq!(row.evidence["host_unreachable"], true);
+    }
+    sqlx::query("UPDATE tasks SET host_unreachable=0 WHERE id=?")
+        .bind(&cast.task.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE source_task_references SET stale=0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "existing far failures to close", async || {
+        h.store
+            .watchdog_incidents(None, Some("far_host_unreachable"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+    for row in rows {
+        assert_eq!(
+            h.store.watchdog_incident(&row.id).await.unwrap().state,
+            "closed"
+        );
+    }
+    h.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn existing_far_failures_open_at_detector_startup() {
+    existing_far_failures(true).await;
+}
+
+#[tokio::test]
+async fn existing_far_failures_open_when_the_watchdog_is_enabled() {
+    existing_far_failures(false).await;
+}
+
+#[tokio::test]
+async fn a_forge_reconcile_pass_failure_ends_after_recovery() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        h.dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE repositories RENAME TO held_repositories")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let poll = ariadne_daemon::forge::poll::start(
+        h.store.clone(),
+        h.launcher.cfg.clone(),
+        &h.bus,
+        h.launcher.live.clone(),
+        Default::default(),
+    );
+    eventually(TIMEOUT, "the forge reconciliation failure", async || {
+        h.store
+            .watchdog_incidents(None, Some("background_loop_failed"), 100)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.subject["id"] == "forge_reconcile")
+    })
+    .await;
+    let row = h
+        .store
+        .watchdog_incidents(None, Some("background_loop_failed"), 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.subject["id"] == "forge_reconcile")
+        .unwrap();
+    assert!(
+        row.evidence["error"]
+            .as_str()
+            .unwrap()
+            .contains("repositories")
+    );
+    sqlx::query("ALTER TABLE held_repositories RENAME TO repositories")
+        .execute(&pool)
+        .await
+        .unwrap();
+    poll.webhook_url().set(Some("https://hooks.example".into()));
+    eventually(TIMEOUT, "forge reconciliation recovery", async || {
+        h.store.watchdog_incident(&row.id).await.unwrap().state == "closed"
+    })
+    .await;
+    drop(poll);
+    eventually(TIMEOUT, "forge reconciliation termination", async || {
+        h.store
+            .watchdog_incidents(None, Some("background_loop_failed"), 100)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.subject["id"] == "forge_reconcile")
+    })
+    .await;
+}
+
+#[derive(Clone)]
+struct IncidentLogs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for IncidentLogs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_hook_failure_caller_marks_its_warning_as_typed() {
+    let logs = IncidentLogs(Default::default());
+    let writer = logs.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.toml"),
+        "webhook_public_url = \"https://hooks.example\"\n",
+    )
+    .unwrap();
+    let h = harness().home(home.path().to_path_buf()).await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let repo = h.repository(&h.git_repo("marked-hooks")).await;
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        h.dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("CREATE TRIGGER refuse_hook BEFORE UPDATE OF webhook_secret ON forge_integrations BEGIN SELECT RAISE(FAIL,'hook write refused'); END").execute(&pool).await.unwrap();
+    with_forge(&h, &repo).await;
+    eventually(TIMEOUT, "the hook caller warning", async || {
+        String::from_utf8_lossy(&logs.0.lock().unwrap()).contains("cannot reconcile forge hook")
+    })
+    .await;
+    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let line = output
+        .lines()
+        .find(|line| line.contains("cannot reconcile forge hook"))
+        .unwrap();
+    assert!(line.contains("incident=\"hook_reconcile_error\""), "{line}");
+}

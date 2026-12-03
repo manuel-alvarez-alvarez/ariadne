@@ -118,6 +118,28 @@ impl Detector {
         if !self.store.watchdog_enabled() {
             return;
         }
+        let unreachable = match self.store.watchdog_unreachable_hosts().await {
+            Ok(hosts) => hosts,
+            Err(error) => {
+                self.store
+                    .watchdog_incident_code_error(Some(error.to_string()));
+                return;
+            }
+        };
+        for host in &unreachable {
+            tracing::warn!(
+                incident = "far_host_unreachable",
+                host,
+                "far host unreachable"
+            );
+            observation(
+                &self.store,
+                "far_host_unreachable",
+                subject("host", host),
+                Some(json!({"host_unreachable":true})),
+            )
+            .await;
+        }
         match self
             .store
             .watchdog_incidents(None, Some("far_host_unreachable"), i64::MAX)
@@ -126,15 +148,8 @@ impl Detector {
             Ok(rows) => {
                 for row in rows {
                     let host = row.subject["id"].as_str().unwrap_or_default();
-                    match self.store.watchdog_host_unreachable(host).await {
-                        Ok(false) => {
-                            observation(&self.store, "far_host_unreachable", row.subject, None)
-                                .await
-                        }
-                        Ok(true) => {}
-                        Err(error) => self
-                            .store
-                            .watchdog_incident_code_error(Some(error.to_string())),
+                    if !unreachable.iter().any(|name| name == host) {
+                        observation(&self.store, "far_host_unreachable", row.subject, None).await;
                     }
                 }
             }

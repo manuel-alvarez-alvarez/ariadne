@@ -16,6 +16,12 @@ impl Store {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// Hosts with an unreachable task or stale source reference, including preexisting state.
+    pub async fn watchdog_unreachable_hosts(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar("SELECT host FROM tasks WHERE host_unreachable=1 UNION SELECT host FROM source_task_references WHERE stale=1")
+            .fetch_all(self.r()).await?)
+    }
+
     /// Whether a task or a source reference still cannot reach this host.
     pub async fn watchdog_host_unreachable(&self, host: &str) -> Result<bool> {
         Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks WHERE host=? AND host_unreachable=1 UNION ALL SELECT 1 FROM source_task_references WHERE host=? AND stale=1)")
