@@ -90,6 +90,10 @@ async fn console_input_reaches_the_watchdog_and_its_trajectory() {
         },
     )
     .await;
+    let prompt = h.prompts_to(&session).join("\n");
+    assert!(prompt.contains("You watch the work of this daemon as its watchdog."));
+    assert!(prompt.contains("- supervision:"));
+    assert!(prompt.contains("Read a task with `get_task` and its `task_id`."));
 }
 
 #[tokio::test]
