@@ -17,6 +17,7 @@ import { useSettingsStore } from "@/stores/settings"
 
 export function WatchdogPage() {
   const picked = usePickedHost()
+  const client = useQueryClient()
   const [search, setSearch] = useSearchParams()
   const previousHost = useRef<Host | null>(null)
   const sessions = useRef(new Map<Host, Set<string>>())
@@ -31,11 +32,15 @@ export function WatchdogPage() {
     previousHost.current = picked
     if (!old || old === picked || hostOf(search) !== old) return
     const session = search.get("session")
-    if (!session || !sessions.current.get(old)?.has(session)) return
+    if (!session) return
+    // Until the old setting resolves, the panel's session cannot be identified.
+    // Close it so a reloaded watchdog console cannot remain on the old host.
+    const settingKnown = client.getQueryData(qk.watchdog.setting(old)) !== undefined
+    if (settingKnown && !sessions.current.get(old)?.has(session)) return
     const next = new URLSearchParams(search)
     for (const key of ["session", "host", "tab", "focus", "incident"]) next.delete(key)
     setSearch(next, { replace: true })
-  }, [picked, search, setSearch])
+  }, [client, picked, search, setSearch])
   const host = picked
   return (
     <div className="flex flex-col gap-4">

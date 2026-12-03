@@ -470,3 +470,39 @@ it("keeps an unrelated session panel when the user selects another host", async 
   expect(screen.getByRole("textbox", { name: "Message the agent" })).toBeTruthy()
   expect(location.url).toContain("session=other")
 })
+
+it("closes a reloaded watchdog console when the host changes before settings load", async () => {
+  stubEventSource()
+  const id = "watchdog-local"
+  stubHosts({
+    local: {
+      [`/v1/sessions/${id}`]: aSession({ id, goal_id: null, task_id: null, status: "idle" }),
+      [`/v1/sessions/${id}/questions`]: [],
+    },
+    box: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  const user = userEvent.setup({ delay: null })
+  const { location } = renderScreen(
+    <>
+      <HostPicker />
+      <WatchdogPage />
+      <DetailPanels />
+    </>,
+    { route: `/watchdog?session=${id}&tab=terminal` },
+  )
+  await screen.findByRole("textbox", { name: "Message the agent" })
+  await user.click(await screen.findByRole("button", { name: "Host" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: /box/ }))
+  await screen.findByText("Watchdog on box")
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Message the agent" })).toBeNull(),
+  )
+  expect(location.url).not.toContain("session=")
+})
