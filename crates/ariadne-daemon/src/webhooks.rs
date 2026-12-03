@@ -149,16 +149,10 @@ struct Ingress {
 // Observe the response outside extraction, which can refuse the body first.
 async fn record_refusal(
     State(store): State<Store>,
+    Path(id): Path<String>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let id = request
-        .uri()
-        .path()
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .to_owned();
     let response = next.run(request).await;
     if matches!(
         response.status(),

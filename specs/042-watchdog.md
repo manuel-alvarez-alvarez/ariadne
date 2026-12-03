@@ -1060,7 +1060,8 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 9a: Typed incidents
 
-- Rule 91, refused webhooks: `watchdog_incidents.rs::a_refused_webhook_records_its_repository_or_the_daemon`.
+- Rule 91, refused webhooks: `watchdog_incidents.rs::a_refused_webhook_records_its_repository_or_the_daemon`
+  and `::an_encoded_webhook_repository_keeps_its_subject_before_extraction`.
 - Rule 91, forge rate limits: `watchdog_incidents.rs::a_forge_rate_limit_opens_and_a_good_fetch_ends_it`.
 - Rules 91 to 93, host and tunnel states: `watchdog_incidents.rs::host_and_tunnel_incidents_follow_their_states`
   and `::a_short_host_reconnect_records_nothing`.

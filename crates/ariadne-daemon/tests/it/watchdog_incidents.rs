@@ -649,3 +649,48 @@ async fn a_hook_reconcile_error_ends_after_the_next_good_reconcile() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_encoded_webhook_repository_keeps_its_subject_before_extraction() {
+    use ariadne_daemon::webhooks::WebhookListen;
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let repo = h.repository(&h.git_repo("encoded-webhook")).await;
+    let encoded = format!("%{:02X}{}", repo.id.as_bytes()[0], &repo.id[1..]);
+    let listen = WebhookListen::bind(&h.launcher.cfg, h.store.clone(), h.state.forge_poll.clone())
+        .await
+        .unwrap();
+    let client = reqwest::Client::new();
+    for (count, body, status) in [
+        (1, b"{}".to_vec(), reqwest::StatusCode::UNAUTHORIZED),
+        (
+            2,
+            vec![b'x'; 1024 * 1024 + 1],
+            reqwest::StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ] {
+        let response = client
+            .post(format!(
+                "http://{}/webhooks/github/{encoded}",
+                listen.address()
+            ))
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        let rows = h
+            .store
+            .watchdog_incidents(None, Some("webhook_refused"), 100)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].subject["type"], "repository");
+        assert_eq!(rows[0].subject["id"], repo.id);
+        assert_eq!(rows[0].evidence["status"], status.as_u16());
+        assert_eq!(rows[0].count, count);
+    }
+}
