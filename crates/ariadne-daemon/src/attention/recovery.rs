@@ -208,12 +208,18 @@ async fn pull_request_given_up_items(store: &Store) -> Result<Vec<AttentionItemD
             let label = match seat {
                 Seat::Reviewer => "reviewer",
                 Seat::Keeper => "keeper",
-                _ => unreachable!("only reviewer and keeper marks reach recovery"),
+                Seat::Watchdog => unreachable!("the watchdog producer owns watchdog recovery"),
+                Seat::Orchestrator | Seat::Agent => {
+                    unreachable!("only reviewer and keeper marks reach recovery")
+                }
             };
             let id = match seat {
                 Seat::Reviewer => format!("recovery:unknown:pull_request:{}", pull.id),
                 Seat::Keeper => format!("recovery:unknown:pull_request:keeper:{}", pull.id),
-                _ => unreachable!("only reviewer and keeper marks reach recovery"),
+                Seat::Watchdog => unreachable!("the watchdog producer owns watchdog recovery"),
+                Seat::Orchestrator | Seat::Agent => {
+                    unreachable!("only reviewer and keeper marks reach recovery")
+                }
             };
             items.push(AttentionItemDto {
                 occurrence: String::new(),
@@ -275,6 +281,9 @@ async fn quota_items(store: &Store, launcher: &Launcher) -> Result<Vec<Attention
             .clone()
             .unwrap_or_else(|| session.created_at.clone());
         let label = match (&session.task_id, session.seat()) {
+            (_, Some(Seat::Watchdog)) => {
+                unreachable!("the watchdog producer owns watchdog recovery")
+            }
             (Some(task_id), _) => format!("{task_id} ({} switch(es))", block.switches),
             (None, Some(Seat::Reviewer)) => format!("reviewer ({} switch(es))", block.switches),
             (None, Some(Seat::Keeper)) => format!("keeper ({} switch(es))", block.switches),

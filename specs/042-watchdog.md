@@ -948,6 +948,8 @@ Each test that is not built is marked `(unbuilt)`
 - Rule 2, the events of the session: `watchdog_session.rs::a_start_and_an_end_publish_watchdog_updated`.
 - Rule 37: `watchdog_session.rs::turning_the_switch_off_closes_each_incident_as_switched_off_and_keeps_its_disposition`.
 
+- A pending pin keeps quiet recovery active: `watchdog_recovery.rs::a_pending_model_change_does_not_suspend_quiet_recovery`
+  and `::a_pending_effort_change_does_not_suspend_quiet_recovery`.
 - The fixed recovery rules: `watchdog_recovery.rs::a_wedged_watchdog_is_relaunched_three_times_then_one_item`
   and `::an_exhausted_watchdog_moves_by_the_ladder_and_names_both_models`.
 - Named-host attach: `crates/ariadne-cli/tests/watchdog.rs::attach_reads_the_selected_hosts_watchdog`.

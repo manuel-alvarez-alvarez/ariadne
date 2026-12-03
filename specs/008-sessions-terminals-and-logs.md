@@ -52,7 +52,9 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 8. Resume revives the same row and conversation, using the repository checkout when its worktree is absent.
    A watchdog resumes in its own directory (042 rule 30).
    Place selection and old-process cleanup follow 021 rule 17.
-9. A session without an agent conversation cannot resume, and a cancelled goal session cannot revive.
+9. A session without an agent conversation cannot resume, except a watchdog starts a fresh conversation in the same row.
+   `watchdog_session.rs::a_console_resume_without_a_conversation_starts_a_fresh_agent_in_the_same_row` proves this exception.
+   A cancelled goal session cannot revive.
 10. `GET /v1/sessions/{id}/console` and `GET /v1/sessions/{id}/console/stream` are gone: each answers `404`, also for a session on a remote host, which the source answers without asking the worker, and the OpenAPI document lists neither.
 11. A session's turns are read through the trajectory (040), and its stored events through `GET /v1/events` (012).
 12. `POST /v1/sessions/{id}/console/input` sends or queues one prompt and answers a pending permission request.

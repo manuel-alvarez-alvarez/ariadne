@@ -160,3 +160,57 @@ async fn an_exhausted_watchdog_moves_by_the_ladder_and_names_both_models() {
         "{text}"
     );
 }
+
+async fn pending_pin_keeps_quiet_recovery(model: &str, effort: Option<&str>) {
+    let h = harness().await;
+    let mut script = acp::script();
+    script["stored_sessions"] = json!(["stub-session"]);
+    script["prompts"] = json!([{"wait_for":h.at("release").display().to_string(),
+        "updates":[],"stop_reason":"end_turn"}]);
+    h.agent.reprogram(script);
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:test-model"), None)
+        .await
+        .unwrap();
+    let session = h
+        .launcher
+        .spawn_watchdog_session(AgentPin {
+            model: "stub:test-model".into(),
+            effort: None,
+        })
+        .await
+        .unwrap();
+    h.launcher
+        .acp
+        .send_prompt(&session.id, "Hold this turn.".into())
+        .unwrap();
+    eventually(TIMEOUT, "the watchdog to hold its turn", async || {
+        h.at("release.reached").exists()
+    })
+    .await;
+    h.store
+        .update_watchdog_setting(None, Some(model), effort)
+        .await
+        .unwrap();
+    h.launched_ago(&session, QUIET_RELAUNCH_SECS + 60).await;
+    let before = h.launched_at(&session).await;
+    let tx = scheduler::start(h.store.clone(), h.launcher.clone(), false, h.timeouts);
+    pass(&tx).await;
+    let resumed = h.store.get_session(&session.id).await.unwrap();
+    assert_ne!(
+        resumed.launched_at, before,
+        "a pending pin must not suppress a quiet relaunch"
+    );
+    assert_eq!(resumed.model, "stub:test-model");
+    assert_eq!(resumed.effort, None);
+}
+
+#[tokio::test]
+async fn a_pending_model_change_does_not_suspend_quiet_recovery() {
+    pending_pin_keeps_quiet_recovery("stub:next-model", None).await;
+}
+
+#[tokio::test]
+async fn a_pending_effort_change_does_not_suspend_quiet_recovery() {
+    pending_pin_keeps_quiet_recovery("stub:test-model", Some("high")).await;
+}

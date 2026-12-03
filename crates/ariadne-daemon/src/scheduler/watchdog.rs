@@ -71,10 +71,7 @@ impl super::Scheduler {
                 p["model"] != desired.model || p["effort"] != serde_json::json!(desired.effort)
             });
         let stopped = crate::watchdog::stopped(&session, &events);
-        if pin_changed {
-            if self.launcher.acp.in_turn(&session.id).await == Some(true) {
-                return Ok(());
-            }
+        if pin_changed && self.launcher.acp.owes_turn(&session.id).await != Some(true) {
             let next = self
                 .launcher
                 .switch_session(

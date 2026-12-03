@@ -147,6 +147,7 @@ impl Launcher {
             let pull = self.pull_view(pull_request_id).await?;
             return match seat {
                 Seat::Keeper => self.keeper_skills(&pull).await,
+                Seat::Watchdog => anyhow::bail!("a watchdog has no pull request"),
                 _ => self.review_skills(&pull).await,
             };
         }
@@ -376,6 +377,7 @@ impl Launcher {
                 permission_mode,
                 orchestrated_goal: match (session.seat(), &session.pull_request_id) {
                     (Some(Seat::Orchestrator), None) => session.goal_id.clone(),
+                    (Some(Seat::Watchdog), _) => None,
                     _ => None,
                 },
             })
@@ -1133,7 +1135,9 @@ impl Launcher {
         let plan = match old.seat() {
             None => anyhow::bail!("session has no seat"),
             Some(Seat::Orchestrator) => self.orchestrator_switch(&old).await?,
-            Some(_) if old.pull_request_id.is_some() => self.pull_request_switch(&old).await?,
+            Some(Seat::Agent | Seat::Reviewer | Seat::Keeper) if old.pull_request_id.is_some() => {
+                self.pull_request_switch(&old).await?
+            }
             Some(Seat::Agent) => self.agent_switch(&old).await?,
             Some(Seat::Watchdog) => SwitchPlan {
                 worktree: None,
@@ -1206,6 +1210,8 @@ impl Launcher {
     /// A review session has no seat pin to move.
     async fn move_seat_pin(&self, old: &AgentSession, pin: &AgentPin) -> Result<()> {
         match (old.seat(), &old.task_agent_id, &old.goal_id) {
+            // Automatic recovery must preserve the user's watchdog setting.
+            (Some(Seat::Watchdog), _, _) => {}
             (Some(Seat::Orchestrator), _, Some(goal_id)) => {
                 self.store.set_goal_pin(goal_id, pin).await?;
             }
@@ -1225,6 +1231,8 @@ impl Launcher {
             return Ok(None);
         }
         match session.seat() {
+            // The watchdog waits for the daemon or the user between turns.
+            Some(Seat::Watchdog) => Ok(None),
             Some(Seat::Orchestrator) => {
                 let goal = self.store.session_goal(session).await?;
                 let template = prompts::template_for(PromptKind::OrchestratorResume);
@@ -1259,7 +1267,7 @@ impl Launcher {
                 };
                 Ok(Some((text, PromptKind::AgentResume)))
             }
-            _ => Ok(None),
+            None | Some(Seat::Reviewer | Seat::Keeper) => Ok(None),
         }
     }
 
@@ -1854,7 +1862,8 @@ impl Launcher {
                     .set_pull_request_keeper_given_up(&pull.id, false)
                     .await
             }
-            _ => Ok(()),
+            Seat::Watchdog => anyhow::bail!("a watchdog has no pull request"),
+            Seat::Orchestrator | Seat::Agent => Ok(()),
         };
         Err(anyhow!(
             "pull request {} names a head branch git refuses as a ref: {:?}",
@@ -2277,12 +2286,14 @@ impl Launcher {
             .collect();
         worktrees.push(match seat {
             Seat::Keeper => self.keeper_worktree_path(pull_request_id),
+            Seat::Watchdog => anyhow::bail!("a watchdog has no pull request"),
             _ => self.pull_request_worktree_path(pull_request_id),
         });
         worktrees.sort();
         worktrees.dedup();
         let keeper_branch = match seat {
             Seat::Keeper => Some(self.keeper_branch(pull_request_id)),
+            Seat::Watchdog => anyhow::bail!("a watchdog has no pull request"),
             _ => None,
         };
         // Computed once, whether or not a worktree still exists: a branch
@@ -2332,6 +2343,7 @@ impl Launcher {
             .await?;
         let repo = self.store.get_repository(&pull.repository_id).await?;
         let (worktree, briefing) = match old.seat() {
+            Some(Seat::Watchdog) => anyhow::bail!("a watchdog has no pull request"),
             Some(Seat::Keeper) => {
                 let (worktree, branch) = self.keeper_worktree(&pull, &repo).await?;
                 let briefing = self
