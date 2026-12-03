@@ -128,4 +128,3 @@ CREATE TRIGGER delete_goal_execution AFTER DELETE ON goals BEGIN
     DELETE FROM tasks WHERE goal_id = OLD.id AND
         id NOT IN (SELECT task_id FROM remote_task_contexts);
 END;
-
