@@ -1977,9 +1977,34 @@ flaky_test! {
         })
         .await;
 
-        tokio::time::sleep(QUIET).await;
+        // A later goal's repeat proves that an interval has passed. Flush a
+        // wake for this goal after that repeat to prove its own pass ran.
+        w.agent.reprogram(common::acp::script());
+        let repo = w.store.list_goal_repositories(&w.goal.id).await.unwrap().remove(0);
+        let control_goal = w.goal_on(&repo, test_pin()).await;
+        let control_task = w.task_on(&control_goal, &repo, "control", test_pin()).await;
+        let control_goal = w.activate(&control_goal).await;
+        let control_orchestrator = w.orchestrator_session(&control_goal).await;
+        w.agent_runs(&control_orchestrator).await;
+        w.set_status(&control_orchestrator, SessionStatus::Idle).await;
+        w.advance_to(&control_task, "merge").await;
+        w.store
+            .transition_task(&control_task.id, TaskStatus::Finished, Actor::Agent, None, Some("cafe1234"))
+            .await
+            .unwrap();
+        eventually(TIMEOUT, "the later goal to receive a repeat", async || {
+            w.done_messages(&control_orchestrator) >= 2
+        })
+        .await;
+        _sched.goal(&w.goal);
+        _sched.flush().await;
+        assert_eq!(w.session_status(&orchestrator).await, SessionStatus::Running);
         assert_eq!(w.done_messages(&orchestrator), 1);
-        assert!(w.needs_attention().await.items.is_empty());
+        assert!(w.needs_attention().await.items.iter().all(|item| {
+            item.target != ariadne_api::attention::AttentionTarget::Goal {
+                goal_id: w.goal.id.clone(),
+            }
+        }));
     }
 }
 
