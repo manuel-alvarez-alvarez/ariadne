@@ -11,13 +11,13 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_policy.rs
   - crates/ariadne-daemon/tests/it/watchdog_recovery.rs
   - crates/ariadne-daemon/tests/it/watchdog_read.rs
-  - crates/ariadne-daemon/tests/it/watchdog_actions.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/watchdog_actions.rs
   - crates/ariadne-daemon/tests/it/watchdog_renewal.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_questions.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_incidents.rs (unbuilt)
-  - crates/ariadne-daemon/src/watchdog/limits.rs (unbuilt)
+  - crates/ariadne-daemon/src/watchdog/limits.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-cli/src/commands/watchdog.rs
   - crates/ariadne-cli/tests/watchdog.rs
@@ -958,29 +958,29 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 4
 
-- Rules 38 to 41: `watchdog_actions.rs::untold_incidents_go_out_in_one_prompt_when_the_watchdog_is_idle` (unbuilt),
-  `::a_prompt_carries_twenty_incidents_at_most` (unbuilt),
-  `::a_refused_prompt_leaves_its_incidents_open` (unbuilt),
-  `::agent_log_and_forge_text_is_fenced_as_data` (unbuilt)
-  and `::a_fold_of_a_told_incident_tells_nothing` (unbuilt).
-- Rule 42: `mcp.rs::the_watchdog_seat_lists_its_tools_and_no_others` (unbuilt).
-- Rules 43 to 45: `tools.rs::the_incident_tools_call_their_routes` (unbuilt)
-  and `watchdog_actions.rs::a_raised_incident_becomes_one_item` (unbuilt).
-- Rules 46 to 49: `watchdog_actions.rs::an_action_route_refuses_every_caller_but_the_watchdog` (unbuilt),
-  `::a_sent_text_names_the_watchdog_and_says_no_reply_is_possible` (unbuilt),
-  `::a_relaunch_resumes_the_session_on_its_conversation` (unbuilt)
-  and `::a_switch_moves_the_session_and_refuses_default` (unbuilt).
-- Rule 46a: `watchdog_actions.rs::each_tool_route_answers_its_contract_and_its_refusals` (unbuilt)
-  and `tools.rs::each_watchdog_tool_calls_its_route` (unbuilt).
-- Rule 50: `watchdog_actions.rs::the_watchdog_fails_retries_and_cancels_a_task_as_its_own_actor` (unbuilt).
-- Rule 51: `watchdog_actions.rs::a_far_task_is_refused_with_its_host` (unbuilt).
-- Rules 52 to 54: `watchdog_actions.rs::a_call_past_the_limit_is_refused_and_names_it` (unbuilt)
-  and `::progress_starts_the_count_again` (unbuilt).
-- Rule 52: `watchdog_actions.rs::each_limit_counts_on_its_subject` (unbuilt),
-  `::the_window_limits_count_one_hour` (unbuilt)
-  and `::the_read_tools_have_no_limit` (unbuilt).
-- Rule 106: `watchdog/limits.rs::tests::each_fixed_number_has_its_value` (unbuilt) pins each value of the table. The test of the rule that each row names proves its effect.
-- Rule 55: `watchdog_actions.rs::each_action_is_counted_by_its_outcome` (unbuilt).
+- Rules 38 to 41: `watchdog_actions.rs::untold_incidents_go_out_in_one_prompt_when_the_watchdog_is_idle`
+  proves batching, untrusted evidence and no repeat on a fold.
+  `::a_prompt_carries_twenty_incidents_at_most` proves the batch limit.
+  `acp.rs::tests::a_refused_prompt_leaves_its_incidents_open` proves a refused hand-off keeps the rows available.
+- Rule 42: `mcp.rs::the_watchdog_seat_is_told_its_seat_and_no_id` checks the complete tool list.
+- Rules 43 to 45: `watchdog_actions.rs::a_raised_incident_becomes_one_item`
+  and `::each_tool_route_answers_its_contract_and_its_refusals`.
+- Rules 46 to 49: `watchdog_actions.rs::an_action_route_refuses_every_caller_but_the_watchdog`,
+  `::a_sent_text_names_the_watchdog_and_says_no_reply_is_possible`,
+  `::a_relaunch_resumes_the_session_on_its_conversation`
+  and `::a_switch_moves_the_session_and_refuses_default`.
+- Rule 46a: `watchdog_actions.rs::each_tool_route_answers_its_contract_and_its_refusals`
+  and `tools.rs::tests::each_watchdog_tool_calls_its_route`.
+- Rule 50: `watchdog_actions.rs::the_watchdog_fails_retries_and_cancels_a_task_as_its_own_actor`.
+- Rule 51: `watchdog_actions.rs::a_far_task_is_refused_with_its_host` covers tasks and sessions.
+- Rules 52 to 54: `watchdog_actions.rs::a_call_past_the_limit_is_refused_and_names_it`,
+  `::progress_starts_the_count_again`, `::each_limit_counts_on_its_subject`,
+  `::the_action_limit_survives_a_restart_and_two_store_handles`
+  and `::the_read_tools_have_no_limit`.
+- Rule 106, the action limits of this task: `watchdog/limits.rs::tests::each_fixed_number_has_its_value`.
+  The tests of later tasks prove their own numbers and window limits.
+- Rule 11: `watchdog_actions.rs::a_refused_incident_action_keeps_the_incident_subject`.
+- Rule 55: `watchdog_actions.rs::each_action_is_counted_by_its_outcome`.
 
 ### Task 5
 

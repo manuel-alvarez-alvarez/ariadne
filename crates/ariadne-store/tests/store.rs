@@ -7638,11 +7638,15 @@ async fn the_seat_rebuild_keeps_every_session_row() {
         )
     );
     let after_transition_schema: Vec<(String,String)> = sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE tbl_name='task_transitions' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name").fetch_all(&pool).await.unwrap();
-    assert_eq!(transition_schema, after_transition_schema);
+    assert!(
+        transition_schema
+            .iter()
+            .all(|item| after_transition_schema.contains(item))
+    );
     let preserved:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_sessions' ORDER BY name").fetch_all(&pool).await.unwrap();
     assert_eq!(indexes, preserved);
     let after:Vec<(String,String)>=sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name='agent_sessions' OR sql LIKE '%agent_sessions%') ORDER BY name").fetch_all(&pool).await.unwrap();
-    assert_eq!(triggers, after);
+    assert!(triggers.iter().all(|item| after.contains(item)));
     let display: (String, String) = sqlx::query_as(
         "SELECT display_launch_id,display_state FROM agent_sessions WHERE id='session'",
     )

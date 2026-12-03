@@ -41,6 +41,7 @@ mod tasks;
 mod terminal;
 mod trajectory;
 mod watchdog;
+mod watchdog_actions;
 mod watchdog_sessions;
 mod workflows;
 
@@ -165,6 +166,7 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
+        watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
         watchdog_sessions::get,
         watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
         health,
@@ -426,6 +428,35 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/permissions/ai",
             get(permissions::get).put(permissions::update),
+        )
+        .route(
+            "/v1/watchdog/incidents/{id}/resolve",
+            post(watchdog_actions::resolve),
+        )
+        .route(
+            "/v1/watchdog/incidents/{id}/raise",
+            post(watchdog_actions::raise),
+        )
+        .route(
+            "/v1/watchdog/sessions/{id}/send",
+            post(watchdog_actions::send),
+        )
+        .route(
+            "/v1/watchdog/sessions/{id}/relaunch",
+            post(watchdog_actions::relaunch),
+        )
+        .route(
+            "/v1/watchdog/sessions/{id}/switch",
+            post(watchdog_actions::switch),
+        )
+        .route("/v1/watchdog/tasks/{id}/fail", post(watchdog_actions::fail))
+        .route(
+            "/v1/watchdog/tasks/{id}/retry",
+            post(watchdog_actions::retry),
+        )
+        .route(
+            "/v1/watchdog/tasks/{id}/cancel",
+            post(watchdog_actions::cancel),
         )
         .route("/v1/watchdog/sessions/{id}", get(watchdog_sessions::get))
         .route("/v1/watchdog", get(watchdog::get).put(watchdog::update))
