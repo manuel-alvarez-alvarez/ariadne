@@ -414,9 +414,6 @@ async fn fetch_again(h: &Harness, stub: &StubForgeCli, repo: &str) {
     h.state.forge_poll.wake(repo);
     eventually(TIMEOUT, "the fetch", async || stub.fetches() > before).await;
     h.flush_scheduler().await;
-    // A wake queued during that fetch can start another round. Drain it before
-    // callers replace the forge script or inspect a route-only transition.
-    settle_request_fetches(h, stub).await;
 }
 
 /// Wake the scheduler about one request and wait for that pass to end.
@@ -1612,11 +1609,15 @@ async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recover
     } = kept_request(script_ready_for_head(&head)).await;
     h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
     fetch_again(&h, &stub, &repo).await;
+    settle_request_fetches(&h, &stub).await;
 
     let items = || async {
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
@@ -1668,11 +1669,15 @@ async fn a_successful_route_level_read_withdraws_readiness_when_mergeability_is_
     } = kept_request(script_ready_for_head(&head)).await;
     h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
     fetch_again(&h, &stub, &repo).await;
+    settle_request_fetches(&h, &stub).await;
 
     let items = || async {
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
@@ -1726,6 +1731,9 @@ async fn a_first_successful_route_level_read_creates_the_readiness_item_and_publ
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
