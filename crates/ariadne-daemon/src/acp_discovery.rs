@@ -511,6 +511,13 @@ impl AgentRegistry {
         self.entry_of(id).map(|entry| entry.command.clone())
     }
 
+    /// The resolved icon URL of one registry agent, by its stable id. `None`
+    /// where nothing in the registry holds the id, the entry was refused, or
+    /// it carries no icon URL.
+    pub(crate) fn icon_of(&self, id: &str) -> Option<String> {
+        self.entry_of(id).and_then(|entry| entry.icon)
+    }
+
     fn entry_of(&self, id: &str) -> Option<RegistryEntry> {
         self.entries
             .read()

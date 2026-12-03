@@ -44,7 +44,10 @@ skill says (017).
    all, the discovered ones first, each with the `source` it came from —
    `registry` or `config`. Each also carries an optional `icon`: the `icon`
    configured on an `[[acp_agents]]` entry, else the URL the index gives its
-   id, and null where neither names one. Ariadne installs nothing: the index is
+   id, and null where neither names one. `GET /v1/acp-agents/{id}/icon`
+   proxies only the HTTP(S) icon URL recorded for a known agent, verifying an
+   `image/*` response within 1 MiB and isolating it with a sandbox CSP and
+   `nosniff`. Ariadne installs nothing: the index is
    vendored as a snapshot
    (`crates/ariadne-daemon/acp-registry/`), and what exists here is whatever
    `PATH` answers for.
@@ -246,6 +249,10 @@ skill says (017).
   `icon` when its id appears in the index, and has a null `icon` for a blank
   value on an unlisted id
   (`acp_discovery.rs::a_configured_agent_carries_its_own_icon_and_falls_back_to_the_index_icon`).
+- `GET /v1/acp-agents/{id}/icon` proxies configured agent image bytes with a
+  sandbox CSP and `nosniff`, follows safe redirects, and refuses non-HTTP(S)
+  schemes, non-image responses, oversized bodies and unknown agents
+  (`acp_discovery.rs::the_icon_proxy_serves_configured_images_and_blocks_unsafe_upstreams`).
 
 - Refresh downloads the configured index and registers its installed agent
   (`acp_discovery.rs::refresh_downloads_the_configured_index_and_registers_its_installed_agent`).

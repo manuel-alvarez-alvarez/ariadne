@@ -281,6 +281,7 @@ export function PinPicker({
             <AgentIcon
               agentId={entry.agent_id}
               icon={icons.get(entry.agent_id)}
+              host={host}
               className="mt-0.5"
             />
           ) : null}
@@ -336,7 +337,7 @@ export function PinPicker({
     onPick: () => pickAgent(one),
     content: (
       <>
-        <AgentIcon agentId={one} icon={icons.get(one)} />
+        <AgentIcon agentId={one} icon={icons.get(one)} host={host} />
         <span data-slot="option-label" className="truncate">
           {one}
         </span>
@@ -371,7 +372,13 @@ export function PinPicker({
         }
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-          <TriggerLabel host={hosts ? host : null} model={pinned} effort={effort} icons={icons} />
+          <TriggerLabel
+            host={hosts ? host : null}
+            iconHost={host}
+            model={pinned}
+            effort={effort}
+            icons={icons}
+          />
         </span>
         <ChevronsUpDownIcon className="shrink-0 opacity-50" />
       </Popover.Trigger>
@@ -504,12 +511,15 @@ export function PinPicker({
  */
 function TriggerLabel({
   host,
+  iconHost,
   model,
   effort,
   icons,
 }: {
   /** The host to name before the model, or null where the picker offers none. */
   host: Host | null
+  /** The host whose daemon proxies external agent icons. */
+  iconHost: Host
   model: string
   effort: string
   icons: Map<string, string | null | undefined>
@@ -543,7 +553,7 @@ function TriggerLabel({
   return (
     <>
       {where}
-      <AgentIcon agentId={ref.agent} icon={icons.get(ref.agent)} />
+      <AgentIcon agentId={ref.agent} icon={icons.get(ref.agent)} host={iconHost} />
       <span className="truncate">
         <span className="font-mono">{ref.model}</span>
         {effort.length > 0 ? (

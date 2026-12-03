@@ -56,6 +56,41 @@
         }
       }
     },
+    "/v1/acp-agents/{id}/icon": {
+      "get": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "Proxy one agent's configured or registry icon image.",
+        "description": "The desktop webview's `img-src` allows no arbitrary external hosts so\nuntrusted Markdown cannot load remote images. This route fetches only\nthe URL recorded for a known agent in the registry, verifies that the\nupstream answers with an `image/*` content type within a size ceiling,\nand serves the bytes isolated with a sandbox CSP and `nosniff`.",
+        "operationId": "icon",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "the agent's registry id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the agent's icon image bytes"
+          },
+          "400": {
+            "description": "the agent's icon URL is not HTTP or HTTPS"
+          },
+          "404": {
+            "description": "agent or icon not found"
+          },
+          "502": {
+            "description": "upstream icon fetch failed or returned a non-image"
+          }
+        }
+      }
+    },
     "/v1/agents": {
       "get": {
         "tags": [

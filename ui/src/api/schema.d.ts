@@ -38,6 +38,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/acp-agents/{id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxy one agent's configured or registry icon image.
+         * @description The desktop webview's `img-src` allows no arbitrary external hosts so
+         *     untrusted Markdown cannot load remote images. This route fetches only
+         *     the URL recorded for a known agent in the registry, verifies that the
+         *     upstream answers with an `image/*` content type within a size ceiling,
+         *     and serves the bytes isolated with a sandbox CSP and `nosniff`.
+         */
+        get: operations["acp-agents_icon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents": {
         parameters: {
             query?: never;
@@ -7190,6 +7214,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AcpAgentDto"][];
                 };
+            };
+        };
+    };
+    "acp-agents_icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the agent's registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the agent's icon image bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the agent's icon URL is not HTTP or HTTPS */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description agent or icon not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description upstream icon fetch failed or returned a non-image */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
