@@ -16,13 +16,8 @@ pub(crate) async fn observation(
     subject: Value,
     evidence: Option<Value>,
 ) {
-    match store.watchdog_setting().await {
-        Ok(setting) if !setting.enabled => return,
-        Err(error) => {
-            store.watchdog_incident_code_error(Some(error.to_string()));
-            return;
-        }
-        _ => {}
+    if !store.watchdog_enabled() {
+        return;
     }
     let key = format!("{kind}:{}", subject["id"].as_str().unwrap_or_default());
     let result = match evidence {
@@ -120,14 +115,8 @@ impl Detector {
         self.tunnel = Some(tunnel);
     }
     async fn tick(&mut self) {
-        match self.store.watchdog_setting().await {
-            Ok(setting) if !setting.enabled => return,
-            Err(error) => {
-                self.store
-                    .watchdog_incident_code_error(Some(error.to_string()));
-                return;
-            }
-            _ => {}
+        if !self.store.watchdog_enabled() {
+            return;
         }
         match self
             .store

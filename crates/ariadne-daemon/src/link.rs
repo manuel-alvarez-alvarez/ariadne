@@ -223,6 +223,7 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
             _ => None,
         };
         ring.push(event.event, scope);
+        let mut failure = None;
         // Rule 6: the task as the store holds it now, after its session.
         if let Some((id, source)) = follow {
             let task = match store.get_task(&id).await {
@@ -237,9 +238,13 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
                     }),
                     Scope::Task(source),
                 ),
-                Err(error) => warn!(task = %id, %error, "cannot read the task of a session frame"),
+                Err(error) => {
+                    warn!(incident="background_loop_failed", task = %id, %error, "cannot read the task of a session frame");
+                    failure = Some(error.to_string());
+                }
             }
         }
+        crate::watchdog::typed::background(&store, "link_ring", failure).await;
     }
 }
 

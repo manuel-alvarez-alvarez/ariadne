@@ -10,6 +10,12 @@ pub struct WatchdogSetting {
 }
 
 impl Store {
+    /// The local switch, cached at open and refreshed by each setting read or update.
+    pub fn watchdog_enabled(&self) -> bool {
+        self.watchdog_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Whether a task or a source reference still cannot reach this host.
     pub async fn watchdog_host_unreachable(&self, host: &str) -> Result<bool> {
         Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks WHERE host=? AND host_unreachable=1 UNION ALL SELECT 1 FROM source_task_references WHERE host=? AND stale=1)")

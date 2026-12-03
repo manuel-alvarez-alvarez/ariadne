@@ -78,6 +78,9 @@ pub(crate) async fn forge_rate_limit_observation(
     outcome: &str,
     error: Option<&str>,
 ) -> Result<()> {
+    if !store.watchdog_enabled() {
+        return Ok(());
+    }
     let key = format!("forge_rate_limited:{repository_id}");
     if outcome == "rate_limited" {
         let repo = store.get_repository(repository_id).await?;
@@ -98,6 +101,9 @@ pub(crate) async fn forge_rate_limit_observation(
 }
 
 pub(crate) async fn webhook_refused(store: &Store, repository_id: &str, status: u16) -> Result<()> {
+    if !store.watchdog_enabled() {
+        return Ok(());
+    }
     let subject = match store.get_repository(repository_id).await {
         Ok(repo) => serde_json::json!({"type":"repository","id":repository_id,"label":repo.path}),
         Err(ariadne_store::StoreError::NotFound { .. }) => {

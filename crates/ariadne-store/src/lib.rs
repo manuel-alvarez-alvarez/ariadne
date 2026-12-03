@@ -296,6 +296,7 @@ impl Store {
         };
         // The facts migration 0031 added are filled for the rows before it
         // once, here, before any read leans on them (040).
+        store.watchdog_setting().await?;
         store.fill_event_facts().await?;
         store.seed_builtin_skills().await?;
         store.seed_builtin_workflows().await?;

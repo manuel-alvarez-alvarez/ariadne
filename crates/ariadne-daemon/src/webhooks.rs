@@ -108,6 +108,7 @@ impl WebhookListen {
         )
         .await?;
         let address = listener.local_addr()?;
+        crate::watchdog::typed::background(&store, "webhook_listener", None).await;
         tracing::info!(%address, "webhook listener enabled");
         let router = Router::new()
             .route("/webhooks/github/{repository_id}", post(github))
@@ -116,11 +117,23 @@ impl WebhookListen {
                 store.clone(),
                 record_refusal,
             ))
-            .with_state(Ingress { store, poll });
+            .with_state(Ingress {
+                store: store.clone(),
+                poll,
+            });
         let task = tokio::spawn(async move {
-            if let Err(error) = axum::serve(listener, router).await {
-                tracing::error!(%error, "webhook listener stopped");
-            }
+            use futures_util::FutureExt;
+            use std::future::IntoFuture;
+            let result = std::panic::AssertUnwindSafe(axum::serve(listener, router).into_future())
+                .catch_unwind()
+                .await;
+            let error = match result {
+                Ok(Err(error)) => error.to_string(),
+                Ok(Ok(())) => "Webhook listener stopped.".into(),
+                Err(_) => "Webhook listener panicked.".into(),
+            };
+            tracing::error!(incident="background_loop_failed", %error, "webhook listener stopped");
+            crate::watchdog::typed::background(&store, "webhook_listener", Some(error)).await;
         });
         Ok(Self(Arc::new(Listener { address, task })))
     }
