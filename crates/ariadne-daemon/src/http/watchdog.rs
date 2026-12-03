@@ -28,6 +28,7 @@ pub(super) async fn update(
     Json(req): Json<UpdateWatchdogRequest>,
 ) -> ApiResult<Json<WatchdogDto>> {
     user(&headers)?;
+    let _guard = s.store.lock_watchdog_setting().await;
     let old = s.store.watchdog_setting().await?;
     let model = req.model.as_ref().or(old.model.as_ref());
     let effort = req.effort.as_ref().or(old.effort.as_ref());

@@ -745,3 +745,109 @@ async fn with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit() {
     }
     pool.close().await;
 }
+
+#[tokio::test]
+async fn concurrent_setting_updates_never_store_an_unlisted_pair() {
+    use super::common::acp::{discovery_accepted, script, stub_acp_agent};
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let offer = |efforts: Value| {
+        let mut s = script();
+        s["config_options"] = json!([
+        {"id":"model","name":"Model","category":"model","type":"select","currentValue":"model","options":[{"value":"model","name":"Model"}]},
+        {"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"low","options":efforts}]);
+        s
+    };
+    let a = stub_acp_agent(
+        one.path(),
+        offer(json!([{"value":"low","name":"Low"},{"value":"high","name":"High"}])),
+    );
+    let b = stub_acp_agent(two.path(), offer(json!([{"value":"low","name":"Low"}])));
+    std::fs::write(home.path().join("config.toml"),format!("[[acp_agents]]\nid = \"codex-acp\"\ncommand = [{:?}]\n[[acp_agents]]\nid = \"opencode\"\ncommand = [{:?}]\n",a.bin,b.bin)).unwrap();
+    let h = harness()
+        .home(home.path().to_path_buf())
+        .discover_agents()
+        .await;
+    discovery_accepted(&h, &a, "codex-acp").await;
+    discovery_accepted(&h, &b, "opencode").await;
+    for _ in 0..8 {
+        h.store
+            .update_watchdog_setting(Some(false), Some("codex-acp:model"), Some("low"))
+            .await
+            .unwrap();
+        let (model, effort) = tokio::join!(
+            h.send(put_json("/v1/watchdog", json!({"model":"opencode:model"}))),
+            h.send(put_json("/v1/watchdog", json!({"effort":"high"})))
+        );
+        assert!(
+            model.0 == StatusCode::UNPROCESSABLE_ENTITY
+                || effort.0 == StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let row: Value = h.get("/v1/watchdog").await;
+        assert!(row["model"] != "opencode:model" || row["effort"] == "low");
+    }
+}
+
+#[tokio::test]
+async fn watchdog_items_publish_attention_changes_when_they_appear_and_clear() {
+    use super::common::next_event;
+    use ariadne_api::stream::DomainEvent;
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let row = h
+        .store
+        .observe_watchdog_incident(
+            "forge_fetch_failed",
+            &json!({"type":"repository","id":"repo","label":"Repository"}),
+            "repo",
+            &json!({}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let mut events = h.bus.subscribe();
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        h.dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("UPDATE watchdog_incidents SET deadline_at='2000-01-01T00:00:00.000Z'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    h.store.backstop_watchdog_incidents().await.unwrap();
+    next_event(&mut events, |e| {
+        matches!(e.event, DomainEvent::AttentionChanged(_))
+    })
+    .await;
+    let list: Value = h.get("/v1/attention").await;
+    assert!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == format!("watchdog:{}", row.id))
+    );
+    h.store
+        .close_watchdog_incidents("repo", "cause_ended", None)
+        .await
+        .unwrap();
+    next_event(&mut events, |e| {
+        matches!(e.event, DomainEvent::AttentionChanged(_))
+    })
+    .await;
+    let list: Value = h.get("/v1/attention").await;
+    assert!(
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["id"] != format!("watchdog:{}", row.id))
+    );
+    pool.close().await;
+}

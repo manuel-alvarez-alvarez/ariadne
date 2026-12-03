@@ -20,6 +20,7 @@ tests:
   - crates/ariadne-cli/src/commands/mcp.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
   - crates/ariadne-cli/src/commands/doctor/watchdog.rs (unbuilt)
+  - ui/src/features/goals/attention-watchdog.test.tsx
   - ui/src/features/watchdog/watchdog-page.test.tsx (unbuilt)
 ---
 
@@ -142,6 +143,9 @@ the watchdog acts only on its own daemon (rule 51).
    - a model whose agent has no launch restriction of rule 32a, with the
      code `watchdog_agent_unsupported`.
 
+   The daemon serializes the read, validation and write of each patch.
+   Concurrent patches cannot store an unlisted model and effort pair.
+
    A request with a session header gets `403`, so no agent changes the
    setting. A change answers `200` with the `WatchdogDto`.
 4. While `enabled` is false, the daemon records no incident and runs no
@@ -240,6 +244,10 @@ the watchdog acts only on its own daemon (rule 51).
     - Its `target` is the subject's own: a session's console, a task, a
       goal or a pull request. Every other subject has the target
       `watchdog` with the incident id.
+
+    Each change that adds or removes this item publishes `attention_changed`.
+    Before task 10 builds the Watchdog page, the desktop keeps a watchdog
+    target on the current page and labels the item as a watchdog incident.
 
     The item goes when the row closes. The producer also raises the items
     of rules 66, 67, 68 and 69.
@@ -882,17 +890,20 @@ Each test that is not built is marked `(unbuilt)`
 - Rules 2 and 3: `watchdog.rs::the_setting_is_read_and_changed_field_by_field`,
   `::turning_the_watchdog_on_with_no_model_is_refused`,
   `::an_agent_cannot_change_the_setting`,
-  `::a_model_of_an_agent_with_no_launch_restriction_is_refused`
+  `::a_model_of_an_agent_with_no_launch_restriction_is_refused`,
+  `::concurrent_setting_updates_never_store_an_unlisted_pair`
   and `::openapi_carries_the_watchdog_routes`.
 - Rules 4 to 7: `store.rs::watchdog_observations_fold_until_the_cause_ends`.
 - Rules 8 to 10: `watchdog.rs::a_second_decision_is_refused_and_the_first_stays`
   and `::an_event_kind_ends_one_hour_after_its_last_observation`.
 - Rules 11 and 12: `store.rs::an_action_row_names_its_incident_and_goes_with_it`.
-- Rules 13 and 14: `watchdog.rs::the_incident_routes_filter_by_state_and_kind`
+- Rules 13 and 14: `watchdog.rs::the_incident_routes_filter_by_state_and_kind`,
+  `::watchdog_items_publish_attention_changes_when_they_appear_and_clear`
   and `::a_fold_publishes_nothing`.
 - Rules 15 to 17: `watchdog.rs::an_incident_past_its_deadline_becomes_a_watchdog_item`,
   `::with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit`
   and `::the_item_targets_the_subject_or_the_watchdog_page`.
+- Rule 17, the desktop fallback: `attention-watchdog.test.tsx::shows a watchdog incident with a safe target before its page exists`.
 - Rule 18: `watchdog.rs::a_failed_forge_fetch_records_an_incident_that_a_good_fetch_ends`.
 - Rules 19 and 20: `watchdog.rs::the_notes_take_the_user_and_refuse_another_session`,
   `::notes_over_the_size_limit_are_refused` and `::the_user_reads_and_clears_the_mutes`.

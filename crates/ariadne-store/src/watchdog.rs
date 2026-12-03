@@ -10,6 +10,20 @@ pub struct WatchdogSetting {
 }
 
 impl Store {
+    /// Serialize the read, catalog validation and update across daemon clients.
+    pub async fn lock_watchdog_setting(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.watchdog_setting_order.lock().await
+    }
+
+    fn publish_watchdog_incident(&self, row: WatchdogIncident) {
+        let attention =
+            row.state == "with_user" || (row.state == "closed" && row.with_user_at.is_some());
+        self.publish(crate::Change::WatchdogIncident(row));
+        if attention {
+            self.publish(crate::Change::AttentionChanged);
+        }
+    }
+
     pub async fn watchdog_setting(&self) -> Result<WatchdogSetting> {
         Ok(
             sqlx::query_as("SELECT enabled, model, effort FROM watchdog_settings WHERE id = 1")
@@ -110,7 +124,7 @@ impl Store {
             .bind(id).bind(kind).bind(subject.to_string()).bind(fold_key).bind(&at).bind(&at).bind(evidence.to_string()).bind(deadline).fetch_one(&mut *tx).await?;
         tx.commit().await?;
         if row.count == 1 {
-            self.publish(crate::Change::WatchdogIncident(row.clone()));
+            self.publish_watchdog_incident(row.clone());
         } else {
             self.publish(crate::Change::WatchdogFold(kind.into()));
         }
@@ -144,7 +158,7 @@ impl Store {
         let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason=?,answered_by=? WHERE fold_key=? AND state != 'closed' RETURNING *")
             .bind(crate::now()).bind(reason).bind(answered_by).bind(fold_key).fetch_all(self.w()).await?;
         for row in rows {
-            self.publish(crate::Change::WatchdogIncident(row));
+            self.publish_watchdog_incident(row);
         }
         Ok(())
     }
@@ -208,7 +222,7 @@ impl Store {
         let rows: Vec<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET state='with_user',disposition='backstop',with_user_at=? WHERE state != 'closed' AND disposition IS NULL AND deadline_at <= ? RETURNING *")
             .bind(&at).bind(&at).fetch_all(self.w()).await?;
         for row in &rows {
-            self.publish(crate::Change::WatchdogIncident(row.clone()));
+            self.publish_watchdog_incident(row.clone());
         }
         Ok(rows)
     }
@@ -229,7 +243,7 @@ impl Store {
         let row = row.ok_or_else(|| {
             crate::StoreError::Conflict("The incident already has a decision or is closed.".into())
         })?;
-        self.publish(crate::Change::WatchdogIncident(row.clone()));
+        self.publish_watchdog_incident(row.clone());
         Ok(row)
     }
 
@@ -263,7 +277,7 @@ impl Store {
         let rows: Vec<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='cause_ended' WHERE state != 'closed' AND kind IN ('webhook_refused','api_internal_error','log') AND last_seen_at <= ? RETURNING *")
             .bind(crate::now()).bind(cutoff).fetch_all(self.w()).await?;
         for row in rows {
-            self.publish(crate::Change::WatchdogIncident(row));
+            self.publish_watchdog_incident(row);
         }
         self.backstop_watchdog_incidents().await?;
         Ok(())

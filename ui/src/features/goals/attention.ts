@@ -512,6 +512,8 @@ function recoveryTarget(
   pathname: string,
 ): AttentionNavTarget {
   switch (item.target.kind) {
+    case "watchdog":
+      return { pathname, search: current.size ? `?${current}` : "" }
     case "console":
       return sessionTerminalFrom(pathname, current, item.target.session_id, host)
     case "goal": {
@@ -604,6 +606,7 @@ const RECOVERY_CAUSE_TITLE: Record<AttentionCause, string> = {
 }
 
 export function recoveryHeadline(item: AttentionItemDto): string {
+  if (item.producer === "watchdog") return "Watchdog needs attention"
   if (item.producer === "pull_request") {
     return item.reason === "configuration" ? "Review needed" : "Ready to merge"
   }

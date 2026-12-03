@@ -54,6 +54,8 @@ import {
 function actionLabel(item: AttentionItem): string {
   if (item.recovery) {
     switch (item.recovery.target.kind) {
+      case "watchdog":
+        return "Watchdog incident"
       case "console":
         return "Open console"
       case "goal":
