@@ -611,6 +611,27 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
         std::fs::read_to_string(destination.join("worker-note")).unwrap(),
         "keep"
     );
+    h.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn selected_repositories_reuse_registered_worker_checkouts() {
+    use common::{TIMEOUT, eventually, post_json};
+    use serde_json::{Value, json};
+    let remote = tempfile::tempdir().unwrap();
+    let binaries = tempfile::tempdir().unwrap();
+    let mut header = vec![0u8; 64];
+    header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    header[16] = 2;
+    header[18] = 62;
+    let cli = binaries.path().join("ariadne");
+    let daemon = binaries.path().join("ariadned");
+    std::fs::write(&cli, &header).unwrap();
+    std::fs::write(&daemon, &header).unwrap();
+    let ssh = common::ssh::stub_ssh(
+        json!({"setup": {"home": remote.path(), "os":"Linux", "repository_fixture": {}}, "exit": 0}),
+    );
+    let h = harness().ssh(&ssh).await;
     let reused_path = h.git_repo("reused-source");
     assert!(
         std::process::Command::new("git")
@@ -638,8 +659,7 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
     let registered_path = remote.path().join("worker-repositories.json");
     std::fs::write(&registered_path, json!([worker]).to_string()).unwrap();
     let proposed = remote.path().join("workspace/ignored-destination");
-    let mut update = request;
-    update["repositories"] = json!({reused_id:proposed});
+    let update = json!({"ssh":"ssh://box", "source":{"kind":"local","cli":cli,"daemon":daemon},"repositories":{reused_id:proposed}});
     let _: Value = h
         .json(
             post_json("/v1/hosts/builder/setup", update),
@@ -653,6 +673,7 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
     assert!(!proposed.exists());
     let retained: Value = serde_json::from_slice(&std::fs::read(registered_path).unwrap()).unwrap();
     assert_eq!(retained[0]["path"], "/existing/worker/checkout");
+    h.state.hosts.shutdown().await;
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-02
+updated: 2026-12-03
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -1160,7 +1160,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 74: host-setups.test.tsx::updates a machine with no name or SSH input, the programs of this machine and the saved tools selected proves desktop selection.
 
 - Rule 63: `hosts.rs::setup_accepts_selected_repository_destinations` and
-  `hosts.rs::selected_repositories_clone_only_committed_files_and_retry_registration`;
+  `hosts.rs::selected_repositories_clone_only_committed_files_and_retry_registration` prove clone and retry;
+  `hosts.rs::selected_repositories_reuse_registered_worker_checkouts` proves checkout reuse;
   `hosts.rs::setup_rejects_unsafe_repository_destinations_before_starting` proves request validation.
   `hosts.rs::repository_setup_preserves_an_unrelated_existing_destination` and `::repository_setup_preserves_an_empty_existing_destination` prove preservation of unrelated directories, including empty directories.
   `hosts.rs::repository_setup_reports_a_missing_source_remote` proves the missing-remote step failure.
