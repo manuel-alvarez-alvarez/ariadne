@@ -72,7 +72,7 @@ spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 | 3 | watchdog session, chat and read tools | 27 to 37; the read tools of 42 and 45 |
 | 4 | delivery, incident tools and action tools | 38 to 55 |
 | 5 | renewal and notes tools | 56 to 60 |
-| 6 | quiet sessions and failures | 61 to 69 |
+| 6 | quiet sessions and failures | 61 to 68; session exclusions of 69 |
 | 7 | questions and permissions | 70 to 84 |
 | 8 | worker watchdog to source orchestrator | 85 to 90 |
 | 9a | Typed incidents | 91 to 93; incident-code failures of 69 |
@@ -1028,7 +1028,7 @@ Each test that is not built is marked `(unbuilt)`
   `::the_next_watchdog_session_tries_the_users_model_again` (unbuilt)
   and `::an_exhausted_watchdog_with_no_candidate_gives_one_item` (unbuilt).
 - Rule 2, a give-up and an exhaustion: `watchdog_quiet.rs::a_give_up_and_an_exhaustion_publish_watchdog_updated` (unbuilt).
-- Rule 69: `watchdog_quiet.rs::a_failed_incident_write_is_an_item_and_never_an_incident` (unbuilt).
+- Rule 69, incident-code failures: Task 9a gives the proof.
 
 ### Task 7
 
