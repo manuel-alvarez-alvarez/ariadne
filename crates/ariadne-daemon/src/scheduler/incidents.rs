@@ -1,0 +1,198 @@
+//! Incident detection and closure for the scheduler rules gated by spec 042.
+use crate::attention;
+use ariadne_core::{AttentionReason, Seat, TaskStatus};
+use ariadne_store::{AgentSession, SessionFilter, Task};
+
+impl super::Scheduler {
+    pub(super) async fn watchdog_failure_sweep(&self) -> ariadne_store::Result<()> {
+        if !self.store.watchdog_setting().await?.enabled {
+            return Ok(());
+        }
+        self.close_scheduler_incidents(None).await?;
+        for session in self
+            .store
+            .list_sessions(SessionFilter {
+                attention_only: true,
+                ..Default::default()
+            })
+            .await?
+        {
+            self.observe_session_failure(&session).await?;
+        }
+        for task in self
+            .store
+            .list_tasks(ariadne_store::TaskFilter {
+                status: Some(TaskStatus::Failed),
+                ..Default::default()
+            })
+            .await?
+        {
+            self.observe_task_failure(&task).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn observe_session_failure(
+        &self,
+        session: &AgentSession,
+    ) -> ariadne_store::Result<()> {
+        if !self.store.watchdog_setting().await?.enabled {
+            return Ok(());
+        }
+        if session.seat() == Some(Seat::Watchdog) {
+            return Ok(());
+        }
+        let kind = match session.attention_reason() {
+            Some(AttentionReason::AgentError) if session.status().is_live() => "session_error",
+            Some(AttentionReason::Exhausted)
+                if attention::work_is_active(&self.store, session).await =>
+            {
+                "session_exhausted"
+            }
+            _ => return Ok(()),
+        };
+        if kind == "session_exhausted"
+            && self.store.switched_successor(&session.id).await?.is_some()
+        {
+            return Ok(());
+        }
+        let events = self.store.list_session_events(&session.id).await?;
+        let error_event = events.iter().rfind(|event| event.kind == "session.error");
+        if kind == "session_error"
+            && error_event.is_some_and(|error| {
+                events.iter().any(|event| {
+                    event.id > error.id
+                        && !matches!(
+                            event.kind.as_str(),
+                            "session_end"
+                                | "session.error"
+                                | "session.diagnosis"
+                                | "tool_call_update"
+                                | "tool_call_abandoned"
+                        )
+                })
+            })
+        {
+            return Ok(());
+        }
+        let error = error_event
+            .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload).ok());
+        self.store.observe_watchdog_incident(kind,
+                &serde_json::json!({"type":"session","id":session.id,"label":session.model}),
+                &format!("{kind}:{}",session.id),
+                &serde_json::json!({"model":session.model,"error":error,"launch_id":session.launch_id,
+                    "last_activity_at":session.last_activity_at})).await?;
+        Ok(())
+    }
+
+    pub(super) async fn observe_task_failure(&self, task: &Task) -> ariadne_store::Result<()> {
+        if task.status() == TaskStatus::Failed && !task.is_far() {
+            self.store
+                .observe_watchdog_incident(
+                    "task_failed",
+                    &serde_json::json!({"type":"task","id":task.id,"label":task.title}),
+                    &format!("task_failed:{}", task.id),
+                    &serde_json::json!({"reason":self.store.ended_reason(task).await?}),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn close_scheduler_incidents(
+        &self,
+        subject: Option<&str>,
+    ) -> ariadne_store::Result<()> {
+        for incident in self.store.watchdog_incidents(None, None, i64::MAX).await? {
+            let Some(id) = incident.subject["id"].as_str() else {
+                continue;
+            };
+            if subject.is_some_and(|subject| subject != id) {
+                continue;
+            }
+            let evidence: serde_json::Value = incident.evidence.clone();
+            let ended = match incident.kind.as_str() {
+                "task_failed" => self.store.get_task(id).await?.status() != TaskStatus::Failed,
+                "launch_failed" => {
+                    let task = self.store.get_task(id).await?;
+                    task.status().is_terminal()
+                        || self
+                            .store
+                            .list_sessions(SessionFilter {
+                                task_id: Some(id.into()),
+                                live_only: true,
+                                ..Default::default()
+                            })
+                            .await?
+                            .iter()
+                            .any(|s| {
+                                s.heard_from()
+                                    && s.last_activity_at
+                                        .as_deref()
+                                        .is_some_and(|at| at > incident.first_seen_at.as_str())
+                            })
+                }
+                "session_quiet"
+                | "session_error"
+                | "session_exhausted"
+                | "session_disconnected" => {
+                    let session = self.store.get_session(id).await?;
+                    let active = attention::work_is_active(&self.store, &session).await;
+                    match incident.kind.as_str() {
+                        "session_disconnected" => {
+                            !active
+                                || self
+                                    .store
+                                    .list_sessions(SessionFilter {
+                                        goal_id: session.goal_id.clone(),
+                                        task_id: session.task_id.clone(),
+                                        live_only: true,
+                                        ..Default::default()
+                                    })
+                                    .await?
+                                    .iter()
+                                    .any(|s| {
+                                        s.status().is_live()
+                                            && self.launcher.acp.is_running(&s.id)
+                                            && s.seat == session.seat
+                                            && s.task_id == session.task_id
+                                            && s.goal_id == session.goal_id
+                                            && s.pull_request_id == session.pull_request_id
+                                            && s.task_agent_id == session.task_agent_id
+                                    })
+                        }
+                        "session_exhausted" => {
+                            !active
+                                || session.attention_reason() != Some(AttentionReason::Exhausted)
+                                || serde_json::json!(session.model) != evidence["model"]
+                                || self.store.switched_successor(&session.id).await?.is_some()
+                        }
+                        "session_error" => {
+                            !session.status().is_live()
+                                || session.attention_reason() != Some(AttentionReason::AgentError)
+                        }
+                        _ => {
+                            !active
+                                || !session.status().is_live()
+                                || serde_json::json!(session.last_activity_at)
+                                    != evidence["last_activity_at"]
+                                || serde_json::json!(session.launched_at) != evidence["launched_at"]
+                        }
+                    }
+                }
+                _ => false,
+            };
+            if !ended && incident.kind == "session_disconnected" && incident.state == "with_user" {
+                self.store
+                    .set_session_attention(id, AttentionReason::Disconnected)
+                    .await?;
+            }
+            if ended {
+                self.store
+                    .close_watchdog_incidents(&incident.fold_key, "cause_ended", None)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}

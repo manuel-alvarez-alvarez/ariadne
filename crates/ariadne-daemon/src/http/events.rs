@@ -216,6 +216,24 @@ async fn ingest_event_inner(
     if let Some(reason) = attention_for_event(&req.kind, &req.payload) {
         if crate::attention::work_is_active(store, &session).await {
             store.set_session_attention(&session.id, reason).await?;
+            if session.seat() != Some(ariadne_core::Seat::Watchdog)
+                && matches!(
+                    reason,
+                    ariadne_core::AttentionReason::AgentError
+                        | ariadne_core::AttentionReason::Exhausted
+                )
+            {
+                let kind = if reason == ariadne_core::AttentionReason::Exhausted {
+                    "session_exhausted"
+                } else {
+                    "session_error"
+                };
+                store.observe_watchdog_incident(kind,
+                    &serde_json::json!({"type":"session","id":session.id,"label":session.model}),
+                    &format!("{kind}:{}",session.id),
+                    &serde_json::json!({"model":session.model,"error":req.payload,"launch_id":session.launch_id,
+                        "last_activity_at":session.last_activity_at})).await?;
+            }
         }
     } else if session.status().is_live() {
         match status {
@@ -257,6 +275,11 @@ async fn ingest_event_inner(
         )
     {
         store.touch_session(&session.id).await?;
+        for kind in ["session_quiet", "session_error"] {
+            store
+                .close_watchdog_incidents(&format!("{kind}:{}", session.id), "cause_ended", None)
+                .await?;
+        }
     }
 
     // The status goes last. Everything else the event moves — the agent's
