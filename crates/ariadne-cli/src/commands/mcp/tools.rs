@@ -97,6 +97,9 @@ pub(super) struct UpdateTaskReq {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct TaskId {
+    pub incident_id: Option<String>,
+    pub reason: Option<String>,
+
     /// Task id, as `list_tasks` gives it.
     pub task_id: String,
 }
@@ -104,6 +107,8 @@ pub(super) struct TaskId {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct SwitchSessionReq {
+    pub incident_id: Option<String>,
+
     /// The session to switch, the `session_id` beside an agent on `get_task`.
     pub session_id: String,
     /// What to run it on, `<agent>:<model>`, from `list_models`. A model is
@@ -127,6 +132,9 @@ pub(super) struct ListModelsReq {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct FailTaskReq {
+    pub incident_id: Option<String>,
+    pub task_id: Option<String>,
+
     /// Why you cannot do the task as written.
     pub reason: String,
 }
@@ -398,8 +406,121 @@ struct ReadSessionReq {
     session_id: String,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct IncidentId {
+    incident_id: String,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct ResolveIncident {
+    incident_id: String,
+    disposition: String,
+    note: String,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct RaiseIncident {
+    incident_id: String,
+    summary: String,
+    required_action: String,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct SendSession {
+    session_id: String,
+    body: String,
+    incident_id: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct RelaunchSession {
+    session_id: String,
+    incident_id: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct ListIncidents {
+    state: Option<String>,
+    kind: Option<String>,
+}
+
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
+    #[tool(
+        description = "List watchdog incidents. Omit state for rows that are not closed. Use all for every row."
+    )]
+    async fn list_incidents(
+        &self,
+        Parameters(req): Parameters<ListIncidents>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut path = String::from("/v1/watchdog/incidents?");
+        if let Some(state) = req.state {
+            path.push_str(&format!("state={}&", state));
+        }
+        if let Some(kind) = req.kind {
+            path.push_str(&format!("kind={}", kind));
+        }
+        json_result(self.get::<serde_json::Value>(&path).await?)
+    }
+    #[tool(description = "Read one incident and its action record.")]
+    async fn get_incident(
+        &self,
+        Parameters(req): Parameters<IncidentId>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.get::<serde_json::Value>(&format!("/v1/watchdog/incidents/{}", req.incident_id))
+                .await?,
+        )
+    }
+    #[tool(description = "Decide an incident as handled or dismissed. Supply the reason in note.")]
+    async fn resolve_incident(
+        &self,
+        Parameters(req): Parameters<ResolveIncident>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.post(
+                &format!("/v1/watchdog/incidents/{}/resolve", req.incident_id),
+                &serde_json::json!({"disposition":req.disposition,"note":req.note}),
+            )
+            .await?,
+        )
+    }
+    #[tool(
+        description = "Raise one incident to the user. Supply a summary and the required action."
+    )]
+    async fn raise_user_item(
+        &self,
+        Parameters(req): Parameters<RaiseIncident>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.post(
+                &format!("/v1/watchdog/incidents/{}/raise", req.incident_id),
+                &serde_json::json!({"summary":req.summary,"required_action":req.required_action}),
+            )
+            .await?,
+        )
+    }
+    #[tool(description = "Send text to a live local session. The recipient cannot reply.")]
+    async fn send_to_session(
+        &self,
+        Parameters(req): Parameters<SendSession>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.post(
+                &format!("/v1/watchdog/sessions/{}/send", req.session_id),
+                &serde_json::json!({"body":req.body,"incident_id":req.incident_id}),
+            )
+            .await?,
+        )
+    }
+    #[tool(description = "Relaunch a local session on its conversation. Its work must be active.")]
+    async fn relaunch_session(
+        &self,
+        Parameters(req): Parameters<RelaunchSession>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.post(
+                &format!("/v1/watchdog/sessions/{}/relaunch", req.session_id),
+                &serde_json::json!({"incident_id":req.incident_id}),
+            )
+            .await?,
+        )
+    }
     #[tool(
         description = "Read one session by session_id. The result gives its identity, state, attention, context window and bounded last turn text."
     )]
@@ -626,7 +747,17 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<TaskId>,
     ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/tasks/{}/retry", req.task_id);
+        let path = if self.seat == super::McpSeat::Watchdog {
+            format!("/v1/watchdog/tasks/{}/retry", req.task_id)
+        } else {
+            format!("/v1/tasks/{}/retry", req.task_id)
+        };
+        if self.seat == super::McpSeat::Watchdog {
+            return json_result(
+                self.post(&path, &serde_json::json!({"incident_id":req.incident_id}))
+                    .await?,
+            );
+        }
         let task = self.post(&path, &serde_json::json!({})).await?;
         json_result(task_ack(&task))
     }
@@ -638,7 +769,20 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<TaskId>,
     ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/tasks/{}/cancel", req.task_id);
+        let path = if self.seat == super::McpSeat::Watchdog {
+            format!("/v1/watchdog/tasks/{}/cancel", req.task_id)
+        } else {
+            format!("/v1/tasks/{}/cancel", req.task_id)
+        };
+        if self.seat == super::McpSeat::Watchdog {
+            return json_result(
+                self.post(
+                    &path,
+                    &serde_json::json!({"incident_id":req.incident_id,"reason":req.reason}),
+                )
+                .await?,
+            );
+        }
         let task = self.post(&path, &serde_json::json!({})).await?;
         json_result(task_ack(&task))
     }
@@ -656,6 +800,9 @@ impl AriadneMcp {
                  `list_models`",
                 None,
             ));
+        }
+        if self.seat == super::McpSeat::Watchdog {
+            return json_result(self.post(&format!("/v1/watchdog/sessions/{}/switch", req.session_id), &serde_json::json!({"model":req.model,"effort":req.effort,"incident_id":req.incident_id})).await?);
         }
         let path = format!("/v1/sessions/{}/switch", req.session_id);
         json_result(
@@ -697,6 +844,18 @@ impl AriadneMcp {
                 "fail_task needs a reason: it is all the user is told about the task",
                 None,
             ));
+        }
+        if self.seat == super::McpSeat::Watchdog {
+            let id = req
+                .task_id
+                .ok_or_else(|| McpError::invalid_params("Supply task_id.", None))?;
+            return json_result(
+                self.post(
+                    &format!("/v1/watchdog/tasks/{id}/fail"),
+                    &serde_json::json!({"reason":reason,"incident_id":req.incident_id}),
+                )
+                .await?,
+            );
         }
         let task = self
             .transition(TaskStatus::Failed, Some(reason.to_string()))
@@ -1359,6 +1518,7 @@ mod tests {
         let (endpoint, _seen) = recording_daemon().await;
         let err = orchestrator_at(&endpoint)
             .switch_session(Parameters(SwitchSessionReq {
+                incident_id: None,
                 session_id: "01SESSION2".into(),
                 model: "default".into(),
                 effort: None,
@@ -1369,7 +1529,11 @@ mod tests {
 
         let (endpoint, _seen) = recording_daemon().await;
         let err = agent_at(&endpoint)
-            .fail_task(Parameters(FailTaskReq { reason: "".into() }))
+            .fail_task(Parameters(FailTaskReq {
+                incident_id: None,
+                task_id: None,
+                reason: "".into(),
+            }))
             .await
             .expect_err("a failure with no reason");
         texts.push(("fail_task's refusal", err.message.to_string()));
@@ -1736,6 +1900,8 @@ mod tests {
             Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
         );
         mcp.fail_task(Parameters(FailTaskReq {
+            incident_id: None,
+            task_id: None,
             reason: "the crate it names was deleted upstream".into(),
         }))
         .await
@@ -1760,6 +1926,8 @@ mod tests {
             );
             let err = mcp
                 .fail_task(Parameters(FailTaskReq {
+                    incident_id: None,
+                    task_id: None,
                     reason: empty.into(),
                 }))
                 .await
@@ -2281,6 +2449,7 @@ mod tests {
         let (endpoint, seen) = recording_daemon().await;
         orchestrator_at(&endpoint)
             .switch_session(Parameters(SwitchSessionReq {
+                incident_id: None,
                 session_id: "01SESSION2".into(),
                 model: "codex-acp:gpt-5.6-sol".into(),
                 effort: Some("high".into()),
@@ -2307,6 +2476,7 @@ mod tests {
         let (endpoint, seen) = recording_daemon().await;
         let err = orchestrator_at(&endpoint)
             .switch_session(Parameters(SwitchSessionReq {
+                incident_id: None,
                 session_id: "01SESSION2".into(),
                 model: "default".into(),
                 effort: None,
@@ -2685,6 +2855,8 @@ mod tests {
         assert_eq!(text_of(failed_step).await, ACK);
         let failed_task = agent
             .fail_task(Parameters(FailTaskReq {
+                incident_id: None,
+                task_id: None,
                 reason: "Cannot.".into(),
             }))
             .await
@@ -2694,6 +2866,8 @@ mod tests {
         let orchestrator = orchestrator_at(&endpoint);
         let retried = orchestrator
             .retry_task(Parameters(TaskId {
+                incident_id: None,
+                reason: None,
                 task_id: "01TASK".into(),
             }))
             .await
@@ -2701,6 +2875,8 @@ mod tests {
         assert_eq!(text_of(retried).await, ACK);
         let cancelled = orchestrator
             .cancel_task(Parameters(TaskId {
+                incident_id: None,
+                reason: None,
                 task_id: "01TASK".into(),
             }))
             .await
@@ -2731,6 +2907,102 @@ mod tests {
         assert_eq!(
             text_of(completed).await,
             r#"{"id":"01GOAL","status":"completed"}"#
+        );
+    }
+    #[tokio::test]
+    async fn each_watchdog_tool_calls_its_route() {
+        let (endpoint, seen) = recording_daemon().await;
+        let mcp = server_at(
+            McpSeat::Watchdog,
+            Client::resolve(Some(&endpoint), None).with_session("watchdog"),
+        );
+        mcp.list_incidents(Parameters(ListIncidents {
+            state: None,
+            kind: None,
+        }))
+        .await
+        .unwrap();
+        mcp.get_incident(Parameters(IncidentId {
+            incident_id: "incident".into(),
+        }))
+        .await
+        .unwrap();
+        mcp.resolve_incident(Parameters(ResolveIncident {
+            incident_id: "incident".into(),
+            disposition: "handled".into(),
+            note: "Done".into(),
+        }))
+        .await
+        .unwrap();
+        mcp.raise_user_item(Parameters(RaiseIncident {
+            incident_id: "incident".into(),
+            summary: "Read".into(),
+            required_action: "Check".into(),
+        }))
+        .await
+        .unwrap();
+        mcp.send_to_session(Parameters(SendSession {
+            session_id: "session".into(),
+            body: "Continue".into(),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
+        mcp.relaunch_session(Parameters(RelaunchSession {
+            session_id: "session".into(),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
+        mcp.switch_session(Parameters(SwitchSessionReq {
+            session_id: "session".into(),
+            model: "stub:model".into(),
+            effort: None,
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
+        mcp.fail_task(Parameters(FailTaskReq {
+            task_id: Some("task".into()),
+            reason: "Stop".into(),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
+        mcp.retry_task(Parameters(TaskId {
+            task_id: "task".into(),
+            reason: None,
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
+        mcp.cancel_task(Parameters(TaskId {
+            task_id: "task".into(),
+            reason: Some("Stop".into()),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
+        let seen = seen.lock().unwrap();
+        let paths: Vec<_> = seen.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/v1/watchdog/incidents?",
+                "/v1/watchdog/incidents/incident",
+                "/v1/watchdog/incidents/incident/resolve",
+                "/v1/watchdog/incidents/incident/raise",
+                "/v1/watchdog/sessions/session/send",
+                "/v1/watchdog/sessions/session/relaunch",
+                "/v1/watchdog/sessions/session/switch",
+                "/v1/watchdog/tasks/task/fail",
+                "/v1/watchdog/tasks/task/retry",
+                "/v1/watchdog/tasks/task/cancel"
+            ]
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[4].body).unwrap()["incident_id"],
+            "incident"
         );
     }
 }

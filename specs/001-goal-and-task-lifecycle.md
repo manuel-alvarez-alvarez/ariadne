@@ -61,7 +61,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 5. Ordinary status changes are checked against one transition table
    (`ariadne_core::state_machine`), which names both the move and the actor
    allowed to make it — `orchestrator`, `agent`, `daemon`, `user`.
-   The `watchdog` identity (042) currently has no task transition. The legal
+   The `watchdog` identity uses the bounded actions of 042 rules 46 to 55. The legal
    moves are:
    - `pending → ready` (daemon), when every dependency has finished
    - `ready → pending` (orchestrator, daemon), when dependencies are added
@@ -73,9 +73,9 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
    - `in_progress → finished` (agent, daemon), through `complete_step` on
      the last column, or by the daemon once a merged request's column is
      last and its agent fell quiet (030)
-   - `failed → ready` (user, orchestrator), which is a retry
+   - `failed → ready` (user, orchestrator, watchdog), which is a retry
 6. Two blanket rules sit above that table: the **user** and the
-   **orchestrator** cancel a task, and only the **daemon** or one of the
+   **orchestrator** and **watchdog** cancel a task. The **daemon**, **watchdog** or one of the
    task's own **agents** fails one. Cancellation is refused only after a task
    is finished or cancelled. The orchestrator has both because the daemon wakes it when
    a task fails, and retrying or giving up is the answer it is woken for
@@ -304,6 +304,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   first refuses the task (`::a_linked_goal_that_ended_takes_no_new_task_and_keeps_its_own`). An
   upgrade keeps two active linked goals of one origin goal, and a create answers the oldest
   (`crates/ariadne-store/tests/far_task_migration.rs::an_upgrade_keeps_two_active_linked_goals_of_one_origin`).
+
+- Watchdog moves: `watchdog_actions.rs::the_watchdog_fails_retries_and_cancels_a_task_as_its_own_actor`.
 
 ## Sources
 

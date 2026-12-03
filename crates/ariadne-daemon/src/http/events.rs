@@ -257,6 +257,9 @@ async fn ingest_event_inner(
         )
     {
         store.touch_session(&session.id).await?;
+        if req.kind != "user_prompt_submit" {
+            store.report_watchdog_progress(&session.id).await?;
+        }
     }
 
     // The status goes last. Everything else the event moves — the agent's

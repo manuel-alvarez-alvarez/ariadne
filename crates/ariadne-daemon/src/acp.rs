@@ -401,6 +401,7 @@ struct PersistedTurn {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Delivery {
     Step(String),
+    Watchdog(Vec<String>),
     /// A post (039), by a one-off id. It has no row to claim.
     Post(String),
     /// The news of a pull request (026). Boxed: it carries two marks and a
@@ -451,6 +452,7 @@ impl Delivery {
     /// post, and one per pull request, whose next news waits until the queued one is claimed.
     fn key(&self) -> String {
         match self {
+            Delivery::Watchdog(_) => "watchdog:incidents".into(),
             Delivery::Step(id) => format!("step:{id}"),
             Delivery::Post(id) => format!("post:{id}"),
             Delivery::PullRequestNews(news) => format!("news:{}", news.pull_request_id),
@@ -1453,6 +1455,15 @@ impl AcpRuntime {
             Some(Delivery::PullRequestNews(Box::new(news))),
             None,
         )
+    }
+
+    pub(crate) fn send_incidents(
+        &self,
+        session_id: &str,
+        ids: Vec<String>,
+        text: String,
+    ) -> Result<()> {
+        self.queue_daemon_prompt(session_id, text, Some(Delivery::Watchdog(ids)), None)
     }
 
     /// Hand the running agent a post as a prompt (039). It writes no row and
@@ -2538,7 +2549,7 @@ impl AcpRuntime {
                 // Nothing was claimed ahead of the write (`claim_message`),
                 // so there is nothing to release: the next pass over the
                 // goal queues it again on its own.
-                Delivery::GoalAttention { .. } => Ok(()),
+                Delivery::GoalAttention { .. } | Delivery::Watchdog(_) => Ok(()),
             };
             if let Err(error) = released {
                 tracing::warn!(session = %launch.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "releasing the delivery failed");
@@ -4530,7 +4541,10 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
     // Every other delivery is claimed in the store right here, so a second
     // hand-over of it is refused there, and its key comes off now so a
     // later hand-over may queue it again.
-    if !matches!(delivery, Delivery::GoalAttention { .. }) {
+    if !matches!(
+        delivery,
+        Delivery::GoalAttention { .. } | Delivery::Watchdog(_)
+    ) {
         sink.runtime
             .dequeue_message(&sink.session_id, &sink.launch_id, &delivery.key());
     }
@@ -4553,7 +4567,7 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
         // this situation from being queued twice, and what this delivery
         // confirms is written only once its own turn ends (`prompt_once`),
         // never before.
-        Delivery::GoalAttention { .. } => Ok(true),
+        Delivery::GoalAttention { .. } | Delivery::Watchdog(_) => Ok(true),
     };
     match claimed {
         Ok(true) => {
@@ -5188,7 +5202,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     let (reading, sink) = (rpc.transcript.clone(), rpc.sink.clone());
     let every = sink.runtime.inner.timeouts.transcript_poll;
     let response: Result<Value> = async {
-        let prompt = v1::PromptRequest::new(
+        let acp_prompt = v1::PromptRequest::new(
             session_id.to_string(),
             vec![v1::ContentBlock::Text(v1::TextContent::new(full.clone()))],
         );
@@ -5198,15 +5212,23 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         // it: a turn runs for minutes, and a cancel has to reach it.
         let sent = {
             let _sending = rpc.outbound.sending.lock().await;
-            rpc.connection.send_request(PromptTurn(to_params(&prompt)?))
+            rpc.connection.send_request(PromptTurn(to_params(&acp_prompt)?))
         };
         let request_id = serde_json::to_value(sent.id())?;
         let request = async { sent.block_task().await.context("ACP session/prompt failed") };
         tokio::pin!(request);
         let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut incidents_confirmed = !matches!(prompt.delivery, Some(Delivery::Watchdog(_)));
         let response = loop {
             tokio::select! {
+                _ = rpc.in_flight.writes.wait_written(), if !incidents_confirmed => {
+                    if let Some(delivery @ Delivery::Watchdog(ids)) = &prompt.delivery {
+                        rpc.sink.runtime.inner.store.tell_watchdog_incidents(ids).await?;
+                        rpc.sink.runtime.dequeue_message(&rpc.sink.session_id, &rpc.sink.launch_id, &delivery.key());
+                    }
+                    incidents_confirmed = true;
+                },
                 response = &mut request => break response,
                 _ = ticks.tick(), if reading.is_some() => {
                     if let Some(usage) = transcript_usage(reading.as_ref()).await {
@@ -5222,6 +5244,21 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         response
     }
     .await;
+    if rpc.in_flight.writes.written()
+        && let Some(delivery @ Delivery::Watchdog(ids)) = &prompt.delivery
+    {
+        rpc.sink
+            .runtime
+            .inner
+            .store
+            .tell_watchdog_incidents(ids)
+            .await?;
+        rpc.sink.runtime.dequeue_message(
+            &rpc.sink.session_id,
+            &rpc.sink.launch_id,
+            &delivery.key(),
+        );
+    }
     {
         let mut turn = rpc.turn.lock().await;
         if let Some((kind, payload)) = turn.end_text() {
@@ -6403,6 +6440,39 @@ mod tests {
             "the waiting live event took its id after the lock was released: {} > {meanwhile}",
             event.id
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_prompt_leaves_its_incidents_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ariadne_store::Store::open(dir.path().join("test.db"))
+            .await
+            .unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let row = store
+            .observe_watchdog_incident(
+                "log",
+                &json!({"type":"location","id":"test"}),
+                "test",
+                &json!({}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let runtime = super::AcpRuntime::new(store.clone());
+        for _ in 0..2 {
+            assert!(
+                runtime
+                    .send_incidents("absent", vec![row.id.clone()], "Incidents".into())
+                    .is_err()
+            );
+            let current = store.watchdog_incident(&row.id).await.unwrap();
+            assert_eq!(current.state, "open");
+            assert!(current.told_at.is_none());
+        }
     }
 
     /// A kill's gate holds the session's next launch back: the launch waits

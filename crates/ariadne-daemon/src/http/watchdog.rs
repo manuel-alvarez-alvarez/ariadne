@@ -18,7 +18,11 @@ fn user(headers: &HeaderMap) -> ApiResult<()> {
     Ok(())
 }
 #[utoipa::path(get,path="/v1/watchdog",tag="watchdog",responses((status=200,body=WatchdogDto)))]
-pub(super) async fn get(State(s): State<AppState>) -> ApiResult<Json<WatchdogDto>> {
+pub(super) async fn get(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<WatchdogDto>> {
+    super::watchdog_actions::read(&s, &headers).await?;
     Ok(Json(setting(&s.store).await?))
 }
 #[utoipa::path(put,path="/v1/watchdog",tag="watchdog",request_body=UpdateWatchdogRequest,responses((status=200,body=WatchdogDto),(status=403),(status=422)))]
@@ -86,7 +90,9 @@ pub(super) async fn update(
 pub(super) async fn incidents(
     State(s): State<AppState>,
     Query(q): Query<IncidentQuery>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<IncidentsResponse>> {
+    super::watchdog_actions::read(&s, &headers).await?;
     Ok(Json(IncidentsResponse {
         incidents: s
             .store
@@ -105,7 +111,9 @@ pub(super) async fn incidents(
 pub(super) async fn incident(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<IncidentDetailDto>> {
+    super::watchdog_actions::read(&s, &headers).await?;
     Ok(Json(IncidentDetailDto {
         incident: crate::watchdog::incident_dto(s.store.watchdog_incident(&id).await?),
         actions: s
@@ -118,7 +126,11 @@ pub(super) async fn incident(
     }))
 }
 #[utoipa::path(get,path="/v1/watchdog/notes",tag="watchdog",responses((status=200,body=NotesDto)))]
-pub(super) async fn notes(State(s): State<AppState>) -> ApiResult<Json<NotesDto>> {
+pub(super) async fn notes(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<NotesDto>> {
+    super::watchdog_actions::read(&s, &headers).await?;
     Ok(Json(crate::watchdog::notes_dto(
         s.store.watchdog_notes().await?,
     )))
@@ -142,7 +154,11 @@ pub(super) async fn write_notes(
     )))
 }
 #[utoipa::path(get,path="/v1/watchdog/mutes",tag="watchdog",responses((status=200,body=MutesResponse)))]
-pub(super) async fn mutes(State(s): State<AppState>) -> ApiResult<Json<MutesResponse>> {
+pub(super) async fn mutes(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<MutesResponse>> {
+    super::watchdog_actions::read(&s, &headers).await?;
     Ok(Json(MutesResponse {
         mutes: s
             .store

@@ -873,7 +873,7 @@ impl Launcher {
             // Already alive — attaching needs nothing from us.
             return Ok(previous);
         }
-        self.resume_in_place(previous, instruction).await
+        self.resume_in_place(previous, instruction, false).await
     }
 
     /// Relaunch a session's agent in place, alive or not: a fresh agent
@@ -887,7 +887,8 @@ impl Launcher {
         instruction: &str,
     ) -> Result<AgentSession> {
         let previous = self.store.get_session(session_id).await?;
-        self.resume_in_place(previous, Some(instruction)).await
+        self.resume_in_place(previous, Some(instruction), true)
+            .await
     }
 
     /// The tail [`Self::revive_session`] and [`Self::relaunch_session`]
@@ -897,6 +898,7 @@ impl Launcher {
         &self,
         previous: AgentSession,
         instruction: Option<&str>,
+        allow_fresh: bool,
     ) -> Result<AgentSession> {
         let _watchdog_guard = if previous.seat() == Some(Seat::Watchdog) {
             Some(self.store.lock_watchdog_session().await)
@@ -941,10 +943,11 @@ impl Launcher {
             self.store.notify_watchdog_updated();
             return Ok(self.store.get_session(&session.id).await?);
         }
-        let internal = previous
-            .internal_session_id
-            .as_deref()
-            .context("session has no internal agent id to resume from")?;
+        let internal = previous.internal_session_id.as_deref();
+        anyhow::ensure!(
+            allow_fresh || internal.is_some(),
+            "session has no internal agent id to resume from"
+        );
         let goal = match previous.goal_id.as_deref() {
             Some(_) => Some(self.store.session_goal(&previous).await?),
             None => None,
@@ -1002,9 +1005,14 @@ impl Launcher {
             self.acp.preserve_user_resume(&previous.id);
         }
         let session = self.store.restart_session(&previous.id, None).await?;
-        let result = self
-            .launch_resumed(&session, cwd, internal, instruction.unwrap_or(""))
-            .await;
+        let result = if let Some(internal) = internal {
+            self.launch_resumed(&session, cwd, internal, instruction.unwrap_or(""))
+                .await
+        } else {
+            self.spawn(&session, cwd, instruction.unwrap_or("").to_string())
+                .await?;
+            Ok(self.store.get_session(&session.id).await?)
+        };
         if result.is_err() && session.seat() == Some(Seat::Watchdog) {
             let _ = self
                 .store

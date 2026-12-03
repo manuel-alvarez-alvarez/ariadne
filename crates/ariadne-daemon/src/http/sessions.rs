@@ -108,6 +108,20 @@ pub(super) async fn switch(
     headers: HeaderMap,
     Json(req): Json<SwitchSessionRequest>,
 ) -> ApiResult<Json<SessionDto>> {
+    if call_ctx(&state.store, &headers).await?.actor == ariadne_core::Actor::Watchdog {
+        return Err(ApiError::forbidden(
+            "Use the bounded watchdog switch route.",
+        ));
+    }
+    switch_for_caller(State(state), Path(id), headers, Json(req)).await
+}
+
+pub(super) async fn switch_for_caller(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<SwitchSessionRequest>,
+) -> ApiResult<Json<SessionDto>> {
     if let Some(rest) = id.strip_prefix("far~")
         && let Some((task_id, session_id)) = rest.split_once('~')
     {
