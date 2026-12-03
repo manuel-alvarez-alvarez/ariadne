@@ -13,6 +13,7 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_questions.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_incidents.rs (unbuilt)
+  - crates/ariadne-daemon/src/watchdog/limits.rs (unbuilt)
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-cli/src/commands/watchdog.rs (unbuilt)
   - crates/ariadne-cli/src/commands/mcp.rs
@@ -78,10 +79,12 @@ same commit as its code. This spec does not restate those rules.
 | --- | --- | --- |
 | 001 rule 5 | 4 | The table names a fifth actor, `watchdog`, with the moves of rule 50. |
 | 001 rule 6 | 4 | The watchdog also cancels and fails a task (rule 50). |
+| 007 rule 10 | 3 | A watchdog launch of `codex-acp` carries `read-only`, and of OpenCode a `permission` block (rule 32a). |
 | 009 rule 4 | 6 | While the switch is on, the daemon does not tell the orchestrator of a failed or a quiet task (rules 61 and 64). A goal with nothing left running still wakes it. |
 | 009 rule 9 | 6 | While the switch is on, the nudge, the flag and the relaunch act only on the watchdog session (rules 61 and 65). |
 | 009 rules 11 and 12 | 6 | The same: the nudge goes only to the watchdog session. |
 | 009 rule 14 | 6 | While the switch is on, no task fails because its agent wedged (rule 61). |
+| 009 rules 22 and 23 | 6 | While a `session_disconnected` incident is open, the daemon does not raise the `disconnected` flag (rule 64b). |
 | 009 rules 26 and 29 | 6 | While the switch is on, a spent launch budget fails no task. It records an incident (rule 64). |
 | 009 rule 17 | 7 | A permission request that waits on the watchdog is a wait on a person (rule 80). |
 | 009 rules 36 to 39 | 6 | While the switch is on, they act only on the watchdog session (rules 61 and 67). |
@@ -100,7 +103,7 @@ same commit as its code. This spec does not restate those rules.
 | 031 rule 2 | 2 | `producer` also takes `watchdog`, and `target` also takes `watchdog` (rule 17). |
 | 031 rule 4 | 6 | While a `task_failed` incident of a task is open, the recovery producer raises no item for that task (rule 64). |
 | 031 rule 10 | 2 | `watchdog` is a complete producer (rule 17). |
-| 031 rule 11 | 7 | A permission request that waits on the watchdog raises no item (rule 80). |
+| 031 rule 11 | 6, 7 | While a `session_error` incident is open, the error item does not stand (task 6, rule 64a). A permission request that waits on the watchdog raises no item (task 7, rule 80). |
 | 031 rule 18 | 7 | A question that waits on the watchdog raises no item (rule 70). |
 | 035, the table of Group 3 | 2, 4, 9 | It gains the instruments of rules 26, 55 and 95. |
 | 041 rule 2 | 8 | The source adds `watchdog=v1` to the link stream (rule 85). |
@@ -121,7 +124,12 @@ the watchdog acts only on its own daemon (rule 51).
 2. `GET /v1/watchdog` answers `WatchdogDto`: the three settings; `state`
    (`off`, `starting`, `running`, `exhausted` or `given_up`); `session_id`,
    the watchdog session or null; and `open_incidents`, the count of
-   incidents that are not `closed`.
+   incidents that are not `closed`. The daemon publishes `watchdog_updated`
+   with the `WatchdogDto` on each change of a setting, of `state` or of
+   `session_id`: a start, an end, a renewal (rule 56), an automatic switch
+   (rule 67), an exhaustion (rule 68) and a give-up (rule 66) among them.
+   A change of `open_incidents` alone rides on `watchdog_incident` (rule
+   14), and a client reads the count again.
 3. `PUT /v1/watchdog` takes `{enabled?, model?, effort?}` and changes only
    the fields it holds. It refuses with `422`, and writes nothing:
    - `enabled: true` while the model is null, with the code
@@ -130,8 +138,11 @@ the watchdog acts only on its own daemon (rule 51).
      `enabled` false (011);
    - an effort that the model does not list.
 
+   - a model whose agent has no launch restriction of rule 32a, with the
+     code `watchdog_agent_unsupported`.
+
    A request with a session header gets `403`, so no agent changes the
-   setting. Each change publishes `watchdog_updated` with the `WatchdogDto`.
+   setting. A change answers `200` with the `WatchdogDto`.
 4. While `enabled` is false, the daemon records no incident and runs no
    watchdog session. Each rule of 009, 021, 022 and 031 then acts as it
    does without this spec. The routes of rules 13, 19 and 20 still answer
@@ -143,7 +154,8 @@ the watchdog acts only on its own daemon (rule 51).
    `subject` (`type`, `id` and `label`), where `type` is `session`, `task`,
    `goal`, `pull_request`, `repository`, `host`, `daemon` or `location`;
    `fold_key`; `count`; `first_seen_at`; `last_seen_at`; `evidence` (JSON);
-   `state`; `disposition`; `deadline_at`; `told_at`; and `closed_at`.
+   `state`; `disposition`; `deadline_at`; `told_at`; `closed_at`;
+   `close_reason`; and `answered_by`. `IncidentDto` carries these fields.
 6. The kinds, with the subject, the fold key, the time limit (rule 15) and
    the end of each (rule 10):
 
@@ -169,18 +181,24 @@ the watchdog acts only on its own daemon (rule 51).
 8. The states are `open` (not told), `told` (a prompt to the watchdog held
    it), `with_user` (an item stands for it: rule 16, 44, 73, 77 or 83) and
    `closed`. No row goes back to `open`.
-9. The dispositions are `handled` (the watchdog acted, and says the work is
-   done), `dismissed` (the watchdog says that nothing is to be done),
-   `raised` (the watchdog gave it to the user), `answered` (the question or
-   the permission request got its answer), `backstop` (rule 16),
-   `cause_ended` (rule 10) and `switched_off` (rule 37). A row starts with
-   none, and takes one disposition at most. A disposition does not close a
-   row: a handled incident stays open until its cause ends, so a repeat
-   folds into it and is not told again.
-10. A row closes when its cause ends, by the column "Ends when" of rule 6:
-    `closed_at` is set, and `cause_ended` where it has no disposition. A
-    kind that rule 91 marks as an event kind has no state that ends: its
-    cause ends one hour after its last observation.
+9. The disposition is the one decision on a row, by the watchdog or by
+   the backstop: `handled` (the watchdog acted, and says the work is done),
+   `dismissed` (the watchdog says that nothing is to be done), `raised`
+   (the watchdog gave it to the user), `answered` (the watchdog answered the
+   question or the permission request) or `backstop` (rule 16). A row
+   starts with none. The first decision is final: a later one is refused
+   (rule 46a) or, from the daemon, does nothing. A disposition does not
+   close a row: a handled incident stays open until its cause ends, so a
+   repeat folds into it and is not told again.
+10. A row closes when its cause ends, by the column "Ends when" of rule 6.
+    `closed_at` is set, and `close_reason` says why, whatever the
+    disposition: `cause_ended`, `answered` (the question or the request got
+    an answer from anyone, and `answered_by` names `user`, `watchdog`,
+    `orchestrator` or `agent`), `switched_off` (rule 37) or `muted` (rule
+    98). A kind that rule 91 marks as an event kind has no state that ends:
+    its cause ends one hour after its last observation. So a question that
+    the watchdog raised and the user then answered has the disposition
+    `raised` and the close reason `answered` by `user`.
 11. Each action of the watchdog (rules 43, 44, 47 to 50, 59, 72 to 74, 81,
     86, 87 and 97) writes one row of `watchdog_actions`: `id`; `incident_id` or
     null; `action`; `subject`; `arguments`; `outcome` (`done` or
@@ -194,7 +212,8 @@ the watchdog acts only on its own daemon (rule 51).
     `actions`, or `404`. The OpenAPI document carries each route of this
     spec.
 14. The daemon publishes `watchdog_incident` with the `IncidentDto` on each
-    new row and on each change of `state` or `disposition`. A fold
+    new row and on each change of `state`, `disposition` or
+    `close_reason`. A fold
     publishes nothing, because a log line can repeat many times each second
     (rule 94).
 
@@ -204,11 +223,12 @@ the watchdog acts only on its own daemon (rule 51).
     (rule 6).
 16. A row whose deadline passes with no disposition goes to `with_user`,
     with the disposition `backstop`. This holds whether a watchdog session
-    runs or not. A `question` or `permission` row follows rules 77 and 83,
-    and raises no item of rule 17.
+    runs or not. A `question`, `permission` or `session_error` row raises
+    no item of rule 17: the item of today stands for it (rules 64, 77 and
+    83).
 17. The producer `watchdog` (`crate::attention::watchdog`) raises one item
-    for each row in `with_user` other than a `question` or `permission`
-    row. Its id is `watchdog:<incident id>`, its reason `unknown`, and its
+    for each row in `with_user` other than a `question`, `permission` or
+    `session_error` row. Its id is `watchdog:<incident id>`, its reason `unknown`, and its
     `since` the moment the row went to `with_user`.
     - Its summary is the summary of the watchdog for `raised` (rule 44).
       For `backstop` it names the kind and the subject, and says that the
@@ -313,6 +333,25 @@ the watchdog acts only on its own daemon (rule 51).
 
     The request and the reply record `decided_by: watchdog_policy`. The
     answer writes no learned row and raises no attention.
+
+32a. Rule 32 sees only a call that asks. So the daemon also restricts the
+    client at launch, and the setting takes only an agent that it can
+    restrict (rule 3):
+    - `claude-acp`: the daemon writes `<home>/watchdog/.claude/settings.json`
+      with `permissions.deny` set to `Bash`, `Edit`, `Write`, `MultiEdit`,
+      `NotebookEdit`, `WebFetch`, `WebSearch` and `Task`. The agent keeps a
+      deny rule in each of its permission modes.
+    - `codex-acp`: the process carries `INITIAL_AGENT_MODE` set to
+      `read-only` in place of the `agent-full-access` of 007 rule 10. Codex
+      runs each command in its read-only sandbox.
+    - `opencode` and `opencode-v2`: `OPENCODE_CONFIG_CONTENT` also holds
+      `permission` with `edit`, `bash` and `webfetch` set to `deny`.
+
+    The daemon also checks each tool call that the session reports. A call
+    whose ACP `kind` is not `read`, `search` or `think`, that is not an
+    Ariadne tool, and that rule 32 did not allow, ends the watchdog: the
+    daemon cancels the turn and kills the session, `state` is `given_up`,
+    and the item of rule 66 names the agent and the tool.
 33. The MCP server of the session carries the seat `watchdog`, and no goal,
     task or pull request id. Its instructions open with "Ariadne tools for
     this watchdog session." and carry the watchdog seat text.
@@ -327,8 +366,8 @@ the watchdog acts only on its own daemon (rule 51).
     flagged or relaunched for sitting idle. Rule 65 applies to a turn that
     never ends.
 37. When `enabled` becomes false, the daemon ends the watchdog session.
-    Each row that is not `closed` closes with the disposition
-    `switched_off`. A question or a permission request that waits on the
+    Each row that is not `closed` closes with the close reason
+    `switched_off`, and keeps its disposition. A question or a permission request that waits on the
     watchdog goes to the user at once, as rules 77 and 83 say.
 
 ### Delivery (task 4)
@@ -370,8 +409,41 @@ the watchdog acts only on its own daemon (rule 51).
     its last turn, cut at 2,000 characters and fenced as data.
 46. Each action tool calls a route under `/v1/watchdog/`. Such a route takes
     only the session header of the live watchdog session of this daemon,
-    and refuses each other caller with `403`. The user acts through the
-    routes that exist.
+    and refuses each other caller with `403` and the code `watchdog_only`.
+    The user acts through the routes that exist. Each refusal is the error
+    envelope of 012 with its code and one sentence, and the tool gives it
+    to the agent as bad parameters (013 rule 7). Each route names its
+    subject in the refusal.
+
+46a. The routes of the tools. Each request body below may also hold
+    `incident_id`. Each route refuses an unknown subject with `404`, a far
+    subject with `422` `far_subject` (rule 51), and a call over its limit
+    with `409` `watchdog_limit` (rule 54).
+
+    | Tool | Method and path | Request | Answer | Other refusals |
+    | --- | --- | --- | --- | --- |
+    | `list_incidents` | `GET /v1/watchdog/incidents` | rule 13 | rule 13 | none |
+    | `get_incident` | `GET /v1/watchdog/incidents/{id}` | none | `IncidentDto` with `actions` | none |
+    | `resolve_incident` | `POST /v1/watchdog/incidents/{id}/resolve` | `{disposition, note}` | `200` `IncidentDto` | `409` `incident_decided` where it has a disposition, `409` `incident_closed` |
+    | `raise_user_item` | `POST /v1/watchdog/incidents/{id}/raise` | `{summary, required_action}` | `200` `IncidentDto` | `409` `incident_decided`, `409` `incident_closed`, `422` for an empty field |
+    | `get_task` | `GET /v1/tasks/{id}` | none | `TaskDto` | none |
+    | `get_session` | `GET /v1/watchdog/sessions/{id}` | none | `WatchdogSessionDto`: the fields of rule 45 | none |
+    | `send_to_session` | `POST /v1/watchdog/sessions/{id}/send` | `{body}` | `202` `{session_id}` | `409` `session_not_live`, `422` `watchdog_session` for the watchdog's own, `422` for an empty body |
+    | `relaunch_session` | `POST /v1/watchdog/sessions/{id}/relaunch` | `{}` | `202` `{session_id, launch_id}` | `409` `work_not_active`, `422` `watchdog_session` |
+    | `switch_session` | `POST /v1/watchdog/sessions/{id}/switch` | `{model, effort}` | `200` `SessionDto` | `422` for `default` or a model the catalog does not list, `422` `watchdog_session` |
+    | `fail_task` | `POST /v1/watchdog/tasks/{id}/fail` | `{reason}` | `200` `{id, status, step}` | `409` with the sentence of 001 rule 7 |
+    | `retry_task` | `POST /v1/watchdog/tasks/{id}/retry` | `{}` | `200` `{id, status, step}` | `409` with the sentence of 001 rule 7 |
+    | `cancel_task` | `POST /v1/watchdog/tasks/{id}/cancel` | `{reason}` | `200` `{id, status, step}` | `409` with the sentence of 001 rule 7 |
+    | `read_notes`, `write_notes` | `GET` and `PUT /v1/watchdog/notes` | rule 19 | rule 19 | rule 19 |
+    | `answer_question` | `POST /v1/watchdog/questions/{question_id}/answer` | `{session_id, action, content}` | `204` | rule 76 |
+    | `route_question` | `POST /v1/watchdog/questions/{question_id}/route` | `{session_id, to}` | `200` `IncidentDto` | `409` `no_route` with the reason of rule 74, `409` `incident_decided` |
+    | `answer_permission` | `POST /v1/watchdog/permissions/{session_id}/answer` | `{decision}` | `200` `IncidentDto` | `404` where no request of the session waits on the watchdog, `409` `incident_decided` |
+    | `send_to_source` | `POST /v1/watchdog/source-posts` | `{task_id, body}` | `202` `{task_id}` | `409` `source_too_old` (rule 89), `409` `no_source_goal` |
+    | `mute_location` | `POST /v1/watchdog/mutes` | `{location, reason}` | `201` `MuteDto` | `422` `not_a_log_location`, `409` `already_muted` |
+
+    A `GET` route under `/v1/watchdog/` takes the watchdog session and the
+    user, and refuses each other session with `403`. `GET /v1/tasks/{id}`
+    keeps its own rules (012).
 47. `send_to_session` takes `session_id` and `body`. It puts the body into a
     live session of this daemon, of any seat but `watchdog`, as a prompt
     that waits behind a running turn. The prompt names the watchdog as the
@@ -396,16 +468,32 @@ the watchdog acts only on its own daemon (rule 51).
 
 ### Limits (task 4)
 
-52. The daemon counts the `done` actions of each kind on one subject since
-    the last progress of that subject. It refuses a call that the limit of
-    rule 106 does not leave room for.
+52. The daemon counts the `done` calls of each tool on its subject, and
+    refuses a call that the limit of rule 106 does not leave room for:
+    - `send_to_session`, `relaunch_session` and `switch_session` count on
+      the session, `fail_task`, `retry_task` and `cancel_task` on the task,
+      `send_to_source` on the task, and `raise_user_item` on the subject of
+      its incident. These counts start again at each progress of the
+      subject (rule 53). A subject that is not a session or a task makes no
+      progress, so its count of `raise_user_item` starts again only when
+      its incident closes.
+    - `resolve_incident`, `answer_question`, `route_question` and
+      `answer_permission` count on the incident. Rule
+      9 already allows one decision; `route_question` with `to:
+      orchestrator` sets none, so its limit is what stops a loop. These
+      counts never start again.
+    - `write_notes` counts on the daemon, and `mute_location` on the
+      daemon, in a window of one hour.
+    - `list_incidents`, `get_incident`, `get_task`, `get_session` and
+      `read_notes` change nothing, and have no limit.
 53. A session reports progress when its agent is heard from after the
     action (009 rule 28). A task reports progress when its status or its
     column changes by another actor than the watchdog, or when its current
     session reports progress. Each progress starts the count again.
 54. A refused call answers `409` with the code `watchdog_limit`, and names
-    the limit: "The watchdog used N of N ACTION actions on SUBJECT since
-    its last progress." It writes a `refused` row of rule 11.
+    the limit: "The watchdog used N of N TOOL calls on SUBJECT since its
+    last progress.", or "in the last hour." for a count of a window. It
+    writes a `refused` row of rule 11.
 55. The daemon records `ariadne.watchdog.actions` (counter, attributes
     `action` and `outcome`) for each row of rule 11.
 
@@ -465,14 +553,25 @@ the watchdog acts only on its own daemon (rule 51).
     ends when an agent of the task is heard from, or when the task ends.
     While a `task_failed` row of a task is not `closed`, the recovery
     producer raises no item for that task (031 rule 4): rule 16 stands for
-    it. A session whose agent reported an error (009 rule 19) records a
-    `session_error` incident, with the error as evidence. It ends when the
-    session no longer has the attention reason of the error, or ends. A
-    session that 009 rule 22 flags `disconnected` records a
-    `session_disconnected` incident. It ends when the session is live
-    again, when it is retired, or when its work is no longer active. Rule
-    64 does not change the attention and the items of these two sessions
-    (031 rule 11).
+    it.
+
+64a. A session that reports an error, the `agent_error` attention of 009
+    rule 19, records a `session_error` incident, with the error as
+    evidence. It ends when the agent of the session is heard from again
+    (009 rule 28), or when the session ends. While the row is `open` or
+    `told`, the item of 031 rule 11 for that session does not stand. The
+    session keeps its attention reason, so 009 rule 19 still leaves it
+    alone. At the deadline, the row goes to `with_user` and the item of 031
+    rule 11 stands (rule 16).
+
+64b. A session whose agent went away while its work is active (009 rules
+    22 and 23) records a `session_disconnected` incident. It ends when the session
+    is live again, or when it is retired. While the row is `open` or
+    `told`, the daemon does not raise the `disconnected` flag on the
+    session. At the deadline, the row goes to `with_user`, the daemon
+    raises the flag, and the item of rule 17 stands.
+
+    Rules 64, 64a and 64b record nothing for the watchdog session.
 65. 009 rules 9, 11, 12 and 14 apply to a turn of the watchdog session
     that never ends, whatever the switch: the nudge at 180 s, the flag at
     600 s, and the relaunch at 1800 s, with the spawn-retry budget of 3.
@@ -536,12 +635,14 @@ the watchdog acts only on its own daemon (rule 51).
     `403`. The route of 012 rule 29 refuses a request with a session
     header with `403`, so it answers only for the user, and `closed_by:
     user` holds.
-77. A `question` row past its deadline with no answer, routed or not, goes
-    to `with_user` with the disposition `backstop`, and the item of 031
-    rule 18 stands. The question stays open.
-78. A question that closes in another way (the user's answer, the agent's
-    cancel, the end of the session) ends its row: `answered` for an answer,
-    else `cause_ended`.
+77. A `question` row past its deadline with no disposition, routed to the
+    orchestrator or not, goes to `with_user` with the disposition
+    `backstop`, and the item of 031 rule 18 stands. The question stays
+    open. A row that the watchdog already raised keeps `raised`.
+78. A question that closes ends its row, whatever its disposition. An
+    answer gives the close reason `answered`, with `answered_by` `user`,
+    `watchdog` or `orchestrator`. The agent's cancel gives `answered` with
+    `agent`. The end of the session gives `cause_ended`.
 
 ### Permissions (task 7)
 
@@ -572,8 +673,9 @@ the watchdog acts only on its own daemon (rule 51).
 82. A confident deny of the model stays final. A capped request, and a
     request with no score (the model off, unavailable or wrong), go to the
     console as before. The modes `ask` and `learn` do not change.
-83. A `permission` row past its deadline is raised to the user as `raise`
-    does, with the disposition `backstop`.
+83. A `permission` row past its deadline with no disposition is raised to
+    the user as `raise` does, with the disposition `backstop`. A request
+    that closes ends its row as rule 78 says of a question.
 84. The watchdog seat text says: answer a question only where the task,
     the goal, the rules of the repository or an earlier answer of the user
     settle it; route each other question; allow a call only where the task
@@ -655,16 +757,19 @@ the watchdog acts only on its own daemon (rule 51).
     and hands it to the incident writer through a queue of 1024 records.
     It never waits: a full queue drops the record and counts it in
     `ariadne.watchdog.dropped` (counter, attribute `kind` `log`).
-96. A `log` row ends one hour after its first observation, and never before
-    it is told or with the user. So the watchdog hears of one location at
-    most once in one hour, and a repeat in that hour folds.
+96. A `log` row ends one hour after its `told_at`, or one hour after it
+    went to `with_user` where it was never told. A repeat in that hour
+    folds. The daemon also keeps the last `told_at` of each location, and
+    tells no row of that location before one hour after it. So two tells of
+    one location are one hour apart at least, however late a tell went
+    out.
 97. `mute_location` takes a `location` of a `log` row and a `reason`. It
     stores a mute of rule 20 through `POST /v1/watchdog/mutes`, which takes
     only the watchdog session (rule 46). It refuses a location of another
     kind.
 98. A muted location records no incident. Its row that is not `closed`
-    closes with the disposition `dismissed`. A mute lasts until the user
-    clears it (rule 20).
+    closes with the close reason `muted`, and keeps its disposition. A mute
+    lasts until the user clears it (rule 20).
 
 ### Desktop (task 10)
 
@@ -707,7 +812,11 @@ the watchdog acts only on its own daemon (rule 51).
      | limit of `switch_session` | 3 for a subject | 52 | Three models cover the steps of the ladder of 009 rule 38: another agent at the same rank, a rank above and a rank below. |
      | limit of `fail_task`, `retry_task` and `cancel_task` | 1 each for a subject | 52 | Each one ends or starts the work again. A second one with no progress is a loop. |
      | limit of `raise_user_item` | 1 for a subject | 52 | The user needs one item for one subject. |
+     | limit of `resolve_incident`, `answer_question` and `answer_permission` | 1 each for an incident | 52 | Rule 9 allows one decision, and a question or a request takes one answer. |
+     | limit of `route_question` | 2 for an incident | 52 | One route to the orchestrator, then one to the user. |
      | limit of `send_to_source` | 3 for a task | 52 | As `send_to_session`. |
+     | limit of `write_notes` | 30 in one hour | 52 | One write for each prompt of incidents is enough; a loop of writes stops within the hour. |
+     | limit of `mute_location` | 10 in one hour | 52 | Each location is told once in one hour (rule 96), so ten mutes cover a burst of new lines and stop a mass mute. |
      | time limit of `permission` | 2 min | 6, 83 | The turn of the agent is blocked, so the wait stays under the quiet time between turns. |
      | time limit of each other kind | 10 min | 6, 16, 77 | It is `QUIET_FLAG_SECS`: the user hears no later than of a stalled agent today. |
      | context limit | 70 % of the window | 56 | The daemon renews the session before the agent compacts by itself (021), so the notes carry the memory, not a summary. |
@@ -728,14 +837,13 @@ Each item is stated in the rule it names.
   `GET /v1/watchdog/incidents` and `/{id}` (13); `GET` and `PUT
   /v1/watchdog/notes` (19); `GET /v1/watchdog/mutes`, `DELETE
   /v1/watchdog/mutes/{id}` (20) and `POST /v1/watchdog/mutes` (97); the
-  action routes under `/v1/watchdog/` (46); `POST
-  /v1/watchdog/questions/{question_id}/answer` (76); `POST
+  the route of each tool (46a); `POST
   /v1/remote-tasks/{id}/questions/{question_id}/answer` (88).
 - Commands: `ariadne watchdog show`, `set`, `incidents`, `incident`,
   `notes`, `notes set`, `mutes`, `unmute` and `attach` (21 to 25).
 - Tools of the seat `watchdog`: rule 42. The orchestrator's
   `answer_question`: rule 75.
-- Events: `watchdog_updated` (3), `watchdog_incident` (14),
+- Events: `watchdog_updated` (2), `watchdog_incident` (14),
   `watchdog_notes_updated` (19) and `watchdog_mutes_updated` (20). The
   values `closed_by: watchdog | orchestrator` (72, 75) and `decided_by:
   watchdog | watchdog_policy` (32, 81).
@@ -755,13 +863,15 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
 - Rules 2 and 3: `watchdog.rs::the_setting_is_read_and_changed_field_by_field` (unbuilt),
   `::turning_the_watchdog_on_with_no_model_is_refused` (unbuilt),
   `::an_unknown_or_disabled_model_or_effort_is_refused` (unbuilt),
-  `::an_agent_cannot_change_the_setting` (unbuilt)
+  `::an_agent_cannot_change_the_setting` (unbuilt),
+  `::a_model_of_an_agent_with_no_launch_restriction_is_refused` (unbuilt)
   and `::openapi_carries_the_watchdog_routes` (unbuilt).
 - Rule 4: `watchdog.rs::a_switch_that_is_off_records_no_incident` (unbuilt).
 - Rules 5 to 7: `watchdog.rs::a_repeat_folds_into_the_open_row` (unbuilt)
   and `::a_repeat_after_the_row_closed_opens_a_new_row` (unbuilt).
 - Rules 8 to 10: `watchdog.rs::a_handled_incident_stays_open_until_its_cause_ends` (unbuilt)
   and `::an_event_kind_ends_one_hour_after_its_last_observation` (unbuilt).
+- Rule 9: `watchdog.rs::a_second_decision_is_refused_and_the_first_stays` (unbuilt).
 - Rules 11 and 12: `store.rs::an_action_row_names_its_incident_and_goes_with_it` (unbuilt)
   and `::a_closed_incident_is_deleted_after_thirty_days` (unbuilt).
 - Rules 13 and 14: `watchdog.rs::the_incident_routes_filter_by_state_and_kind` (unbuilt)
@@ -790,11 +900,14 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   and `::a_model_change_switches_the_live_session` (unbuilt).
 - Rule 32: `watchdog_session.rs::the_watchdog_may_read_and_call_ariadne_and_nothing_else` (unbuilt)
   and `::a_read_outside_the_home_and_the_repositories_is_rejected` (unbuilt).
+- Rule 32a: `watchdog_session.rs::each_supported_agent_is_launched_with_its_restriction` (unbuilt)
+  and `::a_client_that_runs_a_command_without_asking_ends_the_watchdog` (unbuilt).
 - Rule 33: `mcp.rs::the_watchdog_seat_is_told_its_seat_and_no_id` (unbuilt).
 - Rules 34 and 35: `watchdog_session.rs::console_input_reaches_the_watchdog` (unbuilt)
   and `posts.rs::no_post_reaches_the_watchdog_session` (unbuilt).
 - Rule 36: `watchdog_session.rs::an_idle_watchdog_is_never_nudged` (unbuilt).
-- Rule 37: `watchdog_session.rs::turning_the_switch_off_kills_the_session_and_closes_the_incidents` (unbuilt).
+- Rule 2, the events of the session: `watchdog_session.rs::a_start_and_an_end_publish_watchdog_updated` (unbuilt).
+- Rule 37: `watchdog_session.rs::turning_the_switch_off_closes_each_incident_as_switched_off_and_keeps_its_disposition` (unbuilt).
 
 ### Task 4
 
@@ -810,10 +923,16 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   `::a_sent_text_names_the_watchdog_and_says_no_reply_is_possible` (unbuilt),
   `::a_relaunch_resumes_the_session_on_its_conversation` (unbuilt)
   and `::a_switch_moves_the_session_and_refuses_default` (unbuilt).
+- Rule 46a: `watchdog_actions.rs::each_tool_route_answers_its_contract_and_its_refusals` (unbuilt)
+  and `tools.rs::each_watchdog_tool_calls_its_route` (unbuilt).
 - Rule 50: `watchdog_actions.rs::the_watchdog_fails_retries_and_cancels_a_task_as_its_own_actor` (unbuilt).
 - Rule 51: `watchdog_actions.rs::a_far_task_is_refused_with_its_host` (unbuilt).
 - Rules 52 to 54: `watchdog_actions.rs::a_call_past_the_limit_is_refused_and_names_it` (unbuilt)
   and `::progress_starts_the_count_again` (unbuilt).
+- Rule 52: `watchdog_actions.rs::each_limit_counts_on_its_subject` (unbuilt),
+  `::the_window_limits_count_one_hour` (unbuilt)
+  and `::the_read_tools_have_no_limit` (unbuilt).
+- Rule 106: `watchdog/limits.rs::tests::each_fixed_number_has_its_value` (unbuilt) pins each value of the table. The test of the rule that each row names proves its effect.
 - Rule 55: `watchdog_actions.rs::each_action_is_counted_by_its_outcome` (unbuilt).
 
 ### Task 5
@@ -822,6 +941,7 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   and `::a_watchdog_in_a_turn_is_not_renewed` (unbuilt).
 - Rule 57: `watchdog_renewal.rs::a_watchdog_with_no_window_size_is_renewed_after_a_hundred_turns` (unbuilt).
 - Rule 58: `watchdog_renewal.rs::a_new_session_gets_the_notes_and_the_open_incidents` (unbuilt).
+- Rule 2, a renewal: `watchdog_renewal.rs::a_renewal_publishes_watchdog_updated_with_the_new_session` (unbuilt).
 - Rules 59 and 60: `tools.rs::the_notes_tools_read_and_replace_the_body` (unbuilt)
   and `watchdog_renewal.rs::a_user_edit_of_the_notes_is_told_once` (unbuilt).
 
@@ -838,12 +958,17 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   `::a_goal_with_nothing_left_running_still_wakes_its_orchestrator` (unbuilt),
   `::an_agent_error_is_an_incident_that_a_resume_ends` (unbuilt)
   and `::a_disconnected_session_is_an_incident_that_a_resume_ends` (unbuilt).
+- Rule 64a: `watchdog_quiet.rs::an_agent_error_goes_to_the_watchdog_with_no_item_until_its_limit` (unbuilt)
+  and `::an_error_incident_ends_when_the_agent_is_heard_from` (unbuilt).
+- Rule 64b: `watchdog_quiet.rs::a_disconnected_session_raises_no_flag_until_its_limit` (unbuilt)
+  and `::a_disconnect_incident_ends_when_the_session_is_live_again` (unbuilt).
 - Rule 65: `watchdog_quiet.rs::a_wedged_watchdog_is_relaunched_three_times_then_one_item` (unbuilt)
   and `::the_watchdog_session_records_no_incident_of_its_own` (unbuilt).
 - Rule 66: `watchdog_quiet.rs::a_watchdog_that_cannot_start_gives_one_item` (unbuilt).
 - Rules 67 and 68: `watchdog_quiet.rs::an_exhausted_watchdog_moves_by_the_ladder_and_names_both_models` (unbuilt),
   `::the_next_watchdog_session_tries_the_users_model_again` (unbuilt)
   and `::an_exhausted_watchdog_with_no_candidate_gives_one_item` (unbuilt).
+- Rule 2, a give-up and an exhaustion: `watchdog_quiet.rs::a_give_up_and_an_exhaustion_publish_watchdog_updated` (unbuilt).
 - Rule 69: `watchdog_quiet.rs::a_failed_incident_write_is_an_item_and_never_an_incident` (unbuilt).
 
 ### Task 7
@@ -859,6 +984,7 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   and `mcp.rs::the_orchestrator_seat_lists_answer_question` (unbuilt).
 - Rules 77 and 78: `watchdog_questions.rs::an_unanswered_question_reaches_the_user_at_its_limit` (unbuilt)
   and `::a_user_answer_ends_the_incident` (unbuilt).
+- Rules 9, 73 and 78: `watchdog_questions.rs::a_raised_question_that_the_user_answers_keeps_raised_and_closes_answered` (unbuilt).
 - Rules 79 and 80: `watchdog_questions.rs::a_gray_zone_request_goes_to_the_watchdog_with_no_item_and_no_stall` (unbuilt).
 - Rule 81: `watchdog_questions.rs::the_watchdog_allows_denies_or_raises_a_request_and_learns_nothing` (unbuilt).
 - Rule 82: `watchdog_questions.rs::a_model_deny_a_cap_and_no_score_stay_as_before` (unbuilt).
@@ -880,8 +1006,10 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
 - Rules 94 and 95: `watchdog_incidents.rs::a_warning_line_is_an_incident_folded_by_its_location` (unbuilt),
   `::a_typed_or_watchdog_line_is_not_caught_again` (unbuilt)
   and `::a_full_queue_drops_and_counts_the_line` (unbuilt).
-- Rule 96: `watchdog_incidents.rs::a_location_is_told_once_in_one_hour` (unbuilt).
-- Rules 97 and 98: `watchdog_incidents.rs::a_muted_location_records_nothing_until_the_user_clears_it` (unbuilt).
+- Rule 96: `watchdog_incidents.rs::a_location_is_told_once_in_one_hour` (unbuilt)
+  and `::a_late_tell_starts_the_hour_at_the_tell` (unbuilt).
+- Rules 97 and 98: `watchdog_incidents.rs::a_muted_location_records_nothing_until_the_user_clears_it` (unbuilt)
+  and `::a_mute_closes_the_open_row_as_muted_and_keeps_its_disposition` (unbuilt).
 
 ### Task 10
 
@@ -890,7 +1018,8 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
 - Rule 101: `watchdog-page.test.tsx::opens the console of the watchdog session` (unbuilt).
 - Rule 102: `watchdog-page.test.tsx::lists the incidents and shows evidence as plain text` (unbuilt).
 - Rule 103: `watchdog-page.test.tsx::edits the notes and clears a mute` (unbuilt).
-- Rule 104: `watchdog-page.test.tsx::reads again on the watchdog events of the host` (unbuilt).
+- Rule 104 and rule 2: `watchdog-page.test.tsx::reads again on the watchdog events of the host` (unbuilt)
+  and `::shows a new state from watchdog_updated without a poll` (unbuilt).
 
 ### Task 11
 
@@ -901,8 +1030,8 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
 - This spec is a draft. Task 11 sets `status: current`.
 - The path check of rule 32 covers only a client that asks before a read
   or a search. A client that reads with no permission request reads any
-  path. The same holds for each other tool that a client runs with no
-  request.
+  path. Rule 32a stops a write, a command and a fetch that a client runs
+  with no request, and does not stop such a read.
 - A `watchdog_post` that the source drops reaches nobody, and nothing tells
   the worker watchdog (rule 90).
 
