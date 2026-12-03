@@ -249,6 +249,8 @@ impl Drop for RelayProcess {
 }
 
 struct Inner {
+    permission_registration_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+
     places: Option<Places>,
     store: Store,
     timeouts: Timeouts,
@@ -933,6 +935,7 @@ impl AcpRuntime {
                 scheduler: OnceLock::new(),
                 consoles: Mutex::new(HashMap::new()),
                 ai_permissions: None,
+                permission_registration_pause: Mutex::new(None),
                 exhausted_patterns: crate::config::default_exhausted_patterns(),
                 portable_config: None,
                 failure_diagnosis: None,
@@ -1634,6 +1637,21 @@ impl AcpRuntime {
                 .map(|agent| agent.permission_answer_order.clone())
         }?;
         Some(order.lock_owned().await)
+    }
+
+    /// Test support: pause one registration after its ownership read, before binding.
+    #[doc(hidden)]
+    pub fn pause_permission_registration_for_test(
+        &self,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, arrival) = oneshot::channel();
+        let (resume, released) = oneshot::channel();
+        *self
+            .inner
+            .permission_registration_pause
+            .lock()
+            .expect("permission registration pause") = Some((entered, released));
+        (arrival, resume)
     }
 
     /// Answer through a typed channel, so console text cannot name the watchdog as actor.
@@ -4202,24 +4220,60 @@ impl RuntimeIncoming {
             && watchdog_incident
                 .as_ref()
                 .is_some_and(|r| r.evidence["answer"].is_string());
+        let pause = self
+            .sink
+            .runtime
+            .inner
+            .permission_registration_pause
+            .lock()
+            .expect("permission registration pause")
+            .take();
+        if let Some((entered, released)) = pause {
+            let _ = entered.send(());
+            let _ = released.await;
+        }
         if (guarded || durable_answer)
             && let Some(row) = &watchdog_incident
+            && let Some(slot) = self
+                .pending_permission
+                .lock()
+                .expect("ACP permission lock")
+                .as_mut()
         {
+            slot.incident_id = Some(row.id.clone());
+        }
+        // Publish the binding first. A switch-off either delivers to that binding,
+        // or this recheck observes its earlier transfer and restores the user.
+        let current_enabled = store.watchdog_setting().await?.enabled;
+        if let Some(row) = &watchdog_incident {
+            watchdog_incident = Some(store.watchdog_incident(&row.id).await?);
+        }
+        let guarded = current_enabled
+            && watchdog_candidate
+            && watchdog_incident.as_ref().is_some_and(|r| {
+                matches!(r.state.as_str(), "open" | "told") && r.disposition.is_none()
+            });
+        let durable_answer = current_enabled
+            && watchdog_candidate
+            && watchdog_incident
+                .as_ref()
+                .is_some_and(|r| r.evidence["answer"].is_string());
+        if !guarded && !durable_answer {
             if let Some(slot) = self
                 .pending_permission
                 .lock()
                 .expect("ACP permission lock")
                 .as_mut()
             {
-                slot.incident_id = Some(row.id.clone());
+                slot.incident_id = None;
             }
-            if let Some(decision) = row.evidence["answer"].as_str() {
-                self.sink.runtime.answer_watchdog_permission(
-                    &self.sink.session_id,
-                    &row.id,
-                    decision,
-                );
-            }
+        } else if durable_answer
+            && let Some(row) = &watchdog_incident
+            && let Some(decision) = row.evidence["answer"].as_str()
+        {
+            self.sink
+                .runtime
+                .answer_watchdog_permission(&self.sink.session_id, &row.id, decision);
         }
         payload["watchdog_waiting"] = json!(guarded);
         payload["waiting"] = json!(waiting);

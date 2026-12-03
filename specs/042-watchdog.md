@@ -716,6 +716,8 @@ the watchdog acts only on its own daemon (rule 51).
     `raised`.
     The permission slot binds watchdog authority to its active incident and current eligibility.
     A stale incident cannot authorize another request or a replay that no longer qualifies.
+    Registration publishes its slot binding before rechecking the switch and incident ownership.
+    Switch-off therefore either delivers to the bound slot or the registration restores the user itself.
 82. A confident deny of the model stays final. A capped request, and a
     request with no score (the model off, unavailable or wrong), go to the
     console as before. The modes `ask` and `learn` do not change.
@@ -1034,6 +1036,8 @@ Each test that is not built is marked `(unbuilt)`
 - Rule 69: `watchdog_quiet.rs::a_failed_incident_write_is_an_item_and_never_an_incident` (unbuilt).
 
 ### Task 7
+
+- Rules 80 and 83: `watchdog_questions.rs::switch_off_between_ownership_read_and_binding_restores_the_user` proves the binding-time switch-off handoff.
 
 - Rules 79 to 83: `watchdog_questions.rs::recovery_keeps_user_ownership_when_the_deadline_changes_during_scoring`
   and `::recovery_keeps_user_ownership_when_switched_off_during_scoring` prove concurrent recovery ownership.

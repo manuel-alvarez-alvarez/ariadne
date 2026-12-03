@@ -622,7 +622,7 @@ async fn recovered_permission_with_race(
         ModelServer, ai_permissions_harness_on, permission_script,
     };
     use ariadne_daemon::{acp::AcpRuntime, timeouts::Timeouts};
-    let (server, entered, release) = if race.is_some() {
+    let (server, entered, release) = if race.is_some_and(|r| r != "binding-switch") {
         ModelServer::replay_gate().await
     } else {
         (
@@ -672,8 +672,42 @@ async fn recovered_permission_with_race(
         env!("CARGO_BIN_EXE_ariadned").into(),
         Some("none".into()),
     );
+    let binding_pause = if race == Some("binding-switch") {
+        Some(runtime.pause_permission_registration_for_test())
+    } else {
+        None
+    };
+    let mut state = h.state.clone();
+    state.launcher = std::sync::Arc::new(ariadne_daemon::launcher::Launcher {
+        cfg: h.launcher.cfg.clone(),
+        forge_poll: Default::default(),
+        store: h.store.clone(),
+        git: ariadne_daemon::gitwt::GitManager,
+        acp: runtime.clone(),
+        registry: h.launcher.registry.clone(),
+        branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
+        live: Default::default(),
+    });
     assert_eq!(runtime.reconnect_relays().await.unwrap(), 1);
-    if let Some(change) = race {
+    if let Some((arrival, resume)) = binding_pause {
+        tokio::time::timeout(TIMEOUT, arrival)
+            .await
+            .unwrap()
+            .unwrap();
+        h.store
+            .update_watchdog_setting(Some(false), None, None)
+            .await
+            .unwrap();
+        let sched = ariadne_daemon::scheduler::start(
+            h.store.clone(),
+            state.launcher.clone(),
+            false,
+            h.timeouts,
+        );
+        ariadne_daemon::scheduler::flush_for_test(&sched).await;
+        drop(sched);
+        resume.send(()).unwrap();
+    } else if let Some(change) = race {
         tokio::time::timeout(TIMEOUT, entered.notified())
             .await
             .unwrap();
@@ -699,17 +733,6 @@ async fn recovered_permission_with_race(
         }
         release.notify_one();
     }
-    let mut state = h.state.clone();
-    state.launcher = std::sync::Arc::new(ariadne_daemon::launcher::Launcher {
-        cfg: h.launcher.cfg.clone(),
-        forge_poll: Default::default(),
-        store: h.store.clone(),
-        git: ariadne_daemon::gitwt::GitManager,
-        acp: runtime.clone(),
-        registry: h.launcher.registry.clone(),
-        branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
-        live: Default::default(),
-    });
     let router = ariadne_daemon::http::router(state);
     eventually(TIMEOUT, "the recovered permission slot", async || {
         runtime.permission_pending(&session.id)
@@ -786,6 +809,21 @@ async fn recovery_keeps_user_ownership_when_switched_off_during_scoring() {
     eventually(
         TIMEOUT,
         "user ownership after concurrent switch-off",
+        async || {
+            h.attention(&session).await == Some(ariadne_core::AttentionReason::WaitingPermission)
+        },
+    )
+    .await;
+    runtime.kill_and_wait(&session.id).await;
+}
+
+#[tokio::test]
+async fn switch_off_between_ownership_read_and_binding_restores_the_user() {
+    let (h, session, _dog, runtime, _router, _dir, _cleanup) =
+        recovered_permission_with_race(false, Some("binding-switch")).await;
+    eventually(
+        TIMEOUT,
+        "user ownership after binding-time switch-off",
         async || {
             h.attention(&session).await == Some(ariadne_core::AttentionReason::WaitingPermission)
         },

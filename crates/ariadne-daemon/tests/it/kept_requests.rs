@@ -414,6 +414,9 @@ async fn fetch_again(h: &Harness, stub: &StubForgeCli, repo: &str) {
     h.state.forge_poll.wake(repo);
     eventually(TIMEOUT, "the fetch", async || stub.fetches() > before).await;
     h.flush_scheduler().await;
+    // A wake queued during that fetch can start another round. Drain it before
+    // callers replace the forge script or inspect a route-only transition.
+    settle_request_fetches(h, stub).await;
 }
 
 /// Wake the scheduler about one request and wait for that pass to end.
@@ -1632,9 +1635,10 @@ async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recover
         .await;
     assert!(!error.error.message.is_empty());
     next_event(&mut events, moved).await;
+    let withdrawn = items().await;
     assert!(
-        items().await.is_empty(),
-        "a fresh attention read withholds the item once the route's own read failed"
+        withdrawn.is_empty(),
+        "a fresh attention read withholds the item once the route's own read failed: {withdrawn:?}"
     );
 
     stub.reprogram(script_ready_for_head(&head));
