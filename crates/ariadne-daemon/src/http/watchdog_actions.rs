@@ -122,7 +122,7 @@ async fn action(
         };
         state.store.record_watchdog_action(WatchdogAction {
             id:ariadne_core::id::new_id(),incident_id,action:action.into(),
-            subject:json!({"type":if action.ends_with("task") {"task"} else {"session"},"id":id}),
+            subject:json!({"type":if matches!(action,"resolve_incident"|"raise_user_item") {"incident"} else if action.ends_with("task") {"task"} else {"session"},"id":id}),
             arguments:serde_json::to_value(&req).expect("request serializes"), outcome:"refused".into(),
             reason:Some(error.body.error.message.clone()),at:chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
         }).await?;

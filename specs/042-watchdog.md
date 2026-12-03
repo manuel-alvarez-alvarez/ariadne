@@ -977,6 +977,7 @@ Each test that is not built is marked `(unbuilt)`
   and `::the_read_tools_have_no_limit`.
 - Rule 106, the action limits of this task: `watchdog/limits.rs::tests::each_fixed_number_has_its_value`.
   The tests of later tasks prove their own numbers and window limits.
+- Rule 11: `watchdog_actions.rs::a_refused_incident_action_keeps_the_incident_subject`.
 - Rule 55: `watchdog_actions.rs::each_action_is_counted_by_its_outcome`.
 
 ### Task 5

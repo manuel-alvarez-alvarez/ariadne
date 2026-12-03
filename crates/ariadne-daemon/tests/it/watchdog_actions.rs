@@ -713,3 +713,31 @@ async fn the_read_tools_have_no_limit() {
     }
     assert!(h.store.watchdog_actions(&row.id).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_refused_incident_action_keeps_the_incident_subject() {
+    let h = harness().await;
+    let watchdog = watchdog(&h).await;
+    h.error(
+        request(
+            "/v1/watchdog/incidents/absent/resolve",
+            &watchdog.id,
+            json!({"disposition":"handled","note":"Done"}),
+        ),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", h.at("test.db").display()))
+        .await
+        .unwrap();
+    let subject: String =
+        sqlx::query_scalar("SELECT subject FROM watchdog_actions WHERE action='resolve_incident'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    pool.close().await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&subject).unwrap(),
+        json!({"type":"incident","id":"absent"})
+    );
+}
