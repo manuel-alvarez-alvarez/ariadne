@@ -143,6 +143,7 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 | `ariadne.watchdog.folds` | counter | | `kind` | each folded observation |
 | `ariadne.watchdog.backstops` | counter | | `kind` | each incident sent to the user at its deadline |
 | `ariadne.watchdog.incidents.open` | gauge | | `kind`, `state` | non-closed incidents on collection |
+| `ariadne.watchdog.actions` | counter | | `action`, `outcome` | each completed or refused action (042 rule 55) |
 | `ariadne.watchdog.handle_time` | histogram | s | `kind`, `disposition` | each first decision |
 | `ariadne.forge.webhooks` | counter | | `outcome` (`accepted`, `refused`, `failed`) | each webhook delivery |
 | `ariadne.events.stream.clients` | gauge | | | the followers of `/v1/events/stream` |
@@ -236,6 +237,8 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
   (`metrics.rs::an_agent_run_counts_its_launch_turns_tools_and_permission`).
 - A requested cross-agent switch counts the models left and entered
   (`metrics.rs::a_requested_switch_counts_the_models_left_and_entered`).
+
+- Watchdog action outcomes: `watchdog_actions.rs::each_action_is_counted_by_its_outcome`.
 
 ## Sources
 

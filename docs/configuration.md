@@ -86,6 +86,9 @@ tunnel_channel = "Tl13s4JZbHs6Ww60eXq7Ab"
 [[acp_agents]]                     # an agent of your own, or one the registry
 id = "my-agent"                    # names under another command (default: [])
 command = ["my-agent", "acp"]      # program followed by its arguments
+icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg"
+                                   # optional icon URL (default: the registry
+                                   # index's icon for this id, if any)
 
 [host_limits]                      # the warn and hold levels of each host
                                    # metric (defaults shown); see below
@@ -383,7 +386,9 @@ Installed services keep their supervision. Open event streams do not delay the r
 
 An `[[acp_agents]]` entry adds an ACP agent the shipped registry snapshot
 does not name, or replaces one it does name, command and all, by reusing its
-id. See [Installing Ariadne](install.md) for how the daemon discovers and
+id. Its optional `icon` sets the icon URL returned on `GET /v1/acp-agents`;
+when omitted, an entry whose id appears in the registry index inherits that
+entry's icon. See [Installing Ariadne](install.md) for how the daemon discovers and
 probes agents, and [Permission modes](permissions.md) to choose, per
 repository, how it handles tool requests.
 

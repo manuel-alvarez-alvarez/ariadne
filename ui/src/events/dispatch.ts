@@ -52,12 +52,12 @@ export function dispatchDomainEvent(
   event: DomainEvent,
 ): void {
   switch (event.event) {
-    // Watchdog views are built separately. Attention uses attention_changed.
     case "watchdog_updated":
     case "watchdog_incident":
     case "watchdog_notes_updated":
     case "watchdog_mutes_updated":
-      return
+      void queryClient.invalidateQueries({ queryKey: qk.watchdog.all(host) })
+      break
     case "attention_changed": {
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
       break

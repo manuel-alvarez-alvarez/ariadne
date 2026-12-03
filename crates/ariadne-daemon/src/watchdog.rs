@@ -1,4 +1,5 @@
 //! Watchdog records shared by the routes and producers.
+pub(crate) mod limits;
 use ariadne_api::watchdog::WatchdogDto;
 use ariadne_store::{Result, Store};
 pub(crate) fn dto<T: serde::Serialize, R: serde::de::DeserializeOwned>(row: T) -> R {

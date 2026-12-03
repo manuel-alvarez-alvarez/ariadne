@@ -395,9 +395,9 @@ it("uses the daemon occurrence even when the displayed timestamp is unchanged", 
   warning.mockRestore()
 })
 
-it("announces a watchdog item without an Open action", async () => {
+it("opens a watchdog item from its alert", async () => {
   const warning = vi.spyOn(toast, "warning")
-  const { queryClient } = renderAlerts("/profiles")
+  const { queryClient, location } = renderAlerts("/profiles")
   await settled(queryClient)
   await attentionArrives(queryClient, [
     {
@@ -413,6 +413,8 @@ it("announces a watchdog item without an Open action", async () => {
     },
   ])
   await waitFor(() => expect(warning).toHaveBeenCalledTimes(1))
-  expect(warning.mock.calls[0]?.[1]?.action).toBeUndefined()
+  fireEvent.click(await screen.findByRole("button", { name: "Open" }))
+  expect(location.url).toContain("/watchdog")
+  await waitFor(() => expect(screen.queryByText("Forge fetch failed")).toBeNull())
   warning.mockRestore()
 })

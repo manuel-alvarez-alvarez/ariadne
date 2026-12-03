@@ -280,6 +280,9 @@ async fn ingest_event_inner(
                 .close_watchdog_incidents(&format!("{kind}:{}", session.id), "cause_ended", None)
                 .await?;
         }
+        if req.kind != "user_prompt_submit" {
+            store.report_watchdog_progress(&session.id).await?;
+        }
     }
 
     // The status goes last. Everything else the event moves — the agent's

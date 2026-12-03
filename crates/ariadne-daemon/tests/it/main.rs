@@ -103,6 +103,7 @@ mod acp_recovery;
 mod standalone_tasks;
 
 mod watchdog;
+mod watchdog_actions;
 mod watchdog_chat;
 mod watchdog_policy;
 mod watchdog_read;

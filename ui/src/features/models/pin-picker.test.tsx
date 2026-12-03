@@ -60,7 +60,8 @@ it("puts a search box and a Show disabled switch above the agent, model and effo
 })
 
 it("lists each agent with a shown model, with its icon, in catalog order", async () => {
-  stubIcons({ "opencode-acp": "https://cdn.example/opencode-acp.svg" })
+  const opencodeIcon = "https://cdn.agentclientprotocol.com/registry/v1/latest/opencode.svg"
+  stubIcons({ "opencode-acp": opencodeIcon })
   const user = userEvent.setup({ delay: null })
   renderPicker()
 
@@ -73,7 +74,7 @@ it("lists each agent with a shown model, with its icon, in catalog order", async
   )
   await waitFor(() => {
     expect(option("Agents", "opencode-acp").querySelector("img")?.getAttribute("src")).toBe(
-      "https://cdn.example/opencode-acp.svg",
+      opencodeIcon,
     )
   })
 })

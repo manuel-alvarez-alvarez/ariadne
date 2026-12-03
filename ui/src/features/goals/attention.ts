@@ -515,7 +515,10 @@ function recoveryTarget(
 ): AttentionNavTarget {
   switch (item.target.kind) {
     case "watchdog":
-      return { pathname, search: current.size ? `?${current}` : "", canOpen: false }
+      return {
+        pathname: paths.watchdog(),
+        search: `?${new URLSearchParams({ incident: item.target.incident_id, host })}`,
+      }
     case "console":
       return sessionTerminalFrom(pathname, current, item.target.session_id, host)
     case "goal": {

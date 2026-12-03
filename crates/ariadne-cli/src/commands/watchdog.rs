@@ -61,7 +61,7 @@ fn set_body(
             None
         },
         model,
-        effort,
+        effort: effort.map(Some),
     }
 }
 pub(crate) async fn run(client: &Client, command: WatchdogCommand, format: Format) -> Result<()> {

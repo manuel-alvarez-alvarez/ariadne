@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-02
+updated: 2026-12-03
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -1079,8 +1079,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 45b. The task panel's History tab lists the most recent transition first.
     The daemon sends transitions oldest first, and the tab reverses them.
 46. The packaged webview has a content security policy that permits scripts,
-    styles, fonts and images from the app, and images from the ACP registry's CDN
-    (`https://cdn.agentclientprotocol.com`) alone. It permits HTTP, HTTPS, WebSocket
+    styles, fonts and images from the app, plus `blob:` URLs and images from
+    the ACP registry's CDN (`https://cdn.agentclientprotocol.com`) alone — no
+    arbitrary remote image hosts, so untrusted Markdown cannot load external
+    images, while externally configured agent icons fetch through the daemon's
+    `GET /v1/acp-agents/{id}/icon` proxy and render as revoked-on-unmount
+    `blob:` URLs. It permits HTTP, HTTPS, WebSocket
     and secure WebSocket connections because the user selects the daemon's
     host. It permits Tauri IPC connections through `ipc:` and
     `http://ipc.localhost`, so bundled plugins can work. It permits a frame
@@ -2917,7 +2921,28 @@ content blocks that are not text.
      `ui/src/features/sessions/trajectory/console-keys.test.tsx::opens an image at full size and closes it with Escape`,
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`).
 
+128. The Watchdog page reads the chosen host's setting, incidents, notes and
+     mutes. Empty lists say so. Incident details show loading and error states.
+     It opens that host's session console and follows a renewed session.
+     A host change closes that console. If the previous setting has not
+     loaded, it closes the session panel because its identity is unknown.
+     Closed incidents load on request. Each row shows its ID and age.
+     A successful notes save keeps edits made while that save was pending.
+     Watchdog events refresh that host's views. Incident attention links open
+     the matching incident. The sidebar, palette and `G W` chord open the page
+     (`ui/src/features/watchdog/watchdog-page.test.tsx`,
+     `ui/src/features/watchdog/watchdog-page.browser.test.tsx`,
+     `ui/src/events/watchdog.test.ts`,
+     `ui/src/features/goals/attention-watchdog.test.tsx`,
+     `ui/src/routes/router.test.tsx`,
+     `ui/src/hooks/use-global-shortcuts.test.tsx`).
+
 ## Acceptance criteria
+
+- Rule 128: `ui/src/features/watchdog/watchdog-page.test.tsx`,
+  `ui/src/features/watchdog/watchdog-page.browser.test.tsx`,
+  `ui/src/events/watchdog.test.ts`, and
+  `ui/src/features/goals/attention-watchdog.test.tsx`.
 
 - Rule 81a: `release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`
   `::checks a named SSH host through the connected daemon`, and
@@ -3334,15 +3359,22 @@ content blocks that are not text.
   `::puts each model in the tab of the agent that runs it`,
   `::counts each agent's catalog on its tab`,
   `::sends the whole list, added row included, to that agent's endpoint`).
-- Each agent's tab shows its icon: the SVG bundled for it, else the registry
-  `icon` URL of `GET /v1/acp-agents`, else the first letter of its id. An image that
+- Each agent's tab shows its icon: the SVG bundled for it (Claude, Codex,
+  opencode, Gemini and Google Antigravity), else the `icon` URL of
+  `GET /v1/acp-agents` (direct for the ACP registry CDN, or proxied through
+  `GET /v1/acp-agents/{id}/icon` as a `blob:` URL for any other HTTP(S) host),
+  else the first letter of its id. An image that
   fails to load hands over to the next source in that order, so a failed
-  bundled SVG tries the registry URL, and a failed URL leaves the letter
-  (`ui/src/features/agents/agent-icon.test.tsx::tries the registry URL when the bundled image fails, then the letter when it fails too`,
+  bundled SVG tries the icon URL, and a failed URL leaves the letter
+  (`ui/src/features/agents/agent-icon.test.tsx::bundles an icon for Claude, both opencode ids, Gemini and Antigravity`,
+  `ui/src/features/agents/agent-icon.test.tsx::loads external configured icons through the daemon proxy as a blob URL and revokes on unmount`,
+  `ui/src/features/agents/agent-icon.test.tsx::tries the registry URL when the bundled image fails, then the letter when it fails too`,
+  `ui/src/features/agents/agent-icon.browser.test.tsx::still blocks direct external image loads under the shipped img-src policy`,
+  `ui/src/features/agents/agent-icon.browser.test.tsx::loads a configured external icon through the daemon proxy with no CSP violation`,
   `ui/src/features/agents/agents-page.test.tsx::draws each agent's icon beside its tab, from the registry URL where nothing is bundled`).
-  The webview's `img-src` adds `https://cdn.agentclientprotocol.com` and no
-  other host
-  (`ui/src/lib/tauri-config.test.ts::lets images load from the ACP registry's CDN and no other host`).
+  The webview's `img-src` allows `'self'`, `blob:`, and
+  `https://cdn.agentclientprotocol.com` and no other host
+  (`ui/src/lib/tauri-config.test.ts::lets images load from the app, proxied blobs, and the ACP registry CDN alone`).
 - Each model has a switch, and the screen says why where the daemon refuses
   one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of

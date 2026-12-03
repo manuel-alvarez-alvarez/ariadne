@@ -347,7 +347,14 @@ pub(super) async fn list(
 pub(super) async fn get(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<TaskDto>> {
+    if headers.contains_key(ariadne_api::SESSION_HEADER)
+        && call_ctx(&state.store, &headers).await?.actor == Actor::Watchdog
+    {
+        super::watchdog_actions::watchdog(&state, &headers).await?;
+        super::watchdog_actions::local_task(&state, &id).await?;
+    }
     let task = state.store.get_task(&id).await?;
     if state.store.source_task_reference(&id).await?.is_some() {
         return Ok(Json(task_dto_of(&state.store, task).await?));
@@ -627,18 +634,30 @@ pub(super) async fn cancel(
     headers: HeaderMap,
 ) -> ApiResult<Json<TaskDto>> {
     let ctx = call_ctx(&state.store, &headers).await?;
+    if ctx.actor == Actor::Watchdog {
+        return Err(ApiError::forbidden("Use the bounded watchdog task route."));
+    }
+    cancel_with_reason(&state, &ctx, &id, None).await
+}
+
+pub(super) async fn cancel_with_reason(
+    state: &AppState,
+    ctx: &CallCtx,
+    id: &str,
+    reason: Option<String>,
+) -> ApiResult<Json<TaskDto>> {
     if matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
-        let task = state.store.get_task(&id).await?;
-        check_unsent_host(&state, &task).await?;
+        let task = state.store.get_task(id).await?;
+        check_unsent_host(state, &task).await?;
         if task.far_task_id.is_some() {
-            let task = far_transition(&state, &task, "cancel").await?;
+            let task = far_transition(state, &task, "cancel").await?;
             return Ok(Json(task_dto_of(&state.store, task).await?));
         }
     }
     // The task of a pull request operation is stopped as its own control
     // stops it: the ask on the request goes before the task, or the next
     // pass would start a session for an ask nobody owns (029, 032).
-    if let Some(link) = state.store.task_pull_request(&id).await?
+    if let Some(link) = state.store.task_pull_request(id).await?
         && let Some(operation) = link.operation()
     {
         // The stop is the user's alone: no orchestrator plans the task, and
@@ -658,10 +677,10 @@ pub(super) async fn cancel(
         // this task as the request's open one since.
         let open = state
             .store
-            .task_pull_request(&id)
+            .task_pull_request(id)
             .await?
             .is_some_and(|link| link.open);
-        let task = state.store.get_task(&id).await?;
+        let task = state.store.get_task(id).await?;
         if !open || task.status().is_terminal() {
             return Err(ApiError::conflict(format!(
                 "task is already {}",
@@ -688,11 +707,11 @@ pub(super) async fn cancel(
         state.notify_scheduler(&stopped.id);
         return Ok(Json(task_dto_of(&state.store, stopped).await?));
     }
-    let reason = format!("cancelled by {}", ctx.actor.as_str());
+    let reason = reason.unwrap_or_else(|| format!("cancelled by {}", ctx.actor.as_str()));
     let task = apply_transition(
-        &state,
-        &ctx,
-        &id,
+        state,
+        ctx,
+        id,
         TransitionRequest {
             to: TaskStatus::Cancelled,
             reason: Some(reason),
@@ -716,6 +735,9 @@ pub(super) async fn retry(
     headers: HeaderMap,
 ) -> ApiResult<Json<TaskDto>> {
     let ctx = call_ctx(&state.store, &headers).await?;
+    if ctx.actor == Actor::Watchdog {
+        return Err(ApiError::forbidden("Use the bounded watchdog task route."));
+    }
     if matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         let task = state.store.get_task(&id).await?;
         check_unsent_host(&state, &task).await?;
