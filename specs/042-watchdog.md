@@ -343,7 +343,8 @@ the watchdog acts only on its own daemon (rule 51).
       deny rule in each of its permission modes.
     - `codex-acp`: the process carries `INITIAL_AGENT_MODE` set to
       `read-only` in place of the `agent-full-access` of 007 rule 10. Codex
-      runs each command in its read-only sandbox.
+      runs each command in its read-only sandbox, which reads and does not
+      write (Known gap).
     - `opencode` and `opencode-v2`: `OPENCODE_CONFIG_CONTENT` also holds
       `permission` with `edit`, `bash` and `webfetch` set to `deny`.
 
@@ -351,7 +352,9 @@ the watchdog acts only on its own daemon (rule 51).
     whose ACP `kind` is not `read`, `search` or `think`, that is not an
     Ariadne tool, and that rule 32 did not allow, ends the watchdog: the
     daemon cancels the turn and kills the session, `state` is `given_up`,
-    and the item of rule 66 names the agent and the tool.
+    and the item of rule 66 names the agent and the tool. A call of kind
+    `execute` of a `codex-acp` watchdog is the exception: its read-only
+    sandbox ran it.
 33. The MCP server of the session carries the seat `watchdog`, and no goal,
     task or pull request id. Its instructions open with "Ariadne tools for
     this watchdog session." and carry the watchdog seat text.
@@ -565,11 +568,20 @@ the watchdog acts only on its own daemon (rule 51).
     rule 11 stands (rule 16).
 
 64b. A session whose agent went away while its work is active (009 rules
-    22 and 23) records a `session_disconnected` incident. It ends when the session
-    is live again, or when it is retired. While the row is `open` or
+    22 and 23) records a `session_disconnected` incident. The liveness
+    sweep still marks the row `exited` at once (009 rule 22). That exit is
+    the cause, not its end. The row ends only when:
+    - the work runs again: the session is live again, or a session that
+      took its work over is live (a resume, a relaunch or a switch, 009
+      rules 3 and 23, rules 48 and 49); or
+    - the work no longer needs the session: its task, goal or request is
+      no longer active (009 rule 15).
+
+    A resume that fails leaves the row open. While the row is `open` or
     `told`, the daemon does not raise the `disconnected` flag on the
-    session. At the deadline, the row goes to `with_user`, the daemon
-    raises the flag, and the item of rule 17 stands.
+    session, and no user item stands for it. At the deadline, the row goes
+    to `with_user`, the daemon raises the flag, and the item of rule 17
+    stands.
 
     Rules 64, 64a and 64b record nothing for the watchdog session.
 65. 009 rules 9, 11, 12 and 14 apply to a turn of the watchdog session
@@ -584,14 +596,17 @@ the watchdog acts only on its own daemon (rule 51).
     switch turned off and on, clears it. While no watchdog runs, rule 16
     gives each row to the user at its deadline.
 67. When the watchdog session is exhausted and `auto_switch` is true, the
-    daemon moves it by 009 rules 37 and 38. The producer raises one item,
+    daemon moves it by 009 rules 37 and 38, with one more exclusion: a
+    candidate whose agent has no launch restriction of rule 32a is never
+    selected. Where no candidate remains, rule 68 applies. The producer raises one item,
     `watchdog:switched:<session id>`, that names both models. The item goes
     when the user dismisses it, or when a new session starts on the model
     of the setting. The setting keeps the user's model, and each new
     session (rules 28, 29 and 56) tries it again.
-68. When the watchdog session is exhausted and 009 rule 39 leaves it
-    flagged, `state` is `exhausted`, and the producer raises one item,
-    `watchdog:session`, that names the model and the reason.
+68. When the watchdog session is exhausted and 009 rule 39 or rule 67
+    leaves it flagged, `state` is `exhausted`, and the producer raises one
+    item, `watchdog:session`, that names the model and the reason. With no
+    supported candidate, the reason says so.
 69. A failure of the watchdog session or of the incident code never records
     an incident. The catch-all skips each log line whose target is under
     `ariadne_daemon::watchdog` (rule 94). A failed write of an incident, or
@@ -900,8 +915,9 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   and `::a_model_change_switches_the_live_session` (unbuilt).
 - Rule 32: `watchdog_session.rs::the_watchdog_may_read_and_call_ariadne_and_nothing_else` (unbuilt)
   and `::a_read_outside_the_home_and_the_repositories_is_rejected` (unbuilt).
-- Rule 32a: `watchdog_session.rs::each_supported_agent_is_launched_with_its_restriction` (unbuilt)
-  and `::a_client_that_runs_a_command_without_asking_ends_the_watchdog` (unbuilt).
+- Rule 32a: `watchdog_session.rs::each_supported_agent_is_launched_with_its_restriction` (unbuilt),
+  `::a_client_that_runs_a_command_without_asking_ends_the_watchdog` (unbuilt)
+  and `::a_codex_command_in_the_read_only_sandbox_does_not_end_the_watchdog` (unbuilt).
 - Rule 33: `mcp.rs::the_watchdog_seat_is_told_its_seat_and_no_id` (unbuilt).
 - Rules 34 and 35: `watchdog_session.rs::console_input_reaches_the_watchdog` (unbuilt)
   and `posts.rs::no_post_reaches_the_watchdog_session` (unbuilt).
@@ -960,12 +976,18 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   and `::a_disconnected_session_is_an_incident_that_a_resume_ends` (unbuilt).
 - Rule 64a: `watchdog_quiet.rs::an_agent_error_goes_to_the_watchdog_with_no_item_until_its_limit` (unbuilt)
   and `::an_error_incident_ends_when_the_agent_is_heard_from` (unbuilt).
-- Rule 64b: `watchdog_quiet.rs::a_disconnected_session_raises_no_flag_until_its_limit` (unbuilt)
-  and `::a_disconnect_incident_ends_when_the_session_is_live_again` (unbuilt).
+- Rule 64b: `watchdog_quiet.rs::a_disconnected_session_raises_no_flag_until_its_limit` (unbuilt),
+  `::a_disconnect_incident_ends_when_the_session_is_live_again` (unbuilt)
+  and `::a_missing_process_with_a_failed_resume_stays_open_until_the_backstop` (unbuilt).
+  The last test removes the process, fails the resume, and proves that the
+  row stays open with no flag and no item until the deadline, then gives
+  the item.
 - Rule 65: `watchdog_quiet.rs::a_wedged_watchdog_is_relaunched_three_times_then_one_item` (unbuilt)
   and `::the_watchdog_session_records_no_incident_of_its_own` (unbuilt).
 - Rule 66: `watchdog_quiet.rs::a_watchdog_that_cannot_start_gives_one_item` (unbuilt).
 - Rules 67 and 68: `watchdog_quiet.rs::an_exhausted_watchdog_moves_by_the_ladder_and_names_both_models` (unbuilt),
+  `::an_automatic_switch_never_selects_an_unsupported_agent` (unbuilt),
+  `::an_exhausted_watchdog_with_only_unsupported_candidates_gives_one_item` (unbuilt),
   `::the_next_watchdog_session_tries_the_users_model_again` (unbuilt)
   and `::an_exhausted_watchdog_with_no_candidate_gives_one_item` (unbuilt).
 - Rule 2, a give-up and an exhaustion: `watchdog_quiet.rs::a_give_up_and_an_exhaustion_publish_watchdog_updated` (unbuilt).
@@ -1030,8 +1052,15 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
 - This spec is a draft. Task 11 sets `status: current`.
 - The path check of rule 32 covers only a client that asks before a read
   or a search. A client that reads with no permission request reads any
-  path. Rule 32a stops a write, a command and a fetch that a client runs
-  with no request, and does not stop such a read.
+  path.
+- For `claude-acp` and OpenCode, the daemon trusts the deny rules of the
+  client (rule 32a). The suite runs a stub agent, so its tests prove only
+  that each launch carries its restriction.
+- A `codex-acp` watchdog can run a command that reads each file that the
+  daemon user can read, and cannot write. The read limit of rule 32 to the
+  Ariadne home and the repositories does not hold for it. The daemon sees
+  such a call only after it ran. The user accepted this gap on
+  2026-12-03.
 - A `watchdog_post` that the source drops reaches nobody, and nothing tells
   the worker watchdog (rule 90).
 
