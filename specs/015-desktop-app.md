@@ -80,6 +80,7 @@ Out: the daemon endpoints themselves (012).
    The header does not shrink, and the body scrolls within the
    remaining height, with one full-height child for the session view.
    In the shell, **Pin inspector** appears from a window width of 72rem.
+   Its icon is a pin while unpinned and an unpin icon while pinned.
    Pinning reserves the inspector width beside the overview, without a scrim
    or Tab trap. The inspector remains a named nonmodal region. Nested dialogs
    retain their modal semantics, focus handling and Escape ownership.
@@ -3023,6 +3024,8 @@ content blocks that are not text.
 - The icon-only pin control exposes `aria-pressed`, an accessible name of
   Pin inspector or Unpin inspector, and the same text in its native title tooltip
   (`ui/src/components/pinned-inspector.test.tsx::shows an icon-only pin control without focus buttons`).
+  The icon follows the pin state
+  (`ui/src/components/pinned-inspector.test.tsx::shows a pin icon while unpinned and an unpin icon while pinned`).
 - Nested confirmations remain modal and own Escape
   (`ui/src/components/pinned-inspector.test.tsx::keeps nested confirmations modal and gives Escape to the dialog first`).
 - A sidebar entry opens its screen with the pinned panel open, pinned and

@@ -10,7 +10,7 @@
  * replaces another finds it as it was.
  */
 
-import { Maximize2Icon, Minimize2Icon, PinIcon, XIcon } from "lucide-react"
+import { Maximize2Icon, Minimize2Icon, PinIcon, PinOffIcon, XIcon } from "lucide-react"
 import {
   type ComponentProps,
   type CSSProperties,
@@ -191,7 +191,7 @@ export function DockedPane({
               aria-pressed={pinned}
               onClick={() => layout?.setPinned(!pinned)}
             >
-              <PinIcon />
+              {pinned ? <PinOffIcon /> : <PinIcon />}
             </Button>
           ) : null}
           <Button
