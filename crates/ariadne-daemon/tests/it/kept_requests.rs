@@ -1609,6 +1609,7 @@ async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recover
     } = kept_request(script_ready_for_head(&head)).await;
     h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
     fetch_again(&h, &stub, &repo).await;
+    settle_request_fetches(&h, &stub).await;
 
     let items = || async {
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
@@ -1632,9 +1633,10 @@ async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recover
         .await;
     assert!(!error.error.message.is_empty());
     next_event(&mut events, moved).await;
+    let remaining = items().await;
     assert!(
-        items().await.is_empty(),
-        "a fresh attention read withholds the item once the route's own read failed"
+        remaining.is_empty(),
+        "a fresh attention read withholds the item once the route's own read failed: {remaining:?}"
     );
 
     stub.reprogram(script_ready_for_head(&head));
