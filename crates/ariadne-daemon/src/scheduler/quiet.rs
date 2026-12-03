@@ -105,7 +105,7 @@ impl super::Scheduler {
             } else {
                 QUIET_NUDGE_SECS
             };
-            if quiet_secs >= threshold && self.launcher.cfg.load.held_reason().is_none() {
+            if quiet_secs >= threshold && !self.quiet_incident_exempt(session).await? {
                 let column = match &session.task_id {
                     Some(id) => self.store.get_task(id).await?.step,
                     None => None,

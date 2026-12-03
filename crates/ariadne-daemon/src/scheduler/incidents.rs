@@ -1,6 +1,6 @@
 //! Incident detection and closure for the scheduler rules gated by spec 042.
 use crate::attention;
-use ariadne_core::{AttentionReason, Seat, TaskStatus};
+use ariadne_core::{AttentionReason, GoalStatus, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{AgentSession, SessionFilter, Task};
 
 impl super::Scheduler {
@@ -44,13 +44,12 @@ impl super::Scheduler {
         }
         let kind = match session.attention_reason() {
             Some(AttentionReason::AgentError) if session.status().is_live() => "session_error",
-            Some(AttentionReason::Exhausted)
-                if attention::work_is_active(&self.store, session).await =>
-            {
-                "session_exhausted"
-            }
+            Some(AttentionReason::Exhausted) => "session_exhausted",
             _ => return Ok(()),
         };
+        if !attention::work_is_active_checked(&self.store, session).await? {
+            return Ok(());
+        }
         if kind == "session_exhausted"
             && self.store.switched_successor(&session.id).await?.is_some()
         {
@@ -99,6 +98,50 @@ impl super::Scheduler {
         Ok(())
     }
 
+    /// Recheck the quiet guards when a cause changes without agent activity.
+    pub(super) async fn quiet_incident_exempt(
+        &self,
+        session: &AgentSession,
+    ) -> ariadne_store::Result<bool> {
+        if !matches!(
+            session.status(),
+            SessionStatus::Idle | SessionStatus::Running
+        ) || matches!(
+            session.attention_reason(),
+            Some(
+                AttentionReason::WaitingPermission
+                    | AttentionReason::WaitingInput
+                    | AttentionReason::AgentError
+            )
+        ) || self.launcher.acp.question_open(&session.id)
+            || self.launcher.cfg.load.held_reason().is_some()
+            || !attention::work_is_active_checked(&self.store, session).await?
+        {
+            return Ok(true);
+        }
+        match session.seat() {
+            Some(Seat::Orchestrator) => {
+                let goal = self
+                    .store
+                    .get_goal(session.goal_id.as_deref().unwrap_or_default())
+                    .await?;
+                Ok(goal.status() != GoalStatus::Planning
+                    || session.status() != SessionStatus::Running)
+            }
+            Some(Seat::Reviewer | Seat::Keeper) => Ok(session.status() != SessionStatus::Running),
+            Some(Seat::Agent)
+                if session.status() == SessionStatus::Idle && session.pull_request_id.is_none() =>
+            {
+                let task = self
+                    .store
+                    .get_task(session.task_id.as_deref().unwrap_or_default())
+                    .await?;
+                Ok(task.step.is_some() && task.pr_url.is_some())
+            }
+            _ => Ok(false),
+        }
+    }
+
     pub(super) async fn close_scheduler_incidents(
         &self,
         subject: Option<&str>,
@@ -137,7 +180,7 @@ impl super::Scheduler {
                 | "session_exhausted"
                 | "session_disconnected" => {
                     let session = self.store.get_session(id).await?;
-                    let active = attention::work_is_active(&self.store, &session).await;
+                    let active = attention::work_is_active_checked(&self.store, &session).await?;
                     match incident.kind.as_str() {
                         "session_disconnected" => {
                             !active
@@ -168,12 +211,12 @@ impl super::Scheduler {
                                 || self.store.switched_successor(&session.id).await?.is_some()
                         }
                         "session_error" => {
-                            !session.status().is_live()
+                            !active
+                                || !session.status().is_live()
                                 || session.attention_reason() != Some(AttentionReason::AgentError)
                         }
                         _ => {
-                            !active
-                                || !session.status().is_live()
+                            self.quiet_incident_exempt(&session).await?
                                 || serde_json::json!(session.last_activity_at)
                                     != evidence["last_activity_at"]
                                 || serde_json::json!(session.launched_at) != evidence["launched_at"]

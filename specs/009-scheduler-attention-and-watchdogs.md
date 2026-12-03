@@ -115,6 +115,7 @@ the ACP runtime that takes a prompt (021).
     While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 15. Attention on a session means a human must act. It is raised only while
     the work that session was started for is still its own to do.
+    Rules 62 and 64a of 042 apply this guard to watchdog incidents.
 16. The agent of a column that is not current, and an orchestrator of a
     finished goal, are agents nobody is waiting on, and neither raises
     attention.

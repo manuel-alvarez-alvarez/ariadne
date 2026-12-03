@@ -5094,3 +5094,139 @@ async fn the_watchdog_gate_keeps_the_all_done_notice() {
         "the daemon does not decide the goal is met"
     );
 }
+
+#[tokio::test]
+async fn an_obsolete_columns_error_incident_closes_and_does_not_reopen() {
+    let w = World::active().await;
+    let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    w.store
+        .update_watchdog_setting(Some(true), Some(&test_pin().model), None)
+        .await
+        .unwrap();
+    w.ingest(
+        &session,
+        "session.error",
+        serde_json::json!({"error":{"message":"failed turn"}}),
+    )
+    .await;
+    let opened = w
+        .store
+        .watchdog_incidents(None, Some("session_error"), 100)
+        .await
+        .unwrap();
+    assert_eq!(opened.len(), 1);
+    w.advance_to(&w.task, "review").await;
+    w.raise(&session, AttentionReason::AgentError).await;
+    let sched = w.scheduler();
+    for _ in 0..2 {
+        sched.0.send(SchedEvent::FullReconcile).unwrap();
+        sched.flush().await;
+        assert!(
+            w.store
+                .watchdog_incidents(None, Some("session_error"), 100)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let closed = w.store.watchdog_incident(&opened[0].id).await.unwrap();
+    assert_eq!(closed.close_reason.as_deref(), Some("cause_ended"));
+}
+
+#[tokio::test]
+async fn a_host_hold_closes_an_existing_quiet_incident() {
+    let w = World::build(
+        harness()
+            .host_load(super::host_load::FULL)
+            .timeouts(super::host_load::timeouts())
+            .await,
+    )
+    .await;
+    super::host_load::push_limits(&w.h, super::host_load::limits(None)).await;
+    super::host_load::held(&w.h, false).await;
+    let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    w.idle_for(&session, NUDGE_SECS + 60).await;
+    w.store
+        .update_watchdog_setting(Some(true), Some(&test_pin().model), None)
+        .await
+        .unwrap();
+    let sched = w.scheduler();
+    sched.task(&w.task);
+    eventually(TIMEOUT, "the quiet incident before the hold", async || {
+        !w.store
+            .watchdog_incidents(None, Some("session_quiet"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+    let before = w.store.get_session(&session.id).await.unwrap();
+    super::host_load::push_limits(&w.h, super::host_load::limits(Some(0.0))).await;
+    super::host_load::held(&w.h, true).await;
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    sched.flush().await;
+    assert!(
+        w.store
+            .watchdog_incidents(None, Some("session_quiet"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let after = w.store.get_session(&session.id).await.unwrap();
+    assert_eq!(after.last_activity_at, before.last_activity_at);
+    assert_eq!(after.launched_at, before.launched_at);
+}
+
+#[tokio::test]
+async fn an_idle_planning_orchestrator_closes_its_existing_quiet_incident() {
+    let h = harness().await;
+    let goal = h.planning_goal().await;
+    let session = h.orchestrator_session(&goal).await;
+    let hold = h.dir.path().join("planning-turn");
+    let mut script = common::acp::script();
+    script["prompts"] = serde_json::json!([{"wait_for":hold.display().to_string(),"updates":[]}]);
+    h.agent.reprogram(script);
+    h.agent_runs(&session).await;
+    h.launcher
+        .acp
+        .send_prompt(&session.id, "Plan.".into())
+        .unwrap();
+    eventually(TIMEOUT, "the planning turn", async || {
+        hold.with_extension("reached").exists()
+    })
+    .await;
+    h.launched_ago(&session, FLAG_SECS + 60).await;
+    h.store
+        .update_watchdog_setting(Some(true), Some(&test_pin().model), None)
+        .await
+        .unwrap();
+    let sched = Sched(scheduler::start(
+        h.store.clone(),
+        h.launcher.clone(),
+        false,
+        h.timeouts,
+    ));
+    sched.goal(&goal);
+    eventually(TIMEOUT, "the planning quiet incident", async || {
+        !h.store
+            .watchdog_incidents(None, Some("session_quiet"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+    let before = h.store.get_session(&session.id).await.unwrap();
+    h.set_status(&session, SessionStatus::Idle).await;
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    sched.flush().await;
+    assert!(
+        h.store
+            .watchdog_incidents(None, Some("session_quiet"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let after = h.store.get_session(&session.id).await.unwrap();
+    assert_eq!(after.last_activity_at, before.last_activity_at);
+    assert_eq!(after.launched_at, before.launched_at);
+}

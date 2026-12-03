@@ -563,7 +563,7 @@ the watchdog acts only on its own daemon (rule 51).
     evidence is the seat, the task, the column, whether a turn runs, the
     seconds of quiet and the attention reason. It ends when the agent is
     heard from, when the session ends, or when its work is no longer active
-    (009 rule 15).
+    (009 rule 15). It also ends when a quiet exemption of 009 applies.
 63. A session that 009 rule 36 would switch records a `session_exhausted`
     incident, whatever `auto_switch` holds. Its evidence is the model and
     the exhausted reason (021 rule 14). It ends when the session moves to
@@ -579,8 +579,9 @@ the watchdog acts only on its own daemon (rule 51).
 
 64a. A session that reports an error, the `agent_error` attention of 009
     rule 19, records a `session_error` incident, with the error as
-    evidence. It ends when the agent of the session is heard from again
-    (009 rule 28), or when the session ends. While the row is `open` or
+    evidence, while the work remains active (009 rule 15). It ends when
+    the agent is heard from again (009 rule 28), when the session ends,
+    or when its work becomes inactive. While the row is `open` or
     `told`, the item of 031 rule 11 for that session does not stand. The
     session keeps its attention reason, so 009 rule 19 still leaves it
     alone. At the deadline, the row goes to `with_user` and the item of 031
@@ -999,11 +1000,15 @@ Each test that is not built is marked `(unbuilt)`
   `::watchdog_leaves_sessions_waiting_on_people_alone`,
   `::idle_planning_and_obsolete_column_sessions_record_no_quiet_incident`
   and `::a_held_host_records_no_quiet_incident`.
+  Transitions into exemptions close existing incidents:
+  `::a_host_hold_closes_an_existing_quiet_incident` and
+  `::an_idle_planning_orchestrator_closes_its_existing_quiet_incident`.
 - Rule 63: `scheduler_attention.rs::watchdog_reports_exhaustion_without_switching`.
 - Rule 64: `scheduler_attention.rs::watchdog_reports_failed_tasks_without_telling_the_orchestrator`
   and `::watchdog_keeps_a_task_with_a_spent_launch_budget_active`.
   The unchanged all-done notice is `::the_watchdog_gate_keeps_the_all_done_notice`.
-- Rule 64a: `scheduler_attention.rs::an_agent_error_is_an_incident_before_any_user_item`.
+- Rule 64a: `scheduler_attention.rs::an_agent_error_is_an_incident_before_any_user_item`
+  and `::an_obsolete_columns_error_incident_closes_and_does_not_reopen`.
 - Rule 64b: `scheduler_attention.rs::watchdog_reports_disconnection_without_a_flag_before_the_deadline`.
   The test proves the incident stays open when a resume fails.
   It also proves the flag waits for the deadline, and a resume closes the incident.
