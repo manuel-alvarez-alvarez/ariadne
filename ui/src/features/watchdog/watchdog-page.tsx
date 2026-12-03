@@ -130,6 +130,9 @@ function WatchdogData({ host }: { host: Host }) {
     onSuccess: () => client.invalidateQueries({ queryKey: qk.watchdog.mutes(host) }),
     onError: (error) => toast.error("Could not clear mute", { description: describeError(error) }),
   })
+  const visibleIncidents = incidents.data?.incidents
+    .filter((incident) => closed || incident.state !== "closed")
+    .sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed"))
   return (
     <div className="flex flex-col gap-4">
       <section>
@@ -137,12 +140,12 @@ function WatchdogData({ host }: { host: Host }) {
         <Button variant="outline" onClick={() => setClosed(!closed)}>
           {closed ? "Hide closed" : "Show closed"}
         </Button>
-        {incidents.data?.incidents
-          .filter((incident) => closed || incident.state !== "closed")
-          .sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed"))
-          .map((incident) => (
-            <Incident key={incident.id} host={host} incident={incident} />
-          ))}
+        {visibleIncidents?.map((incident) => (
+          <Incident key={incident.id} host={host} incident={incident} />
+        ))}
+        {visibleIncidents?.length === 0 && (
+          <p>{incidents.data?.incidents.length ? "No open incidents." : "No incidents."}</p>
+        )}
         {incidents.isPending && <Skeleton className="h-24" />}
         {incidents.isError && <p>Could not load incidents: {describeError(incidents.error)}</p>}
       </section>
@@ -168,6 +171,7 @@ function WatchdogData({ host }: { host: Host }) {
             </Button>
           </div>
         ))}
+        {mutes.data?.mutes.length === 0 && <p>No mutes.</p>}
         {mutes.isPending && <Skeleton className="h-24" />}
         {mutes.isError && <p>Could not load mutes: {describeError(mutes.error)}</p>}
       </section>
@@ -203,6 +207,8 @@ function Incident({
           <pre className="whitespace-pre-wrap break-all">
             {JSON.stringify(incident.evidence, null, 2)}
           </pre>
+          {detail.isPending && <Skeleton aria-label="Loading incident details" className="h-12" />}
+          {detail.isError && <p>Could not load incident details: {describeError(detail.error)}</p>}
           {detail.data?.actions.map((action) => (
             <div key={action.id}>
               <p>

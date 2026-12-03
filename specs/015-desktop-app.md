@@ -2918,7 +2918,8 @@ content blocks that are not text.
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`).
 
 128. The Watchdog page reads the chosen host's setting, incidents, notes and
-     mutes. It opens that host's session console and follows a renewed session.
+     mutes. Empty lists say so. Incident details show loading and error states.
+     It opens that host's session console and follows a renewed session.
      Watchdog events refresh that host's views. Incident attention links open
      the matching incident. The sidebar, palette and `G W` chord open the page
      (`ui/src/features/watchdog/watchdog-page.test.tsx`,

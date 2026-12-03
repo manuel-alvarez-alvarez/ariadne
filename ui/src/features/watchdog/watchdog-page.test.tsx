@@ -7,7 +7,7 @@ import { DetailPanels } from "@/components/detail-panels"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
 import { aSession } from "@/test/fixtures"
-import { renderScreen } from "@/test/harness"
+import { errorResponse, renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
 import { CATALOG } from "@/test/pin-picker-kit"
 import { aSnapshot } from "@/test/trajectory"
@@ -308,4 +308,75 @@ it("sends only the changed effort from the host model picker", async () => {
       ),
     ).toBe(true),
   )
+})
+
+it("reports when no incidents exist", async () => {
+  stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/mutes": { mutes: [] },
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  expect(await screen.findByText("No incidents.")).toBeTruthy()
+})
+
+it("reports when no mutes exist", async () => {
+  stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/mutes": { mutes: [] },
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  expect(await screen.findByText("No mutes.")).toBeTruthy()
+})
+
+it("shows loading while an incident's details are requested", async () => {
+  stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 1 },
+      "/v1/watchdog/incidents": {
+        incidents: [
+          {
+            id: "incident",
+            state: "open",
+            kind: "failure",
+            subject: "repo",
+            count: 1,
+            evidence: "evidence",
+          },
+        ],
+      },
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  fireEvent.click(await screen.findByRole("button", { name: /open.*failure/ }))
+  expect(screen.getByLabelText("Loading incident details")).toBeTruthy()
+})
+
+it("shows the error when incident details cannot be loaded", async () => {
+  stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 1 },
+      "/v1/watchdog/incidents": {
+        incidents: [
+          {
+            id: "incident",
+            state: "open",
+            kind: "failure",
+            subject: "repo",
+            count: 1,
+            evidence: "evidence",
+          },
+        ],
+      },
+      "/v1/watchdog/incidents/incident": () => errorResponse(404, "not_found", "Incident is gone"),
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  fireEvent.click(await screen.findByRole("button", { name: /open.*failure/ }))
+  expect(await screen.findByText(/Could not load incident details: Incident is gone/)).toBeTruthy()
 })
