@@ -1161,6 +1161,7 @@ picker, the Hosts screen and one stream per host — is spec
 
 - Rule 63: `hosts.rs::setup_accepts_selected_repository_destinations` and
   `hosts.rs::selected_repositories_clone_only_committed_files_and_retry_registration` prove clone and retry;
+  the SSH fixture runs ordinary setup and clone commands directly in its shell;
   `hosts.rs::selected_repositories_reuse_registered_worker_checkouts` proves checkout reuse;
   `hosts.rs::setup_rejects_unsafe_repository_destinations_before_starting` proves request validation.
   `hosts.rs::repository_setup_preserves_an_unrelated_existing_destination` and `::repository_setup_preserves_an_empty_existing_destination` prove preservation of unrelated directories, including empty directories.
