@@ -389,7 +389,10 @@ export function CommandPalette({
 function PaletteAttention({ onPick }: { onPick: (entry: PaletteEntry) => void }) {
   const query = useCommandState((state) => state.search).trim()
   const { items } = useAttention()
-  const entries = useMemo(() => attentionEntries(items), [items])
+  const entries = useMemo(
+    () => attentionEntries(items.filter((item) => item.recovery?.target.kind !== "watchdog")),
+    [items],
+  )
 
   if (query || entries.length === 0) return null
   return (
