@@ -25,6 +25,10 @@ use crate::common::{
 enum Answer {
     Value(Value),
     Hang,
+    ReplayGate {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    },
 }
 
 #[derive(Clone)]
@@ -40,6 +44,21 @@ pub(super) struct ModelServer {
 }
 
 impl ModelServer {
+    pub(super) async fn replay_gate() -> (Self, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)
+    {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        (
+            Self::start(Answer::ReplayGate {
+                entered: entered.clone(),
+                release: release.clone(),
+            })
+            .await,
+            entered,
+            release,
+        )
+    }
+
     /// An answer shaped as the winning `score` question returns it.
     pub(super) async fn answer(danger: f64) -> Self {
         let score = danger * 2.0;
@@ -110,6 +129,18 @@ async fn decision(
     state.requests.lock().unwrap().push(request);
     match state.answer {
         Answer::Value(answer) => axum::Json(answer),
+        Answer::ReplayGate { entered, release } => {
+            let replay = state.requests.lock().unwrap().len() > 1;
+            if replay {
+                entered.notify_one();
+                release.notified().await;
+                axum::Json(json!({}))
+            } else {
+                axum::Json(response(
+                    json!({"type":"score","score":1.0,"probabilities":{"0":0.0,"1":1.0,"2":0.0}}),
+                ))
+            }
+        }
         Answer::Hang => {
             std::future::pending::<()>().await;
             unreachable!()

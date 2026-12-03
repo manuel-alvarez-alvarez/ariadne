@@ -1,7 +1,7 @@
 ---
 id: watchdog
 status: draft
-updated: 2026-12-03
+updated: 2026-12-04
 areas: [api, cli, core, daemon, mcp, store, ui]
 commits: []
 tests:
@@ -697,6 +697,8 @@ the watchdog acts only on its own daemon (rule 51).
     Recovery reads the persisted incident before scoring the replayed request.
     An expired wait or a request that no longer qualifies transfers to the user.
     Recovery explicitly restores its attention even when the request event was already ingested.
+    After scoring, recovery reloads the incident and preserves a concurrent
+    backstop or switch-off. A competing ownership transfer never aborts the wait.
 80. While the row is `open` or `told`, the session has no attention reason
     for it. So no item of 031 rule 11 stands, and the quiet clock treats
     the session as a session waiting on a person (009 rule 17). The user
@@ -1032,6 +1034,9 @@ Each test that is not built is marked `(unbuilt)`
 - Rule 69: `watchdog_quiet.rs::a_failed_incident_write_is_an_item_and_never_an_incident` (unbuilt).
 
 ### Task 7
+
+- Rules 79 to 83: `watchdog_questions.rs::recovery_keeps_user_ownership_when_the_deadline_changes_during_scoring`
+  and `::recovery_keeps_user_ownership_when_switched_off_during_scoring` prove concurrent recovery ownership.
 
 - Rules 79 to 83: `watchdog_questions.rs::replay_without_a_score_restores_user_ownership`,
   `::an_expired_replayed_permission_restores_user_ownership` and

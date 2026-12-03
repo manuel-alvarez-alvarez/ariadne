@@ -4161,8 +4161,8 @@ impl RuntimeIncoming {
                 Some(Decision::Ask { score, derived }) if score.danger > score.allow_threshold && score.danger < score.deny_threshold && derived.cap.is_none()
             );
         let enabled = store.watchdog_setting().await?.enabled;
-        let mut watchdog_incident = if previous_incident.is_some() {
-            previous_incident
+        let mut watchdog_incident = if let Some(previous) = previous_incident {
+            Some(store.watchdog_incident(&previous.id).await?)
         } else if watchdog_candidate && enabled {
             store.observe_watchdog_incident("permission",
                 &json!({"type":"session","id":self.sink.session_id,"label":self.sink.session_id}),
@@ -4179,9 +4179,17 @@ impl RuntimeIncoming {
             && row.disposition.is_none()
         {
             watchdog_incident = Some(
-                store
+                match store
                     .decide_watchdog_incident(&row.id, "raised", None, None)
-                    .await?,
+                    .await
+                {
+                    Ok(current) => current,
+                    // Maintenance or switch-off can win after our read. Keep its ownership.
+                    Err(ariadne_store::StoreError::Conflict(_)) => {
+                        store.watchdog_incident(&row.id).await?
+                    }
+                    Err(error) => return Err(error.into()),
+                },
             );
         }
         let guarded = enabled
@@ -4590,7 +4598,10 @@ impl RuntimeIncoming {
                     }
                     let current = store.watchdog_incident(&row.id).await?;
                     if current.state != "closed" && current.disposition.is_none() {
-                        store.decide_watchdog_incident(&row.id, if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "timeout") {"backstop"} else {"raised"}, None, None).await?;
+                        match store.decide_watchdog_incident(&row.id, if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "timeout") {"backstop"} else {"raised"}, None, None).await {
+                            Ok(_) | Err(ariadne_store::StoreError::Conflict(_)) => {},
+                            Err(error) => return Err(error.into()),
+                        }
                     }
                 }
                 store

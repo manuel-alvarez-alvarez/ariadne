@@ -603,11 +603,34 @@ async fn recovered_permission(
     tempfile::TempDir,
     RelayCleanup,
 ) {
+    recovered_permission_with_race(expired, None).await
+}
+
+async fn recovered_permission_with_race(
+    expired: bool,
+    race: Option<&str>,
+) -> (
+    Harness,
+    AgentSession,
+    AgentSession,
+    ariadne_daemon::acp::AcpRuntime,
+    axum::Router,
+    tempfile::TempDir,
+    RelayCleanup,
+) {
     use super::ai_permissions_decisions::{
         ModelServer, ai_permissions_harness_on, permission_script,
     };
     use ariadne_daemon::{acp::AcpRuntime, timeouts::Timeouts};
-    let server = ModelServer::answer(0.5).await;
+    let (server, entered, release) = if race.is_some() {
+        ModelServer::replay_gate().await
+    } else {
+        (
+            ModelServer::answer(0.5).await,
+            std::sync::Arc::new(tokio::sync::Notify::new()),
+            std::sync::Arc::new(tokio::sync::Notify::new()),
+        )
+    };
     let mut script = permission_script();
     script["relay_parent"] = json!(true);
     let (h, cast, dir) = ai_permissions_harness_on(
@@ -638,12 +661,44 @@ async fn recovered_permission(
     if expired {
         expire(&h, "permission").await;
     }
-    let runtime = AcpRuntime::new(h.store.clone()).with_places(
+    let runtime = AcpRuntime::new(h.store.clone());
+    let runtime = if race.is_some() {
+        runtime.with_ai_permissions(h.state.ai_permissions.clone())
+    } else {
+        runtime
+    };
+    let runtime = runtime.with_places(
         h.launcher.cfg.root.clone(),
         env!("CARGO_BIN_EXE_ariadned").into(),
         Some("none".into()),
     );
     assert_eq!(runtime.reconnect_relays().await.unwrap(), 1);
+    if let Some(change) = race {
+        tokio::time::timeout(TIMEOUT, entered.notified())
+            .await
+            .unwrap();
+        if change == "deadline" {
+            expire(&h, "permission").await;
+            h.store.backstop_watchdog_incidents().await.unwrap();
+        } else {
+            h.store
+                .update_watchdog_setting(Some(false), None, None)
+                .await
+                .unwrap();
+            for row in h
+                .store
+                .watchdog_incidents(None, Some("permission"), 100)
+                .await
+                .unwrap()
+            {
+                h.store
+                    .close_watchdog_incidents(&row.fold_key, "switched_off", None)
+                    .await
+                    .unwrap();
+            }
+        }
+        release.notify_one();
+    }
     let mut state = h.state.clone();
     state.launcher = std::sync::Arc::new(ariadne_daemon::launcher::Launcher {
         cfg: h.launcher.cfg.clone(),
@@ -707,5 +762,34 @@ async fn a_stale_incident_cannot_allow_an_unscored_replay() {
             .unwrap(),
         0
     );
+    runtime.kill_and_wait(&session.id).await;
+}
+
+#[tokio::test]
+async fn recovery_keeps_user_ownership_when_the_deadline_changes_during_scoring() {
+    let (h, session, _dog, runtime, _router, _dir, _cleanup) =
+        recovered_permission_with_race(false, Some("deadline")).await;
+    eventually(
+        TIMEOUT,
+        "user ownership after concurrent backstop",
+        async || {
+            h.attention(&session).await == Some(ariadne_core::AttentionReason::WaitingPermission)
+        },
+    )
+    .await;
+    runtime.kill_and_wait(&session.id).await;
+}
+#[tokio::test]
+async fn recovery_keeps_user_ownership_when_switched_off_during_scoring() {
+    let (h, session, _dog, runtime, _router, _dir, _cleanup) =
+        recovered_permission_with_race(false, Some("switch")).await;
+    eventually(
+        TIMEOUT,
+        "user ownership after concurrent switch-off",
+        async || {
+            h.attention(&session).await == Some(ariadne_core::AttentionReason::WaitingPermission)
+        },
+    )
+    .await;
     runtime.kill_and_wait(&session.id).await;
 }

@@ -67,6 +67,9 @@ and the integration with it (025).
    worktree's own path reaches every `git worktree` call as data, whatever
    shape it takes: a `worktree_root` that gives it a leading `-` is still
    created and still removed, rather than read as an unrecognized option.
+   Within a daemon, worktree metadata operations serialize on the repository's
+   canonical Git common directory. Concurrent registration cannot expose a
+   half-written `commondir` entry to another worktree operation.
 8. A review session on a pull request (029) gets a **detached, read-only**
    worktree pinned at the request's head, and it is refreshed to the new tip
    on every push. The refresh discards whatever the session left in the
@@ -172,6 +175,8 @@ and the integration with it (025).
   `::closing_a_writable_ref_without_writing_does_not_count_as_an_update`).
 - A repository watch that failed to arm can start on the next follow request
   (`branch.rs::a_failed_repository_watch_can_be_started_again`).
+
+- Rule 7: `gitwt.rs::tests::concurrent_worktree_registrations_share_the_repository_lock` proves concurrent creation and removal through separate managers.
 
 ## Sources
 
