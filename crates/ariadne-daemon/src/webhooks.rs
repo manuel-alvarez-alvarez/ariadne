@@ -113,7 +113,7 @@ impl WebhookListen {
         let router = Router::new()
             .route("/webhooks/github/{repository_id}", post(github))
             .layer(DefaultBodyLimit::max(1024 * 1024))
-            .layer(axum::middleware::from_fn_with_state(
+            .route_layer(axum::middleware::from_fn_with_state(
                 store.clone(),
                 record_refusal,
             ))
