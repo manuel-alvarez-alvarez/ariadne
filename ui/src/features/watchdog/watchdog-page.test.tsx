@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, expect, it } from "vitest"
+import { qk } from "@/api"
+import { DetailPanels } from "@/components/detail-panels"
+import { useSettingsStore } from "@/stores/settings"
+import { FakeEventSource, stubEventSource } from "@/test/event-source"
+import { aSession } from "@/test/fixtures"
+import { renderScreen } from "@/test/harness"
+import { forgetHosts, stubHosts } from "@/test/hosts"
+import { CATALOG } from "@/test/pin-picker-kit"
+import { aSnapshot } from "@/test/trajectory"
+import { WatchdogPage } from "./watchdog-page"
+
+afterEach(() => {
+  forgetHosts()
+  useSettingsStore.getState().setHostFilter("")
+})
+
+it("shows the selected host's setting and explains an absent session", async () => {
+  stubHosts({
+    local: {
+      "/v1/watchdog": {
+        enabled: false,
+        state: "disabled",
+        model: null,
+        effort: null,
+        session_id: null,
+        open_incidents: 0,
+      },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  expect(await screen.findByText("disabled")).toBeTruthy()
+  expect(screen.getByText(/no.*session/i)).toBeTruthy()
+})
+
+it("follows a renewed session while its console is open", async () => {
+  const setting = {
+    enabled: true,
+    state: "running",
+    model: "codex:test",
+    effort: "high",
+    session_id: "old",
+    open_incidents: 0,
+  }
+  stubHosts({
+    local: {
+      "/v1/watchdog": setting,
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  const { queryClient, location } = renderScreen(<WatchdogPage />, {
+    route: "/watchdog?session=old&tab=terminal",
+  })
+  expect(await screen.findByRole("link", { name: "Open session" })).toBeTruthy()
+  act(() =>
+    queryClient.setQueryData(qk.watchdog.setting("local"), { ...setting, session_id: "new" }),
+  )
+  await waitFor(() => expect(location.url).toContain("session=new"))
+})
+
+it("updates notes when another client changes them", async () => {
+  stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "first", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  const { queryClient } = renderScreen(<WatchdogPage />)
+  const editor = (await screen.findByRole("textbox", {
+    name: "Watchdog notes",
+  })) as HTMLTextAreaElement
+  expect(editor.value).toBe("first")
+  act(() =>
+    queryClient.setQueryData(qk.watchdog.notes("local"), {
+      body: "second",
+      updated_at: "",
+      updated_by: "",
+    }),
+  )
+  await waitFor(() => expect(editor.value).toBe("second"))
+})
+
+it("saves notes and clears a mute on the selected daemon", async () => {
+  const seen = stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "first", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": {
+        mutes: [{ id: "mute-1", location: "worker", reason: "noise", created_at: "" }],
+      },
+      "/v1/watchdog/mutes/mute-1": {},
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  fireEvent.change(await screen.findByRole("textbox", { name: "Watchdog notes" }), {
+    target: { value: "new note" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Save notes" }))
+  fireEvent.click(await screen.findByRole("button", { name: "Clear" }))
+  await waitFor(() =>
+    expect(
+      seen.some(
+        (r) =>
+          r.method === "PUT" &&
+          r.url.pathname === "/v1/watchdog/notes" &&
+          JSON.parse(r.body).body === "new note",
+      ),
+    ).toBe(true),
+  )
+  await waitFor(() =>
+    expect(
+      seen.some((r) => r.method === "DELETE" && r.url.pathname === "/v1/watchdog/mutes/mute-1"),
+    ).toBe(true),
+  )
+})
+
+it("shows incident facts, evidence, and recorded actions", async () => {
+  const incident = {
+    id: "incident-1",
+    state: "with_user",
+    kind: "fetch_failed",
+    subject: "repo",
+    count: 3,
+    disposition: "waiting",
+    evidence: "failure evidence",
+    deadline_at: "",
+    first_seen_at: "",
+    fold_key: "",
+    last_seen_at: "",
+  }
+  stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 1 },
+      "/v1/watchdog/incidents": { incidents: [incident] },
+      "/v1/watchdog/incidents/incident-1": {
+        ...incident,
+        actions: [
+          {
+            id: "action-1",
+            action: "answer",
+            outcome: "done",
+            reason: "resolved",
+            arguments: "the answer",
+            subject: "repo",
+            at: "",
+          },
+        ],
+      },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  const row = await screen.findByRole("button", {
+    name: /with_user.*fetch_failed.*repo.*3.*waiting/,
+  })
+  fireEvent.click(row)
+  expect(screen.getByText(/failure evidence/)).toBeTruthy()
+  expect(await screen.findByText(/answer.*done.*resolved/)).toBeTruthy()
+  expect(screen.getByText(/the answer/)).toBeTruthy()
+})
+
+it("sends a switch change to the selected host", async () => {
+  const setting = { enabled: false, state: "disabled", open_incidents: 0 }
+  const seen = stubHosts({
+    box: {
+      "/v1/watchdog": setting,
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  useSettingsStore.getState().setHostFilter("box")
+  renderScreen(<WatchdogPage />)
+  fireEvent.click(await screen.findByRole("switch", { name: "Enable watchdog" }))
+  await waitFor(() =>
+    expect(
+      seen.some(
+        (r) =>
+          r.origin === "http://box.test:7676" &&
+          r.method === "PUT" &&
+          r.url.pathname === "/v1/watchdog" &&
+          JSON.parse(r.body).enabled === true,
+      ),
+    ).toBe(true),
+  )
+  useSettingsStore.getState().setHostFilter("")
+})
+
+it("opens the mocked watchdog session and sends a message to it", async () => {
+  stubEventSource()
+  const id = "watchdog-session"
+  const seen = stubHosts({
+    local: {
+      "/v1/watchdog": {
+        enabled: true,
+        state: "running",
+        model: "codex:test",
+        session_id: id,
+        open_incidents: 0,
+      },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+      [`/v1/sessions/${id}`]: aSession({
+        id,
+        seat: null,
+        goal_id: null,
+        task_id: null,
+        status: "idle",
+      }),
+      [`/v1/sessions/${id}/questions`]: [],
+      [`/v1/sessions/${id}/console/input`]: {},
+    },
+  })
+  renderScreen(
+    <>
+      <WatchdogPage />
+      <DetailPanels />
+    </>,
+    { route: "/watchdog" },
+  )
+  fireEvent.click(await screen.findByRole("link", { name: "Open session" }))
+  await waitFor(() =>
+    expect(
+      FakeEventSource.instances.some((source) =>
+        source.url.includes(`/sessions/${id}/trajectory/stream`),
+      ),
+    ).toBe(true),
+  )
+  const source = FakeEventSource.instances.find((entry) =>
+    entry.url.includes(`/sessions/${id}/trajectory/stream`),
+  )
+  if (!source) throw new Error("Watchdog console stream did not open")
+  act(() => {
+    source.succeed()
+    source.emit("snapshot", aSnapshot([]))
+  })
+  const input = await screen.findByRole("textbox", { name: "Message the agent" })
+  fireEvent.change(input, { target: { value: "Hello watchdog" } })
+  fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+  await waitFor(() =>
+    expect(
+      seen.some(
+        (r) =>
+          r.method === "POST" &&
+          r.url.pathname === `/v1/sessions/${id}/console/input` &&
+          JSON.parse(r.body).text === "Hello watchdog",
+      ),
+    ).toBe(true),
+  )
+})
+
+it("sends only the changed effort from the host model picker", async () => {
+  const setting = {
+    enabled: true,
+    state: "running",
+    model: "claude-agent-acp:claude-sonnet-5",
+    effort: "high",
+    open_incidents: 0,
+  }
+  const seen = stubHosts({
+    local: {
+      "/v1/watchdog": setting,
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": CATALOG,
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  const user = userEvent.setup({ delay: null })
+  await user.click(await screen.findByRole("button", { name: "Watchdog model" }))
+  await user.click(await screen.findByRole("option", { name: /^medium/ }))
+  await waitFor(() =>
+    expect(
+      seen.some(
+        (r) =>
+          r.method === "PUT" &&
+          r.url.pathname === "/v1/watchdog" &&
+          r.body === '{"effort":"medium"}',
+      ),
+    ).toBe(true),
+  )
+})

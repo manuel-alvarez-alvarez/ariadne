@@ -22,7 +22,7 @@ tests:
   - crates/ariadne-cli/src/commands/doctor/watchdog.rs (unbuilt)
   - ui/src/features/goals/attention-alerts.test.tsx
   - ui/src/features/goals/attention-watchdog.test.tsx
-  - ui/src/features/watchdog/watchdog-page.test.tsx (unbuilt)
+  - ui/src/features/watchdog/watchdog-page.test.tsx
 ---
 
 # Watchdog

@@ -40,6 +40,7 @@ import {
   ScrollTextIcon,
   ServerIcon,
   SettingsIcon,
+  ShieldIcon,
   SunIcon,
   TargetIcon,
   TriangleAlertIcon,
@@ -442,6 +443,7 @@ const PAGES = [
   { label: "Agents", path: paths.agents(), icon: BotIcon },
   { label: "Hosts", path: paths.hosts(), icon: ServerIcon },
   { label: "Repositories", path: paths.repositories(), icon: FolderGit2Icon },
+  { label: "Watchdog", path: paths.watchdog(), icon: ShieldIcon },
 ] as const
 
 /** The entity groups, in the order they are listed when nothing separates them. */

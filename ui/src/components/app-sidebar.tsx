@@ -40,6 +40,7 @@ import {
   FolderGit2Icon,
   type LucideIcon,
   ServerIcon,
+  ShieldAlertIcon,
   ShieldIcon,
   TargetIcon,
   WorkflowIcon,
@@ -76,6 +77,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: paths.hosts(), label: "Hosts", icon: ServerIcon },
   { to: paths.skills(), label: "Skills", icon: CpuIcon },
   { to: paths.permissions(), label: "Permissions", icon: ShieldIcon },
+  { to: paths.watchdog(), label: "Watchdog", icon: ShieldAlertIcon },
   { to: paths.dashboards(), label: "Dashboards", icon: ChartColumnIcon },
 ]
 

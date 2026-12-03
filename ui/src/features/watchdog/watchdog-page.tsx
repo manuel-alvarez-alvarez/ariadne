@@ -1,0 +1,245 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useRef, useState } from "react"
+import { Link, useSearchParams } from "react-router-dom"
+import { toast } from "sonner"
+import { api, type Host, qk, unwrap } from "@/api"
+import type { components } from "@/api/schema"
+import { PageHeader } from "@/components/page-header"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
+import { PinPicker } from "@/features/models/pin-picker"
+import { modelsQueryOptions } from "@/features/models/queries"
+import { usePickedHost } from "@/hooks/use-host-filter"
+import { describeError } from "@/lib/format"
+import { sessionTerminalFrom } from "@/routes/paths"
+import { useSettingsStore } from "@/stores/settings"
+
+export function WatchdogPage() {
+  const picked = usePickedHost()
+  const [search] = useSearchParams()
+  const incidentHost = search.get("incident") ? search.get("host") : null
+  const setHostFilter = useSettingsStore((state) => state.setHostFilter)
+  useEffect(() => {
+    if (incidentHost) setHostFilter(incidentHost)
+  }, [incidentHost, setHostFilter])
+  const host = picked
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader title="Watchdog" />
+      {host ? <WatchdogHost key={host} host={host} /> : <Skeleton className="h-80" />}
+    </div>
+  )
+}
+
+function WatchdogHost({ host }: { host: Host }) {
+  const client = useQueryClient()
+  const [search, setSearch] = useSearchParams()
+  const previous = useRef<string | null>(null)
+  const setting = useQuery({
+    queryKey: qk.watchdog.setting(host),
+    queryFn: () => unwrap(api(host).GET("/v1/watchdog")),
+  })
+  const models = useQuery(modelsQueryOptions(host))
+  const update = useMutation({
+    mutationFn: (body: { enabled?: boolean; model?: string; effort?: string }) =>
+      unwrap(api(host).PUT("/v1/watchdog", { body })),
+    onSuccess: (value) => client.setQueryData(qk.watchdog.setting(host), value),
+    onError: (error) =>
+      toast.error("Could not change watchdog", { description: describeError(error) }),
+  })
+  useEffect(() => {
+    const next = setting.data?.session_id ?? null
+    if (
+      previous.current &&
+      next &&
+      previous.current !== next &&
+      search.get("session") === previous.current
+    ) {
+      setSearch(sessionTerminalFrom("/watchdog", search, next, host).search, { replace: true })
+    }
+    if (next) previous.current = next
+  }, [setting.data?.session_id, search, setSearch, host])
+  if (setting.isPending) return <Skeleton className="h-80" />
+  if (setting.isError) return <p>Could not load watchdog: {describeError(setting.error)}</p>
+  const value = setting.data
+  return (
+    <div className="flex flex-col gap-4">
+      <h2 className="text-lg font-semibold">Watchdog on {host}</h2>
+      <div className="rounded-xl border p-4 flex flex-wrap items-center gap-4">
+        <Switch
+          aria-label="Enable watchdog"
+          checked={value.enabled}
+          disabled={update.isPending}
+          onCheckedChange={(enabled) => update.mutate({ enabled })}
+        />
+        <span>{value.state}</span>
+        <PinPicker
+          host={host}
+          model={value.model ?? ""}
+          effort={value.effort ?? ""}
+          models={models.data}
+          label="Watchdog model"
+          onChange={({ model, effort }) =>
+            update.mutate({
+              ...(model !== (value.model ?? "") ? { model } : {}),
+              ...(effort !== (value.effort ?? "") ? { effort } : {}),
+            })
+          }
+        />
+      </div>
+      {value.session_id ? (
+        <Link
+          className="self-start rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground"
+          to={sessionTerminalFrom("/watchdog", search, value.session_id, host)}
+        >
+          Open session
+        </Link>
+      ) : (
+        <p>No live session: watchdog is {value.state}.</p>
+      )}
+      <WatchdogData host={host} />
+    </div>
+  )
+}
+
+function WatchdogData({ host }: { host: Host }) {
+  const [search] = useSearchParams()
+  const [closed, setClosed] = useState(search.has("incident"))
+  const incidents = useQuery({
+    queryKey: qk.watchdog.incidents(host, closed),
+    queryFn: () =>
+      unwrap(
+        api(host).GET("/v1/watchdog/incidents", {
+          params: { query: { limit: 10000 } },
+        }),
+      ),
+  })
+  const notes = useQuery({
+    queryKey: qk.watchdog.notes(host),
+    queryFn: () => unwrap(api(host).GET("/v1/watchdog/notes")),
+  })
+  const mutes = useQuery({
+    queryKey: qk.watchdog.mutes(host),
+    queryFn: () => unwrap(api(host).GET("/v1/watchdog/mutes")),
+  })
+  const client = useQueryClient()
+  const clear = useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api(host).DELETE("/v1/watchdog/mutes/{id}", { params: { path: { id } } })),
+    onSuccess: () => client.invalidateQueries({ queryKey: qk.watchdog.mutes(host) }),
+    onError: (error) => toast.error("Could not clear mute", { description: describeError(error) }),
+  })
+  return (
+    <div className="flex flex-col gap-4">
+      <section>
+        <h2>Incidents</h2>
+        <Button variant="outline" onClick={() => setClosed(!closed)}>
+          {closed ? "Hide closed" : "Show closed"}
+        </Button>
+        {incidents.data?.incidents
+          .filter((incident) => closed || incident.state !== "closed")
+          .sort((a, b) => Number(a.state === "closed") - Number(b.state === "closed"))
+          .map((incident) => (
+            <Incident key={incident.id} host={host} incident={incident} />
+          ))}
+        {incidents.isPending && <Skeleton className="h-24" />}
+        {incidents.isError && <p>Could not load incidents: {describeError(incidents.error)}</p>}
+      </section>
+      <section>
+        <h2>Notes</h2>
+        {notes.data ? (
+          <Notes key={host} host={host} body={notes.data.body} />
+        ) : notes.isError ? (
+          <p>Could not load notes: {describeError(notes.error)}</p>
+        ) : (
+          <Skeleton className="h-24" />
+        )}
+      </section>
+      <section>
+        <h2>Mutes</h2>
+        {mutes.data?.mutes.map((mute) => (
+          <div key={mute.id} className="flex flex-wrap gap-2">
+            <span className="min-w-0 break-all">
+              {mute.location} — {mute.reason}
+            </span>
+            <Button variant="outline" onClick={() => clear.mutate(mute.id)}>
+              Clear
+            </Button>
+          </div>
+        ))}
+        {mutes.isPending && <Skeleton className="h-24" />}
+        {mutes.isError && <p>Could not load mutes: {describeError(mutes.error)}</p>}
+      </section>
+    </div>
+  )
+}
+
+function Incident({
+  host,
+  incident,
+}: {
+  host: Host
+  incident: components["schemas"]["IncidentDto"]
+}) {
+  const [search] = useSearchParams()
+  const [open, setOpen] = useState(search.get("incident") === incident.id)
+  const detail = useQuery({
+    queryKey: qk.watchdog.incident(host, incident.id),
+    queryFn: () =>
+      unwrap(
+        api(host).GET("/v1/watchdog/incidents/{id}", { params: { path: { id: incident.id } } }),
+      ),
+    enabled: open,
+  })
+  return (
+    <article className="rounded border p-3">
+      <button className="w-full text-left break-all" type="button" onClick={() => setOpen(!open)}>
+        {incident.state} · {incident.kind} · {JSON.stringify(incident.subject)} · {incident.count} ·{" "}
+        {incident.disposition ?? "—"}
+      </button>
+      {open && (
+        <div>
+          <pre className="whitespace-pre-wrap break-all">
+            {JSON.stringify(incident.evidence, null, 2)}
+          </pre>
+          {detail.data?.actions.map((action) => (
+            <div key={action.id}>
+              <p>
+                {action.action} · {action.outcome} · {action.reason}
+              </p>
+              <pre className="whitespace-pre-wrap break-all">
+                {JSON.stringify(action.arguments, null, 2)}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </article>
+  )
+}
+
+function Notes({ host, body }: { host: Host; body: string }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const text = draft ?? body
+  const client = useQueryClient()
+  const save = useMutation({
+    mutationFn: () => unwrap(api(host).PUT("/v1/watchdog/notes", { body: { body: text } })),
+    onSuccess: (value) => {
+      client.setQueryData(qk.watchdog.notes(host), value)
+      setDraft(null)
+    },
+    onError: (error) => toast.error("Could not save notes", { description: describeError(error) }),
+  })
+  return (
+    <div>
+      <textarea
+        aria-label="Watchdog notes"
+        value={text}
+        onChange={(event) => setDraft(event.target.value)}
+        className="w-full rounded border p-2"
+      />
+      <Button onClick={() => save.mutate()}>Save notes</Button>
+    </div>
+  )
+}

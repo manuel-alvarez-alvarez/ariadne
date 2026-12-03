@@ -77,6 +77,7 @@ const SCREEN_SHORTCUTS: readonly { path: string; label: string; chord: KeySequen
   { path: paths.agents(), label: "Agents", chord: { lead: "g", key: "a" } },
   { path: paths.hosts(), label: "Hosts", chord: { lead: "g", key: "h" } },
   { path: paths.repositories(), label: "Repositories", chord: { lead: "g", key: "r" } },
+  { path: paths.watchdog(), label: "Watchdog", chord: { lead: "g", key: "w" } },
 ]
 
 /** The chord of a screen the palette lists, if it has one. */
