@@ -45,7 +45,8 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   that does not change here.
 
 - [`workflows/pr-title.yml`](workflows/pr-title.yml) — runs on every pull
-  request open, reopen, push and title edit. It checks out the base branch
+  request open, reopen, push and title edit through `pull_request`, with a read-only token.
+  It disables credential persistence and checks out the base branch
   only and runs `scripts/check-commit-subject.sh` on the title, which has no
   merge-commit exemption. It is not a required status check.
 

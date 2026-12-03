@@ -1614,6 +1614,9 @@ async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recover
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
@@ -1669,6 +1672,9 @@ async fn a_successful_route_level_read_withdraws_readiness_when_mergeability_is_
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
@@ -1722,6 +1728,9 @@ async fn a_first_successful_route_level_read_creates_the_readiness_item_and_publ
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
