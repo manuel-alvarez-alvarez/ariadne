@@ -128,3 +128,21 @@ CREATE TRIGGER delete_goal_execution AFTER DELETE ON goals BEGIN
     DELETE FROM tasks WHERE goal_id = OLD.id AND
         id NOT IN (SELECT task_id FROM remote_task_contexts);
 END;
+
+CREATE TABLE task_transitions_new (
+    id              TEXT PRIMARY KEY,
+    task_id         TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+    from_status     TEXT NOT NULL,
+    to_status       TEXT NOT NULL,
+    actor           TEXT NOT NULL
+                    CHECK (actor IN ('orchestrator', 'agent', 'daemon', 'user', 'watchdog')),
+    reason          TEXT,
+    created_at      TEXT NOT NULL,
+    from_step       TEXT,
+    to_step         TEXT,
+    step_briefed_at TEXT
+);
+INSERT INTO task_transitions_new SELECT * FROM task_transitions;
+DROP TABLE task_transitions;
+ALTER TABLE task_transitions_new RENAME TO task_transitions;
+CREATE INDEX idx_transitions_task ON task_transitions (task_id, id);

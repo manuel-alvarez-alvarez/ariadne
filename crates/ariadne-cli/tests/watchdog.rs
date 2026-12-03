@@ -99,3 +99,42 @@ async fn attach_names_the_state_when_no_session_runs() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("off"));
 }
+
+#[tokio::test]
+async fn incidents_prints_the_columns_and_all_adds_the_closed_rows() {
+    let daemon=server(Router::new().route("/v1/watchdog/incidents",get(|axum::extract::Query(query):axum::extract::Query<std::collections::HashMap<String,String>>|async move {
+        let closed=query.get("state").is_some_and(|s|s=="all");
+        Json(json!({"incidents":[{"id":if closed{"closed-row"}else{"open-row"},"kind":"forge_fetch_failed","subject":{"type":"repository","id":"repo","label":"Repository"},"fold_key":"repo","count":2,"first_seen_at":"2000-01-01T00:00:00Z","last_seen_at":"2000-01-01T00:00:00Z","evidence":{},"state":if closed{"closed"}else{"open"},"disposition":null,"deadline_at":"2000-01-01T00:10:00Z","told_at":null,"with_user_at":null,"closed_at":null,"close_reason":null,"answered_by":null,"summary":null,"required_action":null}]}))
+    }))).await;
+    for (flags, id) in [
+        (vec!["watchdog", "incidents"], "open-row"),
+        (vec!["watchdog", "incidents", "--all"], "closed-row"),
+    ] {
+        let output = run(&daemon.endpoint, &flags).await;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            text.lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            [
+                "ID",
+                "KIND",
+                "SUBJECT",
+                "COUNT",
+                "STATE",
+                "DISPOSITION",
+                "AGE"
+            ]
+        );
+        assert!(text.contains(id));
+        assert!(text.contains("forge_fetch_failed"));
+        assert!(text.contains("Repository"));
+    }
+}

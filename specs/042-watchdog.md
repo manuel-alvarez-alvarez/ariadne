@@ -16,6 +16,7 @@ tests:
   - crates/ariadne-daemon/src/watchdog/limits.rs (unbuilt)
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-cli/src/commands/watchdog.rs
+  - crates/ariadne-cli/tests/watchdog.rs
   - crates/ariadne-cli/src/commands/mcp.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
   - crates/ariadne-cli/src/commands/doctor/watchdog.rs (unbuilt)
@@ -55,7 +56,7 @@ Out:
 Each later task of the goal builds one group of rules, and removes the
 `(unbuilt)` mark of each test of its group. Task 11 lands last and sets
 `status: current`. Task 2 writes one migration with every table of this
-spec, and the rebuild of `agent_sessions` (rule 27).
+spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 
 | Task | Builds | Rules |
 | --- | --- | --- |
@@ -206,8 +207,8 @@ the watchdog acts only on its own daemon (rule 51).
 12. A daily pass deletes each incident 30 days after its `closed_at`, with
     its actions.
 13. `GET /v1/watchdog/incidents` answers `{incidents: [IncidentDto]}`,
-    newest first. It takes `state`, `kind` and `limit` (default 100). With
-    no `state`, it answers each row that is not `closed`.
+    newest first. It takes `state`, `kind` and `limit` (default 100).
+    `state=all` includes closed rows. With no `state`, it answers each row that is not `closed`.
     `GET /v1/watchdog/incidents/{id}` answers one `IncidentDto` with its
     `actions`, or `404`. The OpenAPI document carries each route of this
     spec.
@@ -306,7 +307,8 @@ the watchdog acts only on its own daemon (rule 51).
 
 27. `watchdog` is a fifth seat. The migration of task 2 rebuilds
     `agent_sessions` with `watchdog` in the `CHECK` of `seat`, and keeps
-    every row, as `0021_remote_tasks.sql` did.
+    every row, as `0021_remote_tasks.sql` did. The same migration adds
+    `watchdog` to the actor check of `task_transitions` for rule 50.
 28. While `enabled` is true, the daemon keeps one live session of seat
     `watchdog`, with no goal, task, repository or pull request. It starts
     the session when `enabled` becomes true, and at its own start.
@@ -879,34 +881,28 @@ Each test that is not built is marked `(unbuilt)`
 - Rule 1: `store.rs::the_watchdog_setting_is_one_row_that_starts_off`.
 - Rules 2 and 3: `watchdog.rs::the_setting_is_read_and_changed_field_by_field`,
   `::turning_the_watchdog_on_with_no_model_is_refused`,
-  `::an_unknown_or_disabled_model_or_effort_is_refused` (unbuilt),
   `::an_agent_cannot_change_the_setting`,
-  `::a_model_of_an_agent_with_no_launch_restriction_is_refused` (unbuilt)
+  `::a_model_of_an_agent_with_no_launch_restriction_is_refused`
   and `::openapi_carries_the_watchdog_routes`.
-- Rule 4: `watchdog.rs::a_switch_that_is_off_records_no_incident` (unbuilt).
-- Rules 5 to 7: `watchdog.rs::a_repeat_folds_into_the_open_row` (unbuilt)
-  and `::a_repeat_after_the_row_closed_opens_a_new_row` (unbuilt).
-- Rules 8 to 10: `watchdog.rs::a_handled_incident_stays_open_until_its_cause_ends` (unbuilt)
-  and `::an_event_kind_ends_one_hour_after_its_last_observation` (unbuilt).
-- Rule 9: `watchdog.rs::a_second_decision_is_refused_and_the_first_stays`.
-- Rules 11 and 12: `store.rs::an_action_row_names_its_incident_and_goes_with_it`
-  and `::a_closed_incident_is_deleted_after_thirty_days` (unbuilt).
+- Rules 4 to 7: `store.rs::watchdog_observations_fold_until_the_cause_ends`.
+- Rules 8 to 10: `watchdog.rs::a_second_decision_is_refused_and_the_first_stays`
+  and `::an_event_kind_ends_one_hour_after_its_last_observation`.
+- Rules 11 and 12: `store.rs::an_action_row_names_its_incident_and_goes_with_it`.
 - Rules 13 and 14: `watchdog.rs::the_incident_routes_filter_by_state_and_kind`
-  and `::a_fold_publishes_nothing` (unbuilt).
+  and `::a_fold_publishes_nothing`.
 - Rules 15 to 17: `watchdog.rs::an_incident_past_its_deadline_becomes_a_watchdog_item`,
-  `::with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit` (unbuilt)
-  and `::the_item_targets_the_subject_or_the_watchdog_page` (unbuilt).
+  `::with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit`
+  and `::the_item_targets_the_subject_or_the_watchdog_page`.
 - Rule 18: `watchdog.rs::a_failed_forge_fetch_records_an_incident_that_a_good_fetch_ends`.
 - Rules 19 and 20: `watchdog.rs::the_notes_take_the_user_and_refuse_another_session`,
-  `::notes_over_the_size_limit_are_refused`
-  and `::the_user_reads_and_clears_the_mutes`.
+  `::notes_over_the_size_limit_are_refused` and `::the_user_reads_and_clears_the_mutes`.
 - Rules 21 to 24: `commands/watchdog.rs::tests::set_sends_only_the_flags_it_is_given`,
-  `::incidents_prints_the_columns_and_all_adds_the_closed_rows` (unbuilt),
-  `::notes_set_reads_the_file` (unbuilt)
-  and `::attach_names_the_state_when_no_session_runs` (unbuilt).
-- Rule 25: `commands/watchdog.rs::tests::each_watchdog_command_has_its_kind` (unbuilt).
+  `crates/ariadne-cli/tests/watchdog.rs::incidents_prints_the_columns_and_all_adds_the_closed_rows`,
+  `::notes_set_reads_the_file` and `::attach_names_the_state_when_no_session_runs`.
+- Rule 25: `commands/watchdog.rs::tests::each_watchdog_command_has_its_kind`.
 - Rule 26: `watchdog.rs::incidents_folds_and_backstops_are_counted`.
-- Rule 27 (the migration): `store.rs::the_seat_rebuild_keeps_every_session_row`.
+- Rule 27 (the migration): `store.rs::the_seat_rebuild_keeps_every_session_row`
+  and `::the_watchdog_actor_can_record_a_task_transition`.
 
 ### Task 3
 

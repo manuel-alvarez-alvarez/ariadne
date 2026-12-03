@@ -7569,6 +7569,10 @@ async fn the_seat_rebuild_keeps_every_session_row() {
     sqlx::query("INSERT INTO agent_sessions(id,seat,model,created_at,display_launch_id,display_state) VALUES('session','keeper','stub:model','2000-01-01','launch','{}')").execute(&pool).await.unwrap();
     let indexes:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_sessions' ORDER BY name").fetch_all(&pool).await.unwrap();
     let triggers:Vec<(String,String)>=sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name='agent_sessions' OR sql LIKE '%agent_sessions%') ORDER BY name").fetch_all(&pool).await.unwrap();
+    sqlx::query("INSERT INTO repositories(id,path,base_branch,created_at,updated_at) VALUES('upgrade-repo','/upgrade','main','2000','2000')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO tasks(id,repo_id,title,description,branch,created_at,updated_at) VALUES('upgrade-task','upgrade-repo','Task','','branch','2000','2000')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO task_transitions(id,task_id,from_status,to_status,actor,reason,created_at,from_step,to_step,step_briefed_at) VALUES('old-transition','upgrade-task','ready','in_progress','agent','Start','2000','plan','build','2001')").execute(&pool).await.unwrap();
+    let transition_schema: Vec<(String,String)> = sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE tbl_name='task_transitions' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name").fetch_all(&pool).await.unwrap();
     pool.close().await;
     let store = Store::open(&path).await.unwrap();
     let session = store.get_session("session").await.unwrap();
@@ -7576,6 +7580,38 @@ async fn the_seat_rebuild_keeps_every_session_row() {
     let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
         .await
         .unwrap();
+    let transition: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = sqlx::query_as("SELECT * FROM task_transitions WHERE id='old-transition'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        transition,
+        (
+            "old-transition".into(),
+            "upgrade-task".into(),
+            "ready".into(),
+            "in_progress".into(),
+            "agent".into(),
+            "Start".into(),
+            "2000".into(),
+            "plan".into(),
+            "build".into(),
+            "2001".into()
+        )
+    );
+    let after_transition_schema: Vec<(String,String)> = sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE tbl_name='task_transitions' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name").fetch_all(&pool).await.unwrap();
+    assert_eq!(transition_schema, after_transition_schema);
     let preserved:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_sessions' ORDER BY name").fetch_all(&pool).await.unwrap();
     assert_eq!(indexes, preserved);
     let after:Vec<(String,String)>=sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name='agent_sessions' OR sql LIKE '%agent_sessions%') ORDER BY name").fetch_all(&pool).await.unwrap();
@@ -7588,5 +7624,26 @@ async fn the_seat_rebuild_keeps_every_session_row() {
     .unwrap();
     assert_eq!(display, ("launch".into(), "{}".into()));
     sqlx::query("INSERT INTO agent_sessions(id,seat,model,created_at) VALUES('watchdog','watchdog','stub:model','2000-01-01')").execute(&pool).await.unwrap();
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn the_watchdog_actor_can_record_a_task_transition() {
+    let (store, dir) = test_store().await;
+    let (goal, repo) = seed_goal(&store).await;
+    let task = seed_task(&store, &goal, &repo, vec![]).await;
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO task_transitions(id,task_id,from_status,to_status,actor,created_at) VALUES('watchdog-transition',?,'in_progress','failed','watchdog','2000-01-01')").bind(&task.id).execute(&pool).await.unwrap();
+    let actor: String =
+        sqlx::query_scalar("SELECT actor FROM task_transitions WHERE id='watchdog-transition'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(actor, "watchdog");
     pool.close().await;
 }

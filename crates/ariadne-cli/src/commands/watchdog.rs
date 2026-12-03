@@ -197,6 +197,35 @@ fn print_record<T: serde::Serialize>(format: Format, row: &T) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn each_watchdog_command_has_its_kind() {
+        use crate::hosts::Kind;
+        use clap::FromArgMatches;
+        for (args, path, expected) in [
+            (vec!["show"], "show", Kind::ReadEach),
+            (vec!["set", "--on"], "set", Kind::HostOwned),
+            (vec!["incidents"], "incidents", Kind::List),
+            (vec!["incident", "id"], "incident", Kind::ReadOne),
+            (vec!["notes"], "notes", Kind::ReadEach),
+            (
+                vec!["notes", "set", "--file", "notes"],
+                "notes set",
+                Kind::HostOwned,
+            ),
+            (vec!["mutes"], "mutes", Kind::List),
+            (vec!["unmute", "id"], "unmute", Kind::HostOwned),
+            (vec!["attach"], "attach", Kind::Write),
+        ] {
+            let matches = crate::cli::command()
+                .try_get_matches_from(["ariadne", "watchdog"].into_iter().chain(args))
+                .unwrap();
+            let cli = crate::cli::Cli::from_arg_matches(&matches).unwrap();
+            assert_eq!(
+                crate::hosts::kind(&format!("watchdog {path}"), &cli.command),
+                expected
+            );
+        }
+    }
+    #[test]
     fn set_sends_only_the_flags_it_is_given() {
         assert_eq!(
             serde_json::to_value(set_body(true, false, None, None)).unwrap(),

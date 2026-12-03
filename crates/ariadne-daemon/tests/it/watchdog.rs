@@ -504,3 +504,244 @@ async fn openapi_carries_the_watchdog_routes() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_model_of_an_agent_with_no_launch_restriction_is_refused() {
+    use super::common::acp::{discovery_accepted, registry_home_as, script, stub_acp_agent};
+    let dir = tempfile::tempdir().unwrap();
+    let mut offer = script();
+    offer["config_options"] = json!([{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model","options":[{"value":"model","name":"Model"}]}]);
+    let stub = stub_acp_agent(dir.path(), offer);
+    let h = harness()
+        .home(registry_home_as(&stub, "unsupported"))
+        .discover_agents()
+        .await;
+    discovery_accepted(&h, &stub, "unsupported").await;
+    let error = h
+        .error(
+            put_json(
+                "/v1/watchdog",
+                json!({"model":"unsupported:model","enabled":true}),
+            ),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(error.error.code, "watchdog_agent_unsupported");
+    let row: Value = h.get("/v1/watchdog").await;
+    assert_eq!(row["enabled"], false);
+    assert!(row["model"].is_null());
+}
+
+#[tokio::test]
+async fn an_event_kind_ends_one_hour_after_its_last_observation() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let subject = json!({"type":"location","id":"route","label":"Route"});
+    let row = h
+        .store
+        .observe_watchdog_incident("api_internal_error", &subject, "route", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        h.dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("UPDATE watchdog_incidents SET first_seen_at='2000-01-01T00:00:00.000Z'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    h.store.maintain_watchdog_incidents().await.unwrap();
+    assert_ne!(
+        h.store.watchdog_incident(&row.id).await.unwrap().state,
+        "closed"
+    );
+    sqlx::query("UPDATE watchdog_incidents SET last_seen_at='2000-01-01T00:00:00.000Z'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    h.store.maintain_watchdog_incidents().await.unwrap();
+    let closed = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(closed.state, "closed");
+    assert_eq!(closed.close_reason.as_deref(), Some("cause_ended"));
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_fold_publishes_nothing() {
+    use super::common::{QUIET, next_event};
+    use ariadne_api::stream::DomainEvent;
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let mut events = h.bus.subscribe();
+    let subject = json!({"type":"repository","id":"repo","label":"Repository"});
+    h.store
+        .observe_watchdog_incident("forge_fetch_failed", &subject, "repo", &json!({}))
+        .await
+        .unwrap();
+    next_event(&mut events, |e| {
+        matches!(e.event, DomainEvent::WatchdogIncident(_))
+    })
+    .await;
+    h.store
+        .observe_watchdog_incident("forge_fetch_failed", &subject, "repo", &json!({}))
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(QUIET, async {
+            loop {
+                if matches!(
+                    events.recv().await.unwrap().event,
+                    DomainEvent::WatchdogIncident(_)
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn the_item_targets_the_subject_or_the_watchdog_page() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    for (subject, expected) in [
+        ("session", "console"),
+        ("task", "task"),
+        ("goal", "goal"),
+        ("pull_request", "pull_request"),
+        ("repository", "watchdog"),
+        ("host", "watchdog"),
+        ("daemon", "watchdog"),
+        ("location", "watchdog"),
+    ] {
+        let row = h
+            .store
+            .observe_watchdog_incident(
+                "forge_fetch_failed",
+                &json!({"type":subject,"id":subject,"label":subject}),
+                subject,
+                &json!({}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        h.store
+            .decide_watchdog_incident(&row.id, "raised", Some("Act"), Some("Read"))
+            .await
+            .unwrap();
+        let list: Value = h.get("/v1/attention").await;
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == format!("watchdog:{}", row.id))
+            .unwrap();
+        assert_eq!(item["target"]["kind"], expected);
+        let key = match expected {
+            "console" => "session_id",
+            "task" => "task_id",
+            "goal" => "goal_id",
+            "pull_request" => "pull_request_id",
+            _ => "incident_id",
+        };
+        assert_eq!(
+            item["target"][key],
+            if expected == "watchdog" {
+                row.id.as_str()
+            } else {
+                subject
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let setting: Value = h.get("/v1/watchdog").await;
+    assert!(setting["session_id"].is_null());
+    let kinds = [
+        "forge_fetch_failed",
+        "session_quiet",
+        "session_exhausted",
+        "task_failed",
+        "launch_failed",
+        "session_error",
+        "session_disconnected",
+        "question",
+        "permission",
+        "host_down",
+        "host_sync_failed",
+        "far_host_unreachable",
+        "forge_rate_limited",
+        "webhook_refused",
+        "hook_reconcile_error",
+        "tunnel_down",
+        "api_internal_error",
+        "background_loop_failed",
+        "relay_failed",
+        "log",
+    ];
+    let mut rows = Vec::new();
+    for kind in kinds {
+        rows.push(
+            h.store
+                .observe_watchdog_incident(
+                    kind,
+                    &json!({"type":"daemon","id":"daemon","label":"Daemon"}),
+                    kind,
+                    &json!({}),
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        h.dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("UPDATE watchdog_incidents SET deadline_at='2000-01-01T00:00:00.000Z'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let list: Value = h.get("/v1/attention").await;
+    for row in rows {
+        let current = h.store.watchdog_incident(&row.id).await.unwrap();
+        assert_eq!(current.state, "with_user");
+        assert_eq!(current.disposition.as_deref(), Some("backstop"));
+        let visible = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == format!("watchdog:{}", row.id));
+        assert_eq!(
+            visible,
+            !matches!(
+                row.kind.as_str(),
+                "question" | "permission" | "session_error"
+            )
+        );
+    }
+    pool.close().await;
+}
