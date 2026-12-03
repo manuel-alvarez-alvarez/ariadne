@@ -207,7 +207,20 @@ pub(super) async fn write_notes(
             if reason.is_some() { "refused" } else { "done" },
         );
     }
-    Ok(Json(crate::watchdog::notes_dto(result?)))
+    let result = result?;
+    if writer == "user"
+        && let Some(id) = setting(&s.store).await?.session_id
+    {
+        s.store
+            .create_event(ariadne_store::NewAgentEvent {
+                session_id: Some(id),
+                task_id: None,
+                kind: "watchdog.notes_changed".into(),
+                payload: serde_json::json!({}),
+            })
+            .await?;
+    }
+    Ok(Json(crate::watchdog::notes_dto(result)))
 }
 #[utoipa::path(get,path="/v1/watchdog/mutes",tag="watchdog",responses((status=200,body=MutesResponse)))]
 pub(super) async fn mutes(

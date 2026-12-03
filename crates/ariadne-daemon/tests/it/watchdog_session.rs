@@ -169,6 +169,10 @@ async fn a_user_edit_of_the_notes_is_told_once() {
         axum::http::StatusCode::OK,
     )
     .await;
+    h.store
+        .write_watchdog_notes("Watchdog replacement", "watchdog")
+        .await
+        .unwrap();
     for key in ["first", "second"] {
         h.store
             .observe_watchdog_incident(
