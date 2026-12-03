@@ -100,6 +100,10 @@ pub struct ResyncDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 pub enum DomainEvent {
+    WatchdogUpdated(crate::watchdog::WatchdogDto),
+    WatchdogIncident(crate::watchdog::IncidentDto),
+    WatchdogNotesUpdated(crate::watchdog::NotesDto),
+    WatchdogMutesUpdated(crate::watchdog::MutesResponse),
     AttentionChanged(serde_json::Value),
     GoalCreated(GoalDto),
     /// Covers status changes: finalize, cancel, completion.
@@ -167,6 +171,10 @@ impl DomainEvent {
     /// SSE `event:` name.
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::WatchdogUpdated(_) => "watchdog_updated",
+            Self::WatchdogIncident(_) => "watchdog_incident",
+            Self::WatchdogNotesUpdated(_) => "watchdog_notes_updated",
+            Self::WatchdogMutesUpdated(_) => "watchdog_mutes_updated",
             Self::GoalCreated(_) => "goal_created",
             Self::GoalUpdated(_) => "goal_updated",
             Self::GoalDeleted(_) => "goal_deleted",
@@ -209,6 +217,10 @@ impl DomainEvent {
             serde_json::to_value(value).unwrap_or(serde_json::Value::Null)
         }
         match self {
+            Self::WatchdogUpdated(p) => json(p),
+            Self::WatchdogIncident(p) => json(p),
+            Self::WatchdogNotesUpdated(p) => json(p),
+            Self::WatchdogMutesUpdated(p) => json(p),
             Self::PullRequestsChanged(p) => json(p),
             Self::AttentionChanged(p) => p.clone(),
             Self::GoalCreated(g) | Self::GoalUpdated(g) => json(g),

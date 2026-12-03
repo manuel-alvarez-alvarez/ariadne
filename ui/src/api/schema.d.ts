@@ -3196,6 +3196,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/watchdog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["watchdog_get"];
+        put: operations["watchdog_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["watchdog_incidents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/incidents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["watchdog_incident"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/mutes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["watchdog_mutes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/mutes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["watchdog_unmute"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["watchdog_notes"];
+        put: operations["watchdog_write_notes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows": {
         parameters: {
             query?: never;
@@ -3320,6 +3416,16 @@ export interface components {
          * @enum {string}
          */
         AcpDegradation: "no_efforts" | "no_restart_resume";
+        ActionDto: {
+            action: string;
+            arguments: unknown;
+            at: string;
+            id: string;
+            incident_id?: string | null;
+            outcome: string;
+            reason?: string | null;
+            subject: unknown;
+        };
         /** @description What a turn or a subagent did, counted. */
         ActivityDto: {
             /**
@@ -3622,7 +3728,7 @@ export interface components {
          *     to tell apart from recovery's.
          * @enum {string}
          */
-        AttentionProducer: "recovery" | "agent_request" | "pull_request";
+        AttentionProducer: "watchdog" | "recovery" | "agent_request" | "pull_request";
         /**
          * @description Why a live agent session needs the user's attention.
          *
@@ -3652,6 +3758,10 @@ export interface components {
          *     the item on its own — only the thing the item names doing so does.
          */
         AttentionTarget: {
+            incident_id: string;
+            /** @enum {string} */
+            kind: "watchdog";
+        } | {
             /** @enum {string} */
             kind: "console";
             session_id: string;
@@ -4134,6 +4244,22 @@ export interface components {
          *     the `data:` field.
          */
         DomainEvent: {
+            data: components["schemas"]["WatchdogDto"];
+            /** @enum {string} */
+            event: "watchdog_updated";
+        } | {
+            data: components["schemas"]["IncidentDto"];
+            /** @enum {string} */
+            event: "watchdog_incident";
+        } | {
+            data: components["schemas"]["NotesDto"];
+            /** @enum {string} */
+            event: "watchdog_notes_updated";
+        } | {
+            data: components["schemas"]["MutesResponse"];
+            /** @enum {string} */
+            event: "watchdog_mutes_updated";
+        } | {
             data: unknown;
             /** @enum {string} */
             event: "attention_changed";
@@ -4838,6 +4964,33 @@ export interface components {
             skipped_permissions: number;
             state: components["schemas"]["SyncState"];
         };
+        IncidentDetailDto: components["schemas"]["IncidentDto"] & {
+            actions: components["schemas"]["ActionDto"][];
+        };
+        IncidentDto: {
+            answered_by?: string | null;
+            close_reason?: string | null;
+            closed_at?: string | null;
+            /** Format: int64 */
+            count: number;
+            deadline_at: string;
+            disposition?: string | null;
+            evidence: unknown;
+            first_seen_at: string;
+            fold_key: string;
+            id: string;
+            kind: string;
+            last_seen_at: string;
+            required_action?: string | null;
+            state: string;
+            subject: unknown;
+            summary?: string | null;
+            told_at?: string | null;
+            with_user_at?: string | null;
+        };
+        IncidentsResponse: {
+            incidents: components["schemas"]["IncidentDto"][];
+        };
         /** @description Read-only inspection needs only an account with noninteractive SSH access. */
         InspectRequest: {
             ssh: string;
@@ -5091,6 +5244,15 @@ export interface components {
          * @enum {string}
          */
         ModelRank: "frontier" | "balanced" | "fast" | "local";
+        MuteDto: {
+            created_at: string;
+            id: string;
+            location: string;
+            reason: string;
+        };
+        MutesResponse: {
+            mutes: components["schemas"]["MuteDto"][];
+        };
         /** @enum {string} */
         NoteSeverity: "info" | "warning";
         /** @description A line the daemon says about the session. */
@@ -5108,6 +5270,11 @@ export interface components {
             severity: components["schemas"]["NoteSeverity"];
             text: string;
             turn_id: string;
+        };
+        NotesDto: {
+            body: string;
+            updated_at: string;
+            updated_by: string;
         };
         /**
          * @description The agent of the `pr` column asking the daemon to open the pull or merge
@@ -6848,6 +7015,11 @@ export interface components {
             description?: string | null;
             title?: string | null;
         };
+        UpdateWatchdogRequest: {
+            effort?: string | null;
+            enabled?: boolean | null;
+            model?: string | null;
+        };
         /** @description Partial update; absent fields stay unchanged. */
         UpdateWorkflowRequest: {
             /**
@@ -6866,6 +7038,15 @@ export interface components {
             release_target?: string | null;
             /** @example 0.1.0 */
             version: string;
+        };
+        WatchdogDto: {
+            effort?: string | null;
+            enabled: boolean;
+            model?: string | null;
+            /** Format: int64 */
+            open_incidents: number;
+            session_id?: string | null;
+            state: string;
         };
         /** @description Public hook status. The hook secret is never serialized. */
         WebhookDto: {
@@ -6924,6 +7105,9 @@ export interface components {
              * @example Develop
              */
             title: string;
+        };
+        WriteNotesRequest: {
+            body: string;
         };
     };
     responses: never;
@@ -11227,6 +11411,214 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VersionResponse"];
                 };
+            };
+        };
+    };
+    watchdog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchdogDto"];
+                };
+            };
+        };
+    };
+    watchdog_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWatchdogRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchdogDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_incidents: {
+        parameters: {
+            query?: {
+                state?: string | null;
+                kind?: string | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentsResponse"];
+                };
+            };
+        };
+    };
+    watchdog_incident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetailDto"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_mutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MutesResponse"];
+                };
+            };
+        };
+    };
+    watchdog_unmute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_notes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotesDto"];
+                };
+            };
+        };
+    };
+    watchdog_write_notes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteNotesRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotesDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

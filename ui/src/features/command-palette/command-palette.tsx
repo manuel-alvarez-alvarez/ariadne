@@ -171,6 +171,7 @@ export function CommandPalette({
 
   function go(entry: PaletteEntry) {
     const target = paletteTargetTo(entry.target, search, pathname)
+    if (typeof target !== "string" && target.canOpen === false) return
     // A task target may ask to replace rather than push — see `entries.ts` —
     // which a plain string target never does.
     const replace = typeof target === "string" ? undefined : target.replace
@@ -388,7 +389,10 @@ export function CommandPalette({
 function PaletteAttention({ onPick }: { onPick: (entry: PaletteEntry) => void }) {
   const query = useCommandState((state) => state.search).trim()
   const { items } = useAttention()
-  const entries = useMemo(() => attentionEntries(items), [items])
+  const entries = useMemo(
+    () => attentionEntries(items.filter((item) => item.recovery?.target.kind !== "watchdog")),
+    [items],
+  )
 
   if (query || entries.length === 0) return null
   return (

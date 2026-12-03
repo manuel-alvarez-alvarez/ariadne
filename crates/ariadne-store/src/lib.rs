@@ -37,8 +37,10 @@ mod task_agents;
 mod tasks;
 pub mod telemetry;
 mod usage;
+mod watchdog;
 mod webhooks;
 mod workflows;
+pub use watchdog::*;
 
 pub use ai_permissions::AiPermissionSettingsUpdate;
 pub use change::Change;
@@ -193,6 +195,7 @@ pub struct Store {
     /// too.
     event_order: Arc<tokio::sync::Mutex<()>>,
     attention_order: Arc<tokio::sync::Mutex<()>>,
+    watchdog_setting_order: Arc<tokio::sync::Mutex<()>>,
     /// One lock per request (`repository#number`): what starts, stops and
     /// reconciles the operation goals of a request holds, so a pass never
     /// reads the half of a start the route has not finished (029). Shared by
@@ -280,6 +283,7 @@ impl Store {
             changes: Arc::default(),
             event_order: Arc::default(),
             attention_order: Arc::default(),
+            watchdog_setting_order: Arc::default(),
             pr_locks: Arc::default(),
             task_waits: Arc::default(),
             far_mirrors: Arc::default(),
@@ -314,6 +318,7 @@ impl Store {
             changes: Arc::default(),
             event_order: Arc::default(),
             attention_order: Arc::default(),
+            watchdog_setting_order: Arc::default(),
             pr_locks: Arc::default(),
             task_waits: Arc::default(),
             far_mirrors: Arc::default(),

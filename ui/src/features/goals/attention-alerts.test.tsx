@@ -394,3 +394,25 @@ it("uses the daemon occurrence even when the displayed timestamp is unchanged", 
   await waitFor(() => expect(warning).toHaveBeenCalledTimes(2))
   warning.mockRestore()
 })
+
+it("announces a watchdog item without an Open action", async () => {
+  const warning = vi.spyOn(toast, "warning")
+  const { queryClient } = renderAlerts("/profiles")
+  await settled(queryClient)
+  await attentionArrives(queryClient, [
+    {
+      id: "watchdog:incident",
+      occurrence: "incident",
+      producer: "watchdog",
+      reason: "unknown",
+      summary: "Forge fetch failed",
+      required_action: "Read the incident with the CLI.",
+      since: "2026-01-01T00:00:00Z",
+      affected: [],
+      target: { kind: "watchdog", incident_id: "incident" },
+    },
+  ])
+  await waitFor(() => expect(warning).toHaveBeenCalledTimes(1))
+  expect(warning.mock.calls[0]?.[1]?.action).toBeUndefined()
+  warning.mockRestore()
+})

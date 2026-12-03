@@ -279,6 +279,15 @@ const REGISTRY: &str = "`host ls` reads the registry of the local daemon";
 
 /// The kind of every command path, as `main::command_path` spells it.
 const KINDS: &[(&str, Kind)] = &[
+    ("watchdog show", Kind::ReadEach),
+    ("watchdog set", Kind::HostOwned),
+    ("watchdog incidents", Kind::List),
+    ("watchdog incident", Kind::ReadOne),
+    ("watchdog notes", Kind::ReadEach),
+    ("watchdog notes set", Kind::HostOwned),
+    ("watchdog mutes", Kind::List),
+    ("watchdog unmute", Kind::HostOwned),
+    ("watchdog attach", Kind::Write),
     ("agent ls", Kind::List),
     ("agent refresh", Kind::Write),
     ("agent update", Kind::Write),
@@ -1549,7 +1558,10 @@ mod tests {
     fn paths(cmd: &clap::Command, path: &str, out: &mut Vec<String>) {
         let subcommands: Vec<_> = cmd.get_subcommands().collect();
         // `attention` and `completions <SHELL>` run without their subcommand.
-        if subcommands.is_empty() || cmd.get_positionals().next().is_some() || path == "attention" {
+        if subcommands.is_empty()
+            || cmd.get_positionals().next().is_some()
+            || matches!(path, "attention" | "watchdog notes")
+        {
             out.push(path.to_owned());
         }
         for sub in subcommands {

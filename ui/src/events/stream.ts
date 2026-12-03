@@ -58,6 +58,10 @@ const DOMAIN_EVENT_KINDS_PRESENT: Record<DomainEventKind, true> = {
   host_updated: true,
   host_deleted: true,
   fleet_updated: true,
+  watchdog_updated: true,
+  watchdog_incident: true,
+  watchdog_notes_updated: true,
+  watchdog_mutes_updated: true,
 }
 
 const DOMAIN_EVENT_KINDS = Object.keys(DOMAIN_EVENT_KINDS_PRESENT) as DomainEventKind[]

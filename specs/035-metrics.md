@@ -139,6 +139,11 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 | `ariadne.acp.launches` | counter | | `outcome` (`ready`, `failed`, `spawn_failed`) | the ACP runtime's spawn and its `session_start` or `session_end` |
 | `ariadne.acp.launch.duration` | histogram | s | `outcome` | the same, from the spawn to the session ready, or to its end before that |
 | `ariadne.forge.poll.duration` | histogram | s | `repo`, `outcome` (`ok`, `rate_limited`, `failed`) | each fetch of a repository's requests |
+| `ariadne.watchdog.incidents` | counter | | `kind` | each new incident (042 rule 26) |
+| `ariadne.watchdog.folds` | counter | | `kind` | each folded observation |
+| `ariadne.watchdog.backstops` | counter | | `kind` | each incident sent to the user at its deadline |
+| `ariadne.watchdog.incidents.open` | gauge | | `kind`, `state` | non-closed incidents on collection |
+| `ariadne.watchdog.handle_time` | histogram | s | `kind`, `disposition` | each first decision |
 | `ariadne.forge.webhooks` | counter | | `outcome` (`accepted`, `refused`, `failed`) | each webhook delivery |
 | `ariadne.events.stream.clients` | gauge | | | the followers of `/v1/events/stream` |
 | `ariadne.events.stream.resyncs` | counter | | | each follower of the stream that fell behind |

@@ -6069,6 +6069,229 @@
         }
       }
     },
+    "/v1/watchdog": {
+      "get": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchdogDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWatchdogRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchdogDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/watchdog/incidents": {
+      "get": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "incidents",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/watchdog/incidents/{id}": {
+      "get": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "incident",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDetailDto"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/v1/watchdog/mutes": {
+      "get": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "mutes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MutesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/watchdog/mutes/{id}": {
+      "delete": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "unmute",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/watchdog/notes": {
+      "get": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "notes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "write_notes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteNotesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "422": {}
+        }
+      }
+    },
     "/v1/workflows": {
       "get": {
         "tags": [
@@ -6398,6 +6621,45 @@
           "no_efforts",
           "no_restart_resume"
         ]
+      },
+      "ActionDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "subject",
+          "arguments",
+          "outcome",
+          "at"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "arguments": {},
+          "at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject": {}
+        }
       },
       "ActivityDto": {
         "type": "object",
@@ -6927,6 +7189,7 @@
         "type": "string",
         "description": "Which producer raised an item — distinct from [`AttentionCause`], since\na cause describes *why* a blocker exists and a later producer (an\nagent's own request, a pull request's next step) may share none of\nrecovery's causes, or raise `unknown` for a reason a client still needs\nto tell apart from recovery's.",
         "enum": [
+          "watchdog",
           "recovery",
           "agent_request",
           "pull_request"
@@ -6979,6 +7242,24 @@
       },
       "AttentionTarget": {
         "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "incident_id",
+              "kind"
+            ],
+            "properties": {
+              "incident_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "watchdog"
+                ]
+              }
+            }
+          },
           {
             "type": "object",
             "description": "The console of the named session.",
@@ -8305,6 +8586,78 @@
       },
       "DomainEvent": {
         "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WatchdogDto"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "watchdog_updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/IncidentDto"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "watchdog_incident"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/NotesDto"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "watchdog_notes_updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "data",
+              "event"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/MutesResponse"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "watchdog_mutes_updated"
+                ]
+              }
+            }
+          },
           {
             "type": "object",
             "required": [
@@ -10139,6 +10492,133 @@
           }
         }
       },
+      "IncidentDetailDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/IncidentDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "actions"
+            ],
+            "properties": {
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionDto"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "IncidentDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "fold_key",
+          "count",
+          "first_seen_at",
+          "last_seen_at",
+          "evidence",
+          "state",
+          "deadline_at"
+        ],
+        "properties": {
+          "answered_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "close_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deadline_at": {
+            "type": "string"
+          },
+          "disposition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {},
+          "first_seen_at": {
+            "type": "string"
+          },
+          "fold_key": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "type": "string"
+          },
+          "required_action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "subject": {},
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "told_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "with_user_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IncidentsResponse": {
+        "type": "object",
+        "required": [
+          "incidents"
+        ],
+        "properties": {
+          "incidents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentDto"
+            }
+          }
+        }
+      },
       "InspectRequest": {
         "type": "object",
         "description": "Read-only inspection needs only an account with noninteractive SSH access.",
@@ -10804,6 +11284,43 @@
           "local"
         ]
       },
+      "MuteDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "location",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "MutesResponse": {
+        "type": "object",
+        "required": [
+          "mutes"
+        ],
+        "properties": {
+          "mutes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MuteDto"
+            }
+          }
+        }
+      },
       "NoteSeverity": {
         "type": "string",
         "enum": [
@@ -10853,6 +11370,25 @@
             "type": "string"
           },
           "turn_id": {
+            "type": "string"
+          }
+        }
+      },
+      "NotesDto": {
+        "type": "object",
+        "required": [
+          "body",
+          "updated_at",
+          "updated_by"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "updated_by": {
             "type": "string"
           }
         }
@@ -15820,6 +16356,29 @@
         },
         "additionalProperties": false
       },
+      "UpdateWatchdogRequest": {
+        "type": "object",
+        "properties": {
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "UpdateWorkflowRequest": {
         "type": "object",
         "description": "Partial update; absent fields stay unchanged.",
@@ -15868,6 +16427,44 @@
           "version": {
             "type": "string",
             "example": "0.1.0"
+          }
+        }
+      },
+      "WatchdogDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "state",
+          "open_incidents"
+        ],
+        "properties": {
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open_incidents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
           }
         }
       },
@@ -15999,6 +16596,17 @@
             "type": "string",
             "description": "The display title.",
             "example": "Develop"
+          }
+        }
+      },
+      "WriteNotesRequest": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
           }
         }
       }

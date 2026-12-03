@@ -594,6 +594,16 @@ async fn worker(
             Err(error) if Refusal::of(error.clone()).is_rate_limited() => "rate_limited",
             Err(_) => "failed",
         };
+        if outcome != "rate_limited"
+            && let Err(error) = crate::watchdog::forge_observation(
+                &store,
+                &id,
+                fetched.as_ref().err().map(String::as_str),
+            )
+            .await
+        {
+            warn!(%error,repository=id,"cannot record watchdog incident");
+        }
         crate::metrics::record_forge_poll(
             &crate::metrics::repo_name(&store, &id).await,
             outcome,

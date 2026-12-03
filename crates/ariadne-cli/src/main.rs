@@ -267,6 +267,7 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
         Command::Agent { command } => commands::agent::run(&client, command, format).await,
         Command::Skill { command } => commands::skill::run(&client, command, format).await,
         Command::Workflow { command } => commands::workflow::run(&client, command, format).await,
+        Command::Watchdog { command } => commands::watchdog::run(&client, command, format).await,
         Command::Dashboard { command } => commands::dashboard::run(&client, command, format).await,
         Command::Pr { command } => commands::pr::run(&client, command, format).await,
         Command::Repo { command } => commands::repo::run(&client, command, format).await,

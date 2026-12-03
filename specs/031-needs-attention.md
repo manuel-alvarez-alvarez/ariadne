@@ -102,14 +102,14 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
    never answers as if nothing were wrong (a failed producer costs the
    list its own items, not another producer's).
 2. An item (`AttentionItemDto`) carries a stable `id`, which producer
-   raised it (`producer`: `recovery`, and not yet `agent_request` or
-   `pull_request` — rule 10), the shared contract's `reason` — why this
+   raised it (`producer`: `recovery`, `agent_request`, `pull_request` or
+   `watchdog` — rule 10), the shared contract's `reason` — why this
    blocker exists (`access`, `quota`, `configuration`, `resource`, or
    `unknown`) — a one-line `summary`, the one `required_action` that
    clears it, `since` (RFC 3339, first observed), every `affected`
    subject (`goal`, `task`, `session` or `repository`, with an id and a
    label identifying it on its own), and a typed `target` (`console`,
-   `goal`, `task`, `pull_request` or `settings`) a client opens the item onto.
+   `goal`, `task`, `pull_request`, `settings` or `watchdog`) a client opens the item onto.
    Opening a target does not resolve the item — only the action it names
    does. `producer` and `reason` answer different questions: a later
    producer may share none of recovery's reasons, or raise `unknown` for
@@ -459,7 +459,8 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     `recovery` (`crate::attention::<name>`) and a call to it from
     `crate::attention::collect`; nothing about the route or the DTO
     changes to add one. `agent_requests`, `goal_done` and `pull_requests`
-    are complete producers, below.
+    are complete producers, below. The `watchdog` producer is complete
+    under 042 rules 15 to 17.
 
 11. The session producer (`crate::attention::agent_requests`) raises one
     item for a live session whose work is active and whose attention reason

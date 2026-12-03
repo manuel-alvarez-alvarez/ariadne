@@ -89,3 +89,5 @@ impl Page {
 
 /// Header carrying the agent-session context on MCP/agent-originated calls.
 pub const SESSION_HEADER: &str = "x-ariadne-session";
+
+pub mod watchdog;

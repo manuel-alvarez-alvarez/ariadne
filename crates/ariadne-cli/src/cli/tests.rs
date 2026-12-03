@@ -263,6 +263,15 @@ const LEAVES: &[(&str, bool)] = &[
     ("update check", true),
     ("update install", true),
     ("version", true),
+    ("watchdog attach", false),
+    ("watchdog incident", true),
+    ("watchdog incidents", true),
+    ("watchdog mutes", true),
+    ("watchdog notes", true),
+    ("watchdog notes set", false),
+    ("watchdog set", true),
+    ("watchdog show", true),
+    ("watchdog unmute", false),
     ("workflow check", true),
     ("workflow create", true),
     ("workflow ls", true),
@@ -2191,7 +2200,9 @@ fn leaf_paths() -> Vec<String> {
         // A command with subcommands is a grouping and not run on its own —
         // unless it takes an argument of its own too, as `completions
         // <SHELL>` does next to `completions install`.
-        let runs_itself = leaf || cmd.get_positionals().next().is_some() || prefix == "attention";
+        let runs_itself = leaf
+            || cmd.get_positionals().next().is_some()
+            || matches!(prefix, "attention" | "watchdog notes");
         if runs_itself && !prefix.is_empty() {
             out.push(prefix.to_string());
         }
