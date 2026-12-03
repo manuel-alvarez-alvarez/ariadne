@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { When } from "@/components/when"
 import { PinPicker } from "@/features/models/pin-picker"
 import { modelsQueryOptions } from "@/features/models/queries"
 import { usePickedHost } from "@/hooks/use-host-filter"
@@ -139,12 +140,16 @@ function WatchdogHost({
 function WatchdogData({ host }: { host: Host }) {
   const [search] = useSearchParams()
   const [closed, setClosed] = useState(search.has("incident"))
+  const incidentId = search.get("incident")
+  useEffect(() => {
+    if (incidentId) setClosed(true)
+  }, [incidentId])
   const incidents = useQuery({
     queryKey: qk.watchdog.incidents(host, closed),
     queryFn: () =>
       unwrap(
         api(host).GET("/v1/watchdog/incidents", {
-          params: { query: { limit: 10000 } },
+          params: { query: { limit: 10000, ...(closed ? { state: "all" } : {}) } },
         }),
       ),
   })
@@ -221,6 +226,10 @@ function Incident({
 }) {
   const [search] = useSearchParams()
   const [open, setOpen] = useState(search.get("incident") === incident.id)
+  const incidentId = search.get("incident")
+  useEffect(() => {
+    if (incidentId === incident.id) setOpen(true)
+  }, [incidentId, incident.id])
   const detail = useQuery({
     queryKey: qk.watchdog.incident(host, incident.id),
     queryFn: () =>
@@ -233,7 +242,8 @@ function Incident({
     <article className="rounded border p-3">
       <button className="w-full text-left break-all" type="button" onClick={() => setOpen(!open)}>
         {incident.state} · {incident.kind} · {JSON.stringify(incident.subject)} · {incident.count} ·{" "}
-        {incident.disposition ?? "—"}
+        {incident.disposition ?? "—"} · {incident.id} ·{" "}
+        <When at={incident.first_seen_at} format="age" label="first seen" hintTabIndex={-1} />
       </button>
       {open && (
         <div>
@@ -263,10 +273,11 @@ function Notes({ host, body }: { host: Host; body: string }) {
   const text = draft ?? body
   const client = useQueryClient()
   const save = useMutation({
-    mutationFn: () => unwrap(api(host).PUT("/v1/watchdog/notes", { body: { body: text } })),
-    onSuccess: (value) => {
+    mutationFn: (submitted: string) =>
+      unwrap(api(host).PUT("/v1/watchdog/notes", { body: { body: submitted } })),
+    onSuccess: (value, submitted) => {
       client.setQueryData(qk.watchdog.notes(host), value)
-      setDraft(null)
+      setDraft((current) => (current === submitted ? null : current))
     },
     onError: (error) => toast.error("Could not save notes", { description: describeError(error) }),
   })
@@ -278,7 +289,9 @@ function Notes({ host, body }: { host: Host; body: string }) {
         onChange={(event) => setDraft(event.target.value)}
         className="w-full rounded border p-2"
       />
-      <Button onClick={() => save.mutate()}>Save notes</Button>
+      <Button disabled={save.isPending} onClick={() => save.mutate(text)}>
+        Save notes
+      </Button>
     </div>
   )
 }

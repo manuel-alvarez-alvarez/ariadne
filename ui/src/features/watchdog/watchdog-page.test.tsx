@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { Link } from "react-router-dom"
 import { afterEach, expect, it } from "vitest"
 import { qk } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
@@ -8,7 +9,7 @@ import { HostPicker } from "@/components/host-picker"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
 import { aSession } from "@/test/fixtures"
-import { errorResponse, renderScreen } from "@/test/harness"
+import { daemonFetch, errorResponse, jsonResponse, renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
 import { CATALOG } from "@/test/pin-picker-kit"
 import { aSnapshot } from "@/test/trajectory"
@@ -505,4 +506,81 @@ it("closes a reloaded watchdog console when the host changes before settings loa
     expect(screen.queryByRole("textbox", { name: "Message the agent" })).toBeNull(),
   )
   expect(location.url).not.toContain("session=")
+})
+
+it("requests closed incidents and opens a linked incident on the same host", async () => {
+  const incident = {
+    id: "incident-linked",
+    state: "closed",
+    kind: "fetch_failed",
+    subject: "repo",
+    count: 1,
+    disposition: "done",
+    evidence: "linked evidence",
+    deadline_at: "",
+    first_seen_at: new Date(Date.now() - 5400000).toISOString(),
+    fold_key: "",
+    last_seen_at: "",
+  }
+  const seen = stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 },
+      "/v1/watchdog/incidents": (url: URL) =>
+        jsonResponse({ incidents: url.searchParams.get("state") === "all" ? [incident] : [] }),
+      "/v1/watchdog/incidents/incident-linked": { incident, actions: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(
+    <>
+      <Link to="/watchdog?incident=incident-linked&host=local">Incident link</Link>
+      <WatchdogPage />
+    </>,
+    { route: "/watchdog" },
+  )
+  await screen.findByText("No incidents.")
+  fireEvent.click(screen.getByRole("button", { name: "Show closed" }))
+  const row = await screen.findByRole("button", { name: /incident-linked/ })
+  expect(row.textContent).toContain("1h")
+  expect(seen.some((r) => r.url.searchParams.get("state") === "all")).toBe(true)
+  fireEvent.click(screen.getByRole("link", { name: "Incident link" }))
+  expect(await screen.findByText(/linked evidence/)).toBeTruthy()
+})
+
+it("keeps edits made while notes are saving", async () => {
+  stubHosts({
+    local: {
+      "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "original", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  const fallback = daemonFetch.getMockImplementation()
+  let finish: ((response: Response) => void) | undefined
+  daemonFetch.mockImplementation((input) => {
+    const request = input instanceof Request ? input : new Request(input)
+    if (request.method === "PUT" && new URL(request.url).pathname === "/v1/watchdog/notes") {
+      return new Promise<Response>((resolve) => {
+        finish = resolve
+      })
+    }
+    if (!fallback) throw new Error("Missing daemon stub")
+    return fallback(input)
+  })
+  renderScreen(<WatchdogPage />)
+  const editor = (await screen.findByRole("textbox", {
+    name: "Watchdog notes",
+  })) as HTMLTextAreaElement
+  fireEvent.change(editor, { target: { value: "first" } })
+  fireEvent.click(screen.getByRole("button", { name: "Save notes" }))
+  await waitFor(() => expect(finish).toBeDefined())
+  fireEvent.change(editor, { target: { value: "second" } })
+  await act(async () => finish?.(jsonResponse({ body: "first", updated_at: "", updated_by: "" })))
+  expect(editor.value).toBe("second")
 })
