@@ -256,6 +256,16 @@ async fn execute(
                     format!("Incident {id} already has a decision."),
                 ));
             }
+            if (action == "resolve_incident"
+                && matches!(row.kind.as_str(), "question" | "permission"))
+                || (action == "raise_user_item" && row.kind == "permission")
+            {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "request_action_required",
+                    "Answer or route the pending request with its question or permission tool.",
+                ));
+            }
             let (disposition, summary, required) = if action == "raise_user_item" {
                 (
                     "raised",

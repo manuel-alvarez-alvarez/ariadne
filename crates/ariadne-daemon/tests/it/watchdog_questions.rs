@@ -553,3 +553,159 @@ async fn a_gray_zone_request_goes_to_the_watchdog_with_no_item_and_no_stall() {
             .all(|i| i["id"] != format!("agent_request:waiting_permission:{}", session.id))
     );
 }
+
+#[tokio::test]
+async fn generic_resolution_cannot_abandon_an_unanswered_question() {
+    for disposition in ["handled", "dismissed"] {
+        let h = harness().await;
+        h.agent.reprogram(questions::asking(json!({})));
+        let cast = questions::cast(&h).await;
+        let dog = watchdog(&h).await;
+        let (_, question) = questions::asked(&h, &cast).await;
+        h.send(get("/v1/attention")).await;
+        let row = h
+            .store
+            .watchdog_incidents(None, Some("question"), 100)
+            .await
+            .unwrap()
+            .remove(0);
+        h.error(
+            request(
+                &format!("/v1/watchdog/incidents/{}/resolve", row.id),
+                &dog.id,
+                json!({"disposition":disposition,"note":"Done"}),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await;
+        expire(&h, "question").await;
+        let list: Value = h.get("/v1/attention").await;
+        assert!(
+            list["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["id"] == format!("question:{}", question.id))
+        );
+        let row = h.store.watchdog_incident(&row.id).await.unwrap();
+        assert_eq!(row.disposition.as_deref(), Some("backstop"));
+    }
+}
+
+async fn recovered_permission(
+    expired: bool,
+) -> (
+    Harness,
+    AgentSession,
+    AgentSession,
+    ariadne_daemon::acp::AcpRuntime,
+    axum::Router,
+    tempfile::TempDir,
+    RelayCleanup,
+) {
+    use super::ai_permissions_decisions::{
+        ModelServer, ai_permissions_harness_on, permission_script,
+    };
+    use ariadne_daemon::{acp::AcpRuntime, timeouts::Timeouts};
+    let server = ModelServer::answer(0.5).await;
+    let mut script = permission_script();
+    script["relay_parent"] = json!(true);
+    let (h, cast, dir) = ai_permissions_harness_on(
+        |builder| {
+            builder
+                .ai_permissions_endpoint(server.endpoint.clone())
+                .session_place("tmux")
+        },
+        &server,
+        0.2,
+        Timeouts::default(),
+        script,
+    )
+    .await;
+    let cleanup = RelayCleanup(h.launcher.cfg.root.clone());
+    let dog = watchdog(&h).await;
+    let session = h.start_agent(&cast.task, "develop").await;
+    eventually(TIMEOUT, "the original permission request", async || {
+        h.store
+            .count_session_events(&session.id, "permission_request")
+            .await
+            .unwrap()
+            == 1
+    })
+    .await;
+    assert_eq!(h.attention(&session).await, None);
+    h.launcher.acp.detach_relays().await;
+    if expired {
+        expire(&h, "permission").await;
+    }
+    let runtime = AcpRuntime::new(h.store.clone()).with_places(
+        h.launcher.cfg.root.clone(),
+        env!("CARGO_BIN_EXE_ariadned").into(),
+        Some("none".into()),
+    );
+    assert_eq!(runtime.reconnect_relays().await.unwrap(), 1);
+    let mut state = h.state.clone();
+    state.launcher = std::sync::Arc::new(ariadne_daemon::launcher::Launcher {
+        cfg: h.launcher.cfg.clone(),
+        forge_poll: Default::default(),
+        store: h.store.clone(),
+        git: ariadne_daemon::gitwt::GitManager,
+        acp: runtime.clone(),
+        registry: h.launcher.registry.clone(),
+        branches: ariadne_daemon::branch::BranchWatchers::new(h.bus.clone()),
+        live: Default::default(),
+    });
+    let router = ariadne_daemon::http::router(state);
+    eventually(TIMEOUT, "the recovered permission slot", async || {
+        runtime.permission_pending(&session.id)
+    })
+    .await;
+    (h, session, dog, runtime, router, dir, cleanup)
+}
+
+#[tokio::test]
+async fn replay_without_a_score_restores_user_ownership() {
+    let (h, session, _dog, runtime, _router, _dir, _cleanup) = recovered_permission(false).await;
+    eventually(TIMEOUT, "the recovered user attention", async || {
+        h.attention(&session).await == Some(ariadne_core::AttentionReason::WaitingPermission)
+    })
+    .await;
+    runtime.kill_and_wait(&session.id).await;
+}
+
+#[tokio::test]
+async fn an_expired_replayed_permission_restores_user_ownership() {
+    let (h, session, _dog, runtime, _router, _dir, _cleanup) = recovered_permission(true).await;
+    eventually(TIMEOUT, "the expired request user attention", async || {
+        h.attention(&session).await == Some(ariadne_core::AttentionReason::WaitingPermission)
+    })
+    .await;
+    runtime.kill_and_wait(&session.id).await;
+}
+
+#[tokio::test]
+async fn a_stale_incident_cannot_allow_an_unscored_replay() {
+    use tower::ServiceExt;
+    let (h, session, dog, runtime, router, _dir, _cleanup) = recovered_permission(false).await;
+    let path = format!("/v1/watchdog/permissions/{}/answer", session.id);
+    let (a, b) = tokio::join!(
+        router
+            .clone()
+            .oneshot(request(&path, &dog.id, json!({"decision":"allow"}))),
+        router
+            .clone()
+            .oneshot(request(&path, &dog.id, json!({"decision":"allow"}))),
+    );
+    for response in [a.unwrap(), b.unwrap()] {
+        assert!(!response.status().is_success());
+    }
+    assert!(runtime.permission_pending(&session.id));
+    assert_eq!(
+        h.store
+            .count_session_events(&session.id, "permission.replied")
+            .await
+            .unwrap(),
+        0
+    );
+    runtime.kill_and_wait(&session.id).await;
+}

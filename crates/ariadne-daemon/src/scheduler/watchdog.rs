@@ -51,7 +51,9 @@ impl super::Scheduler {
                 if incident.kind == "permission"
                     && let Some(id) = incident.subject["id"].as_str()
                 {
-                    self.launcher.acp.answer_watchdog_permission(id, "raise");
+                    self.launcher
+                        .acp
+                        .answer_watchdog_permission(id, &incident.id, "raise");
                 }
             }
             self.spawn_failures.remove("watchdog");

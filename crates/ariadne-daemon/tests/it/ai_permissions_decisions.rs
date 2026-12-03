@@ -34,7 +34,7 @@ struct ServerState {
 }
 
 pub(super) struct ModelServer {
-    endpoint: String,
+    pub(super) endpoint: String,
     requests: Arc<Mutex<Vec<Value>>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -412,7 +412,7 @@ pub(super) async fn ai_permissions_harness_with(
 
 /// A harness whose model is reached however `ai_permissions` says: a pinned endpoint, or
 /// a server the daemon starts.
-async fn ai_permissions_harness_on(
+pub(super) async fn ai_permissions_harness_on(
     ai_permissions: impl FnOnce(HarnessBuilder) -> HarnessBuilder,
     _server: &ModelServer,
     allow_threshold: f64,

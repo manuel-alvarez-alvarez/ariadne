@@ -241,12 +241,33 @@ pub(super) async fn permission(
     if !matches!(req.decision.as_str(), "allow" | "deny" | "raise") {
         return Err(ApiError::bad_request("Select allow, deny or raise."));
     }
+    let _answer_guard = state.launcher.acp.permission_answer_guard(&session).await;
+    let active_incident = state
+        .launcher
+        .acp
+        .watchdog_permission_incident(&session)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "permission_closed",
+                "No eligible request waits on the watchdog.",
+            )
+        })?;
+    if req
+        .incident_id
+        .as_ref()
+        .is_some_and(|id| id != &active_incident)
+    {
+        return Err(ApiError::conflict(
+            "This incident does not own the active permission request.",
+        ));
+    }
     let row = state
         .store
         .watchdog_incidents(None, Some("permission"), i64::MAX)
         .await?
         .into_iter()
-        .find(|r| r.subject["id"] == session)
+        .find(|r| r.subject["id"] == session && r.id == active_incident)
         .ok_or_else(|| {
             ApiError::new(
                 StatusCode::NOT_FOUND,
@@ -255,7 +276,6 @@ pub(super) async fn permission(
             )
         })?;
     let audit_id = reserve(&state, &row, "answer_permission", json!(req)).await?;
-    let _answer_guard = state.launcher.acp.permission_answer_guard(&session).await;
     let result = async {
         if !state.launcher.acp.permission_pending(&session) {
             return Err(ApiError::conflict("The permission request is closed."));
@@ -275,7 +295,7 @@ pub(super) async fn permission(
         if !state
             .launcher
             .acp
-            .answer_watchdog_permission(&session, &req.decision)
+            .answer_watchdog_permission(&session, &row.id, &req.decision)
         {
             return Err(ApiError::conflict("The permission request is closed."));
         }
