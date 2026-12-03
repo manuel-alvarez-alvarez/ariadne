@@ -14,7 +14,7 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_actions.rs
   - crates/ariadne-daemon/tests/it/watchdog_renewal.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
-  - crates/ariadne-daemon/tests/it/watchdog_questions.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/watchdog_questions.rs
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_incidents.rs (unbuilt)
   - crates/ariadne-daemon/src/watchdog/limits.rs
@@ -1024,23 +1024,23 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 7
 
-- Rules 70 and 71: `watchdog_questions.rs::a_task_agents_question_goes_to_the_watchdog_with_no_item` (unbuilt)
-  and `::a_planning_orchestrators_question_goes_to_the_user` (unbuilt).
-- Rule 72: `watchdog_questions.rs::the_watchdog_answers_a_question_and_is_recorded` (unbuilt).
-- Rules 73 and 74: `watchdog_questions.rs::a_question_routed_to_the_user_raises_its_item` (unbuilt),
-  `::a_question_routed_to_the_orchestrator_reaches_its_session` (unbuilt)
-  and `::an_orchestrators_own_question_is_never_routed_to_it` (unbuilt).
-- Rules 75 and 76: `watchdog_questions.rs::the_orchestrator_answers_a_routed_question` (unbuilt),
-  `::an_agent_cannot_answer_a_question` (unbuilt)
-  and `mcp.rs::the_orchestrator_seat_lists_answer_question` (unbuilt).
-- Rules 77 and 78: `watchdog_questions.rs::an_unanswered_question_reaches_the_user_at_its_limit` (unbuilt)
-  and `::a_user_answer_ends_the_incident` (unbuilt).
-- Rules 9, 73 and 78: `watchdog_questions.rs::a_raised_question_that_the_user_answers_keeps_raised_and_closes_answered` (unbuilt).
-- Rules 79 and 80: `watchdog_questions.rs::a_gray_zone_request_goes_to_the_watchdog_with_no_item_and_no_stall` (unbuilt).
-- Rule 81: `watchdog_questions.rs::the_watchdog_allows_denies_or_raises_a_request_and_learns_nothing` (unbuilt).
-- Rule 82: `watchdog_questions.rs::a_model_deny_a_cap_and_no_score_stay_as_before` (unbuilt).
-- Rule 83: `watchdog_questions.rs::an_unanswered_request_reaches_the_console_at_its_limit` (unbuilt).
-- Rule 84: `mcp.rs::the_watchdog_seat_text_says_what_it_may_answer` (unbuilt).
+- Rules 70 and 71: `watchdog_questions.rs::a_task_agents_question_goes_to_the_watchdog_with_no_item`
+  and `::a_planning_orchestrators_question_goes_to_the_user`.
+- Rule 72: `watchdog_questions.rs::the_watchdog_answers_a_question_and_is_recorded`.
+- Rules 73 and 74: `watchdog_questions.rs::a_question_routed_to_the_user_raises_its_item`,
+  `::the_orchestrator_answers_a_routed_question`
+  and `::an_orchestrators_own_question_is_never_routed_to_it`.
+- Rules 75 and 76: `watchdog_questions.rs::the_orchestrator_answers_a_routed_question`,
+  `::an_agent_cannot_answer_a_question`
+  and `mcp.rs::the_orchestrator_seat_lists_answer_question`.
+- Rules 77 and 78: `watchdog_questions.rs::an_unanswered_question_reaches_the_user_at_its_limit`
+  and `::a_raised_question_that_the_user_answers_keeps_raised_and_closes_answered`.
+- Rules 9, 73 and 78: `watchdog_questions.rs::a_raised_question_that_the_user_answers_keeps_raised_and_closes_answered`.
+- Rules 79 and 80: `watchdog_questions.rs::a_gray_zone_request_goes_to_the_watchdog_with_no_item_and_no_stall`.
+- Rule 81: `watchdog_questions.rs::the_watchdog_allows_denies_or_raises_a_request_and_learns_nothing`.
+- Rule 82: `watchdog_questions.rs::a_model_deny_a_cap_and_no_score_stay_as_before`.
+- Rule 83: `watchdog_questions.rs::an_unanswered_request_reaches_the_console_at_its_limit`.
+- Rule 84: `mcp.rs::the_watchdog_seat_text_says_what_it_may_answer`.
 
 ### Task 8
 

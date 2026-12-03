@@ -56,7 +56,10 @@ pub(super) fn attention_for_event(
         // arrives, before the answer is known, so it marks the wait and not
         // its outcome; `permission.replied` follows with the answer, and
         // clears it.
-        "permission_request" if payload.get("waiting") == Some(&serde_json::Value::Bool(true)) => {
+        "permission_request"
+            if payload.get("waiting") == Some(&serde_json::Value::Bool(true))
+                && payload.get("watchdog_waiting") != Some(&serde_json::Value::Bool(true)) =>
+        {
             Some(A::WaitingPermission)
         }
         _ => None,

@@ -88,7 +88,9 @@ impl super::Scheduler {
         }
         // An agent waiting on its own question (021) is blocked on a person
         // too, inside its turn or not.
-        if self.launcher.acp.question_open(&session.id) {
+        if self.launcher.acp.question_open(&session.id)
+            || self.launcher.acp.permission_pending(&session.id)
+        {
             return Ok(());
         }
         let Some(since) = self.last_heard_from(session) else {

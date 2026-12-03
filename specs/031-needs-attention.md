@@ -466,6 +466,7 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     item for a live session whose work is active and whose attention reason
     is a pending human permission, input, a wait for the user or an error.
     A pending human permission is an item; an automatic decision is not.
+    A request waiting on the watchdog raises no item (042 rule 80).
     Idle turns raise none. Each item targets its session
     console. A permission the
     daemon raised on one of Ariadne's own MCP tools and *allowed* by itself —
@@ -583,7 +584,8 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
 
 ## The question producer
 
-18. `crate::attention::questions` raises one item for each question an
+18. Questions waiting on the watchdog raise no item (042 rules 70 to 78).
+    `crate::attention::questions` raises one item for each other question an
     agent asks with its own tool (021 rule 21) and waits on. It reads the
     runtime's open questions, not a table. The item's id is `question:<question id>`, its
     producer `agent_request` and its reason `unknown`. Its summary is the

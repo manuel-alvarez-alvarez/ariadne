@@ -115,7 +115,7 @@ the ACP runtime that takes a prompt (021).
     attention.
 17. A session waiting on a person is never nudged and never relaunched: the
     quiet is the point. An agent between turns with a pending question is
-    one (rule 43).
+    one (rule 43). A permission request waiting on the watchdog is also one (042 rule 80).
 18. A flag raised for the user (`waiting_user`) is not an agent waiting on
     one. A wedged agent carrying it keeps the flag and is still relaunched.
 19. An agent that reported an error is left alone rather than nudged over

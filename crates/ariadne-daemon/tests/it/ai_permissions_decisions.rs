@@ -33,7 +33,7 @@ struct ServerState {
     requests: Arc<Mutex<Vec<Value>>>,
 }
 
-struct ModelServer {
+pub(super) struct ModelServer {
     endpoint: String,
     requests: Arc<Mutex<Vec<Value>>>,
     task: tokio::task::JoinHandle<()>,
@@ -41,7 +41,7 @@ struct ModelServer {
 
 impl ModelServer {
     /// An answer shaped as the winning `score` question returns it.
-    async fn answer(danger: f64) -> Self {
+    pub(super) async fn answer(danger: f64) -> Self {
         let score = danger * 2.0;
         let probabilities = if score <= 1.0 {
             json!({"0": 1.0 - score, "1": score, "2": 0.0})
@@ -60,7 +60,7 @@ impl ModelServer {
         Self::start(Answer::Hang).await
     }
 
-    async fn malformed() -> Self {
+    pub(super) async fn malformed() -> Self {
         Self::start(Answer::Value(json!({}))).await
     }
 
@@ -117,7 +117,7 @@ async fn decision(
     }
 }
 
-fn permission_script() -> Value {
+pub(super) fn permission_script() -> Value {
     let mut scripted = script();
     scripted["prompts"] = json!([{
         "permission": {
@@ -393,7 +393,7 @@ async fn ai_permissions_harness(
     ai_permissions_harness_with(server, allow_threshold, timeouts, permission_script()).await
 }
 
-async fn ai_permissions_harness_with(
+pub(super) async fn ai_permissions_harness_with(
     server: &ModelServer,
     allow_threshold: f64,
     timeouts: Timeouts,

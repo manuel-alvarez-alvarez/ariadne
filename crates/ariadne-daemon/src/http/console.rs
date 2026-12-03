@@ -416,6 +416,7 @@ pub(super) async fn take_input(state: &AppState, id: &str, text: String) -> ApiR
             session.status
         )));
     }
+    let _answer_guard = state.launcher.acp.permission_answer_guard(id).await;
     // Typed text selects an option of a pending permission, or else waits
     // as a prompt: `send_input` decides which.
     state

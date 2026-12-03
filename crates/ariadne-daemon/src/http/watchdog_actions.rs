@@ -80,7 +80,10 @@ fn far(id: &str, host: &str) -> ApiError {
         format!("Subject {id} belongs to host {host}."),
     )
 }
-async fn local_session(state: &AppState, id: &str) -> ApiResult<ariadne_store::AgentSession> {
+pub(super) async fn local_session(
+    state: &AppState,
+    id: &str,
+) -> ApiResult<ariadne_store::AgentSession> {
     if let Some(rest) = id.strip_prefix("far~")
         && let Some((task, _)) = rest.split_once('~')
     {
