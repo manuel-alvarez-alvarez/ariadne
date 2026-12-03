@@ -26,12 +26,12 @@ describe("Tauri window configuration", () => {
     expect(csp).not.toContain("unsafe-eval")
   })
 
-  it("lets images load from the ACP registry's CDN and no other host", () => {
+  it("lets images load from the app, proxied blobs, and the ACP registry CDN alone", () => {
     const imgSrc = config.app.security.csp
       .split(";")
       .map((directive) => directive.trim())
       .find((directive) => directive.startsWith("img-src"))
 
-    expect(imgSrc).toBe("img-src 'self' https://cdn.agentclientprotocol.com")
+    expect(imgSrc).toBe("img-src 'self' blob: https://cdn.agentclientprotocol.com")
   })
 })
