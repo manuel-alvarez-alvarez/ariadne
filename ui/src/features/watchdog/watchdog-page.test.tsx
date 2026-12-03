@@ -584,3 +584,35 @@ it("keeps edits made while notes are saving", async () => {
   await act(async () => finish?.(jsonResponse({ body: "first", updated_at: "", updated_by: "" })))
   expect(editor.value).toBe("second")
 })
+
+it("clears a named effort by sending null for auto", async () => {
+  const setting = {
+    enabled: true,
+    state: "running",
+    model: "claude-agent-acp:claude-sonnet-5",
+    effort: "medium",
+    open_incidents: 0,
+  }
+  const seen = stubHosts({
+    local: {
+      "/v1/watchdog": setting,
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": CATALOG,
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  const user = userEvent.setup({ delay: null })
+  await user.click(await screen.findByRole("button", { name: "Watchdog model" }))
+  await user.click(await screen.findByRole("option", { name: /^auto/ }))
+  await waitFor(() =>
+    expect(
+      seen.some(
+        (r) =>
+          r.method === "PUT" && r.url.pathname === "/v1/watchdog" && r.body === '{"effort":null}',
+      ),
+    ).toBe(true),
+  )
+})

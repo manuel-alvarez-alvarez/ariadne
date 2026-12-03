@@ -66,8 +66,20 @@ pub struct UpdateWatchdogRequest {
     pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
+    /// Omit to keep the effort; null selects the model's automatic effort.
+    #[serde(
+        default,
+        deserialize_with = "present_effort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable = true)]
+    pub effort: Option<Option<String>>,
+}
+
+fn present_effort<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct WriteNotesRequest {

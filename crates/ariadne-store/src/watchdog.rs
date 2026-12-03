@@ -37,10 +37,10 @@ impl Store {
         &self,
         enabled: Option<bool>,
         model: Option<&str>,
-        effort: Option<&str>,
+        effort: Option<Option<&str>>,
     ) -> Result<WatchdogSetting> {
-        sqlx::query("UPDATE watchdog_settings SET enabled = COALESCE(?, enabled), model = COALESCE(?, model), effort = COALESCE(?, effort) WHERE id = 1")
-            .bind(enabled).bind(model).bind(effort).execute(self.w()).await?;
+        sqlx::query("UPDATE watchdog_settings SET enabled = COALESCE(?, enabled), model = COALESCE(?, model), effort = CASE WHEN ? THEN ? ELSE effort END WHERE id = 1")
+            .bind(enabled).bind(model).bind(effort.is_some()).bind(effort.flatten()).execute(self.w()).await?;
         self.publish(crate::Change::WatchdogUpdated);
         self.watchdog_setting().await
     }

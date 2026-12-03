@@ -71,7 +71,7 @@ function WatchdogHost({
   })
   const models = useQuery(modelsQueryOptions(host))
   const update = useMutation({
-    mutationFn: (body: { enabled?: boolean; model?: string; effort?: string }) =>
+    mutationFn: (body: { enabled?: boolean; model?: string; effort?: string | null }) =>
       unwrap(api(host).PUT("/v1/watchdog", { body })),
     onSuccess: (value) => client.setQueryData(qk.watchdog.setting(host), value),
     onError: (error) =>
@@ -117,7 +117,7 @@ function WatchdogHost({
           onChange={({ model, effort }) =>
             update.mutate({
               ...(model !== (value.model ?? "") ? { model } : {}),
-              ...(effort !== (value.effort ?? "") ? { effort } : {}),
+              ...(effort !== (value.effort ?? "") ? { effort: effort || null } : {}),
             })
           }
         />
