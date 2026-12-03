@@ -1,7 +1,7 @@
 ---
 id: repositories-branches-and-worktrees
 status: current
-updated: 2026-11-21
+updated: 2026-12-04
 areas: [store, api, daemon, cli, ui]
 commits: [b6c6b9d2, 2bca45a6, 305ee064, 481a405d, a69b953f, 87fa62cf, a4d7da95]
 tests:
@@ -176,7 +176,8 @@ and the integration with it (025).
 - A repository watch that failed to arm can start on the next follow request
   (`branch.rs::a_failed_repository_watch_can_be_started_again`).
 
-- Rule 7: `gitwt.rs::tests::concurrent_worktree_registrations_share_the_repository_lock` proves concurrent creation and removal through separate managers.
+- Rule 7: `gitwt.rs::tests::concurrent_worktree_registrations_share_the_repository_lock`
+  proves concurrent creation and removal through separate managers.
 
 ## Sources
 
