@@ -164,7 +164,7 @@ async fn a_model_change_switches_the_live_session() {
     let first = enable(&h).await;
     ready(&h, &first).await;
     h.store
-        .update_watchdog_setting(None, Some("stub:next-model"), Some("high"))
+        .update_watchdog_setting(None, Some("stub:next-model"), Some(Some("high")))
         .await
         .unwrap();
     reconcile(&h).await;
@@ -309,7 +309,7 @@ async fn an_effort_change_switches_the_live_session_between_turns() {
     let first = enable(&h).await;
     ready(&h, &first).await;
     h.store
-        .update_watchdog_setting(None, None, Some("high"))
+        .update_watchdog_setting(None, None, Some(Some("high")))
         .await
         .unwrap();
     reconcile(&h).await;
