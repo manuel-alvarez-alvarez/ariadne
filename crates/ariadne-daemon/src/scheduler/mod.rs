@@ -255,50 +255,54 @@ pub fn start(
         sleep: SleepInhibitor::new(),
         prevent_sleep,
     };
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(timeouts.full_reconcile);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // An agent reports far more often than its task changes, so its wakes
-        // are folded per session rather than acted on one by one.
-        let mut wakes = Coalesced::new(timeouts.session_wake);
-        scheduler.reconcile_watchdog().await;
-        loop {
-            tokio::select! {
-                event = rx.recv() => {
-                    let Some(event) = event else { break }; // daemon shutting down
-                    scheduler.handle(event, &mut wakes).await;
-                    // Then what the channel already holds, and no more. A
-                    // burst that queued behind a slow pass is folded whole
-                    // into the window that pass opened, before that window
-                    // may end: taken one event per turn of this loop, the
-                    // window could end with the rest of the burst still in
-                    // the channel — a loop held off the CPU for longer than
-                    // the window, under exactly the load the folding is
-                    // for — and the wakes behind it would cost a pass of
-                    // their own. Bounded by what was queued when the batch
-                    // began, so a stream of wakes that never pauses still
-                    // lets every window end, right below, and the tick
-                    // come round, at the select above.
-                    for _ in 0..rx.len() {
-                        match rx.try_recv() {
-                            Ok(event) => scheduler.handle(event, &mut wakes).await,
-                            Err(_) => break,
+    tokio::spawn(crate::watchdog::typed::guard(
+        scheduler.store.clone(),
+        "scheduler",
+        async move {
+            let mut tick = tokio::time::interval(timeouts.full_reconcile);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // An agent reports far more often than its task changes, so its wakes
+            // are folded per session rather than acted on one by one.
+            let mut wakes = Coalesced::new(timeouts.session_wake);
+            scheduler.reconcile_watchdog().await;
+            loop {
+                tokio::select! {
+                    event = rx.recv() => {
+                        let Some(event) = event else { break }; // daemon shutting down
+                        scheduler.handle(event, &mut wakes).await;
+                        // Then what the channel already holds, and no more. A
+                        // burst that queued behind a slow pass is folded whole
+                        // into the window that pass opened, before that window
+                        // may end: taken one event per turn of this loop, the
+                        // window could end with the rest of the burst still in
+                        // the channel — a loop held off the CPU for longer than
+                        // the window, under exactly the load the folding is
+                        // for — and the wakes behind it would cost a pass of
+                        // their own. Bounded by what was queued when the batch
+                        // began, so a stream of wakes that never pauses still
+                        // lets every window end, right below, and the tick
+                        // come round, at the select above.
+                        for _ in 0..rx.len() {
+                            match rx.try_recv() {
+                                Ok(event) => scheduler.handle(event, &mut wakes).await,
+                                Err(_) => break,
+                            }
                         }
+                        scheduler.settle_due(&mut wakes).await;
                     }
-                    scheduler.settle_due(&mut wakes).await;
-                }
-                _ = window_end(wakes.next_window_end()) => scheduler.settle_due(&mut wakes).await,
-                // The host's hold started or lifted (037): what it holds
-                // says why at once, and what it held starts at once.
-                Ok(()) = held.changed() => scheduler.reconcile_all().await,
-                _ = tick.tick() => {
-                    let started = Instant::now();
-                    scheduler.reconcile_all().await;
-                    crate::metrics::record_scheduler_tick(started.elapsed().as_secs_f64());
+                    _ = window_end(wakes.next_window_end()) => scheduler.settle_due(&mut wakes).await,
+                    // The host's hold started or lifted (037): what it holds
+                    // says why at once, and what it held starts at once.
+                    Ok(()) = held.changed() => scheduler.reconcile_all().await,
+                    _ = tick.tick() => {
+                        let started = Instant::now();
+                        scheduler.reconcile_all().await;
+                        crate::metrics::record_scheduler_tick(started.elapsed().as_secs_f64());
+                    }
                 }
             }
-        }
-    });
+        },
+    ));
     tx
 }
 
@@ -447,6 +451,15 @@ impl Scheduler {
             Target::Goal(id) => self.reconcile_goal(id).await.err(),
             Target::Task(id) => self.reconcile_task(id).await.err(),
         };
+        crate::watchdog::typed::background(
+            &self.store,
+            match target {
+                Target::Goal(_) => "scheduler_goals",
+                Target::Task(_) => "scheduler_tasks",
+            },
+            failed.as_ref().map(|error| format!("{error:#}")),
+        )
+        .await;
         let Some(e) = failed else {
             if let Target::Task(id) = target {
                 self.spawn_retry_at.remove(id);
@@ -455,10 +468,10 @@ impl Scheduler {
         };
         match target {
             Target::Goal(id) => {
-                warn!(goal = %id, error = %format!("{e:#}"), "goal reconciliation failed")
+                warn!(incident="background_loop_failed", goal = %id, error = %format!("{e:#}"), "goal reconciliation failed")
             }
             Target::Task(id) => {
-                warn!(task = %id, error = %format!("{e:#}"), "task reconciliation failed");
+                warn!(incident="background_loop_failed", task = %id, error = %format!("{e:#}"), "task reconciliation failed");
                 let cost = cost_of(&e, out_of_descriptors());
                 let exhausted = match cost.attempt {
                     Some(reason) => self.record_spawn_failure(id, reason).await,
@@ -514,7 +527,9 @@ impl Scheduler {
             self.sleep.set_active(self.prevent_sleep && live > 0);
         }
         if let Err(error) = self.store.maintain_watchdog_incidents().await {
-            tracing::warn!(%error,"cannot maintain watchdog incidents");
+            tracing::warn!(target:"ariadne_daemon::watchdog", %error,"cannot maintain watchdog incidents");
+            self.store
+                .watchdog_incident_code_error(Some(error.to_string()));
         }
         self.exhausted_sweep().await;
         self.reconcile_watchdog().await;
@@ -522,6 +537,7 @@ impl Scheduler {
         self.reconcile_entities().await;
         self.reconcile_pull_requests_at(now).await;
         self.stale_attention_sweep().await;
+        crate::watchdog::typed::background(&self.store, "scheduler", None).await;
         let _ = crate::attention::collect(&self.store, &self.launcher).await;
     }
 

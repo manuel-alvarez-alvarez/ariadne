@@ -602,7 +602,19 @@ async fn worker(
             )
             .await
         {
-            warn!(%error,repository=id,"cannot record watchdog incident");
+            warn!(target:"ariadne_daemon::watchdog", %error,repository=id,"cannot record watchdog incident");
+            store.watchdog_incident_code_error(Some(error.to_string()));
+        }
+        if let Err(error) = crate::watchdog::forge_rate_limit_observation(
+            &store,
+            &id,
+            outcome,
+            fetched.as_ref().err().map(String::as_str),
+        )
+        .await
+        {
+            warn!(target: "ariadne_daemon::watchdog", %error, repository = id, "cannot record watchdog rate limit incident");
+            store.watchdog_incident_code_error(Some(error.to_string()));
         }
         crate::metrics::record_forge_poll(
             &crate::metrics::repo_name(&store, &id).await,
@@ -612,7 +624,7 @@ async fn worker(
         if let Err(error) = &fetched
             && Refusal::of(error.clone()).is_rate_limited()
         {
-            warn!(%error, repository = id, "cannot fetch pull requests: rate limited");
+            warn!(incident = "forge_rate_limited", %error, repository = id, "cannot fetch pull requests: rate limited");
             let until = rate_limit_pause(&store, &cfg, &id, &timeouts).await;
             let message = format!(
                 "{FORGE_RATE_LIMITED} {}",
@@ -636,7 +648,7 @@ async fn worker(
         }
         let timer_mode = *mode.borrow() == Mode::Timer;
         if let Err(error) = &fetched {
-            warn!(%error, repository = id, "cannot fetch pull requests");
+            warn!(incident="forge_fetch_failed", %error, repository = id, "cannot fetch pull requests");
         }
         backoff = next_backoff(
             backoff,

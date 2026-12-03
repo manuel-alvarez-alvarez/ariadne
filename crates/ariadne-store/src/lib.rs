@@ -195,6 +195,8 @@ pub struct Store {
     /// too.
     event_order: Arc<tokio::sync::Mutex<()>>,
     attention_order: Arc<tokio::sync::Mutex<()>>,
+    watchdog_enabled: Arc<std::sync::atomic::AtomicBool>,
+    watchdog_incident_error: Arc<std::sync::Mutex<Option<(String, String)>>>,
     watchdog_setting_order: Arc<tokio::sync::Mutex<()>>,
     watchdog_session_order: Arc<tokio::sync::Mutex<()>>,
     /// One lock per request (`repository#number`): what starts, stops and
@@ -284,6 +286,8 @@ impl Store {
             changes: Arc::default(),
             event_order: Arc::default(),
             attention_order: Arc::default(),
+            watchdog_enabled: Arc::default(),
+            watchdog_incident_error: Arc::default(),
             watchdog_setting_order: Arc::default(),
             watchdog_session_order: Arc::default(),
             pr_locks: Arc::default(),
@@ -320,6 +324,8 @@ impl Store {
             changes: Arc::default(),
             event_order: Arc::default(),
             attention_order: Arc::default(),
+            watchdog_enabled: Arc::default(),
+            watchdog_incident_error: Arc::default(),
             watchdog_setting_order: Arc::default(),
             watchdog_session_order: Arc::default(),
             pr_locks: Arc::default(),

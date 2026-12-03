@@ -43,15 +43,25 @@ impl super::Scheduler {
     /// Returns how many sessions came out of it still alive, or `None` if the
     /// store could not be listed.
     pub(super) async fn liveness_sweep(&mut self) -> Option<usize> {
-        let Ok(live) = self
+        let result = self
             .store
             .list_sessions(SessionFilter {
                 live_only: true,
                 ..Default::default()
             })
-            .await
-        else {
-            return None;
+            .await;
+        crate::watchdog::typed::background(
+            &self.store,
+            "scheduler_liveness",
+            result.as_ref().err().map(ToString::to_string),
+        )
+        .await;
+        let live = match result {
+            Ok(live) => live,
+            Err(error) => {
+                tracing::warn!(incident="background_loop_failed", %error, "liveness sweep failed");
+                return None;
+            }
         };
         let mut alive = 0;
         for session in live {

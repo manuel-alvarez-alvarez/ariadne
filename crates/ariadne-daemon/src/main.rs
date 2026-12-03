@@ -250,6 +250,7 @@ async fn main() -> Result<()> {
         telemetry_store.clone(),
         ariadne_daemon::timeouts::Timeouts::default().telemetry_retention,
         config.clone(),
+        store.clone(),
     );
     let forge_poll = ariadne_daemon::forge::poll::start(
         store.clone(),

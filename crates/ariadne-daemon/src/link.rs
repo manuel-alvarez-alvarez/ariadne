@@ -148,7 +148,11 @@ impl Ring {
         // no capacity, so the ring loses no event and keeps its boot for as
         // long as the daemon runs.
         let rx = events.tap();
-        tokio::spawn(pump(ring.clone(), store, rx));
+        tokio::spawn(crate::watchdog::typed::guard(
+            store.clone(),
+            "link_ring",
+            pump(ring.clone(), store, rx),
+        ));
         ring
     }
 

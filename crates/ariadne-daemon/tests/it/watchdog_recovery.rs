@@ -189,7 +189,7 @@ async fn pending_pin_keeps_quiet_recovery(model: &str, effort: Option<&str>) {
     })
     .await;
     h.store
-        .update_watchdog_setting(None, Some(model), effort)
+        .update_watchdog_setting(None, Some(model), Some(effort))
         .await
         .unwrap();
     h.launched_ago(&session, QUIET_RELAUNCH_SECS + 60).await;

@@ -17,8 +17,9 @@ pub fn start_live(
     store: TelemetryStore,
     every: Duration,
     config: std::sync::Arc<crate::config::Config>,
+    incidents: ariadne_store::Store,
 ) {
-    start_with_policy(store, every, move || {
+    start_with_policy(store, every, Some(incidents), move || {
         let policy = config.live_settings();
         (
             policy.telemetry_samples_days,
@@ -36,7 +37,7 @@ pub fn start(
     logs_days: i64,
     rollups_days: i64,
 ) {
-    start_with_policy(store, every, move || {
+    start_with_policy(store, every, None, move || {
         (samples_days, logs_days, rollups_days)
     });
 }
@@ -44,9 +45,11 @@ pub fn start(
 fn start_with_policy(
     store: TelemetryStore,
     every: Duration,
+    incidents: Option<ariadne_store::Store>,
     policy: impl Fn() -> (i64, i64, i64) + Send + 'static,
 ) {
-    tokio::spawn(async move {
+    let observer = incidents.clone();
+    let run = async move {
         let mut tick = tokio::time::interval(every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // The first tick is immediate and there is nothing to retire yet.
@@ -54,21 +57,42 @@ fn start_with_policy(
         loop {
             tick.tick().await;
             let (samples, logs, rollups) = policy();
-            retention_tick(&store, samples, logs, rollups).await;
+            retention_tick_observed(&store, samples, logs, rollups, incidents.as_ref()).await;
         }
-    });
+    };
+    if let Some(observer) = observer {
+        tokio::spawn(crate::watchdog::typed::guard(
+            observer,
+            "telemetry_retention",
+            run,
+        ));
+    } else {
+        tokio::spawn(run);
+    }
 }
 
 fn cutoff(days: i64) -> String {
     (Utc::now() - ChronoDuration::days(days)).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+#[cfg(test)]
 async fn retention_tick(
     store: &TelemetryStore,
     samples_days: i64,
     logs_days: i64,
     rollups_days: i64,
 ) {
+    retention_tick_observed(store, samples_days, logs_days, rollups_days, None).await;
+}
+
+async fn retention_tick_observed(
+    store: &TelemetryStore,
+    samples_days: i64,
+    logs_days: i64,
+    rollups_days: i64,
+    incidents: Option<&ariadne_store::Store>,
+) {
+    let mut failure = None;
     let rollup_before =
         (Utc::now() - ChronoDuration::hours(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
     let samples_before = cutoff(samples_days);
@@ -97,14 +121,19 @@ async fn retention_tick(
             )
         }
         Err(error) => {
-            warn!(store = "telemetry", %error, "could not run the telemetry retention pass")
+            failure = Some(error.to_string());
+            warn!(incident="background_loop_failed", store = "telemetry", %error, "could not run the telemetry retention pass")
         }
     }
     match store.checkpoint().await {
         Ok(()) => debug!(store = "telemetry", "folded the write-ahead log back in"),
         Err(error) => {
-            warn!(store = "telemetry", %error, "could not fold the write-ahead log back in")
+            failure = Some(error.to_string());
+            warn!(incident="background_loop_failed", store = "telemetry", %error, "could not fold the write-ahead log back in")
         }
+    }
+    if let Some(incidents) = incidents {
+        crate::watchdog::typed::background(incidents, "telemetry_retention", failure).await;
     }
 }
 
@@ -113,6 +142,39 @@ mod tests {
     use super::*;
     use ariadne_store::telemetry::{MetricKind, MetricPoint, NewLogRecord};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_failed_retention_pass_ends_after_a_successful_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let incidents = ariadne_store::Store::open(dir.path().join("test.db"))
+            .await
+            .unwrap();
+        incidents
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let path = dir.path().join("telemetry.db");
+        let telemetry = TelemetryStore::open(&path).await.unwrap();
+        telemetry.close().await;
+        retention_tick_observed(&telemetry, 1, 1, 1, Some(&incidents)).await;
+        let rows = incidents
+            .watchdog_incidents(None, Some("background_loop_failed"), 100)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].subject["id"], "telemetry_retention");
+        let telemetry = TelemetryStore::open(&path).await.unwrap();
+        retention_tick_observed(&telemetry, 1, 1, 1, Some(&incidents)).await;
+        assert_eq!(
+            incidents
+                .watchdog_incident(&rows[0].id)
+                .await
+                .unwrap()
+                .close_reason
+                .as_deref(),
+            Some("cause_ended")
+        );
+    }
 
     #[tokio::test]
     async fn one_tick_rolls_up_metrics_and_deletes_what_is_past_its_cutoff() {

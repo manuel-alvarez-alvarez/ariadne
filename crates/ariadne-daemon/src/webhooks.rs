@@ -112,6 +112,10 @@ impl WebhookListen {
         let router = Router::new()
             .route("/webhooks/github/{repository_id}", post(github))
             .layer(DefaultBodyLimit::max(1024 * 1024))
+            .layer(axum::middleware::from_fn_with_state(
+                store.clone(),
+                record_refusal,
+            ))
             .with_state(Ingress { store, poll });
         let task = tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, router).await {
@@ -129,6 +133,34 @@ struct Ingress {
     store: Store,
     poll: ForgePoll,
 }
+// Observe the response outside extraction, which can refuse the body first.
+async fn record_refusal(
+    State(store): State<Store>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let id = request
+        .uri()
+        .path()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let response = next.run(request).await;
+    if matches!(
+        response.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::PAYLOAD_TOO_LARGE
+    ) {
+        tracing::warn!(incident = "webhook_refused", repository = %id, status = %response.status(), "webhook delivery refused");
+        if let Err(error) =
+            crate::watchdog::webhook_refused(&store, &id, response.status().as_u16()).await
+        {
+            store.watchdog_incident_code_error(Some(error.to_string()));
+        }
+    }
+    response
+}
+
 async fn github(
     State(state): State<Ingress>,
     Path(id): Path<String>,
@@ -144,7 +176,7 @@ async fn deliver(
     body: Bytes,
     kind: &str,
 ) -> StatusCode {
-    let status = accept(state, id, headers, body, kind).await;
+    let status = accept(state.clone(), id.clone(), headers, body, kind).await;
     crate::metrics::record_webhook(match status {
         StatusCode::ACCEPTED => "accepted",
         StatusCode::UNAUTHORIZED => "refused",

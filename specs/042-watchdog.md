@@ -16,7 +16,9 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_questions.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs (unbuilt)
-  - crates/ariadne-daemon/tests/it/watchdog_incidents.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/watchdog_incidents.rs
+  - crates/ariadne-daemon/src/telemetry/retention.rs
+  - crates/ariadne-daemon/src/watchdog/typed.rs
   - crates/ariadne-daemon/src/watchdog/limits.rs (unbuilt)
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-cli/src/commands/watchdog.rs
@@ -73,7 +75,9 @@ spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 | 6 | quiet sessions and failures | 61 to 69 |
 | 7 | questions and permissions | 70 to 84 |
 | 8 | worker watchdog to source orchestrator | 85 to 90 |
-| 9 | other typed incidents, catch-all and mute tool | 91 to 98 |
+| 9a | Typed incidents | 91 to 93; incident-code failures of 69 |
+| 9b | Log capture and hourly delivery limit | 94 to 96; shared hourly store guard and delivery integration |
+| 9c | Mute tool | 97 and 98; `mute_location` |
 | 10 | desktop page | 99 to 104 |
 | 11 | `doctor` check, manual and `status: current` | 105 |
 
@@ -99,7 +103,7 @@ same commit as its code. This spec does not restate those rules.
 | 009 rule 41 | 3 | An idle watchdog session is never nudged, flagged or relaunched (rule 36). |
 | 012 rule 29 | 7 | The answer route refuses a request with a session header (rule 76). |
 | 013 rule 1 | 3 | A watchdog session carries no goal, task or pull request (rule 33). |
-| 013 rule 4 | 3, 4, 5, 7, 8, 9 | A fifth seat, `Watchdog`, with the tools of rule 42. The orchestrator gains `answer_question` (task 7, rule 75). |
+| 013 rule 4 | 3, 4, 5, 7, 8, 9c | A fifth seat, `Watchdog`, with the tools of rule 42. The orchestrator gains `answer_question` (task 7, rule 75). |
 | 014 rule 2 | 2 | The tree gains `watchdog` (rules 21 to 25). |
 | 014 rule 19 | 11 | `doctor` reports the watchdog (rule 105). |
 | 014 rule 45 | 2 | `KINDS` gives the kind of each `watchdog` command (rule 25). |
@@ -107,12 +111,14 @@ same commit as its code. This spec does not restate those rules.
 | 021 rule 21 | 7 | `closed_by` also takes `watchdog` and `orchestrator` (rules 72 and 75). |
 | 022 rule 14 | 7 | The console fallback of a request between the thresholds goes to the watchdog first (rule 79). |
 | 022 rule 15 | 7 | A decision records `decided_by: watchdog` (rule 81). |
+| 027 rule 3 | 9a | Refused deliveries keep their acceptance rules. Incident recording follows rules 91 to 93. |
+| 031 rule 10 | 9a | The watchdog producer also exposes incident-code failures of rule 69. |
 | 031 rule 2 | 2 | `producer` also takes `watchdog`, and `target` also takes `watchdog` (rule 17). |
 | 031 rule 4 | 6 | While a `task_failed` incident of a task is open, the recovery producer raises no item for that task (rule 64). |
 | 031 rule 10 | 2 | `watchdog` is a complete producer (rule 17). |
 | 031 rule 11 | 6, 7 | While a `session_error` incident is open, the error item does not stand (task 6, rule 64a). A permission request that waits on the watchdog raises no item (task 7, rule 80). |
 | 031 rule 18 | 7 | A question that waits on the watchdog raises no item (rule 70). |
-| 035, the table of Group 3 | 2, 4, 9 | It gains the instruments of rules 26, 55 and 95. |
+| 035, the table of Group 3 | 2, 4, 9b | It gains the instruments of rules 26, 55 and 95. |
 | 041 rule 2 | 8 | The source adds `watchdog=v1` to the link stream (rule 85). |
 | 041 rule 3 | 8 | A link stream also sends `watchdog_post` and `watchdog_question` (rule 85). |
 | 041 rule 9 | 8 | The ring never holds the two frames (rule 90). |
@@ -415,7 +421,7 @@ the watchdog acts only on its own daemon (rule 51).
     - task 5: `read_notes` and `write_notes`;
     - task 7: `answer_question`, `route_question` and `answer_permission`;
     - task 8: `send_to_source`;
-    - task 9: `mute_location`.
+    - task 9c: `mute_location`.
 
     It lists no other tool. Each action tool takes an optional
     `incident_id`, which its row of rule 11 keeps.
@@ -757,7 +763,7 @@ the watchdog acts only on its own daemon (rule 51).
     with no live orchestrator session is dropped, and its row stays with
     the watchdog until its deadline.
 
-### Typed incidents (task 9)
+### Typed incidents (task 9a)
 
 91. The typed kinds. An event kind has no state that ends (rule 10).
 
@@ -780,7 +786,7 @@ the watchdog acts only on its own daemon (rule 51).
 93. Each typed detector writes its log line with the attribute `incident`
     set to its kind.
 
-### Catch-all and mutes (task 9)
+### Log capture and hourly delivery limit (task 9b)
 
 94. Each log record of the daemon at `warn` or `error` records a `log`
     incident, except a record with the attribute `incident` (rule 93) and
@@ -798,6 +804,8 @@ the watchdog acts only on its own daemon (rule 51).
     tells no row of that location before one hour after it. So two tells of
     one location are one hour apart at least, however late a tell went
     out.
+### Mute tool (task 9c)
+
 97. `mute_location` takes a `location` of a `log` row and a `reason`. It
     stores a mute of rule 20 through `POST /v1/watchdog/mutes`, which takes
     only the watchdog session (rule 46). It refuses a location of another
@@ -1050,15 +1058,34 @@ Each test that is not built is marked `(unbuilt)`
   and `::an_older_worker_takes_no_answer` (unbuilt).
 - Rule 90: `far_tasks::watchdog::a_replay_never_sends_a_watchdog_frame_again` (unbuilt).
 
-### Task 9
+### Task 9a: Typed incidents
 
-- Rules 91 to 93: `watchdog_incidents.rs::each_typed_kind_opens_and_ends` (unbuilt)
-  and `::a_short_host_reconnect_records_nothing` (unbuilt).
+- Rule 91, refused webhooks: `watchdog_incidents.rs::a_refused_webhook_records_its_repository_or_the_daemon`.
+- Rule 91, forge rate limits: `watchdog_incidents.rs::a_forge_rate_limit_opens_and_a_good_fetch_ends_it`.
+- Rules 91 to 93, host and tunnel states: `watchdog_incidents.rs::host_and_tunnel_incidents_follow_their_states`
+  and `::a_short_host_reconnect_records_nothing`.
+- Rule 91, far hosts: `watchdog_incidents.rs::a_far_host_incident_waits_for_every_task_to_be_reachable`.
+- Rule 91, hooks: `watchdog_incidents.rs::a_hook_reconcile_error_ends_after_the_next_good_reconcile`.
+- Rule 91, HTTP failures: `watchdog_incidents.rs::an_api_internal_error_names_the_route_template`
+  and `::body_limit_refusals_before_extraction_record_the_subject`.
+- Rule 91, loop termination: `watchdog/typed.rs::tests::a_loop_that_ends_or_panics_records_its_failure`.
+- Rule 91, telemetry maintenance: `telemetry/retention.rs::tests::a_failed_retention_pass_ends_after_a_successful_pass`.
+- Rule 91, background passes: `watchdog_incidents.rs::a_background_pass_failure_ends_after_a_successful_pass`.
+- Rule 91, relays: `watchdog_incidents.rs::a_relay_reconnect_failure_ends_when_the_session_is_retired`.
+- Rule 69, incident recording: `watchdog_incidents.rs::a_failed_incident_write_is_an_item_and_never_an_incident`.
+- Rule 4: `watchdog_incidents.rs::webhook_failures_record_nothing_while_the_switch_is_off`.
+- Typed observations bypass generic capture: `watchdog_incidents.rs::typed_incidents_survive_a_log_burst`.
+
+### Task 9b: Log capture and hourly delivery limit
+
 - Rules 94 and 95: `watchdog_incidents.rs::a_warning_line_is_an_incident_folded_by_its_location` (unbuilt),
   `::a_typed_or_watchdog_line_is_not_caught_again` (unbuilt)
   and `::a_full_queue_drops_and_counts_the_line` (unbuilt).
 - Rule 96: `watchdog_incidents.rs::a_location_is_told_once_in_one_hour` (unbuilt)
   and `::a_late_tell_starts_the_hour_at_the_tell` (unbuilt).
+
+### Task 9c: Mute tool
+
 - Rules 97 and 98: `watchdog_incidents.rs::a_muted_location_records_nothing_until_the_user_clears_it` (unbuilt)
   and `::a_mute_closes_the_open_row_as_muted_and_keeps_its_disposition` (unbuilt).
 
@@ -1095,6 +1122,9 @@ Each test that is not built is marked `(unbuilt)`
 
 ## Sources
 
+`crates/ariadne-daemon/src/watchdog/typed.rs` (lossless state observations),
+`crates/ariadne-daemon/src/webhooks.rs` (refusals outside body extraction),
+`crates/ariadne-store/src/watchdog.rs` (incident recording and its failure item),
 `crates/ariadne-daemon/src/launcher.rs` (`spawn_ctx_with`, `launch`,
 `resume_in_place`: no session without a goal, a task or a request, and the
 permission mode of a repository), `crates/ariadne-store/migrations/0021_remote_tasks.sql`

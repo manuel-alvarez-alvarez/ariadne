@@ -517,59 +517,83 @@ pub fn start_restart(
     telemetry: crate::telemetry::Telemetry,
     timeouts: crate::timeouts::Timeouts,
 ) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(timeouts.worker_maintenance);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tick.tick().await;
-            let cfg = &launcher.cfg;
-            let _admission = cfg.portable.admission.write().await;
-            if *cfg.portable.external.lock().unwrap() {
-                continue;
-            }
-            match cfg
-                .portable
-                .restart_ready(&launcher.store, &launcher.acp)
-                .await
-            {
-                Ok(false) => continue,
-                Err(error) => {
-                    cfg.portable
-                        .restart_failed(format!("checking maintenance drain: {error}"));
+    tokio::spawn(crate::watchdog::typed::guard(
+        launcher.store.clone(),
+        "worker_maintenance",
+        async move {
+            let mut tick = tokio::time::interval(timeouts.worker_maintenance);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let cfg = &launcher.cfg;
+                let _admission = cfg.portable.admission.write().await;
+                if *cfg.portable.external.lock().unwrap() {
                     continue;
                 }
-                Ok(true) => {}
-            }
-            let result: Result<()> = async {
-                let executable =
-                    std::env::current_exe().context("finding the daemon executable")?;
-                std::fs::metadata(&executable).context("opening the restart executable")?;
-                let sessions = launcher
-                    .store
-                    .list_sessions(SessionFilter {
-                        live_only: true,
-                        ..Default::default()
-                    })
-                    .await?;
-                // Retire idle runtimes before replacement, including their child processes.
-                for session in sessions {
-                    launcher.acp.kill_and_wait(&session.id).await;
+                match cfg
+                    .portable
+                    .restart_ready(&launcher.store, &launcher.acp)
+                    .await
+                {
+                    Ok(false) => {
+                        crate::watchdog::typed::background(
+                            &launcher.store,
+                            "worker_maintenance",
+                            None,
+                        )
+                        .await;
+                        continue;
+                    }
+                    Err(error) => {
+                        crate::watchdog::typed::background(
+                            &launcher.store,
+                            "worker_maintenance",
+                            Some(error.to_string()),
+                        )
+                        .await;
+                        cfg.portable
+                            .restart_failed(format!("checking maintenance drain: {error}"));
+                        continue;
+                    }
+                    Ok(true) => {}
                 }
-                let flush = telemetry.clone();
-                tokio::task::spawn_blocking(move || flush.flush()).await?;
-                use std::os::unix::process::CommandExt;
-                let error = std::process::Command::new(executable)
-                    .arg("--home")
-                    .arg(cfg.root.canonicalize()?)
-                    .current_dir(&cfg.root)
-                    .exec();
-                Err(error).context("replacing the daemon process")
+                let result: Result<()> = async {
+                    let executable =
+                        std::env::current_exe().context("finding the daemon executable")?;
+                    std::fs::metadata(&executable).context("opening the restart executable")?;
+                    let sessions = launcher
+                        .store
+                        .list_sessions(SessionFilter {
+                            live_only: true,
+                            ..Default::default()
+                        })
+                        .await?;
+                    // Retire idle runtimes before replacement, including their child processes.
+                    for session in sessions {
+                        launcher.acp.kill_and_wait(&session.id).await;
+                    }
+                    let flush = telemetry.clone();
+                    tokio::task::spawn_blocking(move || flush.flush()).await?;
+                    use std::os::unix::process::CommandExt;
+                    let error = std::process::Command::new(executable)
+                        .arg("--home")
+                        .arg(cfg.root.canonicalize()?)
+                        .current_dir(&cfg.root)
+                        .exec();
+                    Err(error).context("replacing the daemon process")
+                }
+                .await;
+                if let Err(error) = result {
+                    tracing::warn!(incident="background_loop_failed", %error, "worker maintenance failed");
+                    crate::watchdog::typed::background(
+                        &launcher.store,
+                        "worker_maintenance",
+                        Some(error.to_string()),
+                    )
+                    .await;
+                    cfg.portable.restart_failed(format!("{error:#}"));
+                }
             }
-            .await;
-            if let Err(error) = result {
-                tracing::warn!(%error, "worker maintenance failed");
-                cfg.portable.restart_failed(format!("{error:#}"));
-            }
-        }
-    });
+        },
+    ));
 }
