@@ -174,9 +174,6 @@ impl PortableRuntime {
                 .find(|worker| worker.id == agent.id)
             {
                 agent.command = worker.command.clone();
-                if agent.icon.is_none() {
-                    agent.icon = worker.icon.clone();
-                }
             } else if agent.command.iter().any(|arg| machine_path(arg)) {
                 bail!(
                     "agent {} needs a worker command mapping for its source path",
@@ -492,6 +489,7 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
     cfg.telemetry_rollups_days = saved.telemetry_rollups_days;
     cfg.acp_registry_url = saved.acp_registry_url;
     cfg.host_limits = saved.host_limits;
+    let managed = crate::sync_digest::Managed::load(&cfg.root);
     let worker_agents = std::mem::take(&mut cfg.acp_agents);
     cfg.acp_agents = saved
         .acp_agents
@@ -509,7 +507,10 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
             .find(|agent| agent.id == worker.id)
         {
             agent.command = worker.command;
-            if agent.icon.is_none() {
+            if managed
+                .as_ref()
+                .is_some_and(|m| !m.agents.contains(&worker.id))
+            {
                 agent.icon = worker.icon;
             }
         } else {

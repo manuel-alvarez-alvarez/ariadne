@@ -774,3 +774,52 @@ async fn configured_agent_icon_survives_portable_sync_and_restore() {
     let stub = restored.acp_agents.iter().find(|a| a.id == "stub").unwrap();
     assert_eq!(stub.icon.as_deref(), Some(icon));
 }
+
+#[tokio::test]
+async fn changing_only_a_managed_agent_icon_changes_the_sync_digest() {
+    let h = harness().await;
+
+    let mut without_icon = settings();
+    without_icon["acp_agents"] = json!([{"id": "stub", "command": ["/source/bin/stub"]}]);
+    let _: Value = h
+        .json(
+            put_json("/v1/config/sync", without_icon.clone()),
+            StatusCode::OK,
+        )
+        .await;
+    let d_none: Value = h.get("/v1/sync/digest").await;
+
+    let mut first_icon = settings();
+    first_icon["acp_agents"] = json!([{
+        "id": "stub",
+        "command": ["/source/bin/stub"],
+        "icon": "https://example.com/one.svg",
+    }]);
+    let _: Value = h
+        .json(put_json("/v1/config/sync", first_icon), StatusCode::OK)
+        .await;
+    let d_one: Value = h.get("/v1/sync/digest").await;
+
+    let mut second_icon = settings();
+    second_icon["acp_agents"] = json!([{
+        "id": "stub",
+        "command": ["/source/bin/stub"],
+        "icon": "https://example.com/two.svg",
+    }]);
+    let _: Value = h
+        .json(put_json("/v1/config/sync", second_icon), StatusCode::OK)
+        .await;
+    let d_two: Value = h.get("/v1/sync/digest").await;
+
+    assert_ne!(d_none["items"]["config"], d_one["items"]["config"]);
+    assert_ne!(d_one["items"]["config"], d_two["items"]["config"]);
+    assert_ne!(d_none["digest"], d_one["digest"]);
+    assert_ne!(d_one["digest"], d_two["digest"]);
+
+    // Clearing the icon on the source clears it on the worker and restores the digest.
+    let _: Value = h
+        .json(put_json("/v1/config/sync", without_icon), StatusCode::OK)
+        .await;
+    let d_cleared: Value = h.get("/v1/sync/digest").await;
+    assert_eq!(d_cleared["items"]["config"], d_none["items"]["config"]);
+}
