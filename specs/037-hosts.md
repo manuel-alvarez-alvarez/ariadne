@@ -1127,7 +1127,9 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts.rs::a_source_build_is_refused_before_transfer_without_its_checkout_or_commit` proves both refusals.
   `hosts.rs::a_missing_compiler_is_manual_and_a_retry_does_not_build_the_same_commit_again` proves
   the manual compiler, the `incomplete` state, the resume, and the reused build.
-  `hosts.rs::an_update_from_a_source_build_daemon_builds_before_it_holds_maintenance` proves rule 71's build path.
+  `hosts.rs::flaky::an_update_from_a_source_build_daemon_builds_before_it_holds_maintenance` proves rule 71's build path.
+  The shared SSH log reader failed and passed on e8fb8850.
+  Its cause remains unresolved, so the existing marker permits two retries.
   `hosts.rs::a_compiler_that_cannot_build_with_the_c_headers_is_a_manual_item` proves the compile and link check.
   `hosts.rs::an_unusable_cargo_without_curl_needs_curl_and_a_resume_installs_rust` proves the Cargo check,
   the manual curl item, and the resume.
