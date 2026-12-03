@@ -151,17 +151,26 @@ pub(crate) fn ai(
 }
 
 /// The portable fields of `config` that the source manages: each field but
-/// the agents, then the id of each agent and the flags of each flag entry.
-/// No `command`: a host keeps its own (037 rule 65).
+/// the agents, then each agent's id and optional icon, and the flags of each
+/// flag entry. No `command`: a host keeps its own (037 rule 65).
 pub(crate) fn config(config: &PortableConfigDto) -> String {
     let mut fields = to_value(config);
     if let Some(fields) = fields.as_object_mut() {
         fields.remove("acp_agents");
         fields.remove("agent_flags");
     }
-    let mut ids: Vec<&String> = config.acp_agents.iter().map(|agent| &agent.id).collect();
-    ids.sort();
-    fields["agents"] = to_value(&ids);
+    let mut agents: Vec<(&str, Option<&str>)> = config
+        .acp_agents
+        .iter()
+        .map(|agent| (agent.id.as_str(), agent.icon.as_deref()))
+        .collect();
+    agents.sort();
+    fields["agents"] = Value::Array(
+        agents
+            .into_iter()
+            .map(|(id, icon)| json!({"id": id, "icon": icon}))
+            .collect(),
+    );
     fields["flags"] = to_value(&config.agent_flags);
     of(&fields)
 }
@@ -214,7 +223,7 @@ impl Managed {
         Ok(())
     }
 
-    fn load(root: &std::path::Path) -> Option<Self> {
+    pub(crate) fn load(root: &std::path::Path) -> Option<Self> {
         serde_json::from_slice(&std::fs::read(root.join(MANAGED)).ok()?).ok()
     }
 }
@@ -271,12 +280,18 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
     );
     if let Some(managed) = Managed::load(&cfg.root) {
         let mut applied = cfg.live_settings();
+        let icons: BTreeMap<String, Option<String>> = applied
+            .acp_agents
+            .iter()
+            .map(|agent| (agent.id.clone(), agent.icon.clone()))
+            .collect();
         applied.acp_agents = managed
             .agents
             .iter()
             .map(|id| PortableAgentDto {
                 id: id.clone(),
                 command: Vec::new(),
+                icon: icons.get(id).cloned().flatten(),
             })
             .collect();
         applied.agent_flags.clear();
@@ -290,4 +305,56 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
         items.insert("config".into(), config(&applied));
     }
     Ok(answer(items))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ariadne_api::hosts::HostLimitsDto;
+
+    fn sample_config(agents: Vec<PortableAgentDto>) -> PortableConfigDto {
+        PortableConfigDto {
+            delete_merged_branches: true,
+            delete_merged_worktrees: true,
+            auto_switch: true,
+            exhausted_patterns: Vec::new(),
+            log_filter: "info".into(),
+            telemetry_samples_days: 7,
+            telemetry_logs_days: 7,
+            telemetry_rollups_days: 30,
+            acp_registry_url: "https://example.com/registry.json".into(),
+            acp_agents: agents,
+            agent_flags: BTreeMap::new(),
+            host_limits: HostLimitsDto::default(),
+            ai_failure_diagnosis: false,
+        }
+    }
+
+    #[test]
+    fn config_digest_changes_when_only_an_agent_icon_changes() {
+        let without_icon = sample_config(vec![PortableAgentDto {
+            id: "my-agent".into(),
+            command: vec!["/a/bin/agent".into()],
+            icon: None,
+        }]);
+        let first_icon = sample_config(vec![PortableAgentDto {
+            id: "my-agent".into(),
+            command: vec!["/b/bin/agent".into()],
+            icon: Some("https://example.com/one.svg".into()),
+        }]);
+        let second_icon = sample_config(vec![PortableAgentDto {
+            id: "my-agent".into(),
+            command: vec!["/b/bin/agent".into()],
+            icon: Some("https://example.com/two.svg".into()),
+        }]);
+        let same_icon_other_command = sample_config(vec![PortableAgentDto {
+            id: "my-agent".into(),
+            command: vec!["/c/bin/agent".into()],
+            icon: Some("https://example.com/one.svg".into()),
+        }]);
+
+        assert_ne!(config(&without_icon), config(&first_icon));
+        assert_ne!(config(&first_icon), config(&second_icon));
+        assert_eq!(config(&first_icon), config(&same_icon_other_command));
+    }
 }

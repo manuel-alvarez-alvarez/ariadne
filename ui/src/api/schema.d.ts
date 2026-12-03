@@ -38,6 +38,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/acp-agents/{id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxy one agent's configured or registry icon image.
+         * @description The desktop webview's `img-src` allows no arbitrary external hosts so
+         *     untrusted Markdown cannot load remote images. This route fetches only
+         *     the URL recorded for a known agent in the registry, verifies that the
+         *     upstream answers with an `image/*` content type within a size ceiling,
+         *     and serves the bytes isolated with a sandbox CSP and `nosniff`.
+         */
+        get: operations["acp-agents_icon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents": {
         parameters: {
             query?: never;
@@ -3244,6 +3268,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/watchdog/incidents/{id}/raise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_raise"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/incidents/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/watchdog/mutes": {
         parameters: {
             query?: never;
@@ -3302,6 +3358,102 @@ export interface paths {
         get: operations["watchdog_sessions_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/sessions/{id}/relaunch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_relaunch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/sessions/{id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/sessions/{id}/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_switch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/tasks/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/tasks/{id}/fail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_fail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/tasks/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_retry"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3398,8 +3550,9 @@ export interface components {
             /** @description One flag for every optional capability that is absent. */
             degraded: components["schemas"]["AcpDegradation"][];
             /**
-             * @description The URL of the agent's icon in the ACP registry. Null for an agent
-             *     without one, such as an `[[acp_agents]]` config entry.
+             * @description The URL of the agent's icon: set on the `[[acp_agents]]` config entry,
+             *     else taken from the ACP registry index for its id, or null where
+             *     neither names one.
              */
             icon?: string | null;
             /** @description Stable id used as the model-id prefix. */
@@ -3856,6 +4009,10 @@ export interface components {
             prefix: string;
             repository: string;
             tag: string;
+        };
+        CancelRequest: {
+            incident_id?: string | null;
+            reason: string;
         };
         /**
          * @description A clone of a forge repository into `~/workspace/<name>` of the daemon's
@@ -4480,6 +4637,10 @@ export interface components {
             reason: string;
             /** Format: int64 */
             revision: number;
+        };
+        FailRequest: {
+            incident_id?: string | null;
+            reason: string;
         };
         /**
          * @description Body of `POST /v1/tasks/{id}/step/fail`: the current column's agent hands
@@ -5446,6 +5607,8 @@ export interface components {
         /** @description An agent command, keyed by its stable registry identifier. */
         PortableAgentDto: {
             command: string[];
+            /** @description Optional icon URL configured on the agent. */
+            icon?: string | null;
             id: string;
         };
         /** @description Settings shared between machines. Worker locations never enter this payload. */
@@ -5737,6 +5900,11 @@ export interface components {
             state: components["schemas"]["QuestionState"];
             turn_id: string;
         };
+        RaiseRequest: {
+            incident_id?: string | null;
+            required_action: string;
+            summary: string;
+        };
         /** @description A call's raw input and raw output, as the agent sent them. */
         RawToolDto: {
             input?: unknown;
@@ -5781,6 +5949,9 @@ export interface components {
             target: components["schemas"]["LearnedPermissionTarget"];
             tool_call: unknown;
             tool_name: string;
+        };
+        RelaunchRequest: {
+            incident_id?: string | null;
         };
         /**
          * @description Body of `POST /v1/remote-tasks/{id}/posts`: a post of the source
@@ -5832,6 +6003,11 @@ export interface components {
             permission_mode: components["schemas"]["PermissionMode"];
             updated_at: string;
         };
+        ResolveRequest: {
+            disposition: string;
+            incident_id?: string | null;
+            note: string;
+        };
         /**
          * @description Payload of the `resync` control event.
          *
@@ -5852,6 +6028,9 @@ export interface components {
             operation_id: string;
             /** Format: int64 */
             revision: number;
+        };
+        RetryRequest: {
+            incident_id?: string | null;
         };
         /** @description One inline comment of a review (029). */
         ReviewCommentRequest: {
@@ -5924,6 +6103,14 @@ export interface components {
          * @enum {string}
          */
         Seat: "orchestrator" | "agent" | "reviewer" | "keeper" | "watchdog";
+        SendRequest: {
+            body: string;
+            incident_id?: string | null;
+        };
+        SessionAck: {
+            launch_id?: string | null;
+            session_id: string;
+        };
         SessionDto: {
             attention_reason?: components["schemas"]["AttentionReason"] | null;
             /** @description When the current `attention_reason` was first raised. */
@@ -6314,6 +6501,11 @@ export interface components {
             /** @description The commit the explicit result describes. */
             reviewed_sha?: string | null;
         };
+        SwitchRequest: {
+            effort?: string | null;
+            incident_id?: string | null;
+            model: string;
+        };
         /**
          * @description Switch a session to another model or agent: the old session ends, and a
          *     new one starts on the same seat, on this pin, in a new conversation.
@@ -6366,6 +6558,11 @@ export interface components {
          * @enum {string}
          */
         SyncState: "in_sync" | "pending" | "failed" | "pending_restart";
+        TaskAck: {
+            id: string;
+            status: components["schemas"]["TaskStatus"];
+            step?: string | null;
+        };
         /**
          * @description One agent staffed on a task: the column it works, what it knows, and what
          *     it runs on.
@@ -7188,6 +7385,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AcpAgentDto"][];
                 };
+            };
+        };
+    };
+    "acp-agents_icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the agent's registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the agent's icon image bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the agent's icon URL is not HTTP or HTTPS */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description agent or icon not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description upstream icon fetch failed or returned a non-image */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -11565,6 +11804,104 @@ export interface operations {
             };
         };
     };
+    watchdog_raise: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaiseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     watchdog_mutes: {
         parameters: {
             query?: never;
@@ -11695,6 +12032,300 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_relaunch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelaunchRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAck"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_send: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAck"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_switch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskAck"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_fail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FailRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskAck"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetryRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskAck"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

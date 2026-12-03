@@ -1,4 +1,5 @@
 //! Watchdog records shared by the routes and producers.
+pub(crate) mod limits;
 pub(crate) mod typed;
 use ariadne_api::watchdog::WatchdogDto;
 use ariadne_store::{Result, Store};

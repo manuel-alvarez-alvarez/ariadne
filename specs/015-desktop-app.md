@@ -1079,8 +1079,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 45b. The task panel's History tab lists the most recent transition first.
     The daemon sends transitions oldest first, and the tab reverses them.
 46. The packaged webview has a content security policy that permits scripts,
-    styles, fonts and images from the app, and images from the ACP registry's CDN
-    (`https://cdn.agentclientprotocol.com`) alone. It permits HTTP, HTTPS, WebSocket
+    styles, fonts and images from the app, plus `blob:` URLs and images from
+    the ACP registry's CDN (`https://cdn.agentclientprotocol.com`) alone — no
+    arbitrary remote image hosts, so untrusted Markdown cannot load external
+    images, while externally configured agent icons fetch through the daemon's
+    `GET /v1/acp-agents/{id}/icon` proxy and render as revoked-on-unmount
+    `blob:` URLs. It permits HTTP, HTTPS, WebSocket
     and secure WebSocket connections because the user selects the daemon's
     host. It permits Tauri IPC connections through `ipc:` and
     `http://ipc.localhost`, so bundled plugins can work. It permits a frame
@@ -3355,15 +3359,22 @@ content blocks that are not text.
   `::puts each model in the tab of the agent that runs it`,
   `::counts each agent's catalog on its tab`,
   `::sends the whole list, added row included, to that agent's endpoint`).
-- Each agent's tab shows its icon: the SVG bundled for it, else the registry
-  `icon` URL of `GET /v1/acp-agents`, else the first letter of its id. An image that
+- Each agent's tab shows its icon: the SVG bundled for it (Claude, Codex,
+  opencode, Gemini and Google Antigravity), else the `icon` URL of
+  `GET /v1/acp-agents` (direct for the ACP registry CDN, or proxied through
+  `GET /v1/acp-agents/{id}/icon` as a `blob:` URL for any other HTTP(S) host),
+  else the first letter of its id. An image that
   fails to load hands over to the next source in that order, so a failed
-  bundled SVG tries the registry URL, and a failed URL leaves the letter
-  (`ui/src/features/agents/agent-icon.test.tsx::tries the registry URL when the bundled image fails, then the letter when it fails too`,
+  bundled SVG tries the icon URL, and a failed URL leaves the letter
+  (`ui/src/features/agents/agent-icon.test.tsx::bundles an icon for Claude, both opencode ids, Gemini and Antigravity`,
+  `ui/src/features/agents/agent-icon.test.tsx::loads external configured icons through the daemon proxy as a blob URL and revokes on unmount`,
+  `ui/src/features/agents/agent-icon.test.tsx::tries the registry URL when the bundled image fails, then the letter when it fails too`,
+  `ui/src/features/agents/agent-icon.browser.test.tsx::still blocks direct external image loads under the shipped img-src policy`,
+  `ui/src/features/agents/agent-icon.browser.test.tsx::loads a configured external icon through the daemon proxy with no CSP violation`,
   `ui/src/features/agents/agents-page.test.tsx::draws each agent's icon beside its tab, from the registry URL where nothing is bundled`).
-  The webview's `img-src` adds `https://cdn.agentclientprotocol.com` and no
-  other host
-  (`ui/src/lib/tauri-config.test.ts::lets images load from the ACP registry's CDN and no other host`).
+  The webview's `img-src` allows `'self'`, `blob:`, and
+  `https://cdn.agentclientprotocol.com` and no other host
+  (`ui/src/lib/tauri-config.test.ts::lets images load from the app, proxied blobs, and the ACP registry CDN alone`).
 - Each model has a switch, and the screen says why where the daemon refuses
   one (`ui/src/features/agents/agents-page.test.tsx::turns a model off`,
   `::says why, where the daemon refuses to turn a model off`) — the rule of

@@ -49,7 +49,20 @@ impl McpSeat {
     /// the same list, the only ones it ever sees.
     fn tools(&self) -> &'static [&'static str] {
         match self {
-            McpSeat::Watchdog => &["get_task", "get_session"],
+            McpSeat::Watchdog => &[
+                "get_task",
+                "get_session",
+                "list_incidents",
+                "get_incident",
+                "resolve_incident",
+                "raise_user_item",
+                "send_to_session",
+                "relaunch_session",
+                "switch_session",
+                "fail_task",
+                "retry_task",
+                "cancel_task",
+            ],
             McpSeat::Orchestrator => &[
                 "get_task",
                 "create_task",
@@ -573,7 +586,7 @@ pub(crate) mod tests {
     fn the_watchdog_seat_is_told_its_seat_and_no_id() {
         let seat = mcp_seat("watchdog", false).expect("watchdog needs no owner");
         assert_eq!(seat.as_str(), "watchdog");
-        assert_eq!(seat.tools(), &["get_task", "get_session"]);
+        assert_eq!(seat.tools().len(), 12);
         assert!(seat_text(&seat).contains("watchdog"));
         let mcp = server_at(seat, Client::resolve(Some("http://127.0.0.1:1"), None));
         assert!(mcp.goal_id.is_none());
@@ -587,7 +600,23 @@ pub(crate) mod tests {
             .map(|t| t.name.to_string())
             .collect();
         tools.sort();
-        assert_eq!(tools, ["get_session", "get_task"]);
+        assert_eq!(
+            tools,
+            [
+                "cancel_task",
+                "fail_task",
+                "get_incident",
+                "get_session",
+                "get_task",
+                "list_incidents",
+                "raise_user_item",
+                "relaunch_session",
+                "resolve_incident",
+                "retry_task",
+                "send_to_session",
+                "switch_session"
+            ]
+        );
     }
 
     /// What the launcher's skill index opens with.
@@ -735,19 +764,25 @@ pub(crate) mod tests {
             "finalize_plan",
             "get_comment",
             "get_diff",
+            "get_incident",
             "get_pull_request",
             "get_session",
             "get_task",
             "list_comments",
             "list_hosts",
+            "list_incidents",
             "list_models",
             "list_skills",
             "list_tasks",
             "open_pull_request",
             "post_to_session",
+            "raise_user_item",
+            "relaunch_session",
             "reply_comment",
+            "resolve_incident",
             "resolve_thread",
             "retry_task",
+            "send_to_session",
             "submit_review",
             "switch_session",
             "update_task",

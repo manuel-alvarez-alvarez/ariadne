@@ -371,3 +371,83 @@ impl Store {
         Ok(())
     }
 }
+
+impl Store {
+    /// Reserve a durable action slot before its side effect. SQLite serializes competing claims.
+    /// The returned refusal already has its audit row.
+    pub async fn reserve_watchdog_action(
+        &self,
+        row: &WatchdogAction,
+        subject_key: &str,
+        limit: i64,
+    ) -> Result<Option<String>> {
+        let mut tx = self.w().begin().await?;
+        // Take the writer lock before reading either the progress or the count.
+        sqlx::query(
+            "INSERT INTO watchdog_progress(subject,version) VALUES(?,0) ON CONFLICT DO NOTHING",
+        )
+        .bind(subject_key)
+        .execute(&mut *tx)
+        .await?;
+        let progress: i64 =
+            sqlx::query_scalar("SELECT version FROM watchdog_progress WHERE subject=?")
+                .bind(subject_key)
+                .fetch_one(&mut *tx)
+                .await?;
+        let used: i64 = sqlx::query_scalar("SELECT count(*) FROM watchdog_action_slots s JOIN watchdog_actions a ON a.id=s.action_id WHERE s.action=? AND s.subject=? AND s.progress=? AND (s.pending=1 OR a.outcome='done')")
+            .bind(&row.action).bind(subject_key).bind(progress).fetch_one(&mut *tx).await?;
+        let refusal = (used >= limit).then(|| format!("The watchdog used {limit} of {limit} {} calls on {subject_key} since its last progress.",row.action));
+        sqlx::query("INSERT INTO watchdog_actions(id,incident_id,action,subject,arguments,outcome,reason,at) VALUES(?,?,?,?,?,'refused',?,?)")
+            .bind(&row.id).bind(&row.incident_id).bind(&row.action).bind(row.subject.to_string()).bind(row.arguments.to_string())
+            .bind(refusal.as_deref().unwrap_or("The action did not finish.")).bind(&row.at).execute(&mut *tx).await?;
+        if refusal.is_none() {
+            sqlx::query("INSERT INTO watchdog_action_slots(action_id,action,subject,progress) VALUES(?,?,?,?)")
+                .bind(&row.id).bind(&row.action).bind(subject_key).bind(progress).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(refusal)
+    }
+
+    /// Finish the one reserved audit row. A refusal frees its slot.
+    pub async fn finish_watchdog_action(&self, id: &str, refusal: Option<&str>) -> Result<()> {
+        let mut tx = self.w().begin().await?;
+        sqlx::query("UPDATE watchdog_actions SET outcome=?,reason=? WHERE id=?")
+            .bind(if refusal.is_some() { "refused" } else { "done" })
+            .bind(refusal)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE watchdog_action_slots SET pending=0 WHERE action_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Mark only rows whose complete prompt reached the agent.
+    pub async fn tell_watchdog_incidents(&self, ids: &[String]) -> Result<()> {
+        let mut tx = self.w().begin().await?;
+        let mut rows = Vec::new();
+        for id in ids {
+            let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='told',told_at=? WHERE id=? AND state='open' RETURNING *")
+                .bind(crate::now()).bind(id).fetch_optional(&mut *tx).await?;
+            rows.extend(row);
+        }
+        tx.commit().await?;
+        for row in rows {
+            self.publish_watchdog_incident(row);
+        }
+        Ok(())
+    }
+}
+
+impl Store {
+    /// Count an agent report, excluding daemon prompts and transcript replays at the caller.
+    pub async fn report_watchdog_progress(&self, session_id: &str) -> Result<()> {
+        // A report before the first action needs no epoch. Only existing budgets can reset.
+        sqlx::query("UPDATE watchdog_progress SET version=version+1 WHERE subject='session:' || ? OR subject IN (SELECT 'task:' || s.task_id FROM agent_sessions s JOIN tasks t ON t.id=s.task_id JOIN task_agents a ON a.id=s.task_agent_id WHERE s.id=? AND a.step IS t.step)")
+            .bind(session_id).bind(session_id).execute(self.w()).await?;
+        Ok(())
+    }
+}

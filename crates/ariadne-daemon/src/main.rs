@@ -74,7 +74,7 @@ unknown key stops the daemon rather than being ignored):
                            this daemon's PATH)
   ssh_bin                  the `ssh` each ssh:// host's forward runs (default: ssh
                            on this daemon's PATH)
-  [[acp_agents]]           add an ACP command with a stable `id` and `command` array
+  [[acp_agents]]           add an ACP command with a stable `id`, `command` array, and optional `icon` URL
 
 
   ariadned --check-config reads that file and exits.\

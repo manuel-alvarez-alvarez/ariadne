@@ -69,6 +69,7 @@ impl Config {
                 .map(|agent| PortableAgentDto {
                     id: agent.id.clone(),
                     command: agent.command.clone(),
+                    icon: agent.icon.clone(),
                 })
                 .collect(),
             agent_flags: BTreeMap::new(),
@@ -488,6 +489,7 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
     cfg.telemetry_rollups_days = saved.telemetry_rollups_days;
     cfg.acp_registry_url = saved.acp_registry_url;
     cfg.host_limits = saved.host_limits;
+    let managed = crate::sync_digest::Managed::load(&cfg.root);
     let worker_agents = std::mem::take(&mut cfg.acp_agents);
     cfg.acp_agents = saved
         .acp_agents
@@ -495,6 +497,7 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
         .map(|agent| ariadne_client::endpoint::AcpAgentConfig {
             id: agent.id,
             command: agent.command,
+            icon: agent.icon,
         })
         .collect();
     for worker in worker_agents {
@@ -504,6 +507,12 @@ pub(crate) fn restore(cfg: &mut Config) -> Result<()> {
             .find(|agent| agent.id == worker.id)
         {
             agent.command = worker.command;
+            if managed
+                .as_ref()
+                .is_some_and(|m| !m.agents.contains(&worker.id))
+            {
+                agent.icon = worker.icon;
+            }
         } else {
             cfg.acp_agents.push(worker);
         }

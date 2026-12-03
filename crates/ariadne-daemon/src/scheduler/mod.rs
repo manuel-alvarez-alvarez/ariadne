@@ -43,6 +43,8 @@ use quiet::Quiet;
 pub enum SchedEvent {
     /// A task's status, reviews or deps changed.
     TaskChanged(String),
+    /// A bounded watchdog relaunch refunds the task launch budget.
+    WatchdogRelaunch(String),
     /// A goal was created, finalized or cancelled.
     GoalChanged(String),
     /// An agent session reported activity.
@@ -310,6 +312,9 @@ impl Scheduler {
     /// One event off the channel, acted on.
     async fn handle(&mut self, event: SchedEvent, wakes: &mut Coalesced) {
         match event {
+            SchedEvent::WatchdogRelaunch(id) => {
+                self.spawn_failures.remove(&id);
+            }
             SchedEvent::TaskChanged(id) => self.reconcile(Target::Task(&id)).await,
             SchedEvent::GoalChanged(id) => self.reconcile(Target::Goal(&id)).await,
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,

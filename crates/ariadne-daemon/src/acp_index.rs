@@ -82,6 +82,24 @@ pub(crate) fn validate(document: &str) -> Result<(), serde_json::Error> {
     serde_json::from_str::<Index>(document).map(|_| ())
 }
 
+/// The icon URL of every agent the index names, keyed by its first entry's id.
+///
+/// Used so a configured `[[acp_agents]]` entry whose id appears in the index
+/// inherits the index's icon when the user did not set one, even when the
+/// index's own binary is not on `PATH`.
+pub(crate) fn icons(index: &str) -> BTreeMap<String, String> {
+    let Ok(index) = serde_json::from_str::<Index>(index) else {
+        return BTreeMap::new();
+    };
+    let mut map = BTreeMap::new();
+    for agent in index.agents {
+        if let Some(icon) = agent.icon.filter(|url| !url.trim().is_empty()) {
+            map.entry(agent.id).or_insert(icon);
+        }
+    }
+    map
+}
+
 /// Every agent of `index` that `path` holds, in index order.
 ///
 /// An index that cannot be read leaves the registry with the configured
