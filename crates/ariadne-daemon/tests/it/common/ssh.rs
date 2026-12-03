@@ -63,7 +63,12 @@ impl StubSsh {
         let Ok(log) = std::fs::read_to_string(&self.log) else {
             return Vec::new();
         };
-        log.split_terminator('\0')
+        // A concurrent writer can leave the last record incomplete.
+        let Some(end) = log.rfind('\0') else {
+            return Vec::new();
+        };
+        log[..=end]
+            .split_terminator('\0')
             .map(|line| {
                 if let Some(fast) = line.strip_prefix('#') {
                     return fast_run(fast);
@@ -77,6 +82,19 @@ impl StubSsh {
             })
             .collect()
     }
+}
+
+#[test]
+fn a_run_still_being_written_waits_for_its_record_terminator() {
+    let stub = stub_ssh(serde_json::json!({}));
+    std::fs::write(
+        &stub.log,
+        "{\"pid\":1,\"args\":[],\"reaper\":null}\0{\"pid\":",
+    )
+    .unwrap();
+    let runs = stub.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].pid, 1);
 }
 
 /// The launcher's record holds the pid and arguments, separated by ASCII
