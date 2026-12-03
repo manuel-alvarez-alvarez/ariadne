@@ -2462,6 +2462,25 @@ impl AcpRuntime {
                             .as_ref()
                             .and_then(|history| history.answered_permissions.get(&key));
                         let cached = cached.cloned();
+                        if incoming.permission_mode != PermissionMode::Ai
+                            || !incoming
+                                .sink
+                                .runtime
+                                .inner
+                                .store
+                                .watchdog_setting()
+                                .await
+                                .map_err(anyhow::Error::from)?
+                                .enabled
+                        {
+                            let answer = if let Some(answer) = cached {
+                                incoming.end_text().await;
+                                answer
+                            } else {
+                                incoming.handle_permission(&request.0, &key).await?
+                            };
+                            return responder.respond(answer);
+                        }
                         cx.spawn(async move {
                             let answer = if let Some(answer) = cached {
                                 incoming.end_text().await;
