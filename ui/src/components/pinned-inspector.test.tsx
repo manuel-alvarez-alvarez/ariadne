@@ -82,7 +82,7 @@ function iconBody(icon: ReactElement) {
 }
 
 it("shows a pin icon while unpinned and an unpin icon while pinned", () => {
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 })
+  vi.stubGlobal("innerWidth", 1440)
   renderScreen(
     <Shell reserve={() => {}}>
       <PanelSheet onClose={() => {}}>Details</PanelSheet>
