@@ -1960,25 +1960,22 @@ flaky_test! {
         assert_eq!(w.needs_attention().await.items.len(), 1);
     }
 
-    // Suspected race: a 50 ms repeat can fire before the test sets the
-    // orchestrator Running. It still reads as idle then, so a second
-    // message is sent and the count reads two.
     /// A repeat goes only to an idle orchestrator: one mid-turn is not
     /// interrupted, however many intervals pass.
     #[tokio::test]
     async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
         let w = World::repeating_done().await;
+        let hold = w.dir.path().join("held-done-turn");
+        let mut script = common::acp::script();
+        script["prompts"] =
+            serde_json::json!([{"wait_for": hold.display().to_string(), "updates": []}]);
+        w.agent.reprogram(script);
         let orchestrator = w.landed_with_idle_orchestrator().await;
         let _sched = w.scheduler();
-        eventually(TIMEOUT, "the first message", async || {
-            w.done_messages(&orchestrator) == 1
+        eventually(TIMEOUT, "the first turn to start", async || {
+            hold.with_extension("reached").exists()
         })
         .await;
-        eventually(TIMEOUT, "the first turn to end", async || {
-            w.session_status(&orchestrator).await == SessionStatus::Idle
-        })
-        .await;
-        w.set_status(&orchestrator, SessionStatus::Running).await;
 
         tokio::time::sleep(QUIET).await;
         assert_eq!(w.done_messages(&orchestrator), 1);
