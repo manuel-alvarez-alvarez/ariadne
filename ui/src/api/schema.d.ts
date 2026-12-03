@@ -7202,6 +7202,7 @@ export interface components {
             title?: string | null;
         };
         UpdateWatchdogRequest: {
+            /** @description Omit to keep the effort; null selects the model's automatic effort. */
             effort?: string | null;
             enabled?: boolean | null;
             model?: string | null;

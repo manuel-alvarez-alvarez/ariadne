@@ -16926,7 +16926,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Omit to keep the effort; null selects the model's automatic effort."
           },
           "enabled": {
             "type": [

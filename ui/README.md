@@ -122,7 +122,7 @@ Regenerating the API types after a daemon change is covered in
 | `⌘,` / `Ctrl+,` | settings |
 | `N` | new goal, from any screen |
 | `[` | fold the sidebar down to an icon rail, and back |
-| `G` then `G`/`S`/`K`/`A`/`H`/`R` | goals, sessions, skills, agents, hosts, repositories |
+| `G` then `G`/`S`/`K`/`A`/`H`/`R`/`W` | goals, sessions, skills, agents, hosts, repositories, watchdog |
 | `?` | the cheat sheet: this table, in the app |
 | `Escape` | closes the palette, then the topmost panel |
 | `⌘Esc` / `Ctrl+Esc` | leaves a focused console for the pane or the modal around it |

@@ -26,7 +26,7 @@ tests:
   - crates/ariadne-cli/src/commands/doctor/watchdog.rs (unbuilt)
   - ui/src/features/goals/attention-alerts.test.tsx
   - ui/src/features/goals/attention-watchdog.test.tsx
-  - ui/src/features/watchdog/watchdog-page.test.tsx (unbuilt)
+  - ui/src/features/watchdog/watchdog-page.test.tsx
 ---
 
 # Watchdog
@@ -138,7 +138,8 @@ the watchdog acts only on its own daemon (rule 51).
    A change of `open_incidents` alone rides on `watchdog_incident` (rule
    14), and a client reads the count again.
 3. `PUT /v1/watchdog` takes `{enabled?, model?, effort?}` and changes only
-   the fields it holds. It refuses with `422`, and writes nothing:
+   the fields it holds. An omitted effort stays unchanged; a null effort
+   selects the model's automatic effort. It refuses with `422`, and writes nothing:
    - `enabled: true` while the model is null, with the code
      `watchdog_model_required`;
    - a model that the catalog of this daemon does not list, or lists with
@@ -894,7 +895,8 @@ Each test that is not built is marked `(unbuilt)`
 ### Task 2
 
 - Rule 1: `store.rs::the_watchdog_setting_is_one_row_that_starts_off`.
-- Rules 2 and 3: `watchdog.rs::the_setting_is_read_and_changed_field_by_field`,
+- Rules 2 and 3: `watchdog.rs::null_effort_resets_to_auto_while_an_omitted_effort_stays`,
+  `watchdog.rs::the_setting_is_read_and_changed_field_by_field`,
   `::turning_the_watchdog_on_with_no_model_is_refused`,
   `::an_agent_cannot_change_the_setting`,
   `::a_model_of_an_agent_with_no_launch_restriction_is_refused`,

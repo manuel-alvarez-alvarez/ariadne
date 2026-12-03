@@ -52,6 +52,14 @@ interface LearnedPermissionFilters {
 }
 
 export const qk = {
+  watchdog: {
+    all: (host: Host) => [host, "watchdog"] as const,
+    setting: (host: Host) => [host, "watchdog", "detail", "setting"] as const,
+    incidents: (host: Host, closed: boolean) => [host, "watchdog", "list", { closed }] as const,
+    incident: (host: Host, id: string) => [host, "watchdog", "detail", "incident", id] as const,
+    notes: (host: Host) => [host, "watchdog", "detail", "notes"] as const,
+    mutes: (host: Host) => [host, "watchdog", "detail", "mutes"] as const,
+  },
   /** Every key of one host: what a gap in that host's stream invalidates. */
   host: (host: Host) => [host] as const,
   /**

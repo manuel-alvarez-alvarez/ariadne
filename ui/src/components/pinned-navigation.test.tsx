@@ -85,7 +85,7 @@ function BoardRow({ id, title }: { id: string; title: string }) {
   )
 }
 
-const STUB_SCREENS = ["repositories", "workflows", "agents", "hosts", "dashboards"]
+const STUB_SCREENS = ["repositories", "workflows", "agents", "hosts", "watchdog", "dashboards"]
 
 function handle(title: string) {
   return { title } satisfies PageHandle
@@ -190,7 +190,7 @@ it("carries a pinned goal panel to every entry of the sidebar", async () => {
   const entries = within(nav)
     .getAllByRole("link")
     .map((link) => link.getAttribute("aria-label") ?? "")
-  expect(entries).toHaveLength(10)
+  expect(entries).toHaveLength(11)
 
   for (const entry of entries) {
     sidebar(entry)
