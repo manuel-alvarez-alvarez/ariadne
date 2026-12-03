@@ -754,10 +754,16 @@ Pinned mode removes the scrim and Tab trap; nested dialogs remain modal.
 
 Keep these pin rules (spec 015, "Behavior"). Each test path is under `src/`.
 
-- Keep the pin in the shell, in `InspectorLayoutContext`. `DetailPanels` forgets
-  it when no pane is open (`components/pinned-navigation.test.tsx::keeps the pin
-  from goal to task, back by the breadcrumb, and from row to row`, `::closes a
-  carried panel in place, and opens the next one as an overlay`).
+- Keep the pin in the shell, in `InspectorLayoutContext`. Store it with
+  `useInspectorPin` (`components/inspector-prefs.ts`). Clear it from the Unpin
+  control only, never on a close
+  (`components/pinned-navigation.test.tsx::closes a carried panel in place, and
+  opens the next one pinned`, `::opens the next pane as an overlay once the user
+  unpins`, `::keeps the pin, and its removal, across an app restart`).
+- Move focus to the pane only when it leaves the split layout. A pane that
+  opens narrow with the pin on keeps its opener
+  (`components/pinned-navigation.test.tsx::returns focus to the opener of a pane
+  opened in a narrow window with the pin on`).
 - Build a link that keeps a pinned panel with `carriedPanelSearch`. The sidebar
   and the Forge tabs use it (`components/pinned-navigation.test.tsx::carries a
   pinned goal panel to every entry of the sidebar`, `::carries a pinned task
@@ -769,11 +775,12 @@ Keep these pin rules (spec 015, "Behavior"). Each test path is under `src/`.
   (`routes/paths.test.ts::reads no panel from the sessions screen's filters`,
   `features/command-palette/command-palette.test.tsx::acts on the goal and the
   task of a panel carried onto the sessions screen`).
-- Send an unpinned `?goal=` link from another screen to the board. Keep a pinned
-  goal panel, or one the pane already holds, where it is
-  (`components/pinned-navigation.test.tsx::keeps a pinned goal panel open on
-  every screen, and keeps it there once unpinned`, `::still sends an unpinned
-  goal link followed from another screen to the board`).
+- Send a `?goal=` link from another screen to the board when it is unpinned or
+  no pane is open. Keep an open pinned goal panel, or one the pane already
+  holds, where it is (`components/pinned-navigation.test.tsx::keeps a pinned
+  goal panel open on every screen, and keeps it there once unpinned`, `::still
+  sends an unpinned goal link followed from another screen to the board`,
+  `::sends a goal link to the board when no pane is open, with the pin on`).
 - Rewrite the entry on close where it was pushed over a pinned pane
   (`useCloseOutright`; `components/pinned-navigation.test.tsx::still closes a
   carried panel in place once it is unpinned`,

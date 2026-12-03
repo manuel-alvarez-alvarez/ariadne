@@ -111,9 +111,14 @@ export function DockedPane({
     return () => reserve?.(0)
   }, [reserve, split, width])
 
+  // Whether the pane has been split since it last took the focus back.
+  const wasSplit = useRef(false)
   useEffect(() => {
     // A narrow window restores the overlay trap without remounting content.
-    if (!split && pinned && !expanded) {
+    // A pane that opens narrow was never split: `PanelSheet` places its focus.
+    if (split) wasSplit.current = true
+    else if (wasSplit.current && pinned && !expanded) {
+      wasSplit.current = false
       const pane = document.querySelector<HTMLElement>('[data-slot="docked-pane"]')
       if (
         pane &&
