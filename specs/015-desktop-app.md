@@ -105,8 +105,9 @@ Out: the daemon endpoints themselves (012).
    open, a sidebar link or a Forge tab also opens the bare screen.
    A pinned goal panel stays open on every screen. Unpinning it there leaves
    it on that screen as an overlay. An unpinned `?goal=` link from another
-   screen still goes to the goals board. With no pane open, such a link goes
-   to the board also with the pin on.
+   screen still goes to the goals board. With the pin on, such a link also
+   goes to the board, unless a goal pane is open. This includes a link beside
+   a pinned task or session pane, and the breadcrumb of such a task pane.
    On the sessions screen, `?panel_goal=` and `?panel_task=` name a carried
    goal or task panel. They filter nothing. `?goal=` and `?task=` stay the
    list's filters. A session picked from the list replaces the carried panel.
@@ -3065,6 +3066,9 @@ content blocks that are not text.
   (`ui/src/components/pinned-navigation.test.tsx::opens the next pane as an overlay once the user unpins`).
 - The pin, and its removal, survive an app restart
   (`ui/src/components/pinned-navigation.test.tsx::keeps the pin, and its removal, across an app restart`).
+- With the pin on, a goal link followed beside a task or session pane goes to
+  the board, still pinned
+  (`ui/src/components/pinned-navigation.test.tsx::sends a goal link followed beside a pinned %s pane to the board`).
 - With no pane open and the pin on, a goal link from another screen goes to
   the board, and a sidebar link or a Forge tab opens the bare screen
   (`ui/src/components/pinned-navigation.test.tsx::sends a goal link to the board when no pane is open, with the pin on`,

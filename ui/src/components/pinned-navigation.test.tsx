@@ -430,6 +430,23 @@ it("sends a goal link to the board when no pane is open, with the pin on", async
   expectPinned(pane())
 })
 
+it.each([
+  ["task", "t1", TASK.title],
+  ["session", "s1", null],
+])("sends a goal link followed beside a pinned %s pane to the board", async (kind, id, title) => {
+  const { router, url } = mount(`/goals?${kind}=${id}`)
+  if (title) await screen.findByRole("heading", { name: title })
+  else await waitFor(() => pane())
+  pin()
+  sidebar("Skills")
+  expect(url()).toBe(`/skills?${kind}=${id}`)
+
+  await act(() => router.navigate("/skills?goal=g1"))
+  await screen.findByRole("heading", { name: GOAL.title })
+  expect(url()).toBe("/goals?goal=g1")
+  expectPinned(pane())
+})
+
 it("opens the bare screen from a sidebar link with no pane open, with the pin on", async () => {
   const { url } = mount("/goals")
   await openGoalFromBoard()

@@ -775,12 +775,13 @@ Keep these pin rules (spec 015, "Behavior"). Each test path is under `src/`.
   (`routes/paths.test.ts::reads no panel from the sessions screen's filters`,
   `features/command-palette/command-palette.test.tsx::acts on the goal and the
   task of a panel carried onto the sessions screen`).
-- Send a `?goal=` link from another screen to the board when it is unpinned or
-  no pane is open. Keep an open pinned goal panel, or one the pane already
-  holds, where it is (`components/pinned-navigation.test.tsx::keeps a pinned
+- Send a `?goal=` link from another screen to the board, also with the pin on.
+  Keep it there only where a pinned goal pane is open, or the pane already
+  holds that goal (`components/pinned-navigation.test.tsx::keeps a pinned
   goal panel open on every screen, and keeps it there once unpinned`, `::still
   sends an unpinned goal link followed from another screen to the board`,
-  `::sends a goal link to the board when no pane is open, with the pin on`).
+  `::sends a goal link to the board when no pane is open, with the pin on`,
+  `::sends a goal link followed beside a pinned %s pane to the board`).
 - Rewrite the entry on close where it was pushed over a pinned pane
   (`useCloseOutright`; `components/pinned-navigation.test.tsx::still closes a
   carried panel in place once it is unpinned`,

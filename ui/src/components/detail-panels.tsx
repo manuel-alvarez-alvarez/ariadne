@@ -49,21 +49,19 @@ export function DetailPanels() {
   const goalKey = shown?.kind === "goal" ? `${host}/${shown.id}` : null
   // The goal panel the pane holds: unpinned on another screen, it stays there.
   const held = useRef<string | null>(null)
-  const wasOpen = useRef(false)
   // The goal panel belongs to the board, so a `?goal=` link followed from
   // anywhere else goes there rather than doing nothing where it was clicked.
-  // An open pinned pane takes the goal where it is.
+  // An open pinned goal pane takes the next goal where it is.
   const stray =
     shown?.param === "goal" &&
     location.pathname !== paths.goals() &&
-    !(pinned && wasOpen.current) &&
+    !(pinned && held.current !== null) &&
     held.current !== goalKey
   const open = shown !== null && !stray
   const closesOutright = useCloseOutright(open, pinned)
 
   useEffect(() => {
     held.current = stray ? null : goalKey
-    wasOpen.current = open
   })
 
   // Replaced, so Back returns to the screen the link was on.
