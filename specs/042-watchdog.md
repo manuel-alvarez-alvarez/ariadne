@@ -166,8 +166,8 @@ the watchdog acts only on its own daemon (rule 51).
    | `session_exhausted` | 63 | session | kind, session id | 10 min | rule 63 |
    | `task_failed` | 64 | task | kind, task id | 10 min | rule 64 |
    | `launch_failed` | 64 | task | kind, task id | 10 min | rule 64 |
-   | `session_error` | 64 | session | kind, session id | 10 min | rule 64 |
-   | `session_disconnected` | 64 | session | kind, session id | 10 min | rule 64 |
+   | `session_error` | 64a | session | kind, session id | 10 min | rule 64a |
+   | `session_disconnected` | 64b | session | kind, session id | 10 min | rule 64b |
    | `question` | 70 | session | kind, question id | 10 min | the question closes |
    | `permission` | 79 | session | kind, permission request id | 2 min | the request is answered |
    | the typed kinds of rule 91 | 91 | rule 91 | kind, subject id | 10 min | rule 91 |
@@ -224,8 +224,8 @@ the watchdog acts only on its own daemon (rule 51).
 16. A row whose deadline passes with no disposition goes to `with_user`,
     with the disposition `backstop`. This holds whether a watchdog session
     runs or not. A `question`, `permission` or `session_error` row raises
-    no item of rule 17: the item of today stands for it (rules 64, 77 and
-    83).
+    no item of rule 17: the item of today stands for it (rules 64a, 77
+    and 83).
 17. The producer `watchdog` (`crate::attention::watchdog`) raises one item
     for each row in `with_user` other than a `question`, `permission` or
     `session_error` row. Its id is `watchdog:<incident id>`, its reason `unknown`, and its
@@ -413,7 +413,8 @@ the watchdog acts only on its own daemon (rule 51).
 46. Each action tool calls a route under `/v1/watchdog/`. Such a route takes
     only the session header of the live watchdog session of this daemon,
     and refuses each other caller with `403` and the code `watchdog_only`.
-    The user acts through the routes that exist. Each refusal is the error
+    The answer route of rule 76 is the one exception: it also takes the
+    orchestrator of rule 75. The user acts through the routes that exist. Each refusal is the error
     envelope of 012 with its code and one sentence, and the tool gives it
     to the agent as bad parameters (013 rule 7). Each route names its
     subject in the refusal.
@@ -584,9 +585,10 @@ the watchdog acts only on its own daemon (rule 51).
     stands.
 
     Rules 64, 64a and 64b record nothing for the watchdog session.
-65. 009 rules 9, 11, 12 and 14 apply to a turn of the watchdog session
-    that never ends, whatever the switch: the nudge at 180 s, the flag at
-    600 s, and the relaunch at 1800 s, with the spawn-retry budget of 3.
+65. 009 rules 9 and 14 apply to a turn of the watchdog session that never
+    ends, whatever the switch: the flag at 600 s, and the relaunch at
+    1800 s, with the spawn-retry budget of 3. 009 rules 11 and 12 act on
+    no turn of it: an agent in a turn is never nudged (009 rule 11).
     Rules 62 to 64 record nothing for the watchdog session.
 66. When the watchdog session wedges after every relaunch, or cannot start
     after the budget (009 rules 26 and 27), the daemon stops it and keeps
@@ -852,7 +854,7 @@ Each item is stated in the rule it names.
   `GET /v1/watchdog/incidents` and `/{id}` (13); `GET` and `PUT
   /v1/watchdog/notes` (19); `GET /v1/watchdog/mutes`, `DELETE
   /v1/watchdog/mutes/{id}` (20) and `POST /v1/watchdog/mutes` (97); the
-  the route of each tool (46a); `POST
+  route of each tool (46a); `POST
   /v1/remote-tasks/{id}/questions/{question_id}/answer` (88).
 - Commands: `ariadne watchdog show`, `set`, `incidents`, `incident`,
   `notes`, `notes set`, `mutes`, `unmute` and `attach` (21 to 25).
@@ -970,7 +972,7 @@ Every test named here is unbuilt, and is marked `(unbuilt)`
   and `::a_quiet_incident_ends_when_the_agent_reports` (unbuilt).
 - Rule 63: `watchdog_quiet.rs::an_exhausted_session_is_an_incident_and_is_not_switched` (unbuilt).
 - Rule 64: `watchdog_quiet.rs::a_failed_task_is_an_incident_and_the_orchestrator_is_not_told` (unbuilt),
-  `::a_spent_launch_budget_is_an_incident_and_fails_no_task` (unbuilt)
+  `::a_spent_launch_budget_is_an_incident_and_fails_no_task` (unbuilt),
   `::a_goal_with_nothing_left_running_still_wakes_its_orchestrator` (unbuilt),
   `::an_agent_error_is_an_incident_that_a_resume_ends` (unbuilt)
   and `::a_disconnected_session_is_an_incident_that_a_resume_ends` (unbuilt).
