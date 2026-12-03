@@ -113,11 +113,12 @@ export function AttentionBlock({
   const { pathname } = useLocation()
   const status = item.taskReason && item.task ? TASK_STATUS_META[item.task.status] : null
   const target = attentionTarget(item, search, pathname)
+  const canOpen = target.canOpen !== false
   const follow = useFollowAttention()
   // A grouped quota item's own target opens only one of its sessions;
   // every one of them gets its own small link below, so none of them is
   // unreachable just because another one happened to be first.
-  const affectedLinks = attentionAffectedLinks(item, search, pathname)
+  const affectedLinks = canOpen ? attentionAffectedLinks(item, search, pathname) : null
   const className =
     "flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm transition-colors hover:bg-muted/50"
   const content = (
@@ -177,7 +178,7 @@ export function AttentionBlock({
           className="float-right m-2"
         />
       ) : null}
-      {expanded ? (
+      {expanded && canOpen ? (
         // Beside the row's own link, not inside it: a link holds no button.
         <IconButton
           variant="ghost"
@@ -199,19 +200,25 @@ export function AttentionBlock({
         />
       ) : null}
       {dismiss.error ? <p role="alert">{describeError(dismiss.error)}</p> : null}
-      <Link
-        to={target}
-        // Set exactly when the target is a task panel replacing an open
-        // goal's, rather than stacking on it (`target.replace`).
-        replace={target.replace}
-        onClick={() => {
-          follow(target)
-          onSelect?.()
-        }}
-        className={className}
-      >
-        {content}
-      </Link>
+      {canOpen ? (
+        <Link
+          to={target}
+          // Set exactly when the target is a task panel replacing an open
+          // goal's, rather than stacking on it (`target.replace`).
+          replace={target.replace}
+          onClick={() => {
+            follow(target)
+            onSelect?.()
+          }}
+          className={className}
+        >
+          {content}
+        </Link>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-sm">
+          {content}
+        </div>
+      )}
       {item.recovery?.producer === "agent_request" &&
       item.recovery.target.kind === "console" &&
       item.recovery.id.startsWith("question:") ? (

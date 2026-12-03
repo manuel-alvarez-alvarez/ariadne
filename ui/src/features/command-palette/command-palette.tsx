@@ -171,6 +171,7 @@ export function CommandPalette({
 
   function go(entry: PaletteEntry) {
     const target = paletteTargetTo(entry.target, search, pathname)
+    if (typeof target !== "string" && target.canOpen === false) return
     // A task target may ask to replace rather than push — see `entries.ts` —
     // which a plain string target never does.
     const replace = typeof target === "string" ? undefined : target.replace

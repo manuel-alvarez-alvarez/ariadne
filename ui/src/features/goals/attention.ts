@@ -459,6 +459,8 @@ function reasons(index: Map<string, Flagged>): Map<string, SessionAttention> {
  * and `useNavigate()` alike.
  */
 export type AttentionNavTarget = {
+  /** False until this target has a page. */
+  canOpen?: boolean
   pathname?: string
   search: string
   replace?: boolean
@@ -513,7 +515,7 @@ function recoveryTarget(
 ): AttentionNavTarget {
   switch (item.target.kind) {
     case "watchdog":
-      return { pathname, search: current.size ? `?${current}` : "" }
+      return { pathname, search: current.size ? `?${current}` : "", canOpen: false }
     case "console":
       return sessionTerminalFrom(pathname, current, item.target.session_id, host)
     case "goal": {

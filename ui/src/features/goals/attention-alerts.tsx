@@ -184,13 +184,16 @@ function useAttentionToasts(
           ),
           // `target.replace` when it is a task panel swapping in for an open
           // goal's, same reasoning as the strip's own row.
-          action: {
-            label: "Open",
-            onClick: () => {
-              follow(target)
-              void navigate(target, { replace: target.replace })
-            },
-          },
+          action:
+            target.canOpen === false
+              ? undefined
+              : {
+                  label: "Open",
+                  onClick: () => {
+                    follow(target)
+                    void navigate(target, { replace: target.replace })
+                  },
+                },
         })
       }
     }
