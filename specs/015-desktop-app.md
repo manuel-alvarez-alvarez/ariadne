@@ -2920,6 +2920,7 @@ content blocks that are not text.
 128. The Watchdog page reads the chosen host's setting, incidents, notes and
      mutes. Empty lists say so. Incident details show loading and error states.
      It opens that host's session console and follows a renewed session.
+     A host change closes that console.
      Watchdog events refresh that host's views. Incident attention links open
      the matching incident. The sidebar, palette and `G W` chord open the page
      (`ui/src/features/watchdog/watchdog-page.test.tsx`,

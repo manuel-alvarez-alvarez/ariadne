@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useRef, useState } from "react"
+import { type RefObject, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { api, type Host, qk, unwrap } from "@/api"
@@ -12,27 +12,50 @@ import { PinPicker } from "@/features/models/pin-picker"
 import { modelsQueryOptions } from "@/features/models/queries"
 import { usePickedHost } from "@/hooks/use-host-filter"
 import { describeError } from "@/lib/format"
-import { sessionTerminalFrom } from "@/routes/paths"
+import { hostOf, sessionTerminalFrom } from "@/routes/paths"
 import { useSettingsStore } from "@/stores/settings"
 
 export function WatchdogPage() {
   const picked = usePickedHost()
-  const [search] = useSearchParams()
+  const [search, setSearch] = useSearchParams()
+  const previousHost = useRef<Host | null>(null)
+  const sessions = useRef(new Map<Host, Set<string>>())
   const incidentHost = search.get("incident") ? search.get("host") : null
   const setHostFilter = useSettingsStore((state) => state.setHostFilter)
   useEffect(() => {
     if (incidentHost) setHostFilter(incidentHost)
   }, [incidentHost, setHostFilter])
+  useEffect(() => {
+    const old = previousHost.current
+    if (!picked) return
+    previousHost.current = picked
+    if (!old || old === picked || hostOf(search) !== old) return
+    const session = search.get("session")
+    if (!session || !sessions.current.get(old)?.has(session)) return
+    const next = new URLSearchParams(search)
+    for (const key of ["session", "host", "tab", "focus", "incident"]) next.delete(key)
+    setSearch(next, { replace: true })
+  }, [picked, search, setSearch])
   const host = picked
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="Watchdog" />
-      {host ? <WatchdogHost key={host} host={host} /> : <Skeleton className="h-80" />}
+      {host ? (
+        <WatchdogHost key={host} host={host} sessions={sessions} />
+      ) : (
+        <Skeleton className="h-80" />
+      )}
     </div>
   )
 }
 
-function WatchdogHost({ host }: { host: Host }) {
+function WatchdogHost({
+  host,
+  sessions,
+}: {
+  host: Host
+  sessions: RefObject<Map<Host, Set<string>>>
+}) {
   const client = useQueryClient()
   const [search, setSearch] = useSearchParams()
   const previous = useRef<string | null>(null)
@@ -50,6 +73,11 @@ function WatchdogHost({ host }: { host: Host }) {
   })
   useEffect(() => {
     const next = setting.data?.session_id ?? null
+    if (next) {
+      const known = sessions.current.get(host) ?? new Set<string>()
+      known.add(next)
+      sessions.current.set(host, known)
+    }
     if (
       previous.current &&
       next &&
@@ -59,7 +87,7 @@ function WatchdogHost({ host }: { host: Host }) {
       setSearch(sessionTerminalFrom("/watchdog", search, next, host).search, { replace: true })
     }
     if (next) previous.current = next
-  }, [setting.data?.session_id, search, setSearch, host])
+  }, [setting.data?.session_id, search, setSearch, host, sessions])
   if (setting.isPending) return <Skeleton className="h-80" />
   if (setting.isError) return <p>Could not load watchdog: {describeError(setting.error)}</p>
   const value = setting.data

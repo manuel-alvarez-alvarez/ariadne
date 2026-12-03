@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, expect, it } from "vitest"
 import { qk } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
+import { HostPicker } from "@/components/host-picker"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
 import { aSession } from "@/test/fixtures"
@@ -379,4 +380,93 @@ it("shows the error when incident details cannot be loaded", async () => {
   renderScreen(<WatchdogPage />)
   fireEvent.click(await screen.findByRole("button", { name: /open.*failure/ }))
   expect(await screen.findByText(/Could not load incident details: Incident is gone/)).toBeTruthy()
+})
+
+it("closes the watchdog console when the user selects another host", async () => {
+  stubEventSource()
+  const id = "watchdog-local"
+  const answers = {
+    "/v1/watchdog/incidents": { incidents: [] },
+    "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+    "/v1/watchdog/mutes": { mutes: [] },
+    "/v1/models": [],
+    "/v1/acp-agents": [],
+  }
+  stubHosts({
+    local: {
+      ...answers,
+      "/v1/watchdog": {
+        enabled: true,
+        state: "running",
+        model: "codex:test",
+        session_id: id,
+        open_incidents: 0,
+      },
+      [`/v1/sessions/${id}`]: aSession({ id, goal_id: null, task_id: null, status: "idle" }),
+      [`/v1/sessions/${id}/questions`]: [],
+    },
+    box: {
+      ...answers,
+      "/v1/watchdog": { enabled: false, state: "disabled", session_id: null, open_incidents: 0 },
+    },
+  })
+  const user = userEvent.setup({ delay: null })
+  const { location } = renderScreen(
+    <>
+      <HostPicker />
+      <WatchdogPage />
+      <DetailPanels />
+    </>,
+    { route: "/watchdog" },
+  )
+  await user.click(await screen.findByRole("link", { name: "Open session" }))
+  await screen.findByRole("textbox", { name: "Message the agent" })
+  await user.click(screen.getByRole("button", { name: "Host" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: /box/ }))
+  expect(await screen.findByText("Watchdog on box")).toBeTruthy()
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Message the agent" })).toBeNull(),
+  )
+  expect(location.url).not.toContain("session=")
+})
+
+it("keeps an unrelated session panel when the user selects another host", async () => {
+  stubEventSource()
+  const answers = {
+    "/v1/watchdog/incidents": { incidents: [] },
+    "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+    "/v1/watchdog/mutes": { mutes: [] },
+    "/v1/models": [],
+    "/v1/acp-agents": [],
+  }
+  stubHosts({
+    local: {
+      ...answers,
+      "/v1/watchdog": {
+        enabled: true,
+        state: "running",
+        session_id: "watchdog-local",
+        open_incidents: 0,
+      },
+      "/v1/sessions/other": aSession({ id: "other", goal_id: null, task_id: null, status: "idle" }),
+      "/v1/sessions/other/questions": [],
+    },
+    box: { ...answers, "/v1/watchdog": { enabled: false, state: "disabled", open_incidents: 0 } },
+  })
+  const user = userEvent.setup({ delay: null })
+  const { location } = renderScreen(
+    <>
+      <HostPicker />
+      <WatchdogPage />
+      <DetailPanels />
+    </>,
+    { route: "/watchdog?session=other" },
+  )
+  await screen.findByRole("textbox", { name: "Message the agent" })
+  await screen.findByText("Watchdog on local")
+  await user.click(screen.getByRole("button", { name: "Host" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: /box/ }))
+  await screen.findByText("Watchdog on box")
+  expect(screen.getByRole("textbox", { name: "Message the agent" })).toBeTruthy()
+  expect(location.url).toContain("session=other")
 })
