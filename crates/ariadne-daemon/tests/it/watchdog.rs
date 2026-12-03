@@ -773,7 +773,7 @@ async fn concurrent_setting_updates_never_store_an_unlisted_pair() {
     discovery_accepted(&h, &b, "opencode").await;
     for _ in 0..8 {
         h.store
-            .update_watchdog_setting(Some(false), Some("codex-acp:model"), Some("low"))
+            .update_watchdog_setting(Some(false), Some("codex-acp:model"), Some(Some("low")))
             .await
             .unwrap();
         let (model, effort) = tokio::join!(
@@ -850,4 +850,56 @@ async fn watchdog_items_publish_attention_changes_when_they_appear_and_clear() {
             .all(|i| i["id"] != format!("watchdog:{}", row.id))
     );
     pool.close().await;
+}
+
+#[tokio::test]
+async fn null_effort_resets_to_auto_while_an_omitted_effort_stays() {
+    use super::common::acp::{discovery_accepted, script, stub_acp_agent};
+    let agent_dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut discovery = script();
+    discovery["config_options"] = json!([
+        {"id":"model","name":"Model","category":"model","type":"select","currentValue":"model","options":[{"value":"model","name":"Model"}]},
+        {"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"low","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}
+    ]);
+    let agent = stub_acp_agent(agent_dir.path(), discovery);
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            "[[acp_agents]]\nid = \"codex-acp\"\ncommand = [{:?}]\n",
+            agent.bin
+        ),
+    )
+    .unwrap();
+    let h = harness()
+        .home(home.path().to_path_buf())
+        .discover_agents()
+        .await;
+    discovery_accepted(&h, &agent, "codex-acp").await;
+    let _: Value = h
+        .json(
+            put_json(
+                "/v1/watchdog",
+                json!({"model":"codex-acp:model", "effort":"high"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let kept: Value = h
+        .json(
+            put_json("/v1/watchdog", json!({"enabled":false})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(kept["effort"], "high");
+    let cleared: Value = h
+        .json(
+            put_json("/v1/watchdog", json!({"effort":null})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(cleared["effort"], Value::Null);
+    let saved: Value = h.get("/v1/watchdog").await;
+    assert_eq!(saved["effort"], Value::Null);
+    assert_eq!(saved["model"], "codex-acp:model");
 }

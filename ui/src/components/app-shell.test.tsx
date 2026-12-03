@@ -80,6 +80,7 @@ it("ends the navigation with dashboards, and lists Forge beside the other screen
     "Hosts",
     "Skills",
     "Permissions",
+    "Watchdog",
     "Dashboards",
   ])
   expect(screen.getByRole("link", { name: "Forge" }).getAttribute("href")).toBe("/forge")

@@ -10,7 +10,7 @@ import { AttentionBlock } from "./attention-block"
 afterEach(() => forgetHosts())
 
 it.each([false, true])(
-  "keeps a watchdog row readable and dismissible without an Open action (expanded=%s)",
+  "opens a watchdog incident and keeps it dismissible (expanded=%s)",
   async (expanded) => {
     const seen = stubHosts({ local: { "/v1/attention/watchdog%3Aincident/dismiss": {} } })
     const item = {
@@ -44,9 +44,8 @@ it.each([false, true])(
     )
     expect(screen.getByText("Forge fetch failed")).not.toBeNull()
     expect(screen.getByText("Read the incident with the CLI.")).not.toBeNull()
-    expect(screen.queryAllByRole("link")).toHaveLength(0)
-    expect(screen.getAllByRole("button")).toHaveLength(1)
-    expect(attentionTarget(item, new URLSearchParams(), "/goals").canOpen).toBe(false)
+    expect(screen.getByRole("link").getAttribute("href")).toContain("/watchdog")
+    expect(attentionTarget(item, new URLSearchParams(), "/goals").pathname).toBe("/watchdog")
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))
     await waitFor(() =>
       expect(
