@@ -609,6 +609,57 @@ async fn a_restarted_source_reads_the_existing_skip_without_pushing() {
 }
 
 #[tokio::test]
+async fn a_restarted_source_pushes_a_changed_command_of_a_skipped_agent() {
+    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let home = local.launcher.cfg.root.clone();
+    let agent =
+        |command: &str| format!("[[acp_agents]]\nid = \"changed\"\ncommand = [\"{command}\"]\n");
+    std::fs::write(
+        home.join("config.toml"),
+        agent("ariadne-test-missing-command-83742"),
+    )
+    .unwrap();
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the skipped agent in sync", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::InSync && sync.skipped_agents.len() == 1
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+    drop(local);
+    spy.forget();
+    std::fs::write(home.join("config.toml"), agent("sh")).unwrap();
+    let restarted = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(Timeouts {
+            host_sync_retry: RUNS_OUT,
+            host_unanswered: TIMEOUT,
+            host_check: RUNS_OUT / 10,
+            sync_digest_interval: RUNS_OUT / 10,
+            ..Timeouts::default()
+        })
+        .await;
+    restarted.state.hosts.start();
+    eventually(TIMEOUT, "the changed command on the worker", || async {
+        let sync = sync_of(&restarted).await;
+        // The new agent makes the worker wait for a restart.
+        sync.state == SyncState::PendingRestart
+            && sync.skipped_agents.is_empty()
+            && far
+                .launcher
+                .cfg
+                .live_settings()
+                .acp_agents
+                .iter()
+                .any(|agent| agent.id == "changed" && agent.command == ["sh"])
+    })
+    .await;
+    assert_eq!(spy.count("PUT /v1/config/sync"), 1);
+    restarted.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_failed_first_digest_read_still_reports_skips_after_retry() {
     let (_far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
     let home = local.launcher.cfg.root.clone();

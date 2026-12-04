@@ -635,6 +635,17 @@ impl Pushes {
     }
 }
 
+/// Whether the host skipped an agent for a command that `desired` no longer
+/// names.
+fn skips_another_command(status: &ConfigSyncDto, desired: &PortableConfigDto) -> bool {
+    status.skipped_agents.iter().any(|skipped| {
+        desired
+            .acp_agents
+            .iter()
+            .any(|agent| agent.id == skipped.id && agent.command.first() != Some(&skipped.command))
+    })
+}
+
 /// The ranks and the disabled models of this daemon.
 #[derive(Debug, Default, Clone, PartialEq)]
 struct ModelSettings {
@@ -1712,12 +1723,19 @@ impl Pusher<'_> {
         let desired = self.source_config().await;
         let desired = desired?;
         self.config_sent = self.last_config.as_ref() != Some(&desired);
-        let status: ConfigSyncDto = if !self.config_sent {
+        let failed = |e: ClientError| format!("daemon configuration: {e}");
+        let mut status: ConfigSyncDto = if !self.config_sent {
             self.client.get_json("/v1/config/sync").await
         } else {
             self.put_config(&desired).await
         }
-        .map_err(|e| format!("daemon configuration: {e}"))?;
+        .map_err(failed)?;
+        // The digest leaves out commands, so it can agree on a skip of an
+        // older command (041 rule 33).
+        if !self.config_sent && skips_another_command(&status, &desired) {
+            self.config_sent = true;
+            status = self.put_config(&desired).await.map_err(failed)?;
+        }
         self.config_status_received = true;
         self.inner.set_sync(self.index, |sync| {
             sync.skipped_agents = status.skipped_agents.clone()

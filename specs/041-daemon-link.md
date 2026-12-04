@@ -358,6 +358,9 @@ changes them, toward a host that has the part:
       On a new connection, the source reads the configuration status even
       when the digest agrees, so it reports the skipped agents without a
       redundant push (`host_sync::a_restarted_source_reads_the_existing_skip_without_pushing`).
+      If that status names a skipped command that the source no longer
+      names, the source pushes its configuration
+      (`host_sync::a_restarted_source_pushes_a_changed_command_of_a_skipped_agent`).
       A failed first digest scan does not lose that read on its retry
       (`host_sync::a_failed_first_digest_read_still_reports_skips_after_retry`).
       After a status arrives, a failed restart keeps its next transfer as a PUT
