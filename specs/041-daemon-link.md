@@ -195,6 +195,11 @@ changes them, toward a host that has the part:
     A move to a lower position than the cursor holds changes nothing. A
     connection that drops before the replay or the read is done leaves the
     cursor where it was, so the next connection asks again from there.
+    When resume fails, the source discards the held snapshots from the
+    lost replay. A send still under way stays stale until its recovery
+    records the host's current task. An obsolete wait with the same
+    `updated_at` cannot reject that recovery. Frames received during the
+    batched read can establish new holds.
     After the replay or the read, the source clears `host_unreachable` on
     the far tasks of the host, in the same `ready`. An answer of an earlier
     `ready` writes nothing (037 rules 99 and 100).
@@ -518,6 +523,7 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   `::a_frame_before_a_held_send_answer_is_kept`,
   `::a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay`,
   `::a_held_send_stays_stale_across_a_stream_that_did_not_resume`,
+  `::an_evicted_wait_does_not_make_a_recovered_send_stale`,
   `::a_deleted_task_releases_its_hold`,
   `::a_wait_changed_as_the_answer_was_made_is_replayed`,
   `::a_frame_held_during_the_batched_read_holds_the_cursor`,
@@ -592,6 +598,8 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   and `portable_config.rs::changing_only_a_managed_agent_icon_changes_the_sync_digest`.
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.
+  The workflow fixture waits for setup events to reach the bus before host startup.
+  This separates initial digest selection from later event pushes under 037 rule 24.
 - Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval`,
   `::a_repair_after_a_differing_digest_is_read_again_and_holds`,
   `::a_repair_that_does_not_hold_waits_for_the_timed_read`,
