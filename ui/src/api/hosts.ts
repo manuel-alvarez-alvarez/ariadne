@@ -31,7 +31,7 @@ const LOCAL_ROW: HostDto = {
   name: LOCAL_HOST,
   kind: "local",
   status: "ready",
-  sync: { state: "in_sync", missing_repositories: [], skipped_permissions: 0 },
+  sync: { state: "in_sync", missing_repositories: [], skipped_permissions: 0, skipped_agents: [] },
 }
 
 /** How the app reaches one host's row, or why it cannot. */
