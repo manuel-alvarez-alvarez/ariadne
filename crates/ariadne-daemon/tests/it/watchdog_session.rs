@@ -823,3 +823,81 @@ async fn a_failed_watchdog_resume_leaves_no_starting_row() {
         SessionStatus::Exited
     );
 }
+
+#[tokio::test]
+async fn generic_delivery_keeps_a_reopened_location_out_of_the_next_prompt() {
+    let h = harness().scheduler().await;
+    let mut script = super::common::acp::script();
+    script["prompts"] = json!([{"updates":[]}]);
+    h.agent.reprogram(script);
+    let session = enable(&h).await;
+    ready(&h, &session).await;
+    let subject = json!({"type":"location","id":"delivery:1"});
+    let first = h
+        .store
+        .observe_watchdog_incident(
+            "log",
+            &subject,
+            "log:delivery:1",
+            &json!({"message":"first"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    eventually(TIMEOUT, "confirmed generic delivery", async || {
+        reconcile(&h).await;
+        h.store
+            .watchdog_incident(&first.id)
+            .await
+            .unwrap()
+            .told_at
+            .is_some()
+    })
+    .await;
+    h.store
+        .close_watchdog_incidents(&first.fold_key, "cause_ended", None)
+        .await
+        .unwrap();
+    let next = h
+        .store
+        .observe_watchdog_incident(
+            "log",
+            &subject,
+            &first.fold_key,
+            &json!({"message":"repeat"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let other = h
+        .store
+        .observe_watchdog_incident(
+            "api_internal_error",
+            &json!({"type":"location","id":"other"}),
+            "api_internal_error:other",
+            &json!({}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    eventually(TIMEOUT, "delivery of the other location", async || {
+        reconcile(&h).await;
+        h.store
+            .watchdog_incident(&other.id)
+            .await
+            .unwrap()
+            .told_at
+            .is_some()
+    })
+    .await;
+    assert_eq!(
+        h.store.watchdog_incident(&next.id).await.unwrap().told_at,
+        None
+    );
+    assert!(
+        !h.agent
+            .prompts_for(&session.id)
+            .iter()
+            .any(|prompt| prompt.contains(&next.id))
+    );
+}

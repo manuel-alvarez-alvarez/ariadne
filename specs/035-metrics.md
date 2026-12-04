@@ -1,10 +1,11 @@
 ---
 id: metrics
 status: current
-updated: 2026-11-25
+updated: 2026-12-04
 areas: [daemon, store, docs]
 commits: []
 tests:
+  - crates/ariadne-daemon/tests/it/watchdog_incidents.rs
   - crates/ariadne-daemon/tests/it/metrics.rs
   - crates/ariadne-daemon/tests/it/forge_rate_limit.rs
   - crates/ariadne-daemon/tests/it/events.rs
@@ -140,6 +141,7 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 | `ariadne.acp.launch.duration` | histogram | s | `outcome` | the same, from the spawn to the session ready, or to its end before that |
 | `ariadne.forge.poll.duration` | histogram | s | `repo`, `outcome` (`ok`, `rate_limited`, `failed`) | each fetch of a repository's requests |
 | `ariadne.watchdog.incidents` | counter | | `kind` | each new incident (042 rule 26) |
+| `ariadne.watchdog.dropped` | counter | | `kind=log` | each generic record dropped by the full queue (042 rule 95) |
 | `ariadne.watchdog.folds` | counter | | `kind` | each folded observation |
 | `ariadne.watchdog.backstops` | counter | | `kind` | each incident sent to the user at its deadline |
 | `ariadne.watchdog.incidents.open` | gauge | | `kind`, `state` | non-closed incidents on collection |
@@ -175,6 +177,8 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
     and the daemon's ledger code are gone.
 
 ## Acceptance criteria
+
+- Generic queue delivery preserves telemetry and counts overflow: `watchdog_incidents.rs::a_full_generic_queue_keeps_telemetry_and_counts_dropped_records`.
 
 - A finished task counts one ending with its column, model, workflow,
   repository and landing, one lead time, and each status it left with the

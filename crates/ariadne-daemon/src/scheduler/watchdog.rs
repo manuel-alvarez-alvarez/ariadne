@@ -19,6 +19,7 @@ impl super::Scheduler {
     }
 
     async fn watchdog_pass(&mut self) -> anyhow::Result<()> {
+        self.store.close_expired_watchdog_logs().await?;
         let setting = self.store.watchdog_setting().await?;
         crate::attention::questions::items(&self.store, &self.launcher).await?;
         let sessions: Vec<_> = self
@@ -153,10 +154,17 @@ impl super::Scheduler {
                 .await?;
             }
             if self.launcher.acp.owes_turn(&session.id).await == Some(false) {
-                let mut incidents = self
+                let incidents = self
                     .store
                     .watchdog_incidents(Some("open"), None, i64::MAX)
                     .await?;
+                let mut ready = Vec::new();
+                for incident in incidents {
+                    if self.store.watchdog_delivery_ready(&incident.id).await? {
+                        ready.push(incident);
+                    }
+                }
+                let mut incidents = ready;
                 incidents.reverse();
                 incidents.truncate(20);
                 if !incidents.is_empty() {

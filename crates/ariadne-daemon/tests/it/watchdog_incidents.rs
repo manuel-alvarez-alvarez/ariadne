@@ -937,3 +937,233 @@ async fn a_queued_unreachable_update_records_after_a_quick_recovery() {
     .await;
     h.state.hosts.shutdown().await;
 }
+
+#[tokio::test]
+async fn generic_capture_filters_folds_and_honors_mutes_and_the_switch() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let h = harness().await;
+    h.telemetry.capture_watchdog_logs(h.store.clone());
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:model"), None)
+        .await
+        .unwrap();
+    {
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry().with(h.telemetry.log_layer()),
+        );
+        tracing::info!("ordinary information");
+        tracing::warn!(incident = "task_failed", "typed warning");
+        tracing::error!(target:"ariadne_daemon::watchdog", "incident code failure");
+        for _ in 0..2 {
+            tracing::warn!(target:"generic_test", {code.filepath="source.rs", code.lineno=42}, "generic warning");
+        }
+        tracing::error!(target:"generic_end", "last generic record");
+    }
+    h.flush_telemetry().await;
+    eventually(TIMEOUT, "generic writer drain", async || {
+        h.store
+            .watchdog_incidents(None, Some("log"), 100)
+            .await
+            .unwrap()
+            .len()
+            == 2
+    })
+    .await;
+    let rows = h
+        .store
+        .watchdog_incidents(None, Some("log"), 100)
+        .await
+        .unwrap();
+    let row = rows
+        .iter()
+        .find(|r| r.evidence["target"] == "generic_test")
+        .unwrap();
+    assert_eq!(row.count, 2);
+    assert_eq!(row.subject["id"], "source.rs:42");
+    assert!(
+        row.evidence["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("generic warning")
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.evidence["target"] == "generic_end")
+            .unwrap()
+            .subject["id"],
+        "generic_end"
+    );
+    h.store
+        .mute_watchdog_location(row.subject["id"].as_str().unwrap(), "test")
+        .await
+        .unwrap();
+    h.store
+        .observe_watchdog_incident("log", &row.subject, &row.fold_key, &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(h.store.watchdog_incident(&row.id).await.unwrap().count, 2);
+    h.store
+        .update_watchdog_setting(Some(false), None, None)
+        .await
+        .unwrap();
+    assert!(
+        h.store
+            .observe_watchdog_incident(
+                "log",
+                &json!({"type":"location","id":"off"}),
+                "log:off",
+                &json!({})
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn delivery_claims_serialize_refusals_retry_and_restart_holds_without_a_told_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("claims.db");
+    let store = ariadne_store::Store::open(&path).await.unwrap();
+    store
+        .update_watchdog_setting(Some(true), Some("stub:model"), None)
+        .await
+        .unwrap();
+    let row = store
+        .observe_watchdog_incident(
+            "log",
+            &json!({"type":"location","id":"test:1"}),
+            "log:test:1",
+            &json!({}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let ids = vec![row.id.clone()];
+    let competitor = ariadne_store::Store::open(&path).await.unwrap();
+    let (a, b) = tokio::join!(
+        store.claim_watchdog_delivery(&ids),
+        competitor.claim_watchdog_delivery(&ids)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    store.release_watchdog_delivery(&ids).await.unwrap();
+    assert!(store.claim_watchdog_delivery(&ids).await.unwrap());
+    competitor.close().await;
+    store.close().await;
+    let store = ariadne_store::Store::open(&path).await.unwrap();
+    store.recover_watchdog_delivery().await.unwrap();
+    assert!(!store.claim_watchdog_delivery(&ids).await.unwrap());
+    let recovered = store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(recovered.told_at, None);
+    assert_eq!(recovered.deadline_at, row.deadline_at);
+}
+
+#[tokio::test]
+async fn confirmed_delivery_blocks_a_new_row_at_the_same_location_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("confirmed.db");
+    let store = ariadne_store::Store::open(&path).await.unwrap();
+    store
+        .update_watchdog_setting(Some(true), Some("stub:model"), None)
+        .await
+        .unwrap();
+    let subject = json!({"type":"location","id":"test:2"});
+    let row = store
+        .observe_watchdog_incident("log", &subject, "log:test:2", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    let ids = vec![row.id.clone()];
+    assert!(store.claim_watchdog_delivery(&ids).await.unwrap());
+    assert_eq!(
+        store.watchdog_incident(&row.id).await.unwrap().told_at,
+        None
+    );
+    store
+        .decide_watchdog_incident(&row.id, "raised", Some("user action"), Some("inspect"))
+        .await
+        .unwrap();
+    store.tell_watchdog_incidents(&ids).await.unwrap();
+    assert!(
+        store
+            .watchdog_incident(&row.id)
+            .await
+            .unwrap()
+            .told_at
+            .is_some()
+    );
+    assert_eq!(
+        store.watchdog_incident(&row.id).await.unwrap().state,
+        "with_user"
+    );
+    store
+        .close_watchdog_incidents("log:test:2", "cause_ended", None)
+        .await
+        .unwrap();
+    store.close().await;
+    let store = ariadne_store::Store::open(&path).await.unwrap();
+    store.recover_watchdog_delivery().await.unwrap();
+    let next = store
+        .observe_watchdog_incident("log", &subject, "log:test:2", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!store.claim_watchdog_delivery(&[next.id]).await.unwrap());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_full_generic_queue_keeps_telemetry_and_counts_dropped_records() {
+    use ariadne_store::telemetry::{LabelMatcher, MatchOp, NAME_LABEL, TimeRange};
+    use tracing_subscriber::layer::SubscriberExt;
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:model"), None)
+        .await
+        .unwrap();
+    h.telemetry.capture_watchdog_logs(h.store.clone());
+    // Synchronous flushing holds the writer's only runtime thread at this seam.
+    for _ in 0..11 {
+        {
+            let _guard = tracing::subscriber::set_default(
+                tracing_subscriber::registry().with(h.telemetry.log_layer()),
+            );
+            for _ in 0..100 {
+                tracing::warn!(target:"queue_capacity", "queue record");
+            }
+        }
+        h.telemetry.flush();
+    }
+    let series = h
+        .telemetry_store
+        .list_series(&[LabelMatcher::new(
+            NAME_LABEL,
+            MatchOp::Eq,
+            "ariadne.watchdog.dropped",
+        )])
+        .await
+        .unwrap();
+    let dropped = series.iter().find(|s| s.labels["kind"] == "log").unwrap();
+    let samples = h
+        .telemetry_store
+        .read_samples(
+            &dropped.id,
+            TimeRange {
+                since: "1970-01-01T00:00:00.000Z".into(),
+                until: "2999-01-01T00:00:00.000Z".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(samples.last().unwrap().value, 76.0);
+    let logs: ariadne_api::logs::LogSnapshotResponse = h.get("/v1/logs?tail=100000").await;
+    assert_eq!(logs.lines.len(), 1100);
+    eventually(TIMEOUT, "all queued records", async || {
+        h.store
+            .watchdog_incidents(None, Some("log"), 100)
+            .await
+            .unwrap()
+            .first()
+            .is_some_and(|r| r.count == 1024)
+    })
+    .await;
+}

@@ -5540,6 +5540,38 @@ fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
 /// switch carries the seat brief ahead of it; a slash command the agent
 /// offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
+    if let Some(delivery @ Delivery::Watchdog(ids, _)) = &prompt.delivery
+        && !rpc
+            .sink
+            .runtime
+            .inner
+            .store
+            .claim_watchdog_delivery(ids)
+            .await?
+    {
+        rpc.sink.runtime.dequeue_message(
+            &rpc.sink.session_id,
+            &rpc.sink.launch_id,
+            &delivery.key(),
+        );
+        return Ok(());
+    }
+    let result = prompt_once_inner(rpc, session_id, prompt).await;
+    if result.is_err()
+        && !rpc.in_flight.writes.written()
+        && let Some(Delivery::Watchdog(ids, _)) = &prompt.delivery
+    {
+        rpc.sink
+            .runtime
+            .inner
+            .store
+            .release_watchdog_delivery(ids)
+            .await?;
+    }
+    result
+}
+
+async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
     let full = match rpc.brief.take_if(|_| !command) {

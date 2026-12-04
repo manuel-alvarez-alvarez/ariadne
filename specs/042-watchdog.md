@@ -823,7 +823,12 @@ the watchdog acts only on its own daemon (rule 51).
     folds. The daemon also keeps the last `told_at` of each location, and
     tells no row of that location before one hour after it. So two tells of
     one location are one hour apart at least, however late a tell went
-    out.
+    out. Task 9b owns the shared store guard and its delivery integration.
+    A persistent claim serializes concurrent submissions for each location.
+    An explicit refusal releases the claim immediately.
+    An uncertain submission keeps its claim across restart.
+    Recovery blocks its location for one hour from recovery detection.
+    This hold changes neither `told_at` nor the existing user-attention deadline.
 ### Mute tool (task 9c)
 
 97. `mute_location` takes a `location` of a `log` row and a `reason`. It
@@ -1121,11 +1126,13 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 9b: Log capture and hourly delivery limit
 
-- Rules 94 and 95: `watchdog_incidents.rs::a_warning_line_is_an_incident_folded_by_its_location` (unbuilt),
-  `::a_typed_or_watchdog_line_is_not_caught_again` (unbuilt)
-  and `::a_full_queue_drops_and_counts_the_line` (unbuilt).
-- Rule 96: `watchdog_incidents.rs::a_location_is_told_once_in_one_hour` (unbuilt)
-  and `::a_late_tell_starts_the_hour_at_the_tell` (unbuilt).
+- Rules 94, 95 and 98: `watchdog_incidents.rs::generic_capture_filters_folds_and_honors_mutes_and_the_switch`.
+- Rule 95: `watchdog_incidents.rs::a_full_generic_queue_keeps_telemetry_and_counts_dropped_records`.
+- Rule 96: `watchdog_session.rs::generic_delivery_keeps_a_reopened_location_out_of_the_next_prompt`,
+  `ariadne-store/src/watchdog.rs::generic_log_tests::log_closure_uses_delivery_or_undelivered_user_raise_time`,
+  `::an_expired_location_hold_allows_a_new_claim`,
+  `watchdog_incidents.rs::delivery_claims_serialize_refusals_retry_and_restart_holds_without_a_told_mark`
+  and `::confirmed_delivery_blocks_a_new_row_at_the_same_location_after_restart`.
 
 ### Task 9c: Mute tool
 
