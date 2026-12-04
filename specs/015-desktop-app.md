@@ -623,8 +623,9 @@ Out: the daemon endpoints themselves (012).
     shows hosts on rows, and names none under one selected host.
 30b. A model's row merges the selected hosts' copies. Its `rank` and `enabled`
     are `local`'s where `local` lists the model, else the first host's that
-    does. Until `local`'s catalog answers, a row shows a Skeleton for both and
-    the Rank and Available filters are disabled (rule 113). An Efforts column lists the efforts of every host that offers the
+    does. Until `local`'s catalog answers, a row shows a Skeleton for both, is
+    not muted for a switch that is off, and the Rank and Available filters are
+    disabled (rule 113). An Efforts column lists the efforts of every host that offers the
     model and marks the default one "(default)". Where several hosts are
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
@@ -693,7 +694,9 @@ Out: the daemon endpoints themselves (012).
     “writes to local alone, for a model only a remote host offers” and
     “says the daemon's refusal, and keeps the selection”,
     “shows a Skeleton, not a host's rank and switch, while local's catalog loads” and
-    “filters on no rank or switch while local's catalog loads”; the merge itself in
+    “filters on no rank or switch while local's catalog loads”,
+    “mutes no row for a host's %s switch while local's catalog loads” and
+    “mutes a row local turned off once its catalog answers”; the merge itself in
     `ui/src/features/models/merge-models.test.ts`:
     “takes the rank and the switch of local where local lists the model”,
     “says which host differs from local, and in what” and

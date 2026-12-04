@@ -557,7 +557,7 @@ function ModelRow({
     <TableRow
       className={cn(
         checked ? "bg-muted" : "bg-background",
-        !model.enabled && "text-muted-foreground",
+        !valuesPending && !model.enabled && "text-muted-foreground",
       )}
     >
       <TableCell>

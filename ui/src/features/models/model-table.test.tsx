@@ -146,6 +146,35 @@ it("shows a Skeleton, not a host's rank and switch, while local's catalog loads"
   expect(screen.queryByRole("switch")).toBeNull()
 })
 
+it.each([
+  ["off", false],
+  ["on", true],
+])("mutes no row for a host's %s switch while local's catalog loads", (_state, enabled) => {
+  table({
+    hosts: ["box"],
+    models: [{ ...aModel({ id: ALPHA, enabled }), host: "box" }],
+    localLoading: true,
+  })
+
+  expect((screen.getByText(ALPHA).closest("tr") as HTMLElement).className).not.toContain(
+    "text-muted-foreground",
+  )
+})
+
+it("mutes a row local turned off once its catalog answers", () => {
+  table({
+    hosts: ["box"],
+    models: [
+      { ...aModel({ id: ALPHA, enabled: true }), host: "box" },
+      { ...aModel({ id: ALPHA, enabled: false }), host: "local" },
+    ],
+  })
+
+  expect((screen.getByText(ALPHA).closest("tr") as HTMLElement).className).toContain(
+    "text-muted-foreground",
+  )
+})
+
 it("filters on no rank or switch while local's catalog loads", () => {
   table({ localLoading: true })
 
