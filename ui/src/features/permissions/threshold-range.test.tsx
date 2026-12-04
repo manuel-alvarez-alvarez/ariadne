@@ -117,14 +117,29 @@ it("formats an input to four decimals on first render, after a drag, and after a
   // The slider reads its control's styles on mount. Pin the horizontal
   // offsets too: jsdom's default computed border widths vary by version.
   const readStyle = window.getComputedStyle.bind(window)
-  vi.stubGlobal("getComputedStyle", (element: Element) =>
-    Object.assign(readStyle(element), {
-      borderInlineStartWidth: "0px",
-      borderInlineEndWidth: "0px",
-      paddingInlineStart: "0px",
-      paddingInlineEnd: "0px",
-    }),
-  )
+  const pinnedOffsets: Record<string, string> = {
+    borderInlineStartWidth: "0px",
+    borderInlineEndWidth: "0px",
+    paddingInlineStart: "0px",
+    paddingInlineEnd: "0px",
+    "border-inline-start-width": "0px",
+    "border-inline-end-width": "0px",
+    "padding-inline-start": "0px",
+    "padding-inline-end": "0px",
+  }
+  vi.stubGlobal("getComputedStyle", (element: Element, pseudo?: string | null) => {
+    const style = readStyle(element, pseudo)
+    return new Proxy(style, {
+      get(target, prop) {
+        if (prop === "getPropertyValue") {
+          return (name: string) => pinnedOffsets[name] ?? target.getPropertyValue(name)
+        }
+        if (typeof prop === "string" && prop in pinnedOffsets) return pinnedOffsets[prop]
+        const value = Reflect.get(target, prop, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+  })
   render(<ThresholdRange allowThreshold={0.3} denyThreshold={0.8} mutate={mutate} />)
 
   const allow = screen.getByRole("spinbutton", { name: "Allow threshold" }) as HTMLInputElement
