@@ -4208,6 +4208,7 @@ export interface components {
         ConfigSyncDto: {
             configuration: components["schemas"]["PortableConfigDto"];
             error?: string | null;
+            skipped_agents?: components["schemas"]["SkippedAgentDto"][];
             state: components["schemas"]["SyncState"];
         };
         ConfigValueDto: {
@@ -5231,6 +5232,7 @@ export interface components {
              *     repository on the host. Nothing is registered for them.
              */
             missing_repositories: components["schemas"]["MissingRepositoryDto"][];
+            skipped_agents?: components["schemas"]["SkippedAgentDto"][];
             /**
              * Format: int32
              * @description How many local learned permissions are not pushed, because the host
@@ -6514,6 +6516,11 @@ export interface components {
          * @enum {string}
          */
         SkillSeat: "watchdog" | "orchestrator" | "task" | "pull_request";
+        /** @description An agent whose command is unavailable on the worker. */
+        SkippedAgentDto: {
+            command: string;
+            id: string;
+        };
         /** @description Durable source identity. Connection aliases and tunnel addresses are not identities. */
         SourceGoalReference: {
             daemon_id: string;

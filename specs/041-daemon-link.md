@@ -349,9 +349,30 @@ changes them, toward a host that has the part:
       those by design (037 rule 65), so a digest with them would push again
       for ever. A host edit of a managed value, for example a flag list
       written with `PUT /v1/agents/{id}`, changes the digest. The host keeps
-      the agent ids and the flag ids of the last accepted body in
-      `portable-managed.json` beside `portable-config.json`. A host that
+      the applied agent ids, flag ids and skipped agent metadata of the last
+      accepted body in `portable-managed.json` beside `portable-config.json`. A host that
       has accepted no body has no `config` key, so the source pushes it.
+      For each skipped agent, the host keeps its id, command and icon in
+      sync metadata. While the command is absent from PATH, the digest
+      includes its id and icon while the host has no mapping for that id.
+      Once the command is available or the host has a mapping, the host
+      omits it from the digest, so the next digest read pushes the agent
+      (`host_sync::installing_a_command_makes_source_sync_the_skipped_agent`,
+      `host_sync::a_worker_mapping_clears_a_skip_after_restart`). A status
+      read excludes skipped agents that now have a live worker mapping.
+      On a new connection, the source reads the configuration status even
+      when the digest agrees, so it reports the skipped agents without a
+      redundant push (`host_sync::a_restarted_source_reads_the_existing_skip_without_pushing`).
+      If that status names a skipped command that the source no longer
+      names, the source pushes its configuration
+      (`host_sync::a_restarted_source_pushes_a_changed_command_of_a_skipped_agent`).
+      It also pushes where the command of a skipped agent now holds an
+      explicit path, so the host refuses it (037 rule 65,
+      `host_sync::a_restarted_source_fails_on_a_path_added_to_a_skipped_agent`).
+      A failed first digest scan does not lose that read on its retry
+      (`host_sync::a_failed_first_digest_read_still_reports_skips_after_retry`).
+      After a status arrives, a failed restart keeps its next transfer as a PUT
+      (`host_sync::a_failed_restart_is_retried_after_a_digest_read`).
     A digest is the lowercase hex SHA-256 of the canonical JSON of those
     fields: object keys sorted, no white space. `digest` is the SHA-256 of
     the keys and digests in key order.

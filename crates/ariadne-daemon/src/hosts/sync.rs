@@ -46,6 +46,7 @@ use crate::bus::BusEvent;
 use crate::http::convert::{
     dashboard_dto, learned_permission_dto, repository_dto, skill_dto, workflow_dto,
 };
+use crate::portable::machine_path;
 
 /// The longest wait between two tries of one push.
 const BACKOFF_CAP: Duration = Duration::from_secs(60);
@@ -635,6 +636,18 @@ impl Pushes {
     }
 }
 
+/// Whether a skip of the host no longer answers `desired`: the agent names
+/// another executable, or a path that needs a worker mapping (037 rule 65).
+fn skip_is_stale(status: &ConfigSyncDto, desired: &PortableConfigDto) -> bool {
+    status.skipped_agents.iter().any(|skipped| {
+        desired.acp_agents.iter().any(|agent| {
+            agent.id == skipped.id
+                && (agent.command.first() != Some(&skipped.command)
+                    || agent.command.iter().any(|arg| machine_path(arg)))
+        })
+    })
+}
+
 /// The ranks and the disabled models of this daemon.
 #[derive(Debug, Default, Clone, PartialEq)]
 struct ModelSettings {
@@ -657,6 +670,8 @@ struct Pusher<'a> {
     /// every step of an install, which changes no choice.
     last_ai: Option<AiChoice>,
     last_config: Option<PortableConfigDto>,
+    /// Whether this connection has received a configuration status.
+    config_status_received: bool,
     /// The tunnel switch the host last took.
     last_tunnel: Option<bool>,
     /// The model ranks and disabled models the host last took.
@@ -752,6 +767,7 @@ impl<'a> Pusher<'a> {
             registered: Vec::new(),
             last_ai: None,
             last_config: None,
+            config_status_received: false,
             last_tunnel: None,
             models_sent,
             models_known,
@@ -1165,15 +1181,22 @@ impl Pusher<'_> {
             pushes.push(Push::Ai(choice));
         }
         // A configuration that cannot be read is pushed, so its failure shows.
+        let read_status = !self.config_status_received;
         let config_differs = match self.source_config().await {
-            Ok(desired) => differs("config", &digest::config(&desired)),
+            Ok(desired) => {
+                let different = differs("config", &digest::config(&desired));
+                if read_status && !different {
+                    self.last_config = Some(desired);
+                }
+                different
+            }
             Err(_) => true,
         };
         if config_differs {
             self.last_config = None;
         }
         // A restart that waits is read with each digest (041 rule 39).
-        if config_differs || self.pending_restart {
+        if config_differs || self.pending_restart || read_status {
             pushes.push(Push::Config);
         }
         Ok(Some(pushes))
@@ -1702,12 +1725,23 @@ impl Pusher<'_> {
         let desired = self.source_config().await;
         let desired = desired?;
         self.config_sent = self.last_config.as_ref() != Some(&desired);
-        let status: ConfigSyncDto = if !self.config_sent {
+        let failed = |e: ClientError| format!("daemon configuration: {e}");
+        let mut status: ConfigSyncDto = if !self.config_sent {
             self.client.get_json("/v1/config/sync").await
         } else {
             self.put_config(&desired).await
         }
-        .map_err(|e| format!("daemon configuration: {e}"))?;
+        .map_err(failed)?;
+        // The digest leaves out commands, so it can agree on a skip of an
+        // older command (041 rule 33).
+        if !self.config_sent && skip_is_stale(&status, &desired) {
+            self.config_sent = true;
+            status = self.put_config(&desired).await.map_err(failed)?;
+        }
+        self.config_status_received = true;
+        self.inner.set_sync(self.index, |sync| {
+            sync.skipped_agents = status.skipped_agents.clone()
+        });
         self.pending_restart = status.state == SyncState::PendingRestart;
         if status.state == SyncState::Failed {
             self.last_config = None;

@@ -240,6 +240,8 @@ pub struct HostSyncDto {
     /// How many local learned permissions are not pushed, because the host
     /// has no checkout of their repository.
     pub skipped_permissions: u32,
+    #[serde(default)]
+    pub skipped_agents: Vec<SkippedAgentDto>,
 }
 
 impl HostSyncDto {
@@ -250,6 +252,7 @@ impl HostSyncDto {
             error: None,
             missing_repositories: Vec::new(),
             skipped_permissions: 0,
+            skipped_agents: Vec::new(),
         }
     }
 }
@@ -458,12 +461,21 @@ pub struct SyncDigestDto {
     pub items: std::collections::BTreeMap<String, String>,
 }
 
+/// An agent whose command is unavailable on the worker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SkippedAgentDto {
+    pub id: String,
+    pub command: String,
+}
+
 /// The worker's effective live settings and pending registry changes.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ConfigSyncDto {
     pub state: SyncState,
     pub error: Option<String>,
     pub configuration: PortableConfigDto,
+    #[serde(default)]
+    pub skipped_agents: Vec<SkippedAgentDto>,
 }
 
 /// Programs required on the worker. Git is always required when this section is present.
