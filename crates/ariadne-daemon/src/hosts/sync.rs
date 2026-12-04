@@ -580,7 +580,7 @@ impl Pushes {
     }
 
     fn fail(&mut self, pusher: &Pusher<'_>, push: Push, error: String) {
-        warn!(host = %pusher.inner.cfg.hosts[pusher.index].0, %error, "host sync failed");
+        warn!(incident="host_sync_failed", host = %pusher.inner.cfg.hosts[pusher.index].0, %error, "host sync failed");
         self.supersede(&push);
         self.failed.push((push, error));
     }
@@ -784,6 +784,7 @@ impl Pusher<'_> {
                     pushes.queue.push_back(Push::Config);
                 }
             }
+            Change::Models => self.models_tick(pushes).await,
             Change::Skills(names) => {
                 for name in names {
                     let skill = match self.inner.store.get_skill(&name).await {

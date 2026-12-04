@@ -17,7 +17,7 @@ import { PlusIcon, Undo2Icon, XIcon } from "lucide-react"
 import { useEffect } from "react"
 import { useFieldArray, useForm } from "react-hook-form"
 import { toast } from "sonner"
-import type { AgentConfigDto, Host } from "@/api"
+import { type AgentConfigDto, type Host, LOCAL_HOST } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -48,19 +48,19 @@ export function AgentFlagsDialog({
   open,
   onOpenChange,
   config,
-  host,
+  hosts,
   showHost = false,
 }: {
-  /** Name the host in the title and the toast: more than one host is selected. */
+  /** Name `local` in the title and the toast: more than one host is selected. */
   showHost?: boolean
-  /** The host whose agent is edited: the write goes to its daemon. */
-  host: Host
+  /** The hosts the screen reads, `local` among them: the lists a save refetches. The write goes to `local`. */
+  hosts: readonly Host[]
   open: boolean
   onOpenChange: (open: boolean) => void
   /** The agent being edited, or null while the dialog has never been opened. */
   config: AgentConfigDto | null
 }) {
-  const updateConfig = useUpdateAgentConfig(host)
+  const updateConfig = useUpdateAgentConfig(hosts)
 
   const form = useForm<AgentFlagsFormValues>({
     resolver: zodResolver(agentFlagsSchema),
@@ -84,7 +84,7 @@ export function AgentFlagsDialog({
   const at = showHost ? (
     <>
       {" "}
-      on <HostLabel host={host} />
+      on <HostLabel host={LOCAL_HOST} />
     </>
   ) : null
 

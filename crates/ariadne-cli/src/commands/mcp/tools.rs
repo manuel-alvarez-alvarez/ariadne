@@ -429,6 +429,12 @@ struct SendSession {
     incident_id: Option<String>,
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
+struct SendSource {
+    task_id: String,
+    body: String,
+    incident_id: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 struct RelaunchSession {
     session_id: String,
     incident_id: Option<String>,
@@ -439,6 +445,10 @@ struct ListIncidents {
     kind: Option<String>,
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct WriteNotes {
+    body: String,
+}
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct AnswerQuestion {
     session_id: String,
@@ -460,6 +470,23 @@ struct AnswerPermission {
 
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
+    #[tool(description = "Read the watchdog notes.")]
+    async fn read_notes(&self) -> Result<CallToolResult, McpError> {
+        json_result(self.get::<serde_json::Value>("/v1/watchdog/notes").await?)
+    }
+
+    #[tool(description = "Replace the watchdog notes with the supplied body.")]
+    async fn write_notes(
+        &self,
+        Parameters(req): Parameters<WriteNotes>,
+    ) -> Result<CallToolResult, McpError> {
+        let value: serde_json::Value = self
+            .client
+            .put_json("/v1/watchdog/notes", &serde_json::json!({"body": req.body}))
+            .await
+            .map_err(super::to_mcp_err)?;
+        json_result(value)
+    }
     #[tool(
         description = "Answer an open question. The orchestrator can answer only a question routed to its session."
     )]
@@ -559,6 +586,21 @@ impl AriadneMcp {
             self.post(
                 &format!("/v1/watchdog/sessions/{}/send", req.session_id),
                 &serde_json::json!({"body":req.body,"incident_id":req.incident_id}),
+            )
+            .await?,
+        )
+    }
+    #[tool(
+        description = "Send text to the orchestrator of the source goal of a task of this host. The recipient cannot reply."
+    )]
+    async fn send_to_source(
+        &self,
+        Parameters(req): Parameters<SendSource>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.post(
+                "/v1/watchdog/source-posts",
+                &serde_json::json!({"task_id":req.task_id,"body":req.body,"incident_id":req.incident_id}),
             )
             .await?,
         )
@@ -2965,6 +3007,30 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn the_notes_tools_read_and_replace_the_body() {
+        let (endpoint, seen) = recording_daemon().await;
+        let mcp = server_at(
+            McpSeat::Watchdog,
+            Client::resolve(Some(&endpoint), None).with_session("watchdog"),
+        );
+        mcp.read_notes().await.unwrap();
+        mcp.write_notes(Parameters(WriteNotes {
+            body: "Remember".into(),
+        }))
+        .await
+        .unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].method, "GET");
+        assert_eq!(seen[0].path, "/v1/watchdog/notes");
+        assert_eq!(seen[1].method, "PUT");
+        assert_eq!(seen[1].path, "/v1/watchdog/notes");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(),
+            serde_json::json!({"body":"Remember"})
+        );
+    }
+
+    #[tokio::test]
     async fn each_watchdog_tool_calls_its_route() {
         let (endpoint, seen) = recording_daemon().await;
         let mcp = server_at(
@@ -2998,6 +3064,13 @@ mod tests {
         .unwrap();
         mcp.send_to_session(Parameters(SendSession {
             session_id: "session".into(),
+            body: "Continue".into(),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
+        mcp.send_to_source(Parameters(SendSource {
+            task_id: "task".into(),
             body: "Continue".into(),
             incident_id: Some("incident".into()),
         }))
@@ -3069,6 +3142,7 @@ mod tests {
                 "/v1/watchdog/incidents/incident/resolve",
                 "/v1/watchdog/incidents/incident/raise",
                 "/v1/watchdog/sessions/session/send",
+                "/v1/watchdog/source-posts",
                 "/v1/watchdog/sessions/session/relaunch",
                 "/v1/watchdog/sessions/session/switch",
                 "/v1/watchdog/tasks/task/fail",

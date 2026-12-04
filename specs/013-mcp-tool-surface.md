@@ -78,8 +78,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    `PullRequestKeeper` and `Watchdog`.
    - **watchdog**: `get_task`, `get_session`, `list_incidents`, `get_incident`,
      `resolve_incident`, `raise_user_item`, `send_to_session`,
-     `relaunch_session`, `switch_session`, `fail_task`, `retry_task` and
-     `cancel_task`, with the routes and fields of 042 rules 45 and 46a.
+     `send_to_source`, `relaunch_session`, `switch_session`, `fail_task`,
+     `retry_task` and `cancel_task`, `read_notes` and `write_notes`, with the routes and fields of
+     042 rules 19, 45, 46a and 59.
      It also lists `answer_question`, `route_question` and `answer_permission` (042 rules 70 to 84).
      Later tasks add the other tools assigned to them in 042 rule 42.
    - **orchestrator**: `answer_question` for a question routed to this session (042 rule 75), `get_task`, `create_task` (staffing the task with

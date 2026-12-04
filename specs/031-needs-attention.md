@@ -1,7 +1,7 @@
 ---
 id: needs-attention
 status: current
-updated: 2026-11-28
+updated: 2026-12-03
 areas: [api, daemon, cli, store, ui]
 commits: []
 tests:
@@ -461,7 +461,7 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     `crate::attention::collect`; nothing about the route or the DTO
     changes to add one. `agent_requests`, `goal_done` and `pull_requests`
     are complete producers, below. The `watchdog` producer is complete
-    under 042 rules 15 to 17.
+    under 042 rules 15 to 17 and 69.
 
 11. The session producer (`crate::attention::agent_requests`) raises one
     item for a live session whose work is active and whose attention reason
@@ -995,6 +995,12 @@ proves the item needs no idle orchestrator.
   `::comment_evidence_behind_the_live_head_raises_no_readiness_item`,
   `::a_failed_refresh_at_the_same_head_raises_no_readiness_item`,
   `::a_ready_claim_on_a_request_no_task_keeps_raises_no_readiness_item`).
+- A failed route read withdraws readiness, and recovery restores it. A successful
+  route read with blocked mergeability also withdraws readiness. These tests
+  select the request’s readiness item; unrelated planning items do not satisfy
+  the readiness assertion or prevent its withdrawal.
+  (`kept_requests.rs::a_route_level_read_failure_withdraws_the_readiness_item_and_its_recovery_restores_it`,
+  `::a_successful_route_level_read_withdraws_readiness_when_mergeability_is_blocked`).
 - No posted review raises `waiting_user` on the
   session any more, so neither shows a row, a toast or a badge increment
   of its own on either client, even once the agent that carried the flag

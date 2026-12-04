@@ -1,7 +1,7 @@
 ---
 id: install-service-and-release
 status: current
-updated: 2026-12-02
+updated: 2026-12-03
 areas: [cli, daemon, install, scripts, store, workflows]
 commits: [affda30b, 7ac6b2e3, 60905e41, b0ab8333, 1bbd6251, d5d971a5, 03f9c8b7]
 tests:
@@ -146,6 +146,8 @@ Out: what the daemon does once running (009, 012).
    `scripts/github-settings.sh apply` writes only managed fields. `verify`
    reads and reports differences. The `PR title` workflow validates every
    title, edits included, with `scripts/check-commit-subject.sh`.
+   It uses `pull_request_target`, so a conflicted pull request and a CI skip annotation do not suppress it. It runs with read-only contents permission, checks out only
+   the base SHA, and disables credential persistence.
    Release-please titles its PR `chore: release X.Y.Z`.
 9. The schema is one squashed init migration, `0001`. A database whose
    `_sqlx_migrations` records a version or a checksum this release does not

@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-03
+updated: 2026-12-04
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -593,17 +593,117 @@ Out: the daemon endpoints themselves (012).
     held ⌘ chords (⌘K, ⌘,) are not: they fire from a field or a session's
     console too, the same as every browser's own ⌘K, but neither fires
     while a dialog or a menu is up.
-30. The agents screen has one tab per registry agent from `GET /v1/agents`,
-    in the daemon's order, named by its agent id. Each tab holds that agent's
-    extra flags and the models of the catalog whose `agent_id` is that agent.
-    A flag edit replaces the list whole through `PUT /v1/agents/{id}`. A
-    Refresh control beside the tabs calls `POST /v1/acp-agents/refresh` once,
-    which reprobes every registry agent and picks up one installed since the
-    daemon started; on its answer the agent configs, the ACP agents and the
-    models are all reloaded, since a rediscovered agent can move any of the
-    three. The control shows a pending state while the call runs, and a
-    failed call is toasted, leaving the screen as it was. Its tooltip also
-    says how many models are turned off; each tab keeps its own model count.
+30. The agents screen has one tab per agent of the selected hosts, named by its
+    agent id: every agent that `GET /v1/agents` or `GET /v1/acp-agents` reports
+    on any of them, the configs first in the daemons' order. A tab is every
+    selected host at once, with no switcher chip per host, and `local` is read
+    beside the selected hosts, since it owns the flags, the rank and the switch
+    of every agent (037). Each tab holds the agent's extra flags and the
+    models of the catalog whose `agent_id` is that agent, one row for each
+    model `id`. The flags shown are `local`'s where it lists the agent, else
+    the first selected host's, and a Skeleton stands for them, and disables
+    Edit flags, until `local`'s agents answer (rule 113). A flag edit replaces the list whole through
+    `PUT /v1/agents/{id}` on `local`, even for an agent only a remote host
+    reports, and the dialog and the toast name `local` while several hosts are
+    selected. A host whose flags are not `local`'s yet is named beside them,
+    "not yet matching local on" its `HostLabel`. The screen shows `HostSync`
+    under the tabs while a named host exists. A Refresh control beside the tabs
+    calls `POST /v1/acp-agents/refresh` once on each selected host, which
+    reprobes every registry agent and picks up one installed since the daemon
+    started; on its answer the agent configs, the ACP agents and the models are
+    all reloaded, since a rediscovered agent can move any of the three. The
+    control shows a pending state while the call runs, and a failed call is
+    toasted, leaving the screen as it was. Its tooltip also says how many
+    models are turned off, over the selected hosts and once every one has
+    answered; each tab keeps its own model count, one for each model `id`.
+30a. A tab's header lists what each selected host's discovery made of the
+    agent, from `GET /v1/acp-agents`: `ready`, with a badge for each degraded
+    capability (`no_efforts`, `no_restart_resume`), or `rejected` with its
+    `rejection_reason`. Each line names its host with `HostLabel` where rule 74
+    shows hosts on rows, and names none under one selected host.
+30b. A model's row merges the selected hosts' copies. Its `rank` and `enabled`
+    are `local`'s where `local` lists the model, else the first host's that
+    does. Until `local`'s catalog answers, a row shows a Skeleton for both, is
+    not muted for a switch that is off, and the Rank and Available filters are
+    disabled (rule 113). An Efforts column lists the efforts of every host that offers the
+    model and marks the default one "(default)". Where several hosts are
+    selected, a Hosts column shows a `HostLabel` for each host that offers the
+    model, and says "rank differs from local", "available differs from local"
+    or both beside a host whose copy is not `local`'s yet. A model `local` does
+    not list has no difference to show.
+30c. A filter bar above the table narrows its rows on the client: a text search
+    over the id and the description, Rank (All, Frontier, Balanced, Fast, Local,
+    Unranked), Available (All, Available, Off) and, where several hosts are
+    selected, Host. Every control must agree for a row to stay. Clear filters
+    shows while one is on and resets them all, and the table says no model
+    matches when the filters leave none.
+30d. A leading checkbox column selects rows. A row's checkbox is named
+    "Select <model id>". A Shift-click selects every row between the last one
+    clicked and the one clicked, among the rows the filters show. The header
+    checkbox, "Select all models", is checked, indeterminate or unchecked for
+    the rows the filters show, and a click selects or lets go of all of them.
+    A row a filter hides is let go. The selection belongs to the open tab and
+    ends when the tab changes.
+30e. Selecting a row shows a bulk bar with the count of selected models, a
+    Rank control (Frontier, Balanced, Fast, Local, Unranked), Turn on and Turn
+    off for Available, and Clear. The bar writes one
+    `PUT /v1/models/batch` to `local` with an entry for each selected model in
+    row order: `rank` as its lowercase word or `null`, or `enabled`. A single
+    row's switch and rank write `PUT /v1/models/enabled` and
+    `PUT /v1/models/rank` to `local` the same way, for a model only a remote
+    host offers too. Each answer is written into the cached model list of every
+    host read, so a control does not flicker back, and only `local`'s list is
+    refetched. An outcome is toasted, and a refusal is toasted with the
+    daemon's message, `409` for a switch that would leave no model on
+    included, and leaves the selection as it was.
+    Tests in `ui/src/features/agents/agents-hosts.test.tsx`:
+    “makes one tab and one row of an agent and a model two hosts share, with no switcher chips”,
+    “keeps the tab an agent has on a host that lists it only through its ACP discovery”,
+    “shows what each host's discovery made of the agent, each host by its pill”,
+    “says a host rejected the agent, and why”,
+    “names no host in the ACP status where one host is selected”,
+    “shows the sync of every named host under the tabs”,
+    “names local in the flags dialog and writes the list to local, for an agent only a host lists”,
+    “names the hosts that offer a model in its Hosts column”,
+    “writes a switch to local, whichever host the row came from”,
+    “keeps the rank of a model only a remote host offers where it was picked, with no flicker”,
+    “keeps the models selected on a tab only until the tab changes”,
+    “holds back a host's rank and switch until local's catalog answers”,
+    “holds back a host's flags until local's agents answer, and offers no edit meanwhile” and
+    “toasts a model switched, and a rank the daemon refuses”;
+    in `ui/src/features/models/model-table.test.tsx`:
+    “shows the efforts of a model and marks the default one”,
+    “has no Hosts column where one host is read”,
+    “has a Hosts column where several hosts are read”,
+    “names the host whose rank is not local's yet”,
+    “narrows the rows by text over the id and the description”,
+    “narrows the rows by rank, unranked included”,
+    “narrows the rows by whether they are available”,
+    “narrows the rows by host over several hosts”,
+    “clears every filter at once, and offers that only while one is on”,
+    “shows the bulk bar with the count only while a row is selected”,
+    “selects the rows from the last one clicked to a Shift-clicked one, among the rows shown”,
+    “ranges only over the rows the filters show”,
+    “shows the header checkbox unchecked, indeterminate or checked for the rows shown”,
+    “selects only the rows the filters show with the header checkbox”,
+    “lets go of a row a filter hides”,
+    “clears the selection with Clear”,
+    “ranks every selected model in one batch, in the order of the rows”,
+    “clears the rank of the selected models with Unranked, sending null”,
+    “turns the selected models on and off, and says how many”,
+    “writes to local alone, for a model only a remote host offers” and
+    “says the daemon's refusal, and keeps the selection”,
+    “shows a Skeleton, not a host's rank and switch, while local's catalog loads” and
+    “filters on no rank or switch while local's catalog loads”,
+    “mutes no row for a host's %s switch while local's catalog loads” and
+    “mutes a row local turned off once its catalog answers”; the merge itself in
+    `ui/src/features/models/merge-models.test.ts`:
+    “takes the rank and the switch of local where local lists the model”,
+    “says which host differs from local, and in what” and
+    “joins the efforts of the hosts and keeps the default one marked”; the
+    page over a batch in `ui/src/features/agents/agents-page.test.tsx`:
+    “turns the selected models off through one batch write, and shows the answer in the rows” and
+    “says the daemon's refusal of a batch, and leaves the rows selected”.
 31. A session panel shows a reported context window as `<used> / <size>`,
     using the compact spelling of token figures, beside a 4rem meter of how
     much of it is used. It shows no context fact before the agent reports
@@ -618,7 +718,7 @@ Out: the daemon endpoints themselves (012).
 33. Beside each model's switch, a picker shows its `rank` from `GET
     /v1/models`: `frontier`, `balanced`, `fast`, `local`, or unranked where it
     is `null`. Picking one of the four, or Unranked to clear it, sends `PUT
-    /v1/models/rank` with the model's id and the lowercase rank word (or
+    /v1/models/rank` to `local` (rule 30e) with the model's id and the lowercase rank word (or
     `null`) in the body — never the id in the path, since a model id carries
     `:` and, for opencode's, `/`. The picker's own list says what each rank
     means, in one line apiece: the orchestrator staffs the smallest ranked
@@ -1420,31 +1520,27 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps`,
     `::has no Hosts column when only local is listed`,
     `::shows a skeleton in the Hosts column while the hosts load`).
-68. The agents screen reads the agents and models of the selected hosts. One tab
-    holds one agent id. Its panel has a chip per host that has the agent where
-    rule 74 shows the host on rows. A flag edit, a model switch and a rank apply to
-    the host of the chip picked, and Refresh reprobes every selected host. Each host
-    whose agents or models failed to load follows rule 75.
-    The chip belongs to the screen: it stays picked when the tab changes to an
-    agent on that host, and `/agents?host=<name>` opens it with that host's chip
-    picked. A `?host=` beside a panel param is the panel's host and never moves the
-    chip. While the picked host's models load, the model table shows a loading
-    state and says "No models" only once the host answered none. If they failed,
-    the table shows the error with the host name and Retry. A tab count and the
-    count of models turned off, in the Refresh tooltip, are the picked host's own
-    and never a sum or another host's value. With more than one host selected, the
-    flags dialog title and the toasts of a flag, model and rank change name the host.
+68. The agents screen reads the agents and models of the selected hosts, and
+    `local`'s beside them (rule 30). One tab holds one agent id over every
+    selected host, with no chip per host. Refresh reprobes every selected host.
+    Each host whose agents or models failed to load follows rule 75.
+    While a selected host's models load, the table keeps the rows that arrived
+    and appends a loading row, or shows loading rows alone while none has
+    arrived, and says "No models" only once every host answered none. If they
+    failed and no row is left, the table shows each error with the host name and
+    Retry. A tab count waits until every selected host has answered, and the
+    count of models turned off, in the Refresh tooltip, until `local` has too. With more than one host
+    selected, the flags dialog title and the toast of a flag change name `local`,
+    where the write goes. `/agents?host=<name>` picks nothing: the header's host
+    picker selects the hosts.
     Tests in `ui/src/features/agents/agents-hosts.test.tsx`:
-    “shows a loading table, not 'No models', while the picked host's models load”,
-    “says 'No models' once the picked host answered none”,
-    “shows the error of the picked host's models in the table, with its name and Retry”,
-    “counts the models of the picked chip's host, and the models turned off there”,
-    “keeps the picked chip when the agent tab changes”,
-    “names the host in the flags dialog and in the toasts of a model change”,
-    “names the host in the toast of a saved flag list”,
-    “names the host in the toast of a refused rank change” and
-    “opens with the chip of ?host= picked” and
-    “keeps the chip when a panel opens over the screen with its own ?host=”.
+    “shows a loading row, not 'No models', while a host's models load”,
+    “keeps the rows that arrived and appends a loading row while another host's models load”,
+    “says 'No models' once every host answered none”,
+    “shows the error of a host's models in the table, with its name and Retry”,
+    “counts the models of the agent over the hosts, one for each id, and the models turned off”,
+    “reads local beside the picked host, and shows local's rank and switch” and
+    “shows only local when a named host goes down”.
 69. The Forge tabs merge the pull requests and issues of the selected hosts,
     most recently updated first. A repository filter names one forge
     repository. Each host reads it by its own id for that forge repository; a
@@ -1654,7 +1750,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       the `HostSync` rows draw `HostLabel`.
     - The same holds for every other host name on screen, in a title, a
       warning, a message or a toast as in a row: the attention list, the goal
-      board's table and warnings, the agents screen's chips, tooltip and flags
+      board's table and warnings, the agents screen's ACP status, Hosts column, tooltip and flags
       dialog, the models table, a repository's checkouts, the goal dialog, the
       AI card, the logs drawer's and the Permissions screen's unreachable host
       messages and the review and babysit dialogs' host select. `hostTitle`
@@ -3196,10 +3292,10 @@ content blocks that are not text.
   (`ui/src/features/forge/forge-hosts.test.tsx::merges the issues of every host, and names the host of each`,
   `::names local on a local issue row under All, and keeps it when a named host goes down`,
   `::names no host on an issue row under one picked host`).
-- The agents screen keeps the chip of the hosts that stay
-  (`ui/src/features/agents/agents-hosts.test.tsx::groups an agent of two hosts under one tab, with a chip per host, and writes to the chip's host`,
-  `::reads only the picked host, with no chips`,
-  `::keeps the chip of local when a named host goes down`).
+- The agents screen keeps the rows of the hosts that stay
+  (`ui/src/features/agents/agents-hosts.test.tsx::makes one tab and one row of an agent and a model two hosts share, with no switcher chips`,
+  `::reads local beside the picked host, and shows local's rank and switch`,
+  `::shows only local when a named host goes down`).
 - The palette rows name their host (rule 64), and "New task" reads the open
   goal on its host
   (`ui/src/features/command-palette/hosts.test.tsx::names local on a local row under All`,
@@ -4044,10 +4140,10 @@ content blocks that are not text.
   the repositories table names the hosts with and without a checkout
   (`ui/src/features/repositories/repositories-page.test.tsx::says which hosts hold a checkout of each repository and which lack one`,
   `::says a repository with no forge has none to match a checkout by, not that it has no checkout`).
-- The agents screen groups an agent under one tab with a chip per host and
-  writes to the chip's host
-  (`ui/src/features/agents/agents-hosts.test.tsx::groups an agent of two hosts under one tab, with a chip per host, and writes to the chip's host`,
-  `::reads only the picked host, with no chips`,
+- The agents screen groups an agent under one tab over every selected host
+  and writes to `local`
+  (`ui/src/features/agents/agents-hosts.test.tsx::makes one tab and one row of an agent and a model two hosts share, with no switcher chips`,
+  `::writes a switch to local, whichever host the row came from`,
   `::says which host's agents failed to load beside the agents of the host that answered, with a retry`,
   `::names the failed host beside a host that answered with no agents`,
   `::names every host whose agents failed, each with a retry, when none answered`).

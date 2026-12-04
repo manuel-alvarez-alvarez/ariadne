@@ -10,6 +10,51 @@ pub struct WatchdogSetting {
 }
 
 impl Store {
+    /// The local switch, cached at open and refreshed by each setting read or update.
+    pub fn watchdog_enabled(&self) -> bool {
+        self.watchdog_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Hosts with an unreachable task or stale source reference, including preexisting state.
+    pub async fn watchdog_unreachable_hosts(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar("SELECT host FROM tasks WHERE host_unreachable=1 UNION SELECT host FROM source_task_references WHERE stale=1")
+            .fetch_all(self.r()).await?)
+    }
+
+    /// Whether a task or a source reference still cannot reach this host.
+    pub async fn watchdog_host_unreachable(&self, host: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tasks WHERE host=? AND host_unreachable=1 UNION ALL SELECT 1 FROM source_task_references WHERE host=? AND stale=1)")
+            .bind(host).bind(host).fetch_one(self.r()).await?)
+    }
+
+    /// Keep detector failures outside SQLite so a failed write can reach the user.
+    pub fn watchdog_incident_code_error(&self, error: Option<String>) {
+        if error.is_some()
+            && !self
+                .watchdog_enabled
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        let changed = {
+            let mut last = self.watchdog_incident_error.lock().unwrap();
+            let changed = last.as_ref().map(|(_, text)| text) != error.as_ref();
+            if changed {
+                *last = error.map(|text| (crate::now(), text));
+            }
+            changed
+        };
+        if changed {
+            self.publish(crate::Change::AttentionChanged);
+        }
+    }
+
+    /// The last detector failure, including when SQLite cannot answer.
+    pub fn watchdog_incident_code_failure(&self) -> Option<(String, String)> {
+        self.watchdog_incident_error.lock().unwrap().clone()
+    }
+
     /// Publish a change of the daemon-owned watchdog session.
     pub fn notify_watchdog_updated(&self) {
         self.publish(crate::Change::WatchdogUpdated);
@@ -35,11 +80,13 @@ impl Store {
     }
 
     pub async fn watchdog_setting(&self) -> Result<WatchdogSetting> {
-        Ok(
+        let setting: WatchdogSetting =
             sqlx::query_as("SELECT enabled, model, effort FROM watchdog_settings WHERE id = 1")
                 .fetch_one(self.r())
-                .await?,
-        )
+                .await?;
+        self.watchdog_enabled
+            .store(setting.enabled, std::sync::atomic::Ordering::Release);
+        Ok(setting)
     }
 
     /// Change only the fields supplied by the caller.
@@ -51,6 +98,9 @@ impl Store {
     ) -> Result<WatchdogSetting> {
         sqlx::query("UPDATE watchdog_settings SET enabled = COALESCE(?, enabled), model = COALESCE(?, model), effort = CASE WHEN ? THEN ? ELSE effort END WHERE id = 1")
             .bind(enabled).bind(model).bind(effort.is_some()).bind(effort.flatten()).execute(self.w()).await?;
+        if enabled == Some(false) {
+            self.watchdog_incident_code_error(None);
+        }
         self.publish(crate::Change::WatchdogUpdated);
         self.watchdog_setting().await
     }
@@ -118,10 +168,28 @@ impl Store {
         fold_key: &str,
         evidence: &serde_json::Value,
     ) -> Result<Option<WatchdogIncident>> {
+        let result = self
+            .observe_watchdog_incident_inner(kind, subject, fold_key, evidence)
+            .await;
+        if !matches!(result, Ok(None)) {
+            self.watchdog_incident_code_error(result.as_ref().err().map(ToString::to_string));
+        }
+        result
+    }
+
+    async fn observe_watchdog_incident_inner(
+        &self,
+        kind: &str,
+        subject: &serde_json::Value,
+        fold_key: &str,
+        evidence: &serde_json::Value,
+    ) -> Result<Option<WatchdogIncident>> {
         let mut tx = self.w().begin().await?;
         let enabled: bool = sqlx::query_scalar("SELECT enabled FROM watchdog_settings WHERE id=1")
             .fetch_one(&mut *tx)
             .await?;
+        self.watchdog_enabled
+            .store(enabled, std::sync::atomic::Ordering::Release);
         if !enabled {
             return Ok(None);
         }
@@ -165,12 +233,39 @@ impl Store {
         reason: &str,
         answered_by: Option<&str>,
     ) -> Result<()> {
+        let result = self
+            .close_watchdog_incidents_inner(fold_key, reason, answered_by)
+            .await;
+        if !matches!(result, Ok(false)) {
+            self.watchdog_incident_code_error(result.as_ref().err().map(ToString::to_string));
+        }
+        result.map(|_| ())
+    }
+
+    async fn close_watchdog_incidents_inner(
+        &self,
+        fold_key: &str,
+        reason: &str,
+        answered_by: Option<&str>,
+    ) -> Result<bool> {
+        // A cause that ends with nothing open takes no writer, so the paths
+        // that close on every success never wait on another write.
+        let open: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM watchdog_incidents WHERE fold_key=? AND state != 'closed')",
+        )
+        .bind(fold_key)
+        .fetch_one(self.r())
+        .await?;
+        if !open {
+            return Ok(false);
+        }
         let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason=?,answered_by=? WHERE fold_key=? AND state != 'closed' RETURNING *")
             .bind(crate::now()).bind(reason).bind(answered_by).bind(fold_key).fetch_all(self.w()).await?;
+        let changed = !rows.is_empty();
         for row in rows {
             self.publish_watchdog_incident(row);
         }
-        Ok(())
+        Ok(changed)
     }
 
     pub async fn watchdog_notes(&self) -> Result<WatchdogNotes> {
@@ -302,6 +397,7 @@ impl Store {
         row: &WatchdogAction,
         subject_key: &str,
         limit: i64,
+        window_start: Option<&str>,
     ) -> Result<Option<String>> {
         let mut tx = self.w().begin().await?;
         // Take the writer lock before reading either the progress or the count.
@@ -316,9 +412,19 @@ impl Store {
                 .bind(subject_key)
                 .fetch_one(&mut *tx)
                 .await?;
-        let used: i64 = sqlx::query_scalar("SELECT count(*) FROM watchdog_action_slots s JOIN watchdog_actions a ON a.id=s.action_id WHERE s.action=? AND s.subject=? AND s.progress=? AND (s.pending=1 OR a.outcome='done')")
-            .bind(&row.action).bind(subject_key).bind(progress).fetch_one(&mut *tx).await?;
-        let refusal = (used >= limit).then(|| format!("The watchdog used {limit} of {limit} {} calls on {subject_key} since its last progress.",row.action));
+        let used: i64 = sqlx::query_scalar("SELECT count(*) FROM watchdog_action_slots s JOIN watchdog_actions a ON a.id=s.action_id WHERE s.action=? AND s.subject=? AND ((? IS NULL AND s.progress=?) OR (? IS NOT NULL AND a.at>?)) AND (s.pending=1 OR a.outcome='done')")
+            .bind(&row.action).bind(subject_key).bind(window_start).bind(progress).bind(window_start).bind(window_start).fetch_one(&mut *tx).await?;
+        let period = if window_start.is_some() {
+            "in the last hour."
+        } else {
+            "since its last progress."
+        };
+        let refusal = (used >= limit).then(|| {
+            format!(
+                "The watchdog used {limit} of {limit} {} calls on {subject_key} {period}",
+                row.action
+            )
+        });
         sqlx::query("INSERT INTO watchdog_actions(id,incident_id,action,subject,arguments,outcome,reason,at) VALUES(?,?,?,?,?,'refused',?,?)")
             .bind(&row.id).bind(&row.incident_id).bind(&row.action).bind(row.subject.to_string()).bind(row.arguments.to_string())
             .bind(refusal.as_deref().unwrap_or("The action did not finish.")).bind(&row.at).execute(&mut *tx).await?;
@@ -376,13 +482,34 @@ impl Store {
 
 impl Store {
     /// Keep the selected question owner across reconnects and relay replay.
-    pub async fn route_watchdog_question(&self, id: &str, session_id: &str) -> Result<()> {
-        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='told',evidence=json_set(evidence,'$.routed_to',?) WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' RETURNING *")
-            .bind(session_id).bind(id).fetch_optional(self.w()).await?;
+    /// The attempt token it returns names this write. The write keeps the
+    /// confirmed owner it replaces, if any, for a restore.
+    pub async fn route_watchdog_question(&self, id: &str, session_id: &str) -> Result<String> {
+        let attempt = ariadne_core::id::new_id();
+        let row: Option<WatchdogIncident> = sqlx::query_as(concat!("UPDATE watchdog_incidents SET state='told',evidence=json_set(evidence,'$.route_prior_state',CASE WHEN ", "json_extract(evidence,'$.route_confirmed') IS NOT NULL AND json_extract(evidence,'$.route_confirmed')=json_extract(evidence,'$.route_attempt')", " THEN 'told' ELSE COALESCE(json_extract(evidence,'$.route_prior_state'),state) END,'$.route_prior',CASE WHEN ", "json_extract(evidence,'$.route_confirmed') IS NOT NULL AND json_extract(evidence,'$.route_confirmed')=json_extract(evidence,'$.route_attempt')", " THEN json_extract(evidence,'$.routed_to') END,'$.route_prior_attempt',CASE WHEN ", "json_extract(evidence,'$.route_confirmed') IS NOT NULL AND json_extract(evidence,'$.route_confirmed')=json_extract(evidence,'$.route_attempt')", " THEN json_extract(evidence,'$.route_attempt') END,'$.routed_to',?,'$.route_attempt',?) WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' RETURNING *"))
+            .bind(session_id).bind(&attempt).bind(id).fetch_optional(self.w()).await?;
         let row = row.ok_or_else(|| {
             crate::StoreError::Conflict("The question already has a decision.".into())
         })?;
         self.publish_watchdog_incident(row);
+        Ok(attempt)
+    }
+
+    /// Mark a route as delivered, so a later failed route may restore it.
+    pub async fn confirm_watchdog_question_route(&self, id: &str, attempt: &str) -> Result<()> {
+        sqlx::query("UPDATE watchdog_incidents SET evidence=json_set(evidence,'$.route_confirmed',?) WHERE id=? AND kind='question' AND json_extract(evidence,'$.route_attempt')=?")
+            .bind(attempt).bind(id).bind(attempt).execute(self.w()).await?;
+        Ok(())
+    }
+
+    /// Undo a route whose send failed, only while it is still the last write.
+    /// The question returns to the confirmed owner it replaced, or to none.
+    pub async fn restore_watchdog_question_route(&self, id: &str, attempt: &str) -> Result<()> {
+        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state=COALESCE(json_extract(evidence,'$.route_prior_state'),state),evidence=CASE WHEN json_extract(evidence,'$.route_prior') IS NULL THEN json_remove(evidence,'$.routed_to','$.route_attempt','$.route_confirmed','$.route_prior','$.route_prior_attempt','$.route_prior_state') ELSE json_set(evidence,'$.routed_to',json_extract(evidence,'$.route_prior'),'$.route_attempt',json_extract(evidence,'$.route_prior_attempt')) END WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' AND json_extract(evidence,'$.route_attempt')=? RETURNING *")
+            .bind(id).bind(attempt).fetch_optional(self.w()).await?;
+        if let Some(row) = row {
+            self.publish_watchdog_incident(row);
+        }
         Ok(())
     }
 }

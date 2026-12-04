@@ -7299,6 +7299,27 @@ async fn a_sessions_display_state_survives_a_reopened_store() {
 /// starts from an empty state, and a report from the replaced launch changes
 /// nothing (021 rule 24).
 #[tokio::test]
+async fn a_new_launch_has_no_context_window_until_it_reports_one() {
+    let (store, _dir) = test_store().await;
+    let session = loose_session(&store).await;
+    store
+        .set_session_launch(&session.id, "first")
+        .await
+        .unwrap();
+    store
+        .set_session_context_window(&session.id, "first", 70, 100)
+        .await
+        .unwrap();
+    store
+        .set_session_launch(&session.id, "second")
+        .await
+        .unwrap();
+    let next = store.get_session(&session.id).await.unwrap();
+    assert_eq!(next.context_used, None);
+    assert_eq!(next.context_size, None);
+}
+
+#[tokio::test]
 async fn a_new_launch_replaces_the_display_state_of_the_earlier_launch() {
     let (store, _dir) = test_store().await;
     let session = loose_session(&store).await;
@@ -7677,4 +7698,26 @@ async fn the_watchdog_actor_can_record_a_task_transition() {
             .unwrap();
     assert_eq!(actor, "watchdog");
     pool.close().await;
+}
+
+/// A cause that ends with no open incident takes no writer, so a held write
+/// lock never delays the success paths that close on every pass (042 rule 91).
+#[tokio::test]
+async fn ending_a_cause_with_no_open_incident_takes_no_writer() {
+    use sqlx::Connection;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let store = Store::open(&path).await.unwrap();
+    let mut writer = sqlx::SqliteConnection::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut writer)
+        .await
+        .unwrap();
+    store
+        .close_watchdog_incidents("background_loop_failed:event_bus", "cause_ended", None)
+        .await
+        .unwrap();
+    sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
 }

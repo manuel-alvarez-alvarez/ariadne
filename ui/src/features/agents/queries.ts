@@ -17,7 +17,7 @@
  */
 
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
-import { type AgentConfigDto, api, type Host, qk, unwrap } from "@/api"
+import { type AgentConfigDto, api, type Host, LOCAL_HOST, qk, unwrap } from "@/api"
 
 /** `GET /v1/agents` — every registry agent's flags, current and default. */
 export function agentConfigsQueryOptions(host: Host) {
@@ -70,24 +70,32 @@ export function useRefreshAcpAgents() {
  * There is no adding to the list and no clearing sentinel: what is sent is
  * what the agent is launched with, and restoring the defaults is this same
  * call with the agent's `default_flags`.
+ *
+ * The write always goes to `local`, which owns the flags and pushes them to
+ * the other hosts (037), even for an agent only a remote host reported. `hosts`
+ * are the lists the screen reads: they are refetched, so a host the push has
+ * not reached yet is seen to differ from `local`.
  */
-export function useUpdateAgentConfig(host: Host) {
+export function useUpdateAgentConfig(hosts: readonly Host[]) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ agentId, extraFlags }: { agentId: string; extraFlags: string[] }) =>
       unwrap(
-        api(host).PUT("/v1/agents/{id}", {
+        api(LOCAL_HOST).PUT("/v1/agents/{id}", {
           params: { path: { id: agentId } },
           body: { extra_flags: extraFlags },
         }),
       ),
-    // The updated agent back into the list, in place, and a refetch behind it.
-    // There are no detail keys to patch, so this is not `cacheRow`.
+    // The updated agent back into `local`'s list, in place, and a refetch of
+    // every list behind it. There are no detail keys to patch, so this is not
+    // `cacheRow`.
     onSuccess: (config) => {
-      queryClient.setQueryData(qk.agents.list(host), (configs?: AgentConfigDto[]) =>
+      queryClient.setQueryData(qk.agents.list(LOCAL_HOST), (configs?: AgentConfigDto[]) =>
         configs?.map((current) => (current.agent_id === config.agent_id ? config : current)),
       )
-      void queryClient.invalidateQueries({ queryKey: qk.agents.lists(host) })
+      for (const host of hosts) {
+        void queryClient.invalidateQueries({ queryKey: qk.agents.lists(host) })
+      }
     },
   })
 }

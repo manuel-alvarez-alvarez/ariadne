@@ -69,6 +69,10 @@ pub(crate) struct Front {
     pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
     pub(crate) cut_at_link: Arc<AtomicBool>,
+    /// How many `link` frames the streams of the far daemon have delivered.
+    pub(crate) links: Arc<AtomicUsize>,
+    /// The bytes each event stream delivered, one entry per stream opened.
+    pub(crate) streamed: Arc<Mutex<Vec<String>>>,
 }
 
 /// The kind of request whose next answer is lost, and the kind to hold
@@ -102,6 +106,9 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
         }
         ("POST", path) if path.starts_with("/v1/tasks/") && path.ends_with("/cancel") => {
             "cancel task"
+        }
+        ("POST", path) if path.starts_with("/v1/remote-tasks/") && path.contains("/questions/") => {
+            "watchdog answer"
         }
         ("GET", "/v1/remote-tasks/protocol") => "protocol",
         (_, "/v1/fleet") => "fleet",
@@ -138,6 +145,8 @@ impl Default for Front {
             conflict: Arc::default(),
             absent: Arc::default(),
             cut_at_link: Arc::default(),
+            links: Arc::default(),
+            streamed: Arc::default(),
         }
     }
 }
@@ -334,10 +343,17 @@ impl Front {
                         let cut = front.stream_cut.subscribe();
                         let frames = front.stream_frames.subscribe();
                         let at_link = front.cut_at_link.clone();
+                        let links = front.links.clone();
+                        let streamed = front.streamed.clone();
+                        let at = {
+                            let mut streamed = streamed.lock().unwrap();
+                            streamed.push(String::new());
+                            streamed.len() - 1
+                        };
                         let (parts, body) = answer.into_parts();
                         let stream = futures_util::stream::unfold(
-                            (body.into_data_stream(), cut, frames, at_link),
-                            |(mut body, mut cut, mut frames, at_link)| async move {
+                            (body.into_data_stream(), cut, frames, at_link, links, streamed, at),
+                            |(mut body, mut cut, mut frames, at_link, links, streamed, at)| async move {
                                 let frame = tokio::select! {
                                     frame = body.next() => frame,
                                     Ok(frame) = frames.recv() => Some(Ok(frame.into())),
@@ -350,7 +366,16 @@ impl Front {
                                 {
                                     return None;
                                 }
-                                frame.map(|frame| (frame, (body, cut, frames, at_link)))
+                                if let Some(Ok(bytes)) = &frame {
+                                    streamed.lock().unwrap()[at]
+                                        .push_str(&String::from_utf8_lossy(bytes));
+                                    if bytes.windows(11).any(|w| w == b"event: link") {
+                                        links.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                }
+                                frame.map(|frame| {
+                                    (frame, (body, cut, frames, at_link, links, streamed, at))
+                                })
                             },
                         );
                         return axum::response::Response::from_parts(
@@ -2201,3 +2226,4 @@ async fn a_linked_goal_with_an_admitted_task_cannot_complete() {
 
 pub(crate) mod posts;
 mod source_references;
+mod watchdog;

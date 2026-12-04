@@ -504,3 +504,33 @@ async fn concurrent_log_records_remain_complete_while_they_are_published() {
         assert_eq!(runs.iter().filter(|r| r.args.contains(payload)).count(), 1);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unpublished_record_waits_without_hiding_completed_runs() {
+        let stub = stub_ssh(serde_json::json!({"exit": 0}));
+        let complete = b"{\"pid\":7,\"args\":[\"completed\"],\"reaper\":null}";
+        std::fs::write(stub.log.join("complete.record"), complete).unwrap();
+        for partial in [b"{".as_slice(), b"#8\x1fpartial", b"{\"args\":[\"\xc3"] {
+            std::fs::write(stub.log.join("pending"), partial).unwrap();
+            let runs = stub.runs();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].pid, 7);
+            assert_eq!(runs[0].args, ["completed"]);
+        }
+        std::fs::write(stub.log.join("pending"), b"#8\x1fpartial").unwrap();
+        std::fs::rename(stub.log.join("pending"), stub.log.join("pending.record")).unwrap();
+        assert!(stub.runs().iter().any(|run| run.args == ["partial"]));
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_malformed_completed_record_still_fails() {
+        let stub = stub_ssh(serde_json::json!({"exit": 0}));
+        std::fs::write(stub.log.join("broken.record"), b"broken").unwrap();
+        stub.runs();
+    }
+}

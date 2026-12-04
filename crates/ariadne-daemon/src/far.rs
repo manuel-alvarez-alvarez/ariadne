@@ -599,12 +599,12 @@ impl Follower<'_> {
             None => return Lost::Left,
             Some(Ok(stream)) => stream,
             Some(Err(error)) => {
-                warn!(host = self.host, %error, "cannot open the event stream of the host");
+                warn!(incident="far_host_unreachable", host = self.host, %error, "cannot open the event stream of the host");
                 return Lost::Stream;
             }
         };
         if let Err(error) = self.refresh().await {
-            warn!(host = self.host, %error, "cannot read the far tasks of the host");
+            warn!(incident="far_host_unreachable", host = self.host, %error, "cannot read the far tasks of the host");
             return Lost::Stream;
         }
         let mut retry = self.dispatch_all().await;
@@ -633,12 +633,12 @@ impl Follower<'_> {
                 frame = stream.next() => match frame {
                     Some(Ok(frame)) => {
                         if let Err(error) = self.on_frame(frame).await {
-                            warn!(host = self.host, %error, "cannot read the far tasks of the host");
+                            warn!(incident="far_host_unreachable", host = self.host, %error, "cannot read the far tasks of the host");
                             return Lost::Stream;
                         }
                     }
                     Some(Err(error)) => {
-                        warn!(host = self.host, %error, "the event stream of the host broke");
+                        warn!(incident="far_host_unreachable", host = self.host, %error, "the event stream of the host broke");
                         return Lost::Stream;
                     }
                     None => return Lost::Stream,

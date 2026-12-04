@@ -22,6 +22,8 @@ pub(super) enum Change {
     Skills(Vec<String>),
     /// `config.toml`, or an agent's flags, changed.
     Config,
+    /// A model's rank or enabled flag changed in the store.
+    Models,
 }
 
 /// What `stat` says of a file.
@@ -124,8 +126,14 @@ impl Scan {
         }
         self.config = Some(now);
         let _guard = crate::agents::SKILLS_SYNC_LOCK.lock().await;
-        let Ok(rows) = store.list_skills().await else {
-            return changes;
+        let rows = match store.list_skills().await {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!(incident="background_loop_failed", %error, "host scan failed");
+                crate::watchdog::typed::background(store, "host_scan", Some(error.to_string()))
+                    .await;
+                return changes;
+            }
         };
         let names: Vec<String> = rows.into_iter().map(|skill| skill.name).collect();
         self.skills.retain(|name, _| names.contains(name));
@@ -144,6 +152,7 @@ impl Scan {
         if !changed.is_empty() {
             changes.push(Change::Skills(changed));
         }
+        crate::watchdog::typed::background(store, "host_scan", None).await;
         changes
     }
 }

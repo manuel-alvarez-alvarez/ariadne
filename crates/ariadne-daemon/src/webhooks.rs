@@ -108,15 +108,32 @@ impl WebhookListen {
         )
         .await?;
         let address = listener.local_addr()?;
+        crate::watchdog::typed::background(&store, "webhook_listener", None).await;
         tracing::info!(%address, "webhook listener enabled");
         let router = Router::new()
             .route("/webhooks/github/{repository_id}", post(github))
             .layer(DefaultBodyLimit::max(1024 * 1024))
-            .with_state(Ingress { store, poll });
+            .route_layer(axum::middleware::from_fn_with_state(
+                store.clone(),
+                record_refusal,
+            ))
+            .with_state(Ingress {
+                store: store.clone(),
+                poll,
+            });
         let task = tokio::spawn(async move {
-            if let Err(error) = axum::serve(listener, router).await {
-                tracing::error!(%error, "webhook listener stopped");
-            }
+            use futures_util::FutureExt;
+            use std::future::IntoFuture;
+            let result = std::panic::AssertUnwindSafe(axum::serve(listener, router).into_future())
+                .catch_unwind()
+                .await;
+            let error = match result {
+                Ok(Err(error)) => error.to_string(),
+                Ok(Ok(())) => "Webhook listener stopped.".into(),
+                Err(_) => "Webhook listener panicked.".into(),
+            };
+            tracing::error!(incident="background_loop_failed", %error, "webhook listener stopped");
+            crate::watchdog::typed::background(&store, "webhook_listener", Some(error)).await;
         });
         Ok(Self(Arc::new(Listener { address, task })))
     }
@@ -129,6 +146,28 @@ struct Ingress {
     store: Store,
     poll: ForgePoll,
 }
+// Observe the response outside extraction, which can refuse the body first.
+async fn record_refusal(
+    State(store): State<Store>,
+    Path(id): Path<String>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let response = next.run(request).await;
+    if matches!(
+        response.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::PAYLOAD_TOO_LARGE
+    ) {
+        tracing::warn!(incident = "webhook_refused", repository = %id, status = %response.status(), "webhook delivery refused");
+        if let Err(error) =
+            crate::watchdog::webhook_refused(&store, &id, response.status().as_u16()).await
+        {
+            store.watchdog_incident_code_error(Some(error.to_string()));
+        }
+    }
+    response
+}
+
 async fn github(
     State(state): State<Ingress>,
     Path(id): Path<String>,
@@ -144,7 +183,7 @@ async fn deliver(
     body: Bytes,
     kind: &str,
 ) -> StatusCode {
-    let status = accept(state, id, headers, body, kind).await;
+    let status = accept(state.clone(), id.clone(), headers, body, kind).await;
     crate::metrics::record_webhook(match status {
         StatusCode::ACCEPTED => "accepted",
         StatusCode::UNAUTHORIZED => "refused",

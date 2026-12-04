@@ -97,12 +97,27 @@ function stubDaemon(
     const body = raw.length > 0 ? JSON.parse(raw) : null
     requests.push({ method: request.method, path: pathname, body })
 
+    if (pathname === "/v1/hosts") return jsonResponse([])
     if (pathname === "/v1/models/enabled") {
       if (refuse !== undefined) return errorResponse(409, "conflict", refuse)
       const model = catalog.find((one) => one.id === body?.id)
       if (!model) return jsonResponse({})
       model.enabled = body?.enabled ?? true
       return jsonResponse(model)
+    }
+    if (pathname === "/v1/models/batch") {
+      const entries: { id: string; enabled?: boolean; rank?: ModelDto["rank"] }[] = body.models
+      for (const entry of entries) {
+        const model = catalog.find((one) => one.id === entry.id)
+        if (model && entry.enabled !== undefined) model.enabled = entry.enabled
+        if (model && entry.rank !== undefined) model.rank = entry.rank
+      }
+      return jsonResponse({
+        models: entries.map((entry) => {
+          const model = catalog.find((one) => one.id === entry.id)
+          return { id: entry.id, enabled: model?.enabled ?? true, rank: model?.rank ?? null }
+        }),
+      })
     }
     if (pathname === "/v1/models/rank" && request.method === "PUT") {
       if (refuseRank !== undefined) return errorResponse(409, "conflict", refuseRank)
@@ -327,7 +342,10 @@ describe("editing an agent's flags", () => {
       const request = input instanceof Request ? input : new Request(String(input), init)
       // The catalog is a separate request and not what this is about; answering
       // it with the agent list would hand the models table agent configs.
-      if (new URL(request.url).pathname === "/v1/models") return jsonResponse([])
+      const { pathname } = new URL(request.url)
+      if (pathname === "/v1/models" || pathname === "/v1/hosts" || pathname === "/v1/acp-agents") {
+        return jsonResponse([])
+      }
       if (request.method !== "PUT") return jsonResponse([CLAUDE_CODE, CODEX, OPENCODE])
       return new Response(
         JSON.stringify({ error: { code: "bad_request", message: "unknown agent: codex-acp" } }),
@@ -611,6 +629,57 @@ describe("ranking a model", () => {
   })
 })
 
+/** The checkboxes and the bar over the table: several rows edited in one write. */
+describe("editing several models at once", () => {
+  it("turns the selected models off through one batch write, and shows the answer in the rows", async () => {
+    const user = userEvent.setup({ delay: null })
+    stubDaemon([CLAUDE_CODE], [OPUS, aModel({ id: "claude-agent-acp:haiku" })])
+    renderScreen(<AgentsPage />)
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select all models" }))
+    await user.click(screen.getByRole("button", { name: "Turn off" }))
+
+    await waitFor(() => expect(lastWrite()).toBeDefined())
+    expect(lastWrite()).toMatchObject({ method: "PUT", path: "/v1/models/batch" })
+    expect(lastWrite()?.body).toEqual({
+      models: [
+        { id: OPUS.id, enabled: false },
+        { id: "claude-agent-acp:haiku", enabled: false },
+      ],
+    })
+    await waitFor(async () =>
+      expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("false"),
+    )
+  })
+
+  it("says the daemon's refusal of a batch, and leaves the rows selected", async () => {
+    const user = userEvent.setup({ delay: null })
+    daemonFetch.mockImplementation(async (input: Request | string | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(String(input), init)
+      const { pathname } = new URL(request.url)
+      if (pathname === "/v1/models/batch") {
+        return errorResponse(409, "conflict", "it would leave no model enabled")
+      }
+      if (pathname === "/v1/models") return jsonResponse([OPUS])
+      if (pathname === "/v1/hosts" || pathname === "/v1/acp-agents") return jsonResponse([])
+      return jsonResponse([CLAUDE_CODE])
+    })
+    renderScreen(
+      <>
+        <Toaster />
+        <AgentsPage />
+      </>,
+    )
+
+    await user.click(await screen.findByRole("checkbox", { name: `Select ${OPUS.id}` }))
+    await user.click(screen.getByRole("button", { name: "Turn off" }))
+
+    expect(await screen.findByText(/it would leave no model enabled/)).toBeDefined()
+    expect(screen.getByText("1 model selected")).toBeDefined()
+    expect((await toggle(OPUS.id)).getAttribute("aria-checked")).toBe("true")
+  })
+})
+
 /**
  * `POST /v1/acp-agents/refresh` reprobes the registry, so this is the one
  * control on the screen that is not a read of a query — the daemon answers
@@ -657,6 +726,7 @@ describe("refreshing the ACP agents", () => {
         return jsonResponse([])
       }
       if (pathname === "/v1/models") return jsonResponse([OPUS, LOCAL])
+      if (pathname === "/v1/hosts" || pathname === "/v1/acp-agents") return jsonResponse([])
       return jsonResponse([CLAUDE_CODE, CODEX, OPENCODE])
     })
     renderScreen(<AgentsPage />)
@@ -679,6 +749,7 @@ describe("refreshing the ACP agents", () => {
         return errorResponse(500, "internal", "the registry is not answering")
       }
       if (pathname === "/v1/models") return jsonResponse([OPUS, LOCAL])
+      if (pathname === "/v1/hosts" || pathname === "/v1/acp-agents") return jsonResponse([])
       return jsonResponse([CLAUDE_CODE, CODEX, OPENCODE])
     })
     renderScreen(

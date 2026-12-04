@@ -92,7 +92,10 @@ export interface paths {
         get?: never;
         /**
          * Replace a registry agent's flags.
-         * @description The list is replaced whole, and an empty one is a legitimate answer.
+         * @description The agent may be one only a `ready` host's `GET /v1/acp-agents`
+         *     lists: the flags are stored here and pushed to the hosts (037).
+         *
+         *     The list is replaced whole, and an empty one is a legitimate answer.
          *     Restoring the defaults is this same call with the `default_flags` the
          *     GET hands out — nothing else to learn, and nothing that can drift from
          *     them.
@@ -1855,6 +1858,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/models/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update the rank and enabled flag of several models together.
+         * @description The ids need not be in this daemon's catalog: a model only a remote
+         *     host discovered is stored all the same, as the sync push does. The
+         *     batch lands whole or not at all, and it cannot leave a non-empty local
+         *     catalog with nothing enabled. The answer lists each requested model as
+         *     stored, in request order.
+         */
+        put: operations["models_batch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/models/enabled": {
         parameters: {
             query?: never;
@@ -1866,7 +1893,8 @@ export interface paths {
         /**
          * Turn one entry of the catalog on or off.
          * @description The catalog is discovery, so this writes only the exception:
-         *     an id nothing in the catalog carries is a 404, and the last entry left
+         *     an id that neither this daemon's catalog nor a `ready` host's carries
+         *     is a 404, and the last entry left
          *     on cannot be turned off — a plan needs something to be staffed on, and
          *     a daemon that can staff nothing is not a state to leave a user in.
          */
@@ -4010,6 +4038,20 @@ export interface components {
         AuthorizeRemoteTaskRequest: {
             /** Format: int64 */
             revision: number;
+        };
+        /**
+         * @description Body of `PUT /v1/models/batch`: ranks and enabled flags for several
+         *     models, applied together. Like the sync push it takes ids that this
+         *     daemon's catalog does not carry — a model only a remote host discovered.
+         */
+        BatchUpdateModelsRequest: {
+            /** @description One entry per model, as `<agent>:<model>`. Must not be empty. */
+            models: components["schemas"]["SyncModelEntry"][];
+        };
+        /** @description Answer of `PUT /v1/models/batch`. */
+        BatchUpdateModelsResponse: {
+            /** @description The resulting state of each requested model, in request order. */
+            models: components["schemas"]["UpdatedModelDto"][];
         };
         /** @description A binary as the daemon can — or cannot — find it. */
         BinaryDto: {
@@ -7314,6 +7356,12 @@ export interface components {
              */
             document?: string | null;
         };
+        /** @description The stored state of one model after a batch. */
+        UpdatedModelDto: {
+            enabled: boolean;
+            id: string;
+            rank: components["schemas"]["ModelRank"] | null;
+        };
         /** @description Response of `GET /v1/version`. */
         VersionResponse: {
             /** @example ariadned */
@@ -7545,7 +7593,7 @@ export interface operations {
                     "application/json": components["schemas"]["AgentConfigDto"];
                 };
             };
-            /** @description no such agent in the registry */
+            /** @description no such agent in the local registry or on any ready host */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9001,6 +9049,50 @@ export interface operations {
             };
         };
     };
+    models_batch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchUpdateModelsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchUpdateModelsResponse"];
+                };
+            };
+            /** @description no models, or an id that is not `<agent>:<model>` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description it would leave no enabled model in the local catalog */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description rank must be frontier, balanced, fast or local */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     models_set_enabled: {
         parameters: {
             query?: never;
@@ -9022,7 +9114,7 @@ export interface operations {
                     "application/json": components["schemas"]["ModelDto"];
                 };
             };
-            /** @description no such model in the catalog */
+            /** @description no such model on this daemon or any ready host */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -9059,7 +9151,7 @@ export interface operations {
                     "application/json": components["schemas"]["ModelDto"];
                 };
             };
-            /** @description no such model in the catalog */
+            /** @description no such model on this daemon or any ready host */
             404: {
                 headers: {
                     [name: string]: unknown;

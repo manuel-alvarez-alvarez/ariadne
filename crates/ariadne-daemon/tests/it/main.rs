@@ -110,3 +110,5 @@ mod watchdog_questions;
 mod watchdog_read;
 mod watchdog_recovery;
 mod watchdog_session;
+
+mod watchdog_incidents;

@@ -275,7 +275,11 @@ pub fn start_with_capacity(store: Store, capacity: usize) -> EventBus {
     let bus = EventBus::behind_pump(capacity, drains);
     match store.watch_changes() {
         Some(rx) => {
-            tokio::spawn(pump(store, rx, requests, bus.clone()));
+            tokio::spawn(crate::watchdog::typed::guard(
+                store.clone(),
+                "event_bus",
+                pump(store, rx, requests, bus.clone()),
+            ));
         }
         None => warn!("store change hook already installed; no domain events will be published"),
     }
@@ -344,8 +348,18 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
     };
+    let watchdog_change = matches!(
+        &change,
+        Change::WatchdogUpdated
+            | Change::WatchdogIncident(_)
+            | Change::WatchdogNotesUpdated
+            | Change::WatchdogMutesUpdated
+    );
     match fatten(store, change).await {
         Ok(event) => {
+            if !watchdog_change {
+                crate::watchdog::typed::background(store, "event_bus", None).await;
+            }
             debug!(kind = event.event.kind(), "publishing domain event");
             bus.publish(event);
         }
@@ -353,7 +367,12 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
             if let Some(session) = of_session {
                 bus.count_dropped(&session);
             }
-            warn!(error = %e, "dropping domain event: loading its payload failed");
+            warn!(incident="background_loop_failed", error = %e, "dropping domain event: loading its payload failed");
+            if watchdog_change {
+                store.watchdog_incident_code_error(Some(e.to_string()));
+            } else {
+                crate::watchdog::typed::background(store, "event_bus", Some(e.to_string())).await;
+            }
         }
     }
 }

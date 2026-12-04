@@ -60,6 +60,108 @@ async fn the_notes_take_the_user_and_refuse_another_session() {
     let row: Value = h.get("/v1/watchdog/notes").await;
     assert_eq!(row["body"], "Keep this note.");
 }
+
+#[tokio::test]
+async fn the_live_watchdog_writes_notes_as_watchdog() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:test-model"), None)
+        .await
+        .unwrap();
+    let session = h
+        .store
+        .create_session(ariadne_store::NewSession {
+            seat: Some(ariadne_core::Seat::Watchdog),
+            model: "stub:test-model".into(),
+            goal_id: None,
+            task_id: None,
+            task_agent_id: None,
+            effort: None,
+            worktree_path: None,
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+    let row: Value = h
+        .json(
+            agent_put(
+                "/v1/watchdog/notes",
+                &session.id,
+                json!({"body":"Remember"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(row["body"], "Remember");
+    assert_eq!(row["updated_by"], "watchdog");
+}
+#[tokio::test]
+async fn the_watchdog_can_write_notes_thirty_times_per_hour() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:test-model"), None)
+        .await
+        .unwrap();
+    let session = h
+        .store
+        .create_session(ariadne_store::NewSession {
+            seat: Some(ariadne_core::Seat::Watchdog),
+            model: "stub:test-model".into(),
+            goal_id: None,
+            task_id: None,
+            task_agent_id: None,
+            effort: None,
+            worktree_path: None,
+            pull_request_id: None,
+        })
+        .await
+        .unwrap();
+    let old = ariadne_store::WatchdogAction {
+        id: "old-notes-write".into(),
+        incident_id: None,
+        action: "write_notes".into(),
+        subject: json!({"type":"notes","id":"watchdog"}),
+        arguments: json!({"body":"old"}),
+        outcome: "refused".into(),
+        reason: None,
+        at: "2000-01-01T00:00:00.000Z".into(),
+    };
+    h.store
+        .reserve_watchdog_action(&old, "notes:watchdog", 30, Some("1999-12-31T23:00:00.000Z"))
+        .await
+        .unwrap();
+    h.store.finish_watchdog_action(&old.id, None).await.unwrap();
+    for _ in 0..30 {
+        h.json::<Value>(
+            agent_put(
+                "/v1/watchdog/notes",
+                &session.id,
+                json!({"body":"Remember"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    let error = h
+        .error(
+            agent_put(
+                "/v1/watchdog/notes",
+                &session.id,
+                json!({"body":"Too many"}),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(error.error.code, "watchdog_limit");
+    let row: Value = h.get("/v1/watchdog/notes").await;
+    assert_eq!(row["body"], "Remember");
+    h.json::<Value>(
+        put_json("/v1/watchdog/notes", json!({"body":"User edit"})),
+        StatusCode::OK,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn the_incident_routes_filter_by_state_and_kind() {
     let h = harness().await;
@@ -191,6 +293,70 @@ async fn a_second_decision_is_refused_and_the_first_stays() {
         .unwrap();
     assert_eq!(row.count, 2);
     assert_eq!(row.disposition.as_deref(), Some("handled"));
+}
+
+#[tokio::test]
+async fn a_failed_route_restores_its_own_write_and_no_later_one() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let subject = json!({"type":"session","id":"s","label":"Session"});
+    let row = h
+        .store
+        .observe_watchdog_incident("question", &subject, "q", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    // A route whose send failed owns nothing, and neither does an earlier
+    // one that is still pending when it fails after the later one.
+    let first = h
+        .store
+        .route_watchdog_question(&row.id, "source:daemon")
+        .await
+        .unwrap();
+    let second = h
+        .store
+        .route_watchdog_question(&row.id, "source:daemon")
+        .await
+        .unwrap();
+    h.store
+        .restore_watchdog_question_route(&row.id, &first)
+        .await
+        .unwrap();
+    let kept = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(kept.evidence["routed_to"], "source:daemon");
+    h.store
+        .restore_watchdog_question_route(&row.id, &second)
+        .await
+        .unwrap();
+    let none = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert!(none.evidence.get("routed_to").is_none(), "{none:?}");
+    assert_eq!(none.state, row.state);
+
+    // A delivered route comes back when a later one fails.
+    let sent = h
+        .store
+        .route_watchdog_question(&row.id, "source:daemon")
+        .await
+        .unwrap();
+    h.store
+        .confirm_watchdog_question_route(&row.id, &sent)
+        .await
+        .unwrap();
+    let failed = h
+        .store
+        .route_watchdog_question(&row.id, "other-session")
+        .await
+        .unwrap();
+    h.store
+        .restore_watchdog_question_route(&row.id, &failed)
+        .await
+        .unwrap();
+    let back = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(back.evidence["routed_to"], "source:daemon");
+    assert_eq!(back.state, "told");
 }
 
 #[tokio::test]
