@@ -277,8 +277,15 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     lines are those `get_diff` shows on its new side, read from the same
     diff (`ShownLines`), since a forge takes an inline comment nowhere
     else — GitHub refuses one on a submitted review, which would end the round
-    half held. A session with no worktree left has no diff to check
+    half held. `ShownLines` reads a path that `git diff` quotes in C style
+    (spaces, quotes, backslashes, octal UTF-8 escapes) as the file's own name.
+    The 400 lists every such comment, not the first: each entry says the path is
+    not in the diff, or lists the file's shown new-side ranges, such as
+    `10-14, 41`. A session with no worktree left has no diff to check
     against, and its comments go on unchecked.
+    When the submit refuses a comment so, the reviewer skill moves it to a
+    shown new-side line, or drops a finding with no shown line, and submits
+    again; any other failed call is reported and posted no other way.
     - GitHub: one `gh api repos/<owner>/<name>/pulls/<n>/reviews` call with
       `REQUEST_CHANGES` or `COMMENT`, the head as `commit_id`, every inline
       comment and the round body; an older caller that leaves the body empty
@@ -555,6 +562,10 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   block. The round ends on the literal result shape:
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`,
   `skill_tests/template.rs::skill_size_caps_hold`.
+- A comment off the diff is refused with every off-diff comment listed, each
+  with its shown ranges or an absent path, and a quoted path reads unquoted:
+  `pull_request_reviews.rs::a_review_posts_its_findings_by_priority_and_an_approval_is_refused`,
+  `forge/pulls.rs::tests::a_quoted_path_reads_back_unquoted`.
 - A request of mine is no work and gets no review until the user asks; the
   ask starts the work, and the review runs on the pin and with the skills
   they picked, detached at its head, and is a comment; stopping the asking

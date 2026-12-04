@@ -117,7 +117,10 @@ impl ShownLines {
         let mut path: Option<String> = None;
         for line in diff.lines() {
             if let Some(header) = line.strip_prefix("+++ ") {
-                let header = header.split('\t').next().unwrap_or(header);
+                let header = match header.strip_prefix('"') {
+                    Some(quoted) => unquote(quoted),
+                    None => header.split('\t').next().unwrap_or(header).to_string(),
+                };
                 path = header.strip_prefix("b/").map(str::to_string);
                 continue;
             }
@@ -148,6 +151,31 @@ impl ShownLines {
         Self { by_path }
     }
 
+    /// The new-side ranges the diff shows of `path`, as `10-14, 41`, sorted
+    /// and merged where they touch; `None` where the diff holds no such file
+    /// or shows nothing of it.
+    pub(crate) fn ranges(&self, path: &str) -> Option<String> {
+        let mut hunks = self.by_path.get(path)?.clone();
+        hunks.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (first, last) in hunks {
+            match merged.last_mut() {
+                Some(prev) if first <= prev.1 + 1 => prev.1 = prev.1.max(last),
+                _ => merged.push((first, last)),
+            }
+        }
+        Some(
+            merged
+                .iter()
+                .map(|&(first, last)| match first == last {
+                    true => first.to_string(),
+                    false => format!("{first}-{last}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    }
+
     /// Whether the diff shows `line` of `path` on its new side.
     pub(crate) fn shows(&self, path: &str, line: i64) -> bool {
         self.by_path.get(path).is_some_and(|hunks| {
@@ -156,6 +184,43 @@ impl ShownLines {
                 .any(|&(first, last)| (first..=last).contains(&line))
         })
     }
+}
+
+/// The text of a C-style quoted path, after its opening quote, as `git diff`
+/// writes a path with a space, a quote, a backslash or a byte outside ASCII:
+/// `\"`, `\\`, `\t`, `\n` and `\ooo` octal bytes, read back as UTF-8.
+fn unquote(quoted: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut chars = quoted.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some(d @ '0'..='7') => {
+                    let mut value = d as u32 - '0' as u32;
+                    for _ in 0..2 {
+                        match chars.next_if(|n| ('0'..='7').contains(n)) {
+                            Some(n) => value = value * 8 + (n as u32 - '0' as u32),
+                            None => break,
+                        }
+                    }
+                    bytes.push(value as u8);
+                }
+                Some('t') => bytes.push(b'\t'),
+                Some('n') => bytes.push(b'\n'),
+                Some(other) => {
+                    let mut buf = [0; 4];
+                    bytes.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+                }
+                None => {}
+            },
+            other => {
+                let mut buf = [0; 4];
+                bytes.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The thread every comment on a request's conversation is in: a comment
@@ -412,6 +477,21 @@ new file mode 100644
             "a file the diff does not touch"
         );
         assert_eq!(ShownLines::parse(""), ShownLines::default());
+        assert_eq!(shown.ranges("src/lib.rs").as_deref(), Some("10-14, 41"));
+        assert_eq!(shown.ranges("other.rs"), None);
+    }
+
+    /// A path `git diff` quotes reads back as the file's own name.
+    #[test]
+    fn a_quoted_path_reads_back_unquoted() {
+        let diff = "\
++++ \"b/my \\\"odd\\\" \\\\ f\\303\\251.txt\"
+@@ -1 +1,2 @@
+ a
++b
+";
+        let shown = ShownLines::parse(diff);
+        assert!(shown.shows("my \"odd\" \\ fé.txt", 2));
     }
 
     /// A body a review signed reads back as its text and its marks, as a

@@ -918,28 +918,31 @@ async fn a_review_posts_its_findings_by_priority_and_an_approval_is_refused() {
     // `a.txt` has, or in a file the change never touched — is refused
     // before the forge sees it: GitHub takes no such comment, and on a
     // pending review answers it with no thread at all.
-    for (path, line) in [("a.txt", 7), ("src/lib.rs", 1)] {
-        let refused = h
-            .error(
-                as_session(
-                    &reviews,
-                    &session.id,
-                    json!({"event": "comment", "body": "One finding.", "comments": [
-                        {"path": path, "line": line, "title": "Off the diff",
-                         "body": "Nothing here.", "priority": "P2"}
-                    ]}),
-                ),
-                StatusCode::BAD_REQUEST,
-            )
-            .await;
-        assert!(
-            refused
-                .error
-                .message
-                .contains(&format!("no line {line} of {path}")),
-            "the refusal names the line: {refused:?}"
-        );
-    }
+    // Every off-diff comment is listed at once, with what to do about it.
+    let refused = h
+        .error(
+            as_session(
+                &reviews,
+                &session.id,
+                json!({"event": "comment", "body": "Two findings.", "comments": [
+                    {"path": "a.txt", "line": 7, "title": "Off the diff",
+                     "body": "Nothing here.", "priority": "P2"},
+                    {"path": "src/lib.rs", "line": 1, "title": "Not in the diff",
+                     "body": "Nothing here.", "priority": "P2"}
+                ]}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    let message = &refused.error.message;
+    assert!(
+        message.contains("no line 7 of a.txt; it shows new-side lines 1-2"),
+        "the refusal names the shown lines: {refused:?}"
+    );
+    assert!(
+        message.contains("no line 1 of src/lib.rs; the path is not in the diff"),
+        "the refusal names the absent path: {refused:?}"
+    );
     assert!(
         review_posts(&stub).is_empty(),
         "a refused review reaches no forge"
