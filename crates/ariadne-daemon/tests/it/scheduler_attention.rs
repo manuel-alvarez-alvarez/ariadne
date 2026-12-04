@@ -1964,15 +1964,10 @@ flaky_test! {
     /// interrupted, however many intervals pass.
     #[tokio::test]
     async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
-        let w = World::repeating_done().await;
-        let repo = w.store.list_goal_repositories(&w.goal.id).await.unwrap().remove(0);
-        let control_goal = w.goal_on(&repo, test_pin()).await;
-        let control_task = w.task_on(&control_goal, &repo, "control", test_pin()).await;
-        let control_goal = w.activate(&control_goal).await;
-        let control_orchestrator = w.orchestrator_session(&control_goal).await;
-        w.agent_runs(&control_orchestrator).await;
-        w.set_status(&control_orchestrator, SessionStatus::Idle).await;
-        w.advance_to(&control_task, "merge").await;
+        let w = World::build(harness().timeouts(Timeouts {
+            goal_done_repeat: Duration::MAX,
+            ..Timeouts::default()
+        }).await).await;
 
         let hold = w.dir.path().join("held-unrelated-turn");
         let settle = w.dir.path().join("held-settle-turn");
@@ -1995,16 +1990,8 @@ flaky_test! {
         })
         .await;
 
-        // A later goal's repeat proves that an interval has passed. Flush a
-        // wake for this goal after that repeat to prove its own pass ran.
-        w.store
-            .transition_task(&control_task.id, TaskStatus::Finished, Actor::Agent, None, Some("cafe1234"))
-            .await
-            .unwrap();
-        eventually(TIMEOUT, "the later goal to receive a repeat", async || {
-            w.done_messages(&control_orchestrator) >= 2
-        })
-        .await;
+        // Make the repeat due only after the unrelated turn is running.
+        _sched.0.send(SchedEvent::GoalDoneRepeatDueForTest).unwrap();
         _sched.goal(&w.goal);
         _sched.flush().await;
         assert_eq!(w.session_status(&orchestrator).await, SessionStatus::Running);

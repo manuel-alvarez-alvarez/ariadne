@@ -65,6 +65,8 @@ pub enum SchedEvent {
     FullReconcile,
     /// Test support: reconcile every row with this retry clock.
     FullReconcileAt(Instant),
+    /// Test support: make goal-done repeats due on the next reconciliation.
+    GoalDoneRepeatDueForTest,
     /// Test support: answered the moment this event is dequeued, which is
     /// only once every event sent before it has been reconciled to
     /// completion — the loop below awaits each one fully before it asks the
@@ -316,6 +318,7 @@ impl Scheduler {
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
             SchedEvent::FullReconcile => self.reconcile_all().await,
             SchedEvent::FullReconcileAt(now) => self.reconcile_all_at(now).await,
+            SchedEvent::GoalDoneRepeatDueForTest => self.goal_done_repeat = Duration::ZERO,
             SchedEvent::SessionEvent(id) => {
                 if wakes.wake(&id, tokio::time::Instant::now()) {
                     self.reconcile_session(&id).await;
