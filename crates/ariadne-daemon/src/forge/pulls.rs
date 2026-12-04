@@ -116,6 +116,14 @@ impl ShownLines {
             std::collections::HashMap::new();
         let mut path: Option<String> = None;
         for line in diff.lines() {
+            // A deleted or binary file has no `+++` header, so the path its
+            // `diff --git` line names is recorded as present, with no line.
+            if let Some(rest) = line.strip_prefix("diff --git ") {
+                if let Some(named) = diff_git_path(rest) {
+                    by_path.entry(named).or_default();
+                }
+                continue;
+            }
             if let Some(header) = line.strip_prefix("+++ ") {
                 let header = match header.strip_prefix('"') {
                     Some(quoted) => unquote(quoted),
@@ -229,6 +237,19 @@ fn unquote(quoted: &str) -> String {
         }
     }
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The path a `diff --git a/<path> b/<path>` line names, after its prefix: the
+/// new side's, found at the quoted `b/` or, with both sides the same, at the
+/// middle of the line. A rename of an unquoted path is left to its `+++`.
+fn diff_git_path(rest: &str) -> Option<String> {
+    if let Some(at) = rest.rfind(" \"b/") {
+        return Some(unquote(&rest[at + 4..]));
+    }
+    let (a, b) = rest.split_at(rest.len().checked_sub(1)? / 2);
+    let b = b.strip_prefix(' ')?;
+    let b = b.strip_prefix("b/")?;
+    (a.strip_prefix("a/") == Some(b)).then(|| b.to_string())
 }
 
 /// The thread every comment on a request's conversation is in: a comment
@@ -449,6 +470,9 @@ index 1111111..2222222 100644
 @@ -40 +41 @@ fn one() {
 -old
 +new
+diff --git a/img.bin b/img.bin
+index 1111111..2222222 100644
+Binary files a/img.bin and b/img.bin differ
 diff --git a/gone.txt b/gone.txt
 deleted file mode 100644
 --- a/gone.txt
@@ -480,6 +504,16 @@ new file mode 100644
         assert!(shown.shows("new.txt", 1) && shown.shows("new.txt", 2));
         assert!(!shown.shows("new.txt", 3));
         assert!(!shown.shows("gone.txt", 1), "a deleted file shows nothing");
+        assert_eq!(
+            shown.ranges("gone.txt").as_deref(),
+            Some(""),
+            "a deleted file is in the diff"
+        );
+        assert_eq!(
+            shown.ranges("img.bin").as_deref(),
+            Some(""),
+            "a binary file"
+        );
         assert!(
             !shown.shows("other.rs", 1),
             "a file the diff does not touch"

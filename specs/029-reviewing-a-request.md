@@ -280,7 +280,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     half held. `ShownLines` reads a path that `git diff` quotes in C style
     (spaces, quotes, backslashes, control escapes, octal UTF-8 escapes) as the file's own name.
     The 400 lists every such comment, not the first: each entry says the path is
-    not in the diff, has no new-side lines (a file the change empties), or lists
+    not in the diff, has no new-side lines (a file the change empties or deletes, or a binary one), or lists
     the file's shown new-side ranges, such as `10-14, 41`. A session with no worktree left has no diff to check
     against, and its comments go on unchecked.
     When the submit refuses a comment so, the reviewer skill moves it to a
