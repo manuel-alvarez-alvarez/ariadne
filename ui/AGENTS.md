@@ -440,7 +440,8 @@ Which host a screen reads follows who owns what it shows:
   and a filter bar over the rows. The checkboxes select rows for a bulk rank or
   switch. Every write — `PUT /v1/agents/{id}`, `/v1/models/enabled`,
   `/v1/models/rank` and `/v1/models/batch` — goes to `local`, even for an agent
-  or a model only a remote host offers. A model write patches every read host's
+  or a model only a remote host offers. Until `local` answers, the flags, the
+  rank and the switch show a Skeleton, never a host's value (rule 113). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone, and the screen shows
   `HostSync` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,

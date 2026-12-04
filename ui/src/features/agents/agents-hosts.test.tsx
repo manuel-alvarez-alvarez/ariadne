@@ -301,6 +301,65 @@ it("counts the models of the agent over the hosts, one for each id, and the mode
   expect(await screen.findAllByText(byContent(/1 model turned off\./))).not.toHaveLength(0)
 })
 
+it("holds back a host's rank and switch until local's catalog answers", async () => {
+  let release: (response: Response) => void = () => {}
+  stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/models": () => new Promise<Response>((resolve) => (release = resolve)),
+    },
+    box: {
+      ...answers("--on-box", true),
+      "/v1/models": [aModel({ id: MODEL, rank: "fast", enabled: false })],
+    },
+  })
+  renderScreen(<AgentsPage />)
+
+  expect(await screen.findByLabelText(`Loading ${MODEL} rank`)).toBeTruthy()
+  expect(screen.getByLabelText(`Loading ${MODEL} available`)).toBeTruthy()
+  expect(screen.queryByRole("switch")).toBeNull()
+  expect(screen.queryByRole("combobox", { name: `${MODEL} rank` })).toBeNull()
+
+  release(jsonResponse([aModel({ id: MODEL, rank: "frontier", enabled: true })]))
+  const rank = await screen.findByRole("combobox", { name: `${MODEL} rank` })
+  expect(rank.textContent).toContain("Frontier")
+  expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true")
+})
+
+it("holds back a host's flags until local's agents answer, and offers no edit meanwhile", async () => {
+  let release: (response: Response) => void = () => {}
+  stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/agents": () => new Promise<Response>((resolve) => (release = resolve)),
+    },
+    box: answers("--on-box", true),
+  })
+  renderScreen(<AgentsPage />)
+
+  expect(await screen.findByLabelText("Loading flags")).toBeTruthy()
+  expect(screen.queryByText("--on-box")).toBeNull()
+  expect(
+    (screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true)
+
+  release(jsonResponse([anAgentConfig({ extra_flags: ["--on-local"], default_flags: [] })]))
+  expect(await screen.findByText("--on-local")).toBeTruthy()
+  expect(screen.queryByLabelText("Loading flags")).toBeNull()
+})
+
+it("waits for local's catalog before counting the models turned off", async () => {
+  stubHosts({
+    local: { ...answers("--on-local", true), "/v1/models": () => new Promise<Response>(() => {}) },
+    box: answers("--on-box", true),
+  })
+  renderScreen(<AgentsPage />)
+
+  await user().hover(await screen.findByRole("button", { name: "Refresh" }))
+  expect(await screen.findByLabelText("Loading model count")).toBeTruthy()
+})
+
 it("keeps the tab an agent has on a host that lists it only through its ACP discovery", async () => {
   stubHosts({
     local: answers("--on-local", true),

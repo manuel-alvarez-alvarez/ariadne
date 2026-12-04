@@ -98,6 +98,7 @@ export function AgentsPage() {
     rows: selectedOf(configReads.rows, hosts),
     errors: selectedOf(configReads.errors, hosts),
     pending: configReads.pending.filter((host) => hosts.includes(host)),
+    localPending: configReads.pending.includes(LOCAL_HOST),
     isPending: selection.isPending || configReads.pending.some((host) => hosts.includes(host)),
     refetch: configReads.refetch,
   }
@@ -106,6 +107,7 @@ export function AgentsPage() {
     all: modelReads.rows,
     errors: selectedOf(modelReads.errors, hosts),
     loading: modelReads.loading.filter((host) => hosts.includes(host)),
+    localLoading: modelReads.loading.includes(LOCAL_HOST),
     refetch: modelReads.refetch,
   }
   // What each host's discovery made of its agents, and the registry's icon
@@ -191,6 +193,8 @@ interface ConfigsQuery {
   /** The selected hosts' rows alone: what decides which agents there are. */
   rows: HostRow<AgentConfigDto>[]
   pending: Host[]
+  /** `local` has not answered: the flags shown would be a host's, not `local`'s. */
+  localPending: boolean
   errors: { host: Host; error: Error }[]
   isPending: boolean
   refetch: () => void
@@ -203,6 +207,8 @@ interface ModelsQuery {
   errors: { host: Host; error: Error }[]
   /** The selected hosts whose catalog has neither answered nor failed yet. */
   loading: Host[]
+  /** `local` has not answered: a rank or a switch shown would be a host's, not `local`'s. */
+  localLoading: boolean
   refetch: () => void
 }
 
@@ -233,7 +239,11 @@ function AgentTabs({
   // only once every one of them has answered.
   const catalogKnown = models.loading.length === 0 && models.errors.length === 0
   const merged = mergeModels(models.all, hosts)
-  const off = catalogKnown ? merged.filter((model) => !model.enabled).length : undefined
+  // Which are off is `local`'s say, so that waits for it too.
+  const off =
+    catalogKnown && !models.localLoading
+      ? merged.filter((model) => !model.enabled).length
+      : undefined
 
   // Every selected host failed: the errors above say why, and Refresh stays.
   if (agents.length === 0 && configs.errors.length > 0 && configs.errors.length === hosts.length) {
@@ -325,6 +335,8 @@ function AgentTabs({
             // The catalog is one list per host; each tab takes its own agent's.
             models={models.all.filter((model) => model.agent_id === agent)}
             modelsLoading={models.loading}
+            localModelsLoading={models.localLoading}
+            localConfigPending={configs.localPending}
             modelErrors={models.errors}
             onRetry={models.refetch}
             onEdit={onEdit}
@@ -427,6 +439,8 @@ function AgentPanel({
   acp,
   models,
   modelsLoading,
+  localModelsLoading,
+  localConfigPending,
   modelErrors,
   onRetry,
   onEdit,
@@ -441,6 +455,10 @@ function AgentPanel({
   /** The agent's models on every host read. */
   models: HostRow<ModelDto>[]
   modelsLoading: Host[]
+  /** `local`'s catalog has not answered: no rank or switch is shown before it does. */
+  localModelsLoading: boolean
+  /** `local`'s agents have not answered: no flag is shown before they do. */
+  localConfigPending: boolean
   modelErrors: { host: Host; error: Error }[]
   onRetry: () => void
   onEdit: (config: AgentConfigDto) => void
@@ -475,32 +493,41 @@ function AgentPanel({
       ) : null}
       <div className="flex items-center gap-2 overflow-x-auto">
         <span className="text-muted-foreground text-sm">Extra flags</span>
-        {config.extra_flags.length > 0 ? (
-          <div className="flex gap-1.5">
-            {config.extra_flags.map((flag) => (
-              <Badge key={flag} variant="outline" className="font-mono">
-                {flag}
-              </Badge>
-            ))}
-          </div>
+        {localConfigPending ? (
+          // The flags are `local`'s: a host's would be shown as its own value.
+          <Skeleton aria-label="Loading flags" className="h-5 w-40" />
         ) : (
-          <span className="text-muted-foreground text-sm italic">
-            none — Ariadne's own arguments only
-          </span>
+          <>
+            {config.extra_flags.length > 0 ? (
+              <div className="flex gap-1.5">
+                {config.extra_flags.map((flag) => (
+                  <Badge key={flag} variant="outline" className="font-mono">
+                    {flag}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <span className="text-muted-foreground text-sm italic">
+                none — Ariadne's own arguments only
+              </span>
+            )}
+            {behind.length > 0 ? (
+              <span className="flex items-center gap-1.5 text-status-warn text-xs">
+                not yet matching local on
+                {behind.map((host) => (
+                  <HostLabel key={host} host={host} />
+                ))}
+              </span>
+            ) : null}
+          </>
         )}
-        {behind.length > 0 ? (
-          <span className="flex items-center gap-1.5 text-status-warn text-xs">
-            not yet matching local on
-            {behind.map((host) => (
-              <HostLabel key={host} host={host} />
-            ))}
-          </span>
-        ) : null}
         {/* Whether this list is still what Ariadne ships — the one thing a
             flag list does not say about itself — and the way to change it.
             Both to the trailing end, away from the flags: a pill beside the
             mono ones reads as another flag rather than as a word about them. */}
-        {customized ? (
+        {localConfigPending ? (
+          <Skeleton aria-label="Loading flag state" className="ms-auto h-5 w-20" />
+        ) : customized ? (
           <Badge variant="secondary" className="ms-auto">
             Customized
           </Badge>
@@ -512,6 +539,7 @@ function AgentPanel({
         <Button
           variant="ghost"
           size="sm"
+          disabled={localConfigPending}
           onClick={() => onEdit(config)}
           aria-label={`Edit ${agent} flags`}
         >
@@ -524,6 +552,7 @@ function AgentPanel({
         hosts={hosts}
         models={models}
         loading={modelsLoading}
+        localLoading={localModelsLoading}
         errors={modelErrors}
         onRetry={onRetry}
       />

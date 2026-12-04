@@ -601,7 +601,8 @@ Out: the daemon endpoints themselves (012).
     of every agent (037). Each tab holds the agent's extra flags and the
     models of the catalog whose `agent_id` is that agent, one row for each
     model `id`. The flags shown are `local`'s where it lists the agent, else
-    the first selected host's. A flag edit replaces the list whole through
+    the first selected host's, and a Skeleton stands for them, and disables
+    Edit flags, until `local`'s agents answer (rule 113). A flag edit replaces the list whole through
     `PUT /v1/agents/{id}` on `local`, even for an agent only a remote host
     reports, and the dialog and the toast name `local` while several hosts are
     selected. A host whose flags are not `local`'s yet is named beside them,
@@ -622,7 +623,8 @@ Out: the daemon endpoints themselves (012).
     shows hosts on rows, and names none under one selected host.
 30b. A model's row merges the selected hosts' copies. Its `rank` and `enabled`
     are `local`'s where `local` lists the model, else the first host's that
-    does. An Efforts column lists the efforts of every host that offers the
+    does. Until `local`'s catalog answers, a row shows a Skeleton for both and
+    the Rank and Available filters are disabled (rule 113). An Efforts column lists the efforts of every host that offers the
     model and marks the default one "(default)". Where several hosts are
     selected, a Hosts column shows a `HostLabel` for each host that offers the
     model, and says "rank differs from local", "available differs from local"
@@ -664,7 +666,9 @@ Out: the daemon endpoints themselves (012).
     “names the hosts that offer a model in its Hosts column”,
     “writes a switch to local, whichever host the row came from”,
     “keeps the rank of a model only a remote host offers where it was picked, with no flicker”,
-    “keeps the models selected on a tab only until the tab changes” and
+    “keeps the models selected on a tab only until the tab changes”,
+    “holds back a host's rank and switch until local's catalog answers”,
+    “holds back a host's flags until local's agents answer, and offers no edit meanwhile” and
     “toasts a model switched, and a rank the daemon refuses”;
     in `ui/src/features/models/model-table.test.tsx`:
     “shows the efforts of a model and marks the default one”,
@@ -687,7 +691,9 @@ Out: the daemon endpoints themselves (012).
     “clears the rank of the selected models with Unranked, sending null”,
     “turns the selected models on and off, and says how many”,
     “writes to local alone, for a model only a remote host offers” and
-    “says the daemon's refusal, and keeps the selection”; the merge itself in
+    “says the daemon's refusal, and keeps the selection”,
+    “shows a Skeleton, not a host's rank and switch, while local's catalog loads” and
+    “filters on no rank or switch while local's catalog loads”; the merge itself in
     `ui/src/features/models/merge-models.test.ts`:
     “takes the rank and the switch of local where local lists the model”,
     “says which host differs from local, and in what” and
@@ -1519,8 +1525,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     and appends a loading row, or shows loading rows alone while none has
     arrived, and says "No models" only once every host answered none. If they
     failed and no row is left, the table shows each error with the host name and
-    Retry. A tab count and the count of models turned off, in the Refresh
-    tooltip, wait until every selected host has answered. With more than one host
+    Retry. A tab count waits until every selected host has answered, and the
+    count of models turned off, in the Refresh tooltip, until `local` has too. With more than one host
     selected, the flags dialog title and the toast of a flag change name `local`,
     where the write goes. `/agents?host=<name>` picks nothing: the header's host
     picker selects the hosts.

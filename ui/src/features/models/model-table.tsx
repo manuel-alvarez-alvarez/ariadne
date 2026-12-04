@@ -145,6 +145,7 @@ export function ModelTable({
   hosts,
   models,
   loading,
+  localLoading,
   errors,
   onRetry,
 }: {
@@ -154,6 +155,11 @@ export function ModelTable({
   models: HostRow<ModelDto>[]
   /** The selected hosts whose catalog has neither answered nor failed yet. */
   loading: Host[]
+  /**
+   * `local`'s catalog has not answered. A rank and a switch are `local`'s, so
+   * until it does the rows show a Skeleton for them, never a host's value.
+   */
+  localLoading: boolean
   /** The selected hosts whose catalog failed to load. */
   errors: { host: Host; error: Error }[]
   onRetry?: () => void
@@ -229,7 +235,12 @@ export function ModelTable({
   return (
     <div className="flex flex-col gap-3">
       {merged.length > 0 || filtersActive(filters) ? (
-        <FilterBar filters={filters} onChange={filter} hosts={showHosts ? hosts : []} />
+        <FilterBar
+          filters={filters}
+          onChange={filter}
+          hosts={showHosts ? hosts : []}
+          valuesPending={localLoading}
+        />
       ) : null}
 
       {chosen.length > 0 ? (
@@ -332,6 +343,7 @@ export function ModelTable({
               model={model}
               showHosts={showHosts}
               readHosts={readHosts}
+              valuesPending={localLoading}
               checked={selected.has(model.id)}
               onCheckedChange={(checked) => pick(model, checked)}
               onShift={(held) => {
@@ -400,9 +412,12 @@ function FilterBar({
   filters,
   onChange,
   hosts,
+  valuesPending,
 }: {
   filters: ModelFilters
   onChange: (filters: ModelFilters) => void
+  /** `local` has not answered, so no rank or switch can be filtered on yet. */
+  valuesPending: boolean
   /** The hosts to filter by; none where there is only one. */
   hosts: Host[]
 }) {
@@ -419,12 +434,14 @@ function FilterBar({
       />
       <FilterSelect
         label="Rank"
+        disabled={valuesPending}
         value={filters.rank}
         items={RANK_FILTER_ITEMS}
         onChange={(rank) => onChange({ ...filters, rank: rank as ModelFilters["rank"] })}
       />
       <FilterSelect
         label="Available"
+        disabled={valuesPending}
         value={filters.available}
         items={AVAILABLE_FILTER_ITEMS}
         onChange={(available) =>
@@ -456,7 +473,9 @@ function FilterSelect({
   value,
   items,
   onChange,
+  disabled = false,
 }: {
+  disabled?: boolean
   label: string
   value: string
   items: { value: string; label: ReactNode }[]
@@ -465,7 +484,12 @@ function FilterSelect({
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-muted-foreground text-xs">{label}</span>
-      <Select value={value} onValueChange={(next) => next !== null && onChange(next)} items={items}>
+      <Select
+        value={value}
+        onValueChange={(next) => next !== null && onChange(next)}
+        items={items}
+        disabled={disabled}
+      >
         <SelectTrigger
           size="sm"
           className="min-w-24"
@@ -495,6 +519,7 @@ function ModelRow({
   model,
   showHosts,
   readHosts,
+  valuesPending,
   checked,
   onCheckedChange,
   onShift,
@@ -502,6 +527,8 @@ function ModelRow({
   model: MergedModel
   showHosts: boolean
   readHosts: Host[]
+  /** `local` has not answered: the rank and the switch wait for it. */
+  valuesPending: boolean
   checked: boolean
   onCheckedChange: (checked: boolean) => void
   /** Tells the table whether the click that is landing held Shift. */
@@ -595,29 +622,40 @@ function ModelRow({
         </TableCell>
       ) : null}
       <TableCell>
-        <RankPicker model={model} readHosts={readHosts} />
+        {valuesPending ? (
+          <Skeleton aria-label={`Loading ${model.id} rank`} className="h-7 w-32" />
+        ) : (
+          <RankPicker model={model} readHosts={readHosts} />
+        )}
       </TableCell>
       <TableCell className={cn("text-right", PINNED)}>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Switch
-                checked={model.enabled}
-                disabled={setEnabled.isPending}
-                onCheckedChange={toggle}
-                // The row's own name is not enough: a screen of switches is
-                // read down the column, and every one of them would be
-                // "Available" without the model it is about.
-                aria-label={`${model.id} available`}
-              />
-            }
+        {valuesPending ? (
+          <Skeleton
+            aria-label={`Loading ${model.id} available`}
+            className="ms-auto h-5 w-9 rounded-full"
           />
-          <TooltipContent>
-            {model.enabled
-              ? "An agent can be staffed on this model"
-              : "Turned off: not offered, and refused as a pin"}
-          </TooltipContent>
-        </Tooltip>
+        ) : (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Switch
+                  checked={model.enabled}
+                  disabled={setEnabled.isPending}
+                  onCheckedChange={toggle}
+                  // The row's own name is not enough: a screen of switches is
+                  // read down the column, and every one of them would be
+                  // "Available" without the model it is about.
+                  aria-label={`${model.id} available`}
+                />
+              }
+            />
+            <TooltipContent>
+              {model.enabled
+                ? "An agent can be staffed on this model"
+                : "Turned off: not offered, and refused as a pin"}
+            </TooltipContent>
+          </Tooltip>
+        )}
       </TableCell>
     </TableRow>
   )

@@ -60,13 +60,21 @@ beforeEach(() => {
   })
 })
 
-function table(props: { hosts?: string[]; models?: HostRow<ModelDto>[]; loading?: string[] } = {}) {
+function table(
+  props: {
+    hosts?: string[]
+    models?: HostRow<ModelDto>[]
+    loading?: string[]
+    localLoading?: boolean
+  } = {},
+) {
   const hosts = props.hosts ?? ["local"]
   return renderScreen(
     <ModelTable
       hosts={hosts}
       models={props.models ?? CATALOG}
       loading={props.loading ?? []}
+      localLoading={props.localLoading ?? false}
       errors={[]}
     />,
   )
@@ -122,6 +130,31 @@ it("names the host whose rank is not local's yet", () => {
   })
 
   expect(screen.getByText("rank differs from local")).toBeDefined()
+})
+
+it("shows a Skeleton, not a host's rank and switch, while local's catalog loads", () => {
+  table({
+    hosts: ["box"],
+    models: [{ ...aModel({ id: ALPHA, rank: "fast", enabled: false }), host: "box" }],
+    localLoading: true,
+  })
+
+  expect(screen.getByText(ALPHA)).toBeDefined()
+  expect(screen.getByLabelText(`Loading ${ALPHA} rank`)).toBeDefined()
+  expect(screen.getByLabelText(`Loading ${ALPHA} available`)).toBeDefined()
+  expect(screen.queryByRole("combobox", { name: `${ALPHA} rank` })).toBeNull()
+  expect(screen.queryByRole("switch")).toBeNull()
+})
+
+it("filters on no rank or switch while local's catalog loads", () => {
+  table({ localLoading: true })
+
+  expect(
+    (screen.getByRole("combobox", { name: "Filter by rank" }) as HTMLButtonElement).disabled,
+  ).toBe(true)
+  expect(
+    (screen.getByRole("combobox", { name: "Filter by available" }) as HTMLButtonElement).disabled,
+  ).toBe(true)
 })
 
 describe("filtering", () => {
