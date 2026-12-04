@@ -13,7 +13,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
@@ -387,12 +387,20 @@ impl Resync {
     request_body = ConsoleInputRequest,
     params(("id" = String, Path, description = "session id")),
     responses((status = 204, description = "Permission answer or prompt accepted"),
-        (status = 404), (status = 409)))]
+        (status = 403), (status = 404), (status = 409)))]
 pub(super) async fn input(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<ConsoleInputRequest>,
 ) -> ApiResult<StatusCode> {
+    if headers.contains_key(ariadne_api::SESSION_HEADER)
+        && state.store.get_session(&id).await?.seat() == Some(ariadne_core::Seat::Watchdog)
+    {
+        return Err(ApiError::forbidden(
+            "Only the user can send console input to the watchdog.",
+        ));
+    }
     take_input(&state, &id, req.text).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -408,6 +416,7 @@ pub(super) async fn take_input(state: &AppState, id: &str, text: String) -> ApiR
             session.status
         )));
     }
+    let _answer_guard = state.launcher.acp.permission_answer_guard(id).await;
     // Typed text selects an option of a pending permission, or else waits
     // as a prompt: `send_input` decides which.
     state

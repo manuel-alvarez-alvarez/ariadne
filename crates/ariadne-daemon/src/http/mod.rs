@@ -40,6 +40,10 @@ mod stream;
 mod tasks;
 mod terminal;
 mod trajectory;
+mod watchdog;
+mod watchdog_actions;
+mod watchdog_questions;
+mod watchdog_sessions;
 mod workflows;
 
 use std::sync::Arc;
@@ -163,11 +167,15 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
+        watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
+        watchdog_sessions::get,
+        watchdog_questions::answer, watchdog_questions::route, watchdog_questions::permission,
+        watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
         health,
         config::status, config::apply, config::digest,
         version,
         doctor::report,
-        agents::list, agents::update, acp_agents::list, acp_agents::refresh,
+        agents::list, agents::update, acp_agents::list, acp_agents::icon, acp_agents::refresh,
         skills::create, skills::list, skills::get, skills::update, skills::delete,
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
@@ -341,6 +349,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/agents", get(agents::list))
         .route("/v1/agents/{id}", put(agents::update))
         .route("/v1/acp-agents", get(acp_agents::list))
+        .route("/v1/acp-agents/{id}/icon", get(acp_agents::icon))
         .route("/v1/acp-agents/refresh", post(acp_agents::refresh))
         // skills
         .route("/v1/skills", post(skills::create).get(skills::list))
@@ -422,6 +431,60 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/permissions/ai",
             get(permissions::get).put(permissions::update),
+        )
+        .route(
+            "/v1/watchdog/incidents/{id}/resolve",
+            post(watchdog_actions::resolve),
+        )
+        .route(
+            "/v1/watchdog/incidents/{id}/raise",
+            post(watchdog_actions::raise),
+        )
+        .route(
+            "/v1/watchdog/sessions/{id}/send",
+            post(watchdog_actions::send),
+        )
+        .route(
+            "/v1/watchdog/sessions/{id}/relaunch",
+            post(watchdog_actions::relaunch),
+        )
+        .route(
+            "/v1/watchdog/sessions/{id}/switch",
+            post(watchdog_actions::switch),
+        )
+        .route("/v1/watchdog/tasks/{id}/fail", post(watchdog_actions::fail))
+        .route(
+            "/v1/watchdog/tasks/{id}/retry",
+            post(watchdog_actions::retry),
+        )
+        .route(
+            "/v1/watchdog/tasks/{id}/cancel",
+            post(watchdog_actions::cancel),
+        )
+        .route(
+            "/v1/watchdog/permissions/{session_id}/answer",
+            post(watchdog_questions::permission),
+        )
+        .route(
+            "/v1/watchdog/questions/{question_id}/answer",
+            post(watchdog_questions::answer),
+        )
+        .route(
+            "/v1/watchdog/questions/{question_id}/route",
+            post(watchdog_questions::route),
+        )
+        .route("/v1/watchdog/sessions/{id}", get(watchdog_sessions::get))
+        .route("/v1/watchdog", get(watchdog::get).put(watchdog::update))
+        .route("/v1/watchdog/incidents", get(watchdog::incidents))
+        .route("/v1/watchdog/incidents/{id}", get(watchdog::incident))
+        .route(
+            "/v1/watchdog/notes",
+            get(watchdog::notes).put(watchdog::write_notes),
+        )
+        .route("/v1/watchdog/mutes", get(watchdog::mutes))
+        .route(
+            "/v1/watchdog/mutes/{id}",
+            axum::routing::delete(watchdog::unmute),
         )
         .route("/v1/permissions/ai/refresh", post(permissions::refresh))
         .route(

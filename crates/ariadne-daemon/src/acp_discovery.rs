@@ -80,7 +80,8 @@ struct RegistryEntry {
     /// is never probed and never resolved, and its rejection carries this
     /// reason.
     refused: Option<String>,
-    /// The registry's icon URL for the agent; none for a configured entry.
+    /// The icon URL for the agent: configured on `[[acp_agents]]`, else the
+    /// ACP registry index's URL for its id, if any.
     icon: Option<String>,
 }
 
@@ -261,11 +262,19 @@ impl AgentRegistry {
         // discovered agent stands: the user's command is the one to run.
         // Every other id is kept by the first entry that holds it, in
         // configuration order.
+        let index_icons = acp_index::icons(index);
         let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
         for agent in custom {
             let refused = refusal(&agent.id, &taken);
             taken.insert(agent.id.clone());
             let replaces = refused.is_none();
+            let icon = agent
+                .icon
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .or_else(|| index_icons.get(&agent.id).cloned());
             let entry = RegistryEntry {
                 id: agent.id.clone(),
                 command: agent.command.clone(),
@@ -274,7 +283,7 @@ impl AgentRegistry {
                 named_by_package: false,
                 unproven_package: None,
                 refused,
-                icon: None,
+                icon,
             };
             let discovered = entries
                 .iter_mut()
@@ -502,6 +511,13 @@ impl AgentRegistry {
         self.entry_of(id).map(|entry| entry.command.clone())
     }
 
+    /// The resolved icon URL of one registry agent, by its stable id. `None`
+    /// where nothing in the registry holds the id, the entry was refused, or
+    /// it carries no icon URL.
+    pub(crate) fn icon_of(&self, id: &str) -> Option<String> {
+        self.entry_of(id).and_then(|entry| entry.icon)
+    }
+
     fn entry_of(&self, id: &str) -> Option<RegistryEntry> {
         self.entries
             .read()
@@ -700,7 +716,8 @@ async fn probe(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    apply_agent_launch_environment(&mut command, &entry.id, None);
+    apply_agent_launch_environment(&mut command, &entry.id, None)
+        .expect("a discovery launch has no filesystem policy");
     let child = command.spawn();
     let mut child = match child {
         Ok(child) => child,
@@ -936,7 +953,8 @@ async fn delete_opencode_catalog_session(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    apply_agent_launch_environment(&mut command, &entry.id, None);
+    apply_agent_launch_environment(&mut command, &entry.id, None)
+        .expect("a discovery launch has no filesystem policy");
     match tokio::time::timeout(timeout, command.status()).await {
         Ok(Ok(status)) if status.success() => {}
         Ok(Ok(status)) => {

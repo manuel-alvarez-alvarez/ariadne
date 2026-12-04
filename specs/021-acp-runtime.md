@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-12-02
+updated: 2026-12-03
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -315,7 +315,9 @@ it leaves nothing to delete.
    after a turn that ended `cancelled` starts with the cancelled-turn note
    (006 rule 8): the calls were stopped, and nobody refused them. A prompt
    typed at the console and a slash command carry no note.
-9. The ACP permission mode is the repository's (002), read at launch: a
+9. A watchdog session uses the fixed policy of 042 rules 32 and 32a.
+   With the switch on, scored undecided `ai` requests follow 042 rules 79 to 83.
+   Other sessions use the repository's permission mode (002), read at launch: a
    task's sessions take its repository's, an orchestrator its goal's first
    repository's, and a PR session its request's repository's. `auto` selects the
    first allowing option, then the first option, and cancels only an empty
@@ -600,7 +602,8 @@ it leaves nothing to delete.
       `schema` is the `requestedSchema`, unchanged.
     - The event `question.resolved` records the close. Its payload has
       `question_id`, `action` (`accept`, `decline` or `cancel`), `content`
-      with `accept`, and `closed_by` (`user`, `agent` or `session`).
+      with `accept`, and `closed_by` (`user`, `watchdog`, `orchestrator`, `agent` or `session`).
+      Questions follow the ownership and answer rules of 042 rules 70 to 78.
     - On a reconnect (rule 19) the question behaves as an open permission
       does. An answered request gets the stored answer again. An open one is
       open again under the same id and `created_at`, and its event is not

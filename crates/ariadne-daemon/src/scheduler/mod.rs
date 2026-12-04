@@ -15,10 +15,12 @@
 pub(crate) mod auto_switch;
 mod coalesce;
 pub(crate) mod goals;
+mod incidents;
 mod pull_requests;
 mod quiet;
 mod sweeps;
 mod tasks;
+mod watchdog;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -42,6 +44,8 @@ use quiet::Quiet;
 pub enum SchedEvent {
     /// A task's status, reviews or deps changed.
     TaskChanged(String),
+    /// A bounded watchdog relaunch refunds the task launch budget.
+    WatchdogRelaunch(String),
     /// A goal was created, finalized or cancelled.
     GoalChanged(String),
     /// An agent session reported activity.
@@ -62,6 +66,8 @@ pub enum SchedEvent {
     FullReconcile,
     /// Test support: reconcile every row with this retry clock.
     FullReconcileAt(Instant),
+    /// Test support: make goal-done repeats due on the next reconciliation.
+    GoalDoneRepeatDueForTest,
     /// Test support: answered the moment this event is dequeued, which is
     /// only once every event sent before it has been reconciled to
     /// completion — the loop below awaits each one fully before it asks the
@@ -175,6 +181,7 @@ pub(crate) struct Scheduler {
     /// What the quiet-clock watchdog has done about each session it has had
     /// to act on, by session id (in memory like the map above).
     quiet: HashMap<String, Quiet>,
+    watchdog_state: Option<(String, Option<String>)>,
     /// What each goal's orchestrator was last told its tasks needed, by goal
     /// id, so a situation that has not changed is not sent to it every tick.
     /// In memory like the maps below: a daemon that restarts over a failed
@@ -240,6 +247,7 @@ pub fn start(
         dead_launch: HashMap::new(),
         refunded_launch: HashMap::new(),
         quiet: HashMap::new(),
+        watchdog_state: None,
         goal_told: HashMap::new(),
         goal_held: HashMap::new(),
         goal_done: HashMap::new(),
@@ -258,6 +266,7 @@ pub fn start(
         // An agent reports far more often than its task changes, so its wakes
         // are folded per session rather than acted on one by one.
         let mut wakes = Coalesced::new(timeouts.session_wake);
+        scheduler.reconcile_watchdog().await;
         loop {
             tokio::select! {
                 event = rx.recv() => {
@@ -302,11 +311,15 @@ impl Scheduler {
     /// One event off the channel, acted on.
     async fn handle(&mut self, event: SchedEvent, wakes: &mut Coalesced) {
         match event {
+            SchedEvent::WatchdogRelaunch(id) => {
+                self.spawn_failures.remove(&id);
+            }
             SchedEvent::TaskChanged(id) => self.reconcile(Target::Task(&id)).await,
             SchedEvent::GoalChanged(id) => self.reconcile(Target::Goal(&id)).await,
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
             SchedEvent::FullReconcile => self.reconcile_all().await,
             SchedEvent::FullReconcileAt(now) => self.reconcile_all_at(now).await,
+            SchedEvent::GoalDoneRepeatDueForTest => self.goal_done_repeat = Duration::ZERO,
             SchedEvent::SessionEvent(id) => {
                 if wakes.wake(&id, tokio::time::Instant::now()) {
                     self.reconcile_session(&id).await;
@@ -509,7 +522,14 @@ impl Scheduler {
         if let Some(live) = self.liveness_sweep().await {
             self.sleep.set_active(self.prevent_sleep && live > 0);
         }
+        if let Err(error) = self.store.maintain_watchdog_incidents().await {
+            tracing::warn!(%error,"cannot maintain watchdog incidents");
+        }
+        if let Err(error) = self.watchdog_failure_sweep().await {
+            tracing::warn!(%error, "cannot sweep watchdog failures");
+        }
         self.exhausted_sweep().await;
+        self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;
         self.reconcile_entities().await;
         self.reconcile_pull_requests_at(now).await;
@@ -588,10 +608,21 @@ impl Scheduler {
         let Ok(session) = self.store.get_session(session_id).await else {
             return;
         };
+        if let Err(error) = self.observe_session_failure(&session).await {
+            warn!(%error, "cannot record the session incident");
+        }
+        let _ = self.close_scheduler_incidents(Some(&session.id)).await;
+        if let Some(task) = &session.task_id {
+            let _ = self.close_scheduler_incidents(Some(task)).await;
+        }
         if self.launcher.acp.is_user_resumed(&session.id) {
             return;
         }
         self.auto_switch_exhausted(&session).await;
+        if session.seat() == Some(Seat::Watchdog) {
+            self.reconcile_watchdog().await;
+            return;
+        }
         match (&session.task_id, &session.goal_id, &session.pull_request_id) {
             // A request's own session is the request's to reconcile, even
             // where an operation's goal and task stand behind it (029).

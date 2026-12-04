@@ -164,7 +164,7 @@ fn no_skill_repeats_what_every_session_is_told_by_the_mcp_server() {
 
 #[test]
 fn every_skill_obeys_the_template() {
-    assert_eq!(BUILTIN_SKILLS.len(), 11);
+    assert_eq!(BUILTIN_SKILLS.len(), 12);
     assert_eq!(
         MERGED_SKILLS,
         [
@@ -391,7 +391,7 @@ fn manifest_dir() -> std::path::PathBuf {
 /// The word list (006 rule 21): each Ariadne word, and the plain word a
 /// shipped skill says in its place. `None` is a word no skill uses at all.
 /// The agent seat text binds each plain word back to its Ariadne word.
-pub(super) const WORD_LIST: [(&str, Option<&str>); 9] = [
+pub(super) const WORD_LIST: [(&str, Option<&str>); 10] = [
     ("orchestrator", Some("the requester")),
     ("column", Some("stage")),
     ("column report", Some("the report")),
@@ -401,11 +401,13 @@ pub(super) const WORD_LIST: [(&str, Option<&str>); 9] = [
     ("`Repo:`", Some("the primary checkout of the repository")),
     ("seat", None),
     ("keeper", None),
+    ("watchdog", None),
 ];
 
 /// Every tool the Ariadne MCP server lists, for any seat (013).
-const MCP_TOOLS: [&str; 25] = [
+const MCP_TOOLS: [&str; 26] = [
     "get_task",
+    "get_session",
     "complete_step",
     "fail_step",
     "create_task",

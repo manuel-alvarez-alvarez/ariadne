@@ -265,6 +265,11 @@ pub(crate) enum Layout {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Read and configure the daemon watchdog
+    Watchdog {
+        #[command(subcommand)]
+        command: crate::commands::watchdog::WatchdogCommand,
+    },
     /// List configured hosts
     Host {
         #[command(subcommand)]
@@ -596,6 +601,9 @@ pub(crate) const STOP_TIMEOUT: u64 = 10;
 ///
 /// Hiding it on a command hides it on everything under that command.
 const NO_FORMAT: &[&[&str]] = &[
+    &["watchdog", "attach"],
+    &["watchdog", "unmute"],
+    &["watchdog", "notes", "set"],
     &["attention", "dismiss"],
     &["completions"],
     &["attach"],
@@ -610,6 +618,8 @@ const NO_FORMAT: &[&[&str]] = &[
 /// global so `ariadne -o wide task ls` works; that is also what would
 /// otherwise advertise `--columns` on `task cancel`.
 const LISTINGS: &[&str] = &[
+    "watchdog incidents",
+    "watchdog mutes",
     "host ls",
     "pr ls",
     "pr search",
@@ -737,8 +747,9 @@ fn hide_unless(cmd: clap::Command, path: &str, shown: &[&str], arg: clap::Arg) -
     // does next to `completions install`. That one is run as itself, so the
     // flags it does not honour have to be hidden on it as well as below it.
     // `attention` also runs without its optional `dismiss` subcommand.
-    let runs_itself =
-        subcommands.is_empty() || cmd.get_positionals().next().is_some() || path == "attention";
+    let runs_itself = subcommands.is_empty()
+        || cmd.get_positionals().next().is_some()
+        || matches!(path, "attention" | "watchdog notes");
     let cmd = match runs_itself && !shown.contains(&path) {
         true => cmd.arg(arg.clone()),
         false => cmd,

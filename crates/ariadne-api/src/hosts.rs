@@ -443,6 +443,9 @@ pub struct PortableConfigDto {
 pub struct PortableAgentDto {
     pub id: String,
     pub command: Vec<String>,
+    /// Optional icon URL configured on the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// What a daemon holds of each setting a source syncs to it: a digest for

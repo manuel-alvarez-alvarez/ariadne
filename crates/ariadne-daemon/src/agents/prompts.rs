@@ -99,7 +99,8 @@ pub(crate) fn system_prompt(seat: Seat, skills: &[Skill], skills_dir: Option<&Pa
 pub(crate) fn pull_request_seat(seat: Seat) -> Seat {
     match seat {
         Seat::Keeper => Seat::Keeper,
-        _ => Seat::Reviewer,
+        Seat::Watchdog => unreachable!("a watchdog session has no pull request"),
+        Seat::Orchestrator | Seat::Agent | Seat::Reviewer => Seat::Reviewer,
     }
 }
 
@@ -115,7 +116,10 @@ pub(crate) fn pull_request_system_prompt(
     let seat = pull_request_seat(seat);
     let text = match seat {
         Seat::Keeper => ariadne_store::defaults::pull_request_keeper_system_prompt(),
-        _ => ariadne_store::defaults::pull_request_system_prompt(),
+        Seat::Watchdog => unreachable!("a watchdog session has no pull request"),
+        Seat::Orchestrator | Seat::Agent | Seat::Reviewer => {
+            ariadne_store::defaults::pull_request_system_prompt()
+        }
     };
     with_skills(seat, text, skills, skills_dir)
 }

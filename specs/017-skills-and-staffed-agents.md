@@ -1,7 +1,7 @@
 ---
 id: skills-and-staffed-agents
 status: current
-updated: 2026-11-28
+updated: 2026-12-03
 areas: [store, api, cli, ui, daemon, prompts]
 commits: [03f9c8b7, 29e6d84e]
 tests:
@@ -71,21 +71,23 @@ written into the system prompt (006), and the lifecycle the seats sit in
    only where it sits. The agent of a develop column, of a review column and
    of a merge column are all `agent`, and differ only in the column they
    staff and the skills they hold.
-3. There are four seats. `orchestrator` belongs to a goal; `agent` belongs
+3. There are five seats. `orchestrator` belongs to a goal; `agent` belongs
    to one column of one task; `reviewer` belongs to a pull request (029,
    rule 14); `keeper` belongs to a request of the user's own asked for by
-   hand (032). A task has one agent per column of its goal's workflow (030):
+   hand (032). The `watchdog` seat belongs to the daemon (042).
+   It has no goal, task, repository or pull request.
+   A task has one agent per column of its goal's workflow (030):
    a task agent is written with its column (`step`) and its ordinal, which
    is the column's position in the task's staffing list. Whether a task is
    reviewed, and how it lands, is the workflow's to say, so the orchestrator
    asks the user neither (003).
-4. Ariadne ships a catalog of eleven skills, in four scopes:
+4. Ariadne ships a catalog of twelve skills, in four scopes:
    - **orchestrate** — `orchestration`, the orchestrator's own playbook;
    - **produce** — `spec-writing`, `coding`, `documentation`,
      `research`;
    - **review** — `code-review`,
      `architecture-review`, `pr-reviewer`;
-   - **operate** — `conflict-resolution`, `merge`, `pr-babysit`.
+   - **operate** — `conflict-resolution`, `merge`, `pr-babysit`, `supervision`.
 
    `pull-request` left the catalog once opening a request became the
    daemon's own tool (`open_pull_request`) rather than an agent's to read a
@@ -146,16 +148,16 @@ written into the system prompt (006), and the lifecycle the seats sit in
    is free to delete. An agent cannot be staffed on a skill nothing answers
    to.
 10. A skill has a seat, read off its name and stored in no column
-    (`Skill::seat`): `orchestration` is the orchestrator's, `pr-reviewer` is
+    (`Skill::seat`): `supervision` belongs to the daemon's watchdog seat (042); `orchestration` is the orchestrator's, `pr-reviewer` is
     the review operation's — its fixed `review` column stages it (030
     rule 11) and the daemon loads it for a review session — and every other skill
     is a column agent's — `pr-babysit` included, which the `pr` column of
     `develop-review-pr` stages (030) and which the daemon also loads for a
     keeper session on a request asked for by hand (032), where the fixed
     `babysit` column stages it too. The store refuses
-    a task agent staffed on `orchestration`, and on `pr-reviewer` unless
+    a task agent staffed on `orchestration` or `supervision`, and on `pr-reviewer` unless
     the agent belongs to a review operation's task (029), and
-    `list_skills` lists neither (013). Nor does it list a skill with no
+    `list_skills` hides these reserved skills (013). Nor does it list a skill with no
     document, shipped or written, or one of blank space only: a dropped
     skill such as `pull-request` (rule 7) keeps its row for an old staffing,
     but the catalog never offers that row as a fresh choice (013). The launcher loads the

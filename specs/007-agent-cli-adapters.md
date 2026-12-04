@@ -1,7 +1,7 @@
 ---
 id: agent-cli-adapters
 status: current
-updated: 2026-11-25
+updated: 2026-12-03
 areas: [daemon, core]
 commits: [ed1c40d3, 03fbf02d, 090c5158, e94647fd, a69b953f, 03f9c8b7]
 tests:
@@ -40,10 +40,15 @@ skill says (017).
 
 1. The registry holds the agents of the ACP registry index that the daemon's
    `PATH` holds, and every `[[acp_agents]]` entry of the daemon config, each
-   an `id` and a `command`. `GET /v1/acp-agents` lists them all, the
-   discovered ones first, each with the `source` it came from — `registry` or
-   `config`. Each also carries an optional `icon`: the URL the index gives
-   the agent, and null for an `[[acp_agents]]` entry. Ariadne installs nothing: the index is vendored as a snapshot
+   an `id`, a `command`, and an optional `icon`. `GET /v1/acp-agents` lists them
+   all, the discovered ones first, each with the `source` it came from —
+   `registry` or `config`. Each also carries an optional `icon`: the `icon`
+   configured on an `[[acp_agents]]` entry, else the URL the index gives its
+   id, and null where neither names one. `GET /v1/acp-agents/{id}/icon`
+   proxies only the HTTP(S) icon URL recorded for a known agent, verifying an
+   `image/*` response within 1 MiB and isolating it with a sandbox CSP and
+   `nosniff`. Ariadne installs nothing: the index is
+   vendored as a snapshot
    (`crates/ariadne-daemon/acp-registry/`), and what exists here is whatever
    `PATH` answers for.
 
@@ -174,7 +179,8 @@ skill says (017).
    `ARIADNE_SEAT`, `ARIADNE_SOCKET`, and `ARIADNE_TASK_ID` for a task seat —
    and runs in the seat's worktree, or the repository for the orchestrator.
    Every `codex-acp` process also carries `INITIAL_AGENT_MODE` set to
-   `agent-full-access`, so its sessions never hand an approval to Codex's
+   `agent-full-access`, except a watchdog carries `read-only` (042 rule 32a).
+   Ordinary sessions never hand an approval to Codex's
    guardian sub-agent. It also carries `CODEX_CONFIG` with the feature
    `default_mode_request_user_input` on, so Codex asks the user with its own
    tool in its default mode (021, rule 21). A `CODEX_CONFIG` the daemon was
@@ -187,6 +193,8 @@ skill says (017).
    do not receive this variable. The setting applies to that process and does
    not edit the user's OpenCode configuration. A pull-request session
    carries `ARIADNE_PULL_REQUEST_ID` and no goal id.
+   A watchdog carries no owner id and works in its own directory (042 rule 30).
+   Its client launch restrictions follow 042 rule 32a.
 11. The launch id is fresh for every process started under a session row,
     and the row is told it before the process starts. That is what tells the
     events of a replaced agent from those of the agent that replaces it.
@@ -235,8 +243,16 @@ skill says (017).
   (`acp_runtime.rs::every_supported_agent_launches_with_the_mcp_server_and_the_skills`).
 
 - A registry agent carries the `icon` URL of the index, and a configured
-  agent's `icon` is null
+  agent without an icon or index entry has a null `icon`
   (`acp_discovery.rs::the_api_lists_an_installed_index_agent_and_one_user_agent`).
+- A configured agent carries its own `icon` when set, falls back to the index
+  `icon` when its id appears in the index, and has a null `icon` for a blank
+  value on an unlisted id
+  (`acp_discovery.rs::a_configured_agent_carries_its_own_icon_and_falls_back_to_the_index_icon`).
+- `GET /v1/acp-agents/{id}/icon` proxies configured agent image bytes with a
+  sandbox CSP and `nosniff`, follows safe redirects, and refuses non-HTTP(S)
+  schemes, non-image responses, oversized bodies and unknown agents
+  (`acp_discovery.rs::the_icon_proxy_serves_configured_images_and_blocks_unsafe_upstreams`).
 
 - Refresh downloads the configured index and registers its installed agent
   (`acp_discovery.rs::refresh_downloads_the_configured_index_and_registers_its_installed_agent`).

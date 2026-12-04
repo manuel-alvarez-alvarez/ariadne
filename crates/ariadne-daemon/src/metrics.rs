@@ -70,7 +70,8 @@ fn buckets(name: &str) -> Option<&'static [f64]> {
         | "ariadne.goal.lead_time"
         | "ariadne.session.lifetime"
         | "ariadne.permission.wait"
-        | "ariadne.attention.wait" => LONG_SECONDS,
+        | "ariadne.attention.wait"
+        | "ariadne.watchdog.handle_time" => LONG_SECONDS,
         "http.server.request.duration"
         | "ariadne.scheduler.tick.duration"
         | "ariadne.ai_permissions.latency" => SHORT_SECONDS,
@@ -648,6 +649,7 @@ enum Live {
     Goals,
     Sessions,
     Attention,
+    Watchdog,
 }
 
 fn tally(keys: impl IntoIterator<Item = Vec<KeyValue>>) -> Vec<Observed> {
@@ -663,6 +665,13 @@ fn tally(keys: impl IntoIterator<Item = Vec<KeyValue>>) -> Vec<Observed> {
 
 async fn read_live(store: &Store, gauge: Live) -> ariadne_store::Result<Vec<Observed>> {
     Ok(match gauge {
+        Live::Watchdog => tally(
+            store
+                .watchdog_incidents(None, None, i64::MAX)
+                .await?
+                .into_iter()
+                .map(|r| vec![kv("kind", r.kind), kv("state", r.state)]),
+        ),
         Live::Tasks => tally(
             store
                 .list_tasks(TaskFilter::default())
@@ -765,7 +774,7 @@ impl Collector {
 /// Every attribute set each live-state gauge has reported: one whose count
 /// has fallen to nothing reports zero, rather than keeping its last count.
 fn seen_of(gauge: Live) -> &'static Mutex<Vec<Vec<KeyValue>>> {
-    static SEEN: OnceLock<[Mutex<Vec<Vec<KeyValue>>>; 4]> = OnceLock::new();
+    static SEEN: OnceLock<[Mutex<Vec<Vec<KeyValue>>>; 5]> = OnceLock::new();
     &SEEN.get_or_init(Default::default)[gauge as usize]
 }
 
@@ -834,6 +843,7 @@ pub fn start(files: [PathBuf; 2]) {
     let _ = collector().get_or_init(|| Collector::start(files[0].clone()));
     let meter = meter();
     for (name, gauge) in [
+        ("ariadne.watchdog.incidents.open", Live::Watchdog),
         ("ariadne.tasks.active", Live::Tasks),
         ("ariadne.goals.active", Live::Goals),
         ("ariadne.sessions.live", Live::Sessions),
@@ -883,6 +893,45 @@ pub fn start(files: [PathBuf; 2]) {
             }
         })
         .build();
+}
+
+pub(crate) fn record_watchdog_fold(kind: &str) {
+    counter("ariadne.watchdog.folds").add(1, &[kv("kind", kind.to_owned())]);
+}
+pub(crate) fn record_watchdog_incident(row: &ariadne_store::WatchdogIncident) {
+    let attrs = [kv("kind", row.kind.clone())];
+    if row.state == "open" && row.count == 1 && row.disposition.is_none() {
+        counter("ariadne.watchdog.incidents").add(1, &attrs);
+    }
+    if row.state != "closed"
+        && let Some(disposition) = &row.disposition
+    {
+        if disposition == "backstop" {
+            counter("ariadne.watchdog.backstops").add(1, &attrs);
+        }
+        if let Ok(first) = DateTime::parse_from_rfc3339(&row.first_seen_at) {
+            seconds("ariadne.watchdog.handle_time").record(
+                (Utc::now() - first.with_timezone(&Utc))
+                    .num_milliseconds()
+                    .max(0) as f64
+                    / 1000.,
+                &[
+                    kv("kind", row.kind.clone()),
+                    kv("disposition", disposition.clone()),
+                ],
+            );
+        }
+    }
+}
+
+pub(crate) fn record_watchdog_action(action: &str, outcome: &str) {
+    counter("ariadne.watchdog.actions").add(
+        1,
+        &[
+            kv("action", action.to_owned()),
+            kv("outcome", outcome.to_owned()),
+        ],
+    );
 }
 
 #[cfg(test)]

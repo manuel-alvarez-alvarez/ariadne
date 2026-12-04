@@ -333,6 +333,13 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
     // so it is counted under the session it belongs to, for that session's
     // consoles to read ([`EventBus::dropped`]). An event of no session is
     // on no console.
+    if let Change::WatchdogFold(kind) = &change {
+        crate::metrics::record_watchdog_fold(kind);
+        return;
+    }
+    if let Change::WatchdogIncident(row) = &change {
+        crate::metrics::record_watchdog_incident(row);
+    }
     let of_session = match &change {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
@@ -427,6 +434,26 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
         Change::DashboardDeleted(dashboard) => {
             unscoped(DomainEvent::DashboardDeleted(dashboard_dto(dashboard)))
         }
+        Change::WatchdogFold(_) => unreachable!("folds publish no event"),
+        Change::WatchdogUpdated => unscoped(DomainEvent::WatchdogUpdated(
+            crate::watchdog::setting(store).await?,
+        )),
+        Change::WatchdogIncident(row) => {
+            unscoped(DomainEvent::WatchdogIncident(crate::watchdog::dto(row)))
+        }
+        Change::WatchdogNotesUpdated => unscoped(DomainEvent::WatchdogNotesUpdated(
+            crate::watchdog::dto(store.watchdog_notes().await?),
+        )),
+        Change::WatchdogMutesUpdated => unscoped(DomainEvent::WatchdogMutesUpdated(
+            ariadne_api::watchdog::MutesResponse {
+                mutes: store
+                    .watchdog_mutes()
+                    .await?
+                    .into_iter()
+                    .map(crate::watchdog::dto)
+                    .collect(),
+            },
+        )),
         Change::AttentionChanged => unscoped(DomainEvent::AttentionChanged(serde_json::json!({}))),
         Change::PullRequestsChanged(repository_id) => unscoped(DomainEvent::PullRequestsChanged(
             ariadne_api::stream::PullRequestsChangedDto { repository_id },

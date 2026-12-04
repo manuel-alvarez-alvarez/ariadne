@@ -1,7 +1,7 @@
 ---
 id: 038
 status: current
-updated: 2026-11-21
+updated: 2026-12-03
 areas: [daemon]
 commits: []
 tests:
@@ -127,7 +127,8 @@ Daemon launch integration, tmux, and herdr are outside this spec.
   `a_full_status_pipe_does_not_stop_the_relay` starts with a full status pipe.
   Both prove continued input forwarding and stop handling.
 - Rules 4, 7, 9: `offline_status_and_output_do_not_need_a_daemon`
-  proves disconnected completion, journal replay, and status without a daemon.
+  proves disconnected completion, ordered output replay, and status without a daemon.
+  It waits for the exit journal before connection, without a periodic status wait.
 - Rule 7: `agent_exit_kills_descendants_without_session_pipes` proves cleanup of descendants with redirected output after agent exit.
 - Rules 7–8: `stop_after_agent_exit_keeps_descendants_stopped` covers stop after reaping the agent.
   `ctrl_c_after_agent_exit_keeps_descendants_stopped` covers Ctrl-C after reaping.

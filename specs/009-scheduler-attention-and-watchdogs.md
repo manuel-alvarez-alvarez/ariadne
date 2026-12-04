@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-11-29
+updated: 2026-12-03
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -64,6 +64,7 @@ the ACP runtime that takes a prompt (021).
    while the orchestrator was already told the same situation. Each time it
    holds back a situation, the daemon logs the reason. It logs one line for
    each reason and situation, not one line on each pass.
+    While the watchdog switch is on, failed and quiet tasks go to incidents (042 rules 61 to 64).
 5. A task wants the agent of its current column from `ready` to `finished`,
    briefed on entry to the column and resumed where it went away, and the
    cleanup its ending owes (001, 030). The agents of the other columns are
@@ -88,6 +89,7 @@ the ACP runtime that takes a prompt (021).
    from at all. On that clock sit a nudge at 180 s, the user at 600 s, and at
    1800 s the agent killed and put back on its feet (`QUIET_NUDGE_SECS`,
    `QUIET_FLAG_SECS`, `QUIET_RELAUNCH_SECS`).
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 10. The flag clears 600 s because it is spent whatever the agent is doing,
     and a merge column's agent waits on a suite that runs for minutes. The
     build fails if the three thresholds fall out of that order.
@@ -97,9 +99,11 @@ the ACP runtime that takes a prompt (021).
     on, so the runtime driving the agent says whether a turn is in flight:
     an agent that came up and was never prompted is between turns, and is
     nudged like any idle agent.
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 12. An agent is nudged once for the situation it went quiet in, not once per
     pass. A new task status or a new column entry is a new situation. The
     entry's briefing is delivered before this quiet clock watches it.
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 13. The agent that comes back from a relaunch is the one the row belongs to
     from then on: the exit the killed one still has to report changes
     nothing (008, 012).
@@ -108,18 +112,21 @@ the ACP runtime that takes a prompt (021).
     relaunch fails, with the reason "its agent reported nothing after every
     relaunch". That failure gives the relaunches back, so a retry of the
     task starts with the whole budget.
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 15. Attention on a session means a human must act. It is raised only while
     the work that session was started for is still its own to do.
+    Rules 62 and 64a of 042 apply this guard to watchdog incidents.
 16. The agent of a column that is not current, and an orchestrator of a
     finished goal, are agents nobody is waiting on, and neither raises
     attention.
 17. A session waiting on a person is never nudged and never relaunched: the
     quiet is the point. An agent between turns with a pending question is
-    one (rule 43).
+    one (rule 43). A permission request waiting on the watchdog is also one (042 rule 80).
 18. A flag raised for the user (`waiting_user`) is not an agent waiting on
     one. A wedged agent carrying it keeps the flag and is still relaunched.
 19. An agent that reported an error is left alone rather than nudged over
     it.
+    With the watchdog switch on, an agent error also records an incident (042 rule 64a).
 20. Before starting the scheduler, the daemon reconnects each stored live relay session.
     Reconnect uses the stored place under 021 rule 17, without running selection again.
     The liveness sweep then asks the ACP runtime whether each live session's agent runs.
@@ -134,6 +141,7 @@ the ACP runtime that takes a prompt (021).
     launch that is not coming, and it is swept.
 22. An agent that vanished while its work is still active is flagged
     `disconnected`. One nobody is waiting on is retired and not raised.
+    With the watchdog switch on, a non-watchdog session records an incident before any disconnected flag (042 rule 64b).
 23. The current column's agent of an active task with no live session is
     resumed. Where its last launch died on arrival (rule 27), a fresh agent
     is spawned instead, briefed on the task and the column and then told
@@ -154,6 +162,7 @@ the ACP runtime that takes a prompt (021).
     Under load the write pool hands out a timeout rather than a connection
     and every task's reconciliation fails together, which counted as spawn
     attempts fails a task whose agent was never asked for.
+    While the watchdog switch is on, a spent task launch budget records an incident instead (042 rule 64).
 27. A launch that works and an agent that runs are not the same thing. A
     launch that ends before its agent was ever heard from died on arrival,
     and it spends an attempt like a launch that never came up.
@@ -179,6 +188,7 @@ the ACP runtime that takes a prompt (021).
     without a word (rule 27) — since the count that cleared the others is
     never spent again after the give-up. A session that was heard from and
     then lost its agent keeps an alarm of its own.
+    While the watchdog switch is on, a spent task launch budget records an incident instead (042 rule 64).
 30. A goal whose tasks have all landed wakes its orchestrator, which decides
     whether the goal is met. A session that outlived its completed goal is
     killed on every pass. A situation is counted as told only once the
@@ -230,18 +240,26 @@ the ACP runtime that takes a prompt (021).
     all the same, by rule 26, since no agent was asked for.
 36. A pass switches an ended exhausted session when its work remains active
     and `auto_switch` is enabled.
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 37. Candidates are enabled catalog models. The exhausted model and every model
     already left in the switch chain are excluded.
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 38. Candidate order is another agent at the same rank, the same agent at that
     rank, then those steps one rank above, then one rank below. Catalog order
     breaks ties. The ladder is `fast`, `balanced`, `frontier`; `local` is never
     selected.
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 39. An unranked model, no candidate, disabled automatic switching, or a spent
     spawn-retry budget leaves the session flagged `exhausted`.
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 40. An automatic switch uses the target agent's default effort and records
     `exhausted` as its reason. It tells the task's orchestrator once and names
     both models.
-41. A review session (029), idle between turns, is waiting on the forge, as
+    While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
+41. A watchdog session (042), idle between turns, waits on the daemon.
+    It is never nudged, flagged or relaunched for sitting idle.
+    The fixed rules still apply to its running turn, whatever the watchdog switch.
+    A review session (029), idle between turns, is waiting on the forge, as
     an idle planning orchestrator waits on the user (rule 31): it is never
     nudged, never flagged stalled and never relaunched for sitting idle. A
     turn that never ends is still flagged and relaunched, and the relaunch

@@ -59,7 +59,9 @@ same binary also serves (013).
 ## Behavior
 
 1. Every user-facing action exists both here and in the desktop app.
-2. The tree is one verb per action, grouped by entity — `version`, `doctor`,
+2. The tree includes `watchdog`: `show`, `set`, `incidents`, `incident`,
+   `notes`, `notes set`, `mutes`, `unmute` and `attach` (042 rules 21 to 25).
+   The tree is one verb per action, grouped by entity — `version`, `doctor`,
    `completions`, `daemon`, `agent`, `models`, `query`, `skill`, `workflow`
    (030), `pr` (026), `repo`, `forge` (027), `issue` (028), `permissions`,
    `goal`, `task`, `session`, `events`, `attention`, `attach`, plus the one
@@ -421,7 +423,8 @@ same binary also serves (013).
     access fails, a local-only command still refuses a named host with its
     usage message. Each status in a message or a warning is lowercase, as
     the registry spells it.
-45. Each command path declares one kind, in `hosts.rs` `KINDS`. The kind never
+45. Each command path declares one kind, in `hosts.rs` `KINDS`.
+    Watchdog commands use the kinds of 042 rule 25. The kind never
     comes from the last word of the path. The kinds are: a list; a read of
     one ID; a read that every host answers (`version`, `doctor`,
     `completions`, `forge tunnel` with no argument, `workflow check`,

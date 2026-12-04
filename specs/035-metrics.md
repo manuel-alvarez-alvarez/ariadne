@@ -94,8 +94,8 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 | `ariadne.session.lifetime` | histogram | s | `seat`, `model`, `step` | the same, from the launch (or the creation) to the end |
 | `ariadne.tokens` | counter | | `kind` (`input`, `cached_input`, `output`), `model`, `seat`, `repo`, `step` | each usage write, ACP and ingestion, by the delta it adds |
 | `ariadne.switches` | counter | | `reason`, `automatic`, `same_agent`, `from_model`, `to_model` | `Launcher::switch_session`, before the pin moves |
-| `ariadne.permissions` | counter | | `decided_by`, `answer`, `tool_name` | each ACP permission answer, by its stable tool identity |
-| `ariadne.permission.wait` | histogram | s | `decided_by` | the same, from the request to the answer |
+| `ariadne.permissions` | counter | | `decided_by` (including `watchdog`), `answer`, `tool_name` | each ACP permission answer, by its stable tool identity |
+| `ariadne.permission.wait` | histogram | s | `decided_by` (including `watchdog`) | the same, from the request to the answer |
 | `ariadne.attention.raised` | counter | | `reason` | change hook, a flag raised |
 | `ariadne.attention.cleared` | counter | | `reason` | change hook, a flag cleared or replaced |
 | `ariadne.attention.wait` | histogram | s | `reason` | the same, from `attention_since` to the clear |
@@ -139,6 +139,12 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 | `ariadne.acp.launches` | counter | | `outcome` (`ready`, `failed`, `spawn_failed`) | the ACP runtime's spawn and its `session_start` or `session_end` |
 | `ariadne.acp.launch.duration` | histogram | s | `outcome` | the same, from the spawn to the session ready, or to its end before that |
 | `ariadne.forge.poll.duration` | histogram | s | `repo`, `outcome` (`ok`, `rate_limited`, `failed`) | each fetch of a repository's requests |
+| `ariadne.watchdog.incidents` | counter | | `kind` | each new incident (042 rule 26) |
+| `ariadne.watchdog.folds` | counter | | `kind` | each folded observation |
+| `ariadne.watchdog.backstops` | counter | | `kind` | each incident sent to the user at its deadline |
+| `ariadne.watchdog.incidents.open` | gauge | | `kind`, `state` | non-closed incidents on collection |
+| `ariadne.watchdog.actions` | counter | | `action`, `outcome` | each completed or refused action (042 rule 55) |
+| `ariadne.watchdog.handle_time` | histogram | s | `kind`, `disposition` | each first decision |
 | `ariadne.forge.webhooks` | counter | | `outcome` (`accepted`, `refused`, `failed`) | each webhook delivery |
 | `ariadne.events.stream.clients` | gauge | | | the followers of `/v1/events/stream` |
 | `ariadne.events.stream.resyncs` | counter | | | each follower of the stream that fell behind |
@@ -231,6 +237,8 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
   (`metrics.rs::an_agent_run_counts_its_launch_turns_tools_and_permission`).
 - A requested cross-agent switch counts the models left and entered
   (`metrics.rs::a_requested_switch_counts_the_models_left_and_entered`).
+
+- Watchdog action outcomes: `watchdog_actions.rs::each_action_is_counted_by_its_outcome`.
 
 ## Sources
 
