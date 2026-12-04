@@ -556,7 +556,7 @@ impl Store {
     pub async fn set_session_launch(&self, id: &str, launch_id: &str) -> Result<()> {
         self.write_session(
             id,
-            sqlx::query("UPDATE agent_sessions SET launch_id = ? WHERE id = ?")
+            sqlx::query("UPDATE agent_sessions SET launch_id = ?, context_used = NULL, context_size = NULL WHERE id = ?")
                 .bind(launch_id)
                 .bind(id),
         )

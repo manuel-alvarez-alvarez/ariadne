@@ -148,7 +148,12 @@ pub(super) async fn write_notes(
     headers: HeaderMap,
     Json(req): Json<WriteNotesRequest>,
 ) -> ApiResult<Json<NotesDto>> {
-    user(&headers)?;
+    let writer = if headers.contains_key(SESSION_HEADER) {
+        super::watchdog_actions::watchdog(&s, &headers).await?;
+        "watchdog"
+    } else {
+        "user"
+    };
     if req.body.len() > 32768 {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -156,9 +161,66 @@ pub(super) async fn write_notes(
             "The notes exceed 32 KiB.",
         ));
     }
-    Ok(Json(crate::watchdog::notes_dto(
-        s.store.write_watchdog_notes(&req.body, "user").await?,
-    )))
+    let reservation = if writer == "watchdog" {
+        let now = chrono::Utc::now();
+        let row = ariadne_store::WatchdogAction {
+            id: ariadne_core::id::new_id(),
+            incident_id: None,
+            action: "write_notes".into(),
+            subject: serde_json::json!({"type":"notes","id":"watchdog"}),
+            arguments: serde_json::json!({"body":req.body}),
+            outcome: "refused".into(),
+            reason: None,
+            at: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        };
+        let since = (now - chrono::Duration::seconds(crate::scheduler::WATCHDOG_NOTES_WINDOW_SECS))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        if let Some(reason) = s
+            .store
+            .reserve_watchdog_action(
+                &row,
+                "notes:watchdog",
+                crate::scheduler::WATCHDOG_NOTES_WRITES,
+                Some(&since),
+            )
+            .await?
+        {
+            crate::metrics::record_watchdog_action("write_notes", "refused");
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "watchdog_limit",
+                reason,
+            ));
+        }
+        Some(row.id)
+    } else {
+        None
+    };
+    let result = s.store.write_watchdog_notes(&req.body, writer).await;
+    if let Some(id) = reservation {
+        let reason = result.as_ref().err().map(ToString::to_string);
+        s.store
+            .finish_watchdog_action(&id, reason.as_deref())
+            .await?;
+        crate::metrics::record_watchdog_action(
+            "write_notes",
+            if reason.is_some() { "refused" } else { "done" },
+        );
+    }
+    let result = result?;
+    if writer == "user"
+        && let Some(id) = setting(&s.store).await?.session_id
+    {
+        s.store
+            .create_event(ariadne_store::NewAgentEvent {
+                session_id: Some(id),
+                task_id: None,
+                kind: "watchdog.notes_changed".into(),
+                payload: serde_json::json!({}),
+            })
+            .await?;
+    }
+    Ok(Json(crate::watchdog::notes_dto(result)))
 }
 #[utoipa::path(get,path="/v1/watchdog/mutes",tag="watchdog",responses((status=200,body=MutesResponse)))]
 pub(super) async fn mutes(

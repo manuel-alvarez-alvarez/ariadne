@@ -67,6 +67,7 @@ async fn reserve(
             &audit,
             &format!("incident:{}", row.id),
             crate::watchdog::limits::action_limit(action),
+            None,
         )
         .await?
     {
