@@ -176,6 +176,10 @@ impl Follower<'_> {
             && let Some(hold) = self.ctx.holds.lock().unwrap().get_mut(self.host)
         {
             hold.position = None;
+            // Recovery reads the task as it is now. An evicted snapshot
+            // cannot reject that answer: waits can change without moving
+            // updated_at, so a different wait need not be newer.
+            hold.frames.clear();
         }
         let mut kept: Vec<SseEvent> = Vec::new();
         if !link.resumed {
