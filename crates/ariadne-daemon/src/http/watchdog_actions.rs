@@ -188,7 +188,7 @@ async fn action_inner(
     };
     let refusal = state
         .store
-        .reserve_watchdog_action(&row, &key, limit)
+        .reserve_watchdog_action(&row, &key, limit, None)
         .await?;
     *recorded = true;
     if let Some(reason) = refusal {

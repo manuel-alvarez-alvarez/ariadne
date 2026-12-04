@@ -66,6 +66,8 @@ pub enum SchedEvent {
     FullReconcile,
     /// Test support: reconcile every row with this retry clock.
     FullReconcileAt(Instant),
+    /// Test support: make goal-done repeats due on the next reconciliation.
+    GoalDoneRepeatDueForTest,
     /// Test support: answered the moment this event is dequeued, which is
     /// only once every event sent before it has been reconciled to
     /// completion — the loop below awaits each one fully before it asks the
@@ -100,6 +102,13 @@ pub const START_GRACE_SECS: i64 = 30;
 /// Spawn attempts before the daemon stops trying: per task, after which it is
 /// failed, and per goal, after which its orchestrator is left alone.
 pub const SPAWN_RETRY_BUDGET: u32 = 3;
+/// Renew the idle watchdog before its conversation exhausts its window (042).
+const WATCHDOG_RENEW_CONTEXT_PERCENT: i64 = 70;
+/// Fallback for an agent that reports no context window size (042).
+const WATCHDOG_RENEW_TURNS: usize = 100;
+/// Notes writes permitted per watchdog in one hour (042).
+pub(crate) const WATCHDOG_NOTES_WRITES: i64 = 30;
+pub(crate) const WATCHDOG_NOTES_WINDOW_SECS: i64 = 3600;
 /// A process-wide descriptor shortage cannot clear between adjacent scheduler
 /// wakes. Leave time for another task to end before spending another attempt.
 const DESCRIPTOR_RETRY: Duration = Duration::from_secs(30);
@@ -324,6 +333,7 @@ impl Scheduler {
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
             SchedEvent::FullReconcile => self.reconcile_all().await,
             SchedEvent::FullReconcileAt(now) => self.reconcile_all_at(now).await,
+            SchedEvent::GoalDoneRepeatDueForTest => self.goal_done_repeat = Duration::ZERO,
             SchedEvent::SessionEvent(id) => {
                 if wakes.wake(&id, tokio::time::Instant::now()) {
                     self.reconcile_session(&id).await;

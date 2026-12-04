@@ -7299,6 +7299,27 @@ async fn a_sessions_display_state_survives_a_reopened_store() {
 /// starts from an empty state, and a report from the replaced launch changes
 /// nothing (021 rule 24).
 #[tokio::test]
+async fn a_new_launch_has_no_context_window_until_it_reports_one() {
+    let (store, _dir) = test_store().await;
+    let session = loose_session(&store).await;
+    store
+        .set_session_launch(&session.id, "first")
+        .await
+        .unwrap();
+    store
+        .set_session_context_window(&session.id, "first", 70, 100)
+        .await
+        .unwrap();
+    store
+        .set_session_launch(&session.id, "second")
+        .await
+        .unwrap();
+    let next = store.get_session(&session.id).await.unwrap();
+    assert_eq!(next.context_used, None);
+    assert_eq!(next.context_size, None);
+}
+
+#[tokio::test]
 async fn a_new_launch_replaces_the_display_state_of_the_earlier_launch() {
     let (store, _dir) = test_store().await;
     let session = loose_session(&store).await;

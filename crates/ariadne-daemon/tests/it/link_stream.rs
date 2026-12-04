@@ -226,15 +226,29 @@ async fn until_status(p: &Pair, id: &str, status: TaskStatus) {
 }
 
 /// Every request of the far task worker that the far daemon got since
-/// `from`, by kind. The settings sync of 037 (`other`), the health checks
+/// `from`, by kind. The settings sync of 037 (`other`), its digest reads, the health checks
 /// and the fleet pusher of part C, which reads the protocol before each
 /// push, run on their own, and are left out.
 fn requests_since(p: &Pair, from: usize) -> Vec<&'static str> {
     p.front.seen.lock().unwrap()[from..]
         .iter()
         .copied()
-        .filter(|kind| !matches!(*kind, "other" | "health" | "fleet" | "protocol"))
+        .filter(|kind| !matches!(*kind, "other" | "digest" | "health" | "fleet" | "protocol"))
         .collect()
+}
+
+#[tokio::test]
+async fn worker_request_observation_excludes_digest_but_keeps_actions_and_reads() {
+    let p = pair().await;
+    // Use a stable log range so unrelated background traffic cannot affect this claim.
+    let mut recorded = p.front.seen.lock().unwrap();
+    let from = recorded.len();
+    recorded.extend(["digest", "authorize", "read task", "list goals"]);
+    drop(recorded);
+    assert_eq!(
+        requests_since(&p, from),
+        ["authorize", "read task", "list goals"]
+    );
 }
 
 fn seen(p: &Pair) -> usize {

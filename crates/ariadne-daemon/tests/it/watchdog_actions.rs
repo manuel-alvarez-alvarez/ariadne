@@ -298,8 +298,8 @@ async fn untold_incidents_go_out_in_one_prompt_when_the_watchdog_is_idle() {
     let prompts = h.prompts_to(&session);
     let prompt = prompts.iter().find(|p| p.contains(&ids[0])).unwrap();
     assert!(prompt.contains(&ids[1]));
-    assert_eq!(prompt.matches("<<<untrusted>>>").count(), 1);
-    assert_eq!(prompt.matches("<<<end untrusted>>>").count(), 1);
+    assert_eq!(prompt.matches("<<<untrusted>>>").count(), 2);
+    assert_eq!(prompt.matches("<<<end untrusted>>>").count(), 2);
     h.store
         .observe_watchdog_incident(
             "log",
@@ -428,7 +428,7 @@ async fn the_action_limit_survives_a_restart_and_two_store_handles() {
     };
     assert!(
         h.store
-            .reserve_watchdog_action(&row, "task:test", 1)
+            .reserve_watchdog_action(&row, "task:test", 1, None)
             .await
             .unwrap()
             .is_none()
@@ -439,7 +439,7 @@ async fn the_action_limit_survives_a_restart_and_two_store_handles() {
     second.id = "second".into();
     assert!(
         other
-            .reserve_watchdog_action(&second, "task:test", 1)
+            .reserve_watchdog_action(&second, "task:test", 1, None)
             .await
             .unwrap()
             .unwrap()
@@ -449,7 +449,7 @@ async fn the_action_limit_survives_a_restart_and_two_store_handles() {
     third.id = "third".into();
     assert!(
         other
-            .reserve_watchdog_action(&third, "task:other", 1)
+            .reserve_watchdog_action(&third, "task:other", 1, None)
             .await
             .unwrap()
             .is_none()
@@ -458,7 +458,7 @@ async fn the_action_limit_survives_a_restart_and_two_store_handles() {
     fourth.id = "fourth".into();
     assert!(
         h.store
-            .reserve_watchdog_action(&fourth, "task:other", 1)
+            .reserve_watchdog_action(&fourth, "task:other", 1, None)
             .await
             .unwrap()
             .is_some(),

@@ -403,7 +403,7 @@ struct PersistedTurn {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Delivery {
     Step(String),
-    Watchdog(Vec<String>),
+    Watchdog(Vec<String>, Option<String>),
     /// A post (039), by a one-off id. It has no row to claim.
     Post(String),
     /// The news of a pull request (026). Boxed: it carries two marks and a
@@ -454,7 +454,7 @@ impl Delivery {
     /// post, and one per pull request, whose next news waits until the queued one is claimed.
     fn key(&self) -> String {
         match self {
-            Delivery::Watchdog(_) => "watchdog:incidents".into(),
+            Delivery::Watchdog(..) => "watchdog:incidents".into(),
             Delivery::Step(id) => format!("step:{id}"),
             Delivery::Post(id) => format!("post:{id}"),
             Delivery::PullRequestNews(news) => format!("news:{}", news.pull_request_id),
@@ -560,6 +560,7 @@ struct Turn {
     /// A load replay: keep the first transcript, skip later copies.
     replay: Option<bool>,
     running: bool,
+    retiring: bool,
     /// A prompt the launch took that has not finished: set from the launch's
     /// startup prompt or a turn's start, cleared once the turn's `stop` and
     /// usage are written. `running` ends before those writes do.
@@ -1231,6 +1232,27 @@ impl AcpRuntime {
         Some(turn.running || turn.owed)
     }
 
+    /// Claim an idle launch for renewal before another prompt can start.
+    pub(crate) async fn retire_if_idle(&self, session_id: &str) -> bool {
+        let Some(turn) = self
+            .inner
+            .running
+            .lock()
+            .expect("acp registry lock")
+            .get(session_id)
+            .map(|agent| agent.turn.clone())
+        else {
+            return false;
+        };
+        let mut turn = turn.lock().await;
+        if turn.running || turn.owed || turn.retiring {
+            return false;
+        }
+        turn.retiring = true;
+        self.take_down(session_id);
+        true
+    }
+
     /// What resolves once the session's running turn stops, or once
     /// [`Timeouts::turn_end_grace`] runs out, whichever comes first. `None`
     /// where no turn runs here for the session: nothing is left to wait on.
@@ -1466,9 +1488,10 @@ impl AcpRuntime {
         &self,
         session_id: &str,
         ids: Vec<String>,
+        notes: Option<String>,
         text: String,
     ) -> Result<()> {
-        self.queue_daemon_prompt(session_id, text, Some(Delivery::Watchdog(ids)), None)
+        self.queue_daemon_prompt(session_id, text, Some(Delivery::Watchdog(ids, notes)), None)
     }
 
     /// Hand the running agent a post as a prompt (039). It writes no row and
@@ -2676,7 +2699,7 @@ impl AcpRuntime {
                 // Nothing was claimed ahead of the write (`claim_message`),
                 // so there is nothing to release: the next pass over the
                 // goal queues it again on its own.
-                Delivery::GoalAttention { .. } | Delivery::Watchdog(_) => Ok(()),
+                Delivery::GoalAttention { .. } | Delivery::Watchdog(..) => Ok(()),
             };
             if let Err(error) = released {
                 tracing::warn!(session = %launch.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "releasing the delivery failed");
@@ -4940,7 +4963,7 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
     // later hand-over may queue it again.
     if !matches!(
         delivery,
-        Delivery::GoalAttention { .. } | Delivery::Watchdog(_)
+        Delivery::GoalAttention { .. } | Delivery::Watchdog(..)
     ) {
         sink.runtime
             .dequeue_message(&sink.session_id, &sink.launch_id, &delivery.key());
@@ -4964,7 +4987,7 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
         // this situation from being queued twice, and what this delivery
         // confirms is written only once its own turn ends (`prompt_once`),
         // never before.
-        Delivery::GoalAttention { .. } | Delivery::Watchdog(_) => Ok(true),
+        Delivery::GoalAttention { .. } | Delivery::Watchdog(..) => Ok(true),
     };
     match claimed {
         Ok(true) => {
@@ -5569,6 +5592,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     }
     {
         let mut turn = rpc.turn.lock().await;
+        anyhow::ensure!(!turn.retiring, "the launch is retired");
         turn.running = true;
         turn.owed = true;
         turn.agent_session = Some(session_id.to_string());
@@ -5582,6 +5606,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
             .emit(
                 "user_prompt_submit",
                 json!({
+                    "launch_id": rpc.sink.launch_id,
                     "session_id": session_id,
                     "prompt": full,
                     // The turn's own id, which a relay reconnect keeps.
@@ -5616,12 +5641,15 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         tokio::pin!(request);
         let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut incidents_confirmed = !matches!(prompt.delivery, Some(Delivery::Watchdog(_)));
+        let mut incidents_confirmed = !matches!(prompt.delivery, Some(Delivery::Watchdog(..)));
         let response = loop {
             tokio::select! {
                 _ = rpc.in_flight.writes.wait_written(), if !incidents_confirmed => {
-                    if let Some(delivery @ Delivery::Watchdog(ids)) = &prompt.delivery {
+                    if let Some(delivery @ Delivery::Watchdog(ids, notes)) = &prompt.delivery {
                         rpc.sink.runtime.inner.store.tell_watchdog_incidents(ids).await?;
+                        if let Some(version) = notes {
+                            rpc.sink.emit("watchdog.notes_told", json!({"version":version})).await;
+                        }
                         rpc.sink.runtime.dequeue_message(&rpc.sink.session_id, &rpc.sink.launch_id, &delivery.key());
                     }
                     incidents_confirmed = true;
@@ -5642,7 +5670,7 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
     }
     .await;
     if rpc.in_flight.writes.written()
-        && let Some(delivery @ Delivery::Watchdog(ids)) = &prompt.delivery
+        && let Some(delivery @ Delivery::Watchdog(ids, notes)) = &prompt.delivery
     {
         rpc.sink
             .runtime
@@ -5650,6 +5678,11 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
             .store
             .tell_watchdog_incidents(ids)
             .await?;
+        if let Some(version) = notes {
+            rpc.sink
+                .emit("watchdog.notes_told", json!({"version":version}))
+                .await;
+        }
         rpc.sink.runtime.dequeue_message(
             &rpc.sink.session_id,
             &rpc.sink.launch_id,
@@ -6863,7 +6896,7 @@ mod tests {
         for _ in 0..2 {
             assert!(
                 runtime
-                    .send_incidents("absent", vec![row.id.clone()], "Incidents".into())
+                    .send_incidents("absent", vec![row.id.clone()], None, "Incidents".into())
                     .is_err()
             );
             let current = store.watchdog_incident(&row.id).await.unwrap();

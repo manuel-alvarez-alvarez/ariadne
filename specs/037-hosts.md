@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-03
+updated: 2026-12-04
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -1446,6 +1446,11 @@ Desktop proof: `ui/src/features/hosts/add-machine.test.tsx::reviews the plan in 
   and `hosts.rs::progress_puts_a_step_that_reused_a_present_item_in_already_present`.
 - Rules 85 and 86: `crates/ariadne-cli/tests/hosts.rs::worker_inspection_review_and_status_print_three_groups_with_manual_commands`
   and `::worker_inspection_review_and_resume_use_the_local_setup_contract`, which reads responses without the new fields.
+
+- SSH invocation observation waits for atomic publication, including UTF-8 boundaries.
+  Malformed completed records still fail.
+  (`common/ssh.rs::tests::an_unpublished_record_waits_without_hiding_completed_runs`,
+  `common/ssh.rs::tests::a_malformed_completed_record_still_fails`).
 
 ## Sources
 

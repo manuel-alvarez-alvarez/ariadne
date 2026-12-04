@@ -386,6 +386,7 @@ impl Store {
         row: &WatchdogAction,
         subject_key: &str,
         limit: i64,
+        window_start: Option<&str>,
     ) -> Result<Option<String>> {
         let mut tx = self.w().begin().await?;
         // Take the writer lock before reading either the progress or the count.
@@ -400,9 +401,19 @@ impl Store {
                 .bind(subject_key)
                 .fetch_one(&mut *tx)
                 .await?;
-        let used: i64 = sqlx::query_scalar("SELECT count(*) FROM watchdog_action_slots s JOIN watchdog_actions a ON a.id=s.action_id WHERE s.action=? AND s.subject=? AND s.progress=? AND (s.pending=1 OR a.outcome='done')")
-            .bind(&row.action).bind(subject_key).bind(progress).fetch_one(&mut *tx).await?;
-        let refusal = (used >= limit).then(|| format!("The watchdog used {limit} of {limit} {} calls on {subject_key} since its last progress.",row.action));
+        let used: i64 = sqlx::query_scalar("SELECT count(*) FROM watchdog_action_slots s JOIN watchdog_actions a ON a.id=s.action_id WHERE s.action=? AND s.subject=? AND ((? IS NULL AND s.progress=?) OR (? IS NOT NULL AND a.at>?)) AND (s.pending=1 OR a.outcome='done')")
+            .bind(&row.action).bind(subject_key).bind(window_start).bind(progress).bind(window_start).bind(window_start).fetch_one(&mut *tx).await?;
+        let period = if window_start.is_some() {
+            "in the last hour."
+        } else {
+            "since its last progress."
+        };
+        let refusal = (used >= limit).then(|| {
+            format!(
+                "The watchdog used {limit} of {limit} {} calls on {subject_key} {period}",
+                row.action
+            )
+        });
         sqlx::query("INSERT INTO watchdog_actions(id,incident_id,action,subject,arguments,outcome,reason,at) VALUES(?,?,?,?,?,'refused',?,?)")
             .bind(&row.id).bind(&row.incident_id).bind(&row.action).bind(row.subject.to_string()).bind(row.arguments.to_string())
             .bind(refusal.as_deref().unwrap_or("The action did not finish.")).bind(&row.at).execute(&mut *tx).await?;
