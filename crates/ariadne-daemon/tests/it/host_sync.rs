@@ -1603,6 +1603,7 @@ async fn a_failed_skill_waits_for_backoff_despite_bundle_scans() {
             ..Timeouts::default()
         })
         .await;
+    let mut events = local.bus.subscribe();
     let _: SkillDto = local
         .json(
             post_json(
@@ -1612,6 +1613,13 @@ async fn a_failed_skill_waits_for_backoff_despite_bundle_scans() {
             StatusCode::CREATED,
         )
         .await;
+    // Finish setup publication before startup, so the creation event cannot
+    // supersede the failed initial push and appear to bypass its backoff.
+    next_event(
+        &mut events,
+        |event| matches!(&event.event, DomainEvent::SkillCreated(skill) if skill.name == "bundle"),
+    )
+    .await;
     local.state.hosts.start();
     tokio::time::timeout(TIMEOUT, received.recv())
         .await
