@@ -298,8 +298,15 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     lines are those `get_diff` shows on its new side, read from the same
     diff (`ShownLines`) against the same freshly fetched base, since a forge takes an inline comment nowhere
     else — GitHub refuses one on a submitted review, which would end the round
-    half held. A session with no worktree left has no diff to check
+    half held. `ShownLines` reads a path that `git diff` quotes in C style
+    (spaces, quotes, backslashes, control escapes, octal UTF-8 escapes) as the file's own name.
+    The 400 lists every such comment, not the first: each entry says the path is
+    not in the diff, has no new-side lines (a file the change empties, deletes or renames with no edit, or a binary one), or lists
+    the file's shown new-side ranges, such as `10-14, 41`. A session with no worktree left has no diff to check
     against, and its comments go on unchecked.
+    When the submit refuses a comment so, the reviewer skill moves it to a
+    shown new-side line, or drops a finding with no shown line, and submits
+    again; any other failed call is reported and posted no other way.
     - GitHub: one `gh api repos/<owner>/<name>/pulls/<n>/reviews` call with
       `REQUEST_CHANGES` or `COMMENT`, the head as `commit_id`, every inline
       comment and the round body; an older caller that leaves the body empty
@@ -466,6 +473,10 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`.
 - The MCP `submit_review` description names the quiet submit (rule 13):
   `tools.rs::submit_review_names_the_quiet_submit`.
+- The reviewer supplement and the `submit_review` description let a round
+  retry after an off-diff refusal, which posts nothing:
+  `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`,
+  `tools.rs::submit_review_allows_a_retry_after_an_off_diff_refusal`.
 - The review session escalates a thread its own review opened: a
   `from_review` comment of the integration login gets 200, posts nothing on
   the forge and marks the comment. Any other comment gets 403 and no mark
@@ -582,6 +593,14 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   block. The round ends on the literal result shape:
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`,
   `skill_tests/template.rs::skill_size_caps_hold`.
+- A comment off the diff is refused with every off-diff comment listed, each
+  with its shown ranges or an absent path, and a quoted path reads unquoted, and an added line that reads like a
+  `+++` header stays hunk content:
+  `pull_request_reviews.rs::a_review_posts_its_findings_by_priority_and_an_approval_is_refused`,
+  `forge/pulls.rs::tests::a_quoted_path_reads_back_unquoted`,
+  `forge/pulls.rs::tests::an_emptied_file_is_present_with_no_shown_lines`,
+  `forge/pulls.rs::tests::a_pure_rename_names_its_destination_and_any_path_parses`,
+  `forge/pulls.rs::tests::an_added_line_that_looks_like_a_header_is_content`.
 - A request of mine is no work and gets no review until the user asks; the
   ask starts the work, and the review runs on the pin and with the skills
   they picked, detached at its head, and is a comment; stopping the asking

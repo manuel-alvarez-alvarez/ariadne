@@ -161,7 +161,10 @@ fn checkout(h: &Harness) -> (PathBuf, String) {
     sh(
         &path,
         &format!(
-            "git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git add a.txt && \
+            "printf 'x\\n' > gone.txt && printf 'r\\n' > old.txt && git add gone.txt old.txt && \
+             git -c user.email=t@t -c user.name=t commit -qm gone && \
+             git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git rm -q gone.txt && git mv old.txt moved.txt && \
+             printf '\\0\\1' > img.bin && git add a.txt img.bin && \
              git -c user.email=t@t -c user.name=t commit -qm a && git checkout -q main && \
              git clone -q --bare . {b} && \
              git remote add origin https://github.com/acme/widgets.git && \
@@ -997,26 +1000,43 @@ async fn a_review_posts_its_findings_by_priority_and_an_approval_is_refused() {
     // `a.txt` has, or in a file the change never touched — is refused
     // before the forge sees it: GitHub takes no such comment, and on a
     // pending review answers it with no thread at all.
-    for (path, line) in [("a.txt", 7), ("src/lib.rs", 1)] {
-        let refused = h
-            .error(
-                as_session(
-                    &reviews,
-                    &session.id,
-                    json!({"event": "comment", "body": "One finding.", "comments": [
-                        {"path": path, "line": line, "title": "Off the diff",
-                         "body": "Nothing here.", "priority": "P2"}
-                    ]}),
-                ),
-                StatusCode::BAD_REQUEST,
-            )
-            .await;
+    // Every off-diff comment is listed at once, with what to do about it.
+    let refused = h
+        .error(
+            as_session(
+                &reviews,
+                &session.id,
+                json!({"event": "comment", "body": "Two findings.", "comments": [
+                    {"path": "a.txt", "line": 7, "title": "Off the diff",
+                     "body": "Nothing here.", "priority": "P2"},
+                    {"path": "src/lib.rs", "line": 1, "title": "Not in the diff",
+                     "body": "Nothing here.", "priority": "P2"},
+                    {"path": "gone.txt", "line": 1, "title": "Deleted file",
+                     "body": "Nothing here.", "priority": "P2"},
+                    {"path": "img.bin", "line": 1, "title": "Binary file",
+                     "body": "Nothing here.", "priority": "P2"},
+                    {"path": "moved.txt", "line": 1, "title": "Renamed file",
+                     "body": "Nothing here.", "priority": "P2"}
+                ]}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    let message = &refused.error.message;
+    assert!(
+        message.contains("no line 7 of a.txt; it shows new-side lines 1-2"),
+        "the refusal names the shown lines: {refused:?}"
+    );
+    assert!(
+        message.contains("no line 1 of src/lib.rs; the path is not in the diff"),
+        "the refusal names the absent path: {refused:?}"
+    );
+    for path in ["gone.txt", "img.bin", "moved.txt"] {
         assert!(
-            refused
-                .error
-                .message
-                .contains(&format!("no line {line} of {path}")),
-            "the refusal names the line: {refused:?}"
+            message.contains(&format!(
+                "no line 1 of {path}; the file has no new-side lines"
+            )),
+            "the refusal names the file with no shown line: {refused:?}"
         );
     }
     assert!(

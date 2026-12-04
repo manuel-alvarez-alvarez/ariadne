@@ -1121,7 +1121,7 @@ impl AriadneMcp {
     // ---- pull request reviewer ----
 
     #[tool(
-        description = "Post one round with its body and new inline findings. Supply result and reviewed_sha explicitly. Call once every round. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
+        description = "Post one round with its body and new inline findings. Supply result and reviewed_sha explicitly. Call once a round; after an off-diff refusal, fix it and call again. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
     )]
     async fn submit_review(
         &self,
@@ -1787,6 +1787,19 @@ mod tests {
             .expect("the submit_review description");
         assert!(description.contains("an empty `body` and no `comments`"));
         assert!(description.contains("nothing is posted"));
+    }
+
+    /// `submit_review` lets a round retry after an off-diff refusal (029).
+    #[test]
+    fn submit_review_allows_a_retry_after_an_off_diff_refusal() {
+        let description = AriadneMcp::tool_router()
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "submit_review")
+            .and_then(|tool| tool.description)
+            .expect("the submit_review description");
+        assert!(description.contains("after an off-diff refusal, fix it and call again"));
+        assert!(!description.contains("Call once every round"));
     }
 
     /// `complete_step` defines the column report: five fields, in order, and

@@ -1185,11 +1185,29 @@ pub(super) async fn submit_review(
     // worktree left has no diff to check against and goes on unchecked.
     if let Some(worktree) = session_worktree(&session).filter(|_| !comments.is_empty()) {
         let shown = pulls::ShownLines::parse(&change_diff(&state, &worktree, &pull).await?);
-        if let Some(off) = comments.iter().find(|c| !shown.shows(&c.path, c.line)) {
+        let off: Vec<String> = comments
+            .iter()
+            .filter(|c| !shown.shows(&c.path, c.line))
+            .map(|c| match shown.ranges(&c.path) {
+                Some(ranges) if ranges.is_empty() => format!(
+                    "the diff shows no line {} of {}; the file has no new-side lines",
+                    c.line, c.path
+                ),
+                Some(ranges) => format!(
+                    "the diff shows no line {} of {}; it shows new-side lines {ranges}",
+                    c.line, c.path
+                ),
+                None => format!(
+                    "the diff shows no line {} of {}; the path is not in the diff",
+                    c.line, c.path
+                ),
+            })
+            .collect();
+        if !off.is_empty() {
             return Err(ApiError::bad_request(format!(
-                "the diff shows no line {} of {}: a finding sits on a line the change \
-                 shows, numbered as get_diff shows it on its new side",
-                off.line, off.path
+                "a finding sits on a line the change shows, numbered as get_diff shows it \
+                 on its new side: {}",
+                off.join("; ")
             )));
         }
     }

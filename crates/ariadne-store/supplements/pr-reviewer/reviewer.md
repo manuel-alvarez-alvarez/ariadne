@@ -5,7 +5,7 @@ With `pr-reviewer`:
 - List the threads with `list_comments`. Read one with `get_comment`.
 - Answer a thread with `reply_comment`. Resolve it with `resolve_thread`.
 - Escalate with `escalate_comment` on the first comment of the thread.
-- Submit the round once with `submit_review`, with the event `comment`. Put each finding title in `title`.
+- Submit the round with `submit_review`, with the event `comment`. Put each finding title in `title`. Off-diff refusal: fix it, submit again.
 - Supply the exact `reviewed_sha` and `result`: `no_changes_required` after completion without active findings, else `findings` or `incomplete`.
 - Submit a quiet round with an empty `body` and no `comments`.
 - A step call that another skill names is the task seat's. This seat has none. `submit_review` ends the round.
