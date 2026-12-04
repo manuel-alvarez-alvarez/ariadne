@@ -525,12 +525,14 @@ the watchdog acts only on its own daemon (rule 51).
     context window report (021). When an idle watchdog session uses 70 %
     of its window or more, the daemon renews it: it kills the session,
     retires its row and starts a new session with a fresh conversation. It
-    never renews a session in a turn.
+    never renews a session in a turn. A persisted retirement is completed
+    before the daemon starts its replacement.
 57. A watchdog session whose launch reported no window size is renewed
     when it is idle after 100 turns of that launch.
 58. The first prompt of each new watchdog session carries the notes,
-    fenced as data, and the list of every row that is not `closed`. Rule
-    38 then delivers the `open` rows. A row told to the old session stays
+    fenced as data, and the list of every `told` row. Open rows enter
+    through rule 38, including at most 20 in that first prompt. This keeps
+    each open row in one prompt. A row told to the old session stays
     `told`.
 59. `read_notes` reads the notes, and `write_notes` replaces the whole body
     through the route of rule 19.
@@ -986,8 +988,10 @@ Each test that is not built is marked `(unbuilt)`
 
 - Rule 56: `watchdog_session.rs::an_idle_watchdog_at_the_context_limit_is_renewed`
   and `::a_watchdog_in_a_turn_is_not_renewed`.
+  `watchdog_session.rs::an_interrupted_renewal_retires_the_live_row_before_replacement` proves retirement recovery.
 - Rule 57: `watchdog_session.rs::a_watchdog_with_no_window_size_is_renewed_after_a_hundred_turns`.
-- Rule 58: `watchdog_session.rs::a_new_session_gets_the_notes_and_open_incidents`.
+- Rule 58: `watchdog_session.rs::a_new_session_gets_the_notes_and_open_incidents`
+  and `::renewal_delivers_twenty_one_open_incidents_once_in_batches`.
 - Rule 2, a renewal: `watchdog_session.rs::an_idle_watchdog_at_the_context_limit_is_renewed`.
 - Rules 59 and 60: `tools.rs::tests::the_notes_tools_read_and_replace_the_body`
   and `watchdog_session.rs::a_user_edit_of_the_notes_is_told_once`.

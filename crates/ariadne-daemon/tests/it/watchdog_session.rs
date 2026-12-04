@@ -65,6 +65,30 @@ async fn an_idle_watchdog_at_the_context_limit_is_renewed() {
 }
 
 #[tokio::test]
+async fn an_interrupted_renewal_retires_the_live_row_before_replacement() {
+    let h = harness().scheduler().await;
+    let first = enable(&h).await;
+    ready(&h, &first).await;
+    h.store
+        .create_event(ariadne_store::NewAgentEvent {
+            session_id: Some(first.id.clone()),
+            task_id: None,
+            kind: "watchdog.renewed".into(),
+            payload: json!({}),
+        })
+        .await
+        .unwrap();
+    reconcile(&h).await;
+    let next = current(&h).await;
+    assert_ne!(next.id, first.id);
+    assert_eq!(
+        h.store.get_session(&first.id).await.unwrap().status(),
+        SessionStatus::Exited
+    );
+    assert!(!h.agent_is_running(&first));
+}
+
+#[tokio::test]
 async fn a_watchdog_in_a_turn_is_not_renewed() {
     let h = harness().scheduler().await;
     let release = h.dir.path().join("release-renewal");
@@ -97,6 +121,9 @@ async fn a_watchdog_in_a_turn_is_not_renewed() {
 #[tokio::test]
 async fn a_new_session_gets_the_notes_and_open_incidents() {
     let h = harness().scheduler().await;
+    let mut script = super::common::acp::script();
+    script["prompts"] = json!([{"updates":[]}]);
+    h.agent.reprogram(script);
     h.store
         .write_watchdog_notes("Remember this", "user")
         .await
@@ -125,7 +152,99 @@ async fn a_new_session_gets_the_notes_and_open_incidents() {
     let prompt = &h.agent.prompts_for(&session.id)[0];
     assert!(prompt.contains("Remember this"));
     assert!(prompt.contains(&incident.id));
+    assert_eq!(prompt.matches(&incident.id).count(), 1);
     assert!(prompt.contains("<<<untrusted>>>"));
+}
+
+#[tokio::test]
+async fn renewal_delivers_twenty_one_open_incidents_once_in_batches() {
+    let h = harness().scheduler().await;
+    let release = h.dir.path().join("release-handoff");
+    let reached = h.dir.path().join("release-handoff.reached");
+    let mut script = super::common::acp::script();
+    script["prompts"] = json!([{"updates":[],"wait_for":release}]);
+    h.agent.reprogram(script);
+    let first = enable(&h).await;
+    ready(&h, &first).await;
+    h.launcher
+        .acp
+        .send_prompt(&first.id, "Check incidents".into())
+        .unwrap();
+    eventually(TIMEOUT, "the held turn", async || reached.exists()).await;
+    let mut ids = Vec::new();
+    for i in 0..21 {
+        let row = h
+            .store
+            .observe_watchdog_incident(
+                "log",
+                &json!({"type":"location","id":i.to_string()}),
+                &format!("handoff:{i}"),
+                &json!({"text":"incident"}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        ids.push(row.id);
+    }
+    let told = h
+        .store
+        .observe_watchdog_incident(
+            "log",
+            &json!({"type":"location","id":"previous"}),
+            "handoff:previous",
+            &json!({"text":"previous incident"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    h.store
+        .tell_watchdog_incidents(std::slice::from_ref(&told.id))
+        .await
+        .unwrap();
+    let first = h.store.get_session(&first.id).await.unwrap();
+    h.store
+        .set_session_context_window(&first.id, first.launch_id.as_deref().unwrap(), 70, 100)
+        .await
+        .unwrap();
+    std::fs::write(release, "").unwrap();
+    eventually(
+        TIMEOUT,
+        "the replacement and incident delivery",
+        async || {
+            let row: Value = h.get("/v1/watchdog").await;
+            row["session_id"].as_str().is_some_and(|id| id != first.id)
+                && h.store
+                    .watchdog_incidents(Some("open"), None, i64::MAX)
+                    .await
+                    .unwrap()
+                    .is_empty()
+        },
+    )
+    .await;
+    let next = current(&h).await;
+    let prompts = h.agent.prompts_for(&next.id);
+    assert_eq!(prompts[0].matches(&told.id).count(), 1);
+    assert_eq!(
+        h.store.watchdog_incident(&told.id).await.unwrap().state,
+        "told"
+    );
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(
+        ids.iter()
+            .filter(|id| prompts[0].contains(id.as_str()))
+            .count(),
+        20
+    );
+    for id in ids {
+        assert_eq!(
+            prompts
+                .iter()
+                .map(|p| p.matches(&id).count())
+                .sum::<usize>(),
+            1,
+            "{id}"
+        );
+    }
 }
 
 #[tokio::test]

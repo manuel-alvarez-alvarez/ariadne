@@ -63,6 +63,10 @@ impl super::Scheduler {
             .iter()
             .any(|e| matches!(e.kind.as_str(), "watchdog.disabled" | "watchdog.renewed"))
         {
+            if session.status().is_live() || self.launcher.acp.is_running(&session.id) {
+                self.launcher.kill_session(&session.id).await?;
+            }
+            self.launcher.acp.kill_and_wait(&session.id).await;
             return self.start_watchdog(desired).await;
         }
         let pin_changed = events
