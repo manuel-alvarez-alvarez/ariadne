@@ -8411,6 +8411,12 @@
               "null"
             ]
           },
+          "skipped_agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedAgentDto"
+            }
+          },
           "state": {
             "$ref": "#/components/schemas/SyncState"
           }
@@ -11151,6 +11157,12 @@
               "$ref": "#/components/schemas/MissingRepositoryDto"
             },
             "description": "The local repositories that have no checkout of the same forge\nrepository on the host. Nothing is registered for them."
+          },
+          "skipped_agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedAgentDto"
+            }
           },
           "skipped_permissions": {
             "type": "integer",
@@ -14774,6 +14786,22 @@
           "task",
           "pull_request"
         ]
+      },
+      "SkippedAgentDto": {
+        "type": "object",
+        "description": "An agent whose command is unavailable on the worker.",
+        "required": [
+          "id",
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
       },
       "SourceGoalReference": {
         "type": "object",

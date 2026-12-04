@@ -151,14 +151,23 @@ fn script(shown: &Shown) -> Value {
 }
 
 /// A checkout of `acme/widgets` whose branch `fix` holds one commit on top
-/// of `main`, `a.txt` of two lines. Answers the checkout and that commit.
+/// of `main`, `a.txt` of two lines. Its `origin` is a bare copy of the
+/// checkout on disk, which its GitHub URL is rewritten to, as the daemon
+/// fetches the base from it. Answers the
+/// checkout and that commit.
 fn checkout(h: &Harness) -> (PathBuf, String) {
     let path = h.git_repo("widgets");
+    let bare = h.at("widgets-origin.git");
     sh(
         &path,
-        "git remote add origin https://github.com/acme/widgets.git && \
-         git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git add a.txt && \
-         git -c user.email=t@t -c user.name=t commit -qm a && git checkout -q main",
+        &format!(
+            "git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git add a.txt && \
+             git -c user.email=t@t -c user.name=t commit -qm a && git checkout -q main && \
+             git clone -q --bare . {b} && \
+             git remote add origin https://github.com/acme/widgets.git && \
+             git config url.{b}.insteadOf https://github.com/acme/widgets.git",
+            b = bare.display()
+        ),
     );
     let head = sh(&path, "git rev-parse fix");
     (path, head)
@@ -865,6 +874,76 @@ async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
         StatusCode::FORBIDDEN,
     )
     .await;
+}
+
+/// The diff is read against the forge's current base, fetched from the
+/// remote, not against a local base branch that has fallen behind it: the
+/// remote's `main` has taken the request's commit, so nothing is left to show.
+/// A local branch named `origin/main` does not stand in for the tracking ref.
+#[tokio::test]
+async fn the_diff_reads_the_base_branch_fetched_from_the_remote() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    let bare = h.at("widgets-origin.git");
+    sh(
+        &path,
+        &format!(
+            "git -C {} update-ref refs/heads/main {head} && git branch origin/main main",
+            bare.display()
+        ),
+    );
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+
+    let (status, body) = h
+        .send(get_as(&format!("/v1/pull-requests/{id}/diff"), &session.id))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(String::from_utf8(body).unwrap(), "");
+    assert_eq!(
+        sh(&path, "git rev-parse refs/remotes/origin/main"),
+        head,
+        "the base is fetched into its tracking ref"
+    );
+    assert_ne!(
+        sh(&path, "git rev-parse main"),
+        head,
+        "no local branch is written"
+    );
+}
+
+/// Where the remote cannot be fetched from, the diff reads the tracking ref
+/// the checkout already holds, not the local base branch; with no tracking
+/// ref, it is refused with 409.
+#[tokio::test]
+async fn a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    // The tracking ref sits on the request's commit, the local `main` behind it.
+    sh(
+        &path,
+        &format!("git update-ref refs/remotes/origin/main {head}"),
+    );
+    sh(&path, "mv ../widgets-origin.git ../widgets-origin.gone");
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    let uri = format!("/v1/pull-requests/{id}/diff");
+
+    let (status, body) = h.send(get_as(&uri, &session.id)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(String::from_utf8(body).unwrap(), "");
+
+    sh(&path, "git update-ref -d refs/remotes/origin/main");
+    let (status, _) = h.send(get_as(&uri, &session.id)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
 
 /// A review asking for changes runs the forge's review call with

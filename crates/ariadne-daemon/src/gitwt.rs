@@ -155,6 +155,25 @@ impl GitManager {
         Ok(())
     }
 
+    /// Fetch `base` from `remote` into `refs/remotes/<remote>/<base>` alone,
+    /// and answer its commit. A checkout with no such remote has nothing to
+    /// fetch: `None`, and the caller falls back to the refs it has (029).
+    pub(crate) async fn fetch_remote_base(
+        &self,
+        repo: &Path,
+        remote: &str,
+        base: &str,
+    ) -> Result<Option<String>> {
+        if self
+            .git(repo, &["remote", "get-url", "--end-of-options", remote])
+            .await
+            .is_err()
+        {
+            return Ok(None);
+        }
+        self.fetch_task_base(repo, remote, base).await.map(Some)
+    }
+
     /// Pin the fetched base by commit. Use its own tracking ref so another
     /// fetch on the same checkout cannot replace the result in `FETCH_HEAD`.
     async fn fetch_task_base(&self, repo: &Path, remote: &str, base: &str) -> Result<String> {

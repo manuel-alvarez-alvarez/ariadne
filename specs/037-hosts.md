@@ -559,7 +559,13 @@ picker, the Hosts screen and one stream per host — is spec
     Paths, listeners, origins, webhook addresses, hardware choices, sleep prevention,
     executable locations, hosts, and other settings remain the worker's.
 65. Custom agents match by identifier. An existing worker command takes precedence over the source command.
-    Without a mapping, the command must use an executable on the worker PATH.
+    Without a mapping, the worker skips an agent whose command is absent from its PATH.
+    It reports the identifier and command in `skipped_agents` and applies the other settings
+    (`portable_config::missing_agent_is_skipped_while_other_settings_apply`).
+    The report survives a worker restart (`portable_config::skipped_agents_survive_worker_restart`).
+    The source copies the report to the host sync (`host_sync::the_source_reports_each_agent_skipped_by_the_worker`).
+    A later push accepts an installed command and clears the report
+    (`portable_config::installing_a_missing_command_makes_the_next_push_accept_the_agent`).
     Explicit filesystem paths in commands or arguments require a worker mapping and otherwise fail synchronization.
     These are absolute paths, `~/`, `./`, `../`, and Windows paths.
     Other slash tokens remain portable, including provider/model identifiers and scoped package names.
