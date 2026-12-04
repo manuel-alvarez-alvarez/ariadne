@@ -1960,29 +1960,53 @@ flaky_test! {
         assert_eq!(w.needs_attention().await.items.len(), 1);
     }
 
-    // Suspected race: a 50 ms repeat can fire before the test sets the
-    // orchestrator Running. It still reads as idle then, so a second
-    // message is sent and the count reads two.
     /// A repeat goes only to an idle orchestrator: one mid-turn is not
     /// interrupted, however many intervals pass.
     #[tokio::test]
     async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
-        let w = World::repeating_done().await;
+        let w = World::build(harness().timeouts(Timeouts {
+            goal_done_repeat: Duration::MAX,
+            ..Timeouts::default()
+        }).await).await;
+
+        let hold = w.dir.path().join("held-unrelated-turn");
+        let settle = w.dir.path().join("held-settle-turn");
+        let mut script = common::acp::script();
+        script["prompts"] = serde_json::json!([
+            {},
+            {"wait_for": hold.display().to_string(), "updates": []},
+            {"wait_for": settle.display().to_string(), "updates": []}
+        ]);
+        w.agent.reprogram(script);
         let orchestrator = w.landed_with_idle_orchestrator().await;
         let _sched = w.scheduler();
-        eventually(TIMEOUT, "the first message", async || {
+        eventually(TIMEOUT, "the first notification to finish", async || {
             w.done_messages(&orchestrator) == 1
+                && w.session_status(&orchestrator).await == SessionStatus::Idle
+        }).await;
+        w.launcher.acp.send_prompt(&orchestrator.id, "Unrelated work".into()).unwrap();
+        eventually(TIMEOUT, "the unrelated turn to start", async || {
+            hold.with_extension("reached").exists()
         })
         .await;
-        eventually(TIMEOUT, "the first turn to end", async || {
-            w.session_status(&orchestrator).await == SessionStatus::Idle
-        })
-        .await;
-        w.set_status(&orchestrator, SessionStatus::Running).await;
 
-        tokio::time::sleep(QUIET).await;
+        // Make the repeat due only after the unrelated turn is running.
+        _sched.0.send(SchedEvent::GoalDoneRepeatDueForTest).unwrap();
+        _sched.goal(&w.goal);
+        _sched.flush().await;
+        assert_eq!(w.session_status(&orchestrator).await, SessionStatus::Running);
+        assert!(w.needs_attention().await.items.iter().all(|item| {
+            item.target != ariadne_api::attention::AttentionTarget::Goal {
+                goal_id: w.goal.id.clone(),
+            }
+        }));
+        const MARKER: &str = "repeat-check-settled";
+        w.launcher.acp.send_prompt(&orchestrator.id, MARKER.into()).unwrap();
+        std::fs::write(&hold, "go").unwrap();
+        eventually(TIMEOUT, "the marker behind any queued repeat", async || {
+            w.prompted(&orchestrator).contains(MARKER)
+        }).await;
         assert_eq!(w.done_messages(&orchestrator), 1);
-        assert!(w.needs_attention().await.items.is_empty());
     }
 }
 
