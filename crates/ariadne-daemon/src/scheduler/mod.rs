@@ -843,12 +843,12 @@ impl LoopFailures {
     }
 
     /// Whether a complete sweep ends the loop's incident: it forgets the
-    /// failed targets the sweep no longer reaches.
+    /// failed targets the sweep no longer reaches. An incident kept from
+    /// before a restart ends with the first sweep where nothing fails.
     fn swept(&mut self, name: &'static str, swept: &HashSet<String>) -> bool {
         let failing = self.0.entry(name).or_default();
-        let before = failing.len();
         failing.retain(|id| swept.contains(id));
-        before > 0 && failing.is_empty()
+        failing.is_empty()
     }
 }
 
@@ -865,7 +865,7 @@ mod tests {
         let swept = ["a".to_owned()].into_iter().collect();
         assert!(!failures.swept("loop", &swept));
         assert!(failures.swept("loop", &Default::default()));
-        assert!(!failures.swept("loop", &Default::default()));
+        assert!(super::LoopFailures::default().swept("loop", &Default::default()));
     }
 
     use ariadne_core::{TaskStatus, TransitionError};

@@ -1109,6 +1109,7 @@ Each test that is not built is marked `(unbuilt)`
 - Rule 91, loop termination: `watchdog/typed.rs::tests::a_loop_that_ends_or_panics_records_its_failure`.
 - Rule 91, closure while the switch is off: `watchdog/typed.rs::tests::recovery_closes_an_incident_while_watchdog_is_disabled`.
 - Rule 91, shared scheduler loops: `scheduler/mod.rs::tests::a_loop_incident_stays_while_any_target_still_fails`.
+- Rule 91, closure with nothing open: `store.rs::ending_a_cause_with_no_open_incident_takes_no_writer`.
 - Rule 91, telemetry maintenance: `telemetry/retention.rs::tests::a_failed_retention_pass_ends_after_a_successful_pass`.
 - Rule 91, background passes: `watchdog_incidents.rs::a_background_pass_failure_ends_after_a_successful_pass`
   and `::a_forge_reconcile_pass_failure_ends_after_recovery` (including loop termination).

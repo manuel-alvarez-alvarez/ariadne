@@ -248,6 +248,17 @@ impl Store {
         reason: &str,
         answered_by: Option<&str>,
     ) -> Result<bool> {
+        // A cause that ends with nothing open takes no writer, so the paths
+        // that close on every success never wait on another write.
+        let open: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM watchdog_incidents WHERE fold_key=? AND state != 'closed')",
+        )
+        .bind(fold_key)
+        .fetch_one(self.r())
+        .await?;
+        if !open {
+            return Ok(false);
+        }
         let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason=?,answered_by=? WHERE fold_key=? AND state != 'closed' RETURNING *")
             .bind(crate::now()).bind(reason).bind(answered_by).bind(fold_key).fetch_all(self.w()).await?;
         let changed = !rows.is_empty();
