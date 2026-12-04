@@ -106,15 +106,16 @@ async fn the_watchdog_answers_a_question_and_is_recorded() {
         .remove(0);
     assert_eq!(row.answered_by.as_deref(), Some("watchdog"));
     assert_eq!(row.disposition.as_deref(), Some("answered"));
-    let events = h.store.list_session_events(&session.id).await.unwrap();
-    let resolved: Value = serde_json::from_str(
-        &events
-            .iter()
-            .find(|e| e.kind == "question.resolved")
+    let event = eventually_some(TIMEOUT, "the question resolution event", async || {
+        h.store
+            .list_session_events(&session.id)
+            .await
             .unwrap()
-            .payload,
-    )
-    .unwrap();
+            .into_iter()
+            .find(|e| e.kind == "question.resolved")
+    })
+    .await;
+    let resolved: Value = serde_json::from_str(&event.payload).unwrap();
     assert_eq!(resolved["closed_by"], "watchdog");
 }
 #[tokio::test]
