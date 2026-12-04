@@ -38,6 +38,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/acp-agents/{id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxy one agent's configured or registry icon image.
+         * @description The desktop webview's `img-src` allows no arbitrary external hosts so
+         *     untrusted Markdown cannot load remote images. This route fetches only
+         *     the URL recorded for a known agent in the registry, verifies that the
+         *     upstream answers with an `image/*` content type within a size ceiling,
+         *     and serves the bytes isolated with a sandbox CSP and `nosniff`.
+         */
+        get: operations["acp-agents_icon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents": {
         parameters: {
             query?: never;
@@ -3574,8 +3598,9 @@ export interface components {
             /** @description One flag for every optional capability that is absent. */
             degraded: components["schemas"]["AcpDegradation"][];
             /**
-             * @description The URL of the agent's icon in the ACP registry. Null for an agent
-             *     without one, such as an `[[acp_agents]]` config entry.
+             * @description The URL of the agent's icon: set on the `[[acp_agents]]` config entry,
+             *     else taken from the ACP registry index for its id, or null where
+             *     neither names one.
              */
             icon?: string | null;
             /** @description Stable id used as the model-id prefix. */
@@ -5642,6 +5667,8 @@ export interface components {
         /** @description An agent command, keyed by its stable registry identifier. */
         PortableAgentDto: {
             command: string[];
+            /** @description Optional icon URL configured on the agent. */
+            icon?: string | null;
             id: string;
         };
         /** @description Settings shared between machines. Worker locations never enter this payload. */
@@ -7423,6 +7450,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AcpAgentDto"][];
                 };
+            };
+        };
+    };
+    "acp-agents_icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the agent's registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the agent's icon image bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the agent's icon URL is not HTTP or HTTPS */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description agent or icon not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description upstream icon fetch failed or returned a non-image */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
