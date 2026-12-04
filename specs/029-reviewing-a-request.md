@@ -132,7 +132,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
    `::a_forge_re_request_round_waits_for_the_read_of_the_new_head`.
 8a. A reply in a resolved thread (`resolved` on the comment) starts no round.
    `POST /v1/pull-requests/{id}/comments/{comment_id}/resolve` reads the thread resolved in the last read.
-   The thread stays resolved across any fetch that began before the resolve, a reply that fetch read included; a fetch that began after it is the forge's own word.
+   The thread stays resolved across any fetch that began before the resolve, a reply that fetch read included, even where a newer fetch landed first. The mark ends when a fetch that began after the resolve shows the thread open again.
    The route also marks each comment the thread holds after the forge resolved it in `reviewer_told_at`, so no `thread reply` round starts on it.
    A reply from a session other than the review releases the reply lock after it posts and records the reply, then reads the request again off the forge.
    It wakes the forge poll, and wakes the scheduler only after that read succeeds, so a push the poll has not read is never judged on the stale head.

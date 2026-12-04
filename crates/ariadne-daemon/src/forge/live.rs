@@ -665,10 +665,18 @@ fn merge_fresh_details(
     }
     // A resolve this daemon made after this read began outranks what the
     // read found: the forge did not hold the resolve yet, or this read
-    // would show it. One before it is the forge's own word again.
+    // would show it. A read that began after it is the forge's own word,
+    // yet an older read may still land after that one, so the mark stays
+    // until such a read shows the thread open again, or gone.
     if let Some(prev_details) = previous.details.as_ref() {
         let mut resolved = prev_details.resolved_threads.clone();
-        resolved.retain(|_, generation| *generation > since);
+        resolved.retain(|thread, generation| {
+            if since < *generation {
+                return true;
+            }
+            let mut held = details.comments.iter().filter(|c| c.thread_id == *thread);
+            held.clone().next().is_some() && held.all(|c| c.resolved)
+        });
         for comment in &mut details.comments {
             comment.resolved |= resolved.contains_key(&comment.thread_id);
         }
@@ -1265,7 +1273,8 @@ mod tests {
     }
 
     /// A read that began before a resolve keeps the thread resolved, reply
-    /// and all; a read that began after it is the forge's own word again.
+    /// and all, even where a newer read landed first; a read that began
+    /// after it and shows the thread open is the forge's own word again.
     #[test]
     fn a_read_begun_before_a_resolve_keeps_its_thread_resolved() {
         let live = LivePulls::default();
@@ -1273,10 +1282,16 @@ mod tests {
         let before = live.generation("p");
         live.resolve_thread("p", "t1");
         let after = live.generation("p");
-        let open_thread = || Details {
+        let thread = |resolved: bool| Details {
             comments: vec![
-                comment("1", "t1", "me", "2026-10-02T00:00:00Z"),
-                comment("2", "t1", "alice", "2026-10-02T00:01:00Z"),
+                NewPullRequestComment {
+                    resolved,
+                    ..comment("1", "t1", "me", "2026-10-02T00:00:00Z")
+                },
+                NewPullRequestComment {
+                    resolved,
+                    ..comment("2", "t1", "alice", "2026-10-02T00:01:00Z")
+                },
                 comment("3", "t2", "alice", "2026-10-02T00:02:00Z"),
             ],
             ..Default::default()
@@ -1292,13 +1307,23 @@ mod tests {
                 .map(|c| c.resolved)
                 .collect()
         };
-        live.set_details("p", pull(), false, before, open_thread());
+        // The old read began before the resolve, and the newer one after it,
+        // which already shows the resolve. The newer lands first.
+        live.set_details("p", pull(), false, after, thread(true));
         assert_eq!(resolved(&live), [true, true, false]);
-        live.set_details("p", pull(), false, after, open_thread());
+        live.set_details("p", pull(), false, before, thread(false));
+        assert_eq!(
+            resolved(&live),
+            [true, true, false],
+            "an older read landing last restores no open thread"
+        );
+        live.set_details("p", pull(), false, after, thread(false));
         assert_eq!(
             resolved(&live),
             [false, false, false],
-            "a later read is the forge's own word"
+            "a later read of an open thread is the forge's own word"
         );
+        live.set_details("p", pull(), false, before, thread(false));
+        assert_eq!(resolved(&live), [false, false, false]);
     }
 }
