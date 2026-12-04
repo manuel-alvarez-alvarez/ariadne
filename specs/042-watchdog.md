@@ -203,6 +203,9 @@ the watchdog acts only on its own daemon (rule 51).
    close a row: a handled incident stays open until its cause ends, so a
    repeat folds into it and is not told again.
 10. A row closes when its cause ends, by the column "Ends when" of rule 6.
+    Scheduler incidents also close when their task or session no longer exists;
+    the sweep continues with the remaining incidents
+    (`scheduler_attention.rs::watchdog_closes_missing_subjects_and_continues_the_failure_sweep`).
     `closed_at` is set, and `close_reason` says why, whatever the
     disposition: `cause_ended`, `answered` (the question or the request got
     an answer from anyone, and `answered_by` names `user`, `watchdog`,

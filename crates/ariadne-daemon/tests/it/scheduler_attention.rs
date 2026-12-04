@@ -4542,6 +4542,73 @@ async fn a_failed_confirmation_write_is_retried_once_the_write_can_land() {
 }
 
 #[tokio::test]
+async fn watchdog_closes_missing_subjects_and_continues_the_failure_sweep() {
+    let w = World::active().await;
+    w.advance(&w.task, TaskStatus::InProgress).await;
+    w.store
+        .transition_task(
+            &w.task.id,
+            TaskStatus::Failed,
+            Actor::Daemon,
+            Some("failed"),
+            None,
+        )
+        .await
+        .unwrap();
+    w.store
+        .update_watchdog_setting(Some(true), Some(&test_pin().model), None)
+        .await
+        .unwrap();
+    let mut stale = Vec::new();
+    for kind in [
+        "task_failed",
+        "launch_failed",
+        "session_quiet",
+        "session_error",
+        "session_exhausted",
+        "session_disconnected",
+    ] {
+        let incident = w
+            .store
+            .observe_watchdog_incident(
+                kind,
+                &serde_json::json!({"type": "session", "id": format!("missing-{kind}")}),
+                &format!("{kind}:missing"),
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        stale.push(incident.unwrap().id);
+    }
+    let _sched = w.scheduler();
+    eventually(
+        TIMEOUT,
+        "the failure sweep after missing subjects",
+        async || {
+            let incidents = w.store.watchdog_incidents(None, None, 100).await.unwrap();
+            incidents
+                .iter()
+                .any(|i| i.kind == "task_failed" && i.subject["id"] == w.task.id)
+                && stale
+                    .iter()
+                    .all(|id| !incidents.iter().any(|i| &i.id == id))
+        },
+    )
+    .await;
+    for id in stale {
+        assert_eq!(
+            w.store
+                .watchdog_incident(&id)
+                .await
+                .unwrap()
+                .close_reason
+                .as_deref(),
+            Some("cause_ended")
+        );
+    }
+}
+
+#[tokio::test]
 async fn watchdog_reports_quiet_without_nudging_or_relaunching() {
     let w = World::active().await;
     let session = w.agent_on(&w.task, TaskStatus::InProgress).await;

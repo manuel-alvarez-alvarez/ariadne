@@ -522,7 +522,9 @@ impl Scheduler {
         if let Err(error) = self.store.maintain_watchdog_incidents().await {
             tracing::warn!(%error,"cannot maintain watchdog incidents");
         }
-        let _ = self.watchdog_failure_sweep().await;
+        if let Err(error) = self.watchdog_failure_sweep().await {
+            tracing::warn!(%error, "cannot sweep watchdog failures");
+        }
         self.exhausted_sweep().await;
         self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;

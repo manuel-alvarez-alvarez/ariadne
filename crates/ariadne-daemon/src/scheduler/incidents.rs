@@ -153,11 +153,27 @@ impl super::Scheduler {
             if subject.is_some_and(|subject| subject != id) {
                 continue;
             }
+            macro_rules! subject_or_close {
+                ($result:expr) => {
+                    match $result {
+                        Ok(row) => row,
+                        Err(ariadne_store::StoreError::NotFound { .. }) => {
+                            self.store
+                                .close_watchdog_incidents(&incident.fold_key, "cause_ended", None)
+                                .await?;
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                };
+            }
             let evidence: serde_json::Value = incident.evidence.clone();
             let ended = match incident.kind.as_str() {
-                "task_failed" => self.store.get_task(id).await?.status() != TaskStatus::Failed,
+                "task_failed" => {
+                    subject_or_close!(self.store.get_task(id).await).status() != TaskStatus::Failed
+                }
                 "launch_failed" => {
-                    let task = self.store.get_task(id).await?;
+                    let task = subject_or_close!(self.store.get_task(id).await);
                     task.status().is_terminal()
                         || self
                             .store
@@ -179,7 +195,7 @@ impl super::Scheduler {
                 | "session_error"
                 | "session_exhausted"
                 | "session_disconnected" => {
-                    let session = self.store.get_session(id).await?;
+                    let session = subject_or_close!(self.store.get_session(id).await);
                     let active = attention::work_is_active_checked(&self.store, &session).await?;
                     match incident.kind.as_str() {
                         "session_disconnected" => {
