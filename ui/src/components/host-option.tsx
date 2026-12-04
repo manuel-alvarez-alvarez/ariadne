@@ -4,11 +4,11 @@
  * plain select's item draw for the New task dialog and "Move to host".
  */
 
-import type { HostView } from "@/api"
+import type { HostDto } from "@/api"
 import { HostDot } from "@/components/host-dot"
 import { HostLoadLines, PressureDot } from "@/components/host-load"
 
-export function HostOption({ name, row }: { name: string; row: HostView | undefined }) {
+export function HostOption({ name, row }: { name: string; row: HostDto | undefined }) {
   return (
     <span className="flex min-w-0 items-start gap-2">
       <HostDot host={name} className="mt-1" />

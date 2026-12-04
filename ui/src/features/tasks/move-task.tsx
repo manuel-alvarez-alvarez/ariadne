@@ -7,17 +7,17 @@
  * it came. Nothing is patched before it answers: where an automatic placement
  * lands is the daemon's answer, and the new host arrives with `task_updated`.
  *
- * The hosts offered are the settings daemon's. A task read from a named host
- * is moved by that daemon, whose host names this app does not list, so only
- * "Automatic" is offered for it.
+ * The hosts offered are those of the daemon the task was read from, which takes
+ * the move and knows hosts by its own names.
  */
 
 import { EllipsisVerticalIcon, ServerIcon } from "lucide-react"
 import { useId, useState } from "react"
 import { toast } from "sonner"
 
-import { type Host, LOCAL_HOST, type TaskDto, useHosts } from "@/api"
+import { type Host, LOCAL_HOST, type TaskDto, useDaemonHosts } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { RefreshWarning } from "@/components/error-state"
 import { HostOption } from "@/components/host-option"
 import { IconButton } from "@/components/icon-button"
 import {
@@ -99,16 +99,12 @@ function MoveTaskDialog({
   onClose: () => void
 }) {
   const id = useId()
-  const { hosts, isPending } = useHosts()
+  const { hosts, isPending, error, refetch } = useDaemonHosts(host)
   const move = useMoveTask(host, task.id)
   const [target, setTarget] = useState(AUTOMATIC)
-  const listed = host === LOCAL_HOST
   const options = [
-    { value: AUTOMATIC, label: "Automatic" },
-    ...(listed ? hosts.filter((one) => one.status === "ready") : []).map((one) => ({
-      value: one.name,
-      label: one.name,
-    })),
+    AUTOMATIC,
+    ...hosts.filter((one) => one.status === "ready").map((one) => one.name),
   ]
   const body = (value: string) =>
     value === AUTOMATIC ? (
@@ -129,7 +125,7 @@ function MoveTaskDialog({
       }
       confirmLabel="Move"
       pending={move.isPending}
-      confirmDisabled={listed && isPending}
+      confirmDisabled={isPending}
       error={move.error}
       errorTitle="Could not move task"
       onConfirm={() =>
@@ -143,7 +139,7 @@ function MoveTaskDialog({
     >
       <Field>
         <FieldLabel htmlFor={id}>Host</FieldLabel>
-        {listed && isPending ? (
+        {isPending ? (
           <Skeleton aria-label="Loading hosts" className="h-9 w-full" />
         ) : (
           <Select
@@ -152,25 +148,34 @@ function MoveTaskDialog({
               setTarget(value ?? AUTOMATIC)
               move.reset()
             }}
-            items={options.map((option) => ({ value: option.value, label: body(option.value) }))}
+            items={options.map((value) => ({ value, label: body(value) }))}
           >
             <SelectTrigger id={id} className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {options.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {body(option.value)}
+              {options.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {body(value)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         )}
         <FieldDescription>
-          {listed
-            ? "Automatic lets the daemon pick the host."
-            : `Automatic lets ${host} pick. This app does not list the hosts of ${host}.`}
+          Automatic lets the daemon pick the host.
+          {host === LOCAL_HOST
+            ? null
+            : ` These are the hosts of ${host}, where "local" is ${host}.`}
         </FieldDescription>
+        {error ? (
+          <RefreshWarning
+            what={host === LOCAL_HOST ? "the hosts" : `the hosts of ${host}`}
+            error={error}
+            onRetry={refetch}
+            cached={false}
+          />
+        ) : null}
       </Field>
     </ConfirmDialog>
   )

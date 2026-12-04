@@ -3047,9 +3047,11 @@ content blocks that are not text.
      ready or failed and has no agent with a live session (`session_id`).
      It opens a dialog with the host picker of rule 87, with its pressure dots
      and load lines. "Automatic" is the first choice and the one the dialog
-     opens on; the `ready` hosts of the settings daemon follow it. The app
-     lists no hosts of a named host, so a task read from one offers
-     "Automatic" alone. "Move" sends `POST /v1/tasks/{id}/move` to the daemon
+     opens on. The `ready` hosts follow it, from `GET /v1/hosts` of the daemon
+     the task was read from, and that daemon's `host_updated` and
+     `host_deleted` patch them. On a named host's list, `local` is that host,
+     and the dialog says so. A failed read of the list shows its error with
+     Retry, and leaves "Automatic". "Move" sends `POST /v1/tasks/{id}/move` to the daemon
      the task was read from, with `{"host": <name>}` for a picked host and
      `{}` for "Automatic". The move is not optimistic. A refusal shows the
      daemon's reason in the dialog, which stays open, and the task stays as it
@@ -3063,8 +3065,12 @@ content blocks that are not text.
   `::opens a picker of the ready hosts with their pressure dots, Automatic first`,
   `::posts %s to the move route`,
   `::shows the reason of a %i refusal and leaves the task as it was`,
-  `::shows the new host from the event stream after a move` and
-  `::offers Automatic alone for a task of a named host, whose hosts the app does not list`.
+  `::shows the new host from the event stream after a move`,
+  `::offers a task of a named host the ready hosts of that daemon, with their pressure dots`,
+  `::posts a picked host of a named host's daemon to that daemon`,
+  `::follows host_updated of a named host in its open picker`,
+  `::drops a host of a named host from its open picker on host_deleted` and
+  `::says a failed read of a named host's hosts, and reads them again on Retry`.
 - Rule 128: `ui/src/features/watchdog/watchdog-page.test.tsx`,
   `ui/src/features/watchdog/watchdog-page.browser.test.tsx`,
   `ui/src/events/watchdog.test.ts`, and

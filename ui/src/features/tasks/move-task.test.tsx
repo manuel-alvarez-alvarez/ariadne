@@ -15,7 +15,7 @@ import { dispatchDomainEvent } from "@/events/dispatch"
 import { GoalTasks } from "@/features/goals/goal-tasks"
 import { aTask, GOAL_ID } from "@/test/fixtures"
 import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
-import { forgetHosts, LOCAL, loadedBox, stubHosts } from "@/test/hosts"
+import { BOX, forgetHosts, LOCAL, loadedBox, stubHosts } from "@/test/hosts"
 import { taskListQueryOptions } from "./queries"
 import { TaskCard } from "./task-card"
 import { TaskPanel } from "./task-panel"
@@ -167,17 +167,86 @@ it("shows the new host from the event stream after a move", async () => {
   expect(await screen.findByText("box")).toBeTruthy()
 })
 
-it("offers Automatic alone for a task of a named host, whose hosts the app does not list", async () => {
-  const seen = stubHosts({ box: { [MOVE]: PENDING } }, HOSTS)
-  renderScreen(<TaskCard host="box" task={PENDING} steps={[]} />, {
+/** The hosts of the daemon on `box`: itself, one it names `gpu`, and one that is down. */
+const GPU = { ...loadedBox(), name: "gpu" }
+const BOX_HOSTS = [LOCAL, GPU, DOWN]
+
+function showOnBox() {
+  rememberHosts(HOSTS)
+  return renderScreen(<TaskCard host="box" task={PENDING} steps={[]} />, {
     seed: (client) => client.setQueryData(qk.hosts.list(), HOSTS),
   })
-  rememberHosts(HOSTS)
+}
+
+async function openOptions(dialog: HTMLElement) {
+  await user().click(await within(dialog).findByRole("combobox", { name: "Host" }))
+  return screen.findAllByRole("option")
+}
+
+it("offers a task of a named host the ready hosts of that daemon, with their pressure dots", async () => {
+  stubHosts({ box: { "/v1/hosts": BOX_HOSTS } }, HOSTS)
+  showOnBox()
+  const options = await openOptions(await openPicker())
+  expect(options).toHaveLength(3)
+  expect(options[0]?.textContent).toContain("Automatic")
+  expect(options[1]?.textContent).toContain("local")
+  expect(options[2]?.textContent).toContain("gpu")
+  expect(within(options[2] as HTMLElement).getByRole("img", { name: /^Load / })).toBeTruthy()
+})
+
+it("posts a picked host of a named host's daemon to that daemon", async () => {
+  const seen = stubHosts({ box: { "/v1/hosts": BOX_HOSTS, [MOVE]: PENDING } }, HOSTS)
+  showOnBox()
   const dialog = await openPicker()
-  await user().click(within(dialog).getByRole("combobox", { name: "Host" }))
-  expect(await screen.findAllByRole("option")).toHaveLength(1)
-  await user().keyboard("{Escape}")
+  await openOptions(dialog)
+  await user().click(screen.getByRole("option", { name: /gpu/ }))
   await confirm(dialog)
-  await waitFor(() => expect(seen.filter((request) => request.method === "POST")).toHaveLength(1))
-  expect(seen.find((request) => request.method === "POST")?.body).toBe("{}")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  const posts = seen.filter((request) => request.method === "POST")
+  expect(posts.map((request) => [request.origin, request.body])).toEqual([
+    [new URL(BOX.endpoint ?? "").origin, '{"host":"gpu"}'],
+  ])
+})
+
+it("follows host_updated of a named host in its open picker", async () => {
+  stubHosts({ box: { "/v1/hosts": BOX_HOSTS } }, HOSTS)
+  const { queryClient } = showOnBox()
+  const dialog = await openPicker()
+  await within(dialog).findByRole("combobox", { name: "Host" })
+  act(() =>
+    dispatchDomainEvent(queryClient, "box", {
+      event: "host_updated",
+      data: { ...DOWN, status: "ready" },
+    }),
+  )
+  expect(await openOptions(dialog)).toHaveLength(4)
+})
+
+it("drops a host of a named host from its open picker on host_deleted", async () => {
+  stubHosts({ box: { "/v1/hosts": BOX_HOSTS } }, HOSTS)
+  const { queryClient } = showOnBox()
+  const dialog = await openPicker()
+  await within(dialog).findByRole("combobox", { name: "Host" })
+  act(() => dispatchDomainEvent(queryClient, "box", { event: "host_deleted", data: GPU }))
+  expect(await openOptions(dialog)).toHaveLength(2)
+})
+
+it("says a failed read of a named host's hosts, and reads them again on Retry", async () => {
+  let fails = true
+  stubHosts(
+    {
+      box: {
+        "/v1/hosts": () =>
+          fails ? errorResponse(400, "refused", "no host list") : jsonResponse(BOX_HOSTS),
+      },
+    },
+    HOSTS,
+  )
+  showOnBox()
+  const dialog = await openPicker()
+  expect(await within(dialog).findByText(/no host list/)).toBeTruthy()
+  fails = false
+  await user().click(within(dialog).getByRole("button", { name: "Retry" }))
+  await waitFor(() => expect(within(dialog).queryByText(/no host list/)).toBeNull())
+  expect(await openOptions(dialog)).toHaveLength(3)
 })

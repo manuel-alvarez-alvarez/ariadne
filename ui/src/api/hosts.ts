@@ -14,7 +14,15 @@
 
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { api, hostBaseUrl, LOCAL_HOST, normalizeBaseUrl, setHostAddresses, unwrap } from "./client"
+import {
+  api,
+  type Host,
+  hostBaseUrl,
+  LOCAL_HOST,
+  normalizeBaseUrl,
+  setHostAddresses,
+  unwrap,
+} from "./client"
 import { qk } from "./query-keys"
 import type { HostDto } from "./types"
 
@@ -67,11 +75,16 @@ export function rememberHosts(rows: readonly HostDto[]): void {
   )
 }
 
-function hostsQueryOptions() {
+/**
+ * The hosts one daemon lists. Only the settings daemon's rows are the app's
+ * own hosts, so only they say where `api(host)` points.
+ */
+function hostsQueryOptions(daemon: Host = LOCAL_HOST) {
   return queryOptions({
-    queryKey: qk.hosts.list(),
+    queryKey: qk.hosts.list(daemon),
     queryFn: async ({ client }) => {
-      const rows = await unwrap(api(LOCAL_HOST).GET("/v1/hosts"))
+      const rows = await unwrap(api(daemon).GET("/v1/hosts"))
+      if (daemon !== LOCAL_HOST) return rows
       const views = hostViews(rows)
       const before = new Map(views.map((host) => [host.name, hostBaseUrl(host.name)]))
       rememberHosts(rows)
@@ -99,4 +112,23 @@ function hostsQueryOptions() {
 export function useHosts(): { hosts: HostView[]; isPending: boolean; error: Error | null } {
   const query = useQuery(hostsQueryOptions())
   return { hosts: hostViews(query.data), isPending: query.isPending, error: query.error }
+}
+
+/**
+ * The hosts the daemon on `daemon` lists, by the names that daemon knows them
+ * by: what a request to it may name. Live through its own `host_updated`.
+ */
+export function useDaemonHosts(daemon: Host): {
+  hosts: HostDto[]
+  isPending: boolean
+  error: Error | null
+  refetch: () => void
+} {
+  const query = useQuery(hostsQueryOptions(daemon))
+  return {
+    hosts: daemon === LOCAL_HOST ? hostViews(query.data) : (query.data ?? []),
+    isPending: query.isPending,
+    error: query.error,
+    refetch: () => void query.refetch(),
+  }
 }

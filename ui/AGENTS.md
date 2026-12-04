@@ -366,7 +366,7 @@ the host first; below, the host is left out of each key for brevity:
 ["sessions",     "detail", id, "permission-answer"]  (a mutation key)
 ["sessions",     "detail", id, "trajectory-item", itemId, { rev, raw }]
 ["sessions",     "detail", id, "trajectory-steps", turnId, { subagentId, steps }]
-["hosts",        "list", {}]         (always under "local")
+["hosts",        "list", {}]         (the app's hosts under "local")
 ["skills",       "list", filters]   ["skills",   "detail", name]
 ["workflows",    "list", {}]        ["workflows", "detail", name]
 ["workflows",    "parse", document]
@@ -387,7 +387,9 @@ the host first; below, the host is left out of each key for brevity:
 Every `qk` helper takes the host first: `qk.goals.lists(host)` invalidates
 one host's goal lists and no other's, and `qk.host(host)` is one host's whole
 cache. Ids are a daemon's own, so two hosts never share an entry.
-`qk.hosts.list()` takes no host: the hosts are the settings daemon's.
+`qk.hosts.list()` takes no host for the app's hosts, which are the settings
+daemon's. `qk.hosts.list(host)` is what a named host's daemon lists
+(`useDaemonHosts`), for a request that names one of its hosts.
 
 `workflows.parse` and `pullRequests.search` are the two keys outside the
 `list`/`detail` convention: each caches one derived read — a parsed document,
