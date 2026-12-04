@@ -60,8 +60,9 @@ stream per reachable host. The host picker in the header picks All, `local`
 or one named host, and is kept under `ariadne.settings`. The goals board, the
 goal panel, the goal dialog, the task panel, the sessions screen, the session
 panel and its console, the Needs attention list and the command palette read
-and write on the host each item belongs to. The agents screen (a chip per host
-picks the host an edit goes to) and the Forge tabs (a pull request opens on its
+and write on the host each item belongs to. The agents screen (one tab per agent
+over every picked host; its flags, ranks and switches are written to `local`) and
+the Forge tabs (a pull request opens on its
 row's host; Start review and Start babysit pick among the hosts with the
 repository) read the picked hosts too. The skills, workflows, permissions and
 repositories screens read and write `local`, and show how far each host has

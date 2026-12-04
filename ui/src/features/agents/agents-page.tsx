@@ -21,20 +21,31 @@
  * the tab strip is also the list of agents there are, which the stacked
  * version made a reader scroll to find.
  *
- * The tabs are the daemon's own list, in its order, and each says whether its
- * flags still match what Ariadne ships, because that is the question a flag
- * list raises: what did I change here, and what would restoring put back.
+ * The tabs are the agents of the selected hosts, in the order the hosts
+ * listed them, and each tab is every selected host at once: the flags, the
+ * rank and the switch of an agent are `local`'s to set and are pushed to the
+ * other hosts (037), so there is one set of controls per tab rather than one
+ * per host, and what a host has not taken from `local` yet is named beside
+ * them. What each host's discovery made of the agent is the one thing a tab
+ * says per host.
  */
 
 import { PencilIcon, RefreshCwIcon } from "lucide-react"
-import { useEffect, useState } from "react"
-import { useSearchParams } from "react-router-dom"
+import { useState } from "react"
 import { toast } from "sonner"
-import { type AgentConfigDto, type Host, type HostRow, type ModelDto, useHostLists } from "@/api"
+import {
+  type AcpAgentDto,
+  type AgentConfigDto,
+  type Host,
+  type HostRow,
+  LOCAL_HOST,
+  type ModelDto,
+  useHostLists,
+} from "@/api"
 import { EmptyState } from "@/components/empty-state"
 import { HostListErrors } from "@/components/error-state"
-import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"
+import { HostSync } from "@/components/host-sync"
 import { PageHeader } from "@/components/page-header"
 import { TabCount } from "@/components/tab-count"
 import { Badge } from "@/components/ui/badge"
@@ -42,12 +53,12 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { mergeModels } from "@/features/models/merge-models"
 import { ModelTable } from "@/features/models/model-table"
 import { modelsQueryOptions } from "@/features/models/queries"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
-import { cn, describeError, plural } from "@/lib/format"
-import { HOST_PARAM } from "@/routes/paths"
+import { describeError, plural } from "@/lib/format"
 
 import { AgentFlagsDialog } from "./agent-flags-dialog"
 import { sameFlags } from "./agent-flags-values"
@@ -61,48 +72,56 @@ import { acpAgentsQueryOptions, agentConfigsQueryOptions, useRefreshAcpAgents } 
 const REFRESH_HINT =
   "The daemon reprobes every agent, and picks up an agent installed since it started."
 
-/** The params that open a detail panel, whose `?host=` is not the chip's. */
-const PANEL_PARAMS = ["goal", "task", "session", "pr"]
+/** A host's read, from the hosts the reader selected only. */
+function selectedOf<T extends { host: Host }>(rows: readonly T[], hosts: readonly Host[]): T[] {
+  return rows.filter((row) => hosts.includes(row.host))
+}
 
 export function AgentsPage() {
   // The dialog keeps its subject after closing so the exit animation still has
   // something to render; only `open` flips on close.
   const [editOpen, setEditOpen] = useState(false)
-  const [editing, setEditing] = useState<HostRow<AgentConfigDto> | null>(null)
+  const [editing, setEditing] = useState<AgentConfigDto | null>(null)
   // Undefined until the reader picks one: the first agent is the tab until
   // then, and that is not known before the list arrives.
   const [picked, setPicked] = useState<string>()
-  // The host chip the reader picked, or a link asked for with `?host=`. It
-  // belongs to the page, not to a tab, so it stays when the tab changes. A
-  // `?host=` beside a panel param is that panel's host, not a pick of the chip.
-  const [search] = useSearchParams()
-  const hostParam = PANEL_PARAMS.some((one) => search.has(one)) ? null : search.get(HOST_PARAM)
-  const [chip, setChip] = useState<Host | undefined>(hostParam ?? undefined)
-  useEffect(() => {
-    if (hostParam) setChip(hostParam)
-  }, [hostParam])
 
   // The hosts the header picker selects: one host, or every reachable one.
+  // `local` is read besides them whenever there are any: it owns the flags, the
+  // rank and the switch of every agent, and a row shows its values.
   const selection = useHostSelection()
   const hosts = selection.read
-  const configReads = useHostLists(hosts, agentConfigsQueryOptions)
-  const configs = {
-    ...configReads,
-    isPending: selection.isPending || configReads.pending.length > 0,
+  const readHosts = hosts.length > 0 && !hosts.includes(LOCAL_HOST) ? [...hosts, LOCAL_HOST] : hosts
+  const configReads = useHostLists(readHosts, agentConfigsQueryOptions)
+  const configs: ConfigsQuery = {
+    all: configReads.rows,
+    rows: selectedOf(configReads.rows, hosts),
+    errors: selectedOf(configReads.errors, hosts),
+    pending: configReads.pending.filter((host) => hosts.includes(host)),
+    isPending: selection.isPending || configReads.pending.some((host) => hosts.includes(host)),
+    refetch: configReads.refetch,
   }
-  const models = useHostLists(hosts, modelsQueryOptions)
-  // The registry's icon URLs; the page reads fine without them, so a failed
-  // request leaves the bundled icons and the letters, with no error of its own.
-  const acpAgents = useHostLists(hosts, acpAgentsQueryOptions)
+  const modelReads = useHostLists(readHosts, modelsQueryOptions)
+  const models: ModelsQuery = {
+    all: modelReads.rows,
+    errors: selectedOf(modelReads.errors, hosts),
+    loading: modelReads.loading.filter((host) => hosts.includes(host)),
+    refetch: modelReads.refetch,
+  }
+  // What each host's discovery made of its agents, and the registry's icon
+  // URLs; the page reads fine without them, so a failed request leaves the
+  // bundled icons and the letters, with no error of its own.
+  const acpReads = useHostLists(hosts, acpAgentsQueryOptions)
+  const acp = acpReads.rows
   const icons = new Map<string, { icon: string | null | undefined; host: Host }>()
-  for (const agent of acpAgents.rows) {
+  for (const agent of acp) {
     const existing = icons.get(agent.id)
     if (!existing || (existing.icon == null && agent.icon != null)) {
       icons.set(agent.id, { icon: agent.icon, host: agent.host })
     }
   }
 
-  function openEdit(config: HostRow<AgentConfigDto>) {
+  function openEdit(config: AgentConfigDto) {
     setEditing(config)
     setEditOpen(true)
   }
@@ -111,7 +130,7 @@ export function AgentsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Agents"
-        description="The ACP agents Ariadne spawns sessions with. The flags are appended to every launch of that agent, whichever profile is running on it, and a model turned off is taken out of the catalog the orchestrator sizes a plan from."
+        description="The ACP agents Ariadne spawns sessions with, over every selected host. The flags are appended to every launch of that agent, whichever profile is running on it, and a model turned off is taken out of the catalog the orchestrator sizes a plan from. Flags, ranks and switches are written to local, which pushes them to the other hosts."
         actions={null}
       />
 
@@ -125,7 +144,7 @@ export function AgentsPage() {
         what="the models"
         errors={models.errors}
         hostCount={hosts.length}
-        hasRows={models.rows.length > 0}
+        hasRows={selectedOf(models.all, hosts).length > 0}
         onRetry={() => models.refetch()}
       />
 
@@ -142,21 +161,22 @@ export function AgentsPage() {
       <AgentTabs
         hosts={hosts}
         configs={configs}
+        acp={acp}
         icons={icons}
         models={models}
-        chip={chip}
-        onChip={setChip}
         picked={picked}
         onPick={setPicked}
         onEdit={openEdit}
       />
+
+      <HostSync />
 
       {editing ? (
         <AgentFlagsDialog
           open={editOpen}
           onOpenChange={setEditOpen}
           config={editing}
-          host={editing.host}
+          hosts={readHosts}
           showHost={hosts.length > 1}
         />
       ) : null}
@@ -164,20 +184,24 @@ export function AgentsPage() {
   )
 }
 
-/** What this page reads off the agent-config queries of the selected hosts. */
+/** What this page reads off the agent-config queries of the hosts it reads. */
 interface ConfigsQuery {
-  pending: Host[]
+  /** Every host read, `local` included even where it is not selected. */
+  all: HostRow<AgentConfigDto>[]
+  /** The selected hosts' rows alone: what decides which agents there are. */
   rows: HostRow<AgentConfigDto>[]
+  pending: Host[]
   errors: { host: Host; error: Error }[]
   isPending: boolean
   refetch: () => void
 }
 
-/** What this page reads off the model queries of the selected hosts. */
+/** What this page reads off the model queries of the hosts it reads. */
 interface ModelsQuery {
-  rows: HostRow<ModelDto>[]
+  /** Every host read, `local` included even where it is not selected. */
+  all: HostRow<ModelDto>[]
   errors: { host: Host; error: Error }[]
-  /** The hosts whose catalog has neither answered nor failed yet. */
+  /** The selected hosts whose catalog has neither answered nor failed yet. */
   loading: Host[]
   refetch: () => void
 }
@@ -185,55 +209,46 @@ interface ModelsQuery {
 function AgentTabs({
   hosts,
   configs,
+  acp,
   icons,
   models,
-  chip,
-  onChip,
   picked,
   onPick,
   onEdit,
 }: {
   hosts: Host[]
   configs: ConfigsQuery
+  acp: HostRow<AcpAgentDto>[]
   icons: Map<string, { icon: string | null | undefined; host: Host }>
   models: ModelsQuery
-  chip: Host | undefined
-  onChip: (host: Host) => void
   picked: string | undefined
   onPick: (kind: string) => void
-  onEdit: (config: HostRow<AgentConfigDto>) => void
+  onEdit: (config: AgentConfigDto) => void
 }) {
   const refresh = useRefreshAcpAgents()
-  // The count of models turned off is the shown host's, never a sum of hosts.
-  const offOn = (host: Host | undefined) => ({
-    host: hosts.length > 1 ? host : undefined,
-    count:
-      host === undefined ||
-      models.loading.includes(host) ||
-      models.errors.some((entry) => entry.host === host)
-        ? undefined
-        : models.rows.filter((model) => model.host === host && !model.enabled).length,
-  })
-  const fallbackOff = offOn(chip && hosts.includes(chip) ? chip : hosts[0])
+  // The agents of the selected hosts: the configs the daemons list, in their
+  // order, then an agent a host discovered that it lists no config for.
+  const agents = [...new Set([...configs.rows.map((row) => row.agent_id), ...acp.map((a) => a.id)])]
+  // Each tab's catalog is merged over the selected hosts, so the count is whole
+  // only once every one of them has answered.
+  const catalogKnown = models.loading.length === 0 && models.errors.length === 0
+  const merged = mergeModels(models.all, hosts)
+  const off = catalogKnown ? merged.filter((model) => !model.enabled).length : undefined
 
   // Every selected host failed: the errors above say why, and Refresh stays.
-  if (
-    configs.rows.length === 0 &&
-    configs.errors.length > 0 &&
-    configs.errors.length === hosts.length
-  ) {
+  if (agents.length === 0 && configs.errors.length > 0 && configs.errors.length === hosts.length) {
     return (
       <div className="flex justify-end">
-        <RefreshAgents refresh={refresh} hosts={hosts} off={fallbackOff} />
+        <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
       </div>
     )
   }
 
-  if (configs.isPending && configs.rows.length === 0) {
+  if (configs.isPending && agents.length === 0) {
     return (
       <>
         <div className="flex justify-end">
-          <RefreshAgents refresh={refresh} hosts={hosts} off={fallbackOff} />
+          <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
         </div>
         {hosts.length ? (
           hosts.map((host) => (
@@ -246,39 +261,24 @@ function AgentTabs({
       </>
     )
   }
-  if (configs.rows.length === 0) {
+  if (agents.length === 0) {
     return (
       <>
         <div className="flex justify-end">
-          <RefreshAgents refresh={refresh} hosts={hosts} off={fallbackOff} />
+          <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
         </div>
         <NoAgents />
       </>
     )
   }
 
-  // One tab per agent id, in the order the hosts listed them; each carries
-  // the hosts that have that agent.
-  const byAgent = new Map<string, HostRow<AgentConfigDto>[]>()
-  for (const config of configs.rows) {
-    byAgent.set(config.agent_id, [...(byAgent.get(config.agent_id) ?? []), config])
-  }
-  const agents = [...byAgent.keys()]
-  // The host an agent's tab shows: the chip's while the agent is on it, else
-  // the first host that has the agent.
-  const shownHost = new Map(
-    agents.map((agent) => {
-      const on = byAgent.get(agent) ?? []
-      return [agent, (on.find((one) => one.host === chip) ?? on[0])?.host]
-    }),
-  )
   // The reader's choice while they have one, the first agent before
   // that — and again if the agent they were on stops being one of the answers.
   const current = picked && agents.includes(picked) ? picked : (agents[0] as string)
-  const shown = (agent: string) => shownHost.get(agent)
-  const hostLoading = (host: Host | undefined) =>
-    host !== undefined && models.loading.includes(host)
-  const hostFailed = (host: Host | undefined) => models.errors.some((e) => e.host === host)
+  const hostOf = (agent: string) =>
+    icons.get(agent)?.host ??
+    configs.rows.find((row) => row.agent_id === agent)?.host ??
+    (hosts[0] as Host)
 
   return (
     <Tabs value={current} onValueChange={(value) => onPick(value as string)}>
@@ -292,11 +292,7 @@ function AgentTabs({
               key={agent}
               value={agent}
               icon={
-                <AgentIcon
-                  agentId={agent}
-                  icon={icons.get(agent)?.icon}
-                  host={icons.get(agent)?.host ?? shown(agent)}
-                />
+                <AgentIcon agentId={agent} icon={icons.get(agent)?.icon} host={hostOf(agent)} />
               }
               label={agent}
             >
@@ -305,31 +301,32 @@ function AgentTabs({
                   is the switch column's answer, not a number's. */}
               <TabCount
                 count={
-                  hostLoading(shown(agent)) || hostFailed(shown(agent))
-                    ? undefined
-                    : models.rows.filter(
-                        (model) => model.agent_id === agent && model.host === shown(agent),
+                  catalogKnown
+                    ? mergeModels(
+                        models.all.filter((model) => model.agent_id === agent),
+                        hosts,
                       ).length
+                    : undefined
                 }
                 noun="model"
               />
             </TabsTrigger>
           ))}
         </TabsList>
-        <RefreshAgents refresh={refresh} hosts={hosts} off={offOn(shown(current))} />
+        <RefreshAgents refresh={refresh} hosts={hosts} off={off} />
       </div>
       {agents.map((agent) => (
         <TabsContent key={agent} value={agent} className="pt-3">
           <AgentPanel
-            configs={byAgent.get(agent) ?? []}
+            agent={agent}
+            hosts={hosts}
+            configs={configs.all.filter((config) => config.agent_id === agent)}
+            acp={acp.filter((one) => one.id === agent)}
             // The catalog is one list per host; each tab takes its own agent's.
-            models={models.rows.filter((model) => model.agent_id === agent)}
-            modelsPending={hostLoading(shown(agent))}
-            modelsError={models.errors.find((e) => e.host === shown(agent))?.error}
+            models={models.all.filter((model) => model.agent_id === agent)}
+            modelsLoading={models.loading}
+            modelErrors={models.errors}
             onRetry={models.refetch}
-            chip={chip}
-            onChip={onChip}
-            showHost={hosts.length > 1}
             onEdit={onEdit}
           />
         </TabsContent>
@@ -345,8 +342,8 @@ function RefreshAgents({
 }: {
   refresh: ReturnType<typeof useRefreshAcpAgents>
   hosts: Host[]
-  /** The models turned off on the host shown, named only where several are selected. */
-  off: { host: Host | undefined; count: number | undefined }
+  /** The models turned off, once every selected host's catalog is known. */
+  off: number | undefined
 }) {
   return (
     <Tooltip>
@@ -371,17 +368,11 @@ function RefreshAgents({
       </TooltipTrigger>
       <TooltipContent>
         {REFRESH_HINT}{" "}
-        {off.count === undefined ? (
+        {off === undefined ? (
           <Skeleton aria-label="Loading model count" className="inline-block h-4 w-24" />
         ) : (
-          `${plural(off.count, "model")} turned off`
+          `${plural(off, "model")} turned off`
         )}
-        {off.host ? (
-          <>
-            {" "}
-            on <HostLabel host={off.host} />
-          </>
-        ) : null}
         .
       </TooltipContent>
     </Tooltip>
@@ -397,53 +388,90 @@ function NoAgents() {
   )
 }
 
+/** The daemon's own words for what an optional capability's absence costs. */
+const DEGRADED_HINT: Record<AcpAgentDto["degraded"][number], string> = {
+  no_efforts: "no reasoning efforts to pick",
+  no_restart_resume: "a session cannot be resumed after a restart",
+}
+
+/** What one host's discovery made of an agent: ready, degraded, or rejected and why. */
+function AcpStatus({ agent, showHost }: { agent: HostRow<AcpAgentDto>; showHost: boolean }) {
+  return (
+    <li className="flex items-center gap-1.5 text-sm" data-testid={`acp-${agent.host}`}>
+      {showHost ? <HostLabel host={agent.host} /> : null}
+      {agent.status === "rejected" ? (
+        <>
+          <Badge variant="destructive">rejected</Badge>
+          {agent.rejection_reason ? (
+            <span className="text-muted-foreground">{agent.rejection_reason}</span>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Badge variant="outline">ready</Badge>
+          {agent.degraded.map((flag) => (
+            <Badge key={flag} variant="secondary" title={DEGRADED_HINT[flag]}>
+              {flag}
+            </Badge>
+          ))}
+        </>
+      )}
+    </li>
+  )
+}
+
 function AgentPanel({
+  agent,
+  hosts,
   configs,
+  acp,
   models,
-  modelsPending,
-  modelsError,
+  modelsLoading,
+  modelErrors,
   onRetry,
-  chip,
-  onChip,
-  showHost,
   onEdit,
 }: {
-  /** The agent's config on every host that has it. */
+  agent: string
+  /** The selected hosts. */
+  hosts: Host[]
+  /** The agent's config on every host read that has it, `local` included. */
   configs: HostRow<AgentConfigDto>[]
+  /** What discovery made of the agent on each selected host that knows it. */
+  acp: HostRow<AcpAgentDto>[]
+  /** The agent's models on every host read. */
   models: HostRow<ModelDto>[]
-  modelsPending: boolean
-  modelsError: Error | undefined
+  modelsLoading: Host[]
+  modelErrors: { host: Host; error: Error }[]
   onRetry: () => void
-  /** The chip the reader picked: every edit below applies to its host. */
-  chip: Host | undefined
-  onChip: (host: Host) => void
-  showHost: boolean
-  onEdit: (config: HostRow<AgentConfigDto>) => void
+  onEdit: (config: AgentConfigDto) => void
 }) {
-  // A chip per host where the rows show their host: each names the one it edits.
+  // A pill per host where the rows show their host.
   const showHosts = useRowsShowHost()
-  const config = configs.find((one) => one.host === chip) ?? (configs[0] as HostRow<AgentConfigDto>)
-  const label = config.agent_id
+  // The flags are `local`'s where it has the agent, else the first host's that
+  // does; an agent no host lists a config for starts from an empty list.
+  const local = configs.find((one) => one.host === LOCAL_HOST)
+  const config: AgentConfigDto = local ??
+    configs.find((one) => hosts.includes(one.host)) ?? {
+      agent_id: agent,
+      extra_flags: [],
+      default_flags: [],
+    }
   const customized = !sameFlags(config.extra_flags, config.default_flags)
+  // The hosts the push of `local`'s flags has not reached yet.
+  const behind = local
+    ? hosts.filter((host) =>
+        configs.some((one) => one.host === host && !sameFlags(one.extra_flags, local.extra_flags)),
+      )
+    : []
 
   return (
     <div className="flex flex-col gap-3">
-      {showHosts ? (
-        <fieldset aria-label="Host" className="flex flex-wrap items-center gap-1.5">
-          {configs.map((one) => (
-            <Button
-              key={one.host}
-              variant={one.host === config.host ? "secondary" : "outline"}
-              size="sm"
-              aria-pressed={one.host === config.host}
-              className={cn("font-mono")}
-              onClick={() => onChip(one.host)}
-            >
-              <HostDot host={one.host} />
-              {one.host}
-            </Button>
+      {acp.length > 0 ? (
+        <ul aria-label="ACP status" className="flex flex-col gap-1">
+          {acp.map((one) => (
+            <AcpStatus key={one.host} agent={one} showHost={showHosts} />
           ))}
-        </fieldset>
+        </ul>
       ) : null}
       <div className="flex items-center gap-2 overflow-x-auto">
         <span className="text-muted-foreground text-sm">Extra flags</span>
@@ -460,6 +488,14 @@ function AgentPanel({
             none — Ariadne's own arguments only
           </span>
         )}
+        {behind.length > 0 ? (
+          <span className="flex items-center gap-1.5 text-status-warn text-xs">
+            not yet matching local on
+            {behind.map((host) => (
+              <HostLabel key={host} host={host} />
+            ))}
+          </span>
+        ) : null}
         {/* Whether this list is still what Ariadne ships — the one thing a
             flag list does not say about itself — and the way to change it.
             Both to the trailing end, away from the flags: a pill beside the
@@ -477,7 +513,7 @@ function AgentPanel({
           variant="ghost"
           size="sm"
           onClick={() => onEdit(config)}
-          aria-label={`Edit ${label} flags`}
+          aria-label={`Edit ${agent} flags`}
         >
           <PencilIcon />
           Edit flags
@@ -485,12 +521,11 @@ function AgentPanel({
       </div>
 
       <ModelTable
-        host={config.host}
-        models={models.filter((model) => model.host === config.host)}
-        isPending={modelsPending}
-        error={modelsError}
+        hosts={hosts}
+        models={models}
+        loading={modelsLoading}
+        errors={modelErrors}
         onRetry={onRetry}
-        showHost={showHost}
       />
     </div>
   )
