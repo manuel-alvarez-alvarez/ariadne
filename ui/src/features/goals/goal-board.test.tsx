@@ -188,11 +188,11 @@ it("keeps the state, the step dots and the tokens whole: only the title gives up
   const row = (await screen.findByText("Fit")).closest("[data-task-row]") as HTMLElement
   const list = row.closest("[role=group]")?.parentElement as HTMLElement
   const templates = [...list.className.matchAll(/grid-cols-\[([^\]]+)\]/g)].map((m) => m[1] ?? "")
-  // One template for a wide board and one for a narrow board, seven tracks each.
+  // One template for a wide board and one for a narrow board, eight tracks each.
   expect(templates).toHaveLength(2)
   for (const template of templates) {
     const tracks = template.split("_")
-    expect(tracks).toHaveLength(7)
+    expect(tracks).toHaveLength(8)
     // The title alone can shrink to nothing.
     expect(tracks[0]).toBe("minmax(0,1fr)")
     // The badges take their content's width, and the dots their floor.

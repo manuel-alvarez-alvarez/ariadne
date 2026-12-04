@@ -15,8 +15,8 @@ import { Skeleton } from "@/components/ui/skeleton"
  * rail segment at the left edge takes the card's status colour, and the
  * segments of one goal's rows join into one rail. Like the card it is one
  * link to the task panel and one tab stop. Every hint is read off the link's
- * description, and the PR link is a real anchor in its own column, outside
- * the row's link, with no tab stop of its own.
+ * description, and the PR link and the menu button are real controls in columns
+ * of their own, outside the row's link, with no tab stop of their own.
  */
 
 import { TriangleAlertIcon } from "lucide-react"
@@ -32,6 +32,7 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
+import { TaskMenu } from "./move-task"
 import { useSourceHost } from "./source-host"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
@@ -43,8 +44,8 @@ import { cardBorder, cardHints, cardState, repeatsCard, waitReason } from "./tas
 const NOT_A_STOP = -1
 
 /**
- * The board's columns: title, badges, host, steps, tokens, pull request and
- * last activity. The step column narrows to its dots once the step names
+ * The board's columns: title, badges, host, steps, tokens, pull request, last
+ * activity and the row's menu. The step column narrows to its dots once the step names
  * hide. A hidden cell leaves its `auto` column empty, so the column takes no
  * width; there is no column gap, and each cell past the title pads itself.
  *
@@ -57,7 +58,7 @@ const NOT_A_STOP = -1
  * inspector beside it) all four fit with the widest figure and badges.
  */
 export const BOARD_COLUMNS =
-  "grid grid-cols-[minmax(0,1fr)_auto_auto_minmax(var(--board-dots,0rem),12rem)_max-content_auto_auto] @max-[60rem]/board:grid-cols-[minmax(0,1fr)_auto_auto_minmax(var(--board-dots,0rem),9.5rem)_max-content_auto_auto] gap-x-0"
+  "grid grid-cols-[minmax(0,1fr)_auto_auto_minmax(var(--board-dots,0rem),12rem)_max-content_auto_auto_auto] @max-[60rem]/board:grid-cols-[minmax(0,1fr)_auto_auto_minmax(var(--board-dots,0rem),9.5rem)_max-content_auto_auto_auto] gap-x-0"
 
 /** The step column's floor, in rem, for a board whose workflows have these step counts. */
 export function boardDotsWidth(workflows: readonly number[]): number {
@@ -85,6 +86,7 @@ const STEP_DOTS = "[&_li:not([aria-current])]:shrink-0"
 const ACTIVITY_CELL = "col-start-7 pl-3 @max-[54rem]/board:hidden"
 const HOST_CELL = "col-start-3 max-w-[6.75rem] pl-3 @max-[48rem]/board:hidden"
 const PR_CELL = "col-start-6 row-start-1 pl-3 @max-[42rem]/board:hidden"
+const MENU_CELL = "col-start-8 row-start-1 px-1"
 
 export function TaskRow({
   host,
@@ -252,6 +254,15 @@ export function TaskRow({
           />
         </span>
       )}
+      <span data-column="menu" className={cn(MENU_CELL, "relative z-10 flex items-center")}>
+        <TaskMenu
+          host={host}
+          task={task}
+          size="icon-xs"
+          tabIndex={NOT_A_STOP}
+          className="size-5 text-muted-foreground"
+        />
+      </span>
     </div>
   )
 }

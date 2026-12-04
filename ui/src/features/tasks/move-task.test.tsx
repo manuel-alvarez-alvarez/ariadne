@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+
+/**
+ * "Move to host": the menu of the card, the row and the panel, the host picker
+ * it opens, and the `POST /v1/tasks/{id}/move` it sends. The daemon route is
+ * answered by the stub, to the contract of the ticket.
+ */
+
+import { act, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, expect, it } from "vitest"
+
+import { qk, rememberHosts, type TaskDto } from "@/api"
+import { dispatchDomainEvent } from "@/events/dispatch"
+import { GoalTasks } from "@/features/goals/goal-tasks"
+import { aTask, GOAL_ID } from "@/test/fixtures"
+import { errorResponse, jsonResponse, renderScreen } from "@/test/harness"
+import { forgetHosts, LOCAL, loadedBox, stubHosts } from "@/test/hosts"
+import { taskListQueryOptions } from "./queries"
+import { TaskCard } from "./task-card"
+import { TaskPanel } from "./task-panel"
+import { TaskRow } from "./task-row"
+
+const DOWN = { ...loadedBox(), name: "attic", status: "down" as const }
+const HOSTS = [LOCAL, loadedBox(), DOWN]
+const PENDING = aTask({ status: "pending" })
+const MOVE = `/v1/tasks/${PENDING.id}/move`
+
+afterEach(() => forgetHosts())
+
+function user() {
+  return userEvent.setup({ delay: null })
+}
+
+function surface(name: string, task: TaskDto) {
+  if (name === "card") return <TaskCard host="local" task={task} steps={[]} />
+  if (name === "row") return <TaskRow host="local" task={task} steps={[]} />
+  return <TaskPanel host="local" taskId={task.id} onClose={() => {}} />
+}
+
+function show(name: string, task: TaskDto = PENDING) {
+  return renderScreen(surface(name, task), {
+    seed: (client) => {
+      client.setQueryData(qk.tasks.detail("local", task.id), task)
+      client.setQueryData(qk.hosts.list(), HOSTS)
+    },
+  })
+}
+
+async function openMenu() {
+  await user().click(screen.getByRole("button", { name: "More task actions" }))
+  return screen.findByRole("menuitem", { name: "Move to host" })
+}
+
+async function openPicker() {
+  await user().click(await openMenu())
+  return screen.findByRole("dialog", { name: "Move to host" })
+}
+
+async function pick(dialog: HTMLElement, name: RegExp) {
+  await user().click(within(dialog).getByRole("combobox", { name: "Host" }))
+  await user().click(await screen.findByRole("option", { name }))
+}
+
+function confirm(dialog: HTMLElement) {
+  return user().click(within(dialog).getByRole("button", { name: "Move" }))
+}
+
+it.each(["card", "row"])("keeps the %s one tab stop beside its menu", (name) => {
+  stubHosts({}, HOSTS)
+  show(name)
+  expect(screen.getByRole("button", { name: "More task actions" }).getAttribute("tabindex")).toBe(
+    "-1",
+  )
+})
+
+it.each(["card", "row", "panel"])("offers Move to host on the task %s", async (name) => {
+  stubHosts({}, HOSTS)
+  show(name)
+  expect((await openMenu()).getAttribute("aria-disabled")).not.toBe("true")
+})
+
+const STAFFED = PENDING.agents.map((agent) => ({ ...agent, session_id: "01JSESSION" }))
+
+it.each([
+  ["a pending task", { status: "pending" }, true],
+  ["a ready task", { status: "ready" }, true],
+  ["a failed task", { status: "failed" }, true],
+  ["a task in progress", { status: "in_progress" }, false],
+  ["a finished task", { status: "finished" }, false],
+  ["a cancelled task", { status: "cancelled" }, false],
+  ["a pending task with a running agent", { status: "pending", agents: STAFFED }, false],
+  ["a failed task with a running agent", { status: "failed", agents: STAFFED }, false],
+] as [string, Partial<TaskDto>, boolean][])("enables the item for %s: %#", async (_, task, on) => {
+  stubHosts({}, HOSTS)
+  show("card", aTask(task))
+  expect((await openMenu()).getAttribute("aria-disabled") === "true").toBe(!on)
+})
+
+it("opens a picker of the ready hosts with their pressure dots, Automatic first", async () => {
+  stubHosts({}, HOSTS)
+  show("card")
+  const dialog = await openPicker()
+  const trigger = within(dialog).getByRole("combobox", { name: "Host" })
+  expect(trigger.textContent).toContain("Automatic")
+  await user().click(trigger)
+  const options = await screen.findAllByRole("option")
+  expect(options).toHaveLength(3)
+  expect(options[0]?.textContent).toContain("Automatic")
+  expect(options[1]?.textContent).toContain("local")
+  expect(options[2]?.textContent).toContain("box")
+  expect(within(options[2] as HTMLElement).getByRole("img", { name: /^Load / })).toBeTruthy()
+})
+
+it.each([
+  ["no host for Automatic", null, {}],
+  ["the name of a picked host", /box/, { host: "box" }],
+] as const)("posts %s to the move route", async (_, option, body) => {
+  const seen = stubHosts({ local: { [MOVE]: PENDING } }, HOSTS)
+  show("card")
+  const dialog = await openPicker()
+  if (option) await pick(dialog, option)
+  expect(seen.filter((request) => request.method === "POST")).toEqual([])
+  await confirm(dialog)
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  const posts = seen.filter((request) => request.method === "POST")
+  expect(posts.map((request) => request.url.pathname)).toEqual([MOVE])
+  expect(JSON.parse(posts[0]?.body ?? "")).toEqual(body)
+})
+
+it.each([
+  [400, "unknown host box"],
+  [409, "the task has a running agent"],
+])("shows the reason of a %i refusal and leaves the task as it was", async (status, reason) => {
+  stubHosts({ local: { [MOVE]: () => errorResponse(status, "refused", reason) } }, HOSTS)
+  const { queryClient } = show("panel")
+  const dialog = await openPicker()
+  await pick(dialog, /box/)
+  await confirm(dialog)
+  expect(await within(dialog).findByText(new RegExp(reason))).toBeTruthy()
+  expect(queryClient.getQueryData(qk.tasks.detail("local", PENDING.id))).toEqual(PENDING)
+})
+
+it("shows the new host from the event stream after a move", async () => {
+  let task: TaskDto = PENDING
+  stubHosts({ local: { [MOVE]: PENDING, "/v1/tasks": () => jsonResponse([task]) } }, HOSTS)
+  const options = taskListQueryOptions("local", { goal: GOAL_ID })
+  const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={[]} />, {
+    seed: (client) => {
+      client.setQueryData(options.queryKey, [PENDING])
+      client.setQueryData(qk.hosts.list(), HOSTS)
+    },
+  })
+  const dialog = await openPicker()
+  await pick(dialog, /box/)
+  await confirm(dialog)
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(screen.queryByText("box")).toBeNull()
+
+  task = { ...PENDING, host: "box" }
+  act(() =>
+    dispatchDomainEvent(queryClient, "local", {
+      event: "task_updated",
+      data: { task, transition: null },
+    }),
+  )
+  expect(await screen.findByText("box")).toBeTruthy()
+})
+
+it("offers Automatic alone for a task of a named host, whose hosts the app does not list", async () => {
+  const seen = stubHosts({ box: { [MOVE]: PENDING } }, HOSTS)
+  renderScreen(<TaskCard host="box" task={PENDING} steps={[]} />, {
+    seed: (client) => client.setQueryData(qk.hosts.list(), HOSTS),
+  })
+  rememberHosts(HOSTS)
+  const dialog = await openPicker()
+  await user().click(within(dialog).getByRole("combobox", { name: "Host" }))
+  expect(await screen.findAllByRole("option")).toHaveLength(1)
+  await user().keyboard("{Escape}")
+  await confirm(dialog)
+  await waitFor(() => expect(seen.filter((request) => request.method === "POST")).toHaveLength(1))
+  expect(seen.find((request) => request.method === "POST")?.body).toBe("{}")
+})

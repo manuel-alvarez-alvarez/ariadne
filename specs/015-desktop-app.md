@@ -969,7 +969,8 @@ Out: the daemon endpoints themselves (012).
     as the largest token figure, so no board width cuts a figure. The row has
     no border and no fill. Pointer hover and keyboard focus give it a soft
     tint. It is one link to `?task=` with one tab stop, and the PR link is a
-    real anchor outside it with no tab stop.
+    real anchor outside it with no tab stop. The row ends in the menu button of
+    rule 129, in a column of its own that no board width hides.
     The board shows a state as an icon, not a pill. A task row shows one
     coloured icon for every status: pending a clock, ready a play circle, in
     progress a spinner circle, finished a check circle, failed a cross circle,
@@ -2725,7 +2726,8 @@ content blocks that are not text.
      for a screen reader. It is a `Button`: it keeps `aria-pressed`, `pending`
      and `disabled`.
      - The goal actions (New task, Complete goal, Cancel goal, Delete goal),
-       the task actions (Edit task, Retry task, Cancel task) and the session
+       the task actions (Edit task, Retry task, Cancel task, More task
+       actions) and the session
        actions (Switch, Kill session, Resume session) use it. Cancel goal,
        Delete goal, Cancel task and Kill session keep their confirmation.
        Retry task shows what a retry keeps in its tooltip.
@@ -3037,9 +3039,32 @@ content blocks that are not text.
      `ui/src/features/goals/attention-watchdog.test.tsx`,
      `ui/src/routes/router.test.tsx`,
      `ui/src/hooks/use-global-shortcuts.test.tsx`).
+129. Move to host. The task card, the task row and the task panel each have a
+     button "More task actions" whose menu has the item "Move to host"
+     (`ui/src/features/tasks/move-task.tsx`). On the card and the row the
+     button is outside the link and takes no tab stop; the panel is the
+     keyboard route. The item is enabled only for a task that is pending,
+     ready or failed and has no agent with a live session (`session_id`).
+     It opens a dialog with the host picker of rule 87, with its pressure dots
+     and load lines. "Automatic" is the first choice and the one the dialog
+     opens on; the `ready` hosts of the settings daemon follow it. The app
+     lists no hosts of a named host, so a task read from one offers
+     "Automatic" alone. "Move" sends `POST /v1/tasks/{id}/move` to the daemon
+     the task was read from, with `{"host": <name>}` for a picked host and
+     `{}` for "Automatic". The move is not optimistic. A refusal shows the
+     daemon's reason in the dialog, which stays open, and the task stays as it
+     was. The new host shows through `task_updated`.
 
 ## Acceptance criteria
 
+- Rule 129: `ui/src/features/tasks/move-task.test.tsx::offers Move to host on the task %s`,
+  `::keeps the %s one tab stop beside its menu`,
+  `::enables the item for %s: %#`,
+  `::opens a picker of the ready hosts with their pressure dots, Automatic first`,
+  `::posts %s to the move route`,
+  `::shows the reason of a %i refusal and leaves the task as it was`,
+  `::shows the new host from the event stream after a move` and
+  `::offers Automatic alone for a task of a named host, whose hosts the app does not list`.
 - Rule 128: `ui/src/features/watchdog/watchdog-page.test.tsx`,
   `ui/src/features/watchdog/watchdog-page.browser.test.tsx`,
   `ui/src/events/watchdog.test.ts`, and
