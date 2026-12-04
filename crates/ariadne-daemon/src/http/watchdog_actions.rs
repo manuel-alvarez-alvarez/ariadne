@@ -317,6 +317,30 @@ async fn execute(
                 .map_err(|e| ApiError::conflict(e.to_string()))?;
             Ok(json!({"session_id":id}))
         }
+        "send_to_source" => {
+            let task = state.store.get_task(id).await?;
+            let body = field(&req.body, "body")?;
+            let Some(context) = state.store.remote_task_context(id).await? else {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "no_source_goal",
+                    format!("Task {id} has no source goal."),
+                ));
+            };
+            let post = ariadne_api::messages::WatchdogPostDto {
+                id: ariadne_core::id::new_id(),
+                task_id: id.to_string(),
+                column: task.step.clone().unwrap_or_default(),
+                body: body.to_string(),
+            };
+            if !state.source_posts.send_watchdog(
+                &context.source_daemon_id,
+                crate::source_posts::SourceFrame::WatchdogPost(post),
+            ) {
+                return Err(source_too_old());
+            }
+            Ok(json!({"task_id":id}))
+        }
         "relaunch_session" => {
             let session = local_session(state, id).await?;
             if !crate::attention::work_is_active(&state.store, &session).await {
@@ -481,6 +505,47 @@ pub(super) async fn send(
     Ok((
         StatusCode::from_u16(202).expect("valid status"),
         Json(action(state, headers, id, "send_to_session", req).await?),
+    ))
+}
+
+/// The refusal of a send or a route that the source cannot take (042 rule 89).
+pub(super) fn source_too_old() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "source_too_old",
+        "The source daemon takes no watchdog text. Raise it to user instead.",
+    )
+}
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SourcePostRequest {
+    incident_id: Option<String>,
+    task_id: String,
+    body: String,
+}
+
+#[utoipa::path(post,path="/v1/watchdog/source-posts",tag="watchdog",request_body=SourcePostRequest,responses((status=202),(status=403),(status=404),(status=409),(status=422)))]
+pub(super) async fn send_to_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SourcePostRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let task_id = req.task_id;
+    let req = ActionRequest {
+        incident_id: req.incident_id,
+        body: Some(req.body),
+        model: None,
+        effort: None,
+        reason: None,
+        disposition: None,
+        note: None,
+        summary: None,
+        required_action: None,
+    };
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(action(state, headers, task_id, "send_to_source", req).await?),
     ))
 }
 
