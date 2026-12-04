@@ -34,7 +34,7 @@ pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<Atte
                     .find(|e| e["question_id"] == row.evidence["question_id"])
                 {
                     let by = event["closed_by"].as_str().unwrap_or("session");
-                    store
+                    let closed = store
                         .close_watchdog_incidents(
                             &row.fold_key,
                             if by == "session" {
@@ -44,12 +44,15 @@ pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<Atte
                             },
                             if by == "session" { None } else { Some(by) },
                         )
-                        .await?;
+                        .await;
+                    written(closed);
                 }
             } else if !store.get_session(id).await?.status().is_live() {
-                store
-                    .close_watchdog_incidents(&row.fold_key, "cause_ended", None)
-                    .await?;
+                written(
+                    store
+                        .close_watchdog_incidents(&row.fold_key, "cause_ended", None)
+                        .await,
+                );
             }
         }
     }
@@ -67,13 +70,23 @@ pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<Atte
                 .find(|row| row.fold_key == key);
             let row = match existing {
                 Some(row) => Some(row),
-                None => store.observe_watchdog_incident("question",
-                    &serde_json::json!({"type":"session", "id":session.id, "label":session.model}),
-                    &key, &serde_json::json!({"question_id":question.id, "seat":session.seat,
-                        "task_id":session.task_id, "column":match &session.task_agent_id {
-                            Some(id) => Some(store.get_task_agent(id).await?.step), None => None },
-                        "message":crate::agents::prompts::fence(&question.message),
-                        "schema":crate::agents::prompts::fence(&question.schema.to_string())})).await?,
+                None => {
+                    let column = match &session.task_agent_id {
+                        Some(id) => Some(store.get_task_agent(id).await?.step),
+                        None => None,
+                    };
+                    let observed = store.observe_watchdog_incident("question",
+                        &serde_json::json!({"type":"session", "id":session.id, "label":session.model}),
+                        &key, &serde_json::json!({"question_id":question.id, "seat":session.seat,
+                            "task_id":session.task_id, "column":column,
+                            "message":crate::agents::prompts::fence(&question.message),
+                            "schema":crate::agents::prompts::fence(&question.schema.to_string())})).await;
+                    // A failed write leaves the question with the user.
+                    observed.unwrap_or_else(|error| {
+                        written::<()>(Err(error));
+                        None
+                    })
+                }
             };
             if row.is_some_and(|row| matches!(row.state.as_str(), "open" | "told")) {
                 continue;
@@ -109,6 +122,15 @@ pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<Atte
         });
     }
     Ok(items)
+}
+
+/// A failed incident write is not a failed read of the producer's
+/// evidence: the store raises `watchdog:incident_code` for it, and no
+/// incident records it (042 rule 69).
+fn written<T>(result: Result<T>) {
+    if let Err(error) = result {
+        tracing::warn!(target: "ariadne_daemon::watchdog", %error, "cannot record the question incident");
+    }
 }
 
 async fn guarded(store: &Store, session: &ariadne_store::AgentSession) -> Result<bool> {

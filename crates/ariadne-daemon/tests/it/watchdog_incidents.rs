@@ -905,3 +905,35 @@ async fn a_hook_failure_caller_marks_its_warning_as_typed() {
         .unwrap();
     assert!(line.contains("incident=\"hook_reconcile_error\""), "{line}");
 }
+
+#[tokio::test]
+async fn a_queued_unreachable_update_records_after_a_quick_recovery() {
+    let h = harness().await;
+    h.state.hosts.start();
+    let cast = h.cast().await;
+    h.task_runs_on_host(&cast.task, "worker").await;
+    let mut events = h.bus.subscribe();
+    h.store
+        .set_far_task_unreachable(&cast.task.id, true)
+        .await
+        .unwrap();
+    let queued = super::common::next_event(&mut events, |event| matches!(&event.event, ariadne_api::stream::DomainEvent::TaskUpdated(update) if update.task.id == cast.task.id && update.task.host_unreachable)).await;
+    h.store
+        .set_far_task_unreachable(&cast.task.id, false)
+        .await
+        .unwrap();
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    h.bus.publish(queued);
+    eventually(TIMEOUT, "the far host incident", async || {
+        !h.store
+            .watchdog_incidents(Some("all"), Some("far_host_unreachable"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+    h.state.hosts.shutdown().await;
+}

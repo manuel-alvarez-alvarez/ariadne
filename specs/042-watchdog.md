@@ -1094,17 +1094,21 @@ Each test that is not built is marked `(unbuilt)`
 - Rules 91 to 93, host and tunnel states: `watchdog_incidents.rs::host_and_tunnel_incidents_follow_their_states`
   and `::a_short_host_reconnect_records_nothing`.
 - Rule 91, far hosts: `watchdog_incidents.rs::a_far_host_incident_waits_for_every_task_to_be_reachable`,
-  `::existing_far_failures_open_at_detector_startup` and `::existing_far_failures_open_when_the_watchdog_is_enabled`.
+  `::existing_far_failures_open_at_detector_startup`, `::existing_far_failures_open_when_the_watchdog_is_enabled`
+  and `::a_queued_unreachable_update_records_after_a_quick_recovery`.
 - Rule 91, hooks: `watchdog_incidents.rs::a_hook_reconcile_error_ends_after_the_next_good_reconcile`.
 - Rule 93, hook callers: `watchdog_incidents.rs::a_hook_failure_caller_marks_its_warning_as_typed`.
 - Rule 91, HTTP failures: `watchdog_incidents.rs::an_api_internal_error_names_the_route_template`
   and `::body_limit_refusals_before_extraction_record_the_subject`.
 - Rule 91, loop termination: `watchdog/typed.rs::tests::a_loop_that_ends_or_panics_records_its_failure`.
+- Rule 91, closure while the switch is off: `watchdog/typed.rs::tests::recovery_closes_an_incident_while_watchdog_is_disabled`.
+- Rule 91, shared scheduler loops: `scheduler/mod.rs::tests::a_loop_incident_stays_while_any_target_still_fails`.
 - Rule 91, telemetry maintenance: `telemetry/retention.rs::tests::a_failed_retention_pass_ends_after_a_successful_pass`.
 - Rule 91, background passes: `watchdog_incidents.rs::a_background_pass_failure_ends_after_a_successful_pass`
   and `::a_forge_reconcile_pass_failure_ends_after_recovery` (including loop termination).
 - Rule 91, relays: `watchdog_incidents.rs::a_relay_reconnect_failure_ends_when_the_session_is_retired`.
-- Rule 69, incident recording: `watchdog_incidents.rs::a_failed_incident_write_is_an_item_and_never_an_incident`.
+- Rule 69, incident recording: `watchdog_incidents.rs::a_failed_incident_write_is_an_item_and_never_an_incident`
+  and `watchdog_questions.rs::a_refused_question_write_is_an_item_and_never_an_incident`.
 - Rule 4: `watchdog_incidents.rs::webhook_failures_record_nothing_while_the_switch_is_off`.
 - Typed observations bypass generic capture: `watchdog_incidents.rs::typed_incidents_survive_a_log_burst`.
 

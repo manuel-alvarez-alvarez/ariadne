@@ -162,6 +162,8 @@ pub(crate) struct Scheduler {
     /// The earliest time a task may retry after the process ran out of file
     /// descriptors.
     spawn_retry_at: HashMap<String, tokio::time::Instant>,
+    /// The targets of each shared loop whose last pass failed.
+    loop_failures: LoopFailures,
     /// The launch each seat's last death on arrival was already counted for,
     /// keyed like the map above and holding the `launch_id` that died: an
     /// agent that came up and was never heard from is counted once, not once
@@ -242,6 +244,7 @@ pub fn start(
         launcher,
         spawn_failures: HashMap::new(),
         spawn_retry_at: HashMap::new(),
+        loop_failures: LoopFailures::default(),
         dead_launch: HashMap::new(),
         refunded_launch: HashMap::new(),
         quiet: HashMap::new(),
@@ -457,15 +460,12 @@ impl Scheduler {
             Target::Goal(id) => self.reconcile_goal(id).await.err(),
             Target::Task(id) => self.reconcile_task(id).await.err(),
         };
-        crate::watchdog::typed::background(
-            &self.store,
-            match target {
-                Target::Goal(_) => "scheduler_goals",
-                Target::Task(_) => "scheduler_tasks",
-            },
-            failed.as_ref().map(|error| format!("{error:#}")),
-        )
-        .await;
+        let (name, id) = match target {
+            Target::Goal(id) => ("scheduler_goals", id),
+            Target::Task(id) => ("scheduler_tasks", id),
+        };
+        self.loop_pass(name, id, failed.as_ref().map(|error| format!("{error:#}")))
+            .await;
         let Some(e) = failed else {
             if let Target::Task(id) = target {
                 self.spawn_retry_at.remove(id);
@@ -550,15 +550,37 @@ impl Scheduler {
         let _ = crate::attention::collect(&self.store, &self.launcher).await;
     }
 
+    /// One pass of a shared loop over one target. The loop's incident
+    /// closes only when no target of the loop still fails (042 rule 91).
+    async fn loop_pass(&mut self, name: &'static str, id: &str, error: Option<String>) {
+        if self.loop_failures.pass(name, id, error.is_some()) {
+            crate::watchdog::typed::background(&self.store, name, error).await;
+        }
+    }
+
+    /// Forget the failed targets a complete sweep of the loop no longer
+    /// reaches, and close the loop's incident when none is left.
+    async fn loop_swept(&mut self, name: &'static str, swept: &HashSet<String>) {
+        if self.loop_failures.swept(name, swept) {
+            crate::watchdog::typed::background(&self.store, name, None).await;
+        }
+    }
+
     /// Every goal, and every task of the active ones, reconciled in turn.
     async fn reconcile_entities(&mut self) {
+        let mut swept_tasks = HashSet::new();
+        let mut tasks_complete = true;
         match self.store.tasks_without_local_goals().await {
             Ok(tasks) => {
                 for task in tasks {
+                    swept_tasks.insert(task.id.clone());
                     self.reconcile(Target::Task(&task.id)).await;
                 }
             }
-            Err(error) => warn!(%error, "reconcile: listing tasks without local goals failed"),
+            Err(error) => {
+                tasks_complete = false;
+                warn!(%error, "reconcile: listing tasks without local goals failed")
+            }
         }
         let goals = match self.store.list_goals(&[]).await {
             Ok(goals) => goals,
@@ -567,6 +589,7 @@ impl Scheduler {
                 return;
             }
         };
+        let swept_goals = goals.iter().map(|goal| goal.id.clone()).collect();
         for goal in goals {
             self.reconcile(Target::Goal(&goal.id)).await;
             if goal.status() == GoalStatus::Active {
@@ -580,6 +603,7 @@ impl Scheduler {
                 {
                     Ok(tasks) => tasks,
                     Err(e) => {
+                        tasks_complete = false;
                         warn!(goal = %goal.id, error = %e, "reconcile: listing tasks failed");
                         continue;
                     }
@@ -601,10 +625,15 @@ impl Scheduler {
                     .collect();
                 for task in tasks {
                     if !task.status().is_terminal() || live_task_ids.contains(&task.id) {
+                        swept_tasks.insert(task.id.clone());
                         self.reconcile(Target::Task(&task.id)).await;
                     }
                 }
             }
+        }
+        self.loop_swept("scheduler_goals", &swept_goals).await;
+        if tasks_complete {
+            self.loop_swept("scheduler_tasks", &swept_tasks).await;
         }
     }
 
@@ -785,8 +814,50 @@ fn spawn_failure(error: &anyhow::Error) -> SpawnFailure {
     }
 }
 
+/// The targets whose last pass failed, by the shared loop that passes them.
+/// The loop's incident stays open while one of them still fails.
+#[derive(Default)]
+struct LoopFailures(HashMap<&'static str, HashSet<String>>);
+
+impl LoopFailures {
+    /// Whether the pass goes to the loop's incident: a failure always, a
+    /// success only when no target of the loop still fails.
+    fn pass(&mut self, name: &'static str, id: &str, failed: bool) -> bool {
+        let failing = self.0.entry(name).or_default();
+        if failed {
+            failing.insert(id.to_owned());
+        } else {
+            failing.remove(id);
+        }
+        failed || failing.is_empty()
+    }
+
+    /// Whether a complete sweep ends the loop's incident: it forgets the
+    /// failed targets the sweep no longer reaches.
+    fn swept(&mut self, name: &'static str, swept: &HashSet<String>) -> bool {
+        let failing = self.0.entry(name).or_default();
+        let before = failing.len();
+        failing.retain(|id| swept.contains(id));
+        before > 0 && failing.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_loop_incident_stays_while_any_target_still_fails() {
+        let mut failures = super::LoopFailures::default();
+        assert!(failures.pass("loop", "a", true));
+        assert!(!failures.pass("loop", "b", false));
+        assert!(failures.pass("other", "b", false));
+        assert!(failures.pass("loop", "a", false));
+        assert!(failures.pass("loop", "a", true));
+        let swept = ["a".to_owned()].into_iter().collect();
+        assert!(!failures.swept("loop", &swept));
+        assert!(failures.swept("loop", &Default::default()));
+        assert!(!failures.swept("loop", &Default::default()));
+    }
+
     use ariadne_core::{TaskStatus, TransitionError};
     use ariadne_store::StoreError;
 

@@ -831,3 +831,43 @@ async fn switch_off_between_ownership_read_and_binding_restores_the_user() {
     .await;
     runtime.kill_and_wait(&session.id).await;
 }
+
+#[tokio::test]
+async fn a_refused_question_write_is_an_item_and_never_an_incident() {
+    let h = harness().await;
+    h.agent.reprogram(questions::asking(json!({})));
+    let cast = questions::cast(&h).await;
+    watchdog(&h).await;
+    let pool = sqlx::SqlitePool::connect(&format!(
+        "sqlite://{}",
+        h.dir.path().join("test.db").display()
+    ))
+    .await
+    .unwrap();
+    sqlx::query("CREATE TRIGGER refuse_question BEFORE INSERT ON watchdog_incidents WHEN NEW.kind = 'question' BEGIN SELECT RAISE(FAIL, 'question write refused'); END").execute(&pool).await.unwrap();
+    let (_, question) = questions::asked(&h, &cast).await;
+    let attention: Value = h.get("/v1/attention").await;
+    let items = attention["items"].as_array().unwrap();
+    let code = items
+        .iter()
+        .find(|i| i["id"] == "watchdog:incident_code")
+        .expect("incident recording failure item");
+    assert!(
+        code["summary"]
+            .as_str()
+            .unwrap()
+            .contains("question write refused")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i["id"] == format!("question:{}", question.id))
+    );
+    assert!(
+        h.store
+            .watchdog_incidents(Some("all"), Some("background_loop_failed"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

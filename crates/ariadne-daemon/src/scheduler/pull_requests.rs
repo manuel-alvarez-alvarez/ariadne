@@ -54,6 +54,7 @@ impl super::Scheduler {
                 return;
             }
         };
+        let swept = rows.iter().map(|row| row.id.clone()).collect();
         for row in rows {
             if self
                 .pull_request_cleanup_retry
@@ -64,6 +65,7 @@ impl super::Scheduler {
             }
             self.reconcile_pull_request_on_tick(&row.id, now).await;
         }
+        self.loop_swept("scheduler_pull_requests", &swept).await;
     }
 
     /// One request reconciled, with nowhere to hand an error but the log.
@@ -79,9 +81,9 @@ impl super::Scheduler {
     /// One request reconciled, with nowhere to hand an error but the log.
     async fn reconcile_pull_request_at(&mut self, id: &str, tick_now: Option<Instant>) {
         let result = self.pull_request_pass(id, tick_now).await;
-        crate::watchdog::typed::background(
-            &self.store,
+        self.loop_pass(
             "scheduler_pull_requests",
+            id,
             result.as_ref().err().map(|error| format!("{error:#}")),
         )
         .await;

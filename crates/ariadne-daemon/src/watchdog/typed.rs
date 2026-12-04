@@ -16,7 +16,7 @@ pub(crate) async fn observation(
     subject: Value,
     evidence: Option<Value>,
 ) {
-    if !store.watchdog_enabled() {
+    if evidence.is_some() && !store.watchdog_enabled() {
         return;
     }
     let key = format!("{kind}:{}", subject["id"].as_str().unwrap_or_default());
@@ -201,9 +201,17 @@ impl Detector {
                 }
             }
             DomainEvent::ForgeSettingsUpdated(tunnel) => self.tunnel(tunnel).await,
+            // The event snapshot opens the incident, so a quick recovery
+            // loses no observation. The stored state of every task on the
+            // host decides the close.
             DomainEvent::TaskUpdated(update) => {
                 let host = &update.task.host;
-                match self.store.watchdog_host_unreachable(host).await {
+                let unreachable = if update.task.host_unreachable {
+                    Ok(true)
+                } else {
+                    self.store.watchdog_host_unreachable(host).await
+                };
+                match unreachable {
                     Ok(unreachable) => {
                         if unreachable {
                             tracing::warn!(
@@ -327,6 +335,33 @@ async fn run_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn recovery_closes_an_incident_while_watchdog_is_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("test.db")).await.unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let target = subject("daemon", "daemon");
+        observation(&store, "tunnel_down", target.clone(), Some(json!({}))).await;
+        let row = store
+            .watchdog_incidents(None, Some("tunnel_down"), 100)
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        store
+            .update_watchdog_setting(Some(false), None, None)
+            .await
+            .unwrap();
+        observation(&store, "tunnel_down", target, None).await;
+        assert_eq!(
+            store.watchdog_incident(&row.id).await.unwrap().state,
+            "closed"
+        );
+    }
 
     #[tokio::test]
     async fn a_loop_that_ends_or_panics_records_its_failure() {
