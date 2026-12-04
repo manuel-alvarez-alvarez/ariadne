@@ -1,7 +1,7 @@
 ---
 id: 041
 status: current
-updated: 2026-12-02
+updated: 2026-12-04
 areas: [api, client, daemon, store]
 commits: []
 tests:
@@ -611,6 +611,9 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
 - Rule 55: `fleet_state.rs::a_changed_fleet_state_publishes_fleet_updated`.
 - Rule 56: the test of rule 50.
 - Rule 57: the first test of rule 43.
+
+- Worker dispatch observation excludes independent settings digest reads while retaining actions and task reads.
+  (`link_stream.rs::worker_request_observation_excludes_digest_but_keeps_actions_and_reads`).
 
 ## Known gap
 

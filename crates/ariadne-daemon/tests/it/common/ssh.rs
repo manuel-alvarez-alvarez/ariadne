@@ -60,11 +60,14 @@ pub(crate) struct Run {
 impl StubSsh {
     /// Every run, in the order they started.
     pub(crate) fn runs(&self) -> Vec<Run> {
-        let Ok(log) = std::fs::read_to_string(&self.log) else {
+        let Ok(log) = std::fs::read(&self.log) else {
             return Vec::new();
         };
-        log.split_terminator('\0')
-            .map(|line| {
+        log.split_inclusive(|byte| *byte == 0)
+            .filter(|record| record.last() == Some(&0))
+            .map(|record| {
+                let line = std::str::from_utf8(&record[..record.len() - 1])
+                    .expect("a completed SSH log record is UTF-8");
                 if let Some(fast) = line.strip_prefix('#') {
                     return fast_run(fast);
                 }
@@ -464,3 +467,35 @@ while not until or not os.path.exists(until):
     time.sleep(0.02)
 end()
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unterminated_record_waits_without_hiding_completed_runs() {
+        let stub = stub_ssh(serde_json::json!({"exit": 0}));
+        let complete = b"{\"pid\":7,\"args\":[\"completed\"],\"reaper\":null}\0";
+        for partial in [b"{".as_slice(), b"#8\x1fpartial", b"{\"args\":[\"\xc3"] {
+            let mut log = complete.to_vec();
+            log.extend_from_slice(partial);
+            std::fs::write(&stub.log, &log).unwrap();
+            let runs = stub.runs();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].pid, 7);
+            assert_eq!(runs[0].args, ["completed"]);
+        }
+        std::fs::write(&stub.log, b"#8\x1fpartial").unwrap();
+        assert!(stub.runs().is_empty());
+        std::fs::write(&stub.log, b"#8\x1fpartial\0").unwrap();
+        assert_eq!(stub.runs()[0].args, ["partial"]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_malformed_completed_record_still_fails() {
+        let stub = stub_ssh(serde_json::json!({"exit": 0}));
+        std::fs::write(&stub.log, b"broken\0").unwrap();
+        stub.runs();
+    }
+}
