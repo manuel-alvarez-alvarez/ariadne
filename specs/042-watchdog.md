@@ -826,6 +826,8 @@ the watchdog acts only on its own daemon (rule 51).
     out. Task 9b owns the shared store guard and its delivery integration.
     A persistent claim serializes concurrent submissions for each location.
     An explicit refusal releases the claim immediately.
+    Cancellation before complete transmission also releases the claim.
+    A release affects only the submitting attempt's claims.
     An uncertain submission keeps its claim across restart.
     Recovery blocks its location for one hour from recovery detection.
     This hold changes neither `told_at` nor the existing user-attention deadline.
@@ -1128,6 +1130,10 @@ Each test that is not built is marked `(unbuilt)`
 
 - Rules 94, 95 and 98: `watchdog_incidents.rs::generic_capture_filters_folds_and_honors_mutes_and_the_switch`.
 - Rule 95: `watchdog_incidents.rs::a_full_generic_queue_keeps_telemetry_and_counts_dropped_records`.
+- Rules 39 and 96: `watchdog_session.rs::cancelling_an_unwritten_incident_prompt_releases_its_location_for_delivery`.
+- Rule 96, concurrent release: `ariadne-store/src/watchdog.rs::delivery_release_tests::a_refused_delivery_cannot_release_another_attempts_claim`.
+- Rules 37 and 94, enablement during cleanup: `ariadne-store/src/watchdog.rs::switch_off_cleanup_tests::stale_switch_off_cleanup_preserves_incidents_observed_after_enable`.
+  `watchdog_session.rs::a_new_session_gets_the_notes_and_open_incidents` proves startup delivery.
 - Rule 96: `watchdog_session.rs::generic_delivery_keeps_a_reopened_location_out_of_the_next_prompt`,
   `ariadne-store/src/watchdog.rs::generic_log_tests::log_closure_uses_delivery_or_undelivered_user_raise_time`,
   `::an_expired_location_hold_allows_a_new_claim`,

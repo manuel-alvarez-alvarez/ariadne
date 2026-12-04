@@ -275,8 +275,8 @@ impl Store {
         if !open {
             return Ok(false);
         }
-        let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason=?,answered_by=? WHERE fold_key=? AND state != 'closed' RETURNING *")
-            .bind(crate::now()).bind(reason).bind(answered_by).bind(fold_key).fetch_all(self.w()).await?;
+        let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason=?,answered_by=? WHERE fold_key=? AND state != 'closed' AND (? != 'switched_off' OR NOT EXISTS(SELECT 1 FROM watchdog_settings WHERE id=1 AND enabled=1)) RETURNING *")
+            .bind(crate::now()).bind(reason).bind(answered_by).bind(fold_key).bind(reason).fetch_all(self.w()).await?;
         let changed = !rows.is_empty();
         for row in rows {
             self.publish_watchdog_incident(row);
@@ -479,7 +479,7 @@ impl Store {
             if let Some(row) = &row
                 && row.kind == "log"
             {
-                sqlx::query("INSERT INTO watchdog_log_delivery(location,incident_id,pending,blocked_until) VALUES(?,?,0,strftime('%Y-%m-%dT%H:%M:%fZ',?,'+1 hour')) ON CONFLICT(location) DO UPDATE SET incident_id=excluded.incident_id,pending=0,blocked_until=excluded.blocked_until")
+                sqlx::query("INSERT INTO watchdog_log_delivery(location,incident_id,pending,blocked_until) VALUES(?,?,0,strftime('%Y-%m-%dT%H:%M:%fZ',?,'+1 hour')) ON CONFLICT(location) DO UPDATE SET incident_id=excluded.incident_id,claim_id=NULL,pending=0,blocked_until=excluded.blocked_until")
                     .bind(row.subject["id"].as_str().unwrap_or_default()).bind(id).bind(&row.told_at).execute(&mut *tx).await?;
             }
             rows.extend(row);
@@ -534,8 +534,9 @@ impl Store {
 }
 
 impl Store {
-    /// Reserve all locations before a prompt. A refusal reserves nothing.
-    pub async fn claim_watchdog_delivery(&self, ids: &[String]) -> Result<bool> {
+    /// Reserve all locations under an attempt identifier created before awaiting this call.
+    /// A refusal reserves nothing. Cancellation releases only this attempt's claims.
+    pub async fn claim_watchdog_delivery(&self, ids: &[String], claim_id: &str) -> Result<bool> {
         let mut tx = self.w().begin().await?;
         // Take SQLite's writer lock before reading, including across pool handles.
         sqlx::query("UPDATE watchdog_settings SET enabled=enabled WHERE id=1")
@@ -557,8 +558,8 @@ impl Store {
                 return Ok(false);
             }
             let location = row.subject["id"].as_str().unwrap_or_default();
-            let claimed = sqlx::query("INSERT INTO watchdog_log_delivery(location,incident_id,pending,blocked_until) VALUES(?,?,1,strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 hour')) ON CONFLICT(location) DO UPDATE SET incident_id=excluded.incident_id,pending=1,blocked_until=excluded.blocked_until WHERE pending=0 AND blocked_until <= strftime('%Y-%m-%dT%H:%M:%fZ','now')")
-                .bind(location).bind(id).execute(&mut *tx).await?.rows_affected();
+            let claimed = sqlx::query("INSERT INTO watchdog_log_delivery(location,incident_id,claim_id,pending,blocked_until) VALUES(?,?,?,1,strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 hour')) ON CONFLICT(location) DO UPDATE SET incident_id=excluded.incident_id,claim_id=excluded.claim_id,pending=1,blocked_until=excluded.blocked_until WHERE pending=0 AND blocked_until <= strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+                .bind(location).bind(id).bind(claim_id).execute(&mut *tx).await?.rows_affected();
             if claimed == 0 {
                 return Ok(false);
             }
@@ -567,11 +568,12 @@ impl Store {
         Ok(true)
     }
 
-    /// Free only claims for prompts that explicitly failed before transmission.
-    pub async fn release_watchdog_delivery(&self, ids: &[String]) -> Result<()> {
+    /// Free this attempt's claims when its prompt did not complete transmission.
+    pub async fn release_watchdog_delivery(&self, ids: &[String], claim_id: &str) -> Result<()> {
         for id in ids {
-            sqlx::query("DELETE FROM watchdog_log_delivery WHERE incident_id=? AND pending=1")
+            sqlx::query("DELETE FROM watchdog_log_delivery WHERE incident_id=? AND pending=1 AND claim_id=?")
                 .bind(id)
+                .bind(claim_id)
                 .execute(self.w())
                 .await?;
         }
@@ -580,7 +582,7 @@ impl Store {
 
     /// Start an hour hold for submissions whose outcome the previous process lost.
     pub async fn recover_watchdog_delivery(&self) -> Result<()> {
-        sqlx::query("UPDATE watchdog_log_delivery SET pending=0,blocked_until=strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 hour') WHERE pending=1")
+        sqlx::query("UPDATE watchdog_log_delivery SET pending=0,claim_id=NULL,blocked_until=strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 hour') WHERE pending=1")
             .execute(self.w()).await?;
         Ok(())
     }
@@ -687,13 +689,112 @@ mod generic_log_tests {
             .unwrap()
             .unwrap();
         let ids = vec![row.id];
-        assert!(store.claim_watchdog_delivery(&ids).await.unwrap());
+        assert!(
+            store
+                .claim_watchdog_delivery(&ids, "attempt")
+                .await
+                .unwrap()
+        );
         store.recover_watchdog_delivery().await.unwrap();
-        assert!(!store.claim_watchdog_delivery(&ids).await.unwrap());
+        assert!(
+            !store
+                .claim_watchdog_delivery(&ids, "attempt")
+                .await
+                .unwrap()
+        );
         sqlx::query("UPDATE watchdog_log_delivery SET blocked_until='2000-01-01T00:00:00.000Z'")
             .execute(store.w())
             .await
             .unwrap();
-        assert!(store.claim_watchdog_delivery(&ids).await.unwrap());
+        assert!(
+            store
+                .claim_watchdog_delivery(&ids, "attempt")
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod switch_off_cleanup_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stale_switch_off_cleanup_preserves_incidents_observed_after_enable() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("switch.db")).await.unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let row = store
+            .observe_watchdog_incident(
+                "log",
+                &serde_json::json!({"type":"location","id":"new"}),
+                "log:new",
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .close_watchdog_incidents(&row.fold_key, "switched_off", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.watchdog_incident(&row.id).await.unwrap().state,
+            "open"
+        );
+        store
+            .update_watchdog_setting(Some(false), None, None)
+            .await
+            .unwrap();
+        store
+            .close_watchdog_incidents(&row.fold_key, "switched_off", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .watchdog_incident(&row.id)
+                .await
+                .unwrap()
+                .close_reason
+                .as_deref(),
+            Some("switched_off")
+        );
+    }
+}
+
+#[cfg(test)]
+mod delivery_release_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_refused_delivery_cannot_release_another_attempts_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("owners.db")).await.unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let row = store
+            .observe_watchdog_incident(
+                "log",
+                &serde_json::json!({"type":"location","id":"shared"}),
+                "log:shared",
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let ids = vec![row.id.clone()];
+        assert!(store.claim_watchdog_delivery(&ids, "winner").await.unwrap());
+        assert!(!store.claim_watchdog_delivery(&ids, "loser").await.unwrap());
+        // The losing driver is cancelled while returning its claim result.
+        store
+            .release_watchdog_delivery(&ids, "loser")
+            .await
+            .unwrap();
+        assert!(!store.watchdog_delivery_ready(&row.id).await.unwrap());
     }
 }

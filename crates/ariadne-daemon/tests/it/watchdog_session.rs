@@ -901,3 +901,89 @@ async fn generic_delivery_keeps_a_reopened_location_out_of_the_next_prompt() {
             .any(|prompt| prompt.contains(&next.id))
     );
 }
+
+#[tokio::test]
+async fn cancelling_an_unwritten_incident_prompt_releases_its_location_for_delivery() {
+    let h = harness().scheduler().await;
+    let mut script = super::common::acp::script();
+    script["prompts"] = json!([{"updates":[]}]);
+    script["stored_sessions"] = json!(["stub-session"]);
+    h.agent.reprogram(script);
+    let session = enable(&h).await;
+    ready(&h, &session).await;
+    eventually(TIMEOUT, "the completed protocol setup", async || {
+        h.store
+            .list_session_events(&session.id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "session_start")
+    })
+    .await;
+    // Hold durable event emission after the claim and before prompt transmission.
+    let held = h.store.event_order().lock().await;
+    let incident = h
+        .store
+        .observe_watchdog_incident(
+            "log",
+            &json!({"type":"location","id":"cancelled:1"}),
+            "log:cancelled:1",
+            &json!({}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    reconcile(&h).await;
+    eventually(TIMEOUT, "the delivery claim", async || {
+        !h.store.watchdog_delivery_ready(&incident.id).await.unwrap()
+    })
+    .await;
+    assert_eq!(
+        h.store
+            .watchdog_incident(&incident.id)
+            .await
+            .unwrap()
+            .told_at,
+        None
+    );
+    assert!(h.agent.prompts_for(&session.id).is_empty());
+    let runtime = h.launcher.acp.clone();
+    let id = session.id.clone();
+    let killer = tokio::spawn(async move {
+        runtime.kill_and_wait(&id).await;
+    });
+    let released = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(eventually(
+        TIMEOUT,
+        "the cancelled claim to be released",
+        async || h.store.watchdog_delivery_ready(&incident.id).await.unwrap(),
+    )))
+    .await;
+    drop(held);
+    killer.await.unwrap();
+    assert!(
+        released.is_ok(),
+        "cancellation retained the unsent delivery claim"
+    );
+    assert_eq!(
+        h.store
+            .watchdog_incident(&incident.id)
+            .await
+            .unwrap()
+            .told_at,
+        None
+    );
+    eventually(
+        TIMEOUT,
+        "retry delivery without restarting the daemon",
+        async || {
+            reconcile(&h).await;
+            h.store
+                .watchdog_incident(&incident.id)
+                .await
+                .unwrap()
+                .told_at
+                .is_some()
+        },
+    )
+    .await;
+}

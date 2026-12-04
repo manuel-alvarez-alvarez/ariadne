@@ -1042,17 +1042,31 @@ async fn delivery_claims_serialize_refusals_retry_and_restart_holds_without_a_to
     let ids = vec![row.id.clone()];
     let competitor = ariadne_store::Store::open(&path).await.unwrap();
     let (a, b) = tokio::join!(
-        store.claim_watchdog_delivery(&ids),
-        competitor.claim_watchdog_delivery(&ids)
+        store.claim_watchdog_delivery(&ids, "attempt"),
+        competitor.claim_watchdog_delivery(&ids, "competitor")
     );
-    assert_ne!(a.unwrap(), b.unwrap());
-    store.release_watchdog_delivery(&ids).await.unwrap();
-    assert!(store.claim_watchdog_delivery(&ids).await.unwrap());
+    let first_won = a.unwrap();
+    assert_ne!(first_won, b.unwrap());
+    store
+        .release_watchdog_delivery(&ids, if first_won { "attempt" } else { "competitor" })
+        .await
+        .unwrap();
+    assert!(
+        store
+            .claim_watchdog_delivery(&ids, "attempt")
+            .await
+            .unwrap()
+    );
     competitor.close().await;
     store.close().await;
     let store = ariadne_store::Store::open(&path).await.unwrap();
     store.recover_watchdog_delivery().await.unwrap();
-    assert!(!store.claim_watchdog_delivery(&ids).await.unwrap());
+    assert!(
+        !store
+            .claim_watchdog_delivery(&ids, "attempt")
+            .await
+            .unwrap()
+    );
     let recovered = store.watchdog_incident(&row.id).await.unwrap();
     assert_eq!(recovered.told_at, None);
     assert_eq!(recovered.deadline_at, row.deadline_at);
@@ -1074,7 +1088,12 @@ async fn confirmed_delivery_blocks_a_new_row_at_the_same_location_after_restart(
         .unwrap()
         .unwrap();
     let ids = vec![row.id.clone()];
-    assert!(store.claim_watchdog_delivery(&ids).await.unwrap());
+    assert!(
+        store
+            .claim_watchdog_delivery(&ids, "attempt")
+            .await
+            .unwrap()
+    );
     assert_eq!(
         store.watchdog_incident(&row.id).await.unwrap().told_at,
         None
@@ -1108,7 +1127,12 @@ async fn confirmed_delivery_blocks_a_new_row_at_the_same_location_after_restart(
         .await
         .unwrap()
         .unwrap();
-    assert!(!store.claim_watchdog_delivery(&[next.id]).await.unwrap());
+    assert!(
+        !store
+            .claim_watchdog_delivery(&[next.id], "attempt")
+            .await
+            .unwrap()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

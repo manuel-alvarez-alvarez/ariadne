@@ -52,6 +52,13 @@ impl super::Scheduler {
                     .close_watchdog_incidents(&incident.fold_key, "switched_off", None)
                     .await?;
                 if incident.kind == "permission"
+                    && self
+                        .store
+                        .watchdog_incident(&incident.id)
+                        .await?
+                        .close_reason
+                        .as_deref()
+                        == Some("switched_off")
                     && let Some(id) = incident.subject["id"].as_str()
                 {
                     self.launcher
