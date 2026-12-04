@@ -608,15 +608,17 @@ async fn a_restarted_source_reads_the_existing_skip_without_pushing() {
     drop(dir);
 }
 
-#[tokio::test]
-async fn a_restarted_source_pushes_a_changed_command_of_a_skipped_agent() {
-    let (far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+/// A source that had an agent skipped, started again with the command of
+/// that agent changed from a missing executable to `command`, a TOML list.
+async fn restarted_with_a_changed_skip(
+    command: &str,
+) -> (Harness, Spy, Harness, tempfile::TempDir) {
+    let (far, spy, local, dir) = spied(Digest::Real, RUNS_OUT / 10).await;
     let home = local.launcher.cfg.root.clone();
-    let agent =
-        |command: &str| format!("[[acp_agents]]\nid = \"changed\"\ncommand = [\"{command}\"]\n");
+    let agent = |command: &str| format!("[[acp_agents]]\nid = \"changed\"\ncommand = {command}\n");
     std::fs::write(
         home.join("config.toml"),
-        agent("ariadne-test-missing-command-83742"),
+        agent("[\"ariadne-test-missing-command-83742\"]"),
     )
     .unwrap();
     local.state.hosts.start();
@@ -628,7 +630,7 @@ async fn a_restarted_source_pushes_a_changed_command_of_a_skipped_agent() {
     local.state.hosts.shutdown().await;
     drop(local);
     spy.forget();
-    std::fs::write(home.join("config.toml"), agent("sh")).unwrap();
+    std::fs::write(home.join("config.toml"), agent(command)).unwrap();
     let restarted = harness()
         .ai_permissions_hardware(roomy_hardware())
         .home(home)
@@ -641,6 +643,12 @@ async fn a_restarted_source_pushes_a_changed_command_of_a_skipped_agent() {
         })
         .await;
     restarted.state.hosts.start();
+    (far, spy, restarted, dir)
+}
+
+#[tokio::test]
+async fn a_restarted_source_pushes_a_changed_command_of_a_skipped_agent() {
+    let (far, spy, restarted, _dir) = restarted_with_a_changed_skip("[\"sh\"]").await;
     eventually(TIMEOUT, "the changed command on the worker", || async {
         let sync = sync_of(&restarted).await;
         // The new agent makes the worker wait for a restart.
@@ -656,6 +664,24 @@ async fn a_restarted_source_pushes_a_changed_command_of_a_skipped_agent() {
     })
     .await;
     assert_eq!(spy.count("PUT /v1/config/sync"), 1);
+    restarted.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_restarted_source_fails_on_a_path_added_to_a_skipped_agent() {
+    let (_far, spy, restarted, _dir) = restarted_with_a_changed_skip(
+        "[\"ariadne-test-missing-command-83742\", \"--config=/source-only/settings.toml\"]",
+    )
+    .await;
+    eventually(TIMEOUT, "the refused path", || async {
+        let sync = sync_of(&restarted).await;
+        sync.state == SyncState::Failed
+            && sync
+                .error
+                .is_some_and(|error| error.contains("needs a worker command mapping"))
+    })
+    .await;
+    assert!(spy.count("PUT /v1/config/sync") > 0);
     restarted.state.hosts.shutdown().await;
 }
 

@@ -361,6 +361,9 @@ changes them, toward a host that has the part:
       If that status names a skipped command that the source no longer
       names, the source pushes its configuration
       (`host_sync::a_restarted_source_pushes_a_changed_command_of_a_skipped_agent`).
+      It also pushes where the command of a skipped agent now holds an
+      explicit path, so the host refuses it (037 rule 65,
+      `host_sync::a_restarted_source_fails_on_a_path_added_to_a_skipped_agent`).
       A failed first digest scan does not lose that read on its retry
       (`host_sync::a_failed_first_digest_read_still_reports_skips_after_retry`).
       After a status arrives, a failed restart keeps its next transfer as a PUT

@@ -46,6 +46,7 @@ use crate::bus::BusEvent;
 use crate::http::convert::{
     dashboard_dto, learned_permission_dto, repository_dto, skill_dto, workflow_dto,
 };
+use crate::portable::machine_path;
 
 /// The longest wait between two tries of one push.
 const BACKOFF_CAP: Duration = Duration::from_secs(60);
@@ -635,14 +636,15 @@ impl Pushes {
     }
 }
 
-/// Whether the host skipped an agent for a command that `desired` no longer
-/// names.
-fn skips_another_command(status: &ConfigSyncDto, desired: &PortableConfigDto) -> bool {
+/// Whether a skip of the host no longer answers `desired`: the agent names
+/// another executable, or a path that needs a worker mapping (037 rule 65).
+fn skip_is_stale(status: &ConfigSyncDto, desired: &PortableConfigDto) -> bool {
     status.skipped_agents.iter().any(|skipped| {
-        desired
-            .acp_agents
-            .iter()
-            .any(|agent| agent.id == skipped.id && agent.command.first() != Some(&skipped.command))
+        desired.acp_agents.iter().any(|agent| {
+            agent.id == skipped.id
+                && (agent.command.first() != Some(&skipped.command)
+                    || agent.command.iter().any(|arg| machine_path(arg)))
+        })
     })
 }
 
@@ -1732,7 +1734,7 @@ impl Pusher<'_> {
         .map_err(failed)?;
         // The digest leaves out commands, so it can agree on a skip of an
         // older command (041 rule 33).
-        if !self.config_sent && skips_another_command(&status, &desired) {
+        if !self.config_sent && skip_is_stale(&status, &desired) {
             self.config_sent = true;
             status = self.put_config(&desired).await.map_err(failed)?;
         }

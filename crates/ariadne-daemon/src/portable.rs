@@ -417,7 +417,7 @@ async fn working(acp: &AcpRuntime, session: &AgentSession) -> bool {
     }
 }
 
-fn machine_path(arg: &str) -> bool {
+pub(crate) fn machine_path(arg: &str) -> bool {
     let value = arg.split_once('=').map_or(arg, |(_, value)| value);
     value.starts_with('/')
         || value.starts_with("~/")
