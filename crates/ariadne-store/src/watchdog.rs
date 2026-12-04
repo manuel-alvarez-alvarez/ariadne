@@ -332,7 +332,7 @@ impl Store {
         required_action: Option<&str>,
     ) -> Result<WatchdogIncident> {
         let at = crate::now();
-        let row:Option<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET disposition=?,summary=?,required_action=?,state=CASE WHEN ?='raised' THEN 'with_user' ELSE state END,with_user_at=CASE WHEN ?='raised' THEN ? ELSE with_user_at END WHERE id=? AND disposition IS NULL AND state != 'closed' RETURNING *")
+        let row:Option<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET disposition=?,summary=?,required_action=?,state=CASE WHEN ? IN ('raised','backstop') THEN 'with_user' ELSE state END,with_user_at=CASE WHEN ? IN ('raised','backstop') THEN ? ELSE with_user_at END WHERE id=? AND disposition IS NULL AND state != 'closed' RETURNING *")
             .bind(disposition).bind(summary).bind(required_action).bind(disposition).bind(disposition).bind(at).bind(id).fetch_optional(self.w()).await?;
         let row = row.ok_or_else(|| {
             crate::StoreError::Conflict("The incident already has a decision or is closed.".into())
@@ -454,6 +454,37 @@ impl Store {
         // A report before the first action needs no epoch. Only existing budgets can reset.
         sqlx::query("UPDATE watchdog_progress SET version=version+1 WHERE subject='session:' || ? OR subject IN (SELECT 'task:' || s.task_id FROM agent_sessions s JOIN tasks t ON t.id=s.task_id JOIN task_agents a ON a.id=s.task_agent_id WHERE s.id=? AND a.step IS t.step)")
             .bind(session_id).bind(session_id).execute(self.w()).await?;
+        Ok(())
+    }
+}
+
+impl Store {
+    /// Keep the selected question owner across reconnects and relay replay.
+    pub async fn route_watchdog_question(&self, id: &str, session_id: &str) -> Result<()> {
+        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='told',evidence=json_set(evidence,'$.routed_to',?) WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' RETURNING *")
+            .bind(session_id).bind(id).fetch_optional(self.w()).await?;
+        let row = row.ok_or_else(|| {
+            crate::StoreError::Conflict("The question already has a decision.".into())
+        })?;
+        self.publish_watchdog_incident(row);
+        Ok(())
+    }
+}
+
+impl Store {
+    /// Persist an answer before delivery so a replay can finish the same decision.
+    pub async fn answer_watchdog_incident(
+        &self,
+        id: &str,
+        answer: &serde_json::Value,
+        preserve_disposition: bool,
+    ) -> Result<()> {
+        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET disposition=COALESCE(disposition,'answered'),evidence=json_set(evidence,'$.answer',json(?)) WHERE id=? AND (? OR disposition IS NULL) AND json_extract(evidence,'$.answer') IS NULL AND state != 'closed' RETURNING *")
+            .bind(answer.to_string()).bind(id).bind(preserve_disposition).fetch_optional(self.w()).await?;
+        let row = row.ok_or_else(|| {
+            crate::StoreError::Conflict("The incident already has a decision.".into())
+        })?;
+        self.publish_watchdog_incident(row);
         Ok(())
     }
 }

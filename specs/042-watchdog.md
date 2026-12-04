@@ -1,7 +1,7 @@
 ---
 id: watchdog
 status: draft
-updated: 2026-12-03
+updated: 2026-12-04
 areas: [api, cli, core, daemon, mcp, store, ui]
 commits: []
 tests:
@@ -14,7 +14,7 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_actions.rs
   - crates/ariadne-daemon/tests/it/watchdog_renewal.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
-  - crates/ariadne-daemon/tests/it/watchdog_questions.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/watchdog_questions.rs
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_incidents.rs
   - crates/ariadne-daemon/src/telemetry/retention.rs
@@ -427,6 +427,10 @@ the watchdog acts only on its own daemon (rule 51).
     `incident_id`, which its row of rule 11 keeps.
 43. `resolve_incident` takes `incident_id`, a `disposition` (`handled` or
     `dismissed`) and a `note`. It refuses a row that has a disposition.
+    An unanswered question or permission refuses generic resolution with `409`
+    `request_action_required`. Use its answer or route tool to keep an owner.
+    A permission also refuses `raise_user_item`; use `answer_permission` with `raise`.
+
 44. `raise_user_item` takes `incident_id`, a `summary` and a
     `required_action`. The row goes to `with_user` with the disposition
     `raised`, and rule 17 raises its item.
@@ -696,6 +700,11 @@ the watchdog acts only on its own daemon (rule 51).
 
     Its evidence is the tool, the input, the score and the thresholds, the
     input fenced as data.
+    Recovery reads the persisted incident before scoring the replayed request.
+    An expired wait or a request that no longer qualifies transfers to the user.
+    Recovery explicitly restores its attention even when the request event was already ingested.
+    After scoring, recovery reloads the incident and preserves a concurrent
+    backstop or switch-off. A competing ownership transfer never aborts the wait.
 80. While the row is `open` or `told`, the session has no attention reason
     for it. So no item of 031 rule 11 stands, and the quiet clock treats
     the session as a session waiting on a person (009 rule 17). The user
@@ -711,6 +720,10 @@ the watchdog acts only on its own daemon (rule 51).
     An `allow` or a `deny` records `decided_by: watchdog`, writes no
     learned row, and takes the disposition `answered`. A `raise` takes
     `raised`.
+    The permission slot binds watchdog authority to its active incident and current eligibility.
+    A stale incident cannot authorize another request or a replay that no longer qualifies.
+    Registration publishes its slot binding before rechecking the switch and incident ownership.
+    Switch-off therefore either delivers to the bound slot or the registration restores the user itself.
 82. A confident deny of the model stays final. A capped request, and a
     request with no score (the model off, unavailable or wrong), go to the
     console as before. The modes `ask` and `learn` do not change.
@@ -1032,23 +1045,34 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 7
 
-- Rules 70 and 71: `watchdog_questions.rs::a_task_agents_question_goes_to_the_watchdog_with_no_item` (unbuilt)
-  and `::a_planning_orchestrators_question_goes_to_the_user` (unbuilt).
-- Rule 72: `watchdog_questions.rs::the_watchdog_answers_a_question_and_is_recorded` (unbuilt).
-- Rules 73 and 74: `watchdog_questions.rs::a_question_routed_to_the_user_raises_its_item` (unbuilt),
-  `::a_question_routed_to_the_orchestrator_reaches_its_session` (unbuilt)
-  and `::an_orchestrators_own_question_is_never_routed_to_it` (unbuilt).
-- Rules 75 and 76: `watchdog_questions.rs::the_orchestrator_answers_a_routed_question` (unbuilt),
-  `::an_agent_cannot_answer_a_question` (unbuilt)
-  and `mcp.rs::the_orchestrator_seat_lists_answer_question` (unbuilt).
-- Rules 77 and 78: `watchdog_questions.rs::an_unanswered_question_reaches_the_user_at_its_limit` (unbuilt)
-  and `::a_user_answer_ends_the_incident` (unbuilt).
-- Rules 9, 73 and 78: `watchdog_questions.rs::a_raised_question_that_the_user_answers_keeps_raised_and_closes_answered` (unbuilt).
-- Rules 79 and 80: `watchdog_questions.rs::a_gray_zone_request_goes_to_the_watchdog_with_no_item_and_no_stall` (unbuilt).
-- Rule 81: `watchdog_questions.rs::the_watchdog_allows_denies_or_raises_a_request_and_learns_nothing` (unbuilt).
-- Rule 82: `watchdog_questions.rs::a_model_deny_a_cap_and_no_score_stay_as_before` (unbuilt).
-- Rule 83: `watchdog_questions.rs::an_unanswered_request_reaches_the_console_at_its_limit` (unbuilt).
-- Rule 84: `mcp.rs::the_watchdog_seat_text_says_what_it_may_answer` (unbuilt).
+- Rules 80 and 83: `watchdog_questions.rs::switch_off_between_ownership_read_and_binding_restores_the_user` proves the binding-time switch-off handoff.
+
+- Rules 79 to 83: `watchdog_questions.rs::recovery_keeps_user_ownership_when_the_deadline_changes_during_scoring`
+  and `::recovery_keeps_user_ownership_when_switched_off_during_scoring` prove concurrent recovery ownership.
+
+- Rules 79 to 83: `watchdog_questions.rs::replay_without_a_score_restores_user_ownership`,
+  `::an_expired_replayed_permission_restores_user_ownership` and
+  `::a_stale_incident_cannot_allow_an_unscored_replay`.
+
+- Rules 43 and 77: `watchdog_questions.rs::generic_resolution_cannot_abandon_an_unanswered_question`.
+
+- Rules 70 and 71: `watchdog_questions.rs::a_task_agents_question_goes_to_the_watchdog_with_no_item`
+  and `::a_planning_orchestrators_question_goes_to_the_user`.
+- Rule 72: `watchdog_questions.rs::the_watchdog_answers_a_question_and_is_recorded`.
+- Rules 73 and 74: `watchdog_questions.rs::a_question_routed_to_the_user_raises_its_item`,
+  `::the_orchestrator_answers_a_routed_question`
+  and `::an_orchestrators_own_question_is_never_routed_to_it`.
+- Rules 75 and 76: `watchdog_questions.rs::the_orchestrator_answers_a_routed_question`,
+  `::an_agent_cannot_answer_a_question`
+  and `mcp.rs::the_orchestrator_seat_lists_answer_question`.
+- Rules 77 and 78: `watchdog_questions.rs::an_unanswered_question_reaches_the_user_at_its_limit`
+  and `::a_raised_question_that_the_user_answers_keeps_raised_and_closes_answered`.
+- Rules 9, 73 and 78: `watchdog_questions.rs::a_raised_question_that_the_user_answers_keeps_raised_and_closes_answered`.
+- Rules 79 and 80: `watchdog_questions.rs::a_gray_zone_request_goes_to_the_watchdog_with_no_item_and_no_stall`.
+- Rule 81: `watchdog_questions.rs::the_watchdog_allows_denies_or_raises_a_request_and_learns_nothing`.
+- Rule 82: `watchdog_questions.rs::a_model_deny_a_cap_and_no_score_stay_as_before`.
+- Rule 83: `watchdog_questions.rs::an_unanswered_request_reaches_the_console_at_its_limit`.
+- Rule 84: `mcp.rs::the_watchdog_seat_text_says_what_it_may_answer`.
 
 ### Task 8
 

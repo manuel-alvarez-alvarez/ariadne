@@ -20,6 +20,7 @@ impl super::Scheduler {
 
     async fn watchdog_pass(&mut self) -> anyhow::Result<()> {
         let setting = self.store.watchdog_setting().await?;
+        crate::attention::questions::items(&self.store, &self.launcher).await?;
         let sessions: Vec<_> = self
             .store
             .list_sessions(SessionFilter::default())
@@ -49,6 +50,13 @@ impl super::Scheduler {
                 self.store
                     .close_watchdog_incidents(&incident.fold_key, "switched_off", None)
                     .await?;
+                if incident.kind == "permission"
+                    && let Some(id) = incident.subject["id"].as_str()
+                {
+                    self.launcher
+                        .acp
+                        .answer_watchdog_permission(id, &incident.id, "raise");
+                }
             }
             self.spawn_failures.remove("watchdog");
             return Ok(());

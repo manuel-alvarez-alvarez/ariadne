@@ -6415,6 +6415,124 @@
         }
       }
     },
+    "/v1/watchdog/permissions/{session_id}/answer": {
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "permission",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/watchdog/questions/{question_id}/answer": {
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "answer",
+        "parameters": [
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/watchdog/questions/{question_id}/route": {
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "route",
+        "parameters": [
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/watchdog/sessions/{id}": {
       "get": {
         "tags": [
@@ -7441,6 +7559,38 @@
               "object",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AnswerRequest": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/QuestionAction"
+          },
+          "content": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -12099,6 +12249,24 @@
           "session_id": {}
         }
       },
+      "PermissionRequest": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PermissionState": {
         "type": "string",
         "enum": [
@@ -13475,6 +13643,28 @@
           "title": {
             "type": "string",
             "description": "A short title of the defect; the comment opens on `[P0] Title`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RouteRequest": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "to"
+        ],
+        "properties": {
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
           }
         },
         "additionalProperties": false

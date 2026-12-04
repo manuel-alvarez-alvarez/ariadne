@@ -94,8 +94,8 @@ Loki reads and `ariadne query` (034); the shipped dashboard (036).
 | `ariadne.session.lifetime` | histogram | s | `seat`, `model`, `step` | the same, from the launch (or the creation) to the end |
 | `ariadne.tokens` | counter | | `kind` (`input`, `cached_input`, `output`), `model`, `seat`, `repo`, `step` | each usage write, ACP and ingestion, by the delta it adds |
 | `ariadne.switches` | counter | | `reason`, `automatic`, `same_agent`, `from_model`, `to_model` | `Launcher::switch_session`, before the pin moves |
-| `ariadne.permissions` | counter | | `decided_by`, `answer`, `tool_name` | each ACP permission answer, by its stable tool identity |
-| `ariadne.permission.wait` | histogram | s | `decided_by` | the same, from the request to the answer |
+| `ariadne.permissions` | counter | | `decided_by` (including `watchdog`), `answer`, `tool_name` | each ACP permission answer, by its stable tool identity |
+| `ariadne.permission.wait` | histogram | s | `decided_by` (including `watchdog`) | the same, from the request to the answer |
 | `ariadne.attention.raised` | counter | | `reason` | change hook, a flag raised |
 | `ariadne.attention.cleared` | counter | | `reason` | change hook, a flag cleared or replaced |
 | `ariadne.attention.wait` | histogram | s | `reason` | the same, from `attention_since` to the clear |

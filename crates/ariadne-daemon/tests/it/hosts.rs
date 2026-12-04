@@ -610,6 +610,27 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
         std::fs::read_to_string(destination.join("worker-note")).unwrap(),
         "keep"
     );
+}
+
+#[tokio::test]
+async fn selected_repositories_reuse_an_existing_worker_checkout() {
+    use common::{TIMEOUT, eventually, post_json};
+    use serde_json::{Value, json};
+    let remote = tempfile::tempdir().unwrap();
+    let binaries = tempfile::tempdir().unwrap();
+    let mut header = vec![0u8; 64];
+    header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    header[16] = 2;
+    header[18] = 62;
+    let cli = binaries.path().join("ariadne");
+    let daemon = binaries.path().join("ariadned");
+    std::fs::write(&cli, &header).unwrap();
+    std::fs::write(&daemon, &header).unwrap();
+    let ssh = common::ssh::stub_ssh(
+        json!({"setup": {"home": remote.path(), "os":"Linux", "repository_fixture": {}}, "exit": 0}),
+    );
+    let h = harness().ssh(&ssh).await;
+    let request = json!({"ssh":"ssh://box", "source":{"kind":"local","cli":cli,"daemon":daemon}});
     let reused_path = h.git_repo("reused-source");
     assert!(
         std::process::Command::new("git")
