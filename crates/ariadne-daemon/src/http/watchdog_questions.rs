@@ -352,10 +352,11 @@ pub(super) async fn route(
         if target.id == asker.id { return Err(fail()); }
         let asked = state.launcher.acp.open_questions(&asker.id).await.into_iter().find(|q| q.id == question).ok_or_else(fail)?;
         let column = match &asker.task_agent_id { Some(id) => state.store.get_task_agent(id).await?.step, None => String::new() };
-        state.store.route_watchdog_question(&row.id, &target.id).await?;
+        let attempt = state.store.route_watchdog_question(&row.id, &target.id).await?;
         state.launcher.acp.send_post(&target.id, format!("The watchdog routed a question from task {} ({}), column {}. Answer with answer_question using session_id {} and question_id {}.\n{}\n{}", task.id, task.title, column, asker.id, question,
             crate::agents::prompts::fence(&asked.message), crate::agents::prompts::fence(&asked.schema.to_string())))
             .map_err(|e| ApiError::conflict(e.to_string()))?;
+        state.store.confirm_watchdog_question_route(&row.id, &attempt).await?;
         Ok(())
     }.await;
     finish(&state, &audit_id, "route_question", &result).await?;
@@ -427,7 +428,7 @@ async fn route_to_source(
         // the route back and let the user be the address that works.
         state
             .store
-            .restore_watchdog_question_route(&row.id, &attempt, row)
+            .restore_watchdog_question_route(&row.id, &attempt)
             .await?;
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -435,6 +436,10 @@ async fn route_to_source(
             "The source daemon takes no watchdog text. Route this question to user instead.",
         ));
     }
+    state
+        .store
+        .confirm_watchdog_question_route(&row.id, &attempt)
+        .await?;
     Ok(())
 }
 

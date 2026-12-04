@@ -309,7 +309,8 @@ async fn a_failed_route_restores_its_own_write_and_no_later_one() {
         .await
         .unwrap()
         .unwrap();
-    // Two routes to one source: the first one's failure keeps the second.
+    // A route whose send failed owns nothing, and neither does an earlier
+    // one that is still pending when it fails after the later one.
     let first = h
         .store
         .route_watchdog_question(&row.id, "source:daemon")
@@ -321,19 +322,41 @@ async fn a_failed_route_restores_its_own_write_and_no_later_one() {
         .await
         .unwrap();
     h.store
-        .restore_watchdog_question_route(&row.id, &first, &row)
+        .restore_watchdog_question_route(&row.id, &first)
         .await
         .unwrap();
     let kept = h.store.watchdog_incident(&row.id).await.unwrap();
     assert_eq!(kept.evidence["routed_to"], "source:daemon");
-
     h.store
-        .restore_watchdog_question_route(&row.id, &second, &row)
+        .restore_watchdog_question_route(&row.id, &second)
         .await
         .unwrap();
-    let restored = h.store.watchdog_incident(&row.id).await.unwrap();
-    assert!(restored.evidence.get("routed_to").is_none(), "{restored:?}");
-    assert_eq!(restored.state, row.state);
+    let none = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert!(none.evidence.get("routed_to").is_none(), "{none:?}");
+    assert_eq!(none.state, row.state);
+
+    // A delivered route comes back when a later one fails.
+    let sent = h
+        .store
+        .route_watchdog_question(&row.id, "source:daemon")
+        .await
+        .unwrap();
+    h.store
+        .confirm_watchdog_question_route(&row.id, &sent)
+        .await
+        .unwrap();
+    let failed = h
+        .store
+        .route_watchdog_question(&row.id, "other-session")
+        .await
+        .unwrap();
+    h.store
+        .restore_watchdog_question_route(&row.id, &failed)
+        .await
+        .unwrap();
+    let back = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(back.evidence["routed_to"], "source:daemon");
+    assert_eq!(back.state, "told");
 }
 
 #[tokio::test]
