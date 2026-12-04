@@ -46,6 +46,33 @@ impl Store {
             .bind(pull_request_id).fetch_all(self.r()).await.map_err(Into::into)
     }
 
+    /// Mark comments as told to the reviewer without a prompt, the keeper's
+    /// own mark untouched: a thread the review resolved needs no round for
+    /// what it already holds.
+    pub async fn mark_reviewer_told_comments(
+        &self,
+        pull_request_id: &str,
+        forge_ids: &[String],
+    ) -> Result<()> {
+        let at = now();
+        let mut tx = self.w().begin().await?;
+        for forge_id in forge_ids {
+            sqlx::query(
+                "INSERT INTO pull_request_comment_marks (pull_request_id, forge_id, reviewer_told_at)
+                 VALUES (?, ?, ?)
+                 ON CONFLICT (pull_request_id, forge_id) DO UPDATE SET reviewer_told_at = excluded.reviewer_told_at
+                  WHERE pull_request_comment_marks.reviewer_told_at IS NULL",
+            )
+            .bind(pull_request_id)
+            .bind(forge_id)
+            .bind(&at)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Mark comments an Ariadne review session posted (029): under the
     /// user's login, yet the review's, so on a request of the user's own
     /// the task's author answers them.

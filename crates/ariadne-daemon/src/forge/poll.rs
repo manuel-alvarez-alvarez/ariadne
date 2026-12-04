@@ -973,6 +973,7 @@ async fn keep_read(
                     failed_checks: details.failed_checks,
                     behind_base: details.behind_base,
                     head_sha,
+                    ..Default::default()
                 },
             );
             Ok(())

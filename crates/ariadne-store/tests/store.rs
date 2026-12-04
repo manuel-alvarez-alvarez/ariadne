@@ -5803,6 +5803,26 @@ async fn comment_marks_are_claimed_once_released_whole_and_keep_the_review_mark(
     );
 }
 
+/// Telling the reviewer of a thread's comments without a prompt marks each of
+/// them, again or not, and leaves the keeper's own mark alone.
+#[tokio::test]
+async fn telling_the_reviewer_marks_each_comment_and_not_the_keeper() {
+    let (store, _dir, row) = store_with_my_pull_request().await;
+    store
+        .mark_reviewer_told_comments(&row.id, &["rc-1".into()])
+        .await
+        .unwrap();
+    store
+        .mark_reviewer_told_comments(&row.id, &["rc-1".into(), "rc-2".into()])
+        .await
+        .unwrap();
+    let mut told = store.reviewer_told_comments(&row.id).await.unwrap();
+    told.sort();
+    assert_eq!(told, ["rc-1", "rc-2"]);
+    let marks = store.pull_request_comment_marks(&row.id).await.unwrap();
+    assert!(marks.iter().all(|m| m.told_at.is_none()));
+}
+
 /// An escalation stamps the comment's mark with its time and reason, and
 /// keeps what the mark already held (026). Each escalation of a thread
 /// moves that thread's attention revision alone (031). The marks still go

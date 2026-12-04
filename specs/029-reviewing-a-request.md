@@ -1,7 +1,7 @@
 ---
 id: reviewing-a-request
 status: current
-updated: 2026-11-30
+updated: 2026-12-04
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
@@ -10,6 +10,7 @@ tests:
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
   - crates/ariadne-daemon/tests/it/attention.rs
   - crates/ariadne-daemon/src/forge/news.rs
+  - crates/ariadne-daemon/src/forge/live.rs
   - crates/ariadne-daemon/src/forge/github/reviews.rs
   - crates/ariadne-daemon/src/forge/github/comments.rs
   - crates/ariadne-daemon/src/forge/pulls.rs
@@ -132,6 +133,20 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
    `::a_review_round_needs_an_ask_and_runs_on_the_current_head`,
    `::a_reply_in_a_review_thread_starts_one_round`,
    `::a_forge_re_request_round_waits_for_the_read_of_the_new_head`.
+8a. A reply in a resolved thread (`resolved` on the comment) starts no round.
+   `POST /v1/pull-requests/{id}/comments/{comment_id}/resolve` reads the thread resolved in the last read.
+   The thread stays resolved across any fetch that began before the resolve, a reply that fetch read included, even where a newer fetch landed first. The mark ends when a fetch that began after the resolve shows the thread open again.
+   The route also marks each comment the thread holds after the forge resolved it in `reviewer_told_at`, so no `thread reply` round starts on it.
+   A reply from a session other than the review releases the reply lock after it posts and records the reply, then reads the request again off the forge.
+   It wakes the forge poll, and wakes the scheduler only after that read succeeds, so a push the poll has not read is never judged on the stale head.
+   Where the read fails, the route still answers 201 and wakes the poll alone.
+   Proof: `forge/news.rs::a_reply_in_a_resolved_thread_is_no_round_news`,
+   `forge/live.rs::resolving_a_thread_marks_only_its_own_comments`,
+   `forge/live.rs::a_read_begun_before_a_resolve_keeps_its_thread_resolved`,
+   `pull_request_reviews.rs::a_review_resolves_its_own_fixed_finding`,
+   `kept_requests.rs::a_keepers_reply_reads_the_request_again_before_it_wakes_the_scheduler`,
+   `kept_requests.rs::a_keepers_reply_whose_read_fails_wakes_the_poll_and_not_the_scheduler`,
+   `store.rs::telling_the_reviewer_marks_each_comment_and_not_the_keeper`.
 9. A request that turns merged or closed, or whose manual ask is stopped,
    has its reviewer session killed and its detached worktree removed. A
    merge finishes the review's task; a close fails it; a stop cancels it
