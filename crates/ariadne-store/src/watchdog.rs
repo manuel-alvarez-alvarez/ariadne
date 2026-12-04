@@ -482,27 +482,31 @@ impl Store {
 
 impl Store {
     /// Keep the selected question owner across reconnects and relay replay.
-    pub async fn route_watchdog_question(&self, id: &str, session_id: &str) -> Result<()> {
-        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='told',evidence=json_set(evidence,'$.routed_to',?) WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' RETURNING *")
-            .bind(session_id).bind(id).fetch_optional(self.w()).await?;
+    /// The attempt token it returns names this write for a later restore.
+    pub async fn route_watchdog_question(&self, id: &str, session_id: &str) -> Result<String> {
+        let attempt = ariadne_core::id::new_id();
+        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='told',evidence=json_set(evidence,'$.routed_to',?,'$.route_attempt',?) WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' RETURNING *")
+            .bind(session_id).bind(&attempt).bind(id).fetch_optional(self.w()).await?;
         let row = row.ok_or_else(|| {
             crate::StoreError::Conflict("The question already has a decision.".into())
         })?;
         self.publish_watchdog_incident(row);
-        Ok(())
+        Ok(attempt)
     }
 
-    /// Put back the owner and state a failed route replaced, only while the
-    /// owner is still the one that route wrote.
+    /// Put back the owner and state a failed route replaced, only while that
+    /// attempt is still the last write. A later route to the same owner keeps
+    /// its own.
     pub async fn restore_watchdog_question_route(
         &self,
         id: &str,
-        routed_to: &str,
+        attempt: &str,
         prior: &WatchdogIncident,
     ) -> Result<()> {
-        let before = prior.evidence.get("routed_to").and_then(|v| v.as_str());
-        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state=?,evidence=CASE WHEN ? IS NULL THEN json_remove(evidence,'$.routed_to') ELSE json_set(evidence,'$.routed_to',?) END WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' AND json_extract(evidence,'$.routed_to')=? RETURNING *")
-            .bind(&prior.state).bind(before).bind(before).bind(id).bind(routed_to)
+        let owner = prior.evidence.get("routed_to").and_then(|v| v.as_str());
+        let before = prior.evidence.get("route_attempt").and_then(|v| v.as_str());
+        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state=?,evidence=CASE WHEN ? IS NULL THEN json_remove(evidence,'$.routed_to','$.route_attempt') ELSE json_set(evidence,'$.routed_to',?,'$.route_attempt',?) END WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' AND json_extract(evidence,'$.route_attempt')=? RETURNING *")
+            .bind(&prior.state).bind(owner).bind(owner).bind(before).bind(id).bind(attempt)
             .fetch_optional(self.w()).await?;
         if let Some(row) = row {
             self.publish_watchdog_incident(row);

@@ -409,7 +409,7 @@ async fn route_to_source(
         None => String::new(),
     };
     let owner = format!("source:{source}");
-    state.store.route_watchdog_question(&row.id, &owner).await?;
+    let attempt = state.store.route_watchdog_question(&row.id, &owner).await?;
     let frame = ariadne_api::messages::WatchdogQuestionDto {
         id: ariadne_core::id::new_id(),
         task_id,
@@ -427,7 +427,7 @@ async fn route_to_source(
         // the route back and let the user be the address that works.
         state
             .store
-            .restore_watchdog_question_route(&row.id, &owner, row)
+            .restore_watchdog_question_route(&row.id, &attempt, row)
             .await?;
         return Err(ApiError::new(
             StatusCode::CONFLICT,

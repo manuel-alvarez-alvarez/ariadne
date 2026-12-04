@@ -296,7 +296,7 @@ async fn a_second_decision_is_refused_and_the_first_stays() {
 }
 
 #[tokio::test]
-async fn a_failed_route_restores_the_owner_it_replaced_and_no_other() {
+async fn a_failed_route_restores_its_own_write_and_no_later_one() {
     let h = harness().await;
     h.store
         .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
@@ -309,25 +309,26 @@ async fn a_failed_route_restores_the_owner_it_replaced_and_no_other() {
         .await
         .unwrap()
         .unwrap();
-    h.store
+    // Two routes to one source: the first one's failure keeps the second.
+    let first = h
+        .store
         .route_watchdog_question(&row.id, "source:daemon")
         .await
         .unwrap();
-
-    // A later route owns the question: the failed one leaves it alone.
-    h.store
-        .route_watchdog_question(&row.id, "orchestrator-session")
+    let second = h
+        .store
+        .route_watchdog_question(&row.id, "source:daemon")
         .await
         .unwrap();
     h.store
-        .restore_watchdog_question_route(&row.id, "source:daemon", &row)
+        .restore_watchdog_question_route(&row.id, &first, &row)
         .await
         .unwrap();
     let kept = h.store.watchdog_incident(&row.id).await.unwrap();
-    assert_eq!(kept.evidence["routed_to"], "orchestrator-session");
+    assert_eq!(kept.evidence["routed_to"], "source:daemon");
 
     h.store
-        .restore_watchdog_question_route(&row.id, "orchestrator-session", &row)
+        .restore_watchdog_question_route(&row.id, &second, &row)
         .await
         .unwrap();
     let restored = h.store.watchdog_incident(&row.id).await.unwrap();

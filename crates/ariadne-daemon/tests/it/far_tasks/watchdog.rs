@@ -300,19 +300,21 @@ async fn a_replay_never_sends_a_watchdog_frame_again() {
     })
     .await;
     let linked = a.s.p.front.links.load(Ordering::SeqCst);
+    let opened = a.s.p.front.streamed.lock().unwrap().len();
 
     // The stream of the source closes and opens again from its cursor.
     a.s.p.front.resync();
-    // The `link` frame ends the replay, so a frame sent again is before it.
+    // The `link` frame ends the replay: the frames before it are the replay.
     eventually(TIMEOUT, "the replay to end at its link frame", async || {
         a.s.p.front.links.load(Ordering::SeqCst) > linked
     })
     .await;
-    tokio::time::sleep(QUIET).await;
 
-    let prompt = a.s.p.local.prompted(&a.orchestrator);
-    assert_eq!(prompt.matches("Once only.").count(), 1, "{prompt}");
-    assert_eq!(prompt.matches(&a.question.id).count(), 1, "{prompt}");
+    let streamed = a.s.p.front.streamed.lock().unwrap();
+    let replay = streamed[opened..].join("");
+    assert!(replay.contains("event: link"), "{replay}");
+    assert!(!replay.contains("event: watchdog_post"), "{replay}");
+    assert!(!replay.contains("event: watchdog_question"), "{replay}");
 }
 
 #[tokio::test]

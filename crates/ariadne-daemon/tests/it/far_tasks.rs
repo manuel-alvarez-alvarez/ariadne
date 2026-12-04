@@ -71,6 +71,8 @@ pub(crate) struct Front {
     pub(crate) cut_at_link: Arc<AtomicBool>,
     /// How many `link` frames the streams of the far daemon have delivered.
     pub(crate) links: Arc<AtomicUsize>,
+    /// The bytes each event stream delivered, one entry per stream opened.
+    pub(crate) streamed: Arc<Mutex<Vec<String>>>,
 }
 
 /// The kind of request whose next answer is lost, and the kind to hold
@@ -144,6 +146,7 @@ impl Default for Front {
             absent: Arc::default(),
             cut_at_link: Arc::default(),
             links: Arc::default(),
+            streamed: Arc::default(),
         }
     }
 }
@@ -341,10 +344,16 @@ impl Front {
                         let frames = front.stream_frames.subscribe();
                         let at_link = front.cut_at_link.clone();
                         let links = front.links.clone();
+                        let streamed = front.streamed.clone();
+                        let at = {
+                            let mut streamed = streamed.lock().unwrap();
+                            streamed.push(String::new());
+                            streamed.len() - 1
+                        };
                         let (parts, body) = answer.into_parts();
                         let stream = futures_util::stream::unfold(
-                            (body.into_data_stream(), cut, frames, at_link, links),
-                            |(mut body, mut cut, mut frames, at_link, links)| async move {
+                            (body.into_data_stream(), cut, frames, at_link, links, streamed, at),
+                            |(mut body, mut cut, mut frames, at_link, links, streamed, at)| async move {
                                 let frame = tokio::select! {
                                     frame = body.next() => frame,
                                     Ok(frame) = frames.recv() => Some(Ok(frame.into())),
@@ -357,12 +366,16 @@ impl Front {
                                 {
                                     return None;
                                 }
-                                if let Some(Ok(bytes)) = &frame
-                                    && bytes.windows(11).any(|w| w == b"event: link")
-                                {
-                                    links.fetch_add(1, Ordering::SeqCst);
+                                if let Some(Ok(bytes)) = &frame {
+                                    streamed.lock().unwrap()[at]
+                                        .push_str(&String::from_utf8_lossy(bytes));
+                                    if bytes.windows(11).any(|w| w == b"event: link") {
+                                        links.fetch_add(1, Ordering::SeqCst);
+                                    }
                                 }
-                                frame.map(|frame| (frame, (body, cut, frames, at_link, links)))
+                                frame.map(|frame| {
+                                    (frame, (body, cut, frames, at_link, links, streamed, at))
+                                })
                             },
                         );
                         return axum::response::Response::from_parts(
