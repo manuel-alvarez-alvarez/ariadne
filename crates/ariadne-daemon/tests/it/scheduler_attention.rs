@@ -1965,21 +1965,6 @@ flaky_test! {
     #[tokio::test]
     async fn a_repeat_does_not_interrupt_a_running_orchestrator() {
         let w = World::repeating_done().await;
-        let hold = w.dir.path().join("held-done-turn");
-        let mut script = common::acp::script();
-        script["prompts"] =
-            serde_json::json!([{"wait_for": hold.display().to_string(), "updates": []}]);
-        w.agent.reprogram(script);
-        let orchestrator = w.landed_with_idle_orchestrator().await;
-        let _sched = w.scheduler();
-        eventually(TIMEOUT, "the first turn to start", async || {
-            hold.with_extension("reached").exists()
-        })
-        .await;
-
-        // A later goal's repeat proves that an interval has passed. Flush a
-        // wake for this goal after that repeat to prove its own pass ran.
-        w.agent.reprogram(common::acp::script());
         let repo = w.store.list_goal_repositories(&w.goal.id).await.unwrap().remove(0);
         let control_goal = w.goal_on(&repo, test_pin()).await;
         let control_task = w.task_on(&control_goal, &repo, "control", test_pin()).await;
@@ -1988,6 +1973,30 @@ flaky_test! {
         w.agent_runs(&control_orchestrator).await;
         w.set_status(&control_orchestrator, SessionStatus::Idle).await;
         w.advance_to(&control_task, "merge").await;
+
+        let hold = w.dir.path().join("held-unrelated-turn");
+        let settle = w.dir.path().join("held-settle-turn");
+        let mut script = common::acp::script();
+        script["prompts"] = serde_json::json!([
+            {},
+            {"wait_for": hold.display().to_string(), "updates": []},
+            {"wait_for": settle.display().to_string(), "updates": []}
+        ]);
+        w.agent.reprogram(script);
+        let orchestrator = w.landed_with_idle_orchestrator().await;
+        let _sched = w.scheduler();
+        eventually(TIMEOUT, "the first notification to finish", async || {
+            w.done_messages(&orchestrator) == 1
+                && w.session_status(&orchestrator).await == SessionStatus::Idle
+        }).await;
+        w.launcher.acp.send_prompt(&orchestrator.id, "Unrelated work".into()).unwrap();
+        eventually(TIMEOUT, "the unrelated turn to start", async || {
+            hold.with_extension("reached").exists()
+        })
+        .await;
+
+        // A later goal's repeat proves that an interval has passed. Flush a
+        // wake for this goal after that repeat to prove its own pass ran.
         w.store
             .transition_task(&control_task.id, TaskStatus::Finished, Actor::Agent, None, Some("cafe1234"))
             .await
@@ -1999,12 +2008,18 @@ flaky_test! {
         _sched.goal(&w.goal);
         _sched.flush().await;
         assert_eq!(w.session_status(&orchestrator).await, SessionStatus::Running);
-        assert_eq!(w.done_messages(&orchestrator), 1);
         assert!(w.needs_attention().await.items.iter().all(|item| {
             item.target != ariadne_api::attention::AttentionTarget::Goal {
                 goal_id: w.goal.id.clone(),
             }
         }));
+        const MARKER: &str = "repeat-check-settled";
+        w.launcher.acp.send_prompt(&orchestrator.id, MARKER.into()).unwrap();
+        std::fs::write(&hold, "go").unwrap();
+        eventually(TIMEOUT, "the marker behind any queued repeat", async || {
+            w.prompted(&orchestrator).contains(MARKER)
+        }).await;
+        assert_eq!(w.done_messages(&orchestrator), 1);
     }
 }
 
