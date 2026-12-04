@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use ariadne_api::hosts::{PortableAgentDto, PortableConfigDto, SyncDigestDto};
+use ariadne_api::hosts::{PortableAgentDto, PortableConfigDto, SkippedAgentDto, SyncDigestDto};
 use ariadne_api::permissions::LearnedPermissionDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::skills::SkillFile;
@@ -195,6 +195,8 @@ pub(crate) fn tunnel(enabled: bool) -> String {
 pub(crate) struct Managed {
     pub(crate) agents: Vec<String>,
     pub(crate) flags: Vec<String>,
+    #[serde(default)]
+    pub(crate) skipped_agents: Vec<SkippedAgentDto>,
 }
 
 const MANAGED: &str = "portable-managed.json";
@@ -204,6 +206,7 @@ impl Managed {
         Self {
             agents: body.acp_agents.iter().map(|a| a.id.clone()).collect(),
             flags: body.agent_flags.keys().cloned().collect(),
+            skipped_agents: Vec::new(),
         }
     }
 
@@ -214,7 +217,7 @@ impl Managed {
         Ok(())
     }
 
-    fn load(root: &std::path::Path) -> Option<Self> {
+    pub(crate) fn load(root: &std::path::Path) -> Option<Self> {
         serde_json::from_slice(&std::fs::read(root.join(MANAGED)).ok()?).ok()
     }
 }

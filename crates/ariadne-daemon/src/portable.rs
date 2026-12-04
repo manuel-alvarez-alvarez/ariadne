@@ -4,7 +4,7 @@ use std::sync::{Mutex, RwLock};
 
 use anyhow::{Context, Result, bail};
 use ariadne_api::hosts::{
-    ConfigSyncDto, HostLimitsDto, PortableAgentDto, PortableConfigDto, SyncState,
+    ConfigSyncDto, HostLimitsDto, PortableAgentDto, PortableConfigDto, SkippedAgentDto, SyncState,
 };
 use ariadne_core::{SessionStatus, TaskStatus};
 use ariadne_store::{AgentSession, SessionFilter, Store, TaskFilter};
@@ -152,6 +152,9 @@ impl PortableRuntime {
             state,
             error,
             configuration,
+            skipped_agents: crate::sync_digest::Managed::load(&cfg.root)
+                .map(|managed| managed.skipped_agents)
+                .unwrap_or_default(),
         })
     }
 
@@ -164,9 +167,11 @@ impl PortableRuntime {
     ) -> Result<ConfigSyncDto> {
         let _admission = self.admission.write().await;
         validate(&desired)?;
-        let managed = crate::sync_digest::Managed::of(&desired);
+        let mut managed_config = desired.clone();
         let current = cfg.live_settings();
-        for agent in &mut desired.acp_agents {
+        let mut skipped = Vec::new();
+        let mut accepted = Vec::new();
+        for mut agent in desired.acp_agents.drain(..) {
             if let Some(worker) = current
                 .acp_agents
                 .iter()
@@ -184,13 +189,21 @@ impl PortableRuntime {
             )
             .is_none()
             {
-                bail!(
-                    "agent {} command {} is unavailable on the worker PATH",
-                    agent.id,
-                    agent.command[0]
-                );
+                tracing::warn!(id = %agent.id, command = %agent.command[0], "skipping agent with missing command");
+                skipped.push(SkippedAgentDto {
+                    id: agent.id,
+                    command: agent.command[0].clone(),
+                });
+                continue;
             }
+            accepted.push(agent);
         }
+        desired.acp_agents = accepted;
+        managed_config
+            .acp_agents
+            .retain(|agent| !skipped.iter().any(|entry| entry.id == agent.id));
+        let mut managed = crate::sync_digest::Managed::of(&managed_config);
+        managed.skipped_agents = skipped;
         for (id, flags) in &desired.agent_flags {
             if flags.iter().any(|arg| machine_path(arg)) {
                 bail!("agent {id} flags need a worker path mapping");

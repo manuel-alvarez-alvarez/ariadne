@@ -26,6 +26,7 @@ fn pending() -> HostSyncDto {
         error: None,
         missing_repositories: Vec::new(),
         skipped_permissions: 0,
+        skipped_agents: Vec::new(),
     }
 }
 

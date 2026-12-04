@@ -221,7 +221,7 @@ impl AppState {
         ariadne_api::hosts::HostDto, ariadne_api::hosts::HostKind, ariadne_api::hosts::HostStatus,
         ariadne_api::hosts::ConfigSyncDto, ariadne_api::hosts::PortableConfigDto,
         ariadne_api::hosts::PortableAgentDto, ariadne_api::hosts::SyncDigestDto, ariadne_api::hosts::HostSyncDto, ariadne_api::hosts::SyncState,
-        ariadne_api::hosts::MissingRepositoryDto,
+        ariadne_api::hosts::MissingRepositoryDto, ariadne_api::hosts::SkippedAgentDto,
         ariadne_api::hosts::HostStatsDto, ariadne_api::hosts::HostPressureDto,
         ariadne_api::hosts::PressureLevel, ariadne_api::hosts::HostLimitsDto,
         ariadne_api::hosts::HostLimitDto,

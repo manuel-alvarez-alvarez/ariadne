@@ -537,6 +537,30 @@ async fn each_later_change_reaches_the_host_and_a_delete_removes_it() {
 /// A row on a repository the host has no checkout of is counted, not
 /// pushed, and the host stays `in_sync`. A delete takes it off the count.
 #[tokio::test]
+async fn the_source_reports_each_agent_skipped_by_the_worker() {
+    let (_far, local, _dir) = far_and_local().await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert!(sync_of(&local).await.skipped_agents.is_empty());
+    let source = local.launcher.cfg.root.join("config.toml");
+    let original = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, format!("{original}\n[[acp_agents]]\nid = \"missing\"\ncommand = [\"ariadne-test-missing-command-83742\"]\n")).unwrap();
+    eventually(TIMEOUT, "the skipped agent on the source", || async {
+        let skipped = sync_of(&local).await.skipped_agents;
+        skipped.len() == 1
+            && skipped[0].id == "missing"
+            && skipped[0].command == "ariadne-test-missing-command-83742"
+    })
+    .await;
+    std::fs::write(&source, original).unwrap();
+    eventually(TIMEOUT, "the skip to clear", || async {
+        sync_of(&local).await.skipped_agents.is_empty()
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_learned_permission_without_a_checkout_on_the_host_is_counted_as_skipped() {
     let (far, local, _dir) = far_and_local().await;
     let lacking = plain_repository(&local, "lacking").await;

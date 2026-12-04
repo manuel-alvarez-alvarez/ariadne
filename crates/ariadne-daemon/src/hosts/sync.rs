@@ -1707,6 +1707,9 @@ impl Pusher<'_> {
             self.put_config(&desired).await
         }
         .map_err(|e| format!("daemon configuration: {e}"))?;
+        self.inner.set_sync(self.index, |sync| {
+            sync.skipped_agents = status.skipped_agents.clone()
+        });
         self.pending_restart = status.state == SyncState::PendingRestart;
         if status.state == SyncState::Failed {
             self.last_config = None;

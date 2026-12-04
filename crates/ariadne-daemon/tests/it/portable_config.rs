@@ -36,6 +36,62 @@ async fn portable_settings_apply_without_changing_worker_paths() {
 }
 
 #[tokio::test]
+async fn missing_agent_is_skipped_while_other_settings_apply() {
+    let h = harness().await;
+    let mut request = settings();
+    request["acp_agents"] = json!([{ "id":"missing", "command":["ariadne-test-missing-command-83742"] }, { "id":"missing-too", "command":["ariadne-test-missing-command-83999"] }]);
+    let result: Value = h
+        .json(put_json("/v1/config/sync", request), StatusCode::OK)
+        .await;
+    let skipped = json!([{ "id":"missing", "command":"ariadne-test-missing-command-83742" }, { "id":"missing-too", "command":"ariadne-test-missing-command-83999" }]);
+    assert_eq!(result["skipped_agents"], skipped);
+    let status: Value = h.get("/v1/config/sync").await;
+    assert_eq!(status["skipped_agents"], skipped);
+    assert_eq!(status["configuration"]["auto_switch"], false);
+    assert!(
+        !status["configuration"]["acp_agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == "missing" || a["id"] == "missing-too")
+    );
+    let saved = std::fs::read_to_string(h.launcher.cfg.root.join("portable-config.json")).unwrap();
+    assert!(!saved.contains("ariadne-test-missing-command-83742"));
+    assert!(!saved.contains("ariadne-test-missing-command-83999"));
+}
+
+#[tokio::test]
+async fn older_sync_responses_decode_with_no_skipped_agents() {
+    use ariadne_api::hosts::{ConfigSyncDto, HostSyncDto};
+    let h = harness().await;
+    let mut status: Value = h.get("/v1/config/sync").await;
+    status.as_object_mut().unwrap().remove("skipped_agents");
+    let decoded: ConfigSyncDto = serde_json::from_value(status).unwrap();
+    assert!(decoded.skipped_agents.is_empty());
+    let mut host = serde_json::to_value(HostSyncDto::in_sync()).unwrap();
+    host.as_object_mut().unwrap().remove("skipped_agents");
+    let decoded: HostSyncDto = serde_json::from_value(host).unwrap();
+    assert!(decoded.skipped_agents.is_empty());
+}
+
+#[tokio::test]
+async fn skipped_agents_survive_worker_restart() {
+    let h = harness().await;
+    let mut request = settings();
+    request["acp_agents"] =
+        json!([{"id":"missing", "command":["ariadne-test-missing-command-83742"]}]);
+    let _: Value = h
+        .json(put_json("/v1/config/sync", request), StatusCode::OK)
+        .await;
+    let cfg = ariadne_daemon::config::Config::load(Some(h.launcher.cfg.root.clone())).unwrap();
+    let status = cfg.portable.status(&cfg, &h.store).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(status).unwrap()["skipped_agents"],
+        json!([{"id":"missing", "command":"ariadne-test-missing-command-83742"}])
+    );
+}
+
+#[tokio::test]
 async fn an_unmapped_source_path_fails_without_applying_settings() {
     let h = harness().await;
     for path in [
@@ -540,6 +596,63 @@ async fn provider_model_flags_remain_portable_with_live_policy_updates() {
     assert_eq!(
         h.store.agent_flags("stub").await.unwrap(),
         ["--model", "anthropic/claude-sonnet"]
+    );
+}
+
+#[tokio::test]
+async fn installing_a_missing_command_makes_the_next_push_accept_the_agent() {
+    use super::common::{TIMEOUT, eventually, store_copy};
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    store_copy(&home.join("ariadne.db")).await;
+    std::fs::write(home.join("config.toml"), "prevent_sleep = false\n").unwrap();
+    let log_path = dir.path().join("worker.log");
+    let log = std::fs::File::create(&log_path).unwrap();
+    let paths = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+    let _daemon = Daemon(
+        std::process::Command::new(env!("CARGO_BIN_EXE_ariadned"))
+            .arg("--home")
+            .arg(&home)
+            .env("PATH", paths)
+            .env("HOME", dir.path())
+            .env("RUST_LOG", "warn")
+            .stdout(log)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let client = ariadne_client::Client::for_home(Some(home));
+    eventually(TIMEOUT, "worker health", || async {
+        client.health().await.is_ok()
+    })
+    .await;
+    let before: Value = client.get_json("/v1/config/sync").await.unwrap();
+    let mut request = before["configuration"].clone();
+    request["acp_agents"] =
+        json!([{"id":"installed", "command":["ariadne-test-installable-command"]}]);
+    let skipped: Value = client.put_json("/v1/config/sync", &request).await.unwrap();
+    assert_eq!(
+        skipped["skipped_agents"],
+        json!([{"id":"installed", "command":"ariadne-test-installable-command"}])
+    );
+    let logs = std::fs::read_to_string(log_path).unwrap();
+    assert!(
+        logs.contains("installed") && logs.contains("ariadne-test-installable-command"),
+        "{logs}"
+    );
+    symlink("/bin/true", bin.join("ariadne-test-installable-command")).unwrap();
+    let accepted: Value = client.put_json("/v1/config/sync", &request).await.unwrap();
+    assert_eq!(accepted["skipped_agents"], json!([]));
+    assert!(
+        accepted["configuration"]["acp_agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["id"] == "installed")
     );
 }
 
