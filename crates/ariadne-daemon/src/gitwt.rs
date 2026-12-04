@@ -88,6 +88,9 @@ impl GitManager {
         }
         let mut diff = self.git(dir, &view.args(revs, &paths)).await?;
         if view.stat && !renames.is_empty() {
+            if !diff.ends_with('\n') {
+                diff.push('\n');
+            }
             diff.push_str("renamed (pass the new name as path):\n");
             for rename in renames {
                 diff.push_str(&format!(" {rename}\n"));
