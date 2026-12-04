@@ -997,12 +997,26 @@ async fn change_diff(
         .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
     let tracking = format!("{remote}/{}", pull.base_branch);
     let base = match git
-        .has_commit(worktree, &format!("refs/remotes/{tracking}"))
+        .fetch_remote_base(worktree, &remote, &pull.base_branch)
         .await
-        .map_err(failed)?
     {
-        true => tracking,
-        false => pull.base_branch.clone(),
+        Ok(Some(_)) => tracking,
+        Ok(None) => match git
+            .has_commit(worktree, &format!("refs/remotes/{tracking}"))
+            .await
+            .map_err(failed)?
+        {
+            true => tracking,
+            false => pull.base_branch.clone(),
+        },
+        Err(e) => match git
+            .has_commit(worktree, &format!("refs/remotes/{tracking}"))
+            .await
+            .map_err(failed)?
+        {
+            true => tracking,
+            false => return Err(failed(e)),
+        },
     };
     git.diff(worktree, &base, "HEAD").await.map_err(failed)
 }

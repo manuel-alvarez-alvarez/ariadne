@@ -86,7 +86,10 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
    (`Launcher::review_worktree`), as a task reviewer's is at its branch tip
    (004). A head the checkout lacks is fetched into `FETCH_HEAD` from
    `head_repo`, else from the integration's remote: the head branch may share
-   its name with a branch of the checkout. No local branch is written.
+   its name with a branch of the checkout. No local branch is written. The
+   base branch is fetched from the integration's remote into
+   `refs/remotes/<remote>/<base_branch>` alone, never `FETCH_HEAD`, where the
+   checkout has that remote. A failed fetch leaves the tracking ref it had.
 5. The briefing names the repository, the worktree and its head, the
    branches, the login, and the last `reviewed_sha`, or `none`. The seat text
    states: "You review one open pull or merge request that the user explicitly asks Ariadne to review.
@@ -242,8 +245,11 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     `mcp.rs::the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool`.
 12. `GET /v1/pull-requests/{id}/diff?since=` answers `git diff <base>...HEAD`
     in the session's worktree, or `git diff <since>..HEAD` only where `since`
-    is an ancestor of the current head. The base is `<remote>/<base_branch>`
-    where the checkout holds it, else the local base branch. A `since` that is
+    is an ancestor of the current head. The base is `<remote>/<base_branch>`,
+    fetched from the remote first (rule 4), so the diff matches the forge's
+    base. A checkout with no such remote uses the tracking ref it holds, else
+    the local base branch. Where the remote exists and the fetch fails, the
+    existing tracking ref stands, and the call fails where there is none. A `since` that is
     not a hex sha of a commit in the worktree, or is not an ancestor, answers
     400 so rewritten history receives the full diff.
 13. `POST /v1/pull-requests/{id}/reviews` takes `event`, a round `body`, and
@@ -275,7 +281,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     lines. A comment on a line the change does not show answers 400 too,
     naming the path and the line, before anything reaches the forge: the
     lines are those `get_diff` shows on its new side, read from the same
-    diff (`ShownLines`), since a forge takes an inline comment nowhere
+    diff (`ShownLines`) against the same freshly fetched base, since a forge takes an inline comment nowhere
     else — GitHub refuses one on a submitted review, which would end the round
     half held. A session with no worktree left has no diff to check
     against, and its comments go on unchecked.
@@ -533,6 +539,9 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
 - `get_diff` accepts `since` only when that revision is an ancestor of the
   reviewed head; a present but unrelated revision answers 400:
   `pull_request_reviews.rs::the_diff_reads_the_worktree_against_its_base_and_since_narrows_it`.
+- `get_diff` reads the base branch fetched from the remote, and writes no
+  local branch:
+  `pull_request_reviews.rs::the_diff_reads_the_base_branch_fetched_from_the_remote`.
 - The reviewer briefing fills every placeholder it names:
   `prompts.rs::tests::the_pull_request_texts_fill_every_placeholder_they_name`.
 - The reviewer PR seat lists its eleven tools and no task or message tool,

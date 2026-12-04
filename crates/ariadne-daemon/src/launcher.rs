@@ -1651,7 +1651,8 @@ impl Launcher {
     /// every later call. A head the checkout lacks is fetched into
     /// `FETCH_HEAD` alone, from the head repository of a fork, else from the
     /// repository's own remote: the head branch may share its name with a
-    /// branch of the checkout.
+    /// branch of the checkout. The base branch is fetched into its
+    /// remote-tracking ref alone.
     pub(crate) async fn review_worktree(
         &self,
         pull: &PullRequest,
@@ -1659,6 +1660,19 @@ impl Launcher {
     ) -> Result<PathBuf> {
         let worktree = self.pull_request_worktree_path(&pull.id);
         let repo_path = PathBuf::from(&repo.path);
+        let remote = repo
+            .forge
+            .as_ref()
+            .map_or_else(|| "origin".to_string(), |forge| forge.remote.clone());
+        // The reviewer diffs against the forge's base: bring it current. A
+        // failed fetch leaves the tracking ref it had, which `get_diff` reads.
+        if let Err(e) = self
+            .git
+            .fetch_remote_base(&repo_path, &remote, &pull.base_branch)
+            .await
+        {
+            tracing::warn!(pull_request = %pull.id, error = %e, "cannot fetch the base branch");
+        }
         if !self.git.has_commit(&repo_path, &pull.head_sha).await? {
             let from = pull.head_repo.clone().unwrap_or_else(|| {
                 repo.forge
