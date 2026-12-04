@@ -986,4 +986,11 @@ async fn cancelling_an_unwritten_incident_prompt_releases_its_location_for_deliv
         },
     )
     .await;
+    eventually(TIMEOUT, "the retried incident at the agent", async || {
+        h.agent
+            .prompts_for(&session.id)
+            .iter()
+            .any(|prompt| prompt.contains(&incident.id))
+    })
+    .await;
 }
