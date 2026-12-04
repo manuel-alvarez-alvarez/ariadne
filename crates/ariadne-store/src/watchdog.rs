@@ -491,6 +491,24 @@ impl Store {
         self.publish_watchdog_incident(row);
         Ok(())
     }
+
+    /// Put back the owner and state a failed route replaced, only while the
+    /// owner is still the one that route wrote.
+    pub async fn restore_watchdog_question_route(
+        &self,
+        id: &str,
+        routed_to: &str,
+        prior: &WatchdogIncident,
+    ) -> Result<()> {
+        let before = prior.evidence.get("routed_to").and_then(|v| v.as_str());
+        let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state=?,evidence=CASE WHEN ? IS NULL THEN json_remove(evidence,'$.routed_to') ELSE json_set(evidence,'$.routed_to',?) END WHERE id=? AND kind='question' AND disposition IS NULL AND state != 'closed' AND json_extract(evidence,'$.routed_to')=? RETURNING *")
+            .bind(&prior.state).bind(before).bind(before).bind(id).bind(routed_to)
+            .fetch_optional(self.w()).await?;
+        if let Some(row) = row {
+            self.publish_watchdog_incident(row);
+        }
+        Ok(())
+    }
 }
 
 impl Store {

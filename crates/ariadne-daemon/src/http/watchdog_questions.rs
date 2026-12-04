@@ -408,10 +408,8 @@ async fn route_to_source(
         Some(id) => state.store.get_task_agent(id).await?.step,
         None => String::new(),
     };
-    state
-        .store
-        .route_watchdog_question(&row.id, &format!("source:{source}"))
-        .await?;
+    let owner = format!("source:{source}");
+    state.store.route_watchdog_question(&row.id, &owner).await?;
     let frame = ariadne_api::messages::WatchdogQuestionDto {
         id: ariadne_core::id::new_id(),
         task_id,
@@ -425,7 +423,17 @@ async fn route_to_source(
         source,
         crate::source_posts::SourceFrame::WatchdogQuestion(frame),
     ) {
-        return Err(super::watchdog_actions::source_too_old());
+        // The last capable stream closed: the source owns nothing, so put
+        // the route back and let the user be the address that works.
+        state
+            .store
+            .restore_watchdog_question_route(&row.id, &owner, row)
+            .await?;
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "no_route",
+            "The source daemon takes no watchdog text. Route this question to user instead.",
+        ));
     }
     Ok(())
 }

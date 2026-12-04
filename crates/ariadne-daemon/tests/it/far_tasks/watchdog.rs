@@ -299,12 +299,13 @@ async fn a_replay_never_sends_a_watchdog_frame_again() {
         prompt.contains("Once only.") && prompt.contains(&a.question.id)
     })
     .await;
-    let opened = a.s.p.front.count("stream");
+    let linked = a.s.p.front.links.load(Ordering::SeqCst);
 
     // The stream of the source closes and opens again from its cursor.
     a.s.p.front.resync();
-    eventually(TIMEOUT, "the source to open its stream again", async || {
-        a.s.p.front.count("stream") > opened
+    // The `link` frame ends the replay, so a frame sent again is before it.
+    eventually(TIMEOUT, "the replay to end at its link frame", async || {
+        a.s.p.front.links.load(Ordering::SeqCst) > linked
     })
     .await;
     tokio::time::sleep(QUIET).await;

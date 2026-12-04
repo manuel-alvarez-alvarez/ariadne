@@ -69,6 +69,8 @@ pub(crate) struct Front {
     pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
     pub(crate) cut_at_link: Arc<AtomicBool>,
+    /// How many `link` frames the streams of the far daemon have delivered.
+    pub(crate) links: Arc<AtomicUsize>,
 }
 
 /// The kind of request whose next answer is lost, and the kind to hold
@@ -141,6 +143,7 @@ impl Default for Front {
             conflict: Arc::default(),
             absent: Arc::default(),
             cut_at_link: Arc::default(),
+            links: Arc::default(),
         }
     }
 }
@@ -337,10 +340,11 @@ impl Front {
                         let cut = front.stream_cut.subscribe();
                         let frames = front.stream_frames.subscribe();
                         let at_link = front.cut_at_link.clone();
+                        let links = front.links.clone();
                         let (parts, body) = answer.into_parts();
                         let stream = futures_util::stream::unfold(
-                            (body.into_data_stream(), cut, frames, at_link),
-                            |(mut body, mut cut, mut frames, at_link)| async move {
+                            (body.into_data_stream(), cut, frames, at_link, links),
+                            |(mut body, mut cut, mut frames, at_link, links)| async move {
                                 let frame = tokio::select! {
                                     frame = body.next() => frame,
                                     Ok(frame) = frames.recv() => Some(Ok(frame.into())),
@@ -353,7 +357,12 @@ impl Front {
                                 {
                                     return None;
                                 }
-                                frame.map(|frame| (frame, (body, cut, frames, at_link)))
+                                if let Some(Ok(bytes)) = &frame
+                                    && bytes.windows(11).any(|w| w == b"event: link")
+                                {
+                                    links.fetch_add(1, Ordering::SeqCst);
+                                }
+                                frame.map(|frame| (frame, (body, cut, frames, at_link, links)))
                             },
                         );
                         return axum::response::Response::from_parts(

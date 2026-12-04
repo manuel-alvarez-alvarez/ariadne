@@ -296,6 +296,46 @@ async fn a_second_decision_is_refused_and_the_first_stays() {
 }
 
 #[tokio::test]
+async fn a_failed_route_restores_the_owner_it_replaced_and_no_other() {
+    let h = harness().await;
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let subject = json!({"type":"session","id":"s","label":"Session"});
+    let row = h
+        .store
+        .observe_watchdog_incident("question", &subject, "q", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    h.store
+        .route_watchdog_question(&row.id, "source:daemon")
+        .await
+        .unwrap();
+
+    // A later route owns the question: the failed one leaves it alone.
+    h.store
+        .route_watchdog_question(&row.id, "orchestrator-session")
+        .await
+        .unwrap();
+    h.store
+        .restore_watchdog_question_route(&row.id, "source:daemon", &row)
+        .await
+        .unwrap();
+    let kept = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(kept.evidence["routed_to"], "orchestrator-session");
+
+    h.store
+        .restore_watchdog_question_route(&row.id, "orchestrator-session", &row)
+        .await
+        .unwrap();
+    let restored = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert!(restored.evidence.get("routed_to").is_none(), "{restored:?}");
+    assert_eq!(restored.state, row.state);
+}
+
+#[tokio::test]
 async fn the_user_reads_and_clears_the_mutes() {
     let h = harness().await;
     let row = h
