@@ -50,7 +50,8 @@ impl DiffView<'_> {
 
 impl GitManager {
     /// `git diff` of `revs` in `dir`, narrowed by `view`. A path that is a
-    /// rename carries its other name too, so Git still sees the rename.
+    /// rename carries its other name too, so Git still sees the rename, and
+    /// a `--stat` lists each rename's names, since its own label is no path.
     async fn view_diff(&self, dir: &Path, revs: &[&str], view: DiffView<'_>) -> Result<String> {
         // `./a//b` and `a/b` name one file: match the name Git lists.
         let normal = view.path.map(|path| {
@@ -59,14 +60,16 @@ impl GitManager {
                 .collect::<Vec<_>>()
                 .join("/")
         });
-        let Some(path) = normal.as_deref().filter(|path| !path.is_empty()) else {
+        let path = normal.as_deref().filter(|path| !path.is_empty());
+        if path.is_none() && !view.stat {
             return self.git(dir, &view.args(revs, &[])).await;
-        };
+        }
         let mut names = vec!["--literal-pathspecs", "diff", "--name-status", "-M", "-z"];
         names.push("--end-of-options");
         names.extend(revs);
         let listing = self.git(dir, &names).await?;
-        let mut paths = vec![path];
+        let mut paths: Vec<&str> = path.into_iter().collect();
+        let mut renames = Vec::new();
         let mut fields = listing.split('\0');
         while let Some(status) = fields.next() {
             let count = match status.chars().next() {
@@ -75,11 +78,22 @@ impl GitManager {
                 None => break,
             };
             let files: Vec<&str> = fields.by_ref().take(count).collect();
-            if files.contains(&path) {
-                paths.extend(files.iter().filter(|file| **file != path));
+            if path.is_some_and(|path| !files.contains(&path)) {
+                continue;
+            }
+            paths.extend(files.iter().filter(|file| Some(**file) != path));
+            if status.starts_with('R') {
+                renames.push(format!("{} => {}", files[0], files[1]));
             }
         }
-        self.git(dir, &view.args(revs, &paths)).await
+        let mut diff = self.git(dir, &view.args(revs, &paths)).await?;
+        if view.stat && !renames.is_empty() {
+            diff.push_str("renamed (pass the new name as path):\n");
+            for rename in renames {
+                diff.push_str(&format!(" {rename}\n"));
+            }
+        }
+        Ok(diff)
     }
 
     /// Whether `branch` holds a commit `base` does not, and the worktree is
@@ -951,5 +965,6 @@ mod tests {
             .await
             .unwrap();
         assert!(stat.contains(&long_file), "{stat}");
+        assert!(stat.contains("old.txt => new.txt"), "{stat}");
     }
 }
