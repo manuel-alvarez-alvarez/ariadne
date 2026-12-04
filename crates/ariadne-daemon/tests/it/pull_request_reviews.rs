@@ -157,9 +157,9 @@ fn checkout(h: &Harness) -> (PathBuf, String) {
     sh(
         &path,
         "git remote add origin https://github.com/acme/widgets.git && \
-         printf 'x\\n' > gone.txt && git add gone.txt && \
+         printf 'x\\n' > gone.txt && printf 'r\\n' > old.txt && git add gone.txt old.txt && \
          git -c user.email=t@t -c user.name=t commit -qm gone && \
-         git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git rm -q gone.txt && \
+         git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git rm -q gone.txt && git mv old.txt moved.txt && \
          printf '\\0\\1' > img.bin && git add a.txt img.bin && \
          git -c user.email=t@t -c user.name=t commit -qm a && git checkout -q main",
     );
@@ -935,6 +935,8 @@ async fn a_review_posts_its_findings_by_priority_and_an_approval_is_refused() {
                     {"path": "gone.txt", "line": 1, "title": "Deleted file",
                      "body": "Nothing here.", "priority": "P2"},
                     {"path": "img.bin", "line": 1, "title": "Binary file",
+                     "body": "Nothing here.", "priority": "P2"},
+                    {"path": "moved.txt", "line": 1, "title": "Renamed file",
                      "body": "Nothing here.", "priority": "P2"}
                 ]}),
             ),
@@ -950,7 +952,7 @@ async fn a_review_posts_its_findings_by_priority_and_an_approval_is_refused() {
         message.contains("no line 1 of src/lib.rs; the path is not in the diff"),
         "the refusal names the absent path: {refused:?}"
     );
-    for path in ["gone.txt", "img.bin"] {
+    for path in ["gone.txt", "img.bin", "moved.txt"] {
         assert!(
             message.contains(&format!(
                 "no line 1 of {path}; the file has no new-side lines"

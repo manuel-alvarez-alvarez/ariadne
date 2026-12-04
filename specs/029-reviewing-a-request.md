@@ -280,7 +280,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     half held. `ShownLines` reads a path that `git diff` quotes in C style
     (spaces, quotes, backslashes, control escapes, octal UTF-8 escapes) as the file's own name.
     The 400 lists every such comment, not the first: each entry says the path is
-    not in the diff, has no new-side lines (a file the change empties or deletes, or a binary one), or lists
+    not in the diff, has no new-side lines (a file the change empties, deletes or renames with no edit, or a binary one), or lists
     the file's shown new-side ranges, such as `10-14, 41`. A session with no worktree left has no diff to check
     against, and its comments go on unchecked.
     When the submit refuses a comment so, the reviewer skill moves it to a
@@ -566,7 +566,8 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   with its shown ranges or an absent path, and a quoted path reads unquoted:
   `pull_request_reviews.rs::a_review_posts_its_findings_by_priority_and_an_approval_is_refused`,
   `forge/pulls.rs::tests::a_quoted_path_reads_back_unquoted`,
-  `forge/pulls.rs::tests::an_emptied_file_is_present_with_no_shown_lines`.
+  `forge/pulls.rs::tests::an_emptied_file_is_present_with_no_shown_lines`,
+  `forge/pulls.rs::tests::a_pure_rename_names_its_destination_and_any_path_parses`.
 - A request of mine is no work and gets no review until the user asks; the
   ask starts the work, and the review runs on the pin and with the skills
   they picked, detached at its head, and is a comment; stopping the asking

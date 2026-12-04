@@ -118,6 +118,17 @@ impl ShownLines {
         for line in diff.lines() {
             // A deleted or binary file has no `+++` header, so the path its
             // `diff --git` line names is recorded as present, with no line.
+            if let Some(to) = line
+                .strip_prefix("rename to ")
+                .or_else(|| line.strip_prefix("copy to "))
+            {
+                let named = match to.strip_prefix('"') {
+                    Some(quoted) => unquote(quoted),
+                    None => to.to_string(),
+                };
+                by_path.entry(named).or_default();
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("diff --git ") {
                 if let Some(named) = diff_git_path(rest) {
                     by_path.entry(named).or_default();
@@ -241,12 +252,13 @@ fn unquote(quoted: &str) -> String {
 
 /// The path a `diff --git a/<path> b/<path>` line names, after its prefix: the
 /// new side's, found at the quoted `b/` or, with both sides the same, at the
-/// middle of the line. A rename of an unquoted path is left to its `+++`.
+/// middle of the line. A rename's own path comes from its `rename to` line.
 fn diff_git_path(rest: &str) -> Option<String> {
     if let Some(at) = rest.rfind(" \"b/") {
         return Some(unquote(&rest[at + 4..]));
     }
-    let (a, b) = rest.split_at(rest.len().checked_sub(1)? / 2);
+    let middle = rest.len().checked_sub(1)? / 2;
+    let (a, b) = (rest.get(..middle)?, rest.get(middle..)?);
     let b = b.strip_prefix(' ')?;
     let b = b.strip_prefix("b/")?;
     (a.strip_prefix("a/") == Some(b)).then(|| b.to_string())
@@ -536,6 +548,20 @@ new file mode 100644
         assert!(shown.shows("my \"odd\" \\ fé.txt", 2));
         let controls = "+++ \"b/a\\rb\\001\\fc\\vd\\be\\af.txt\"\n@@ -1 +1 @@\n+x\n";
         assert!(ShownLines::parse(controls).shows("a\rb\u{1}\u{c}c\u{b}d\u{8}e\u{7}f.txt", 1));
+    }
+
+    /// A pure rename has no `+++` header, and a path of many bytes must not
+    /// split a character: the destination is in the diff, with no shown line.
+    #[test]
+    fn a_pure_rename_names_its_destination_and_any_path_parses() {
+        let diff = "diff --git a/a b/ééééé\nsimilarity index 100%\nrename from a\nrename to ééééé\n\
+                    diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\n\
+                    rename to new.txt\ndiff --git a/x b/\"q\\303\\251\"\nrename to \"q\\303\\251\"\n";
+        let shown = ShownLines::parse(diff);
+        for path in ["ééééé", "new.txt", "qé"] {
+            assert_eq!(shown.ranges(path).as_deref(), Some(""), "{path}");
+        }
+        assert_eq!(shown.ranges("old.txt"), None);
     }
 
     /// A file the change empties is in the diff but shows no line.
