@@ -129,6 +129,7 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
 4. The recovery producer (`crate::attention::recovery`) raises its items
    from evidence the daemon already keeps for its own retry loops, never
    from a guess:
+   Spec 042 rule 64 suppresses a failed task item while its incident remains open.
    - `quota`: a session flagged `exhausted` (009), exited, whose work is
      still active (`crate::attention::work_is_active_checked`), grouped
      with every other one exhausted on the same model *and* blocked for
@@ -465,6 +466,7 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
 11. The session producer (`crate::attention::agent_requests`) raises one
     item for a live session whose work is active and whose attention reason
     is a pending human permission, input, a wait for the user or an error.
+    Spec 042 rule 64a gates the error item while its incident waits on the watchdog.
     A pending human permission is an item; an automatic decision is not.
     A request waiting on the watchdog raises no item (042 rule 80).
     Idle turns raise none. Each item targets its session

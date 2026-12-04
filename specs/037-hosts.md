@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-02
+updated: 2026-12-03
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -1127,7 +1127,9 @@ picker, the Hosts screen and one stream per host — is spec
   `hosts.rs::a_source_build_is_refused_before_transfer_without_its_checkout_or_commit` proves both refusals.
   `hosts.rs::a_missing_compiler_is_manual_and_a_retry_does_not_build_the_same_commit_again` proves
   the manual compiler, the `incomplete` state, the resume, and the reused build.
-  `hosts.rs::an_update_from_a_source_build_daemon_builds_before_it_holds_maintenance` proves rule 71's build path.
+  `hosts.rs::flaky::an_update_from_a_source_build_daemon_builds_before_it_holds_maintenance` proves rule 71's build path.
+  The shared SSH log reader failed and passed on e8fb8850.
+  Its cause remains unresolved, so the existing marker permits two retries.
   `hosts.rs::a_compiler_that_cannot_build_with_the_c_headers_is_a_manual_item` proves the compile and link check.
   `hosts.rs::an_unusable_cargo_without_curl_needs_curl_and_a_resume_installs_rust` proves the Cargo check,
   the manual curl item, and the resume.
@@ -1158,9 +1160,10 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 74: host-setups.test.tsx::updates a machine with no name or SSH input, the programs of this machine and the saved tools selected proves desktop selection.
 
 - Rule 63: `hosts.rs::setup_accepts_selected_repository_destinations` and
-  `hosts.rs::selected_repositories_clone_only_committed_files_and_retry_registration`;
-  `hosts.rs::selected_repositories_reuse_an_existing_worker_checkout` proves checkout reuse independently. The registration test waits on setup states.
-
+  `hosts.rs::selected_repositories_clone_only_committed_files_and_retry_registration` prove clone and retry;
+  the SSH fixture runs ordinary setup and clone commands directly in its shell;
+  the registration test waits on setup states;
+  `hosts.rs::selected_repositories_reuse_an_existing_worker_checkout` proves checkout reuse independently;
   `hosts.rs::setup_rejects_unsafe_repository_destinations_before_starting` proves request validation.
   `hosts.rs::repository_setup_preserves_an_unrelated_existing_destination` and `::repository_setup_preserves_an_empty_existing_destination` prove preservation of unrelated directories, including empty directories.
   `hosts.rs::repository_setup_reports_a_missing_source_remote` proves the missing-remote step failure.

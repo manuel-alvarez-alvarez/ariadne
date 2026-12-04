@@ -12,6 +12,9 @@ use ariadne_store::{Result, Store};
 
 pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let mut items = Vec::new();
+    let error_incidents = store
+        .watchdog_incidents(None, Some("session_error"), i64::MAX)
+        .await?;
     for session in store
         .list_sessions(SessionFilter {
             attention_only: true,
@@ -29,6 +32,13 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
             continue;
         };
         if !session.status().is_live() || !super::work_is_active_checked(store, &session).await? {
+            continue;
+        }
+        if reason == AttentionReason::AgentError
+            && error_incidents.iter().any(|i| {
+                i.subject["id"] == session.id && matches!(i.state.as_str(), "open" | "told")
+            })
+        {
             continue;
         }
         let summary = match reason {

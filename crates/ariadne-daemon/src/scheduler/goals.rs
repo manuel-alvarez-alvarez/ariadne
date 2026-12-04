@@ -427,6 +427,9 @@ impl super::Scheduler {
             self.goal_done.remove(&goal.id);
             self.launcher.acp.clear_goal_done_open(&goal.id);
         }
+        if self.store.watchdog_setting().await?.enabled && !every_task_done(tasks) {
+            return Ok(());
+        }
         let Some(situation) = goal_attention(tasks) else {
             self.goal_told.remove(&goal.id);
             self.goal_held.remove(&goal.id);

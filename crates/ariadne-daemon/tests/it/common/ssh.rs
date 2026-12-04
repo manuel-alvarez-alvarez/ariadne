@@ -165,7 +165,7 @@ fn fast_env(script: &Value) -> Option<String> {
     set("ARIADNE_SETUP_OS", &text("os", "Linux")?);
     set("ARIADNE_SETUP_ARCH", &text("arch", "x86_64")?);
     set("ARIADNE_SETUP_SERVICE_FAIL", &text("fail_service", "")?);
-    // Only a run that names a repository goes to python then.
+    // Only repository list and registration need the Python fixture.
     let fixture = setup.contains_key("repository_fixture");
     set("repo_fixture", if fixture { "1" } else { "0" });
     let special_runtime =
@@ -235,7 +235,7 @@ if [ -f "$dir/ssh-fast.env" ]; then
         slow=0
         case $last in
             *--maintenance-protocol*|*"daemon maintenance"*|*"-o comm="*) slow=1;;
-            *repo*) slow=$repo_fixture;;
+            *" repo ls"*|*" repo add"*) slow=$repo_fixture;;
         esac
         case $last in
             *"bounded provide"*|*/bin/bash*)

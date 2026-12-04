@@ -13,6 +13,7 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_read.rs
   - crates/ariadne-daemon/tests/it/watchdog_actions.rs
   - crates/ariadne-daemon/tests/it/watchdog_renewal.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/scheduler_attention.rs
   - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_questions.rs
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs (unbuilt)
@@ -208,6 +209,9 @@ the watchdog acts only on its own daemon (rule 51).
    close a row: a handled incident stays open until its cause ends, so a
    repeat folds into it and is not told again.
 10. A row closes when its cause ends, by the column "Ends when" of rule 6.
+    Scheduler incidents also close when their task or session no longer exists;
+    the sweep continues with the remaining incidents
+    (`scheduler_attention.rs::watchdog_closes_missing_subjects_and_continues_the_failure_sweep`).
     `closed_at` is set, and `close_reason` says why, whatever the
     disposition: `cause_ended`, `answered` (the question or the request got
     an answer from anyone, and `answered_by` names `user`, `watchdog`,
@@ -573,7 +577,7 @@ the watchdog acts only on its own daemon (rule 51).
     evidence is the seat, the task, the column, whether a turn runs, the
     seconds of quiet and the attention reason. It ends when the agent is
     heard from, when the session ends, or when its work is no longer active
-    (009 rule 15).
+    (009 rule 15). It also ends when a quiet exemption of 009 applies.
 63. A session that 009 rule 36 would switch records a `session_exhausted`
     incident, whatever `auto_switch` holds. Its evidence is the model and
     the exhausted reason (021 rule 14). It ends when the session moves to
@@ -589,8 +593,9 @@ the watchdog acts only on its own daemon (rule 51).
 
 64a. A session that reports an error, the `agent_error` attention of 009
     rule 19, records a `session_error` incident, with the error as
-    evidence. It ends when the agent of the session is heard from again
-    (009 rule 28), or when the session ends. While the row is `open` or
+    evidence, while the work remains active (009 rule 15). It ends when
+    the agent is heard from again (009 rule 28), when the session ends,
+    or when its work becomes inactive. While the row is `open` or
     `told`, the item of 031 rule 11 for that session does not stand. The
     session keeps its attention reason, so 009 rule 19 still leaves it
     alone. At the deadline, the row goes to `with_user` and the item of 031
@@ -1015,26 +1020,25 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 6
 
-- Rules 61 and 62: `watchdog_quiet.rs::an_idle_agent_is_an_incident_at_180_s_and_is_not_nudged` (unbuilt),
-  `::an_agent_in_a_turn_is_an_incident_at_600_s_and_is_not_relaunched` (unbuilt),
-  `::a_wedged_task_does_not_fail_while_the_switch_is_on` (unbuilt),
-  `::the_orchestrator_is_not_told_of_a_quiet_task` (unbuilt)
-  and `::a_quiet_incident_ends_when_the_agent_reports` (unbuilt).
-- Rule 63: `watchdog_quiet.rs::an_exhausted_session_is_an_incident_and_is_not_switched` (unbuilt).
-- Rule 64: `watchdog_quiet.rs::a_failed_task_is_an_incident_and_the_orchestrator_is_not_told` (unbuilt),
-  `::a_spent_launch_budget_is_an_incident_and_fails_no_task` (unbuilt),
-  `::a_goal_with_nothing_left_running_still_wakes_its_orchestrator` (unbuilt),
-  `::an_agent_error_is_an_incident_that_a_resume_ends` (unbuilt)
-  and `::a_disconnected_session_is_an_incident_that_a_resume_ends` (unbuilt).
-- Rule 64a: `watchdog_quiet.rs::an_agent_error_goes_to_the_watchdog_with_no_item_until_its_limit` (unbuilt)
-  and `::an_error_incident_ends_when_the_agent_is_heard_from` (unbuilt).
-- Rule 64b: `watchdog_quiet.rs::a_disconnected_session_raises_no_flag_until_its_limit` (unbuilt),
-  `::a_disconnect_incident_ends_when_the_session_is_live_again` (unbuilt)
-  and `::a_missing_process_with_a_failed_resume_stays_open_until_the_backstop` (unbuilt).
-  The last test removes the process, fails the resume, and proves that the
-  row stays open with no flag and no item until the deadline, then gives
-  the item.
-- Rule 65: `watchdog_quiet.rs::the_watchdog_session_records_no_incident_of_its_own` (unbuilt).
+- Rules 61 and 62: `scheduler_attention.rs::watchdog_reports_quiet_without_nudging_or_relaunching`,
+  `::a_running_turn_becomes_an_incident_at_the_flag_threshold`,
+  `::watchdog_closes_quiet_incidents_when_the_agent_reports`,
+  `::watchdog_leaves_sessions_waiting_on_people_alone`,
+  `::idle_planning_and_obsolete_column_sessions_record_no_quiet_incident`
+  and `::a_held_host_records_no_quiet_incident`.
+  Transitions into exemptions close existing incidents:
+  `::a_host_hold_closes_an_existing_quiet_incident` and
+  `::an_idle_planning_orchestrator_closes_its_existing_quiet_incident`.
+- Rule 63: `scheduler_attention.rs::watchdog_reports_exhaustion_without_switching`.
+- Rule 64: `scheduler_attention.rs::watchdog_reports_failed_tasks_without_telling_the_orchestrator`
+  and `::watchdog_keeps_a_task_with_a_spent_launch_budget_active`.
+  The unchanged all-done notice is `::the_watchdog_gate_keeps_the_all_done_notice`.
+- Rule 64a: `scheduler_attention.rs::an_agent_error_is_an_incident_before_any_user_item`
+  and `::an_obsolete_columns_error_incident_closes_and_does_not_reopen`.
+- Rule 64b: `scheduler_attention.rs::watchdog_reports_disconnection_without_a_flag_before_the_deadline`.
+  The test proves the incident stays open when a resume fails.
+  It also proves the flag waits for the deadline, and a resume closes the incident.
+- Rule 65: `scheduler_attention.rs::the_watchdog_turn_keeps_the_fixed_relaunch_rule`.
 - Rule 66: `watchdog_quiet.rs::a_watchdog_that_cannot_start_gives_one_item` (unbuilt).
 - Rules 67 and 68: `watchdog_quiet.rs::an_automatic_switch_never_selects_an_unsupported_agent` (unbuilt),
   `::an_exhausted_watchdog_with_only_unsupported_candidates_gives_one_item` (unbuilt),

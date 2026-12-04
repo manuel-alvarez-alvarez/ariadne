@@ -90,10 +90,19 @@ impl super::Scheduler {
             .await;
         if attention::work_is_active(&self.store, session).await {
             warn!(session = %session.id, seat = ?session.seat, "agent disconnected with work still active");
-            let _ = self
-                .store
-                .set_session_attention(&session.id, AttentionReason::Disconnected)
-                .await;
+            if session.seat() != Some(ariadne_core::Seat::Watchdog)
+                && self.store.watchdog_setting().await.is_ok_and(|s| s.enabled)
+            {
+                let _ = self.store.observe_watchdog_incident("session_disconnected",
+                    &serde_json::json!({"type":"session","id":session.id,"label":session.model}),
+                    &format!("session_disconnected:{}",session.id),
+                    &serde_json::json!({"seat":session.seat,"task_id":session.task_id})).await;
+            } else {
+                let _ = self
+                    .store
+                    .set_session_attention(&session.id, AttentionReason::Disconnected)
+                    .await;
+            }
         }
     }
 
