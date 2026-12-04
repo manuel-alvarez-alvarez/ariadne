@@ -9,10 +9,12 @@ tests:
   - crates/ariadne-daemon/src/link.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/fleet_state.rs
+  - crates/ariadne-daemon/tests/it/portable_config.rs
   - crates/ariadne-client/src/lib.rs
   - crates/ariadne-daemon/src/hosts.rs
   - crates/ariadne-daemon/src/hosts/scan.rs
   - crates/ariadne-daemon/src/hosts/fleet.rs
+  - crates/ariadne-daemon/src/sync_digest.rs
 ---
 
 # Daemon link
@@ -555,8 +557,10 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   `::supporting_files_reach_the_worker_and_later_changes_replace_them`.
 - Rules 32 and 33: `host_sync.rs::the_digest_covers_each_synced_item_and_answers_304_unchanged`
   and `::openapi_carries_the_digest_route`.
-- Rule 33, `config`: `host_sync.rs::a_worker_command_or_worker_only_flag_list_causes_no_push_again`
-  and `::a_host_edit_of_a_managed_flag_is_repaired_with_a_put`.
+- Rule 33, `config`: `host_sync.rs::a_worker_command_or_worker_only_flag_list_causes_no_push_again`,
+  `::a_host_edit_of_a_managed_flag_is_repaired_with_a_put`,
+  `sync_digest::tests::config_digest_changes_when_only_an_agent_icon_changes`
+  and `portable_config.rs::changing_only_a_managed_agent_icon_changes_the_sync_digest`.
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.
 - Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval`,

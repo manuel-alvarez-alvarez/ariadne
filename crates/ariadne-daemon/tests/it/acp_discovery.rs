@@ -1882,3 +1882,150 @@ async fn a_registry_id_with_the_catalog_delimiter_is_rejected() {
     assert!(h.launcher.registry.command_of("my:agent").is_none());
     assert!(h.launcher.registry.command_of("my").is_none());
 }
+
+/// A configured `[[acp_agents]]` entry carries its own `icon` when set,
+/// falls back to the ACP registry index's `icon` when its id appears in the
+/// index (even if the index binary is not on `PATH`), and returns `null` for
+/// a blank icon on an unlisted id.
+#[tokio::test]
+async fn a_configured_agent_carries_its_own_icon_and_falls_back_to_the_index_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = stub_acp_agent(dir.path(), script());
+    let path = agent.path_with(&["goose"]);
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let agy_icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg";
+    let custom_goose_icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/gemini.svg";
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[[acp_agents]]\nid = \"custom-icon\"\ncommand = [{bin:?}]\nicon = {agy_icon:?}\n\n\
+             [[acp_agents]]\nid = \"antigravity-acp\"\ncommand = [{bin:?}]\n\n\
+             [[acp_agents]]\nid = \"goose\"\ncommand = [{bin:?}]\nicon = {custom_goose_icon:?}\n\n\
+             [[acp_agents]]\nid = \"blank-icon\"\ncommand = [{bin:?}]\nicon = \"   \"\n",
+            bin = agent.bin
+        ),
+    )
+    .unwrap();
+    let h = settled(harness().home(home).agents_on_path(path), "antigravity-acp").await;
+
+    let agents: Vec<Value> = h.get("/v1/acp-agents").await;
+    let by_id = |id: &str| {
+        agents
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap_or_else(|| panic!("missing agent {id}: {agents:#?}"))
+    };
+    assert_eq!(by_id("custom-icon")["source"], "config");
+    assert_eq!(by_id("custom-icon")["icon"], agy_icon);
+    assert_eq!(by_id("antigravity-acp")["source"], "config");
+    assert_eq!(by_id("antigravity-acp")["icon"], agy_icon);
+    assert_eq!(by_id("goose")["source"], "config");
+    assert_eq!(by_id("goose")["icon"], custom_goose_icon);
+    assert_eq!(by_id("blank-icon")["source"], "config");
+    assert!(by_id("blank-icon")["icon"].is_null());
+}
+
+/// `GET /v1/acp-agents/{id}/icon` proxies only the icon URL recorded for a
+/// known agent, isolates the returned image with a sandbox CSP and `nosniff`,
+/// follows safe redirects, and rejects non-HTTP(S) schemes, non-image
+/// responses, oversized bodies and unknown agents.
+#[tokio::test]
+async fn the_icon_proxy_serves_configured_images_and_blocks_unsafe_upstreams() {
+    use crate::common::get;
+    use axum::Router;
+    use axum::http::header;
+    use axum::response::Redirect;
+    use axum::routing::get as axum_get;
+    use http_body_util::BodyExt;
+
+    const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#;
+
+    let app = Router::new()
+        .route(
+            "/good.svg",
+            axum_get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+                    SVG,
+                )
+            }),
+        )
+        .route(
+            "/redirect.svg",
+            axum_get(|| async { Redirect::temporary("/good.svg") }),
+        )
+        .route(
+            "/not-image.html",
+            axum_get(|| async { ([(header::CONTENT_TYPE, "text/html")], "<html>no</html>") }),
+        )
+        .route(
+            "/huge.png",
+            axum_get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    vec![0u8; 1024 * 1024 + 1],
+                )
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let agent = stub_acp_agent(dir.path(), script());
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[[acp_agents]]\nid = \"good-icon\"\ncommand = [{bin:?}]\nicon = \"{base}/good.svg\"\n\n\
+             [[acp_agents]]\nid = \"redirect-icon\"\ncommand = [{bin:?}]\nicon = \"{base}/redirect.svg\"\n\n\
+             [[acp_agents]]\nid = \"html-icon\"\ncommand = [{bin:?}]\nicon = \"{base}/not-image.html\"\n\n\
+             [[acp_agents]]\nid = \"huge-icon\"\ncommand = [{bin:?}]\nicon = \"{base}/huge.png\"\n\n\
+             [[acp_agents]]\nid = \"file-icon\"\ncommand = [{bin:?}]\nicon = \"file:///etc/passwd\"\n\n\
+             [[acp_agents]]\nid = \"no-icon\"\ncommand = [{bin:?}]\n",
+            bin = agent.bin
+        ),
+    )
+    .unwrap();
+    let h = settled(harness().home(home), "good-icon").await;
+
+    let response = h.response(get("/v1/acp-agents/good-icon/icon")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/svg+xml");
+    assert_eq!(
+        response.headers()[header::CONTENT_SECURITY_POLICY],
+        "sandbox; default-src 'none'"
+    );
+    assert_eq!(
+        response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+        "nosniff"
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body.as_ref(), SVG.as_bytes());
+
+    let (status, body) = h.send(get("/v1/acp-agents/redirect-icon/icon")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, SVG.as_bytes());
+
+    let (status, _) = h.send(get("/v1/acp-agents/html-icon/icon")).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+
+    let (status, _) = h.send(get("/v1/acp-agents/huge-icon/icon")).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+
+    let (status, _) = h.send(get("/v1/acp-agents/file-icon/icon")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = h.send(get("/v1/acp-agents/no-icon/icon")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = h.send(get("/v1/acp-agents/unknown-agent/icon")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    server.abort();
+}

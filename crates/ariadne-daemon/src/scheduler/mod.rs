@@ -15,6 +15,7 @@
 pub(crate) mod auto_switch;
 mod coalesce;
 pub(crate) mod goals;
+mod incidents;
 mod pull_requests;
 mod quiet;
 mod sweeps;
@@ -43,6 +44,8 @@ use quiet::Quiet;
 pub enum SchedEvent {
     /// A task's status, reviews or deps changed.
     TaskChanged(String),
+    /// A bounded watchdog relaunch refunds the task launch budget.
+    WatchdogRelaunch(String),
     /// A goal was created, finalized or cancelled.
     GoalChanged(String),
     /// An agent session reported activity.
@@ -306,6 +309,9 @@ impl Scheduler {
     /// One event off the channel, acted on.
     async fn handle(&mut self, event: SchedEvent, wakes: &mut Coalesced) {
         match event {
+            SchedEvent::WatchdogRelaunch(id) => {
+                self.spawn_failures.remove(&id);
+            }
             SchedEvent::TaskChanged(id) => self.reconcile(Target::Task(&id)).await,
             SchedEvent::GoalChanged(id) => self.reconcile(Target::Goal(&id)).await,
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
@@ -516,6 +522,9 @@ impl Scheduler {
         if let Err(error) = self.store.maintain_watchdog_incidents().await {
             tracing::warn!(%error,"cannot maintain watchdog incidents");
         }
+        if let Err(error) = self.watchdog_failure_sweep().await {
+            tracing::warn!(%error, "cannot sweep watchdog failures");
+        }
         self.exhausted_sweep().await;
         self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;
@@ -596,6 +605,13 @@ impl Scheduler {
         let Ok(session) = self.store.get_session(session_id).await else {
             return;
         };
+        if let Err(error) = self.observe_session_failure(&session).await {
+            warn!(%error, "cannot record the session incident");
+        }
+        let _ = self.close_scheduler_incidents(Some(&session.id)).await;
+        if let Some(task) = &session.task_id {
+            let _ = self.close_scheduler_incidents(Some(task)).await;
+        }
         if self.launcher.acp.is_user_resumed(&session.id) {
             return;
         }

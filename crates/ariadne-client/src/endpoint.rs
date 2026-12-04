@@ -39,6 +39,9 @@ pub struct AcpAgentConfig {
     pub id: String,
     /// Program followed by its arguments.
     pub command: Vec<String>,
+    /// Optional icon URL for the agent.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// One `[hosts.<name>]` table: another machine's daemon this one lists (037).
@@ -398,6 +401,24 @@ mod tests {
         assert_eq!(config.acp_agents.len(), 1);
         assert_eq!(config.acp_agents[0].id, "my-agent");
         assert_eq!(config.acp_agents[0].command, ["my-agent", "acp"]);
+    }
+
+    #[test]
+    fn configured_acp_agents_keep_their_optional_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        write_config(
+            dir.path(),
+            "[[acp_agents]]\nid = \"plain\"\ncommand = [\"plain\", \"acp\"]\n\
+             [[acp_agents]]\nid = \"agy\"\ncommand = [\"agy\", \"acp\"]\n\
+             icon = \"https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg\"\n",
+        );
+        let config = parse_config(dir.path()).unwrap().expect("a config");
+        assert_eq!(config.acp_agents.len(), 2);
+        assert_eq!(config.acp_agents[0].icon, None);
+        assert_eq!(
+            config.acp_agents[1].icon.as_deref(),
+            Some("https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg")
+        );
     }
 
     /// A config.toml set up before 025 dropped GitLab must still parse, so

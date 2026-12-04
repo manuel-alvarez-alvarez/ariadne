@@ -924,6 +924,16 @@ pub(crate) fn record_watchdog_incident(row: &ariadne_store::WatchdogIncident) {
     }
 }
 
+pub(crate) fn record_watchdog_action(action: &str, outcome: &str) {
+    counter("ariadne.watchdog.actions").add(
+        1,
+        &[
+            kv("action", action.to_owned()),
+            kv("outcome", outcome.to_owned()),
+        ],
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::{KeyValue, with_zeros};

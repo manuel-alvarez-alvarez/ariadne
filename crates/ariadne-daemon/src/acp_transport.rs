@@ -51,17 +51,23 @@ pub(crate) fn witnessed_pipes<
 /// One turn runs at a time, so the driver resets it right before it sends a
 /// prompt, and the next `session/prompt` line written is that prompt's.
 #[derive(Clone, Default)]
-pub(crate) struct PromptWrites(Arc<AtomicBool>);
+pub(crate) struct PromptWrites(Arc<(AtomicBool, tokio::sync::Notify)>);
 
 impl PromptWrites {
     /// Forget the prompts before this one.
     pub(crate) fn reset(&self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.0.0.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) async fn wait_written(&self) {
+        while !self.written() {
+            self.0.1.notified().await;
+        }
     }
 
     /// Whether a `session/prompt` was written whole since the reset.
     pub(crate) fn written(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.0.load(Ordering::SeqCst)
     }
 }
 
@@ -80,7 +86,8 @@ impl<W> Witnessed<W> {
         while let Some(end) = bytes.iter().position(|byte| *byte == b'\n') {
             self.line.extend_from_slice(&bytes[..end]);
             if is_prompt_request(&self.line) {
-                self.witness.0.store(true, Ordering::SeqCst);
+                self.witness.0.0.store(true, Ordering::SeqCst);
+                self.witness.0.1.notify_one();
             }
             self.line.clear();
             bytes = &bytes[end + 1..];

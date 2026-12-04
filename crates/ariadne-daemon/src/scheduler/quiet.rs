@@ -88,7 +88,9 @@ impl super::Scheduler {
         }
         // An agent waiting on its own question (021) is blocked on a person
         // too, inside its turn or not.
-        if self.launcher.acp.question_open(&session.id) {
+        if self.launcher.acp.question_open(&session.id)
+            || self.launcher.acp.permission_pending(&session.id)
+        {
             return Ok(());
         }
         let Some(since) = self.last_heard_from(session) else {
@@ -96,6 +98,30 @@ impl super::Scheduler {
         };
         let quiet_secs = (chrono::Utc::now() - since).num_seconds();
         if quiet_secs < QUIET_NUDGE_SECS {
+            return Ok(());
+        }
+        if session.seat() != Some(Seat::Watchdog) && self.store.watchdog_setting().await?.enabled {
+            let in_turn = !self.between_turns(session).await;
+            let threshold = if in_turn {
+                QUIET_FLAG_SECS
+            } else {
+                QUIET_NUDGE_SECS
+            };
+            if quiet_secs >= threshold && !self.quiet_incident_exempt(session).await? {
+                let column = match &session.task_id {
+                    Some(id) => self.store.get_task(id).await?.step,
+                    None => None,
+                };
+                self.store.observe_watchdog_incident(
+                    "session_quiet",
+                    &serde_json::json!({"type":"session", "id":session.id, "label":session.seat}),
+                    &format!("session_quiet:{}", session.id),
+                    &serde_json::json!({"seat":session.seat,"task_id":session.task_id,
+                        "column":column,"status":session.status,"in_turn":in_turn,"quiet_secs":quiet_secs,
+                        "attention_reason":session.attention_reason,"last_activity_at":session.last_activity_at,
+                        "launched_at":session.launched_at}),
+                ).await?;
+            }
             return Ok(());
         }
         let done = self.quiet.entry(session.id.clone()).or_default();

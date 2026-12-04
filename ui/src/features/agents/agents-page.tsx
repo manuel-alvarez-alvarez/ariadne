@@ -94,7 +94,13 @@ export function AgentsPage() {
   // The registry's icon URLs; the page reads fine without them, so a failed
   // request leaves the bundled icons and the letters, with no error of its own.
   const acpAgents = useHostLists(hosts, acpAgentsQueryOptions)
-  const icons = new Map(acpAgents.rows.map((agent) => [agent.id, agent.icon]))
+  const icons = new Map<string, { icon: string | null | undefined; host: Host }>()
+  for (const agent of acpAgents.rows) {
+    const existing = icons.get(agent.id)
+    if (!existing || (existing.icon == null && agent.icon != null)) {
+      icons.set(agent.id, { icon: agent.icon, host: agent.host })
+    }
+  }
 
   function openEdit(config: HostRow<AgentConfigDto>) {
     setEditing(config)
@@ -189,7 +195,7 @@ function AgentTabs({
 }: {
   hosts: Host[]
   configs: ConfigsQuery
-  icons: Map<string, string | null | undefined>
+  icons: Map<string, { icon: string | null | undefined; host: Host }>
   models: ModelsQuery
   chip: Host | undefined
   onChip: (host: Host) => void
@@ -285,7 +291,13 @@ function AgentTabs({
             <TabsTrigger
               key={agent}
               value={agent}
-              icon={<AgentIcon agentId={agent} icon={icons.get(agent)} />}
+              icon={
+                <AgentIcon
+                  agentId={agent}
+                  icon={icons.get(agent)?.icon}
+                  host={icons.get(agent)?.host ?? shown(agent)}
+                />
+              }
               label={agent}
             >
               {/* How big that agent's catalog is — the rows behind the tab, which

@@ -76,9 +76,13 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    seat may not use is one it never sees. There are five seats
    (`McpSeat`): `Orchestrator`, `Agent`, `PullRequestReviewer` and
    `PullRequestKeeper` and `Watchdog`.
-   - **watchdog**: `get_task` and `get_session`, with the routes and fields of 042 rules 45 and 46a.
-     Later tasks add the tools assigned to them in 042 rule 42.
-   - **orchestrator**: `get_task`, `create_task` (staffing the task with
+   - **watchdog**: `get_task`, `get_session`, `list_incidents`, `get_incident`,
+     `resolve_incident`, `raise_user_item`, `send_to_session`,
+     `relaunch_session`, `switch_session`, `fail_task`, `retry_task` and
+     `cancel_task`, with the routes and fields of 042 rules 45 and 46a.
+     It also lists `answer_question`, `route_question` and `answer_permission` (042 rules 70 to 84).
+     Later tasks add the other tools assigned to them in 042 rule 42.
+   - **orchestrator**: `answer_question` for a question routed to this session (042 rule 75), `get_task`, `create_task` (staffing the task with
      `agents`, one per column of the goal's workflow, each naming its
      `step`, its `skills` — the column's own where empty — its `model`, and
      an `effort` and a `brief` where it wants them; every agent names its
@@ -427,6 +431,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
 - Rule 17: `create_task` offers `host`, sends the host it is given, and sends none
   where it is given none
   (`tools.rs::a_created_task_passes_its_host_to_the_daemon`).
+
+- Watchdog routes: `tools.rs::tests::each_watchdog_tool_calls_its_route`.
 
 ## Sources
 

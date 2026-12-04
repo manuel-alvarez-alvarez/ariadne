@@ -95,6 +95,11 @@ impl super::Scheduler {
     }
 
     pub(super) async fn auto_switch_exhausted(&mut self, session: &AgentSession) {
+        if session.seat() != Some(Seat::Watchdog)
+            && self.store.watchdog_setting().await.is_ok_and(|s| s.enabled)
+        {
+            return;
+        }
         if session.status() != SessionStatus::Exited {
             return;
         }
