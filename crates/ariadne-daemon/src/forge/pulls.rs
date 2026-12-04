@@ -115,7 +115,25 @@ impl ShownLines {
         let mut by_path: std::collections::HashMap<String, Vec<(i64, i64)>> =
             std::collections::HashMap::new();
         let mut path: Option<String> = None;
+        // The old and new lines a hunk still owes: while it owes any, a line
+        // is hunk content, so an added `++ "b/x"` is no file header.
+        let (mut old_left, mut new_left) = (0_i64, 0_i64);
         for line in diff.lines() {
+            if (old_left > 0 || new_left > 0)
+                && !line.starts_with("diff --git ")
+                && !line.starts_with("@@ ")
+            {
+                match line.as_bytes().first() {
+                    Some(b'+') => new_left -= 1,
+                    Some(b'-') => old_left -= 1,
+                    Some(b'\\') => {}
+                    _ => {
+                        old_left -= 1;
+                        new_left -= 1;
+                    }
+                }
+                continue;
+            }
             // A deleted or binary file has no `+++` header, so the path its
             // `diff --git` line names is recorded as present, with no line.
             if let Some(to) = line
@@ -155,6 +173,14 @@ impl ShownLines {
             let Some(new_side) = rest.split(' ').find_map(|part| part.strip_prefix('+')) else {
                 continue;
             };
+            let old_count = rest
+                .split(' ')
+                .find_map(|part| part.strip_prefix('-'))
+                .map(|old| match old.split_once(',') {
+                    Some((_, count)) => count.parse::<i64>().unwrap_or(0),
+                    None => 1,
+                })
+                .unwrap_or(0);
             let (start, count) = match new_side.split_once(',') {
                 Some((start, count)) => (start.parse::<i64>(), count.parse::<i64>()),
                 None => (new_side.parse::<i64>(), Ok(1)),
@@ -162,6 +188,8 @@ impl ShownLines {
             let (Ok(start), Ok(count)) = (start, count) else {
                 continue;
             };
+            old_left = old_count;
+            new_left = count.max(0);
             if count < 1 {
                 continue;
             }
@@ -548,6 +576,28 @@ new file mode 100644
         assert!(shown.shows("my \"odd\" \\ fé.txt", 2));
         let controls = "+++ \"b/a\\rb\\001\\fc\\vd\\be\\af.txt\"\n@@ -1 +1 @@\n+x\n";
         assert!(ShownLines::parse(controls).shows("a\rb\u{1}\u{c}c\u{b}d\u{8}e\u{7}f.txt", 1));
+    }
+
+    /// An added line that reads like a `+++` header is hunk content, not a
+    /// file header: later hunks stay on the edited file.
+    #[test]
+    fn an_added_line_that_looks_like_a_header_is_content() {
+        let diff = "\
+diff --git a/f.txt b/f.txt
+--- a/f.txt
++++ b/f.txt
+@@ -1,2 +1,2 @@
+-one
++++ \"b/other.txt\"
+ two
+@@ -20 +20 @@
+-x
++y
+";
+        let shown = ShownLines::parse(diff);
+        assert!(shown.shows("f.txt", 20));
+        assert!(!shown.shows("other.txt", 20));
+        assert_eq!(shown.ranges("other.txt"), None);
     }
 
     /// A pure rename has no `+++` header, and a path of many bytes must not

@@ -563,11 +563,13 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`,
   `skill_tests/template.rs::skill_size_caps_hold`.
 - A comment off the diff is refused with every off-diff comment listed, each
-  with its shown ranges or an absent path, and a quoted path reads unquoted:
+  with its shown ranges or an absent path, and a quoted path reads unquoted, and an added line that reads like a
+  `+++` header stays hunk content:
   `pull_request_reviews.rs::a_review_posts_its_findings_by_priority_and_an_approval_is_refused`,
   `forge/pulls.rs::tests::a_quoted_path_reads_back_unquoted`,
   `forge/pulls.rs::tests::an_emptied_file_is_present_with_no_shown_lines`,
-  `forge/pulls.rs::tests::a_pure_rename_names_its_destination_and_any_path_parses`.
+  `forge/pulls.rs::tests::a_pure_rename_names_its_destination_and_any_path_parses`,
+  `forge/pulls.rs::tests::an_added_line_that_looks_like_a_header_is_content`.
 - A request of mine is no work and gets no review until the user asks; the
   ask starts the work, and the review runs on the pin and with the skills
   they picked, detached at its head, and is a comment; stopping the asking
