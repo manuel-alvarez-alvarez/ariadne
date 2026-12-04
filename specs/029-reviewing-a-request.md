@@ -542,6 +542,9 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
 - `get_diff` reads the base branch fetched from the remote, and writes no
   local branch:
   `pull_request_reviews.rs::the_diff_reads_the_base_branch_fetched_from_the_remote`.
+- Where the fetch fails, `get_diff` reads the kept tracking ref, and answers
+  409 with none:
+  `pull_request_reviews.rs::a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused`.
 - The reviewer briefing fills every placeholder it names:
   `prompts.rs::tests::the_pull_request_texts_fill_every_placeholder_they_name`.
 - The reviewer PR seat lists its eleven tools and no task or message tool,

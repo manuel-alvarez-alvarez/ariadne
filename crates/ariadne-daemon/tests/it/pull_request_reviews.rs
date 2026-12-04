@@ -916,6 +916,36 @@ async fn the_diff_reads_the_base_branch_fetched_from_the_remote() {
     );
 }
 
+/// Where the remote cannot be fetched from, the diff reads the tracking ref
+/// the checkout already holds, not the local base branch; with no tracking
+/// ref, it is refused with 409.
+#[tokio::test]
+async fn a_failed_base_fetch_reads_the_kept_tracking_ref_or_is_refused() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, head) = checkout(&h);
+    // The tracking ref sits on the request's commit, the local `main` behind it.
+    sh(
+        &path,
+        &format!("git update-ref refs/remotes/origin/main {head}"),
+    );
+    sh(&path, "mv ../widgets-origin.git ../widgets-origin.gone");
+    stub.reprogram(script(&Shown::open(&head)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+    let uri = format!("/v1/pull-requests/{id}/diff");
+
+    let (status, body) = h.send(get_as(&uri, &session.id)).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(String::from_utf8(body).unwrap(), "");
+
+    sh(&path, "git update-ref -d refs/remotes/origin/main");
+    let (status, _) = h.send(get_as(&uri, &session.id)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
 /// A review asking for changes runs the forge's review call with
 /// `REQUEST_CHANGES`, both comments led by their priorities, and is stored
 /// as my comments. An approval is refused with 400, and the forge sees no
