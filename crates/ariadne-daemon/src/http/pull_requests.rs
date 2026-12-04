@@ -1143,6 +1143,10 @@ pub(super) async fn submit_review(
             .iter()
             .filter(|c| !shown.shows(&c.path, c.line))
             .map(|c| match shown.ranges(&c.path) {
+                Some(ranges) if ranges.is_empty() => format!(
+                    "the diff shows no line {} of {}; the file has no new-side lines",
+                    c.line, c.path
+                ),
                 Some(ranges) => format!(
                     "the diff shows no line {} of {}; it shows new-side lines {ranges}",
                     c.line, c.path

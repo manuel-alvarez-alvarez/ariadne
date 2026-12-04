@@ -122,6 +122,9 @@ impl ShownLines {
                     None => header.split('\t').next().unwrap_or(header).to_string(),
                 };
                 path = header.strip_prefix("b/").map(str::to_string);
+                if let Some(path) = &path {
+                    by_path.entry(path.clone()).or_default();
+                }
                 continue;
             }
             let Some(rest) = line.strip_prefix("@@ ") else {
@@ -152,8 +155,8 @@ impl ShownLines {
     }
 
     /// The new-side ranges the diff shows of `path`, as `10-14, 41`, sorted
-    /// and merged where they touch; `None` where the diff holds no such file
-    /// or shows nothing of it.
+    /// and merged where they touch; `None` where the diff holds no such file,
+    /// and an empty string for a file that shows no new-side line.
     pub(crate) fn ranges(&self, path: &str) -> Option<String> {
         let mut hunks = self.by_path.get(path)?.clone();
         hunks.sort_unstable();
@@ -206,8 +209,13 @@ fn unquote(quoted: &str) -> String {
                     }
                     bytes.push(value as u8);
                 }
-                Some('t') => bytes.push(b'\t'),
+                Some('a') => bytes.push(0x07),
+                Some('b') => bytes.push(0x08),
+                Some('f') => bytes.push(0x0c),
                 Some('n') => bytes.push(b'\n'),
+                Some('r') => bytes.push(b'\r'),
+                Some('t') => bytes.push(b'\t'),
+                Some('v') => bytes.push(0x0b),
                 Some(other) => {
                     let mut buf = [0; 4];
                     bytes.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
@@ -492,6 +500,17 @@ new file mode 100644
 ";
         let shown = ShownLines::parse(diff);
         assert!(shown.shows("my \"odd\" \\ fé.txt", 2));
+        let controls = "+++ \"b/a\\rb\\001\\fc\\vd\\be\\af.txt\"\n@@ -1 +1 @@\n+x\n";
+        assert!(ShownLines::parse(controls).shows("a\rb\u{1}\u{c}c\u{b}d\u{8}e\u{7}f.txt", 1));
+    }
+
+    /// A file the change empties is in the diff but shows no line.
+    #[test]
+    fn an_emptied_file_is_present_with_no_shown_lines() {
+        let diff = "+++ b/empty.txt\n@@ -1,2 +0,0 @@\n-a\n-b\n";
+        let shown = ShownLines::parse(diff);
+        assert_eq!(shown.ranges("empty.txt").as_deref(), Some(""));
+        assert!(!shown.shows("empty.txt", 1));
     }
 
     /// A body a review signed reads back as its text and its marks, as a
