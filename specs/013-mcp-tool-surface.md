@@ -81,8 +81,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      `relaunch_session`, `switch_session`, `fail_task`, `retry_task` and
      `cancel_task`, `read_notes` and `write_notes`, with the routes and fields of
      042 rules 19, 45, 46a and 59.
-     Later tasks add the tools assigned to them in 042 rule 42.
-   - **orchestrator**: `get_task`, `create_task` (staffing the task with
+     It also lists `answer_question`, `route_question` and `answer_permission` (042 rules 70 to 84).
+     Later tasks add the other tools assigned to them in 042 rule 42.
+   - **orchestrator**: `answer_question` for a question routed to this session (042 rule 75), `get_task`, `create_task` (staffing the task with
      `agents`, one per column of the goal's workflow, each naming its
      `step`, its `skills` — the column's own where empty — its `model`, and
      an `effort` and a `brief` where it wants them; every agent names its

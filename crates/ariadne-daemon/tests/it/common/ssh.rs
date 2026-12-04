@@ -58,22 +58,23 @@ pub(crate) struct Run {
 }
 
 impl StubSsh {
-    /// Every run, in the order they started.
+    /// Every published run, ordered by its immutable record modification time.
     pub(crate) fn runs(&self) -> Vec<Run> {
-        let Ok(log) = std::fs::read_to_string(&self.log) else {
-            return Vec::new();
-        };
-        // A concurrent writer can leave the last record incomplete.
-        let Some(end) = log.rfind('\0') else {
-            return Vec::new();
-        };
-        log[..=end]
-            .split_terminator('\0')
+        let mut records: Vec<_> = std::fs::read_dir(&self.log)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "record"))
+            .map(|path| (std::fs::metadata(&path).unwrap().modified().unwrap(), path))
+            .collect();
+        records.sort();
+        records
+            .into_iter()
+            .map(|(_, path)| std::fs::read_to_string(path).unwrap())
             .map(|line| {
                 if let Some(fast) = line.strip_prefix('#') {
                     return fast_run(fast);
                 }
-                let run: Value = serde_json::from_str(line).unwrap();
+                let run: Value = serde_json::from_str(&line).unwrap();
                 Run {
                     pid: run["pid"].as_u64().unwrap() as u32,
                     reaper: run["reaper"].as_u64().map(|pid| pid as u32),
@@ -98,7 +99,7 @@ fn a_run_still_being_written_waits_for_its_record_terminator() {
 }
 
 /// The launcher's record holds the pid and arguments, separated by ASCII
-/// Unit Separator. Both writers end records with NUL.
+/// Unit Separator. Both writers publish their whole record by atomic rename.
 fn fast_run(line: &str) -> Run {
     let mut fields = line.split('\x1f');
     Run {
@@ -177,7 +178,7 @@ fn fast_env(script: &Value) -> Option<String> {
     set("ARIADNE_SETUP_OS", &text("os", "Linux")?);
     set("ARIADNE_SETUP_ARCH", &text("arch", "x86_64")?);
     set("ARIADNE_SETUP_SERVICE_FAIL", &text("fail_service", "")?);
-    // Only a run that names a repository goes to python then.
+    // Only repository list and registration need the Python fixture.
     let fixture = setup.contains_key("repository_fixture");
     set("repo_fixture", if fixture { "1" } else { "0" });
     let special_runtime =
@@ -195,6 +196,7 @@ fn fast_env(script: &Value) -> Option<String> {
 /// Write the stub into a directory of its own, answering from `script`.
 pub(crate) fn stub_ssh(script: Value) -> StubSsh {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("ssh-runs")).unwrap();
     let script_file = dir.path().join("ssh-script.json");
     assert!(script.is_object(), "an ssh script is an object");
     std::fs::write(&script_file, script.to_string()).unwrap();
@@ -246,7 +248,7 @@ if [ -f "$dir/ssh-fast.env" ]; then
         slow=0
         case $last in
             *--maintenance-protocol*|*"daemon maintenance"*|*"-o comm="*) slow=1;;
-            *repo*) slow=$repo_fixture;;
+            *" repo ls"*|*" repo add"*) slow=$repo_fixture;;
         esac
         case $last in
             *"bounded provide"*|*/bin/bash*)
@@ -258,8 +260,10 @@ if [ -f "$dir/ssh-fast.env" ]; then
             record=$record$separator$arg
         done
         if [ $slow = 0 ]; then
-            # Append a complete record in one write, even for multiline arguments.
-            printf '%s\000' "$record" >> "$dir/ssh-runs"
+            # Publish only complete records. Concurrent writers use separate files.
+            pending=$(mktemp "$dir/ssh-runs/pending.XXXXXXXX")
+            printf '%s' "$record" > "$pending"
+            mv "$pending" "$pending.record"
             case $last in
                 *MainPID*|*"pid = "*) echo "$service_pid"; exit 0;;
                 *"daemon status"*) printf '{"status": "ok", "pid": %s}\n' "$service_pid"; exit 0;;
@@ -310,8 +314,10 @@ if script.get("hold_reaping"):
         os._exit(0)
 threading.Thread(target=orphaned, daemon=True).start()
 
-with open(os.path.join(dir, "ssh-runs"), "a") as f:
-    f.write(json.dumps({"pid": os.getpid(), "args": args, "reaper": reaper}) + "\0")
+import tempfile
+with tempfile.NamedTemporaryFile(mode="w", dir=os.path.join(dir, "ssh-runs"), prefix="pending.", delete=False) as f:
+    json.dump({"pid": os.getpid(), "args": args, "reaper": reaper}, f)
+os.replace(f.name, f.name + ".record")
 
 def end():
     sys.stderr.write(script.get("stderr", ""))
@@ -482,3 +488,32 @@ while not until or not os.path.exists(until):
     time.sleep(0.02)
 end()
 "#;
+
+#[tokio::test]
+async fn concurrent_log_records_remain_complete_while_they_are_published() {
+    let ssh = stub_ssh(serde_json::json!({"setup":{"home":"/tmp","os":"Linux"}}));
+    let payloads: Vec<_> = (0..8)
+        .map(|i| format!("record-{i}-{}", "x".repeat(32_000)))
+        .collect();
+    let writes = futures_util::future::join_all(payloads.iter().map(|payload| async {
+        tokio::process::Command::new(&ssh.ssh)
+            .kill_on_drop(true)
+            .args(["-T", payload.as_str(), "true"])
+            .output()
+            .await
+            .unwrap()
+    }));
+    tokio::pin!(writes);
+    loop {
+        ssh.runs();
+        tokio::select! {
+            results = &mut writes => { assert!(results.iter().all(|r| r.status.success())); break; },
+            () = tokio::task::yield_now() => {},
+        }
+    }
+    let runs = ssh.runs();
+    assert_eq!(runs.len(), payloads.len());
+    for payload in &payloads {
+        assert_eq!(runs.iter().filter(|r| r.args.contains(payload)).count(), 1);
+    }
+}

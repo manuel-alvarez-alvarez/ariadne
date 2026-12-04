@@ -4,7 +4,12 @@
 //! Shells out to `git` — worktree support in libgit2/gitoxide is weak and the
 //! CLI is the canonical implementation.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
+
+static WORKTREE_REGISTRATIONS: LazyLock<Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
 
 use anyhow::{Context, Result, bail};
 use tokio::process::Command;
@@ -42,6 +47,40 @@ impl GitManager {
     }
 
     async fn git(&self, repo: &Path, args: &[&str]) -> Result<String> {
+        // Git exposes a registration directory before its commondir file exists.
+        // Serialize metadata readers and writers for this common directory only.
+        let _registration = if args.first() == Some(&"worktree") {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                .output()
+                .await?;
+            if !output.status.success() {
+                bail!(
+                    "cannot locate git common directory: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            let common = std::fs::canonicalize(String::from_utf8(output.stdout)?.trim())?;
+            let lock = {
+                let mut locks = WORKTREE_REGISTRATIONS
+                    .lock()
+                    .expect("worktree registration locks");
+                locks.retain(|_, value| value.strong_count() > 0);
+                match locks.get(&common).and_then(Weak::upgrade) {
+                    Some(lock) => lock,
+                    None => {
+                        let lock = Arc::new(tokio::sync::Mutex::new(()));
+                        locks.insert(common, Arc::downgrade(&lock));
+                        lock
+                    }
+                }
+            };
+            Some(lock.lock_owned().await)
+        } else {
+            None
+        };
         let mut command = Command::new("git");
         if args.first() == Some(&"push") {
             command.env("GIT_TERMINAL_PROMPT", "0");
@@ -665,6 +704,26 @@ mod tests {
     /// `-C`, a relative `--force/pr-example` is what `worktree_root`
     /// actually hands `add_worktree` once joined onto a task's own
     /// branch-named tail.
+    #[tokio::test]
+    async fn concurrent_worktree_registrations_share_the_repository_lock() {
+        let repo = tempfile::tempdir().unwrap();
+        init_repo(repo.path());
+        let base = GitManager.current_branch(repo.path()).await.unwrap();
+        let trees: Vec<_> = (0..8)
+            .map(|i| (repo.path().join(format!("tree-{i}")), format!("branch-{i}")))
+            .collect();
+        futures_util::future::join_all(trees.iter().map(|(path, branch)| async {
+            GitManager
+                .add_worktree(repo.path(), path, branch, &base)
+                .await
+                .unwrap();
+            assert!(path.join(".git").is_file());
+            GitManager.remove_worktree(repo.path(), path).await.unwrap();
+        }))
+        .await;
+        assert!(trees.iter().all(|(path, _)| !path.exists()));
+    }
+
     #[tokio::test]
     async fn a_worktree_path_that_looks_like_a_flag_is_still_created() {
         let repo = tempfile::tempdir().unwrap();

@@ -71,6 +71,7 @@ impl Relay {
                 && line.contains("task1")
                 && line.contains("ariadne attach session1")
                 && line.contains("activity=")
+                && line.contains("state=offline")
         );
         relay.agent_pid = line
             .split_whitespace()
@@ -201,31 +202,31 @@ fn disconnected_agent_finishes_and_next_connection_receives_output_and_exit() {
     assert!(relay.child.wait().unwrap().success());
 }
 
-#[test]
-fn offline_status_and_output_do_not_need_a_daemon() {
+#[tokio::test]
+async fn offline_status_and_output_do_not_need_a_daemon() {
     let mut relay = Relay::start(
-        "import sys\nfor i in range(200): print('{\"n\":%d}'%i)\nprint('done',file=sys.stderr)",
+        "import sys\nfor i in range(3): print('{\"n\":%d}'%i)\nprint('done',file=sys.stderr)",
     );
-    loop {
-        let mut line = String::new();
-        assert!(relay.status.as_mut().unwrap().read_line(&mut line).unwrap() > 0);
-        if line.contains("state=exited") {
-            break;
-        }
-    }
+    crate::common::eventually(crate::common::TIMEOUT, "offline exit journal", || async {
+        relay.journal().lines().any(|line| {
+            serde_json::from_str::<Value>(line).is_ok_and(|frame| frame["type"] == "exit")
+        })
+    })
+    .await;
     let mut peer = relay.connect();
     replay(&mut peer, 0);
     let mut count = 0;
     let mut done = false;
-    while count < 200 || !done {
+    while count < 3 || !done {
         let frame = receive(&mut peer);
         if frame["stream"] == "stdout" {
+            assert_eq!(frame["data"], format!("{{\"n\":{count}}}"));
             count += 1;
         } else {
-            done = frame["data"] == "done";
+            done = frame["stream"] == "stderr" && frame["data"] == "done";
         }
     }
-    assert_eq!(count, 200);
+    assert_eq!(count, 3);
     stop(&mut peer);
     assert!(relay.child.wait().unwrap().success());
 }

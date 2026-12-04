@@ -443,6 +443,24 @@ struct ListIncidents {
 struct WriteNotes {
     body: String,
 }
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct AnswerQuestion {
+    session_id: String,
+    question_id: String,
+    action: String,
+    content: Option<serde_json::Map<String, serde_json::Value>>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct RouteQuestion {
+    session_id: String,
+    question_id: String,
+    to: String,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+struct AnswerPermission {
+    session_id: String,
+    decision: String,
+}
 
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
@@ -463,6 +481,42 @@ impl AriadneMcp {
             .map_err(super::to_mcp_err)?;
         json_result(value)
     }
+    #[tool(
+        description = "Answer an open question. The orchestrator can answer only a question routed to its session."
+    )]
+    async fn answer_question(
+        &self,
+        Parameters(req): Parameters<AnswerQuestion>,
+    ) -> Result<CallToolResult, McpError> {
+        let path = format!("/v1/watchdog/questions/{}/answer", req.question_id);
+        let body = serde_json::json!({"session_id":req.session_id,"action":req.action,"content":req.content});
+        self.client
+            .send_no_content(http::Method::POST, &path, Some(&body))
+            .await
+            .map_err(to_mcp_err)?;
+        json_result(serde_json::json!({"answered":true}))
+    }
+    #[tool(description = "Route an open question to user or orchestrator.")]
+    async fn route_question(
+        &self,
+        Parameters(req): Parameters<RouteQuestion>,
+    ) -> Result<CallToolResult, McpError> {
+        let path = format!("/v1/watchdog/questions/{}/route", req.question_id);
+        let body = serde_json::json!({"session_id":req.session_id,"to":req.to});
+        json_result(self.post(&path, &body).await?)
+    }
+    #[tool(
+        description = "Answer a scored permission request with allow, deny or raise. Allow only a call that the task needs."
+    )]
+    async fn answer_permission(
+        &self,
+        Parameters(req): Parameters<AnswerPermission>,
+    ) -> Result<CallToolResult, McpError> {
+        let path = format!("/v1/watchdog/permissions/{}/answer", req.session_id);
+        let body = serde_json::json!({"decision":req.decision});
+        json_result(self.post(&path, &body).await?)
+    }
+
     #[tool(
         description = "List watchdog incidents. Omit state for rows that are not closed. Use all for every row."
     )]
@@ -3029,6 +3083,27 @@ mod tests {
         }))
         .await
         .unwrap();
+        mcp.answer_question(Parameters(AnswerQuestion {
+            session_id: "session".into(),
+            question_id: "question".into(),
+            action: "decline".into(),
+            content: None,
+        }))
+        .await
+        .unwrap();
+        mcp.route_question(Parameters(RouteQuestion {
+            session_id: "session".into(),
+            question_id: "question".into(),
+            to: "orchestrator".into(),
+        }))
+        .await
+        .unwrap();
+        mcp.answer_permission(Parameters(AnswerPermission {
+            session_id: "session".into(),
+            decision: "deny".into(),
+        }))
+        .await
+        .unwrap();
         let seen = seen.lock().unwrap();
         let paths: Vec<_> = seen.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(
@@ -3043,7 +3118,10 @@ mod tests {
                 "/v1/watchdog/sessions/session/switch",
                 "/v1/watchdog/tasks/task/fail",
                 "/v1/watchdog/tasks/task/retry",
-                "/v1/watchdog/tasks/task/cancel"
+                "/v1/watchdog/tasks/task/cancel",
+                "/v1/watchdog/questions/question/answer",
+                "/v1/watchdog/questions/question/route",
+                "/v1/watchdog/permissions/session/answer"
             ]
         );
         assert_eq!(

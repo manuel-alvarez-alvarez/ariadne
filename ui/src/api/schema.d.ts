@@ -38,6 +38,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/acp-agents/{id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxy one agent's configured or registry icon image.
+         * @description The desktop webview's `img-src` allows no arbitrary external hosts so
+         *     untrusted Markdown cannot load remote images. This route fetches only
+         *     the URL recorded for a known agent in the registry, verifies that the
+         *     upstream answers with an `image/*` content type within a size ceiling,
+         *     and serves the bytes isolated with a sandbox CSP and `nosniff`.
+         */
+        get: operations["acp-agents_icon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents": {
         parameters: {
             query?: never;
@@ -3324,6 +3348,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/watchdog/permissions/{session_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_permission"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/questions/{question_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_answer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/questions/{question_id}/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_route"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/watchdog/sessions/{id}": {
         parameters: {
             query?: never;
@@ -3526,8 +3598,9 @@ export interface components {
             /** @description One flag for every optional capability that is absent. */
             degraded: components["schemas"]["AcpDegradation"][];
             /**
-             * @description The URL of the agent's icon in the ACP registry. Null for an agent
-             *     without one, such as an `[[acp_agents]]` config entry.
+             * @description The URL of the agent's icon: set on the `[[acp_agents]]` config entry,
+             *     else taken from the ACP registry index for its id, or null where
+             *     neither names one.
              */
             icon?: string | null;
             /** @description Stable id used as the model-id prefix. */
@@ -3774,6 +3847,14 @@ export interface components {
         AnswerQuestionRequest: {
             action: components["schemas"]["QuestionAction"];
             content?: Record<string, never> | null;
+        };
+        AnswerRequest: {
+            action: components["schemas"]["QuestionAction"];
+            content?: {
+                [key: string]: unknown;
+            } | null;
+            incident_id?: string | null;
+            session_id: string;
         };
         /**
          * @description Body of
@@ -5512,6 +5593,10 @@ export interface components {
             risk_tags?: string[] | null;
             session_id: unknown;
         };
+        PermissionRequest: {
+            decision: string;
+            incident_id?: string | null;
+        };
         /** @enum {string} */
         PermissionState: "pending" | "answered" | "cancelled";
         /** @description A permission the agent asked for a tool call. */
@@ -5582,6 +5667,8 @@ export interface components {
         /** @description An agent command, keyed by its stable registry identifier. */
         PortableAgentDto: {
             command: string[];
+            /** @description Optional icon URL configured on the agent. */
+            icon?: string | null;
             id: string;
         };
         /** @description Settings shared between machines. Worker locations never enter this payload. */
@@ -6019,6 +6106,11 @@ export interface components {
             priority: string;
             /** @description A short title of the defect; the comment opens on `[P0] Title`. */
             title?: string;
+        };
+        RouteRequest: {
+            incident_id?: string | null;
+            session_id: string;
+            to: string;
         };
         /**
          * @description A run of steps: the tool calls, thoughts, subagents, permissions, notes,
@@ -7358,6 +7450,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AcpAgentDto"][];
                 };
+            };
+        };
+    };
+    "acp-agents_icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description the agent's registry id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description the agent's icon image bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the agent's icon URL is not HTTP or HTTPS */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description agent or icon not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description upstream icon fetch failed or returned a non-image */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -11930,6 +12064,133 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_permission: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PermissionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_answer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

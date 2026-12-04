@@ -249,6 +249,8 @@ impl Drop for RelayProcess {
 }
 
 struct Inner {
+    permission_registration_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+
     places: Option<Places>,
     store: Store,
     timeouts: Timeouts,
@@ -803,8 +805,9 @@ struct RunningAgent {
     /// every untold piece of news again, and one already queued here is not
     /// queued twice.
     queued_messages: HashSet<String>,
+    permission_answer_order: Arc<tokio::sync::Mutex<()>>,
     /// The reply channel while the agent waits on one permission request.
-    permission: Arc<Mutex<Option<oneshot::Sender<String>>>>,
+    permission: Arc<Mutex<Option<PendingPermission>>>,
     /// The questions the agent asks the user and waits on (021).
     questions: Questions,
     /// The turn in flight, shared with the driver that fills it.
@@ -894,7 +897,7 @@ struct DriverIo {
     stdout: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
     relay: Option<RelayProcess>,
     outbound: Outbound,
-    permission: Arc<Mutex<Option<oneshot::Sender<String>>>>,
+    permission: Arc<Mutex<Option<PendingPermission>>>,
     questions: Questions,
     turn: Arc<tokio::sync::Mutex<Turn>>,
     task_id: Option<String>,
@@ -933,6 +936,7 @@ impl AcpRuntime {
                 scheduler: OnceLock::new(),
                 consoles: Mutex::new(HashMap::new()),
                 ai_permissions: None,
+                permission_registration_pause: Mutex::new(None),
                 exhausted_patterns: crate::config::default_exhausted_patterns(),
                 portable_config: None,
                 failure_diagnosis: None,
@@ -1615,9 +1619,12 @@ impl AcpRuntime {
             (agent.prompts.clone(), agent.permission.clone())
         };
         if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
-            return reply.send(text).map_err(|_| {
-                anyhow!("the ACP agent for session {session_id} is no longer waiting")
-            });
+            return reply
+                .reply
+                .send(PermissionAnswer::Console(text))
+                .map_err(|_| {
+                    anyhow!("the ACP agent for session {session_id} is no longer waiting")
+                });
         }
         prompts
             .send(Prompt {
@@ -1639,6 +1646,64 @@ impl AcpRuntime {
                 .lock()
                 .expect("ACP permission lock")
                 .is_some()
+        })
+    }
+
+    pub(crate) async fn permission_answer_guard(
+        &self,
+        session_id: &str,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let order = {
+            let running = self.inner.running.lock().expect("acp registry lock");
+            running
+                .get(session_id)
+                .map(|agent| agent.permission_answer_order.clone())
+        }?;
+        Some(order.lock_owned().await)
+    }
+
+    /// Test support: pause one registration after its ownership read, before binding.
+    #[doc(hidden)]
+    pub fn pause_permission_registration_for_test(
+        &self,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, arrival) = oneshot::channel();
+        let (resume, released) = oneshot::channel();
+        *self
+            .inner
+            .permission_registration_pause
+            .lock()
+            .expect("permission registration pause") = Some((entered, released));
+        (arrival, resume)
+    }
+
+    /// Answer through a typed channel, so console text cannot name the watchdog as actor.
+    pub(crate) fn watchdog_permission_incident(&self, session_id: &str) -> Option<String> {
+        let running = self.inner.running.lock().expect("acp registry lock");
+        let agent = running.get(session_id)?;
+        let slot = agent.permission.lock().expect("ACP permission lock");
+        slot.as_ref()?.incident_id.clone()
+    }
+
+    pub(crate) fn answer_watchdog_permission(
+        &self,
+        session_id: &str,
+        incident_id: &str,
+        decision: &str,
+    ) -> bool {
+        let running = self.inner.running.lock().expect("acp registry lock");
+        let Some(agent) = running.get(session_id) else {
+            return false;
+        };
+        let mut slot = agent.permission.lock().expect("ACP permission lock");
+        if slot.as_ref().and_then(|s| s.incident_id.as_deref()) != Some(incident_id) {
+            return false;
+        }
+        slot.take().is_some_and(|sender| {
+            sender
+                .reply
+                .send(PermissionAnswer::Watchdog(decision.into()))
+                .is_ok()
         })
     }
 
@@ -1682,6 +1747,25 @@ impl AcpRuntime {
             .is_some_and(|agent| !agent.questions.is_empty())
     }
 
+    /// Serialize tool and console answers while their durable decisions are written.
+    pub(crate) async fn question_answer_guard(
+        &self,
+        session_id: &str,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let questions = {
+            let running = self.inner.running.lock().expect("acp registry lock");
+            running.get(session_id).map(|agent| agent.questions.clone())
+        }?;
+        Some(questions.asking().await)
+    }
+
+    pub(crate) fn has_question(&self, session_id: &str, question_id: &str) -> bool {
+        let running = self.inner.running.lock().expect("acp registry lock");
+        running
+            .get(session_id)
+            .is_some_and(|agent| agent.questions.list().iter().any(|q| q.id == question_id))
+    }
+
     /// Give the agent the person's answer to one open question.
     pub(crate) fn answer_question(
         &self,
@@ -1689,6 +1773,17 @@ impl AcpRuntime {
         question_id: &str,
         result: Value,
     ) -> crate::acp_questions::Answered {
+        self.answer_question_as(session_id, question_id, result, "user")
+    }
+
+    pub(crate) fn answer_question_as(
+        &self,
+        session_id: &str,
+        question_id: &str,
+        mut result: Value,
+        by: &str,
+    ) -> crate::acp_questions::Answered {
+        result["_closed_by"] = json!(by);
         let questions = {
             let running = self.inner.running.lock().expect("acp registry lock");
             match running.get(session_id) {
@@ -1973,6 +2068,7 @@ impl AcpRuntime {
             .insert(
                 launch.session_id.clone(),
                 RunningAgent {
+                    permission_answer_order: Arc::default(),
                     persistent: relay.is_some(),
                     driver: None,
                     launch_id: launch.launch_id.clone(),
@@ -2376,6 +2472,7 @@ impl AcpRuntime {
                 home: std::env::var("HOME").unwrap_or_default(),
             },
             branch: self.branch_of(&launch.session_id),
+            permission_order: Arc::new(tokio::sync::Mutex::new(())),
             pending_permission: permission.clone(),
             questions: io.questions.clone(),
             reports: io.reports.clone(),
@@ -2413,7 +2510,7 @@ impl AcpRuntime {
                     agent_client_protocol::on_receive_notification!(),
                 )
                 .on_receive_request(
-                    async |request: RawPermissionRequest, responder, _cx| {
+                    async |request: RawPermissionRequest, responder, cx| {
                         let mut incoming = incoming.clone();
                         incoming.sink.effect = effects.as_ref().and_then(|effects| {
                             effects.take("session/request_permission", &request.0)
@@ -2424,13 +2521,35 @@ impl AcpRuntime {
                         let cached = recovery
                             .as_ref()
                             .and_then(|history| history.answered_permissions.get(&key));
-                        let answer = if let Some(answer) = cached {
-                            incoming.end_text().await;
-                            answer.clone()
-                        } else {
-                            incoming.handle_permission(&request.0).await?
-                        };
-                        responder.respond(answer)
+                        let cached = cached.cloned();
+                        if incoming.permission_mode != PermissionMode::Ai
+                            || !incoming
+                                .sink
+                                .runtime
+                                .inner
+                                .store
+                                .watchdog_setting()
+                                .await
+                                .map_err(anyhow::Error::from)?
+                                .enabled
+                        {
+                            let answer = if let Some(answer) = cached {
+                                incoming.end_text().await;
+                                answer
+                            } else {
+                                incoming.handle_permission(&request.0, &key).await?
+                            };
+                            return responder.respond(answer);
+                        }
+                        cx.spawn(async move {
+                            let answer = if let Some(answer) = cached {
+                                incoming.end_text().await;
+                                answer
+                            } else {
+                                incoming.handle_permission(&request.0, &key).await?
+                            };
+                            responder.respond(answer)
+                        })
                     },
                     agent_client_protocol::on_receive_request!(),
                 )
@@ -2688,6 +2807,11 @@ impl AcpRuntime {
         turn.lock().await.available_commands = None;
         // A question still open has nobody left to answer it.
         for question in questions.drain() {
+            let _ = self
+                .inner
+                .store
+                .close_watchdog_incidents(&format!("question:{}", question.id), "cause_ended", None)
+                .await;
             sink.emit(
                 QUESTION_RESOLVED_EVENT,
                 json!({
@@ -2698,6 +2822,23 @@ impl AcpRuntime {
                 }),
             )
             .await;
+        }
+        if let Ok(rows) = self
+            .inner
+            .store
+            .watchdog_incidents(None, Some("permission"), i64::MAX)
+            .await
+        {
+            for row in rows
+                .into_iter()
+                .filter(|r| r.subject["id"] == launch.session_id)
+            {
+                let _ = self
+                    .inner
+                    .store
+                    .close_watchdog_incidents(&row.fold_key, "cause_ended", None)
+                    .await;
+            }
         }
         sink.emit(
             "session_end",
@@ -2801,7 +2942,7 @@ fn exhausted_reason(message: &str, data: Option<&Value>, patterns: &[String]) ->
 /// What a killed driver needs to let its running turn end the ACP way.
 struct TurnEnding<'a> {
     turn: &'a tokio::sync::Mutex<Turn>,
-    permission: &'a Mutex<Option<oneshot::Sender<String>>>,
+    permission: &'a Mutex<Option<PendingPermission>>,
     outbound: &'a Outbound,
     closing: &'a AtomicBool,
     turn_ended: &'a Notify,
@@ -2865,6 +3006,17 @@ struct RawPermissionRequest(Value);
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonRpcRequest)]
 #[request(method = "elicitation/create", response = Value)]
 struct RawElicitationRequest(Value);
+
+/// Keep the decision actor separate from console text.
+struct PendingPermission {
+    reply: oneshot::Sender<PermissionAnswer>,
+    incident_id: Option<String>,
+}
+
+enum PermissionAnswer {
+    Console(String),
+    Watchdog(String),
+}
 
 /// A question the driver holds open, or the result it already has.
 enum AskedQuestion {
@@ -3232,7 +3384,8 @@ struct RuntimeIncoming {
     key_facts: Facts,
     /// The session's branch, which can change while it runs.
     branch: SessionBranch,
-    pending_permission: Arc<Mutex<Option<oneshot::Sender<String>>>>,
+    permission_order: Arc<tokio::sync::Mutex<()>>,
+    pending_permission: Arc<Mutex<Option<PendingPermission>>>,
     questions: Questions,
     reports: Followers,
     /// The children the agent announced this launch.
@@ -3736,6 +3889,19 @@ impl RuntimeIncoming {
         {
             self.questions.settle(asked);
         }
+        if let Ok(rows) = self
+            .sink
+            .runtime
+            .inner
+            .store
+            .watchdog_incidents(Some("all"), Some("question"), i64::MAX)
+            .await
+            && let Some(row) = rows.into_iter().find(|r| {
+                r.fold_key == format!("question:{id}") && r.evidence.get("answer").is_some()
+            })
+        {
+            self.questions.answer(&id, row.evidence["answer"].clone());
+        }
         AskedQuestion::Open {
             id,
             agent_session,
@@ -3760,7 +3926,13 @@ impl RuntimeIncoming {
         };
         let (result, by) = tokio::select! {
             answer = reply => match answer {
-                Ok(result) => (result, "user"),
+                Ok(mut result) => {
+                    let by = result.as_object_mut().and_then(|o| o.remove("_closed_by"));
+                    let by = match by.as_ref().and_then(Value::as_str) {
+                        Some("watchdog") => "watchdog", Some("orchestrator") => "orchestrator", _ => "user",
+                    };
+                    (result, by)
+                },
                 // The session ends: nobody is left to answer.
                 Err(_) => (json!({"action": "cancel"}), "session"),
             },
@@ -3778,13 +3950,41 @@ impl RuntimeIncoming {
         if let Some(content) = result.get("content") {
             payload["content"] = content.clone();
         }
+        let _ = self
+            .sink
+            .runtime
+            .inner
+            .store
+            .close_watchdog_incidents(
+                &format!("question:{id}"),
+                if by == "session" {
+                    "cause_ended"
+                } else {
+                    "answered"
+                },
+                if by == "session" { None } else { Some(by) },
+            )
+            .await;
         self.sink.emit(QUESTION_RESOLVED_EVENT, payload).await;
         result
     }
 
     /// Answer one `session/request_permission`, with the params the agent
     /// sent and the result the daemon replies — the connection wraps it.
-    async fn handle_permission(&mut self, params: &Value) -> Result<Value> {
+    async fn handle_permission(&self, params: &Value, request_id: &str) -> Result<Value> {
+        let _order = self.permission_order.lock().await;
+        let watchdog_key = format!(
+            "permission:{}",
+            crate::acp_questions::question_id(&self.sink.launch_id, request_id)
+        );
+        let store = &self.sink.runtime.inner.store;
+        store.backstop_watchdog_incidents().await?;
+        let previous_incident = store
+            .watchdog_incidents(Some("all"), Some("permission"), i64::MAX)
+            .await?
+            .into_iter()
+            .find(|row| row.fold_key == watchdog_key);
+
         let requested_at = Instant::now();
         let session_id = params.get("sessionId").cloned().unwrap_or(Value::Null);
         let mut payload = tagged(
@@ -3995,22 +4195,149 @@ impl RuntimeIncoming {
             payload[key] = value;
         }
         let receiver = waiting.then(|| self.begin_permission());
+        let watchdog_candidate = waiting
+            && learned.is_none()
+            && matches!(
+                &ai_permissions_decision,
+                Some(Decision::Ask { score, derived }) if score.danger > score.allow_threshold && score.danger < score.deny_threshold && derived.cap.is_none()
+            );
+        let enabled = store.watchdog_setting().await?.enabled;
+        let mut watchdog_incident = if let Some(previous) = previous_incident {
+            Some(store.watchdog_incident(&previous.id).await?)
+        } else if watchdog_candidate && enabled {
+            store.observe_watchdog_incident("permission",
+                &json!({"type":"session","id":self.sink.session_id,"label":self.sink.session_id}),
+                &watchdog_key, &json!({"tool":signature.tool_name,
+                    "input":crate::agents::prompts::fence(&params["toolCall"].to_string()),
+                    "score":danger,"allow_threshold":allow_threshold,"deny_threshold":deny_threshold})).await?
+        } else {
+            None
+        };
+        if waiting
+            && (!watchdog_candidate || !enabled)
+            && let Some(row) = &watchdog_incident
+            && row.state != "closed"
+            && row.disposition.is_none()
+        {
+            watchdog_incident = Some(
+                match store
+                    .decide_watchdog_incident(&row.id, "raised", None, None)
+                    .await
+                {
+                    Ok(current) => current,
+                    // Maintenance or switch-off can win after our read. Keep its ownership.
+                    Err(ariadne_store::StoreError::Conflict(_)) => {
+                        store.watchdog_incident(&row.id).await?
+                    }
+                    Err(error) => return Err(error.into()),
+                },
+            );
+        }
+        let guarded = enabled
+            && watchdog_candidate
+            && watchdog_incident.as_ref().is_some_and(|r| {
+                matches!(r.state.as_str(), "open" | "told") && r.disposition.is_none()
+            });
+        let durable_answer = enabled
+            && watchdog_candidate
+            && watchdog_incident
+                .as_ref()
+                .is_some_and(|r| r.evidence["answer"].is_string());
+        let pause = self
+            .sink
+            .runtime
+            .inner
+            .permission_registration_pause
+            .lock()
+            .expect("permission registration pause")
+            .take();
+        if let Some((entered, released)) = pause {
+            let _ = entered.send(());
+            let _ = released.await;
+        }
+        if (guarded || durable_answer)
+            && let Some(row) = &watchdog_incident
+            && let Some(slot) = self
+                .pending_permission
+                .lock()
+                .expect("ACP permission lock")
+                .as_mut()
+        {
+            slot.incident_id = Some(row.id.clone());
+        }
+        // Publish the binding first. A switch-off either delivers to that binding,
+        // or this recheck observes its earlier transfer and restores the user.
+        let current_enabled = store.watchdog_setting().await?.enabled;
+        if let Some(row) = &watchdog_incident {
+            watchdog_incident = Some(store.watchdog_incident(&row.id).await?);
+        }
+        let guarded = current_enabled
+            && watchdog_candidate
+            && watchdog_incident.as_ref().is_some_and(|r| {
+                matches!(r.state.as_str(), "open" | "told") && r.disposition.is_none()
+            });
+        let durable_answer = current_enabled
+            && watchdog_candidate
+            && watchdog_incident
+                .as_ref()
+                .is_some_and(|r| r.evidence["answer"].is_string());
+        if !guarded && !durable_answer {
+            if let Some(slot) = self
+                .pending_permission
+                .lock()
+                .expect("ACP permission lock")
+                .as_mut()
+            {
+                slot.incident_id = None;
+            }
+        } else if durable_answer
+            && let Some(row) = &watchdog_incident
+            && let Some(decision) = row.evidence["answer"].as_str()
+        {
+            self.sink
+                .runtime
+                .answer_watchdog_permission(&self.sink.session_id, &row.id, decision);
+        }
+        payload["watchdog_waiting"] = json!(guarded);
         payload["waiting"] = json!(waiting);
         self.end_text().await;
         self.sink.emit("permission_request", payload.clone()).await;
+        if waiting && !guarded && !durable_answer {
+            store
+                .set_session_attention(
+                    &self.sink.session_id,
+                    ariadne_core::AttentionReason::WaitingPermission,
+                )
+                .await?;
+        }
         let (selected, decided_by, console_choice) = match receiver {
             Some(receiver) => {
-                let choice = self.wait_for_permission(&payload, receiver).await?;
-                let selected = if remembers {
-                    match choice.as_deref() {
-                        Some("once" | "command" | "family") => allowing_agent_option(params),
-                        Some("reject") => console_rejecting_option(params),
+                let answer = self
+                    .wait_for_watchdog_or_console(receiver, watchdog_incident.as_ref())
+                    .await?;
+                if let PermissionAnswer::Watchdog(decision) = answer {
+                    let selected = match decision.as_str() {
+                        "allow" => allowing_agent_option(params),
+                        "deny" => console_rejecting_option(params),
                         _ => None,
-                    }
+                    };
+                    (selected, "watchdog", None)
                 } else {
-                    choice.clone()
-                };
-                (selected, "console", choice)
+                    let PermissionAnswer::Console(answer) = answer else {
+                        unreachable!()
+                    };
+                    let choice = permission_option(&payload, &answer);
+                    let selected = if remembers {
+                        match choice.as_deref() {
+                            Some("once" | "command" | "family") => allowing_agent_option(params),
+                            Some("reject") => console_rejecting_option(params),
+                            _ => None,
+                        }
+                    } else {
+                        choice.clone()
+                    };
+                    (selected, "console", choice)
+                }
             }
             None if ai_permissions_selection.is_some() => (ai_permissions_selection, "ai", None),
             None if learned.is_some() => (allowing_agent_option(params), "learned", None),
@@ -4120,6 +4447,22 @@ impl RuntimeIncoming {
             metric_tool_name_of(&params["toolCall"]),
             requested_at.elapsed().as_secs_f64(),
         );
+        if watchdog_incident.is_some() {
+            self.sink
+                .runtime
+                .inner
+                .store
+                .close_watchdog_incidents(
+                    &watchdog_key,
+                    "answered",
+                    Some(if decided_by == "watchdog" {
+                        "watchdog"
+                    } else {
+                        "user"
+                    }),
+                )
+                .await?;
+        }
         self.sink.emit("permission.replied", json!(reply)).await;
         Ok(json!({"outcome": outcome}))
     }
@@ -4286,22 +4629,68 @@ impl RuntimeIncoming {
 
     /// Make the input path answer the permission request now visible to the
     /// console. There is one outstanding ACP request per session.
-    fn begin_permission(&self) -> oneshot::Receiver<String> {
+    fn begin_permission(&self) -> oneshot::Receiver<PermissionAnswer> {
         let (sender, receiver) = oneshot::channel();
-        *self.pending_permission.lock().expect("ACP permission lock") = Some(sender);
+        *self.pending_permission.lock().expect("ACP permission lock") = Some(PendingPermission {
+            reply: sender,
+            incident_id: None,
+        });
         receiver
     }
 
-    /// Wait for the console answer after its request was published.
-    async fn wait_for_permission(
+    /// The deadline returns ownership to the console without ending the agent request.
+    async fn wait_for_watchdog_or_console(
         &self,
-        choices: &Value,
-        receiver: oneshot::Receiver<String>,
-    ) -> Result<Option<String>> {
-        let answer = receiver
-            .await
-            .map_err(|_| anyhow!("ACP permission answer channel closed"))?;
-        Ok(permission_option(choices, &answer))
+        mut receiver: oneshot::Receiver<PermissionAnswer>,
+        incident: Option<&ariadne_store::WatchdogIncident>,
+    ) -> Result<PermissionAnswer> {
+        let store = &self.sink.runtime.inner.store;
+        let mut guarded = self
+            .sink
+            .runtime
+            .watchdog_permission_incident(&self.sink.session_id)
+            .is_some();
+        let remaining = incident
+            .and_then(|r| chrono::DateTime::parse_from_rfc3339(&r.deadline_at).ok())
+            .map(|at| {
+                (at.with_timezone(&chrono::Utc) - chrono::Utc::now())
+                    .to_std()
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let timer =
+            tokio::time::sleep(remaining.min(self.sink.runtime.inner.timeouts.watchdog_permission));
+        tokio::pin!(timer);
+        loop {
+            let answer = tokio::select! {
+                answer = &mut receiver => answer.map_err(|_| anyhow!("ACP permission answer channel closed"))?,
+                () = &mut timer, if guarded => PermissionAnswer::Watchdog("timeout".into()),
+            };
+            if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "raise" || s == "timeout") {
+                receiver = self.begin_permission();
+                guarded = false;
+                if let Some(row) = incident {
+                    if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "timeout") {
+                        store.backstop_watchdog_incidents().await?;
+                    }
+                    let current = store.watchdog_incident(&row.id).await?;
+                    if current.state != "closed" && current.disposition.is_none() {
+                        match store.decide_watchdog_incident(&row.id, if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "timeout") {"backstop"} else {"raised"}, None, None).await {
+                            Ok(_) | Err(ariadne_store::StoreError::Conflict(_)) => {},
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                }
+                store
+                    .set_session_attention(
+                        &self.sink.session_id,
+                        ariadne_core::AttentionReason::WaitingPermission,
+                    )
+                    .await?;
+                continue;
+            }
+            return Ok(answer);
+        }
     }
 }
 

@@ -15,6 +15,7 @@
 pub(crate) mod auto_switch;
 mod coalesce;
 pub(crate) mod goals;
+mod incidents;
 mod pull_requests;
 mod quiet;
 mod sweeps;
@@ -65,6 +66,8 @@ pub enum SchedEvent {
     FullReconcile,
     /// Test support: reconcile every row with this retry clock.
     FullReconcileAt(Instant),
+    /// Test support: make goal-done repeats due on the next reconciliation.
+    GoalDoneRepeatDueForTest,
     /// Test support: answered the moment this event is dequeued, which is
     /// only once every event sent before it has been reconciled to
     /// completion — the loop below awaits each one fully before it asks the
@@ -323,6 +326,7 @@ impl Scheduler {
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
             SchedEvent::FullReconcile => self.reconcile_all().await,
             SchedEvent::FullReconcileAt(now) => self.reconcile_all_at(now).await,
+            SchedEvent::GoalDoneRepeatDueForTest => self.goal_done_repeat = Duration::ZERO,
             SchedEvent::SessionEvent(id) => {
                 if wakes.wake(&id, tokio::time::Instant::now()) {
                     self.reconcile_session(&id).await;
@@ -528,6 +532,9 @@ impl Scheduler {
         if let Err(error) = self.store.maintain_watchdog_incidents().await {
             tracing::warn!(%error,"cannot maintain watchdog incidents");
         }
+        if let Err(error) = self.watchdog_failure_sweep().await {
+            tracing::warn!(%error, "cannot sweep watchdog failures");
+        }
         self.exhausted_sweep().await;
         self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;
@@ -608,6 +615,13 @@ impl Scheduler {
         let Ok(session) = self.store.get_session(session_id).await else {
             return;
         };
+        if let Err(error) = self.observe_session_failure(&session).await {
+            warn!(%error, "cannot record the session incident");
+        }
+        let _ = self.close_scheduler_incidents(Some(&session.id)).await;
+        if let Some(task) = &session.task_id {
+            let _ = self.close_scheduler_incidents(Some(task)).await;
+        }
         if self.launcher.acp.is_user_resumed(&session.id) {
             return;
         }

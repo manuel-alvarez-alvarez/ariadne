@@ -56,6 +56,41 @@
         }
       }
     },
+    "/v1/acp-agents/{id}/icon": {
+      "get": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "Proxy one agent's configured or registry icon image.",
+        "description": "The desktop webview's `img-src` allows no arbitrary external hosts so\nuntrusted Markdown cannot load remote images. This route fetches only\nthe URL recorded for a known agent in the registry, verifies that the\nupstream answers with an `image/*` content type within a size ceiling,\nand serves the bytes isolated with a sandbox CSP and `nosniff`.",
+        "operationId": "icon",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "the agent's registry id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the agent's icon image bytes"
+          },
+          "400": {
+            "description": "the agent's icon URL is not HTTP or HTTPS"
+          },
+          "404": {
+            "description": "agent or icon not found"
+          },
+          "502": {
+            "description": "upstream icon fetch failed or returned a non-image"
+          }
+        }
+      }
+    },
     "/v1/agents": {
       "get": {
         "tags": [
@@ -6380,6 +6415,124 @@
         }
       }
     },
+    "/v1/watchdog/permissions/{session_id}/answer": {
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "permission",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/watchdog/questions/{question_id}/answer": {
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "answer",
+        "parameters": [
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/watchdog/questions/{question_id}/route": {
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "route",
+        "parameters": [
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/watchdog/sessions/{id}": {
       "get": {
         "tags": [
@@ -6922,7 +7075,7 @@
               "string",
               "null"
             ],
-            "description": "The URL of the agent's icon in the ACP registry. Null for an agent\nwithout one, such as an `[[acp_agents]]` config entry."
+            "description": "The URL of the agent's icon: set on the `[[acp_agents]]` config entry,\nelse taken from the ACP registry index for its id, or null where\nneither names one."
           },
           "id": {
             "type": "string",
@@ -7406,6 +7559,38 @@
               "object",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AnswerRequest": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/QuestionAction"
+          },
+          "content": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -12064,6 +12249,24 @@
           "session_id": {}
         }
       },
+      "PermissionRequest": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "PermissionState": {
         "type": "string",
         "enum": [
@@ -12336,6 +12539,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional icon URL configured on the agent."
           },
           "id": {
             "type": "string"
@@ -13433,6 +13643,28 @@
           "title": {
             "type": "string",
             "description": "A short title of the defect; the comment opens on `[P0] Title`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RouteRequest": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "to"
+        ],
+        "properties": {
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
           }
         },
         "additionalProperties": false
