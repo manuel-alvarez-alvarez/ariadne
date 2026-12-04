@@ -171,12 +171,13 @@ pub fn review_round(pull: &PullRequest, reason: &str) -> News {
     }
 }
 
-/// Replies from the other side in threads that contain a review finding.
+/// Replies from the other side in open threads that contain a review finding.
 pub fn review_replies(pull: &PullRequest, comments: &[PullRequestComment]) -> News {
     let ids: Vec<String> = comments
         .iter()
         .filter(|c| {
             !c.from_review
+                && !c.resolved
                 && c.told_at.is_none()
                 && c.thread_id != super::pulls::CONVERSATION
                 && comments.iter().any(|finding| {
@@ -503,6 +504,17 @@ mod tests {
         );
         assert_eq!(news.comment_ids, ["2"]);
         assert!(news.lines[0].starts_with("- Review again: thread reply."));
+    }
+
+    #[test]
+    fn a_reply_in_a_resolved_thread_is_no_round_news() {
+        let mut finding = comment("1", "owned", "me", true);
+        let mut reply = comment("2", "owned", "other", false);
+        finding.resolved = true;
+        reply.resolved = true;
+        let news = review_replies(&pull(), &[finding, reply]);
+        assert!(news.is_empty());
+        assert!(news.comment_ids.is_empty());
     }
 
     #[test]

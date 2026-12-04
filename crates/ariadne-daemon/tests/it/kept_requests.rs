@@ -715,6 +715,115 @@ async fn the_pr_agent_replies_and_reports_and_no_other_session_may() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
+/// What the stub forge answers once the request moved to the head `def`.
+fn moved_to_def(script: &Value) -> Value {
+    serde_json::from_str(&script.to_string().replace("abc", "def")).unwrap()
+}
+
+/// A router over the harness's state whose scheduler channel the test holds,
+/// so the test sees which wakes a route sends and in what state it sends them.
+fn router_with_own_scheduler(
+    h: &Harness,
+) -> (
+    axum::Router,
+    tokio::sync::mpsc::UnboundedReceiver<SchedEvent>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = h.state.clone();
+    state.sched_tx = Some(tx);
+    (ariadne_daemon::http::router(state), rx)
+}
+
+/// A keeping agent's reply refreshes the request off the forge before the
+/// scheduler hears of it, so a push the poll has not read yet is never judged
+/// on the stale head (029 rule 8a).
+#[tokio::test]
+async fn a_keepers_reply_reads_the_request_again_before_it_wakes_the_scheduler() {
+    let comments = [review_comment(101, "alice", None, "2026-10-02T00:00:00Z")];
+    let before = script("OPEN", &comments, json!([]));
+    let Kept {
+        h, stub, agent, id, ..
+    } = kept_request(before.clone()).await;
+    settle_request_fetches(&h, &stub).await;
+    let comment_id = h
+        .get::<Vec<Value>>(&format!("/v1/pull-requests/{id}/comments"))
+        .await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(h.launcher.live.get(&id).unwrap().pull.head_sha, "abc");
+    stub.reprogram(moved_to_def(&before));
+    let (router, mut woken) = router_with_own_scheduler(&h);
+    let response = router
+        .oneshot(as_session(
+            &format!("/v1/pull-requests/{id}/comments/{comment_id}/reply"),
+            &agent.id,
+            json!({"body": "Renamed it."}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let event = tokio::time::timeout(TIMEOUT, woken.recv())
+        .await
+        .expect("the reply wakes the scheduler")
+        .unwrap();
+    assert!(matches!(event, SchedEvent::PullRequestChanged(ref pull) if *pull == id));
+    assert_eq!(
+        h.launcher.live.get(&id).unwrap().pull.head_sha,
+        "def",
+        "the wake comes after the read of the pushed head"
+    );
+}
+
+/// A reply whose refresh fails still posts: it answers 201 and wakes the
+/// forge poll, which reads the request on its own, but it never wakes the
+/// scheduler on the stale head (029 rule 8a).
+#[tokio::test]
+async fn a_keepers_reply_whose_read_fails_wakes_the_poll_and_not_the_scheduler() {
+    let comments = [review_comment(101, "alice", None, "2026-10-02T00:00:00Z")];
+    let before = script("OPEN", &comments, json!([]));
+    let Kept {
+        h, stub, agent, id, ..
+    } = kept_request(before.clone()).await;
+    settle_request_fetches(&h, &stub).await;
+    let comment_id = h
+        .get::<Vec<Value>>(&format!("/v1/pull-requests/{id}/comments"))
+        .await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut failing = before;
+    for entry in failing.as_array_mut().unwrap() {
+        if entry["args"] == json!(["pr", "view"]) {
+            entry["exit"] = json!(1);
+            entry["stdout"] = json!("boom");
+        }
+    }
+    stub.reprogram(failing);
+    let fetches = stub.started_fetches();
+    let (router, mut woken) = router_with_own_scheduler(&h);
+    let response = router
+        .oneshot(as_session(
+            &format!("/v1/pull-requests/{id}/comments/{comment_id}/reply"),
+            &agent.id,
+            json!({"body": "Renamed it."}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    eventually(TIMEOUT, "the reply to wake the forge poll", async || {
+        stub.started_fetches() > fetches
+    })
+    .await;
+    assert_quiet(async || {
+        assert!(
+            woken.try_recv().is_err(),
+            "a failed read leaves the scheduler unwoken"
+        );
+    })
+    .await;
+}
+
 /// The task's `pr` agent escalates a disputed thread with one call (026):
 /// the comment's mark takes the time and the reason, and the forge sees no
 /// call at all. A comment the request does not hold is 404. A reviewer

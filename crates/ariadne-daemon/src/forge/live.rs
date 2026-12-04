@@ -483,6 +483,25 @@ impl LivePulls {
         }
     }
 
+    /// Read one thread as resolved in the last read, as the forge now holds
+    /// it: what a resolve this daemon just made would otherwise leave
+    /// unresolved until the next fetch.
+    pub fn resolve_thread(&self, id: &str, thread_id: &str) {
+        let mut held = self
+            .rows
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(details) = held.get_mut(id).and_then(|live| live.details.as_mut()) {
+            for comment in details
+                .comments
+                .iter_mut()
+                .filter(|c| c.thread_id == thread_id)
+            {
+                comment.resolved = true;
+            }
+        }
+    }
+
     /// Keep a fresh detail read, its comments carrying forward any this
     /// cache already held that the read's own comments do not, and that
     /// were added after `since` — the generation this cache stood at
@@ -1194,5 +1213,28 @@ mod tests {
         let mut live = sample_live(true);
         live.generation = 1;
         assert!(!live.unmoved(&live.pull.clone(), 0, Instant::now()));
+    }
+
+    /// A resolve reads every comment of its thread as resolved, and no
+    /// comment of another thread.
+    #[test]
+    fn resolving_a_thread_marks_only_its_own_comments() {
+        let live = LivePulls::default();
+        live.set("p", sample_live(true));
+        live.add_comments(
+            "p",
+            &[
+                comment("1", "t1", "me", "2026-10-02T00:00:00Z"),
+                comment("2", "t1", "alice", "2026-10-02T00:01:00Z"),
+                comment("3", "t2", "alice", "2026-10-02T00:02:00Z"),
+            ],
+        );
+        live.resolve_thread("p", "t1");
+        let held = live.get("p").unwrap().details.unwrap().comments;
+        let resolved: Vec<_> = held
+            .iter()
+            .map(|c| (c.forge_id.as_str(), c.resolved))
+            .collect();
+        assert_eq!(resolved, [("1", true), ("2", true), ("3", false)]);
     }
 }

@@ -1148,6 +1148,14 @@ async fn a_review_resolves_its_own_fixed_finding() {
         .find(|i| i.args.iter().any(|a| a.contains("resolveReviewThread")))
         .expect("the resolve mutation");
     assert!(call.args.contains(&"id=PRRT_501".to_string()), "{call:?}");
+    // The forge stub still reads the thread open, as a poll that began before
+    // the resolve would: the thread's comments are told to the reviewer, so
+    // no `thread reply` round follows (rule 8a).
+    assert_eq!(
+        h.store.reviewer_told_comments(&id).await.unwrap(),
+        std::slice::from_ref(&mine),
+        "the resolve tells the reviewer the thread's comments"
+    );
 
     fetch_again(
         &h,
