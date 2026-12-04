@@ -707,7 +707,11 @@ async fn installing_a_command_makes_source_sync_the_skipped_agent() {
             && sync.skipped_agents[0].id == "installable"
     })
     .await;
-    symlink("/bin/true", bin.join("ariadne-test-installable-command")).unwrap();
+    symlink(
+        "/usr/bin/true",
+        bin.join("ariadne-test-installable-command"),
+    )
+    .unwrap();
     eventually(TIMEOUT, "the installed agent on the worker", || async {
         let Ok(status) = client
             .get_json::<serde_json::Value>("/v1/config/sync")

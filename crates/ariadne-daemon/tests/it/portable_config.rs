@@ -645,7 +645,11 @@ async fn installing_a_missing_command_makes_the_next_push_accept_the_agent() {
         logs.contains("installed") && logs.contains("ariadne-test-installable-command"),
         "{logs}"
     );
-    symlink("/bin/true", bin.join("ariadne-test-installable-command")).unwrap();
+    symlink(
+        "/usr/bin/true",
+        bin.join("ariadne-test-installable-command"),
+    )
+    .unwrap();
     let accepted: Value = client.put_json("/v1/config/sync", &request).await.unwrap();
     assert_eq!(accepted["skipped_agents"], json!([]));
     assert!(
