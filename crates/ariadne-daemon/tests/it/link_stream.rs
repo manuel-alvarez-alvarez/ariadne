@@ -147,19 +147,35 @@ async fn far_itself(p: &Pair, mark: &str) -> HostDto {
     local
 }
 
-/// Publish `n` events on the far daemon that no link stream carries, and
-/// wait until its ring holds them: a raw stream's heartbeat names them.
+/// Read the ring position from the public opening link frame.
+async fn ring_cursor(p: &Pair) -> u64 {
+    let source = daemon_id(&p.local).await;
+    let mut body = p
+        .far
+        .response(crate::common::get(&format!(
+            "/v1/events/stream?source={source}&link=v1"
+        )))
+        .await
+        .into_body();
+    crate::common::expect_sse(&mut body, "heartbeat").await;
+    let link = crate::common::expect_sse(&mut body, "link").await;
+    seq(link["cursor"].as_str().unwrap())
+}
+
+/// Publish excluded events and observe each chunk before publishing more.
 async fn flood(p: &Pair, n: usize) {
     let mut other = far_itself(p, "flood").await;
     other.name = "elsewhere".into();
     for chunk in 0..n.div_ceil(200) {
-        for _ in 0..200.min(n - chunk * 200) {
+        let before = ring_cursor(p).await;
+        let count = 200.min(n - chunk * 200);
+        for _ in 0..count {
             p.far.bus.host_updated(other.clone());
         }
-        // The ring takes each chunk before the next: no lag resets it.
-        for _ in 0..8 {
-            tokio::task::yield_now().await;
-        }
+        eventually(TIMEOUT, "the ring records the chunk", async || {
+            ring_cursor(p).await >= before + count as u64
+        })
+        .await;
     }
 }
 
@@ -1914,6 +1930,19 @@ async fn a_held_send_stays_stale_across_a_stream_that_did_not_resume() {
     until_link(&mut raw).await;
     start_on_far(&p.far, &made.id).await;
     frame_of(&mut raw, &made.id).await;
+    // A later host frame proves the source has processed the held frame.
+    let mut processed = far_itself(&p, "held frame processed").await;
+    processed.stats = Some(stats(77.0));
+    processed.pressure = Some(ok_pressure());
+    p.far.bus.host_updated(processed);
+    eventually(TIMEOUT, "the source processes the held frame", async || {
+        host(&p.local, "far")
+            .await
+            .stats
+            .is_some_and(|s| s.cpu_percent == 77.0)
+    })
+    .await;
+
     // The ring loses the held frame; the send of the next stream waits.
     p.front.hold_before("find task");
     lose_the_cursor(&p, async || {}).await;
@@ -1947,6 +1976,87 @@ async fn a_held_send_stays_stale_across_a_stream_that_did_not_resume() {
     // The send ends: it records the task as the host has it now.
     p.front.release();
     until_status(&p, &legacy.id, TaskStatus::InProgress).await;
+    eventually(TIMEOUT, "fresh once the send is over", async || {
+        !task(&p.local, &legacy.id).await.host_unreachable
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_evicted_wait_does_not_make_a_recovered_send_stale() {
+    let (p, goal) = setup(pair().await).await;
+    let sentinel = draft(&p, &goal, "Sentinel", &[]).await;
+    let (legacy, made) = held_send(&p, &goal, "Held across").await;
+    let mut raw = open_raw(&p, &daemon_id(&p.local).await, None).await;
+    until_link(&mut raw).await;
+    p.far
+        .store
+        .set_task_wait(&made.id, Some("Waiting: old wait"))
+        .await
+        .unwrap();
+    frame_of(&mut raw, &made.id).await;
+    // A later host frame proves the source has processed the held frame.
+    let mut processed = far_itself(&p, "held frame processed").await;
+    processed.stats = Some(stats(77.0));
+    processed.pressure = Some(ok_pressure());
+    p.far.bus.host_updated(processed);
+    eventually(TIMEOUT, "the source processes the held frame", async || {
+        host(&p.local, "far")
+            .await
+            .stats
+            .is_some_and(|s| s.cpu_percent == 77.0)
+    })
+    .await;
+
+    // The ring loses the held frame; the send of the next stream waits.
+    p.front.hold_before("find task");
+    lose_the_cursor(&p, async || {
+        p.far.store.set_task_wait(&made.id, None).await.unwrap();
+    })
+    .await;
+    let current: TaskDto = p.far.get(&format!("/v1/tasks/{}", made.id)).await;
+    assert_eq!(current.updated_at, made.updated_at);
+    assert_eq!(current.reason, None);
+    uncut(&p).await;
+    eventually(TIMEOUT, "the catch-up done", async || {
+        !task(&p.local, &sentinel.id).await.host_unreachable
+    })
+    .await;
+    assert!(
+        p.front.count("batch read") >= 1,
+        "the stream did not resume"
+    );
+    assert!(
+        task(&p.local, &legacy.id).await.host_unreachable,
+        "stale while its send is under way"
+    );
+    // The stream opens again, and resumes, while the send still waits:
+    // the frame the ring lost cannot come again, and the task stays stale.
+    let resumed = p.front.count("batch read");
+    cut(&p).await;
+    uncut(&p).await;
+    eventually(TIMEOUT, "the second catch-up done", async || {
+        !task(&p.local, &sentinel.id).await.host_unreachable
+    })
+    .await;
+    assert_eq!(p.front.count("batch read"), resumed, "the stream resumed");
+    assert!(
+        task(&p.local, &legacy.id).await.host_unreachable,
+        "stale while its send is under way, after a resumed stream"
+    );
+    // The send ends: it records the task as the host has it now.
+    p.front.release();
+    eventually(TIMEOUT, "the recovered mapping", async || {
+        p.local
+            .store
+            .get_task(&legacy.id)
+            .await
+            .unwrap()
+            .far_task_id
+            .is_some()
+    })
+    .await;
+    assert_eq!(task(&p.local, &legacy.id).await.reason, None);
     eventually(TIMEOUT, "fresh once the send is over", async || {
         !task(&p.local, &legacy.id).await.host_unreachable
     })
