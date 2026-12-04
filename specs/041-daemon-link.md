@@ -577,6 +577,8 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   and `portable_config.rs::changing_only_a_managed_agent_icon_changes_the_sync_digest`.
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.
+  The workflow fixture waits for setup events to reach the bus before host startup.
+  This separates initial digest selection from later event pushes under 037 rule 24.
 - Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval`,
   `::a_repair_after_a_differing_digest_is_read_again_and_holds`,
   `::a_repair_that_does_not_hold_waits_for_the_timed_read`,
