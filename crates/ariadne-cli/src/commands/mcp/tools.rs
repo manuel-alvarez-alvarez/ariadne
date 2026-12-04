@@ -1789,6 +1789,19 @@ mod tests {
         assert!(description.contains("nothing is posted"));
     }
 
+    /// `submit_review` lets a round retry after an off-diff refusal (029).
+    #[test]
+    fn submit_review_allows_a_retry_after_an_off_diff_refusal() {
+        let description = AriadneMcp::tool_router()
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "submit_review")
+            .and_then(|tool| tool.description)
+            .expect("the submit_review description");
+        assert!(description.contains("after an off-diff refusal, fix it and call again"));
+        assert!(!description.contains("Call once every round"));
+    }
+
     /// `complete_step` defines the column report: five fields, in order, and
     /// a line cap. `fail_step` defines the return report: a must-fix finding
     /// with its file, its failure and the fix wanted.

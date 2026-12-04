@@ -460,7 +460,8 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   `tools.rs::submit_review_names_the_quiet_submit`.
 - The reviewer supplement and the `submit_review` description let a round
   retry after an off-diff refusal, which posts nothing:
-  `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`.
+  `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`,
+  `tools.rs::submit_review_allows_a_retry_after_an_off_diff_refusal`.
 - The review session escalates a thread its own review opened: a
   `from_review` comment of the integration login gets 200, posts nothing on
   the forge and marks the comment. Any other comment gets 403 and no mark
