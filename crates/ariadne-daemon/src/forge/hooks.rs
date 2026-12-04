@@ -112,6 +112,38 @@ impl ForgeClient {
 pub(crate) async fn reconcile(
     store: &Store,
     cfg: &Config,
+    row: ForgeIntegration,
+    public: &Public,
+) -> Result<ForgeIntegration, String> {
+    let id = row.repository_id.clone();
+    let result = reconcile_inner(store, cfg, row, public).await;
+    let error = match &result {
+        Ok(row) => row.webhook_error.clone(),
+        Err(error) => Some(error.clone()),
+    };
+    if let Some(error) = &error {
+        tracing::warn!(incident="hook_reconcile_error", repository=%id, %error, "hook reconciliation failed");
+    }
+    let label = match store.get_repository(&id).await {
+        Ok(repo) => repo.path,
+        Err(error) => {
+            store.watchdog_incident_code_error(Some(error.to_string()));
+            id.clone()
+        }
+    };
+    crate::watchdog::typed::observation(
+        store,
+        "hook_reconcile_error",
+        serde_json::json!({"type":"repository","id":id,"label":label}),
+        error.map(|error| serde_json::json!({"error":error})),
+    )
+    .await;
+    result
+}
+
+async fn reconcile_inner(
+    store: &Store,
+    cfg: &Config,
     mut row: ForgeIntegration,
     public: &Public,
 ) -> Result<ForgeIntegration, String> {

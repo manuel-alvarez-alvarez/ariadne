@@ -1,5 +1,6 @@
 //! Watchdog records shared by the routes and producers.
 pub(crate) mod limits;
+pub(crate) mod typed;
 use ariadne_api::watchdog::WatchdogDto;
 use ariadne_store::{Result, Store};
 pub(crate) fn dto<T: serde::Serialize, R: serde::de::DeserializeOwned>(row: T) -> R {
@@ -67,6 +68,61 @@ pub(crate) async fn forge_observation(
             .close_watchdog_incidents(&key, "cause_ended", None)
             .await?;
     }
+    Ok(())
+}
+
+/// Record a rate limit independently of a failed forge fetch. Only a good
+/// fetch proves that the cause of the rate limit ended (042 rule 91).
+pub(crate) async fn forge_rate_limit_observation(
+    store: &Store,
+    repository_id: &str,
+    outcome: &str,
+    error: Option<&str>,
+) -> Result<()> {
+    if !store.watchdog_enabled() {
+        return Ok(());
+    }
+    let key = format!("forge_rate_limited:{repository_id}");
+    if outcome == "rate_limited" {
+        let repo = store.get_repository(repository_id).await?;
+        store
+            .observe_watchdog_incident(
+                "forge_rate_limited",
+                &serde_json::json!({"type":"repository","id":repository_id,"label":repo.path}),
+                &key,
+                &serde_json::json!({"outcome":outcome,"error":error}),
+            )
+            .await?;
+    } else if outcome == "ok" {
+        store
+            .close_watchdog_incidents(&key, "cause_ended", None)
+            .await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn webhook_refused(store: &Store, repository_id: &str, status: u16) -> Result<()> {
+    if !store.watchdog_enabled() {
+        return Ok(());
+    }
+    let subject = match store.get_repository(repository_id).await {
+        Ok(repo) => serde_json::json!({"type":"repository","id":repository_id,"label":repo.path}),
+        Err(ariadne_store::StoreError::NotFound { .. }) => {
+            serde_json::json!({"type":"daemon","id":"daemon","label":"daemon"})
+        }
+        Err(error) => return Err(error),
+    };
+    store
+        .observe_watchdog_incident(
+            "webhook_refused",
+            &subject,
+            &format!(
+                "webhook_refused:{}",
+                subject["id"].as_str().unwrap_or("daemon")
+            ),
+            &serde_json::json!({"status":status}),
+        )
+        .await?;
     Ok(())
 }
 

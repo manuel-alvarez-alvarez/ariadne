@@ -1073,11 +1073,12 @@ impl AcpRuntime {
             .await;
             match reconnected {
                 Ok(()) => attached += 1,
-                Err(error) => tracing::warn!(
-                    session = %session.id,
-                    error = %format!("{error:#}"),
-                    "agent relay reconnect failed; leaving row for liveness sweep"
-                ),
+                Err(error) => {
+                    tracing::warn!(incident="relay_failed", session=%session.id, error=%format!("{error:#}"), "agent relay reconnect failed; leaving row for liveness sweep");
+                    if session.seat() != Some(ariadne_core::Seat::Watchdog) {
+                        crate::watchdog::typed::observation(&self.inner.store, "relay_failed", serde_json::json!({"type":"session","id":session.id,"label":session.model}), Some(serde_json::json!({"error":format!("{error:#}")}))).await;
+                    }
+                }
             }
         }
         Ok(attached)
@@ -2123,6 +2124,13 @@ impl AcpRuntime {
         {
             agent.driver = Some(driver.abort_handle());
         }
+        crate::watchdog::typed::observation(
+            &self.inner.store,
+            "relay_failed",
+            serde_json::json!({"type":"session","id":session_id,"label":session_id}),
+            None,
+        )
+        .await;
         Ok(())
     }
 

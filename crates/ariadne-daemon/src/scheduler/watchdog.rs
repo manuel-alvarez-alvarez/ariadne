@@ -5,7 +5,9 @@ use ariadne_store::{AgentPin, NewAgentEvent, SessionFilter};
 impl super::Scheduler {
     pub(super) async fn reconcile_watchdog(&mut self) {
         if let Err(error) = self.watchdog_pass().await {
-            tracing::warn!(%error, "cannot reconcile the watchdog");
+            tracing::warn!(target:"ariadne_daemon::watchdog", %error, "cannot reconcile the watchdog");
+            self.store
+                .watchdog_incident_code_error(Some(error.to_string()));
         }
         if let Ok(dto) = crate::watchdog::setting(&self.store).await {
             let state = (dto.state, dto.session_id);

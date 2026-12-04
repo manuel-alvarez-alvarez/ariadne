@@ -7699,3 +7699,25 @@ async fn the_watchdog_actor_can_record_a_task_transition() {
     assert_eq!(actor, "watchdog");
     pool.close().await;
 }
+
+/// A cause that ends with no open incident takes no writer, so a held write
+/// lock never delays the success paths that close on every pass (042 rule 91).
+#[tokio::test]
+async fn ending_a_cause_with_no_open_incident_takes_no_writer() {
+    use sqlx::Connection;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let store = Store::open(&path).await.unwrap();
+    let mut writer = sqlx::SqliteConnection::connect(&format!("sqlite://{}", path.display()))
+        .await
+        .unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut writer)
+        .await
+        .unwrap();
+    store
+        .close_watchdog_incidents("background_loop_failed:event_bus", "cause_ended", None)
+        .await
+        .unwrap();
+    sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
+}

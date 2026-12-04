@@ -461,7 +461,7 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     `crate::attention::collect`; nothing about the route or the DTO
     changes to add one. `agent_requests`, `goal_done` and `pull_requests`
     are complete producers, below. The `watchdog` producer is complete
-    under 042 rules 15 to 17.
+    under 042 rules 15 to 17 and 69.
 
 11. The session producer (`crate::attention::agent_requests`) raises one
     item for a live session whose work is active and whose attention reason

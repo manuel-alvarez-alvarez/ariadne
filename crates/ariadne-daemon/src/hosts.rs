@@ -291,12 +291,22 @@ impl Hosts {
         }
         let mut tasks = self.0.tasks.lock().unwrap();
         if self.0.scans {
-            tasks.push(tokio::spawn(scan::run(
-                self.0.cfg.clone(),
+            tasks.push(tokio::spawn(crate::watchdog::typed::run(
                 self.0.store.clone(),
-                self.0.shared.changes.clone(),
-                self.0.shared.scans.clone(),
-                self.0.timeouts.host_check,
+                self.0.events.tap(),
+                self.list(),
+                self.0.timeouts,
+            )));
+            tasks.push(tokio::spawn(crate::watchdog::typed::guard(
+                self.0.store.clone(),
+                "host_scan",
+                scan::run(
+                    self.0.cfg.clone(),
+                    self.0.store.clone(),
+                    self.0.shared.changes.clone(),
+                    self.0.shared.scans.clone(),
+                    self.0.timeouts.host_check,
+                ),
             )));
         }
         for index in 0..self.0.cfg.hosts.len() {
@@ -408,9 +418,19 @@ impl Hosts {
         })
         .await;
         let Ok((back, stats)) = sampled else {
-            warn!("the machine sample failed");
+            warn!(
+                incident = "background_loop_failed",
+                "the machine sample failed"
+            );
+            crate::watchdog::typed::background(
+                &self.0.store,
+                "host_load",
+                Some("The machine sample failed.".into()),
+            )
+            .await;
             return None;
         };
+        crate::watchdog::typed::background(&self.0.store, "host_load", None).await;
         let limits = cfg.live_settings().host_limits;
         if cfg.load.record(
             stats,
@@ -970,7 +990,7 @@ impl Inner {
     /// Make `direct` host `index` `down` with `error`. It keeps its
     /// configured endpoint.
     fn direct_down(&self, index: usize, name: &str, error: String) {
-        warn!(host = %name, %error, "host down");
+        warn!(incident="host_down", host = %name, %error, "host down");
         let endpoint = self.cfg.hosts[index].1.endpoint.clone();
         self.set(index, HostStatus::Down, Some(endpoint), Some(error));
     }
@@ -1002,7 +1022,7 @@ impl Inner {
                 }
                 Ended::Down(error) => error,
             };
-            warn!(host = %name, %error, "ssh forward down");
+            warn!(incident="host_down", host = %name, %error, "ssh forward down");
             self.set(index, HostStatus::Down, None, Some(error));
             acted(&mut asked);
             asked = backoff.rest(&mut requests).await;
@@ -1119,7 +1139,7 @@ impl Inner {
                                 Err(why) => {
                                     self.finish_forward(index, &mut child, group).await;
                                     let error = format!("{local} does not answer: {why}");
-                                    warn!(endpoint = %local, %error, "ssh forward down");
+                                    warn!(incident="host_down", endpoint = %local, %error, "ssh forward down");
                                     self.set(index, HostStatus::Down, None, Some(error));
                                     return Ended::Again(reply);
                                 }

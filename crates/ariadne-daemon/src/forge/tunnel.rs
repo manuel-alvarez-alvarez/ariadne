@@ -207,7 +207,7 @@ impl Inner {
     }
 
     async fn down(&self, error: String) {
-        warn!(%error, "webhook tunnel down");
+        warn!(incident="tunnel_down", %error, "webhook tunnel down");
         let since = {
             let status = self.status.lock().unwrap();
             match status.state {
@@ -472,10 +472,13 @@ impl Inner {
         match request.send().await.map(|response| response.status()) {
             Ok(StatusCode::ACCEPTED) => {}
             Ok(StatusCode::UNAUTHORIZED) => warn!(
-                %route,
+                incident="webhook_refused", %route,
                 "the listener refused a delivery through the tunnel: its signature \
                  does not match the body as smee.io passed it on"
             ),
+            Ok(StatusCode::PAYLOAD_TOO_LARGE) => {
+                warn!(incident="webhook_refused", %route, "the listener refused an oversized delivery through the tunnel")
+            }
             Ok(status) => {
                 warn!(%route, %status, "the listener refused a delivery through the tunnel")
             }
