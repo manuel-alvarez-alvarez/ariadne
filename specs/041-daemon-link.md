@@ -354,6 +354,8 @@ changes them, toward a host that has the part:
       redundant push (`host_sync::a_restarted_source_reads_the_existing_skip_without_pushing`).
       A failed first digest scan does not lose that read on its retry
       (`host_sync::a_failed_first_digest_read_still_reports_skips_after_retry`).
+      After a status arrives, a failed restart keeps its next transfer as a PUT
+      (`host_sync::a_failed_restart_is_retried_after_a_digest_read`).
     A digest is the lowercase hex SHA-256 of the canonical JSON of those
     fields: object keys sorted, no white space. `digest` is the SHA-256 of
     the keys and digests in key order.

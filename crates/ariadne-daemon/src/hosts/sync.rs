@@ -657,6 +657,8 @@ struct Pusher<'a> {
     /// every step of an install, which changes no choice.
     last_ai: Option<AiChoice>,
     last_config: Option<PortableConfigDto>,
+    /// Whether this connection has received a configuration status.
+    config_status_received: bool,
     /// The tunnel switch the host last took.
     last_tunnel: Option<bool>,
     /// The model ranks and disabled models the host last took.
@@ -752,6 +754,7 @@ impl<'a> Pusher<'a> {
             registered: Vec::new(),
             last_ai: None,
             last_config: None,
+            config_status_received: false,
             last_tunnel: None,
             models_sent,
             models_known,
@@ -1164,7 +1167,7 @@ impl Pusher<'_> {
             pushes.push(Push::Ai(choice));
         }
         // A configuration that cannot be read is pushed, so its failure shows.
-        let read_status = self.last_config.is_none();
+        let read_status = !self.config_status_received;
         let config_differs = match self.source_config().await {
             Ok(desired) => {
                 let different = differs("config", &digest::config(&desired));
@@ -1714,6 +1717,7 @@ impl Pusher<'_> {
             self.put_config(&desired).await
         }
         .map_err(|e| format!("daemon configuration: {e}"))?;
+        self.config_status_received = true;
         self.inner.set_sync(self.index, |sync| {
             sync.skipped_agents = status.skipped_agents.clone()
         });

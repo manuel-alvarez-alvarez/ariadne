@@ -3573,6 +3573,44 @@ async fn a_pending_restart_stays_until_the_host_reports_in_sync() {
     local.state.hosts.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_failed_restart_is_retried_after_a_digest_read() {
+    let (far, spy, local, _dir) = spied_retrying(Digest::Real, RUNS_OUT / 10, RUNS_OUT * 8).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let source = local.launcher.cfg.root.join("config.toml");
+    let original = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        format!("acp_registry_url = \"https://example.invalid/restart.json\"\n{original}"),
+    )
+    .unwrap();
+    eventually(TIMEOUT, "the worker waits for restart", || async {
+        sync_of(&local).await.state == SyncState::PendingRestart
+    })
+    .await;
+    let puts = spy.count("PUT /v1/config/sync");
+    far.launcher
+        .cfg
+        .portable
+        .restart_failed("test restart failure".into());
+    eventually(TIMEOUT, "the source reports the failed restart", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "a digest read before the retry", || async {
+        spy.count("GET /v1/sync/digest") > reads
+    })
+    .await;
+    assert_eq!(spy.count("PUT /v1/config/sync"), puts);
+    eventually(TIMEOUT, "the retry transfers the configuration", || async {
+        spy.count("PUT /v1/config/sync") > puts
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
 /// A host that accepts a write and does not keep it stays different: the
 /// host is not `in_sync`, and the pusher writes once for each digest read at
 /// most, never in a tight loop.
