@@ -192,18 +192,23 @@ async fn a_worker_question_is_answered_by_the_source_orchestrator() {
             .any(|r| r.answered_by.as_deref() == Some("orchestrator"))
     })
     .await;
-    let events =
-        a.s.p
-            .far
-            .store
-            .list_session_events(&a.session.id)
+    let far = &a.s.p.far;
+    let session = &a.session.id;
+    eventually(TIMEOUT, "the worker agent to see its answer", async || {
+        far.store
+            .list_session_events(session)
             .await
-            .unwrap();
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "question.resolved")
+    })
+    .await;
+    let events = far.store.list_session_events(session).await.unwrap();
     let resolved: Value = serde_json::from_str(
         &events
             .iter()
             .find(|e| e.kind == "question.resolved")
-            .expect("the worker agent saw its answer")
+            .unwrap()
             .payload,
     )
     .unwrap();
