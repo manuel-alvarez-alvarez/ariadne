@@ -1164,10 +1164,11 @@ impl Pusher<'_> {
             pushes.push(Push::Ai(choice));
         }
         // A configuration that cannot be read is pushed, so its failure shows.
+        let read_status = self.last_config.is_none();
         let config_differs = match self.source_config().await {
             Ok(desired) => {
                 let different = differs("config", &digest::config(&desired));
-                if first && !different {
+                if read_status && !different {
                     self.last_config = Some(desired);
                 }
                 different
@@ -1178,7 +1179,7 @@ impl Pusher<'_> {
             self.last_config = None;
         }
         // A restart that waits is read with each digest (041 rule 39).
-        if config_differs || self.pending_restart || first {
+        if config_differs || self.pending_restart || read_status {
             pushes.push(Push::Config);
         }
         Ok(Some(pushes))

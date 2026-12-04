@@ -343,12 +343,17 @@ changes them, toward a host that has the part:
       has accepted no body has no `config` key, so the source pushes it.
       For each skipped agent, the host keeps its id, command and icon in
       sync metadata. While the command is absent from PATH, the digest
-      includes its id and icon. Once the command is available, the host
+      includes its id and icon while the host has no mapping for that id.
+      Once the command is available or the host has a mapping, the host
       omits it from the digest, so the next digest read pushes the agent
-      (`host_sync::installing_a_command_makes_source_sync_the_skipped_agent`).
+      (`host_sync::installing_a_command_makes_source_sync_the_skipped_agent`,
+      `host_sync::a_worker_mapping_clears_a_skip_after_restart`). A status
+      read excludes skipped agents that now have a live worker mapping.
       On a new connection, the source reads the configuration status even
       when the digest agrees, so it reports the skipped agents without a
       redundant push (`host_sync::a_restarted_source_reads_the_existing_skip_without_pushing`).
+      A failed first digest scan does not lose that read on its retry
+      (`host_sync::a_failed_first_digest_read_still_reports_skips_after_retry`).
     A digest is the lowercase hex SHA-256 of the canonical JSON of those
     fields: object keys sorted, no white space. `digest` is the SHA-256 of
     the keys and digests in key order.

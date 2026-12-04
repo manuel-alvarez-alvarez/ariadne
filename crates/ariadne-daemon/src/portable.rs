@@ -149,13 +149,25 @@ impl PortableRuntime {
         } else {
             SyncState::InSync
         };
+        let skipped_agents = crate::sync_digest::Managed::load(&cfg.root)
+            .map(|managed| {
+                managed
+                    .skipped_agents
+                    .into_iter()
+                    .filter(|skipped| {
+                        !configuration
+                            .acp_agents
+                            .iter()
+                            .any(|agent| agent.id == skipped.id)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(ConfigSyncDto {
             state,
             error,
             configuration,
-            skipped_agents: crate::sync_digest::Managed::load(&cfg.root)
-                .map(|managed| managed.skipped_agents)
-                .unwrap_or_default(),
+            skipped_agents,
         })
     }
 

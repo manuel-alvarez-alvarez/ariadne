@@ -609,6 +609,64 @@ async fn a_restarted_source_reads_the_existing_skip_without_pushing() {
 }
 
 #[tokio::test]
+async fn a_failed_first_digest_read_still_reports_skips_after_retry() {
+    let (_far, spy, local, _dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let home = local.launcher.cfg.root.clone();
+    std::fs::write(
+        home.join("config.toml"),
+        "[[acp_agents]]\nid = \"missing\"\ncommand = [\"ariadne-test-missing-command-83742\"]\n",
+    )
+    .unwrap();
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the skipped agent in sync", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::InSync && sync.skipped_agents.len() == 1
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+    drop(local);
+    spy.forget();
+    let restarted = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(Timeouts {
+            host_sync_retry: RUNS_OUT,
+            host_unanswered: TIMEOUT,
+            host_check: RUNS_OUT / 10,
+            sync_digest_interval: RUNS_OUT / 10,
+            ..Timeouts::default()
+        })
+        .await;
+    let database =
+        sqlx::SqlitePool::connect(&format!("sqlite://{}", restarted.at("test.db").display()))
+            .await
+            .unwrap();
+    sqlx::query("ALTER TABLE workflows RENAME TO workflows_away")
+        .execute(&database)
+        .await
+        .unwrap();
+    restarted.state.hosts.start();
+    eventually(TIMEOUT, "the failed digest read", || async {
+        sync_of(&restarted).await.state == SyncState::Failed
+    })
+    .await;
+    sqlx::query("ALTER TABLE workflows_away RENAME TO workflows")
+        .execute(&database)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the skip after retry", || async {
+        let sync = sync_of(&restarted).await;
+        sync.state == SyncState::InSync
+            && sync.skipped_agents.len() == 1
+            && sync.skipped_agents[0].id == "missing"
+    })
+    .await;
+    assert!(spy.count("GET /v1/config/sync") > 0);
+    assert_eq!(spy.count("PUT /v1/config/sync"), 0);
+    restarted.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
 async fn installing_a_command_makes_source_sync_the_skipped_agent() {
     use crate::common::{daemon::Daemon, store_copy};
     use std::os::unix::fs::symlink;
@@ -671,6 +729,90 @@ async fn installing_a_command_makes_source_sync_the_skipped_agent() {
     })
     .await;
     source.state.hosts.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_worker_mapping_clears_a_skip_after_restart() {
+    use crate::common::{daemon::Daemon, store_copy};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("worker");
+    std::fs::create_dir_all(&home).unwrap();
+    store_copy(&home.join("ariadne.db")).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let base = format!("tcp_listen = \"{address}\"\nprevent_sleep = false\n");
+    std::fs::write(home.join("config.toml"), &base).unwrap();
+    let worker = Daemon::spawn(&home, &[]);
+    let client = ariadne_client::Client::for_home(Some(home.clone()));
+    eventually(TIMEOUT, "worker health", || async {
+        client.health().await.is_ok()
+    })
+    .await;
+    let (source, _source_dir) = local_with_host_reading(
+        &format!("http://{address}"),
+        roomy_hardware(),
+        RUNS_OUT / 10,
+    )
+    .await;
+    let source_home = source.launcher.cfg.root.clone();
+    std::fs::write(
+        source_home.join("config.toml"),
+        "[[acp_agents]]\nid = \"mapped\"\ncommand = [\"ariadne-test-missing-command-83742\"]\n",
+    )
+    .unwrap();
+    source.state.hosts.start();
+    eventually(TIMEOUT, "the skipped agent in sync", || async {
+        let sync = sync_of(&source).await;
+        sync.state == SyncState::InSync && sync.skipped_agents.len() == 1
+    })
+    .await;
+    source.state.hosts.shutdown().await;
+    drop(source);
+    drop(worker);
+    std::fs::write(
+        home.join("config.toml"),
+        format!("{base}\n[[acp_agents]]\nid = \"mapped\"\ncommand = [\"/bin/true\"]\n"),
+    )
+    .unwrap();
+    let _worker = Daemon::spawn(&home, &[]);
+    eventually(TIMEOUT, "worker restart", || async {
+        client.health().await.is_ok()
+    })
+    .await;
+    let status: serde_json::Value = client.get_json("/v1/config/sync").await.unwrap();
+    assert_eq!(status["skipped_agents"], json!([]));
+    assert!(
+        status["configuration"]["acp_agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["id"] == "mapped" && agent["command"] == json!(["/bin/true"]))
+    );
+    let before: serde_json::Value = client.get_json("/v1/sync/digest").await.unwrap();
+    let restarted = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(source_home)
+        .timeouts(Timeouts {
+            host_sync_retry: RUNS_OUT,
+            host_unanswered: TIMEOUT,
+            host_check: RUNS_OUT / 10,
+            sync_digest_interval: RUNS_OUT / 10,
+            ..Timeouts::default()
+        })
+        .await;
+    restarted.state.hosts.start();
+    eventually(TIMEOUT, "the mapped agent in sync", || async {
+        let sync = sync_of(&restarted).await;
+        let digest = client
+            .get_json::<serde_json::Value>("/v1/sync/digest")
+            .await;
+        sync.state == SyncState::InSync
+            && sync.skipped_agents.is_empty()
+            && digest.is_ok_and(|value| value["items"]["config"] != before["items"]["config"])
+    })
+    .await;
+    restarted.state.hosts.shutdown().await;
 }
 
 /// A row on a repository the host has no checkout of is counted, not

@@ -305,7 +305,10 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
             managed
                 .skipped_agents
                 .iter()
-                .filter(|agent| ariadne_core::probe::which(&path, &agent.command).is_none())
+                .filter(|agent| {
+                    !icons.contains_key(&agent.id)
+                        && ariadne_core::probe::which(&path, &agent.command).is_none()
+                })
                 .map(|agent| PortableAgentDto {
                     id: agent.id.clone(),
                     command: Vec::new(),
