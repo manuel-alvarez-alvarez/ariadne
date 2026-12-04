@@ -319,6 +319,19 @@ pub(super) async fn answer_from_source(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The lock of the routes of one question, held across the write and the send.
+async fn route_guard(question: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    static LOCKS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
+    let lock = {
+        let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap();
+        locks.retain(|_, lock| std::sync::Arc::strong_count(lock) > 1);
+        locks.entry(question.to_string()).or_default().clone()
+    };
+    lock.lock_owned().await
+}
+
 #[utoipa::path(post,path="/v1/watchdog/questions/{question_id}/route",tag="watchdog",params(("question_id"=String,Path)),request_body=RouteRequest,responses((status=200,body=ariadne_api::watchdog::IncidentDto),(status=403),(status=404),(status=409)))]
 pub(super) async fn route(
     State(state): State<AppState>,
@@ -327,6 +340,9 @@ pub(super) async fn route(
     Json(req): Json<RouteRequest>,
 ) -> ApiResult<Json<ariadne_api::watchdog::IncidentDto>> {
     super::watchdog_actions::watchdog(&state, &headers).await?;
+    // One route at a time per question: a failed send never rolls back a
+    // send that another route made (042 rule 89).
+    let _one_route = route_guard(&question).await;
     let row = incident(&state, &req.session_id, &question).await?;
     let audit_id = reserve(&state, &row, "route_question", json!(req)).await?;
     let result = async {
