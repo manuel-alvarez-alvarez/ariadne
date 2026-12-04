@@ -61,6 +61,8 @@ daemon so it discovers the command:
 [[acp_agents]]
 id = "my-agent"
 command = ["my-agent", "acp"]
+# optional: icon URL shown in the desktop app (defaults to the registry icon when reusing a registry id)
+# icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg"
 ```
 
 ```sh

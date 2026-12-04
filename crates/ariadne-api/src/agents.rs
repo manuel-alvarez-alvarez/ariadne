@@ -18,8 +18,9 @@ pub struct AcpAgentDto {
     pub degraded: Vec<AcpDegradation>,
     /// Why discovery rejected this agent.
     pub rejection_reason: Option<String>,
-    /// The URL of the agent's icon in the ACP registry. Null for an agent
-    /// without one, such as an `[[acp_agents]]` config entry.
+    /// The URL of the agent's icon: set on the `[[acp_agents]]` config entry,
+    /// else taken from the ACP registry index for its id, or null where
+    /// neither names one.
     pub icon: Option<String>,
 }
 

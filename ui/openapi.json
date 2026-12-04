@@ -56,6 +56,41 @@
         }
       }
     },
+    "/v1/acp-agents/{id}/icon": {
+      "get": {
+        "tags": [
+          "acp-agents"
+        ],
+        "summary": "Proxy one agent's configured or registry icon image.",
+        "description": "The desktop webview's `img-src` allows no arbitrary external hosts so\nuntrusted Markdown cannot load remote images. This route fetches only\nthe URL recorded for a known agent in the registry, verifies that the\nupstream answers with an `image/*` content type within a size ceiling,\nand serves the bytes isolated with a sandbox CSP and `nosniff`.",
+        "operationId": "icon",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "the agent's registry id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the agent's icon image bytes"
+          },
+          "400": {
+            "description": "the agent's icon URL is not HTTP or HTTPS"
+          },
+          "404": {
+            "description": "agent or icon not found"
+          },
+          "502": {
+            "description": "upstream icon fetch failed or returned a non-image"
+          }
+        }
+      }
+    },
     "/v1/agents": {
       "get": {
         "tags": [
@@ -6922,7 +6957,7 @@
               "string",
               "null"
             ],
-            "description": "The URL of the agent's icon in the ACP registry. Null for an agent\nwithout one, such as an `[[acp_agents]]` config entry."
+            "description": "The URL of the agent's icon: set on the `[[acp_agents]]` config entry,\nelse taken from the ACP registry index for its id, or null where\nneither names one."
           },
           "id": {
             "type": "string",
@@ -12336,6 +12371,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional icon URL configured on the agent."
           },
           "id": {
             "type": "string"
