@@ -42,6 +42,7 @@ mod terminal;
 mod trajectory;
 mod watchdog;
 mod watchdog_actions;
+mod watchdog_questions;
 mod watchdog_sessions;
 mod workflows;
 
@@ -168,6 +169,7 @@ impl AppState {
     paths(
         watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
         watchdog_sessions::get,
+        watchdog_questions::answer, watchdog_questions::route, watchdog_questions::permission,
         watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
         health,
         config::status, config::apply, config::digest,
@@ -458,6 +460,18 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/watchdog/tasks/{id}/cancel",
             post(watchdog_actions::cancel),
+        )
+        .route(
+            "/v1/watchdog/permissions/{session_id}/answer",
+            post(watchdog_questions::permission),
+        )
+        .route(
+            "/v1/watchdog/questions/{question_id}/answer",
+            post(watchdog_questions::answer),
+        )
+        .route(
+            "/v1/watchdog/questions/{question_id}/route",
+            post(watchdog_questions::route),
         )
         .route("/v1/watchdog/sessions/{id}", get(watchdog_sessions::get))
         .route("/v1/watchdog", get(watchdog::get).put(watchdog::update))

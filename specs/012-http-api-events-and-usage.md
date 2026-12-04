@@ -376,6 +376,8 @@ and the ACP runtime that reports the agent events (021).
     only, else the answer is 400. The agent reads the answer as the result
     of its request. One answer closes one question: a second answer is 409
     `question_closed`. A question the session does not hold open is 404.
+    This route refuses a session header with 403; only the user answers here.
+    Watchdog and orchestrator answers use the scoped route of 042 rule 76.
     The terminal console the daemon hosts answers through the same code.
 
 ## Pull request events (026)

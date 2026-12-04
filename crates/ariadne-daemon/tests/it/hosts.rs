@@ -615,7 +615,7 @@ async fn selected_repositories_clone_only_committed_files_and_retry_registration
 }
 
 #[tokio::test]
-async fn selected_repositories_reuse_registered_worker_checkouts() {
+async fn selected_repositories_reuse_an_existing_worker_checkout() {
     use common::{TIMEOUT, eventually, post_json};
     use serde_json::{Value, json};
     let remote = tempfile::tempdir().unwrap();
