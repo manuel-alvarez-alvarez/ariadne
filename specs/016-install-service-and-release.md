@@ -146,7 +146,7 @@ Out: what the daemon does once running (009, 012).
    `scripts/github-settings.sh apply` writes only managed fields. `verify`
    reads and reports differences. The `PR title` workflow validates every
    title, edits included, with `scripts/check-commit-subject.sh`.
-   It uses `pull_request` with read-only contents permission, checks out only
+   It uses `pull_request_target`, so a conflicted pull request and a CI skip annotation do not suppress it. It runs with read-only contents permission, checks out only
    the base SHA, and disables credential persistence.
    Release-please titles its PR `chore: release X.Y.Z`.
 9. The schema is one squashed init migration, `0001`. A database whose
