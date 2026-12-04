@@ -595,3 +595,39 @@ async fn a_batch_with_an_unknown_rank_is_refused() {
         )
         .await;
 }
+
+/// Two writes that each turn off a different model of a two-model catalog
+/// cannot both land: one is a 409, so the catalog keeps a model on.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_writes_cannot_turn_off_the_whole_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = two_model_harness(dir.path()).await;
+    for _ in 0..20 {
+        let (a, b) = tokio::join!(
+            h.send(put_json(
+                "/v1/models/batch",
+                serde_json::json!({"models": [{"id": "stub:old-model", "enabled": false}]}),
+            )),
+            h.send(put_json(
+                "/v1/models/enabled",
+                serde_json::json!({"id": "stub:new-model", "enabled": false}),
+            )),
+        );
+        let mut statuses = [a.0, b.0];
+        statuses.sort();
+        assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+        assert!(models(&h).await.iter().any(|m| m.enabled));
+        let _: BatchUpdateModelsResponse = h
+            .json(
+                put_json(
+                    "/v1/models/batch",
+                    serde_json::json!({"models": [
+                        {"id": "stub:old-model", "enabled": true},
+                        {"id": "stub:new-model", "enabled": true},
+                    ]}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+    }
+}

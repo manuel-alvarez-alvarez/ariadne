@@ -7353,7 +7353,7 @@ export interface components {
         UpdatedModelDto: {
             enabled: boolean;
             id: string;
-            rank?: components["schemas"]["ModelRank"] | null;
+            rank: components["schemas"]["ModelRank"] | null;
         };
         /** @description Response of `GET /v1/version`. */
         VersionResponse: {

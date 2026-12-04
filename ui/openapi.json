@@ -17267,7 +17267,8 @@
         "description": "The stored state of one model after a batch.",
         "required": [
           "id",
-          "enabled"
+          "enabled",
+          "rank"
         ],
         "properties": {
           "enabled": {

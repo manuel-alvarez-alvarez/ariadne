@@ -336,6 +336,11 @@ pub(super) mod models {
     use crate::http::AppState;
     use crate::http::error::{ApiError, ApiResult, Json};
 
+    /// Held from the last-enabled check to the write, by every route that
+    /// turns models on or off: two writes that each leave one model on must
+    /// not both land.
+    static ENABLED_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// Everything an agent can be pinned to, `<agent>:<model>` apiece: the
     /// models discovery found each registry agent offering, grouped by agent.
     /// No bare-agent entry: a model is required wherever an agent is pinned,
@@ -377,6 +382,7 @@ pub(super) mod models {
         State(state): State<AppState>,
         Json(req): Json<SetModelEnabledRequest>,
     ) -> ApiResult<Json<ModelDto>> {
+        let _write = ENABLED_WRITES.lock().await;
         let mut catalog = catalog(&state).await;
         let off = state.store.disabled_models().await?;
         let mut remote = None;
@@ -466,6 +472,7 @@ pub(super) mod models {
         State(state): State<AppState>,
         Json(req): Json<BatchUpdateModelsRequest>,
     ) -> ApiResult<Json<BatchUpdateModelsResponse>> {
+        let _write = ENABLED_WRITES.lock().await;
         if req.models.is_empty() {
             return Err(ApiError::bad_request(
                 "`models` must name at least one model",
@@ -538,6 +545,7 @@ pub(super) mod models {
         State(state): State<AppState>,
         Json(req): Json<SyncModelsRequest>,
     ) -> ApiResult<axum::http::StatusCode> {
+        let _write = ENABLED_WRITES.lock().await;
         let catalog = catalog(&state).await;
         let mut off = state.store.disabled_models().await?;
         for entry in &req.models {

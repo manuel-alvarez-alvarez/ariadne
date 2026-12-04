@@ -123,6 +123,7 @@ pub struct UpdatedModelDto {
     pub id: String,
     pub enabled: bool,
     /// The user-set rank, or `null` when unranked.
+    #[schema(required = true, nullable = true)]
     pub rank: Option<ModelRank>,
 }
 

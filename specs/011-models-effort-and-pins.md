@@ -139,6 +139,9 @@ orchestrator decides (003).
     order, as stored. An empty `models` or an id that is not `<agent>:<model>`
     (rule 1) is `400`; an unknown rank is `422`; a batch that leaves a
     non-empty local catalog with no model enabled is `409` and stores nothing.
+    The check and the write of every route that turns models on or off are
+    one critical section, so two concurrent writes cannot both land.
+    `rank` is always present in each answered entry, `null` when unranked.
 25. `PUT /v1/models/enabled` and `PUT /v1/models/rank` take an id that the
     local catalog carries or that the `GET /v1/models` of any `ready` host
     carries (spec 037, rule 127); an id that neither carries is `404`. The
@@ -259,6 +262,9 @@ orchestrator decides (003).
   off the whole catalog is `409` and stores nothing
   (`::a_batch_that_disables_the_whole_catalog_is_refused_and_stores_nothing`),
   and an unknown rank is `422` (`::a_batch_with_an_unknown_rank_is_refused`).
+- Two concurrent writes that each turn off a different model of the catalog
+  cannot both land
+  (`models.rs::concurrent_writes_cannot_turn_off_the_whole_catalog`).
 - A model only a ready host carries is written on `local` and reaches the host
   at once (`host_sync.rs::a_model_only_a_ready_host_carries_is_written_and_synced_at_once`);
   an id that no daemon carries stays `404`
