@@ -1609,11 +1609,15 @@ async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recover
     } = kept_request(script_ready_for_head(&head)).await;
     h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
     fetch_again(&h, &stub, &repo).await;
+    settle_request_fetches(&h, &stub).await;
 
     let items = || async {
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
@@ -1632,9 +1636,10 @@ async fn a_route_level_read_failure_withdraws_the_readiness_item_and_its_recover
         .await;
     assert!(!error.error.message.is_empty());
     next_event(&mut events, moved).await;
+    let withdrawn = items().await;
     assert!(
-        items().await.is_empty(),
-        "a fresh attention read withholds the item once the route's own read failed"
+        withdrawn.is_empty(),
+        "a fresh attention read withholds the item once the route's own read failed: {withdrawn:?}"
     );
 
     stub.reprogram(script_ready_for_head(&head));
@@ -1664,11 +1669,15 @@ async fn a_successful_route_level_read_withdraws_readiness_when_mergeability_is_
     } = kept_request(script_ready_for_head(&head)).await;
     h.state.forge_poll.set_mode(&repo, Mode::WakeOnly);
     fetch_again(&h, &stub, &repo).await;
+    settle_request_fetches(&h, &stub).await;
 
     let items = || async {
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()
@@ -1722,6 +1731,9 @@ async fn a_first_successful_route_level_read_creates_the_readiness_item_and_publ
         ariadne_daemon::attention::collect(&h.store, &h.launcher)
             .await
             .items
+            .into_iter()
+            .filter(|item| item.id == format!("pull_request:ready:{id}"))
+            .collect::<Vec<_>>()
     };
     eventually(TIMEOUT, "the readiness item", async || {
         !items().await.is_empty()

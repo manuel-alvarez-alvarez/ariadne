@@ -80,7 +80,10 @@ fn far(id: &str, host: &str) -> ApiError {
         format!("Subject {id} belongs to host {host}."),
     )
 }
-async fn local_session(state: &AppState, id: &str) -> ApiResult<ariadne_store::AgentSession> {
+pub(super) async fn local_session(
+    state: &AppState,
+    id: &str,
+) -> ApiResult<ariadne_store::AgentSession> {
     if let Some(rest) = id.strip_prefix("far~")
         && let Some((task, _)) = rest.split_once('~')
     {
@@ -251,6 +254,16 @@ async fn execute(
                     StatusCode::CONFLICT,
                     "incident_decided",
                     format!("Incident {id} already has a decision."),
+                ));
+            }
+            if (action == "resolve_incident"
+                && matches!(row.kind.as_str(), "question" | "permission"))
+                || (action == "raise_user_item" && row.kind == "permission")
+            {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "request_action_required",
+                    "Answer or route the pending request with its question or permission tool.",
                 ));
             }
             let (disposition, summary, required) = if action == "raise_user_item" {
