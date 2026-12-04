@@ -879,6 +879,7 @@ async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
 /// The diff is read against the forge's current base, fetched from the
 /// remote, not against a local base branch that has fallen behind it: the
 /// remote's `main` has taken the request's commit, so nothing is left to show.
+/// A local branch named `origin/main` does not stand in for the tracking ref.
 #[tokio::test]
 async fn the_diff_reads_the_base_branch_fetched_from_the_remote() {
     let stub = stub_forge_cli(json!([]));
@@ -888,7 +889,7 @@ async fn the_diff_reads_the_base_branch_fetched_from_the_remote() {
     sh(
         &path,
         &format!(
-            "git -C {} update-ref refs/heads/main {head}",
+            "git -C {} update-ref refs/heads/main {head} && git branch origin/main main",
             bare.display()
         ),
     );
