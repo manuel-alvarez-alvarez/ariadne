@@ -31,22 +31,50 @@ pub(crate) struct DiffView<'a> {
 
 impl DiffView<'_> {
     /// `git diff` arguments for `revs`: the options, the revisions, then
-    /// the path after `--` so a leading `-` is data.
-    fn args<'a>(&'a self, revs: &[&'a str]) -> Vec<&'a str> {
-        let mut args = vec!["diff"];
+    /// the paths after `--` so a leading `-` is data. Paths match literally,
+    /// and `--stat` names each file in full so a caller can pass it back.
+    fn args<'a>(&self, revs: &[&'a str], paths: &[&'a str]) -> Vec<&'a str> {
+        let mut args = vec!["--literal-pathspecs", "diff"];
         if self.stat {
-            args.push("--stat");
+            args.push("--stat=100000,100000");
         }
         args.push("--end-of-options");
         args.extend(revs);
-        if let Some(path) = self.path {
-            args.extend(["--", path]);
+        if !paths.is_empty() {
+            args.push("--");
+            args.extend(paths);
         }
         args
     }
 }
 
 impl GitManager {
+    /// `git diff` of `revs` in `dir`, narrowed by `view`. A path that is a
+    /// rename carries its other name too, so Git still sees the rename.
+    async fn view_diff(&self, dir: &Path, revs: &[&str], view: DiffView<'_>) -> Result<String> {
+        let Some(path) = view.path else {
+            return self.git(dir, &view.args(revs, &[])).await;
+        };
+        let mut names = vec!["--literal-pathspecs", "diff", "--name-status", "-M", "-z"];
+        names.push("--end-of-options");
+        names.extend(revs);
+        let listing = self.git(dir, &names).await?;
+        let mut paths = vec![path];
+        let mut fields = listing.split('\0');
+        while let Some(status) = fields.next() {
+            let count = match status.chars().next() {
+                Some('R' | 'C') => 2,
+                Some(_) => 1,
+                None => break,
+            };
+            let files: Vec<&str> = fields.by_ref().take(count).collect();
+            if files.contains(&path) {
+                paths.extend(files.iter().filter(|file| **file != path));
+            }
+        }
+        self.git(dir, &view.args(revs, &paths)).await
+    }
+
     /// Whether `branch` holds a commit `base` does not, and the worktree is
     /// clean.
     ///
@@ -561,7 +589,7 @@ impl GitManager {
         view: DiffView<'_>,
     ) -> Result<String> {
         let range = format!("{since}..HEAD");
-        self.git(worktree, &view.args(&[&range])).await
+        self.view_diff(worktree, &[&range], view).await
     }
 
     pub async fn delete_branch(&self, repo: &Path, branch: &str) -> Result<()> {
@@ -670,10 +698,10 @@ impl GitManager {
             .await
             .is_err()
         {
-            return self.git(repo, &view.args(&[EMPTY_TREE, branch])).await;
+            return self.view_diff(repo, &[EMPTY_TREE, branch], view).await;
         }
         let range = format!("{base}...{branch}");
-        self.git(repo, &view.args(&[&range])).await
+        self.view_diff(repo, &[&range], view).await
     }
 
     /// What `commit` brought into the branch it landed on: the diff against
@@ -855,5 +883,61 @@ mod tests {
             !git.branch_exists(repo.path(), "injected").await.unwrap(),
             "a branch name holding a colon must never create a local ref"
         );
+    }
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        assert!(
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    /// A path filter is a literal file name, keeps a rename a rename, and
+    /// `--stat` names each file in full (029).
+    #[tokio::test]
+    async fn a_path_filter_is_literal_keeps_renames_and_stat_names_are_full() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = repo.path();
+        init_repo(dir);
+        let long = "some_very_long_directory_name_that_is_common_to_multiple_source_files/one";
+        std::fs::create_dir_all(dir.join(long)).unwrap();
+        let long_file = format!("{long}/some_very_long_source_filename.txt");
+        for (name, text) in [("a[1].txt", "x\n"), ("a1.txt", "y\n"), ("old.txt", "z\n")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        std::fs::write(dir.join(&long_file), "l\n").unwrap();
+        git_in(dir, &["add", "."]);
+        git_in(dir, &["commit", "-q", "-m", "one"]);
+        git_in(dir, &["mv", "old.txt", "new.txt"]);
+        std::fs::write(dir.join("a[1].txt"), "x2\n").unwrap();
+        std::fs::write(dir.join("a1.txt"), "y2\n").unwrap();
+        std::fs::write(dir.join(&long_file), "l2\n").unwrap();
+        git_in(dir, &["add", "."]);
+        git_in(dir, &["commit", "-q", "-m", "two"]);
+        let git = GitManager;
+        let view = |stat, path| DiffView { stat, path };
+
+        let literal = git
+            .diff_since(dir, "HEAD~1", view(true, Some("a[1].txt")))
+            .await
+            .unwrap();
+        assert!(literal.contains("a[1].txt") && !literal.contains("a1.txt"));
+
+        let renamed = git
+            .diff_since(dir, "HEAD~1", view(false, Some("new.txt")))
+            .await
+            .unwrap();
+        assert!(renamed.contains("rename from old.txt"), "{renamed}");
+
+        let stat = git
+            .diff_since(dir, "HEAD~1", view(true, None))
+            .await
+            .unwrap();
+        assert!(stat.contains(&long_file), "{stat}");
     }
 }
