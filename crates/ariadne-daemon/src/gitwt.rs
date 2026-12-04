@@ -52,7 +52,14 @@ impl GitManager {
     /// `git diff` of `revs` in `dir`, narrowed by `view`. A path that is a
     /// rename carries its other name too, so Git still sees the rename.
     async fn view_diff(&self, dir: &Path, revs: &[&str], view: DiffView<'_>) -> Result<String> {
-        let Some(path) = view.path else {
+        // `./a//b` and `a/b` name one file: match the name Git lists.
+        let normal = view.path.map(|path| {
+            path.split('/')
+                .filter(|part| !part.is_empty() && *part != ".")
+                .collect::<Vec<_>>()
+                .join("/")
+        });
+        let Some(path) = normal.as_deref().filter(|path| !path.is_empty()) else {
             return self.git(dir, &view.args(revs, &[])).await;
         };
         let mut names = vec!["--literal-pathspecs", "diff", "--name-status", "-M", "-z"];
@@ -933,6 +940,11 @@ mod tests {
             .await
             .unwrap();
         assert!(renamed.contains("rename from old.txt"), "{renamed}");
+        let dotted = git
+            .diff_since(dir, "HEAD~1", view(false, Some("./new.txt")))
+            .await
+            .unwrap();
+        assert_eq!(dotted, renamed);
 
         let stat = git
             .diff_since(dir, "HEAD~1", view(true, None))
