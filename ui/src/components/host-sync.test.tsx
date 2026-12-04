@@ -118,3 +118,29 @@ it.each([
   renderOnRouter(SkillsPage)
   expect(await screen.findByText(label)).toBeTruthy()
 })
+
+it("names skipped agents and commands with an instruction to install them", async () => {
+  stubHosts({ local: ANSWERS }, [
+    LOCAL,
+    {
+      ...BOX,
+      sync: {
+        ...BOX.sync,
+        skipped_agents: [
+          { id: "codex", command: "codex-acp" },
+          { id: "other", command: "other-cli" },
+        ],
+      },
+    },
+  ])
+  renderOnRouter(SkillsPage)
+  expect((await screen.findByTestId("sync-box")).textContent).toContain(
+    "· codex (codex-acp), other (other-cli) skipped; install the command on this host",
+  )
+})
+
+it("adds no skipped agent text for an empty list", async () => {
+  stubHosts({ local: ANSWERS }, [LOCAL, { ...BOX, sync: { ...BOX.sync, skipped_agents: [] } }])
+  renderOnRouter(SkillsPage)
+  expect((await screen.findByTestId("sync-box")).textContent).toBe("boxin sync")
+})

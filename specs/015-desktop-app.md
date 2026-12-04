@@ -1488,11 +1488,16 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     settings of `local`, and sets the lines under a heading, "Sync to other
     hosts": one per named host from `HostDto.sync`: in sync, pending, or failed
     with the error. A pending sync of a host the app cannot reach reads
-    "waiting for host", since it waits for the host and not for the daemon. The Learned tab's line also says how many local learned
+    "waiting for host", since it waits for the host and not for the daemon. Each
+    skipped agent is named with its missing command and an instruction to install
+    the command on that host. An empty skipped-agent list adds no text. The Learned
+    tab's line also says how many local learned
     permissions the host skipped, from `sync.skipped_permissions`. With only
     `local` listed, no screen shows the note, the heading or the lines
     (`ui/src/components/host-sync.test.tsx::says it shows and writes local, and heads the sync lines of the named hosts`,
     `::shows no note, heading or sync line with only local listed`,
+    `::names skipped agents and commands with an instruction to install them`,
+    `::adds no skipped agent text for an empty list`,
     `ui/src/features/permissions/permissions-hosts.test.tsx::shows a sync line per host: in sync, pending, or failed with its error`,
     `::counts the learned rows a host skipped on the Learned tab only`).
 66. The AI permission model's `device` is not synced. The AI tab shows a card
@@ -4132,7 +4137,9 @@ content blocks that are not text.
   `ui/src/features/goals/create-goal-hosts.test.tsx::defaults the goal dialog to the picked host, and reads that host only`,
   `::opens the goal dialog on local under All`).
 
-- Catalog screens show a sync line per host, with skipped permissions on the
+- Catalog screens show a sync line per host, naming skipped agents and their missing
+  commands (`ui/src/components/host-sync.test.tsx::names skipped agents and commands with an instruction to install them`,
+  `::adds no skipped agent text for an empty list`), with skipped permissions on the
   Learned tab (`ui/src/features/permissions/permissions-hosts.test.tsx::shows a sync line per host: in sync, pending, or failed with its error`,
   `::counts the learned rows a host skipped on the Learned tab only`); the AI tab
   shows and writes each host's device

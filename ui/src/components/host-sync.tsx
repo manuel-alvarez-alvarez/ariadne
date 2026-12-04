@@ -62,7 +62,7 @@ export function HostSync({ skippedPermissions = false }: { skippedPermissions?: 
                 ·{" "}
                 {host.sync.skipped_agents
                   .map((agent) => `${agent.id} (${agent.command})`)
-                  .join(", ")}
+                  .join(", ")}{" "}
                 skipped; install the command on this host
               </span>
             ) : null}
