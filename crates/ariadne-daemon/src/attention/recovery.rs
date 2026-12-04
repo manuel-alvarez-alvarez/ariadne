@@ -370,7 +370,14 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let mut descriptor_since: Option<String> = None;
     let mut descriptor_affected = Vec::new();
     let mut unknown = Vec::new();
+    let failed_incidents = store
+        .watchdog_incidents(None, Some("task_failed"), i64::MAX)
+        .await?;
     for task in tasks {
+        if failed_incidents.iter().any(|i| i.subject["id"] == task.id) {
+            continue;
+        }
+
         // The transition's own `created_at`, not `Task::updated_at`: an
         // edit to a still-failed task's description or staffing moves the
         // latter (`Store::update_task` permits one), which would reset

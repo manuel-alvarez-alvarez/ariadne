@@ -15,6 +15,7 @@
 pub(crate) mod auto_switch;
 mod coalesce;
 pub(crate) mod goals;
+mod incidents;
 mod pull_requests;
 mod quiet;
 mod sweeps;
@@ -521,6 +522,9 @@ impl Scheduler {
         if let Err(error) = self.store.maintain_watchdog_incidents().await {
             tracing::warn!(%error,"cannot maintain watchdog incidents");
         }
+        if let Err(error) = self.watchdog_failure_sweep().await {
+            tracing::warn!(%error, "cannot sweep watchdog failures");
+        }
         self.exhausted_sweep().await;
         self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;
@@ -601,6 +605,13 @@ impl Scheduler {
         let Ok(session) = self.store.get_session(session_id).await else {
             return;
         };
+        if let Err(error) = self.observe_session_failure(&session).await {
+            warn!(%error, "cannot record the session incident");
+        }
+        let _ = self.close_scheduler_incidents(Some(&session.id)).await;
+        if let Some(task) = &session.task_id {
+            let _ = self.close_scheduler_incidents(Some(task)).await;
+        }
         if self.launcher.acp.is_user_resumed(&session.id) {
             return;
         }
