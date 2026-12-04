@@ -9795,6 +9795,13 @@ export interface operations {
             query?: {
                 /** @description Read the diff from this sha to the head, not from the base. */
                 since?: string | null;
+                /**
+                 * @description Give `git diff --stat`, the changed files and their line counts,
+                 *     not the unified diff.
+                 */
+                stat?: boolean | null;
+                /** @description Narrow the diff to this path, relative to the repository root. */
+                path?: string | null;
             };
             header?: never;
             path: {

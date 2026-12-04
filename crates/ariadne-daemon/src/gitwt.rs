@@ -21,6 +21,31 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 #[derive(Debug, Clone, Default)]
 pub struct GitManager;
 
+/// What a diff shows of the change: all of it, or `--stat` of it, narrowed
+/// to one path where `path` is given (029).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DiffView<'a> {
+    pub stat: bool,
+    pub path: Option<&'a str>,
+}
+
+impl DiffView<'_> {
+    /// `git diff` arguments for `revs`: the options, the revisions, then
+    /// the path after `--` so a leading `-` is data.
+    fn args<'a>(&'a self, revs: &[&'a str]) -> Vec<&'a str> {
+        let mut args = vec!["diff"];
+        if self.stat {
+            args.push("--stat");
+        }
+        args.push("--end-of-options");
+        args.extend(revs);
+        if let Some(path) = self.path {
+            args.extend(["--", path]);
+        }
+        args
+    }
+}
+
 impl GitManager {
     /// Whether `branch` holds a commit `base` does not, and the worktree is
     /// clean.
@@ -529,12 +554,14 @@ impl GitManager {
 
     /// The diff of `HEAD` in `worktree` from the commit `since`:
     /// `git diff <since>..HEAD` (029).
-    pub(crate) async fn diff_since(&self, worktree: &Path, since: &str) -> Result<String> {
-        self.git(
-            worktree,
-            &["diff", "--end-of-options", &format!("{since}..HEAD")],
-        )
-        .await
+    pub(crate) async fn diff_since(
+        &self,
+        worktree: &Path,
+        since: &str,
+        view: DiffView<'_>,
+    ) -> Result<String> {
+        let range = format!("{since}..HEAD");
+        self.git(worktree, &view.args(&[&range])).await
     }
 
     pub async fn delete_branch(&self, repo: &Path, branch: &str) -> Result<()> {
@@ -626,20 +653,27 @@ impl GitManager {
     /// from it. Then the whole branch is the change, and the empty tree is
     /// what it is read against.
     pub async fn diff(&self, repo: &Path, base: &str, branch: &str) -> Result<String> {
+        self.diff_view(repo, base, branch, DiffView::default())
+            .await
+    }
+
+    /// [`diff`](Self::diff), narrowed by `view`.
+    pub(crate) async fn diff_view(
+        &self,
+        repo: &Path,
+        base: &str,
+        branch: &str,
+        view: DiffView<'_>,
+    ) -> Result<String> {
         if self
             .git(repo, &["merge-base", "--end-of-options", base, branch])
             .await
             .is_err()
         {
-            return self
-                .git(repo, &["diff", "--end-of-options", EMPTY_TREE, branch])
-                .await;
+            return self.git(repo, &view.args(&[EMPTY_TREE, branch])).await;
         }
-        self.git(
-            repo,
-            &["diff", "--end-of-options", &format!("{base}...{branch}")],
-        )
-        .await
+        let range = format!("{base}...{branch}");
+        self.git(repo, &view.args(&[&range])).await
     }
 
     /// What `commit` brought into the branch it landed on: the diff against

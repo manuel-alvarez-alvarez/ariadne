@@ -178,6 +178,11 @@ pub struct EscalateCommentRequest {
 pub struct PullRequestDiffQuery {
     /// Read the diff from this sha to the head, not from the base.
     pub since: Option<String>,
+    /// Give `git diff --stat`, the changed files and their line counts,
+    /// not the unified diff.
+    pub stat: Option<bool>,
+    /// Narrow the diff to this path, relative to the repository root.
+    pub path: Option<String>,
 }
 
 /// Body of `POST /v1/pull-requests/{id}/reviews` (029): one review, posted

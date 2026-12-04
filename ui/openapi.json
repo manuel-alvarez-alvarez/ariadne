@@ -3707,6 +3707,30 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "stat",
+            "in": "query",
+            "description": "Give `git diff --stat`, the changed files and their line counts,\nnot the unified diff.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "Narrow the diff to this path, relative to the repository root.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
