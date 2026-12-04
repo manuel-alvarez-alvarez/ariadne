@@ -630,30 +630,21 @@ async fn a_failed_first_digest_read_still_reports_skips_after_retry() {
         .ai_permissions_hardware(roomy_hardware())
         .home(home)
         .timeouts(Timeouts {
-            host_sync_retry: RUNS_OUT,
+            host_sync_retry: RUNS_OUT / 10,
             host_unanswered: TIMEOUT,
             host_check: RUNS_OUT / 10,
             sync_digest_interval: RUNS_OUT / 10,
             ..Timeouts::default()
         })
         .await;
-    let database =
-        sqlx::SqlitePool::connect(&format!("sqlite://{}", restarted.at("test.db").display()))
-            .await
-            .unwrap();
-    sqlx::query("ALTER TABLE workflows RENAME TO workflows_away")
-        .execute(&database)
-        .await
-        .unwrap();
+    *spy.digest.lock().unwrap() = Digest::Failing;
     restarted.state.hosts.start();
     eventually(TIMEOUT, "the failed digest read", || async {
         sync_of(&restarted).await.state == SyncState::Failed
     })
     .await;
-    sqlx::query("ALTER TABLE workflows_away RENAME TO workflows")
-        .execute(&database)
-        .await
-        .unwrap();
+    assert_eq!(spy.count("GET /v1/config/sync"), 0);
+    *spy.digest.lock().unwrap() = Digest::Real;
     eventually(TIMEOUT, "the skip after retry", || async {
         let sync = sync_of(&restarted).await;
         sync.state == SyncState::InSync
@@ -2773,6 +2764,8 @@ enum Digest {
     Real,
     /// A host that has no such route.
     Missing,
+    /// A host whose digest read fails.
+    Failing,
     /// A host whose digest has a format this daemon does not know.
     Format(u32),
 }
@@ -2913,6 +2906,9 @@ async fn spied_retrying(
                     match *spy.digest.lock().unwrap() {
                         Digest::Real => {}
                         Digest::Missing => return StatusCode::NOT_FOUND.into_response(),
+                        Digest::Failing => {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
                         Digest::Format(format) => {
                             return axum::Json(
                                 json!({"format": format, "digest": "x", "items": {}}),
