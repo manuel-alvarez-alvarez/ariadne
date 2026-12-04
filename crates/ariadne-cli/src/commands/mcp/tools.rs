@@ -1121,7 +1121,7 @@ impl AriadneMcp {
     // ---- pull request reviewer ----
 
     #[tool(
-        description = "Post one round with its body and new inline findings. Supply result and reviewed_sha explicitly. Call once every round. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
+        description = "Post one round with its body and new inline findings. Supply result and reviewed_sha explicitly. Call once a round; after an off-diff refusal, fix it and call again. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
     )]
     async fn submit_review(
         &self,

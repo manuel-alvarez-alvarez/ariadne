@@ -1018,13 +1018,13 @@ pub(crate) mod tests {
     /// column ranks, `local` and the ACP agents. The skill dropped all of it
     /// to name no Ariadne word, and the orchestrator seat text is 200, so the
     /// seat still pays less than the 1,750 its text once carried with the
-    /// playbook in it. The total is 5,650, the eight caps with a sentence of
-    /// room: it rose from 3,750 by those 1,800.
+    /// playbook in it. The total is 5,700, the eight caps with a sentence of
+    /// room: it rose from 3,750 by those 1,800 and 50 for the reviewer's retry rule.
     /// A new pair needs a cap of its own here, argued the same way, and the
     /// total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 5_650;
+        const TOTAL: usize = 5_700;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
             (WATCHDOG_SKILL, Seat::Watchdog) => 1000,
             (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_800,

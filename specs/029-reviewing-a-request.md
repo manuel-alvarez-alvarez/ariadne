@@ -458,6 +458,9 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`.
 - The MCP `submit_review` description names the quiet submit (rule 13):
   `tools.rs::submit_review_names_the_quiet_submit`.
+- The reviewer supplement and the `submit_review` description let a round
+  retry after an off-diff refusal, which posts nothing:
+  `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`.
 - The review session escalates a thread its own review opened: a
   `from_review` comment of the integration login gets 200, posts nothing on
   the forge and marks the comment. Any other comment gets 403 and no mark
