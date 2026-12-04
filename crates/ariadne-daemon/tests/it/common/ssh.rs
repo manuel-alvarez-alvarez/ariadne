@@ -85,19 +85,6 @@ impl StubSsh {
     }
 }
 
-#[test]
-fn a_run_still_being_written_waits_for_its_record_terminator() {
-    let stub = stub_ssh(serde_json::json!({}));
-    std::fs::write(
-        &stub.log,
-        "{\"pid\":1,\"args\":[],\"reaper\":null}\0{\"pid\":",
-    )
-    .unwrap();
-    let runs = stub.runs();
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].pid, 1);
-}
-
 /// The launcher's record holds the pid and arguments, separated by ASCII
 /// Unit Separator. Both writers publish their whole record by atomic rename.
 fn fast_run(line: &str) -> Run {
