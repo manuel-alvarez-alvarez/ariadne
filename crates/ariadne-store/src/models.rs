@@ -52,6 +52,37 @@ impl Store {
         Ok(())
     }
 
+    /// Apply ranks and enabled flags together, in one transaction: a batch
+    /// either lands whole or leaves the tables as they were.
+    pub async fn set_model_settings(
+        &self,
+        ranks: &[(&str, Option<ModelRank>)],
+        enabled: &[(&str, bool)],
+    ) -> Result<()> {
+        let mut tx = self.w().begin().await?;
+        for (id, rank) in ranks {
+            Self::set_model_rank_in_tx(&mut tx, id, *rank).await?;
+        }
+        for (id, on) in enabled {
+            if *on {
+                sqlx::query("DELETE FROM disabled_models WHERE id = ?")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            } else {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO disabled_models (id, disabled_at) VALUES (?, ?)",
+                )
+                .bind(id)
+                .bind(now())
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn set_model_rank_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         id: &str,

@@ -1,7 +1,7 @@
 ---
 id: models-effort-and-pins
 status: current
-updated: 2026-12-02
+updated: 2026-12-04
 areas: [core, api, store, daemon, cli, ui, specs]
 commits: [090c5158, e94647fd, d94042f4, c42ebeee, 305ad2fb, a69b953f, 03f9c8b7]
 tests:
@@ -131,6 +131,27 @@ orchestrator decides (003).
     daemon pushes (spec 037, rule 120). Unlike rules 17 and 21, it stores an
     id that the catalog does not carry. The catalog list is unchanged by it.
     It refuses a body that turns off the last catalog entry left on.
+24. `PUT /v1/models/batch` takes `{ models: [{ id, rank?, enabled? }] }` and
+    applies every rank and every enabled flag in one transaction. A `rank` of
+    `null` clears it; an absent field changes nothing. Like rule 23 it takes an
+    id that the local catalog does not carry. It answers `200` with
+    `{ models: [{ id, enabled, rank }] }`, one per requested entry, in request
+    order, as stored. An empty `models` or an id that is not `<agent>:<model>`
+    (rule 1) is `400`; an unknown rank is `422`; a batch that leaves a
+    non-empty local catalog with no model enabled is `409` and stores nothing.
+    The check and the write of every route that turns models on or off are
+    one critical section, so concurrent writes run one after the other and
+    each is checked against the result of the one before. Two writes that
+    together would leave the catalog with nothing enabled cannot both land:
+    the second is `409`. Two writes that enable models, or that leave one
+    on, both land.
+    `rank` is always present in each answered entry, `null` when unranked.
+25. `PUT /v1/models/enabled` and `PUT /v1/models/rank` take an id that the
+    local catalog carries or that the `GET /v1/models` of any `ready` host
+    carries (spec 037, rule 127); an id that neither carries is `404`. The
+    last-model rule of rule 21 reads the local catalog only. Each successful
+    write of rules 17, 18 and 24 pushes the model settings to the hosts at
+    once (spec 037, rule 120).
 
 ## Acceptance criteria
 
@@ -237,6 +258,21 @@ orchestrator decides (003).
   (`models.rs::a_model_the_catalog_does_not_carry_cannot_be_turned_off`), and
   neither can the last one left on
   (`::the_last_model_left_on_cannot_be_turned_off`).
+- A batch sets and clears ranks and flags together, ids outside the local
+  catalog included, and answers in request order
+  (`models.rs::a_batch_updates_ranks_and_flags_together_and_answers_in_request_order`).
+  An empty list or a malformed id is `400`
+  (`::a_batch_with_no_models_or_a_malformed_id_is_refused`), a batch that turns
+  off the whole catalog is `409` and stores nothing
+  (`::a_batch_that_disables_the_whole_catalog_is_refused_and_stores_nothing`),
+  and an unknown rank is `422` (`::a_batch_with_an_unknown_rank_is_refused`).
+- Two concurrent writes that each turn off a different model of the catalog
+  cannot both land: one is `409`
+  (`models.rs::concurrent_writes_cannot_turn_off_the_whole_catalog`).
+- A model only a ready host carries is written on `local` and reaches the host
+  at once (`host_sync.rs::a_model_only_a_ready_host_carries_is_written_and_synced_at_once`);
+  an id that no daemon carries stays `404`
+  (`host_sync.rs::an_id_no_daemon_carries_is_still_refused`).
 - The desktop app lists each agent's models in its tab, sends the id in the
   body, and says why where the daemon refuses
   (`agents-page.test.tsx::puts each model in the tab of the agent that runs it`,

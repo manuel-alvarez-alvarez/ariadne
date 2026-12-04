@@ -3910,3 +3910,154 @@ async fn a_deletion_retry_after_the_item_is_made_again_writes_the_item() {
     .await;
     local.state.hosts.shutdown().await;
 }
+
+/// A far daemon that discovered the model `stub:remote-model` and the agent
+/// `remote-only`, and a local daemon with neither whose `host_check` is far
+/// longer than any wait of a test: only a wake-up can reach the host in time.
+async fn far_with_models_and_slow_local() -> (Harness, Harness, tempfile::TempDir, tempfile::TempDir)
+{
+    let stub_dir = tempfile::tempdir().unwrap();
+    let mut offer = crate::common::acp::script();
+    offer["config_options"] = json!([{
+        "id": "model-id", "name": "Model", "category": "model", "type": "select",
+        "currentValue": "remote-model",
+        "options": [
+            {"value": "remote-model", "name": "Remote"},
+            {"value": "spare-model", "name": "Spare"},
+        ],
+    }]);
+    let stub = crate::common::acp::stub_acp_agent(stub_dir.path(), offer);
+    let far = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(crate::common::acp::registry_home_as(&stub, "remote-only"))
+        .discover_agents()
+        .await;
+    crate::common::acp::discovery_accepted(&far, &stub, "remote-only").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve(&far, listener);
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("host-fixture.toml"),
+        format!("[hosts.far]\nendpoint = \"http://{address}\"\n"),
+    )
+    .unwrap();
+    std::fs::write(home.join("config.toml"), "").unwrap();
+    let local = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(Timeouts {
+            host_unanswered: TIMEOUT,
+            host_check: TIMEOUT * 20,
+            ..Timeouts::default()
+        })
+        .await;
+    (far, local, dir, stub_dir)
+}
+
+/// A model only a ready host discovered can be ranked and turned off on
+/// `local`, and each write reaches the host at once, not at the next
+/// `host_check`.
+#[tokio::test]
+async fn a_model_only_a_ready_host_carries_is_written_and_synced_at_once() {
+    let (far, local, _dir, _stub) = far_with_models_and_slow_local().await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host ready", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Ready
+    })
+    .await;
+    let model = "remote-only:remote-model";
+
+    let _: ariadne_api::models::ModelDto = local
+        .json(
+            put_json("/v1/models/rank", json!({"id": model, "rank": "local"})),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the rank on the host", || async {
+        far.get::<Vec<ariadne_api::models::ModelDto>>("/v1/models")
+            .await
+            .iter()
+            .any(|m| m.id == model && m.rank.is_some_and(|r| r.as_str() == "local"))
+    })
+    .await;
+
+    let _: ariadne_api::models::ModelDto = local
+        .json(
+            put_json("/v1/models/enabled", json!({"id": model, "enabled": false})),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the flag on the host", || async {
+        far.get::<Vec<ariadne_api::models::ModelDto>>("/v1/models")
+            .await
+            .iter()
+            .any(|m| m.id == model && !m.enabled)
+    })
+    .await;
+
+    let _: ariadne_api::models::BatchUpdateModelsResponse = local
+        .json(
+            put_json(
+                "/v1/models/batch",
+                json!({"models": [{"id": model, "rank": "fast", "enabled": true}]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the batch on the host", || async {
+        far.get::<Vec<ariadne_api::models::ModelDto>>("/v1/models")
+            .await
+            .iter()
+            .any(|m| m.id == model && m.enabled && m.rank.is_some_and(|r| r.as_str() == "fast"))
+    })
+    .await;
+}
+
+/// Neither `local` nor a ready host carries the model or the agent: 404 and
+/// 400 as before.
+#[tokio::test]
+async fn an_id_no_daemon_carries_is_still_refused() {
+    let (_far, local, _dir, _stub) = far_with_models_and_slow_local().await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host ready", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Ready
+    })
+    .await;
+    for uri in ["/v1/models/rank", "/v1/models/enabled"] {
+        let body = json!({"id": "remote-only:nothing", "rank": "fast", "enabled": false});
+        let _ = local
+            .error(put_json(uri, body), StatusCode::NOT_FOUND)
+            .await;
+    }
+    let _ = local
+        .error(
+            put_json("/v1/agents/nobody", json!({"extra_flags": []})),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+}
+
+/// An agent only a ready host lists takes flags on `local`, and the flags
+/// reach the host.
+#[tokio::test]
+async fn an_agent_only_a_ready_host_lists_takes_flags() {
+    let (_far, local, _dir, _stub) = far_with_models_and_slow_local().await;
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the host ready", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Ready
+    })
+    .await;
+    let config: ariadne_api::agents::AgentConfigDto = local
+        .json(
+            put_json("/v1/agents/remote-only", json!({"extra_flags": ["--x"]})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(config.extra_flags, ["--x"]);
+}

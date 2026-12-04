@@ -781,6 +781,7 @@ impl Pusher<'_> {
                     pushes.queue.push_back(Push::Config);
                 }
             }
+            Change::Models => self.models_tick(pushes).await,
             Change::Skills(names) => {
                 for name in names {
                     let skill = match self.inner.store.get_skill(&name).await {
