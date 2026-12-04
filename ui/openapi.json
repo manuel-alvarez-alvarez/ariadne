@@ -120,7 +120,7 @@
           "agents"
         ],
         "summary": "Replace a registry agent's flags.",
-        "description": "The list is replaced whole, and an empty one is a legitimate answer.\nRestoring the defaults is this same call with the `default_flags` the\nGET hands out — nothing else to learn, and nothing that can drift from\nthem.",
+        "description": "The agent may be one only a `ready` host's `GET /v1/acp-agents`\nlists: the flags are stored here and pushed to the hosts (037).\n\nThe list is replaced whole, and an empty one is a legitimate answer.\nRestoring the defaults is this same call with the `default_flags` the\nGET hands out — nothing else to learn, and nothing that can drift from\nthem.",
         "operationId": "update",
         "parameters": [
           {
@@ -154,7 +154,7 @@
             }
           },
           "400": {
-            "description": "no such agent in the registry"
+            "description": "no such agent in the local registry or on any ready host"
           }
         }
       }
@@ -2887,13 +2887,53 @@
         }
       }
     },
+    "/v1/models/batch": {
+      "put": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Update the rank and enabled flag of several models together.",
+        "description": "The ids need not be in this daemon's catalog: a model only a remote\nhost discovered is stored all the same, as the sync push does. The\nbatch lands whole or not at all, and it cannot leave a non-empty local\ncatalog with nothing enabled. The answer lists each requested model as\nstored, in request order.",
+        "operationId": "batch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchUpdateModelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchUpdateModelsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "no models, or an id that is not `<agent>:<model>`"
+          },
+          "409": {
+            "description": "it would leave no enabled model in the local catalog"
+          },
+          "422": {
+            "description": "rank must be frontier, balanced, fast or local"
+          }
+        }
+      }
+    },
     "/v1/models/enabled": {
       "put": {
         "tags": [
           "models"
         ],
         "summary": "Turn one entry of the catalog on or off.",
-        "description": "The catalog is discovery, so this writes only the exception:\nan id nothing in the catalog carries is a 404, and the last entry left\non cannot be turned off — a plan needs something to be staffed on, and\na daemon that can staff nothing is not a state to leave a user in.",
+        "description": "The catalog is discovery, so this writes only the exception:\nan id that neither this daemon's catalog nor a `ready` host's carries\nis a 404, and the last entry left\non cannot be turned off — a plan needs something to be staffed on, and\na daemon that can staff nothing is not a state to leave a user in.",
         "operationId": "set_enabled",
         "requestBody": {
           "content": {
@@ -2916,7 +2956,7 @@
             }
           },
           "404": {
-            "description": "no such model in the catalog"
+            "description": "no such model on this daemon or any ready host"
           },
           "409": {
             "description": "it is the last model left enabled"
@@ -2952,7 +2992,7 @@
             }
           },
           "404": {
-            "description": "no such model in the catalog"
+            "description": "no such model on this daemon or any ready host"
           },
           "422": {
             "description": "rank must be frontier, balanced, fast or local"
@@ -7932,6 +7972,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "BatchUpdateModelsRequest": {
+        "type": "object",
+        "description": "Body of `PUT /v1/models/batch`: ranks and enabled flags for several\nmodels, applied together. Like the sync push it takes ids that this\ndaemon's catalog does not carry — a model only a remote host discovered.",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncModelEntry"
+            },
+            "description": "One entry per model, as `<agent>:<model>`. Must not be empty."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BatchUpdateModelsResponse": {
+        "type": "object",
+        "description": "Answer of `PUT /v1/models/batch`.",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpdatedModelDto"
+            },
+            "description": "The resulting state of each requested model, in request order."
+          }
+        }
       },
       "BinaryDto": {
         "type": "object",
@@ -17188,6 +17261,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "UpdatedModelDto": {
+        "type": "object",
+        "description": "The stored state of one model after a batch.",
+        "required": [
+          "id",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rank": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelRank",
+                "description": "The user-set rank, or `null` when unranked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "VersionResponse": {
         "type": "object",

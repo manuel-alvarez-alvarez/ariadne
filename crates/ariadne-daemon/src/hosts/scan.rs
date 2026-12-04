@@ -22,6 +22,8 @@ pub(super) enum Change {
     Skills(Vec<String>),
     /// `config.toml`, or an agent's flags, changed.
     Config,
+    /// A model's rank or enabled flag changed in the store.
+    Models,
 }
 
 /// What `stat` says of a file.

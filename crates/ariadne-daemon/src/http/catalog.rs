@@ -39,6 +39,9 @@ pub(super) mod agents {
 
     /// Replace a registry agent's flags.
     ///
+    /// The agent may be one only a `ready` host's `GET /v1/acp-agents`
+    /// lists: the flags are stored here and pushed to the hosts (037).
+    ///
     /// The list is replaced whole, and an empty one is a legitimate answer.
     /// Restoring the defaults is this same call with the `default_flags` the
     /// GET hands out — nothing else to learn, and nothing that can drift from
@@ -48,14 +51,16 @@ pub(super) mod agents {
         params(("id" = String, Path, description = "the agent's registry id")),
         responses(
             (status = 200, body = AgentConfigDto),
-            (status = 400, description = "no such agent in the registry")
+            (status = 400, description = "no such agent in the local registry or on any ready host")
         ))]
     pub(crate) async fn update(
         State(state): State<AppState>,
         Path(id): Path<String>,
         Json(req): Json<UpdateAgentConfigRequest>,
     ) -> ApiResult<Json<AgentConfigDto>> {
-        if state.agent_registry.command_of(&id).is_none() {
+        if state.agent_registry.command_of(&id).is_none()
+            && !super::remote_agent_known(&state, &id).await
+        {
             return Err(ApiError::bad_request(format!(
                 "unknown agent: {id} — name an agent of the ACP registry \
                  (`GET /v1/acp-agents`)"
@@ -72,6 +77,24 @@ pub(super) mod agents {
             default_flags: Vec::new(),
         }))
     }
+}
+
+/// Whether any `ready` host's ACP agent list carries `id`.
+async fn remote_agent_known(state: &crate::http::AppState, id: &str) -> bool {
+    for host in state.hosts.list() {
+        let Some(endpoint) = crate::hosts::ready_endpoint(&host) else {
+            continue;
+        };
+        let client = state.hosts.client(&host.name, &endpoint);
+        if let Ok(agents) = client
+            .get_json::<Vec<ariadne_api::agents::AcpAgentDto>>("/v1/acp-agents")
+            .await
+            && agents.iter().any(|agent| agent.id == id)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// ACP agent registry endpoints.
@@ -305,8 +328,10 @@ pub(super) mod models {
     use axum::extract::State;
 
     use ariadne_api::models::{
-        ModelDto, SetModelEnabledRequest, SetModelRankRequest, SyncModelsRequest,
+        BatchUpdateModelsRequest, BatchUpdateModelsResponse, ModelDto, SetModelEnabledRequest,
+        SetModelRankRequest, SyncModelsRequest, UpdatedModelDto,
     };
+    use ariadne_core::models::ModelRef;
 
     use crate::http::AppState;
     use crate::http::error::{ApiError, ApiResult, Json};
@@ -337,14 +362,15 @@ pub(super) mod models {
     /// Turn one entry of the catalog on or off.
     ///
     /// The catalog is discovery, so this writes only the exception:
-    /// an id nothing in the catalog carries is a 404, and the last entry left
+    /// an id that neither this daemon's catalog nor a `ready` host's carries
+    /// is a 404, and the last entry left
     /// on cannot be turned off — a plan needs something to be staffed on, and
     /// a daemon that can staff nothing is not a state to leave a user in.
     #[utoipa::path(put, path = "/v1/models/enabled", tag = "models",
         request_body = SetModelEnabledRequest,
         responses(
             (status = 200, body = ModelDto),
-            (status = 404, description = "no such model in the catalog"),
+            (status = 404, description = "no such model on this daemon or any ready host"),
             (status = 409, description = "it is the last model left enabled")
         ))]
     pub(crate) async fn set_enabled(
@@ -353,14 +379,18 @@ pub(super) mod models {
     ) -> ApiResult<Json<ModelDto>> {
         let mut catalog = catalog(&state).await;
         let off = state.store.disabled_models().await?;
+        let mut remote = None;
         if !catalog.iter().any(|entry| entry.id == req.id) {
-            return Err(ApiError::new(
-                axum::http::StatusCode::NOT_FOUND,
-                "not_found",
-                format!("no model `{}` in the catalog", req.id),
-            ));
+            remote = Some(remote_entry(&state, &req.id).await.ok_or_else(|| {
+                ApiError::new(
+                    axum::http::StatusCode::NOT_FOUND,
+                    "not_found",
+                    format!("no model `{}` in the catalog", req.id),
+                )
+            })?);
         }
         if !req.enabled
+            && remote.is_none()
             && !catalog
                 .iter()
                 .any(|entry| entry.id != req.id && !off.contains(&entry.id))
@@ -371,12 +401,16 @@ pub(super) mod models {
             )));
         }
         state.store.set_model_enabled(&req.id, req.enabled).await?;
-        let mut entry = catalog
-            .drain(..)
-            .find(|entry| entry.id == req.id)
-            .expect("the entry was found above");
+        let mut entry = match remote {
+            Some(entry) => entry,
+            None => catalog
+                .drain(..)
+                .find(|entry| entry.id == req.id)
+                .expect("the entry was found above"),
+        };
         entry.enabled = req.enabled;
         entry.rank = state.store.model_ranks().await?.get(&entry.id).copied();
+        state.hosts.models_changed();
         Ok(Json(entry))
     }
 
@@ -385,28 +419,107 @@ pub(super) mod models {
         request_body = SetModelRankRequest,
         responses(
             (status = 200, body = ModelDto),
-            (status = 404, description = "no such model in the catalog"),
+            (status = 404, description = "no such model on this daemon or any ready host"),
             (status = 422, description = "rank must be frontier, balanced, fast or local")
         ))]
     pub(crate) async fn set_rank(
         State(state): State<AppState>,
         Json(req): Json<SetModelRankRequest>,
     ) -> ApiResult<Json<ModelDto>> {
-        let mut entry = catalog(&state)
+        let local = catalog(&state)
             .await
             .into_iter()
-            .find(|entry| entry.id == req.id)
-            .ok_or_else(|| {
+            .find(|entry| entry.id == req.id);
+        let mut entry = match local {
+            Some(entry) => entry,
+            None => remote_entry(&state, &req.id).await.ok_or_else(|| {
                 ApiError::new(
                     axum::http::StatusCode::NOT_FOUND,
                     "not_found",
                     format!("no model `{}` in the catalog", req.id),
                 )
-            })?;
+            })?,
+        };
         state.store.set_model_rank(&req.id, req.rank).await?;
         entry.rank = req.rank;
         entry.enabled = !state.store.disabled_models().await?.contains(&entry.id);
+        state.hosts.models_changed();
         Ok(Json(entry))
+    }
+
+    /// Update the rank and enabled flag of several models together.
+    ///
+    /// The ids need not be in this daemon's catalog: a model only a remote
+    /// host discovered is stored all the same, as the sync push does. The
+    /// batch lands whole or not at all, and it cannot leave a non-empty local
+    /// catalog with nothing enabled. The answer lists each requested model as
+    /// stored, in request order.
+    #[utoipa::path(put, path = "/v1/models/batch", tag = "models",
+        request_body = BatchUpdateModelsRequest,
+        responses(
+            (status = 200, body = BatchUpdateModelsResponse),
+            (status = 400, description = "no models, or an id that is not `<agent>:<model>`"),
+            (status = 409, description = "it would leave no enabled model in the local catalog"),
+            (status = 422, description = "rank must be frontier, balanced, fast or local")
+        ))]
+    pub(crate) async fn batch(
+        State(state): State<AppState>,
+        Json(req): Json<BatchUpdateModelsRequest>,
+    ) -> ApiResult<Json<BatchUpdateModelsResponse>> {
+        if req.models.is_empty() {
+            return Err(ApiError::bad_request(
+                "`models` must name at least one model",
+            ));
+        }
+        for entry in &req.models {
+            entry
+                .id
+                .parse::<ModelRef>()
+                .map_err(ApiError::bad_request)?;
+        }
+        let catalog = catalog(&state).await;
+        let mut off = state.store.disabled_models().await?;
+        let mut ranks = state.store.model_ranks().await?;
+        let mut rank_writes = Vec::new();
+        let mut enabled_writes = Vec::new();
+        for entry in &req.models {
+            if let Some(rank) = entry.rank {
+                rank_writes.push((entry.id.as_str(), rank));
+                match rank {
+                    Some(rank) => ranks.insert(entry.id.clone(), rank),
+                    None => ranks.remove(&entry.id),
+                };
+            }
+            if let Some(enabled) = entry.enabled {
+                enabled_writes.push((entry.id.as_str(), enabled));
+                if enabled {
+                    off.remove(&entry.id);
+                } else {
+                    off.insert(entry.id.clone());
+                }
+            }
+        }
+        if !catalog.is_empty() && catalog.iter().all(|entry| off.contains(&entry.id)) {
+            return Err(ApiError::conflict(
+                "the batch would leave no model enabled — keep one on",
+            ));
+        }
+        state
+            .store
+            .set_model_settings(&rank_writes, &enabled_writes)
+            .await?;
+        state.hosts.models_changed();
+        Ok(Json(BatchUpdateModelsResponse {
+            models: req
+                .models
+                .iter()
+                .map(|entry| UpdatedModelDto {
+                    id: entry.id.clone(),
+                    enabled: !off.contains(&entry.id),
+                    rank: ranks.get(&entry.id).copied(),
+                })
+                .collect(),
+        }))
     }
 
     /// Store the ranks and disabled flags another daemon pushes (037).
@@ -455,6 +568,23 @@ pub(super) mod models {
             }
         }
         Ok(axum::http::StatusCode::NO_CONTENT)
+    }
+
+    /// The entry of the first `ready` host whose `GET /v1/models` carries
+    /// `id`, for a model this daemon's own discovery did not find.
+    async fn remote_entry(state: &AppState, id: &str) -> Option<ModelDto> {
+        for host in state.hosts.list() {
+            let Some(endpoint) = crate::hosts::ready_endpoint(&host) else {
+                continue;
+            };
+            let client = state.hosts.client(&host.name, &endpoint);
+            if let Ok(models) = client.get_json::<Vec<ModelDto>>("/v1/models").await
+                && let Some(entry) = models.into_iter().find(|entry| entry.id == id)
+            {
+                return Some(entry);
+            }
+        }
+        None
     }
 
     /// The catalog as discovery found it, before anything the user turned

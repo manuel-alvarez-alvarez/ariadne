@@ -214,6 +214,7 @@ impl AppState {
         models::list,
         models::set_enabled,
         models::set_rank,
+        models::batch,
         models::sync,
         logs::snapshot, logs::stream,
         attention::list,
@@ -576,6 +577,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/models", get(models::list))
         .route("/v1/models/enabled", put(models::set_enabled))
         .route("/v1/models/rank", put(models::set_rank))
+        .route("/v1/models/batch", put(models::batch))
         .route("/v1/models/sync", put(models::sync))
         // daemon logs
         .route("/v1/logs", get(logs::snapshot))

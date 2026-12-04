@@ -100,6 +100,32 @@ pub struct SyncModelEntry {
     pub enabled: Option<bool>,
 }
 
+/// Body of `PUT /v1/models/batch`: ranks and enabled flags for several
+/// models, applied together. Like the sync push it takes ids that this
+/// daemon's catalog does not carry — a model only a remote host discovered.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BatchUpdateModelsRequest {
+    /// One entry per model, as `<agent>:<model>`. Must not be empty.
+    pub models: Vec<SyncModelEntry>,
+}
+
+/// Answer of `PUT /v1/models/batch`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BatchUpdateModelsResponse {
+    /// The resulting state of each requested model, in request order.
+    pub models: Vec<UpdatedModelDto>,
+}
+
+/// The stored state of one model after a batch.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdatedModelDto {
+    pub id: String,
+    pub enabled: bool,
+    /// The user-set rank, or `null` when unranked.
+    pub rank: Option<ModelRank>,
+}
+
 fn present_rank<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Option<ModelRank>>, D::Error> {
