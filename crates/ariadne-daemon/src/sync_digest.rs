@@ -206,6 +206,8 @@ pub(crate) struct Managed {
     pub(crate) flags: Vec<String>,
     #[serde(default)]
     pub(crate) skipped_agents: Vec<SkippedAgentDto>,
+    #[serde(default)]
+    pub(crate) skipped_icons: BTreeMap<String, String>,
 }
 
 const MANAGED: &str = "portable-managed.json";
@@ -216,6 +218,7 @@ impl Managed {
             agents: body.acp_agents.iter().map(|a| a.id.clone()).collect(),
             flags: body.agent_flags.keys().cloned().collect(),
             skipped_agents: Vec::new(),
+            skipped_icons: BTreeMap::new(),
         }
     }
 
@@ -297,6 +300,18 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
                 icon: icons.get(id).cloned().flatten(),
             })
             .collect();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        applied.acp_agents.extend(
+            managed
+                .skipped_agents
+                .iter()
+                .filter(|agent| ariadne_core::probe::which(&path, &agent.command).is_none())
+                .map(|agent| PortableAgentDto {
+                    id: agent.id.clone(),
+                    command: Vec::new(),
+                    icon: managed.skipped_icons.get(&agent.id).cloned(),
+                }),
+        );
         applied.agent_flags.clear();
         for row in store.list_agent_configs().await.map_err(local)? {
             if managed.flags.contains(&row.agent_id) {

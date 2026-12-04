@@ -534,8 +534,6 @@ async fn each_later_change_reaches_the_host_and_a_delete_removes_it() {
     .await;
 }
 
-/// A row on a repository the host has no checkout of is counted, not
-/// pushed, and the host stays `in_sync`. A delete takes it off the count.
 #[tokio::test]
 async fn the_source_reports_each_agent_skipped_by_the_worker() {
     let (_far, local, _dir) = far_and_local().await;
@@ -546,8 +544,10 @@ async fn the_source_reports_each_agent_skipped_by_the_worker() {
     let original = std::fs::read_to_string(&source).unwrap();
     std::fs::write(&source, format!("{original}\n[[acp_agents]]\nid = \"missing\"\ncommand = [\"ariadne-test-missing-command-83742\"]\n")).unwrap();
     eventually(TIMEOUT, "the skipped agent on the source", || async {
-        let skipped = sync_of(&local).await.skipped_agents;
-        skipped.len() == 1
+        let sync = sync_of(&local).await;
+        let skipped = sync.skipped_agents;
+        sync.state == SyncState::InSync
+            && skipped.len() == 1
             && skipped[0].id == "missing"
             && skipped[0].command == "ariadne-test-missing-command-83742"
     })
@@ -560,6 +560,121 @@ async fn the_source_reports_each_agent_skipped_by_the_worker() {
     local.state.hosts.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_restarted_source_reads_the_existing_skip_without_pushing() {
+    let (_far, spy, local, dir) = spied(Digest::Real, RUNS_OUT / 10).await;
+    let home = local.launcher.cfg.root.clone();
+    std::fs::write(home.join("config.toml"), "[[acp_agents]]\nid = \"missing\"\ncommand = [\"ariadne-test-missing-command-83742\"]\nicon = \"https://example.invalid/icon.png\"\n").unwrap();
+    local.state.hosts.start();
+    eventually(TIMEOUT, "the skipped agent in sync", || async {
+        let sync = sync_of(&local).await;
+        sync.state == SyncState::InSync && sync.skipped_agents.len() == 1
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+    drop(local);
+    spy.forget();
+    let restarted = harness()
+        .ai_permissions_hardware(roomy_hardware())
+        .home(home)
+        .timeouts(Timeouts {
+            host_sync_retry: RUNS_OUT,
+            host_unanswered: TIMEOUT,
+            host_check: RUNS_OUT / 10,
+            sync_digest_interval: RUNS_OUT / 10,
+            ..Timeouts::default()
+        })
+        .await;
+    restarted.state.hosts.start();
+    eventually(
+        TIMEOUT,
+        "the restarted source to report the skip",
+        || async {
+            let sync = sync_of(&restarted).await;
+            sync.state == SyncState::InSync
+                && sync.skipped_agents.len() == 1
+                && sync.skipped_agents[0].id == "missing"
+        },
+    )
+    .await;
+    assert!(spy.count("GET /v1/config/sync") > 0);
+    let reads = spy.count("GET /v1/sync/digest");
+    eventually(TIMEOUT, "two later digest reads", || async {
+        spy.count("GET /v1/sync/digest") >= reads + 2
+    })
+    .await;
+    assert_eq!(spy.count("PUT /v1/config/sync"), 0);
+    restarted.state.hosts.shutdown().await;
+    drop(dir);
+}
+
+#[tokio::test]
+async fn installing_a_command_makes_source_sync_the_skipped_agent() {
+    use crate::common::{daemon::Daemon, store_copy};
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("worker");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    store_copy(&home.join("ariadne.db")).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    std::fs::write(
+        home.join("config.toml"),
+        format!("tcp_listen = \"{address}\"\nprevent_sleep = false\n"),
+    )
+    .unwrap();
+    let path = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+    let path = path.to_str().unwrap();
+    let _worker = Daemon::spawn(&home, &[("PATH", path)]);
+    let client = ariadne_client::Client::for_home(Some(home));
+    eventually(TIMEOUT, "worker health", || async {
+        client.health().await.is_ok()
+    })
+    .await;
+    let (source, _source_dir) = local_with_host_reading(
+        &format!("http://{address}"),
+        roomy_hardware(),
+        RUNS_OUT / 10,
+    )
+    .await;
+    std::fs::write(source.launcher.cfg.root.join("config.toml"), "[[acp_agents]]\nid = \"installable\"\ncommand = [\"ariadne-test-installable-command\"]\nicon = \"https://example.invalid/icon.png\"\n").unwrap();
+    source.state.hosts.start();
+    eventually(TIMEOUT, "the skipped agent in sync", || async {
+        let sync = sync_of(&source).await;
+        sync.state == SyncState::InSync
+            && sync.skipped_agents.len() == 1
+            && sync.skipped_agents[0].id == "installable"
+    })
+    .await;
+    symlink("/bin/true", bin.join("ariadne-test-installable-command")).unwrap();
+    eventually(TIMEOUT, "the installed agent on the worker", || async {
+        let Ok(status) = client
+            .get_json::<serde_json::Value>("/v1/config/sync")
+            .await
+        else {
+            return false;
+        };
+        let sync = sync_of(&source).await;
+        sync.state == SyncState::InSync
+            && sync.skipped_agents.is_empty()
+            && status["configuration"]["acp_agents"]
+                .as_array()
+                .is_some_and(|agents| {
+                    agents.iter().any(|agent| {
+                        agent["id"] == "installable"
+                            && agent["icon"] == "https://example.invalid/icon.png"
+                    })
+                })
+    })
+    .await;
+    source.state.hosts.shutdown().await;
+}
+
+/// A row on a repository the host has no checkout of is counted, not
+/// pushed, and the host stays `in_sync`. A delete takes it off the count.
 #[tokio::test]
 async fn a_learned_permission_without_a_checkout_on_the_host_is_counted_as_skipped() {
     let (far, local, _dir) = far_and_local().await;

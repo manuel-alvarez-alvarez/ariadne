@@ -168,9 +168,9 @@ impl PortableRuntime {
     ) -> Result<ConfigSyncDto> {
         let _admission = self.admission.write().await;
         validate(&desired)?;
-        let mut managed_config = desired.clone();
         let current = cfg.live_settings();
         let mut skipped = Vec::new();
+        let mut skipped_icons = BTreeMap::new();
         let mut accepted = Vec::new();
         for mut agent in desired.acp_agents.drain(..) {
             if let Some(worker) = current
@@ -191,6 +191,9 @@ impl PortableRuntime {
             .is_none()
             {
                 tracing::warn!(id = %agent.id, command = %agent.command[0], "skipping agent with missing command");
+                if let Some(icon) = agent.icon {
+                    skipped_icons.insert(agent.id.clone(), icon);
+                }
                 skipped.push(SkippedAgentDto {
                     id: agent.id,
                     command: agent.command[0].clone(),
@@ -200,11 +203,9 @@ impl PortableRuntime {
             accepted.push(agent);
         }
         desired.acp_agents = accepted;
-        managed_config
-            .acp_agents
-            .retain(|agent| !skipped.iter().any(|entry| entry.id == agent.id));
-        let mut managed = crate::sync_digest::Managed::of(&managed_config);
+        let mut managed = crate::sync_digest::Managed::of(&desired);
         managed.skipped_agents = skipped;
+        managed.skipped_icons = skipped_icons;
         for (id, flags) in &desired.agent_flags {
             if flags.iter().any(|arg| machine_path(arg)) {
                 bail!("agent {id} flags need a worker path mapping");

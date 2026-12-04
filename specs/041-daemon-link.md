@@ -338,9 +338,17 @@ changes them, toward a host that has the part:
       those by design (037 rule 65), so a digest with them would push again
       for ever. A host edit of a managed value, for example a flag list
       written with `PUT /v1/agents/{id}`, changes the digest. The host keeps
-      the agent ids and the flag ids of the last accepted body in
-      `portable-managed.json` beside `portable-config.json`. A host that
+      the applied agent ids, flag ids and skipped agent metadata of the last
+      accepted body in `portable-managed.json` beside `portable-config.json`. A host that
       has accepted no body has no `config` key, so the source pushes it.
+      For each skipped agent, the host keeps its id, command and icon in
+      sync metadata. While the command is absent from PATH, the digest
+      includes its id and icon. Once the command is available, the host
+      omits it from the digest, so the next digest read pushes the agent
+      (`host_sync::installing_a_command_makes_source_sync_the_skipped_agent`).
+      On a new connection, the source reads the configuration status even
+      when the digest agrees, so it reports the skipped agents without a
+      redundant push (`host_sync::a_restarted_source_reads_the_existing_skip_without_pushing`).
     A digest is the lowercase hex SHA-256 of the canonical JSON of those
     fields: object keys sorted, no white space. `digest` is the SHA-256 of
     the keys and digests in key order.
