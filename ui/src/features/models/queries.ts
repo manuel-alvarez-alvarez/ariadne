@@ -1,12 +1,14 @@
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
 
 import {
   api,
   type Host,
+  LOCAL_HOST,
   type ModelDto,
   qk,
   type SetModelEnabledRequest,
   type SetModelRankRequest,
+  type SyncModelEntry,
   unwrap,
 } from "@/api"
 
@@ -25,29 +27,48 @@ export function modelsQueryOptions(host: Host) {
   })
 }
 
+/** What a write answers for one model: the two fields a write moves. */
+type ModelState = Pick<ModelDto, "id" | "enabled"> & { rank?: ModelDto["rank"] }
+
+/**
+ * The writes below all go to `local`, which owns the rank and the switch of
+ * every model and pushes them to the other hosts (037). That holds for a model
+ * only a remote host discovered, too.
+ *
+ * The catalog has no detail key, so each answer is written into every list
+ * the screen reads, in place: a screen of controls must not flicker back to
+ * the old answer, and a model `local` does not list has no row of its own to
+ * show it by, only the one of the host that does. Only `local`'s list is
+ * refetched, since it is the one written to; another host is told by the push
+ * and nothing on the stream says when it landed, so a refetch of it could
+ * only bring back the answer from before.
+ */
+function patchModels(queryClient: QueryClient, hosts: readonly Host[], updated: ModelState[]) {
+  const byId = new Map(updated.map((model) => [model.id, model]))
+  for (const host of hosts) {
+    queryClient.setQueryData(qk.models.list(host), (models: ModelDto[] | undefined) =>
+      models?.map((model) => {
+        const state = byId.get(model.id)
+        return state ? { ...model, enabled: state.enabled, rank: state.rank ?? null } : model
+      }),
+    )
+  }
+  void queryClient.invalidateQueries({ queryKey: qk.models.lists(LOCAL_HOST) })
+}
+
 /**
  * Turns one model of the catalog on or off.
  *
  * The id rides in the body rather than the path because a model id carries
  * both `:` and, for the ids opencode discovers, `/` — which is a path of its
- * own, not a segment of one.
- *
- * The list is the only cache entry there is (the catalog has no detail key),
- * and the daemon answers with the entry as it now stands, so the row is
- * written into the list in place: a screen of toggles must not flicker back
- * to the old answer while a refetch is in flight.
+ * own, not a segment of one. `hosts` are the lists the screen reads.
  */
-export function useSetModelEnabled(host: Host) {
+export function useSetModelEnabled(hosts: readonly Host[]) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: SetModelEnabledRequest) =>
-      unwrap(api(host).PUT("/v1/models/enabled", { body })),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(qk.models.list(host), (models: ModelDto[] | undefined) =>
-        models?.map((model) => (model.id === updated.id ? updated : model)),
-      )
-      void queryClient.invalidateQueries({ queryKey: qk.models.lists(host) })
-    },
+      unwrap(api(LOCAL_HOST).PUT("/v1/models/enabled", { body })),
+    onSuccess: (updated) => patchModels(queryClient, hosts, [updated]),
   })
 }
 
@@ -57,15 +78,25 @@ export function useSetModelEnabled(host: Host) {
  * The id rides in the body for the same reason as {@link useSetModelEnabled}:
  * a model id carries `:` and, for opencode's, `/`.
  */
-export function useSetModelRank(host: Host) {
+export function useSetModelRank(hosts: readonly Host[]) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: SetModelRankRequest) => unwrap(api(host).PUT("/v1/models/rank", { body })),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(qk.models.list(host), (models: ModelDto[] | undefined) =>
-        models?.map((model) => (model.id === updated.id ? updated : model)),
-      )
-      void queryClient.invalidateQueries({ queryKey: qk.models.lists(host) })
-    },
+    mutationFn: (body: SetModelRankRequest) =>
+      unwrap(api(LOCAL_HOST).PUT("/v1/models/rank", { body })),
+    onSuccess: (updated) => patchModels(queryClient, hosts, [updated]),
+  })
+}
+
+/**
+ * Sets the rank or the switch of several models in one call, all or none: a
+ * `409` says the batch would have left no model on, and nothing changed. An
+ * entry leaves a field out where it is not to move; a `null` rank clears it.
+ */
+export function useBatchUpdateModels(hosts: readonly Host[]) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (models: SyncModelEntry[]) =>
+      unwrap(api(LOCAL_HOST).PUT("/v1/models/batch", { body: { models } })),
+    onSuccess: (answer) => patchModels(queryClient, hosts, answer.models),
   })
 }
