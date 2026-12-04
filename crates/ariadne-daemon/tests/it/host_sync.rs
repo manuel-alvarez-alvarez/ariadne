@@ -2669,6 +2669,7 @@ fn flow(name: &str, words: &str) -> String {
 }
 
 async fn create_workflow(h: &Harness, name: &str, words: &str) {
+    let mut events = h.bus.subscribe();
     let _: WorkflowDto = h
         .json(
             post_json(
@@ -2678,6 +2679,13 @@ async fn create_workflow(h: &Harness, name: &str, words: &str) {
             StatusCode::CREATED,
         )
         .await;
+    // The route commits before the bus publishes. Finish setup publication
+    // before host startup, so the initial push sees only the stored state.
+    next_event(
+        &mut events,
+        |event| matches!(&event.event, DomainEvent::WorkflowCreated(workflow) if workflow.name == name),
+    )
+    .await;
 }
 
 /// One request to a harness router, with the headers given: the status, the
