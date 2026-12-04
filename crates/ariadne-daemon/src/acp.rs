@@ -5554,6 +5554,23 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
             &rpc.sink.launch_id,
             &delivery.key(),
         );
+        // A held replay must not become the full text of the next unrelated turn.
+        rpc.active_turn = None;
+        if let Some(settings) = rpc
+            .effects
+            .as_ref()
+            .and_then(|_| rpc.sink.runtime.inner.places.as_ref())
+        {
+            let _ = std::fs::remove_file(
+                settings
+                    .home
+                    .join("relays")
+                    .join(format!("{}.turn.json", rpc.sink.session_id)),
+            );
+        }
+        rpc.turn.lock().await.owed = false;
+        rpc.turn_ended.notify_waiters();
+        report(&rpc.reports, TurnReport::TurnEnded);
         return Ok(());
     }
     let result = prompt_once_inner(rpc, session_id, prompt).await;
