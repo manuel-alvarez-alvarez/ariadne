@@ -148,6 +148,11 @@ pub struct Details {
     /// attention producer must never read as "no open comment" for a head
     /// it was never actually read on.
     pub head_sha: String,
+    /// Threads this daemon resolved through the forge, by thread id, and the
+    /// generation of that resolve: a read that began before it may still
+    /// show the thread open, so a merge keeps the thread resolved across
+    /// such a read (`merge_fresh_details`). Never set by a read itself.
+    pub resolved_threads: HashMap<String, u64>,
 }
 
 /// The last list a fetch read of one repository (026): every open request
@@ -483,15 +488,24 @@ impl LivePulls {
         }
     }
 
-    /// Read one thread as resolved in the last read, as the forge now holds
-    /// it: what a resolve this daemon just made would otherwise leave
-    /// unresolved until the next fetch.
+    /// Read one thread as resolved, as the forge now holds it, once this
+    /// daemon resolved it there. Bumps the generation and records it, so a
+    /// `set_details` whose own read started before this resolve keeps the
+    /// thread resolved, whatever comments that read found in it: a reply it
+    /// read would otherwise reach the reviewer as news of an open thread.
+    /// A read that began after it is the forge's own word again.
     pub fn resolve_thread(&self, id: &str, thread_id: &str) {
         let mut held = self
             .rows
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(details) = held.get_mut(id).and_then(|live| live.details.as_mut()) {
+        if let Some(live) = held.get_mut(id) {
+            live.generation += 1;
+            let generation = live.generation;
+            let details = live.details.get_or_insert_with(Details::default);
+            details
+                .resolved_threads
+                .insert(thread_id.to_string(), generation);
             for comment in details
                 .comments
                 .iter_mut()
@@ -648,6 +662,17 @@ fn merge_fresh_details(
                 }
             }
         }
+    }
+    // A resolve this daemon made after this read began outranks what the
+    // read found: the forge did not hold the resolve yet, or this read
+    // would show it. One before it is the forge's own word again.
+    if let Some(prev_details) = previous.details.as_ref() {
+        let mut resolved = prev_details.resolved_threads.clone();
+        resolved.retain(|_, generation| *generation > since);
+        for comment in &mut details.comments {
+            comment.resolved |= resolved.contains_key(&comment.thread_id);
+        }
+        details.resolved_threads = resolved;
     }
     (details, previous.generation, local_additions)
 }
@@ -1068,6 +1093,7 @@ mod tests {
                 failed_checks: Vec::new(),
                 behind_base: false,
                 head_sha: "abc".into(),
+                resolved_threads: HashMap::new(),
             }),
             details_read_at: Some(Instant::now()),
             evidence_ok,
@@ -1236,5 +1262,43 @@ mod tests {
             .map(|c| (c.forge_id.as_str(), c.resolved))
             .collect();
         assert_eq!(resolved, [("1", true), ("2", true), ("3", false)]);
+    }
+
+    /// A read that began before a resolve keeps the thread resolved, reply
+    /// and all; a read that began after it is the forge's own word again.
+    #[test]
+    fn a_read_begun_before_a_resolve_keeps_its_thread_resolved() {
+        let live = LivePulls::default();
+        live.set("p", sample_live(true));
+        let before = live.generation("p");
+        live.resolve_thread("p", "t1");
+        let after = live.generation("p");
+        let open_thread = || Details {
+            comments: vec![
+                comment("1", "t1", "me", "2026-10-02T00:00:00Z"),
+                comment("2", "t1", "alice", "2026-10-02T00:01:00Z"),
+                comment("3", "t2", "alice", "2026-10-02T00:02:00Z"),
+            ],
+            ..Default::default()
+        };
+        let pull = || sample_live(true).pull;
+        let resolved = |live: &LivePulls| -> Vec<bool> {
+            live.get("p")
+                .unwrap()
+                .details
+                .unwrap()
+                .comments
+                .iter()
+                .map(|c| c.resolved)
+                .collect()
+        };
+        live.set_details("p", pull(), false, before, open_thread());
+        assert_eq!(resolved(&live), [true, true, false]);
+        live.set_details("p", pull(), false, after, open_thread());
+        assert_eq!(
+            resolved(&live),
+            [false, false, false],
+            "a later read is the forge's own word"
+        );
     }
 }

@@ -187,6 +187,7 @@ async fn read_since(state: &AppState, row: PullRequestRow, since: u64) -> ApiRes
             failed_checks: details.failed_checks,
             behind_base: details.behind_base,
             head_sha,
+            ..Default::default()
         },
     );
     publish_evidence_transition(state, &row, before, after).await;
@@ -829,13 +830,10 @@ pub(super) async fn resolve(
     let mut comment = find_comment(&state, &pull, &comment_id).await?;
     let forge = integration(&state, &pull.repository_id).await?;
     let login = forge.login.clone().unwrap_or_default();
-    let thread: Vec<_> = live::comments_of(&state.store, &state.launcher.live, &pull)
+    let opened_by_me = live::comments_of(&state.store, &state.launcher.live, &pull)
         .await?
         .into_iter()
-        .filter(|c| c.thread_id == comment.thread_id)
-        .collect();
-    let opened_by_me = thread
-        .first()
+        .find(|c| c.thread_id == comment.thread_id)
         .is_some_and(|first| first.author_login.eq_ignore_ascii_case(&login));
     if !opened_by_me {
         return Err(ApiError::forbidden(format!(
@@ -850,14 +848,20 @@ pub(super) async fn resolve(
             .map_err(forge_error)?;
         comment.resolved = true;
     }
-    // The thread reads resolved now, and what it holds is told: a poll that
-    // began before the resolve reads it open again, and a reply in it must
-    // not start a `thread reply` round on a thread the review closed (029).
+    // The thread reads resolved now, and stays resolved across a poll that
+    // began before this call. What it holds, a reply that poll read
+    // included, is told: no `thread reply` round follows on a thread the
+    // review closed (029).
     state
         .launcher
         .live
         .resolve_thread(&pull.id, &comment.thread_id);
-    let told: Vec<String> = thread.iter().map(|c| c.id.clone()).collect();
+    let told: Vec<String> = live::comments_of(&state.store, &state.launcher.live, &pull)
+        .await?
+        .into_iter()
+        .filter(|c| c.thread_id == comment.thread_id)
+        .map(|c| c.id)
+        .collect();
     state
         .store
         .mark_reviewer_told_comments(&pull.id, &told)

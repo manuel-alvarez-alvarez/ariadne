@@ -132,12 +132,14 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
    `::a_forge_re_request_round_waits_for_the_read_of_the_new_head`.
 8a. A reply in a resolved thread (`resolved` on the comment) starts no round.
    `POST /v1/pull-requests/{id}/comments/{comment_id}/resolve` reads the thread resolved in the last read.
-   It also marks each comment the thread holds in `reviewer_told_at`, so a poll that began before the resolve starts no `thread reply` round.
+   The thread stays resolved across any fetch that began before the resolve, a reply that fetch read included; a fetch that began after it is the forge's own word.
+   The route also marks each comment the thread holds after the forge resolved it in `reviewer_told_at`, so no `thread reply` round starts on it.
    A reply from a session other than the review releases the reply lock after it posts and records the reply, then reads the request again off the forge.
    It wakes the forge poll, and wakes the scheduler only after that read succeeds, so a push the poll has not read is never judged on the stale head.
    Where the read fails, the route still answers 201 and wakes the poll alone.
    Proof: `forge/news.rs::a_reply_in_a_resolved_thread_is_no_round_news`,
    `forge/live.rs::resolving_a_thread_marks_only_its_own_comments`,
+   `forge/live.rs::a_read_begun_before_a_resolve_keeps_its_thread_resolved`,
    `pull_request_reviews.rs::a_review_resolves_its_own_fixed_finding`,
    `kept_requests.rs::a_keepers_reply_reads_the_request_again_before_it_wakes_the_scheduler`,
    `kept_requests.rs::a_keepers_reply_whose_read_fails_wakes_the_poll_and_not_the_scheduler`,
