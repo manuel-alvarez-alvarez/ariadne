@@ -50,6 +50,9 @@ use ariadne_api::stream::{DomainEvent, EventStreamQuery, HeartbeatDto, LinkDto, 
 /// goes on the newest open stream of the source alone, at once, and no stream
 /// gets it again.
 ///
+/// A link stream with `watchdog=v1` also carries `watchdog_post` and
+/// `watchdog_question` frames (042 rules 85 to 87), on the same terms.
+///
 /// A source daemon that sends `link=v1` opens a link stream (041). It
 /// carries only the task, branch and session frames of the source's tasks,
 /// `host_updated` and `host_deleted` of `local`, and the posts. Each such
@@ -84,10 +87,12 @@ pub(super) async fn stream(
     let (goal, task) = (q.goal, q.task);
     // Open before the stream returns, so a post sent once the source holds
     // this stream finds it.
-    let posts = q
-        .source
-        .as_deref()
-        .map(|source| state.source_posts.open(source));
+    let posts = q.source.as_deref().map(|source| {
+        state.source_posts.open(
+            source,
+            q.link.as_deref() == Some("v1") && q.watchdog.as_deref() == Some("v1"),
+        )
+    });
     // Not a `DomainEvent`: like `resync`, it describes the stream and the
     // daemon behind it, not a change in the daemon's state. No `id` either —
     // it is the same frame over and over, and one that never moves says
@@ -134,8 +139,14 @@ pub(super) async fn stream(
     };
     let posts = futures_util::stream::unfold(posts, |posts| async move {
         let (open, mut rx) = posts?;
-        let post = rx.recv().await?;
-        let event = sse::identified_event("source_post", post);
+        use crate::source_posts::SourceFrame;
+        let event = match rx.recv().await? {
+            SourceFrame::Post(post) => sse::identified_event("source_post", post),
+            SourceFrame::WatchdogPost(post) => sse::identified_event("watchdog_post", post),
+            SourceFrame::WatchdogQuestion(question) => {
+                sse::identified_event("watchdog_question", question)
+            }
+        };
         Some((Ok(event), Some((open, rx))))
     });
     let merged = with_posts(events, posts, ended);

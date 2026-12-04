@@ -128,6 +128,12 @@ pub(super) async fn answer(
             ));
         }
     };
+    if by == "orchestrator"
+        && let Some(rest) = req.session_id.strip_prefix("far~")
+        && let Some((task_id, session)) = rest.split_once('~')
+    {
+        return forward_answer(&state, &ctx, task_id, session, &question, &req).await;
+    }
     let row = incident(&state, &req.session_id, &question).await?;
     if by == "orchestrator"
         && row.evidence["routed_to"] != json!(ctx.session.as_ref().map(|s| &s.id))
@@ -141,46 +147,175 @@ pub(super) async fn answer(
     } else {
         None
     };
-    let _answer_guard = state
-        .launcher
-        .acp
-        .question_answer_guard(&req.session_id)
-        .await;
-    let result = async {
-        if !state.launcher.acp.has_question(&req.session_id, &question) {
-            return Err(ApiError::conflict("The question is closed."));
-        }
-        if by == "watchdog" {
-            undecided(&row)?;
-        }
-        let answer = AnswerQuestionRequest {
-            action: req.action,
-            content: req.content.clone(),
-        };
-        if let Some(problem) = crate::acp_questions::answer_problem(&answer) {
-            return Err(ApiError::bad_request(problem));
-        }
-        let mut answer = crate::acp_questions::result_of(req.action, req.content.as_ref());
-        answer["_closed_by"] = json!(by);
-        state
-            .store
-            .answer_watchdog_incident(&row.id, &answer, by == "orchestrator")
-            .await?;
-        match state.launcher.acp.answer_question_as(
-            &req.session_id,
-            &question,
-            crate::acp_questions::result_of(req.action, req.content.as_ref()),
-            by,
-        ) {
-            crate::acp_questions::Answered::Sent => Ok(()),
-            _ => Err(ApiError::conflict("The question is closed.")),
-        }
-    }
+    let result = deliver_answer(
+        &state,
+        &row,
+        &req.session_id,
+        &question,
+        req.action,
+        req.content.as_ref(),
+        by,
+    )
     .await;
     if let Some(id) = audit_id {
         finish(&state, &id, "answer_question", &result).await?;
     }
     result?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Give the answer to the asking session, and record it on the incident.
+async fn deliver_answer(
+    state: &AppState,
+    row: &WatchdogIncident,
+    session: &str,
+    question: &str,
+    action: QuestionAction,
+    content: Option<&serde_json::Map<String, Value>>,
+    by: &str,
+) -> ApiResult<()> {
+    let _answer_guard = state.launcher.acp.question_answer_guard(session).await;
+    if !state.launcher.acp.has_question(session, question) {
+        return Err(ApiError::conflict("The question is closed."));
+    }
+    if by == "watchdog" {
+        undecided(row)?;
+    }
+    let answer = AnswerQuestionRequest {
+        action,
+        content: content.cloned(),
+    };
+    if let Some(problem) = crate::acp_questions::answer_problem(&answer) {
+        return Err(ApiError::bad_request(problem));
+    }
+    let mut recorded = crate::acp_questions::result_of(action, content);
+    recorded["_closed_by"] = json!(by);
+    state
+        .store
+        .answer_watchdog_incident(&row.id, &recorded, by == "orchestrator")
+        .await?;
+    match state.launcher.acp.answer_question_as(
+        session,
+        question,
+        crate::acp_questions::result_of(action, content),
+        by,
+    ) {
+        crate::acp_questions::Answered::Sent => Ok(()),
+        _ => Err(ApiError::conflict("The question is closed.")),
+    }
+}
+
+/// The source orchestrator's answer to a question of a worker session: the
+/// source sends it to the worker of the task (042 rule 88).
+async fn forward_answer(
+    state: &AppState,
+    ctx: &super::caller::CallCtx,
+    task_id: &str,
+    session: &str,
+    question: &str,
+    req: &AnswerRequest,
+) -> ApiResult<StatusCode> {
+    let reference = state
+        .store
+        .source_task_reference(task_id)
+        .await?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "question_closed",
+                format!("Task {task_id} is no task of a worker."),
+            )
+        })?;
+    if ctx.session.as_ref().and_then(|s| s.goal_id.as_deref()) != Some(reference.goal_id.as_str()) {
+        return Err(ApiError::forbidden("This task belongs to another goal."));
+    }
+    let host = reference.host;
+    let client = super::tasks::far_client(state, &host)?;
+    let request = ariadne_api::messages::RemoteAnswerRequest {
+        source_daemon_id: state.store.daemon_id().await?,
+        session_id: session.to_string(),
+        action: req.action,
+        content: req.content.clone(),
+    };
+    client
+        .send_no_content(
+            axum::http::Method::POST,
+            &format!("/v1/remote-tasks/{task_id}/questions/{question}/answer"),
+            Some(&request),
+        )
+        .await
+        .map_err(|error| match error {
+            ariadne_client::ClientError::Api {
+                status: StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED,
+                ..
+            } => ApiError::new(
+                StatusCode::CONFLICT,
+                "host_takes_no_answer",
+                format!("Host {host} takes no answer. Update the host."),
+            ),
+            error => super::tasks::far_error(&host, error),
+        })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The answer of the source orchestrator to a question that this worker's
+/// watchdog routed to it (042 rule 88).
+#[utoipa::path(post,path="/v1/remote-tasks/{id}/questions/{question_id}/answer",tag="tasks",params(("id"=String,Path),("question_id"=String,Path)),request_body=ariadne_api::messages::RemoteAnswerRequest,responses((status=204),(status=400),(status=403),(status=409)))]
+pub(super) async fn answer_from_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, question)): Path<(String, String)>,
+    Json(req): Json<ariadne_api::messages::RemoteAnswerRequest>,
+) -> ApiResult<StatusCode> {
+    super::remote_tasks::source_only(&headers)?;
+    let context = state.store.remote_task_context(&id).await?;
+    if context.as_ref().map(|c| c.source_daemon_id.as_str()) != Some(req.source_daemon_id.as_str())
+    {
+        return Err(ApiError::forbidden(
+            "Only the source of the task can answer its question.",
+        ));
+    }
+    let closed = || {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "question_closed",
+            "The question is closed.",
+        )
+    };
+    let asker = state
+        .store
+        .get_session(&req.session_id)
+        .await
+        .map_err(|_| closed())?;
+    if asker.task_id.as_deref() != Some(id.as_str()) {
+        return Err(ApiError::forbidden(
+            "The session is not a session of this task.",
+        ));
+    }
+    let row = incident(&state, &req.session_id, &question)
+        .await
+        .map_err(|e| {
+            if e.status == StatusCode::NOT_FOUND {
+                closed()
+            } else {
+                e
+            }
+        })?;
+    if row.evidence["routed_to"] != json!(format!("source:{}", req.source_daemon_id)) {
+        return Err(ApiError::forbidden(
+            "This question was not routed to the source orchestrator.",
+        ));
+    }
+    deliver_answer(
+        &state,
+        &row,
+        &req.session_id,
+        &question,
+        req.action,
+        req.content.as_ref(),
+        "orchestrator",
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -202,6 +337,11 @@ pub(super) async fn route(
         }
         if req.to != "orchestrator" { return Err(ApiError::bad_request("Select user or orchestrator.")); }
         let asker = state.store.get_session(&req.session_id).await?;
+        if let Some(task_id) = &asker.task_id
+            && let Some(context) = state.store.remote_task_context(task_id).await?
+        {
+            return route_to_source(&state, &row, &asker, &question, &context.source_daemon_id).await;
+        }
         let fail = || ApiError::new(StatusCode::CONFLICT, "no_route", "Route this question to user instead.");
         if asker.seat() != Some(Seat::Agent) { return Err(fail()); }
         let task = state.store.get_task(asker.task_id.as_deref().ok_or_else(fail)?).await?;
@@ -223,6 +363,71 @@ pub(super) async fn route(
     Ok(Json(crate::watchdog::incident_dto(
         state.store.watchdog_incident(&row.id).await?,
     )))
+}
+
+/// Route the question of an agent of a task of a source to the orchestrator
+/// on that source (042 rule 87). A source with no stream that takes the frame
+/// is refused, and the user is the address that works (rule 89).
+async fn route_to_source(
+    state: &AppState,
+    row: &WatchdogIncident,
+    asker: &ariadne_store::AgentSession,
+    question: &str,
+    source: &str,
+) -> ApiResult<()> {
+    if asker.seat() != Some(Seat::Agent) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "no_route",
+            "Route this question to user instead.",
+        ));
+    }
+    if !state.source_posts.takes_watchdog(source) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "no_route",
+            "The source daemon takes no watchdog text. Route this question to user instead.",
+        ));
+    }
+    let task_id = asker.task_id.clone().unwrap_or_default();
+    let asked = state
+        .launcher
+        .acp
+        .open_questions(&asker.id)
+        .await
+        .into_iter()
+        .find(|q| q.id == question)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "no_route",
+                "Route this question to user instead.",
+            )
+        })?;
+    let column = match &asker.task_agent_id {
+        Some(id) => state.store.get_task_agent(id).await?.step,
+        None => String::new(),
+    };
+    state
+        .store
+        .route_watchdog_question(&row.id, &format!("source:{source}"))
+        .await?;
+    let frame = ariadne_api::messages::WatchdogQuestionDto {
+        id: ariadne_core::id::new_id(),
+        task_id,
+        column,
+        session_id: asker.id.clone(),
+        question_id: question.to_string(),
+        message: asked.message,
+        schema: asked.schema,
+    };
+    if !state.source_posts.send_watchdog(
+        source,
+        crate::source_posts::SourceFrame::WatchdogQuestion(frame),
+    ) {
+        return Err(super::watchdog_actions::source_too_old());
+    }
+    Ok(())
 }
 
 #[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]

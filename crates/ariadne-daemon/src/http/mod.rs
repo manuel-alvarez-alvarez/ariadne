@@ -167,7 +167,7 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
-        watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
+        watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
         watchdog_sessions::get,
         watchdog_questions::answer, watchdog_questions::route, watchdog_questions::permission,
         watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
@@ -221,7 +221,7 @@ impl AppState {
     ),
     components(schemas(
         ariadne_api::stream::DomainEvent, ariadne_api::stream::ResyncDto,
-        ariadne_api::stream::HeartbeatDto, ariadne_api::stream::LinkDto, ariadne_api::messages::SourcePostDto,
+        ariadne_api::stream::HeartbeatDto, ariadne_api::stream::LinkDto, ariadne_api::messages::SourcePostDto, ariadne_api::messages::RemoteAnswerRequest,
         ariadne_api::fleet::FleetStateDto, ariadne_api::fleet::FleetSourceDto, ariadne_api::fleet::FleetHostDto,
         ariadne_api::fleet::FleetGoalDto, ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
         ariadne_api::fleet::FleetStatesResponse,
@@ -445,6 +445,10 @@ pub fn router(state: AppState) -> Router {
             post(watchdog_actions::send),
         )
         .route(
+            "/v1/watchdog/source-posts",
+            post(watchdog_actions::send_to_source),
+        )
+        .route(
             "/v1/watchdog/sessions/{id}/relaunch",
             post(watchdog_actions::relaunch),
         )
@@ -531,6 +535,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks/{id}/retry", post(tasks::retry))
         .route("/v1/tasks/{id}/posts", post(posts::post_to_session))
         .route("/v1/remote-tasks/{id}/posts", post(posts::post_from_source))
+        .route(
+            "/v1/remote-tasks/{id}/questions/{question_id}/answer",
+            post(watchdog_questions::answer_from_source),
+        )
         .route("/v1/tasks/{id}/diff", get(channel::diff))
         .route("/v1/tasks/{id}/step/complete", post(steps::complete))
         .route("/v1/tasks/{id}/step/fail", post(steps::fail))

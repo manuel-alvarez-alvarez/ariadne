@@ -103,6 +103,9 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
         ("POST", path) if path.starts_with("/v1/tasks/") && path.ends_with("/cancel") => {
             "cancel task"
         }
+        ("POST", path) if path.starts_with("/v1/remote-tasks/") && path.contains("/questions/") => {
+            "watchdog answer"
+        }
         ("GET", "/v1/remote-tasks/protocol") => "protocol",
         (_, "/v1/fleet") => "fleet",
         (_, "/v1/sync/digest") => "digest",
@@ -2201,3 +2204,4 @@ async fn a_linked_goal_with_an_admitted_task_cannot_complete() {
 
 pub(crate) mod posts;
 mod source_references;
+mod watchdog;

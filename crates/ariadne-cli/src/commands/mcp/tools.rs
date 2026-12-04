@@ -429,6 +429,12 @@ struct SendSession {
     incident_id: Option<String>,
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
+struct SendSource {
+    task_id: String,
+    body: String,
+    incident_id: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 struct RelaunchSession {
     session_id: String,
     incident_id: Option<String>,
@@ -580,6 +586,21 @@ impl AriadneMcp {
             self.post(
                 &format!("/v1/watchdog/sessions/{}/send", req.session_id),
                 &serde_json::json!({"body":req.body,"incident_id":req.incident_id}),
+            )
+            .await?,
+        )
+    }
+    #[tool(
+        description = "Send text to the orchestrator of the source goal of a task of this host. The recipient cannot reply."
+    )]
+    async fn send_to_source(
+        &self,
+        Parameters(req): Parameters<SendSource>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(
+            self.post(
+                "/v1/watchdog/source-posts",
+                &serde_json::json!({"task_id":req.task_id,"body":req.body,"incident_id":req.incident_id}),
             )
             .await?,
         )
@@ -3048,6 +3069,13 @@ mod tests {
         }))
         .await
         .unwrap();
+        mcp.send_to_source(Parameters(SendSource {
+            task_id: "task".into(),
+            body: "Continue".into(),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
         mcp.relaunch_session(Parameters(RelaunchSession {
             session_id: "session".into(),
             incident_id: Some("incident".into()),
@@ -3114,6 +3142,7 @@ mod tests {
                 "/v1/watchdog/incidents/incident/resolve",
                 "/v1/watchdog/incidents/incident/raise",
                 "/v1/watchdog/sessions/session/send",
+                "/v1/watchdog/source-posts",
                 "/v1/watchdog/sessions/session/relaunch",
                 "/v1/watchdog/sessions/session/switch",
                 "/v1/watchdog/tasks/task/fail",

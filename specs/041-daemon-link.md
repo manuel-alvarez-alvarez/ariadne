@@ -6,6 +6,7 @@ areas: [api, client, daemon, store]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/link_stream.rs
+  - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs
   - crates/ariadne-daemon/src/link.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/fleet_state.rs
@@ -111,12 +112,16 @@ changes them, toward a host that has the part:
 
 #### The link stream
 
-2. The source opens `GET /v1/events/stream?source=<daemon id>&link=v1`, with
-   `after=<cursor>` where it holds a cursor of this host (rule 7). An older
+2. The source opens `GET /v1/events/stream?source=<daemon id>&link=v1&watchdog=v1`,
+   with `after=<cursor>` where it holds a cursor of this host (rule 7).
+   `watchdog=v1` says that the source takes the watchdog frames (042 rule
+   85). An older
    host ignores the unknown parameters (012 rule 3 refuses unknown fields
    only in request bodies). Rule 1 keeps a source from relying on them.
 3. A link stream sends these frames, and no other:
    - `heartbeat`, `resync` and `source_post` (012 rule 5, 039 rule 15);
+   - `watchdog_post` and `watchdog_question`, only on a stream opened with
+     `watchdog=v1` (042 rules 85 to 87);
    - `task_created`, `task_updated` and `task_branch_updated` of a **source
      task**;
    - `session_created` and `session_updated` of a session of a source task;
@@ -160,8 +165,9 @@ changes them, toward a host that has the part:
    ring. Then the host sends each newer entry that rule 3 passes, live. It
    sends no position twice, and leaves out none between the replay and the
    live entries. The opening `heartbeat` carries no `cursor`.
-9. The ring never holds a `source_post`. A post is sent one time at most
-   (039 rule 18), and a replay does not send it again.
+9. The ring never holds a `source_post`, a `watchdog_post` or a
+   `watchdog_question`. A frame of these is sent one time at most (039 rule
+   18, 042 rule 90), and a replay does not send it again.
 10. On `{"resumed": false}`, the source makes one batched read:
     `POST /v1/remote-tasks/read` with `{"ids": [...]}`. The ids are those of
     each far task and source reference of the host whose state is not final
@@ -477,6 +483,8 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
 - Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads`,
   `::a_stream_that_opens_again_in_the_same_ready_agrees_once`
   and `::an_old_host_send_ends_at_its_answer_with_no_read`.
+- Rules 2, 3 and 9, the watchdog frames: `far_tasks::watchdog::a_worker_watchdog_text_reaches_the_source_orchestrator`
+  and `::a_replay_never_sends_a_watchdog_frame_again`.
 - Rules 2 to 5: `link_stream.rs::a_link_stream_sends_only_the_frames_of_its_source`
   proves the kinds that pass and the kinds that do not, a task of another source,
   and a legacy task on every link stream.
