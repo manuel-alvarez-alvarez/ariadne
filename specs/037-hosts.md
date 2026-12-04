@@ -292,6 +292,9 @@ picker, the Hosts screen and one stream per host — is spec
     or a disabled entry that only the host has stays.
     What the host last took outlives a recovery: when the host is `ready` again,
     the full push sends each local entry and each clear made while it was away.
+    A successful `PUT /v1/models/enabled`, `PUT /v1/models/rank` or
+    `PUT /v1/models/batch` on `local` queues the model push at once, without
+    waiting for the next host check (rule 127).
 121. Each dashboard is pushed with `PUT /v1/dashboards/{name}`, else
     `POST /v1/dashboards` on a 404, from its document. A shipped dashboard
     whose document is the default is pushed as `POST /v1/dashboards/{name}/reset`.
@@ -315,6 +318,15 @@ picker, the Hosts screen and one stream per host — is spec
     `dashboard set`, `dashboard rm`, `dashboard reset` and
     `forge tunnel on|off` with `--host NAME` or `--host all`: `local` writes
     them and syncs them (spec 014, rule 45).
+127. `local` writes the model settings and the agent flags of a model or an
+    agent that only a host knows. `PUT /v1/models/enabled`,
+    `PUT /v1/models/rank` and `PUT /v1/models/batch` store the id (the first
+    two when a `ready` host's `GET /v1/models` lists it; the batch takes any
+    valid id), and `PUT /v1/agents/{id}` stores the flags when the local
+    registry or a `ready` host's `GET /v1/acp-agents` lists the id. An id that
+    neither lists is still `404` (models) or `400` (agent). Each such write
+    wakes the pusher of its item at once: the model push for the three model routes, the
+    configuration push for the agent route.
 
 43. Skill pushes include the registered document and a complete supporting-file snapshot.
     Paths stay within the destination skill directory. Nested paths and executable bits survive transfer.
@@ -966,6 +978,12 @@ picker, the Hosts screen and one stream per host — is spec
 
 ## Acceptance criteria
 
+- Rule 127: `host_sync.rs::a_model_only_a_ready_host_carries_is_written_and_synced_at_once`
+  proves that `local` ranks, turns off and batch-updates a model only the host
+  carries, and that each write reaches the host with `host_check` set far longer
+  than the test waits. `::an_id_no_daemon_carries_is_still_refused` proves the
+  `404` and `400` for an id nobody carries.
+  `::an_agent_only_a_ready_host_lists_takes_flags` proves the agent route.
 - Rule 74a: `crates/ariadne-cli/tests/update.rs::named_install_requests_only_the_selected_ssh_hosts_release_binaries`
   proves the selected host, installation prefix, repository, version, tag, and binary-only request.
   `hosts.rs::a_release_update_rejects_a_changed_ssh_installation_before_maintenance`

@@ -65,7 +65,7 @@ pub(crate) async fn posting(p: Pair) -> Posting {
 }
 
 /// A live, idle orchestrator session of the source goal.
-async fn source_orchestrator(s: &Posting) -> AgentSession {
+pub(crate) async fn source_orchestrator(s: &Posting) -> AgentSession {
     let goal = s.p.local.store.get_goal(&s.goal.id).await.unwrap();
     let orchestrator = s.p.local.orchestrator_session(&goal).await;
     s.p.local.agent_runs(&orchestrator).await;
@@ -79,7 +79,7 @@ fn posts_uri(task: &TaskDto) -> String {
     format!("/v1/tasks/{}/posts", task.id)
 }
 
-async fn post_from(
+pub(crate) async fn post_from(
     h: &Harness,
     task: &TaskDto,
     session: &str,

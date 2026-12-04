@@ -6,6 +6,7 @@ areas: [api, client, daemon, store]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/link_stream.rs
+  - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs
   - crates/ariadne-daemon/src/link.rs
   - crates/ariadne-daemon/tests/it/host_sync.rs
   - crates/ariadne-daemon/tests/it/fleet_state.rs
@@ -111,12 +112,16 @@ changes them, toward a host that has the part:
 
 #### The link stream
 
-2. The source opens `GET /v1/events/stream?source=<daemon id>&link=v1`, with
-   `after=<cursor>` where it holds a cursor of this host (rule 7). An older
+2. The source opens `GET /v1/events/stream?source=<daemon id>&link=v1&watchdog=v1`,
+   with `after=<cursor>` where it holds a cursor of this host (rule 7).
+   `watchdog=v1` says that the source takes the watchdog frames (042 rule
+   85). An older
    host ignores the unknown parameters (012 rule 3 refuses unknown fields
    only in request bodies). Rule 1 keeps a source from relying on them.
 3. A link stream sends these frames, and no other:
    - `heartbeat`, `resync` and `source_post` (012 rule 5, 039 rule 15);
+   - `watchdog_post` and `watchdog_question`, only on a stream opened with
+     `watchdog=v1` (042 rules 85 to 87);
    - `task_created`, `task_updated` and `task_branch_updated` of a **source
      task**;
    - `session_created` and `session_updated` of a session of a source task;
@@ -160,8 +165,9 @@ changes them, toward a host that has the part:
    ring. Then the host sends each newer entry that rule 3 passes, live. It
    sends no position twice, and leaves out none between the replay and the
    live entries. The opening `heartbeat` carries no `cursor`.
-9. The ring never holds a `source_post`. A post is sent one time at most
-   (039 rule 18), and a replay does not send it again.
+9. The ring never holds a `source_post`, a `watchdog_post` or a
+   `watchdog_question`. A frame of these is sent one time at most (039 rule
+   18, 042 rule 90), and a replay does not send it again.
 10. On `{"resumed": false}`, the source makes one batched read:
     `POST /v1/remote-tasks/read` with `{"ids": [...]}`. The ids are those of
     each far task and source reference of the host whose state is not final
@@ -189,6 +195,11 @@ changes them, toward a host that has the part:
     A move to a lower position than the cursor holds changes nothing. A
     connection that drops before the replay or the read is done leaves the
     cursor where it was, so the next connection asks again from there.
+    When resume fails, the source discards the held snapshots from the
+    lost replay. A send still under way stays stale until its recovery
+    records the host's current task. An obsolete wait with the same
+    `updated_at` cannot reject that recovery. Frames received during the
+    batched read can establish new holds.
     After the replay or the read, the source clears `host_unreachable` on
     the far tasks of the host, in the same `ready`. An answer of an earlier
     `ready` writes nothing (037 rules 99 and 100).
@@ -477,6 +488,8 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
 - Rule 1: `link_stream.rs::an_old_host_keeps_the_health_checks_and_the_full_reads`,
   `::a_stream_that_opens_again_in_the_same_ready_agrees_once`
   and `::an_old_host_send_ends_at_its_answer_with_no_read`.
+- Rules 2, 3 and 9, the watchdog frames: `far_tasks::watchdog::a_worker_watchdog_text_reaches_the_source_orchestrator`
+  and `::a_replay_never_sends_a_watchdog_frame_again`.
 - Rules 2 to 5: `link_stream.rs::a_link_stream_sends_only_the_frames_of_its_source`
   proves the kinds that pass and the kinds that do not, a task of another source,
   and a legacy task on every link stream.
@@ -489,6 +502,7 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   `::a_frame_before_a_held_send_answer_is_kept`,
   `::a_held_frame_holds_the_cursor_and_its_task_stale_until_the_replay`,
   `::a_held_send_stays_stale_across_a_stream_that_did_not_resume`,
+  `::an_evicted_wait_does_not_make_a_recovered_send_stale`,
   `::a_deleted_task_releases_its_hold`,
   `::a_wait_changed_as_the_answer_was_made_is_replayed`,
   `::a_frame_held_during_the_batched_read_holds_the_cursor`,
@@ -563,6 +577,8 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   and `portable_config.rs::changing_only_a_managed_agent_icon_changes_the_sync_digest`.
 - Rules 34 to 36: `host_sync.rs::a_ready_host_gets_only_the_items_whose_digest_differs`
   and `::a_host_only_item_is_not_touched`.
+  The workflow fixture waits for setup events to reach the bus before host startup.
+  This separates initial digest selection from later event pushes under 037 rule 24.
 - Rule 37: `host_sync.rs::a_change_made_on_the_host_is_pushed_again_within_the_interval`,
   `::a_repair_after_a_differing_digest_is_read_again_and_holds`,
   `::a_repair_that_does_not_hold_waits_for_the_timed_read`,

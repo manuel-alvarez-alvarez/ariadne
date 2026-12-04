@@ -674,6 +674,12 @@ impl Hosts {
     pub(crate) fn config_changed(&self) {
         let _ = self.0.shared.changes.send(scan::Change::Config);
     }
+
+    /// A model's rank or enabled flag changed in the store: each `ready`
+    /// host gets the model push now, not at the next `host_check` (037).
+    pub(crate) fn models_changed(&self) {
+        let _ = self.0.shared.changes.send(scan::Change::Models);
+    }
 }
 
 impl Inner {

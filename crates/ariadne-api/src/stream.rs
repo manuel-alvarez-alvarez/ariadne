@@ -265,6 +265,9 @@ pub struct EventStreamQuery {
     /// `v1` opens a link stream (041): only the frames of the source's
     /// tasks, each with its ring position as `id`, then a `link` frame.
     pub link: Option<String>,
+    /// `v1` on a link stream says that the source takes the `watchdog_post`
+    /// and `watchdog_question` frames (042 rule 85).
+    pub watchdog: Option<String>,
     /// On a link stream, the position of the last frame the source applied.
     /// The host sends each later frame again where its ring still holds it.
     pub after: Option<String>,

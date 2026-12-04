@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 
-/** The agents screen over a settings daemon and a named host. */
+/**
+ * The agents screen over a settings daemon and a named host: one tab per agent
+ * for every selected host at once, the flags, ranks and switches written to
+ * `local` whichever host a row came from.
+ */
 
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { toast } from "sonner"
 import { afterEach, expect, it, vi } from "vitest"
 import { useSettingsStore } from "@/stores/settings"
-import { aModel, anAgentConfig } from "@/test/fixtures"
+import { aModel, anAcpAgent, anAgentConfig } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
 import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { byContent, contentOf } from "@/test/text-content"
@@ -31,44 +35,112 @@ function answers(flag: string, enabled: boolean) {
   }
 }
 
-it("groups an agent of two hosts under one tab, with a chip per host, and writes to the chip's host", async () => {
-  const seen = stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
+const user = () => userEvent.setup({ delay: null })
+const localPuts = (seen: ReturnType<typeof stubHosts>) =>
+  seen.filter((request) => request.method === "PUT" && request.origin === "http://127.0.0.1:7676")
+
+it("makes one tab and one row of an agent and a model two hosts share, with no switcher chips", async () => {
+  stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
   renderScreen(<AgentsPage />)
 
-  // One tab for the agent id, though both hosts have it.
   expect(await screen.findAllByRole("tab", { name: /claude-agent-acp/ })).toHaveLength(1)
-  const chips = screen.getByRole("group", { name: "Host" })
-  expect(chips.textContent).toBe("localbox")
+  expect(await screen.findAllByRole("switch")).toHaveLength(1)
+  expect(screen.queryByRole("group", { name: "Host" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "box" })).toBeNull()
+  // The flags shown are local's, and the host the push has not reached is named.
   expect(await screen.findByText("--on-local")).toBeTruthy()
-
-  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "box" }))
-  expect(await screen.findByText("--on-box")).toBeTruthy()
-
-  await userEvent.setup({ delay: null }).click(screen.getByRole("switch"))
-  await waitFor(() => {
-    const write = seen.find((request) => request.method === "PUT")
-    expect(write?.origin).toBe("http://box.test:7676")
-    expect(JSON.parse(write?.body ?? "{}")).toEqual({ id: MODEL, enabled: false })
-  })
-  expect(seen.filter((request) => request.method === "PUT")).toHaveLength(1)
+  expect(screen.queryByText("--on-box")).toBeNull()
+  const behind = await screen.findByText(/not yet matching local on/)
+  expect(within(behind).getByText("box")).toBeTruthy()
 })
 
-it("reads only the picked host, with no chips", async () => {
-  useSettingsStore.setState({ hostFilter: "box" })
-  const seen = stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
+it("names the hosts that offer a model in its Hosts column", async () => {
+  stubHosts({
+    local: answers("--on-local", true),
+    box: {
+      ...answers("--on-box", true),
+      "/v1/models": [aModel({ id: MODEL }), aModel({ id: "claude-agent-acp:only-box" })],
+    },
+  })
   renderScreen(<AgentsPage />)
 
-  expect(await screen.findByText("--on-box")).toBeTruthy()
-  expect(screen.queryByRole("group", { name: "Host" })).toBeNull()
+  const shared = (await screen.findByText(MODEL)).closest("tr") as HTMLElement
+  expect(within(shared).getByRole("cell", { name: "localbox" })).toBeTruthy()
+  const only = screen.getByText("claude-agent-acp:only-box").closest("tr") as HTMLElement
+  expect(within(only).getByRole("cell", { name: "box" })).toBeTruthy()
+})
+
+it("writes a switch to local, whichever host the row came from", async () => {
+  const seen = stubHosts({
+    local: answers("--on-local", true),
+    box: {
+      ...answers("--on-box", true),
+      "/v1/models": [aModel({ id: "claude-agent-acp:only-box" })],
+    },
+  })
+  renderScreen(<AgentsPage />)
+
+  await user().click(
+    await screen.findByRole("switch", { name: "claude-agent-acp:only-box available" }),
+  )
+
+  await waitFor(() => expect(seen.some((request) => request.method === "PUT")).toBe(true))
+  const writes = seen.filter((request) => request.method === "PUT")
+  expect(writes).toHaveLength(1)
+  expect(writes[0]?.origin).toBe("http://127.0.0.1:7676")
+  expect(writes[0]?.url.pathname).toBe("/v1/models/enabled")
+  expect(JSON.parse(writes[0]?.body ?? "{}")).toEqual({
+    id: "claude-agent-acp:only-box",
+    enabled: false,
+  })
+})
+
+it("keeps the rank of a model only a remote host offers where it was picked, with no flicker", async () => {
+  const stored = aModel({ id: MODEL, rank: null })
+  stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/models": [],
+      "/v1/models/rank": () => jsonResponse({ ...stored, rank: "fast" }),
+    },
+    box: { ...answers("--on-box", true), "/v1/models": [stored] },
+  })
+  renderScreen(<AgentsPage />)
+
+  await user().click(await screen.findByRole("combobox", { name: `${MODEL} rank` }))
+  await user().click(await screen.findByRole("option", { name: /^Fast/ }))
+
+  await waitFor(async () =>
+    expect((await screen.findByRole("combobox", { name: `${MODEL} rank` })).textContent).toContain(
+      "Fast",
+    ),
+  )
+})
+
+it("reads local beside the picked host, and shows local's rank and switch", async () => {
+  useSettingsStore.setState({ hostFilter: "box" })
+  const seen = stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/models": [aModel({ id: MODEL, rank: "frontier" })],
+    },
+    box: { ...answers("--on-box", true), "/v1/models": [aModel({ id: MODEL, rank: "fast" })] },
+  })
+  renderScreen(<AgentsPage />)
+
+  expect((await screen.findByRole("combobox", { name: `${MODEL} rank` })).textContent).toContain(
+    "Frontier",
+  )
+  expect(screen.queryByRole("columnheader", { name: "Hosts" })).toBeNull()
   expect(
     seen.some(
       (request) =>
-        request.origin === "http://127.0.0.1:7676" && request.url.pathname === "/v1/agents",
+        request.origin === "http://127.0.0.1:7676" && request.url.pathname === "/v1/models",
     ),
-  ).toBe(false)
+  ).toBe(true)
 })
 
-it("keeps the chip of local when a named host goes down", async () => {
+it("shows only local when a named host goes down", async () => {
   stubHosts({ local: answers("--on-local", true) }, [
     LOCAL,
     { ...BOX, status: "down", error: "connection refused" },
@@ -76,7 +148,8 @@ it("keeps the chip of local when a named host goes down", async () => {
   renderScreen(<AgentsPage />)
 
   expect(await screen.findByText("--on-local")).toBeTruthy()
-  await waitFor(() => expect(screen.getByRole("group", { name: "Host" }).textContent).toBe("local"))
+  expect(await screen.findAllByRole("switch")).toHaveLength(1)
+  expect(screen.queryByRole("columnheader", { name: "Hosts" })).toBeNull()
 })
 
 it("says which host's agents failed to load beside the agents of the host that answered, with a retry", async () => {
@@ -100,8 +173,8 @@ it("says which host's agents failed to load beside the agents of the host that a
   expect(await screen.findByText("--on-local")).toBeTruthy()
 
   failing = false
-  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Retry" }))
-  expect(await screen.findByRole("button", { name: "box" })).toBeTruthy()
+  await user().click(screen.getByRole("button", { name: "Retry" }))
+  expect(await screen.findByText(/not yet matching local on/)).toBeTruthy()
   expect(screen.queryByText(byContent("Could not load the agents on box"))).toBeNull()
 })
 
@@ -150,35 +223,44 @@ function twoAgents(flag: string, models: unknown[]) {
 
 const skeletons = () => document.querySelectorAll('[data-slot="skeleton"]').length
 
-it("shows a loading table, not 'No models', while the picked host's models load", async () => {
+it("shows a loading row, not 'No models', while a host's models load", async () => {
   stubHosts({
-    local: answers("--on-local", true),
+    local: { ...answers("--on-local", true), "/v1/models": [] },
     // The models of box never answer.
     box: { ...answers("--on-box", true), "/v1/models": () => new Promise<Response>(() => {}) },
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
-  expect(await screen.findByText("--on-box")).toBeTruthy()
-  expect(skeletons()).toBeGreaterThan(0)
+  expect(await screen.findByText("--on-local")).toBeTruthy()
+  await waitFor(() => expect(skeletons()).toBeGreaterThan(0))
   expect(screen.queryByText(/No models/)).toBeNull()
 })
 
-it("says 'No models' once the picked host answered none", async () => {
+it("keeps the rows that arrived and appends a loading row while another host's models load", async () => {
   stubHosts({
     local: answers("--on-local", true),
+    box: { ...answers("--on-box", true), "/v1/models": () => new Promise<Response>(() => {}) },
+  })
+  renderScreen(<AgentsPage />)
+
+  expect(await screen.findByRole("switch")).toBeTruthy()
+  expect(skeletons()).toBeGreaterThan(0)
+})
+
+it("says 'No models' once every host answered none", async () => {
+  stubHosts({
+    local: { ...answers("--on-local", true), "/v1/models": [] },
     box: { ...answers("--on-box", true), "/v1/models": [] },
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
   expect(await screen.findByText(/No models/)).toBeTruthy()
 })
 
-it("shows the error of the picked host's models in the table, with its name and Retry", async () => {
+it("shows the error of a host's models in the table, with its name and Retry", async () => {
   let failing = true
   stubHosts({
-    local: answers("--on-local", true),
+    local: { ...answers("--on-local", true), "/v1/models": [] },
     box: {
       ...answers("--on-box", true),
       "/v1/models": () => (failing ? broken() : jsonResponse([aModel({ id: MODEL })])),
@@ -186,21 +268,23 @@ it("shows the error of the picked host's models in the table, with its name and 
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
   expect(
     await screen.findByText(byContent("Could not load the models on box: it is broken (boom)")),
   ).toBeTruthy()
 
   failing = false
   const retries = screen.getAllByRole("button", { name: "Retry" })
-  await userEvent.setup({ delay: null }).click(retries[retries.length - 1] as HTMLElement)
+  await user().click(retries[retries.length - 1] as HTMLElement)
   expect(await screen.findByRole("switch")).toBeTruthy()
   expect(screen.queryByText(/Could not load the models on box/)).toBeNull()
 })
 
-it("counts the models of the picked chip's host, and the models turned off there", async () => {
+it("counts the models of the agent over the hosts, one for each id, and the models turned off", async () => {
   stubHosts({
-    local: answers("--on-local", true),
+    local: {
+      ...answers("--on-local", true),
+      "/v1/models": [aModel({ id: "claude-agent-acp:a", enabled: false })],
+    },
     box: {
       ...answers("--on-box", true),
       "/v1/models": [
@@ -211,103 +295,211 @@ it("counts the models of the picked chip's host, and the models turned off there
   })
   renderScreen(<AgentsPage />)
 
-  expect(await screen.findByLabelText("1 model")).toBeTruthy()
-  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "box" }))
   expect(await screen.findByLabelText("2 models")).toBeTruthy()
-  expect(screen.queryByLabelText("1 model")).toBeNull()
 
-  await userEvent.setup({ delay: null }).hover(screen.getByRole("button", { name: "Refresh" }))
-  expect(await screen.findAllByText(byContent(/1 model turned off on box/))).not.toHaveLength(0)
+  await user().hover(screen.getByRole("button", { name: "Refresh" }))
+  expect(await screen.findAllByText(byContent(/1 model turned off\./))).not.toHaveLength(0)
 })
 
-it("keeps the picked chip when the agent tab changes", async () => {
+it("holds back a host's rank and switch until local's catalog answers", async () => {
+  let release: (response: Response) => void = () => {}
+  stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/models": () => new Promise<Response>((resolve) => (release = resolve)),
+    },
+    box: {
+      ...answers("--on-box", true),
+      "/v1/models": [aModel({ id: MODEL, rank: "fast", enabled: false })],
+    },
+  })
+  renderScreen(<AgentsPage />)
+
+  expect(await screen.findByLabelText(`Loading ${MODEL} rank`)).toBeTruthy()
+  expect(screen.getByLabelText(`Loading ${MODEL} available`)).toBeTruthy()
+  expect(screen.queryByRole("switch")).toBeNull()
+  expect(screen.queryByRole("combobox", { name: `${MODEL} rank` })).toBeNull()
+
+  release(jsonResponse([aModel({ id: MODEL, rank: "frontier", enabled: true })]))
+  const rank = await screen.findByRole("combobox", { name: `${MODEL} rank` })
+  expect(rank.textContent).toContain("Frontier")
+  expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true")
+})
+
+it("holds back a host's flags until local's agents answer, and offers no edit meanwhile", async () => {
+  let release: (response: Response) => void = () => {}
+  stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/agents": () => new Promise<Response>((resolve) => (release = resolve)),
+    },
+    box: answers("--on-box", true),
+  })
+  renderScreen(<AgentsPage />)
+
+  expect(await screen.findByLabelText("Loading flags")).toBeTruthy()
+  expect(screen.queryByText("--on-box")).toBeNull()
+  expect(
+    (screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true)
+
+  release(jsonResponse([anAgentConfig({ extra_flags: ["--on-local"], default_flags: [] })]))
+  expect(await screen.findByText("--on-local")).toBeTruthy()
+  expect(screen.queryByLabelText("Loading flags")).toBeNull()
+})
+
+it("waits for local's catalog before counting the models turned off", async () => {
+  stubHosts({
+    local: { ...answers("--on-local", true), "/v1/models": () => new Promise<Response>(() => {}) },
+    box: answers("--on-box", true),
+  })
+  renderScreen(<AgentsPage />)
+
+  await user().hover(await screen.findByRole("button", { name: "Refresh" }))
+  expect(await screen.findByLabelText("Loading model count")).toBeTruthy()
+})
+
+it("keeps the tab an agent has on a host that lists it only through its ACP discovery", async () => {
+  stubHosts({
+    local: answers("--on-local", true),
+    box: {
+      ...answers("--on-box", true),
+      "/v1/agents": [],
+      "/v1/acp-agents": [anAcpAgent({ id: "gemini-acp" })],
+    },
+  })
+  renderScreen(<AgentsPage />)
+
+  expect(await screen.findByRole("tab", { name: /gemini-acp/ })).toBeTruthy()
+  expect(screen.getByRole("tab", { name: /claude-agent-acp/ })).toBeTruthy()
+})
+
+it("shows what each host's discovery made of the agent, each host by its pill", async () => {
+  stubHosts({
+    local: { ...answers("--on-local", true), "/v1/acp-agents": [anAcpAgent()] },
+    box: {
+      ...answers("--on-box", true),
+      "/v1/acp-agents": [
+        anAcpAgent({ status: "ready", degraded: ["no_efforts", "no_restart_resume"] }),
+      ],
+    },
+  })
+  renderScreen(<AgentsPage />)
+
+  const status = await screen.findByRole("list", { name: "ACP status" })
+  const local = within(await within(status).findByTestId("acp-local"))
+  expect(local.getByText("local")).toBeTruthy()
+  expect(local.getByText("ready")).toBeTruthy()
+  expect(local.queryByText("no_efforts")).toBeNull()
+  const box = within(within(status).getByTestId("acp-box"))
+  expect(box.getByText("box")).toBeTruthy()
+  expect(box.getByText("ready")).toBeTruthy()
+  expect(box.getByText("no_efforts")).toBeTruthy()
+  expect(box.getByText("no_restart_resume")).toBeTruthy()
+})
+
+it("says a host rejected the agent, and why", async () => {
+  stubHosts({
+    local: { ...answers("--on-local", true), "/v1/acp-agents": [anAcpAgent()] },
+    box: {
+      ...answers("--on-box", true),
+      "/v1/acp-agents": [
+        anAcpAgent({ status: "rejected", rejection_reason: "no session/new support" }),
+      ],
+    },
+  })
+  renderScreen(<AgentsPage />)
+
+  const box = within(await screen.findByTestId("acp-box"))
+  expect(box.getByText("rejected")).toBeTruthy()
+  expect(box.getByText("no session/new support")).toBeTruthy()
+})
+
+it("names no host in the ACP status where one host is selected", async () => {
+  useSettingsStore.setState({ hostFilter: "box" })
+  stubHosts({
+    local: answers("--on-local", true),
+    box: { ...answers("--on-box", true), "/v1/acp-agents": [anAcpAgent()] },
+  })
+  renderScreen(<AgentsPage />)
+
+  const box = within(await screen.findByTestId("acp-box"))
+  expect(box.getByText("ready")).toBeTruthy()
+  expect(box.queryByText("box")).toBeNull()
+})
+
+it("shows the sync of every named host under the tabs", async () => {
+  stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
+  renderScreen(<AgentsPage />)
+
+  expect(await screen.findByTestId("sync-box")).toBeTruthy()
+})
+
+it("keeps the models selected on a tab only until the tab changes", async () => {
   stubHosts({
     local: twoAgents("--on-local", [aModel({ id: MODEL })]),
     box: twoAgents("--on-box", [aModel({ id: MODEL })]),
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
-  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: new RegExp(OTHER) }))
-  expect(await screen.findByText(`--on-box-${OTHER}`)).toBeTruthy()
-  expect(screen.getByRole("button", { name: "box", pressed: true })).toBeTruthy()
+  await user().click(await screen.findByRole("checkbox", { name: `Select ${MODEL}` }))
+  expect(screen.getByText("1 model selected")).toBeTruthy()
+
+  await user().click(screen.getByRole("tab", { name: new RegExp(OTHER) }))
+  await user().click(screen.getByRole("tab", { name: /claude-agent-acp/ }))
+  expect(
+    (await screen.findByRole("checkbox", { name: `Select ${MODEL}` })).getAttribute("aria-checked"),
+  ).toBe("false")
+  expect(screen.queryByText("1 model selected")).toBeNull()
 })
 
-it("names the host in the flags dialog and in the toasts of a model change", async () => {
+it("names local in the flags dialog and writes the list to local, for an agent only a host lists", async () => {
   const success = vi.spyOn(toast, "success").mockImplementation(() => "")
-  stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
-  renderScreen(<AgentsPage />)
-
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
-  await userEvent
-    .setup({ delay: null })
-    .click(screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }))
-  expect(await screen.findByRole("heading", { name: "claude-agent-acp flags on box" })).toBeTruthy()
-  await userEvent.setup({ delay: null }).click(screen.getByRole("button", { name: "Cancel" }))
-
-  await userEvent.setup({ delay: null }).click(screen.getByRole("switch"))
-  await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Model turned off on box"))
-})
-
-it("opens with the chip of ?host= picked", async () => {
-  stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
-  renderScreen(<AgentsPage />, { route: "/agents?host=box" })
-
-  expect(await screen.findByText("--on-box")).toBeTruthy()
-  expect(screen.getByRole("button", { name: "box", pressed: true })).toBeTruthy()
-})
-
-it("keeps the chip when a panel opens over the screen with its own ?host=", async () => {
-  stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
-  renderScreen(<AgentsPage />, { route: "/agents?task=t1&host=box" })
-
-  expect(await screen.findByText("--on-local")).toBeTruthy()
-  expect(screen.queryByRole("button", { name: "box", pressed: true })).toBeNull()
-})
-
-it("names the host in the toast of a saved flag list", async () => {
-  const success = vi.spyOn(toast, "success").mockImplementation(() => "")
-  stubHosts({
-    local: answers("--on-local", true),
-    box: {
-      ...answers("--on-box", true),
+  const seen = stubHosts({
+    local: {
+      ...answers("--on-local", true),
+      "/v1/agents": [],
       "/v1/agents/claude-agent-acp": () =>
         jsonResponse(anAgentConfig({ extra_flags: ["--on-box"], default_flags: [] })),
     },
+    box: answers("--on-box", true),
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
-  await userEvent
-    .setup({ delay: null })
-    .click(screen.getByRole("button", { name: /Edit claude-agent-acp flags/ }))
-  await userEvent
-    .setup({ delay: null })
-    .click(await screen.findByRole("button", { name: "Save flags" }))
-  await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Flags saved on box"))
+  await user().click(await screen.findByRole("button", { name: /Edit claude-agent-acp flags/ }))
+  expect(
+    await screen.findByRole("heading", { name: "claude-agent-acp flags on local" }),
+  ).toBeTruthy()
+  await user().click(screen.getByRole("button", { name: "Save flags" }))
+
+  await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Flags saved on local"))
+  const writes = localPuts(seen)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]?.url.pathname).toBe("/v1/agents/claude-agent-acp")
+  expect(JSON.parse(writes[0]?.body ?? "{}")).toEqual({ extra_flags: ["--on-box"] })
 })
 
-it("names the host in the toast of a refused rank change", async () => {
+it("toasts a model switched, and a rank the daemon refuses", async () => {
+  const success = vi.spyOn(toast, "success").mockImplementation(() => "")
   const error = vi.spyOn(toast, "error").mockImplementation(() => "")
   stubHosts({
-    local: answers("--on-local", true),
-    box: {
-      ...answers("--on-box", true),
+    local: {
+      ...answers("--on-local", true),
       "/v1/models/rank": () =>
         new Response(JSON.stringify({ error: { code: "boom", message: "refused" } }), {
           status: 500,
           headers: { "content-type": "application/json" },
         }),
     },
+    box: answers("--on-box", true),
   })
   renderScreen(<AgentsPage />)
 
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("button", { name: "box" }))
-  await userEvent
-    .setup({ delay: null })
-    .click(await screen.findByRole("combobox", { name: `${MODEL} rank` }))
-  await userEvent.setup({ delay: null }).click(await screen.findByRole("option", { name: /^Fast/ }))
-  await waitFor(() =>
-    expect(contentOf(error.mock.calls[0]?.[0])).toBe("Could not change the rank on box"),
-  )
+  await user().click(await screen.findByRole("switch"))
+  await waitFor(() => expect(contentOf(success.mock.calls[0]?.[0])).toBe("Model turned off"))
+
+  await user().click(await screen.findByRole("combobox", { name: `${MODEL} rank` }))
+  await user().click(await screen.findByRole("option", { name: /^Fast/ }))
+  await waitFor(() => expect(contentOf(error.mock.calls[0]?.[0])).toBe("Could not change the rank"))
 })

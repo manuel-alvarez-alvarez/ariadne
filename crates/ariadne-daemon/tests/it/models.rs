@@ -14,7 +14,7 @@
 
 use crate::common;
 
-use ariadne_api::models::ModelDto;
+use ariadne_api::models::{BatchUpdateModelsResponse, ModelDto};
 
 use axum::http::StatusCode;
 
@@ -489,4 +489,145 @@ async fn a_model_option_with_no_choices_offers_its_current_value() {
             .collect::<Vec<_>>(),
         ["stub:only-model"]
     );
+}
+
+/// One batch sets and clears ranks and flips flags for several models, ids
+/// outside the local catalog included, and answers each as stored, in request
+/// order.
+#[tokio::test]
+async fn a_batch_updates_ranks_and_flags_together_and_answers_in_request_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = two_model_harness(dir.path()).await;
+    let _: ModelDto = h
+        .json(
+            put_json(
+                "/v1/models/rank",
+                serde_json::json!({"id": "stub:new-model", "rank": "fast"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let answer: BatchUpdateModelsResponse = h
+        .json(
+            put_json(
+                "/v1/models/batch",
+                serde_json::json!({"models": [
+                    {"id": "other:elsewhere", "rank": "frontier", "enabled": false},
+                    {"id": "stub:new-model", "rank": null},
+                    {"id": "stub:old-model", "enabled": true},
+                ]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    let got: Vec<_> = answer
+        .models
+        .iter()
+        .map(|m| {
+            (
+                m.id.as_str(),
+                m.enabled,
+                m.rank.map(|r| r.as_str().to_string()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("other:elsewhere", false, Some("frontier".to_string())),
+            ("stub:new-model", true, None),
+            ("stub:old-model", true, None),
+        ]
+    );
+    assert!(models(&h).await.iter().all(|m| m.rank.is_none()));
+}
+
+/// An empty list and an id that is not `<agent>:<model>` are a 400.
+#[tokio::test]
+async fn a_batch_with_no_models_or_a_malformed_id_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = two_model_harness(dir.path()).await;
+    for body in [
+        serde_json::json!({"models": []}),
+        serde_json::json!({"models": [{"id": "no-colon", "enabled": false}]}),
+    ] {
+        let _: ErrorBody = h
+            .error(put_json("/v1/models/batch", body), StatusCode::BAD_REQUEST)
+            .await;
+    }
+}
+
+/// A batch that would turn off every model of the local catalog is a 409 and
+/// stores nothing, not even the entries before the offending one.
+#[tokio::test]
+async fn a_batch_that_disables_the_whole_catalog_is_refused_and_stores_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = two_model_harness(dir.path()).await;
+    let _: ErrorBody = h
+        .error(
+            put_json(
+                "/v1/models/batch",
+                serde_json::json!({"models": [
+                    {"id": "stub:old-model", "rank": "fast"},
+                    {"id": "stub:old-model", "enabled": false},
+                    {"id": "stub:new-model", "enabled": false},
+                ]}),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    let all = models(&h).await;
+    assert!(all.iter().all(|m| m.enabled && m.rank.is_none()));
+}
+
+/// An unknown rank is a 422, as on the single route.
+#[tokio::test]
+async fn a_batch_with_an_unknown_rank_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = two_model_harness(dir.path()).await;
+    let _: ErrorBody = h
+        .error(
+            put_json(
+                "/v1/models/batch",
+                serde_json::json!({"models": [{"id": "stub:old-model", "rank": "huge"}]}),
+            ),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+}
+
+/// Two writes that each turn off a different model of a two-model catalog
+/// cannot both land: one is a 409, so the catalog keeps a model on.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_writes_cannot_turn_off_the_whole_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = two_model_harness(dir.path()).await;
+    for _ in 0..20 {
+        let (a, b) = tokio::join!(
+            h.send(put_json(
+                "/v1/models/batch",
+                serde_json::json!({"models": [{"id": "stub:old-model", "enabled": false}]}),
+            )),
+            h.send(put_json(
+                "/v1/models/enabled",
+                serde_json::json!({"id": "stub:new-model", "enabled": false}),
+            )),
+        );
+        let mut statuses = [a.0, b.0];
+        statuses.sort();
+        assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+        assert!(models(&h).await.iter().any(|m| m.enabled));
+        let _: BatchUpdateModelsResponse = h
+            .json(
+                put_json(
+                    "/v1/models/batch",
+                    serde_json::json!({"models": [
+                        {"id": "stub:old-model", "enabled": true},
+                        {"id": "stub:new-model", "enabled": true},
+                    ]}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+    }
 }

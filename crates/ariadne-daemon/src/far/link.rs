@@ -87,7 +87,7 @@ impl Follower<'_> {
                 return Lost::Stream;
             }
         };
-        let mut path = format!("/v1/events/stream?source={daemon_id}&link=v1");
+        let mut path = format!("/v1/events/stream?source={daemon_id}&link=v1&watchdog=v1");
         if let Some(cursor) = self.cursor() {
             path.push_str(&format!("&after={cursor}"));
         }
@@ -176,6 +176,10 @@ impl Follower<'_> {
             && let Some(hold) = self.ctx.holds.lock().unwrap().get_mut(self.host)
         {
             hold.position = None;
+            // Recovery reads the task as it is now. An evicted snapshot
+            // cannot reject that answer: waits can change without moving
+            // updated_at, so a different wait need not be newer.
+            hold.frames.clear();
         }
         let mut kept: Vec<SseEvent> = Vec::new();
         if !link.resumed {
@@ -293,6 +297,14 @@ impl Follower<'_> {
             }
             "source_post" => match serde_json::from_str(&frame.data) {
                 Ok(post) => self.on_post(post).await,
+                Err(error) => Err(error.into()),
+            },
+            "watchdog_post" => match serde_json::from_str(&frame.data) {
+                Ok(post) => self.on_watchdog_post(post).await,
+                Err(error) => Err(error.into()),
+            },
+            "watchdog_question" => match serde_json::from_str(&frame.data) {
+                Ok(question) => self.on_watchdog_question(question).await,
                 Err(error) => Err(error.into()),
             },
             // The stream lost frames and closes: open it again from the

@@ -16,7 +16,7 @@ tests:
   - crates/ariadne-daemon/tests/it/scheduler_attention.rs
   - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_questions.rs
-  - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs (unbuilt)
+  - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs
   - crates/ariadne-daemon/tests/it/watchdog_incidents.rs
   - crates/ariadne-daemon/src/telemetry/retention.rs
   - crates/ariadne-daemon/src/watchdog/typed.rs
@@ -124,7 +124,7 @@ same commit as its code. This spec does not restate those rules.
 | 041 rule 3 | 8 | A link stream also sends `watchdog_post` and `watchdog_question` (rule 85). |
 | 041 rule 9 | 8 | The ring never holds the two frames (rule 90). |
 
-No rule of 037 or 039 changes. A watchdog text is not a post (rule 47), and
+No rule of 037 changes, and 039 gains its rule 21. A watchdog text is not a post (rule 47), and
 the watchdog acts only on its own daemon (rule 51).
 
 ## Behavior
@@ -767,15 +767,18 @@ the watchdog acts only on its own daemon (rule 51).
     `{source_daemon_id, session_id, action, content}` to the worker. The
     worker takes it only from the source of the task, for a question routed
     to the source orchestrator that is still open, and `question.resolved`
-    carries `closed_by: orchestrator`.
+    carries `closed_by: orchestrator`. The row's evidence records
+    `routed_to` as `source:` and the daemon ID of the source.
 89. An older peer:
     - With no open stream of the source with `watchdog=v1`, the worker
-      refuses `send_to_source` and the route to `orchestrator`. The refusal
-      says that the source daemon takes no watchdog text, and names `user`
-      as the address that works.
+      refuses `send_to_source` with `409` `source_too_old`, and the route to
+      `orchestrator` with `409` `no_route`. The refusal says that the source
+      daemon takes no watchdog text, and names `user` as the address that
+      works. A task with no remote context is refused with `409`
+      `no_source_goal`.
     - A worker that answers `404` or `405` to the route of rule 88 makes
       the orchestrator's tool refuse, with "Host NAME takes no answer.
-      Update the host."
+      Update the host." (`409` `host_takes_no_answer`)
     - A worker without task 8 sends no frame, and its questions never reach
       the source.
 90. A frame goes one time at most. The ring of 041 rule 8 never holds it,
@@ -1093,11 +1096,13 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 8
 
-- Rules 85 and 86: `far_tasks::watchdog::a_worker_watchdog_text_reaches_the_source_orchestrator` (unbuilt).
-- Rules 87 and 88: `far_tasks::watchdog::a_worker_question_is_answered_by_the_source_orchestrator` (unbuilt).
-- Rule 89: `far_tasks::watchdog::an_older_source_takes_no_watchdog_text` (unbuilt)
-  and `::an_older_worker_takes_no_answer` (unbuilt).
-- Rule 90: `far_tasks::watchdog::a_replay_never_sends_a_watchdog_frame_again` (unbuilt).
+- Rules 85 and 86: `far_tasks::watchdog::a_worker_watchdog_text_reaches_the_source_orchestrator`.
+- Rules 87 and 88: `far_tasks::watchdog::a_worker_question_is_answered_by_the_source_orchestrator`.
+- Rule 89: `far_tasks::watchdog::an_older_source_takes_no_watchdog_text`
+  and `::an_older_worker_takes_no_answer`.
+- Rule 90: `far_tasks::watchdog::a_replay_never_sends_a_watchdog_frame_again`
+  and, for a route that the source never answers (rule 77),
+  `::a_route_the_source_never_answers_becomes_the_user_item`.
 
 ### Task 9a: Typed incidents
 
