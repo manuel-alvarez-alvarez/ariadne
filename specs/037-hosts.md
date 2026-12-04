@@ -1400,6 +1400,8 @@ on, and shorten `host_unanswered` and `host_check` through `Timeouts`.
 
 - Failed skill pushes wait for backoff despite supporting-file scans
   (`host_sync.rs::a_failed_skill_waits_for_backoff_despite_bundle_scans`).
+  The fixture waits for the skill's setup event to reach the bus before host
+  startup, so the first push is the only attempt before the backoff.
 - Skill bundles retain layout, executable bits, updates and removals
   (`host_sync.rs::supporting_files_reach_the_worker_and_later_changes_replace_them`).
 - Unsafe paths preserve the worker document (`host_sync.rs::an_invalid_bundle_preserves_the_worker_skill`).

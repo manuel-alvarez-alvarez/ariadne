@@ -1239,6 +1239,7 @@ async fn a_failed_skill_waits_for_backoff_despite_bundle_scans() {
             ..Timeouts::default()
         })
         .await;
+    let mut events = local.bus.subscribe();
     let _: SkillDto = local
         .json(
             post_json(
@@ -1248,6 +1249,13 @@ async fn a_failed_skill_waits_for_backoff_despite_bundle_scans() {
             StatusCode::CREATED,
         )
         .await;
+    // The route commits before the bus publishes. Finish setup publication
+    // before host startup, so the initial push is the only first attempt.
+    next_event(
+        &mut events,
+        |event| matches!(&event.event, DomainEvent::SkillCreated(skill) if skill.name == "bundle"),
+    )
+    .await;
     local.state.hosts.start();
     tokio::time::timeout(TIMEOUT, received.recv())
         .await
@@ -2669,6 +2677,7 @@ fn flow(name: &str, words: &str) -> String {
 }
 
 async fn create_workflow(h: &Harness, name: &str, words: &str) {
+    let mut events = h.bus.subscribe();
     let _: WorkflowDto = h
         .json(
             post_json(
@@ -2678,6 +2687,13 @@ async fn create_workflow(h: &Harness, name: &str, words: &str) {
             StatusCode::CREATED,
         )
         .await;
+    // The route commits before the bus publishes. Finish setup publication
+    // before host startup, so the initial push sees only the stored state.
+    next_event(
+        &mut events,
+        |event| matches!(&event.event, DomainEvent::WorkflowCreated(workflow) if workflow.name == name),
+    )
+    .await;
 }
 
 /// One request to a harness router, with the headers given: the status, the
