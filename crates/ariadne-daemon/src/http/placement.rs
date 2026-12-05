@@ -18,7 +18,7 @@ use super::tasks::{check_host, far_client};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub host: String,
-    /// The reason, as one sentence that names the host.
+    /// Why it is not eligible. The words of a far host may not name it.
     pub reason: String,
 }
 

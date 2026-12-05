@@ -65,6 +65,9 @@ pub(crate) struct Front {
     /// The kinds of request that the front answers `404`, as a far daemon
     /// without the route does.
     pub(crate) absent: Arc<Mutex<Vec<&'static str>>>,
+    /// The kinds of request that the front answers `500` itself, in the
+    /// error envelope of a daemon, with a message that names no host.
+    pub(crate) broken: Arc<Mutex<Vec<&'static str>>>,
     /// The kinds of request whose next one the front answers `409` itself.
     pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
@@ -142,6 +145,7 @@ impl Default for Front {
             answered: Arc::default(),
             stream_queries: Arc::default(),
             refuse: Arc::default(),
+            broken: Arc::default(),
             conflict: Arc::default(),
             absent: Arc::default(),
             cut_at_link: Arc::default(),
@@ -263,6 +267,11 @@ impl Front {
                     }
                     if front.absent.lock().unwrap().contains(&kind) {
                         return StatusCode::NOT_FOUND.into_response();
+                    }
+                    if front.broken.lock().unwrap().contains(&kind) {
+                        let body = json!({"error": {"code": "internal_error", "message": "internal database error"}});
+                        return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(body))
+                            .into_response();
                     }
                     {
                         let mut conflict = front.conflict.lock().unwrap();

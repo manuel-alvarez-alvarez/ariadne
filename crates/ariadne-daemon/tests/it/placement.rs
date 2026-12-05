@@ -275,6 +275,35 @@ async fn a_host_without_the_remote_task_protocol_gets_no_task() {
     );
 }
 
+/// A host's own error message names no host, and the refusal still does.
+#[tokio::test]
+async fn a_refusal_names_the_host_whose_own_error_does_not() {
+    let p = pair().await;
+    let (_, goal) = both(&p).await;
+    p.front.broken.lock().unwrap().push("protocol");
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let refused = p
+        .local
+        .error(
+            post_json(
+                &format!("/v1/goals/{}/tasks", goal.id),
+                task_body(&goal, "Broken", &p.model, json!({})),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await
+        .error
+        .message;
+    assert!(
+        refused.contains("far: internal database error"),
+        "{refused}"
+    );
+}
+
 /// Only a task with no goal needs a host that takes goal-less tasks.
 #[tokio::test]
 async fn a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal() {

@@ -1189,7 +1189,8 @@ picker, the Hosts screen and one stream per host — is spec
   `::the_fewest_active_tasks_per_core_rank_before_the_load`,
   `::the_lowest_load_per_core_breaks_a_tie_and_then_the_name`.
 - Rule 131: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`.
-- Rule 132: `placement.rs::a_task_that_no_host_can_run_is_refused_with_each_reason`.
+- Rule 132: `placement.rs::a_task_that_no_host_can_run_is_refused_with_each_reason`,
+  `::a_refusal_names_the_host_whose_own_error_does_not`.
 - Rule 133: `crates/ariadne-cli/src/commands/mcp/tools.rs::a_created_task_answers_its_standing_and_its_staffing`.
 - Rule 134: `placement.rs::placement_leaves_out_the_excluded_hosts`.
 

@@ -147,8 +147,11 @@ async fn placed(
     match placement::place_task(state, &repo, &models_of(agents), goal_less, &[]).await? {
         Ok(host) => Ok(Some(host).filter(|host| host != ariadne_api::tasks::LOCAL_HOST)),
         Err(refusals) => {
-            // Each reason names its host.
-            let reasons: Vec<String> = refusals.into_iter().map(|r| r.reason).collect();
+            // A reason a host gave in its own words may name no host.
+            let reasons: Vec<String> = refusals
+                .into_iter()
+                .map(|r| format!("{}: {}", r.host, r.reason))
+                .collect();
             Err(ApiError::conflict(format!(
                 "no host is eligible for this task. {}",
                 reasons.join(". ")
