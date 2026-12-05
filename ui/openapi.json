@@ -2596,13 +2596,34 @@
             }
           },
           "400": {
-            "description": "the name is `local`"
+            "description": "the name is `local`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "no configured host has the name"
+            "description": "no configured host has the name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "the host is not ready; the message names its status"
+            "description": "the host is not ready; the message names its status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -9226,6 +9247,39 @@
           "id": {
             "type": "string",
             "example": "high"
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "Wire envelope for every non-2xx response.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable code, e.g. `task_not_found`, `illegal_transition`.",
+            "example": "task_not_found"
+          },
+          "details": {
+            "description": "Structured detail of the refusal, where the code carries more than a\nsentence — `workflow_invalid`'s `line`, for one. Boxed so the common\ncase, no details, costs the error envelope one pointer rather than\nthe size of the largest `serde_json::Value` variant."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable description."
           }
         }
       },
