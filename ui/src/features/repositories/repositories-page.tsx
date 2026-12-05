@@ -16,7 +16,15 @@
  */
 
 import { useQuery } from "@tanstack/react-query"
-import { CheckIcon, GitBranchIcon, MinusIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import {
+  CheckIcon,
+  GitBranchIcon,
+  MinusIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { type ForgeTunnelDto, type HostView, LOCAL_HOST, type RepositoryDto, useHosts } from "@/api"
@@ -228,24 +236,37 @@ function RepositoryRow({
 }
 
 /**
- * One host's pill for a repository: a check for a checkout, and dimmed with a
- * muted icon without one. The reason is the tooltip and the accessible name,
- * since the pill itself is only the host's name.
+ * One host's pill for a repository: a check for a checkout, dimmed with a muted
+ * cross without one, and a dash for a host that never synced, whose empty
+ * `missing_repositories` proves nothing. The reason is the tooltip and the
+ * accessible name, since the pill itself is only the host's name.
  */
 function HostCheckout({ host, repository }: { host: HostView; repository: RepositoryDto }) {
-  const held = !host.sync.missing_repositories.some((entry) => entry.id === repository.id)
-  const reason = held ? "checkout" : repository.forge ? "no checkout" : "no forge to match by"
-  const Icon = held ? CheckIcon : MinusIcon
+  const known = Boolean(host.sync.last_in_sync_at)
+  const missing =
+    known && host.sync.missing_repositories.some((entry) => entry.id === repository.id)
+  const reason = !known
+    ? "Not known yet"
+    : !missing
+      ? "checkout"
+      : repository.forge
+        ? "no checkout"
+        : "no forge to match by"
+  const title = known ? `${host.name}: ${reason}` : reason
+  const Icon = !known ? MinusIcon : missing ? XIcon : CheckIcon
   return (
     <li>
       <span
         role="img"
         aria-label={`${host.name}: ${reason}`}
-        title={`${host.name}: ${reason}`}
-        className={cn("inline-flex items-center gap-1", held ? undefined : "opacity-60")}
+        title={title}
+        className={cn("inline-flex items-center gap-1", missing ? "opacity-60" : undefined)}
       >
-        <HostLabel host={host.name} title={`${host.name}: ${reason}`} />
-        <Icon aria-hidden className={cn("size-3.5", held ? undefined : "text-muted-foreground")} />
+        <HostLabel host={host.name} title={title} />
+        <Icon
+          aria-hidden
+          className={cn("size-3.5", known && !missing ? undefined : "text-muted-foreground")}
+        />
       </span>
     </li>
   )
