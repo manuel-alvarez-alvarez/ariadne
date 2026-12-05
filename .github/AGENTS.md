@@ -12,9 +12,9 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   --doc --workspace`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `scripts/check-unused-rust` and `scripts/check-migrations.sh`,
   on Ubuntu and macOS; `ui` runs `npm run lint`, `npm run typecheck`, `npm
-  run check:unused`, `npm run check:audit`, `npm test` and, after `npx
-  playwright install --with-deps chromium webkit`, `npm run test:browser`
-  under `ui/`;
+  run check:unused`, `npm run check:audit`, and `npm test` under `ui/`;
+  `ui-browser` runs in parallel under `ui/`, caching Playwright's browser
+  binaries by `playwright-core` version and running `npm run test:browser`;
   `dashboard` runs the same five commands under `ui/dashboard/`, its own
   npm package; `tauri` runs `cargo check` under `ui/src-tauri` on Ubuntu and
   macOS.
@@ -92,7 +92,9 @@ every build. Tauri keeps its dependency cache without a compiler wrapper:
 its only compile step is `cargo check`.
 
 The UI caches npm's downloads through `actions/setup-node`, keyed by
-`ui/package-lock.json`, and runs `npm ci` on every build.
+`ui/package-lock.json`, and runs `npm ci` on every build. `ui-browser` also
+caches `~/.cache/ms-playwright` keyed by OS and `playwright-core` version,
+running `npx playwright install-deps` on a cache hit.
 
 ## Rules
 
@@ -113,9 +115,9 @@ The UI caches npm's downloads through `actions/setup-node`, keyed by
 - `cargo-machete@0.9.2` in `ci.yml`, matching the version
   [`crates/AGENTS.md`](../crates/AGENTS.md) tells a contributor to install.
 - `sccache` `v0.16.0` via `taiki-e/install-action` in `ci.yml`;
-  a `github-script` step exports `ACTIONS_RESULTS_URL` and
-  `ACTIONS_RUNTIME_TOKEN` for GitHub's cache service, and the last step of
-  the job prints the stats.
+  a `github-script` step exports `ACTIONS_RESULTS_URL`, `ACTIONS_CACHE_URL`,
+  `ACTIONS_CACHE_SERVICE_V2`, and `ACTIONS_RUNTIME_TOKEN` for GitHub's v2
+  cache service, and the last step of the job prints the stats.
 - `googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7`
   (`v5.0.0`) in `release-please.yml`.
 - Every action `release.yml` uses is pinned to a commit SHA, not a floating
