@@ -115,10 +115,53 @@ impl ShownLines {
         let mut by_path: std::collections::HashMap<String, Vec<(i64, i64)>> =
             std::collections::HashMap::new();
         let mut path: Option<String> = None;
+        // The old and new lines a hunk still owes: while it owes any, a line
+        // is hunk content, so an added `++ "b/x"` is no file header.
+        let (mut old_left, mut new_left) = (0_i64, 0_i64);
         for line in diff.lines() {
+            if (old_left > 0 || new_left > 0)
+                && !line.starts_with("diff --git ")
+                && !line.starts_with("@@ ")
+            {
+                match line.as_bytes().first() {
+                    Some(b'+') => new_left -= 1,
+                    Some(b'-') => old_left -= 1,
+                    Some(b'\\') => {}
+                    _ => {
+                        old_left -= 1;
+                        new_left -= 1;
+                    }
+                }
+                continue;
+            }
+            // A deleted or binary file has no `+++` header, so the path its
+            // `diff --git` line names is recorded as present, with no line.
+            if let Some(to) = line
+                .strip_prefix("rename to ")
+                .or_else(|| line.strip_prefix("copy to "))
+            {
+                let named = match to.strip_prefix('"') {
+                    Some(quoted) => unquote(quoted),
+                    None => to.to_string(),
+                };
+                by_path.entry(named).or_default();
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("diff --git ") {
+                if let Some(named) = diff_git_path(rest) {
+                    by_path.entry(named).or_default();
+                }
+                continue;
+            }
             if let Some(header) = line.strip_prefix("+++ ") {
-                let header = header.split('\t').next().unwrap_or(header);
+                let header = match header.strip_prefix('"') {
+                    Some(quoted) => unquote(quoted),
+                    None => header.split('\t').next().unwrap_or(header).to_string(),
+                };
                 path = header.strip_prefix("b/").map(str::to_string);
+                if let Some(path) = &path {
+                    by_path.entry(path.clone()).or_default();
+                }
                 continue;
             }
             let Some(rest) = line.strip_prefix("@@ ") else {
@@ -130,6 +173,14 @@ impl ShownLines {
             let Some(new_side) = rest.split(' ').find_map(|part| part.strip_prefix('+')) else {
                 continue;
             };
+            let old_count = rest
+                .split(' ')
+                .find_map(|part| part.strip_prefix('-'))
+                .map(|old| match old.split_once(',') {
+                    Some((_, count)) => count.parse::<i64>().unwrap_or(0),
+                    None => 1,
+                })
+                .unwrap_or(0);
             let (start, count) = match new_side.split_once(',') {
                 Some((start, count)) => (start.parse::<i64>(), count.parse::<i64>()),
                 None => (new_side.parse::<i64>(), Ok(1)),
@@ -137,6 +188,8 @@ impl ShownLines {
             let (Ok(start), Ok(count)) = (start, count) else {
                 continue;
             };
+            old_left = old_count;
+            new_left = count.max(0);
             if count < 1 {
                 continue;
             }
@@ -148,6 +201,31 @@ impl ShownLines {
         Self { by_path }
     }
 
+    /// The new-side ranges the diff shows of `path`, as `10-14, 41`, sorted
+    /// and merged where they touch; `None` where the diff holds no such file,
+    /// and an empty string for a file that shows no new-side line.
+    pub(crate) fn ranges(&self, path: &str) -> Option<String> {
+        let mut hunks = self.by_path.get(path)?.clone();
+        hunks.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (first, last) in hunks {
+            match merged.last_mut() {
+                Some(prev) if first <= prev.1 + 1 => prev.1 = prev.1.max(last),
+                _ => merged.push((first, last)),
+            }
+        }
+        Some(
+            merged
+                .iter()
+                .map(|&(first, last)| match first == last {
+                    true => first.to_string(),
+                    false => format!("{first}-{last}"),
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    }
+
     /// Whether the diff shows `line` of `path` on its new side.
     pub(crate) fn shows(&self, path: &str, line: i64) -> bool {
         self.by_path.get(path).is_some_and(|hunks| {
@@ -156,6 +234,62 @@ impl ShownLines {
                 .any(|&(first, last)| (first..=last).contains(&line))
         })
     }
+}
+
+/// The text of a C-style quoted path, after its opening quote, as `git diff`
+/// writes a path with a space, a quote, a backslash or a byte outside ASCII:
+/// `\"`, `\\`, `\t`, `\n` and `\ooo` octal bytes, read back as UTF-8.
+fn unquote(quoted: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut chars = quoted.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some(d @ '0'..='7') => {
+                    let mut value = d as u32 - '0' as u32;
+                    for _ in 0..2 {
+                        match chars.next_if(|n| ('0'..='7').contains(n)) {
+                            Some(n) => value = value * 8 + (n as u32 - '0' as u32),
+                            None => break,
+                        }
+                    }
+                    bytes.push(value as u8);
+                }
+                Some('a') => bytes.push(0x07),
+                Some('b') => bytes.push(0x08),
+                Some('f') => bytes.push(0x0c),
+                Some('n') => bytes.push(b'\n'),
+                Some('r') => bytes.push(b'\r'),
+                Some('t') => bytes.push(b'\t'),
+                Some('v') => bytes.push(0x0b),
+                Some(other) => {
+                    let mut buf = [0; 4];
+                    bytes.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+                }
+                None => {}
+            },
+            other => {
+                let mut buf = [0; 4];
+                bytes.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The path a `diff --git a/<path> b/<path>` line names, after its prefix: the
+/// new side's, found at the quoted `b/` or, with both sides the same, at the
+/// middle of the line. A rename's own path comes from its `rename to` line.
+fn diff_git_path(rest: &str) -> Option<String> {
+    if let Some(at) = rest.rfind(" \"b/") {
+        return Some(unquote(&rest[at + 4..]));
+    }
+    let middle = rest.len().checked_sub(1)? / 2;
+    let (a, b) = (rest.get(..middle)?, rest.get(middle..)?);
+    let b = b.strip_prefix(' ')?;
+    let b = b.strip_prefix("b/")?;
+    (a.strip_prefix("a/") == Some(b)).then(|| b.to_string())
 }
 
 /// The thread every comment on a request's conversation is in: a comment
@@ -376,6 +510,9 @@ index 1111111..2222222 100644
 @@ -40 +41 @@ fn one() {
 -old
 +new
+diff --git a/img.bin b/img.bin
+index 1111111..2222222 100644
+Binary files a/img.bin and b/img.bin differ
 diff --git a/gone.txt b/gone.txt
 deleted file mode 100644
 --- a/gone.txt
@@ -407,11 +544,83 @@ new file mode 100644
         assert!(shown.shows("new.txt", 1) && shown.shows("new.txt", 2));
         assert!(!shown.shows("new.txt", 3));
         assert!(!shown.shows("gone.txt", 1), "a deleted file shows nothing");
+        assert_eq!(
+            shown.ranges("gone.txt").as_deref(),
+            Some(""),
+            "a deleted file is in the diff"
+        );
+        assert_eq!(
+            shown.ranges("img.bin").as_deref(),
+            Some(""),
+            "a binary file"
+        );
         assert!(
             !shown.shows("other.rs", 1),
             "a file the diff does not touch"
         );
         assert_eq!(ShownLines::parse(""), ShownLines::default());
+        assert_eq!(shown.ranges("src/lib.rs").as_deref(), Some("10-14, 41"));
+        assert_eq!(shown.ranges("other.rs"), None);
+    }
+
+    /// A path `git diff` quotes reads back as the file's own name.
+    #[test]
+    fn a_quoted_path_reads_back_unquoted() {
+        let diff = "\
++++ \"b/my \\\"odd\\\" \\\\ f\\303\\251.txt\"
+@@ -1 +1,2 @@
+ a
++b
+";
+        let shown = ShownLines::parse(diff);
+        assert!(shown.shows("my \"odd\" \\ fé.txt", 2));
+        let controls = "+++ \"b/a\\rb\\001\\fc\\vd\\be\\af.txt\"\n@@ -1 +1 @@\n+x\n";
+        assert!(ShownLines::parse(controls).shows("a\rb\u{1}\u{c}c\u{b}d\u{8}e\u{7}f.txt", 1));
+    }
+
+    /// An added line that reads like a `+++` header is hunk content, not a
+    /// file header: later hunks stay on the edited file.
+    #[test]
+    fn an_added_line_that_looks_like_a_header_is_content() {
+        let diff = "\
+diff --git a/f.txt b/f.txt
+--- a/f.txt
++++ b/f.txt
+@@ -1,2 +1,2 @@
+-one
++++ \"b/other.txt\"
+ two
+@@ -20 +20 @@
+-x
++y
+";
+        let shown = ShownLines::parse(diff);
+        assert!(shown.shows("f.txt", 20));
+        assert!(!shown.shows("other.txt", 20));
+        assert_eq!(shown.ranges("other.txt"), None);
+    }
+
+    /// A pure rename has no `+++` header, and a path of many bytes must not
+    /// split a character: the destination is in the diff, with no shown line.
+    #[test]
+    fn a_pure_rename_names_its_destination_and_any_path_parses() {
+        let diff = "diff --git a/a b/ééééé\nsimilarity index 100%\nrename from a\nrename to ééééé\n\
+                    diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\n\
+                    rename to new.txt\ndiff --git a/x b/\"q\\303\\251\"\nrename to \"q\\303\\251\"\n";
+        let shown = ShownLines::parse(diff);
+        for path in ["ééééé", "new.txt", "qé"] {
+            assert_eq!(shown.ranges(path).as_deref(), Some(""), "{path}");
+        }
+        assert_eq!(shown.ranges("old.txt"), None);
+    }
+
+    /// A file the change empties is in the diff but shows no line.
+    #[test]
+    fn an_emptied_file_is_present_with_no_shown_lines() {
+        let diff = "+++ b/empty.txt\n@@ -1,2 +0,0 @@\n-a\n-b\n";
+        let shown = ShownLines::parse(diff);
+        assert_eq!(shown.ranges("empty.txt").as_deref(), Some(""));
+        assert!(!shown.shows("empty.txt", 1));
     }
 
     /// A body a review signed reads back as its text and its marks, as a

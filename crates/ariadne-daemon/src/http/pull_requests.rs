@@ -10,6 +10,7 @@ use super::{
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
+use crate::gitwt::DiffView;
 use ariadne_api::pull_requests::{
     AskBabysitRequest, AskReviewRequest, EscalateCommentRequest, PULL_REQUEST_PAGE_SIZE,
     PullRequestCommentDto, PullRequestCommentQuery, PullRequestDiffQuery, PullRequestDto,
@@ -122,6 +123,13 @@ async fn read_now(state: &AppState, row: PullRequestRow) -> ApiResult<PullReques
     // merge below knows which local addition, if any, is newer than this
     // read's own snapshot (`forge::live::LivePulls::generation`).
     let since = state.launcher.live.generation(&row.id);
+    read_since(state, row, since).await
+}
+
+/// [`read_now`] for a caller that wrote to the forge first: `since` is the
+/// generation it captured before its own local addition, so a read that
+/// the forge answers before it holds that write does not drop the addition.
+async fn read_since(state: &AppState, row: PullRequestRow, since: u64) -> ApiResult<PullRequest> {
     let forge = integration(state, &row.repository_id).await?;
     let login = forge.login.clone().unwrap_or_default();
     let details = match client(state, &forge)
@@ -180,6 +188,7 @@ async fn read_now(state: &AppState, row: PullRequestRow) -> ApiResult<PullReques
             failed_checks: details.failed_checks,
             behind_base: details.behind_base,
             head_sha,
+            ..Default::default()
         },
     );
     publish_evidence_transition(state, &row, before, after).await;
@@ -689,8 +698,8 @@ pub(super) async fn reply(
     // Held through the once check below, the forge call and the store
     // write, so a second reply racing this one for the same comment waits
     // here and then reads this reply's answer, not the state before it.
-    let _reply_lock = state.reply_locks.hold(&row.id).await;
-    let pull = read_held(&state, row).await?;
+    let reply_lock = state.reply_locks.hold(&row.id).await;
+    let pull = read_held(&state, row.clone()).await?;
     let comment = find_comment(&state, &pull, &comment_id).await?;
     let forge = integration(&state, &pull.repository_id).await?;
     let login = forge.login.clone().unwrap_or_default();
@@ -760,6 +769,9 @@ pub(super) async fn reply(
         told_at: None,
         from_review,
     };
+    // Before the local addition below: the read after the reply must carry
+    // the reply forward, not read its absence as a deletion.
+    let since = state.launcher.live.generation(&pull.id);
     state.launcher.live.add_comments(
         &pull.id,
         &[ariadne_store::NewPullRequestComment {
@@ -777,8 +789,18 @@ pub(super) async fn reply(
             from_review,
         }],
     );
+    // The lock ends with the store write: a second reply need not wait on
+    // the read below, and it reads this reply's answer all the same.
+    drop(reply_lock);
     state.forge_poll.wake(&pull.repository_id);
-    state.notify_scheduler_pull_request(&pull.id);
+    // A review's reply wakes the scheduler as it stands. Any other reply
+    // wakes it on a fresh read, so a push the poll has not read yet is never
+    // judged on the stale head (029 rule 8a). Where that read fails the poll
+    // woken above reads the request itself, and the scheduler hears of it
+    // from there.
+    if from_review || read_since(&state, row, since).await.is_ok() {
+        state.notify_scheduler_pull_request(&pull.id);
+    }
     Ok((
         StatusCode::CREATED,
         Json(serde_json::to_value(pull_request_comment_dto(posted)).expect("dto serializes")),
@@ -827,6 +849,24 @@ pub(super) async fn resolve(
             .map_err(forge_error)?;
         comment.resolved = true;
     }
+    // The thread reads resolved now, and stays resolved across a poll that
+    // began before this call. What it holds, a reply that poll read
+    // included, is told: no `thread reply` round follows on a thread the
+    // review closed (029).
+    state
+        .launcher
+        .live
+        .resolve_thread(&pull.id, &comment.thread_id);
+    let told: Vec<String> = live::comments_of(&state.store, &state.launcher.live, &pull)
+        .await?
+        .into_iter()
+        .filter(|c| c.thread_id == comment.thread_id)
+        .map(|c| c.id)
+        .collect();
+    state
+        .store
+        .mark_reviewer_told_comments(&pull.id, &told)
+        .await?;
     state.forge_poll.wake(&pull.repository_id);
     state.notify_scheduler_pull_request(&pull.id);
     Ok((
@@ -950,6 +990,10 @@ pub(super) async fn diff(
         .ok_or_else(|| ApiError::conflict("the session has no worktree"))?;
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
+    let view = DiffView {
+        stat: q.stat.unwrap_or(false),
+        path: diff_path(q.path.as_deref())?,
+    };
     if let Some(since) = q.since.as_deref() {
         if !is_sha(since) || !git.has_commit(&worktree, since).await.map_err(failed)? {
             return Err(ApiError::bad_request(format!(
@@ -965,10 +1009,26 @@ pub(super) async fn diff(
                 "{since} is not an ancestor of the current head: review the full diff"
             )));
         }
-        return git.diff_since(&worktree, since).await.map_err(failed);
+        return git.diff_since(&worktree, since, view).await.map_err(failed);
     }
     let pull = read_held(&state, row).await?;
-    change_diff(&state, &worktree, &pull).await
+    change_diff(&state, &worktree, &pull, view).await
+}
+
+/// The `path` of a diff query, where it is a path inside the repository:
+/// not blank, not absolute, and with no `..` part.
+fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
+    let Some(path) = path else { return Ok(None) };
+    let bad = path.trim().is_empty()
+        || std::path::Path::new(path).is_absolute()
+        || path.starts_with(['/', '\\'])
+        || path.split(['/', '\\']).any(|part| part == "..");
+    if bad {
+        return Err(ApiError::bad_request(format!(
+            "{path:?} is not a path inside the repository"
+        )));
+    }
+    Ok(Some(path))
 }
 
 /// The worktree `session` runs in, where it has one that still exists.
@@ -987,6 +1047,7 @@ async fn change_diff(
     state: &AppState,
     worktree: &std::path::Path,
     pull: &PullRequest,
+    view: DiffView<'_>,
 ) -> ApiResult<String> {
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
@@ -1011,7 +1072,9 @@ async fn change_diff(
             false => return Err(failed(e)),
         },
     };
-    git.diff(worktree, &base, "HEAD").await.map_err(failed)
+    git.diff_view(worktree, &base, "HEAD", view)
+        .await
+        .map_err(failed)
 }
 
 /// Post one round of a review of a request, in the user's name (029): only
@@ -1145,12 +1208,32 @@ pub(super) async fn submit_review(
     // the reviewer learns which line to correct; a session with no
     // worktree left has no diff to check against and goes on unchecked.
     if let Some(worktree) = session_worktree(&session).filter(|_| !comments.is_empty()) {
-        let shown = pulls::ShownLines::parse(&change_diff(&state, &worktree, &pull).await?);
-        if let Some(off) = comments.iter().find(|c| !shown.shows(&c.path, c.line)) {
+        let shown = pulls::ShownLines::parse(
+            &change_diff(&state, &worktree, &pull, DiffView::default()).await?,
+        );
+        let off: Vec<String> = comments
+            .iter()
+            .filter(|c| !shown.shows(&c.path, c.line))
+            .map(|c| match shown.ranges(&c.path) {
+                Some(ranges) if ranges.is_empty() => format!(
+                    "the diff shows no line {} of {}; the file has no new-side lines",
+                    c.line, c.path
+                ),
+                Some(ranges) => format!(
+                    "the diff shows no line {} of {}; it shows new-side lines {ranges}",
+                    c.line, c.path
+                ),
+                None => format!(
+                    "the diff shows no line {} of {}; the path is not in the diff",
+                    c.line, c.path
+                ),
+            })
+            .collect();
+        if !off.is_empty() {
             return Err(ApiError::bad_request(format!(
-                "the diff shows no line {} of {}: a finding sits on a line the change \
-                 shows, numbered as get_diff shows it on its new side",
-                off.line, off.path
+                "a finding sits on a line the change shows, numbered as get_diff shows it \
+                 on its new side: {}",
+                off.join("; ")
             )));
         }
     }

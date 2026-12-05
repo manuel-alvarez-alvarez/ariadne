@@ -1,7 +1,7 @@
 ---
 id: reviewing-a-request
 status: current
-updated: 2026-11-30
+updated: 2026-12-04
 areas: [store, api, daemon, cli, mcp, prompts, ui]
 commits: []
 tests:
@@ -10,6 +10,7 @@ tests:
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
   - crates/ariadne-daemon/tests/it/attention.rs
   - crates/ariadne-daemon/src/forge/news.rs
+  - crates/ariadne-daemon/src/forge/live.rs
   - crates/ariadne-daemon/src/forge/github/reviews.rs
   - crates/ariadne-daemon/src/forge/github/comments.rs
   - crates/ariadne-daemon/src/forge/pulls.rs
@@ -132,6 +133,20 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
    `::a_review_round_needs_an_ask_and_runs_on_the_current_head`,
    `::a_reply_in_a_review_thread_starts_one_round`,
    `::a_forge_re_request_round_waits_for_the_read_of_the_new_head`.
+8a. A reply in a resolved thread (`resolved` on the comment) starts no round.
+   `POST /v1/pull-requests/{id}/comments/{comment_id}/resolve` reads the thread resolved in the last read.
+   The thread stays resolved across any fetch that began before the resolve, a reply that fetch read included, even where a newer fetch landed first. The mark ends when a fetch that began after the resolve shows the thread open again.
+   The route also marks each comment the thread holds after the forge resolved it in `reviewer_told_at`, so no `thread reply` round starts on it.
+   A reply from a session other than the review releases the reply lock after it posts and records the reply, then reads the request again off the forge.
+   It wakes the forge poll, and wakes the scheduler only after that read succeeds, so a push the poll has not read is never judged on the stale head.
+   Where the read fails, the route still answers 201 and wakes the poll alone.
+   Proof: `forge/news.rs::a_reply_in_a_resolved_thread_is_no_round_news`,
+   `forge/live.rs::resolving_a_thread_marks_only_its_own_comments`,
+   `forge/live.rs::a_read_begun_before_a_resolve_keeps_its_thread_resolved`,
+   `pull_request_reviews.rs::a_review_resolves_its_own_fixed_finding`,
+   `kept_requests.rs::a_keepers_reply_reads_the_request_again_before_it_wakes_the_scheduler`,
+   `kept_requests.rs::a_keepers_reply_whose_read_fails_wakes_the_poll_and_not_the_scheduler`,
+   `store.rs::telling_the_reviewer_marks_each_comment_and_not_the_keeper`.
 9. A request that turns merged or closed, or whose manual ask is stopped,
    has its reviewer session killed and its detached worktree removed. A
    merge finishes the review's task; a close fails it; a stop cancels it
@@ -243,7 +258,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     `kept_requests.rs::the_review_session_escalates_only_a_comment_the_review_posted`,
     `attention.rs::a_review_sessions_escalation_raises_the_same_item_as_a_keepers`,
     `mcp.rs::the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool`.
-12. `GET /v1/pull-requests/{id}/diff?since=` answers `git diff <base>...HEAD`
+12. `GET /v1/pull-requests/{id}/diff?since=&stat=&path=` answers `git diff <base>...HEAD`
     in the session's worktree, or `git diff <since>..HEAD` only where `since`
     is an ancestor of the current head. The base is `<remote>/<base_branch>`,
     fetched from the remote first (rule 4), so the diff matches the forge's
@@ -251,7 +266,11 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     the local base branch. Where the remote exists and the fetch fails, the
     existing tracking ref stands, and the call fails where there is none. A `since` that is
     not a hex sha of a commit in the worktree, or is not an ancestor, answers
-    400 so rewritten history receives the full diff.
+    400 so rewritten history receives the full diff. `stat=true` adds
+    `--stat`, and `path` adds the path after `--`, so a leading `-` is data,
+    to either diff; a large diff is read as its stat and then file by file.
+    Omitting both leaves the full unified diff. A `path` that is blank,
+    absolute or has a `..` part answers 400.
 13. `POST /v1/pull-requests/{id}/reviews` takes `event`, a round `body`, and
     `comments` of `path`, `line`, `title`, `body` and `priority` (`P0`, `P1`
     or `P2`). One call is one round of the review. `comments` are the
@@ -283,8 +302,15 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     lines are those `get_diff` shows on its new side, read from the same
     diff (`ShownLines`) against the same freshly fetched base, since a forge takes an inline comment nowhere
     else — GitHub refuses one on a submitted review, which would end the round
-    half held. A session with no worktree left has no diff to check
+    half held. `ShownLines` reads a path that `git diff` quotes in C style
+    (spaces, quotes, backslashes, control escapes, octal UTF-8 escapes) as the file's own name.
+    The 400 lists every such comment, not the first: each entry says the path is
+    not in the diff, has no new-side lines (a file the change empties, deletes or renames with no edit, or a binary one), or lists
+    the file's shown new-side ranges, such as `10-14, 41`. A session with no worktree left has no diff to check
     against, and its comments go on unchecked.
+    When the submit refuses a comment so, the reviewer skill moves it to a
+    shown new-side line, or drops a finding with no shown line, and submits
+    again; any other failed call is reported and posted no other way.
     - GitHub: one `gh api repos/<owner>/<name>/pulls/<n>/reviews` call with
       `REQUEST_CHANGES` or `COMMENT`, the head as `commit_id`, every inline
       comment and the round body; an older caller that leaves the body empty
@@ -449,8 +475,14 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   the round that resolves the last must-fix thread; the supplement names
   `submit_review`, the empty body and `review_decision` (rules 13, 17):
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`.
-- The MCP `submit_review` description names the quiet submit (rule 13):
+- The MCP `submit_review` description names the quiet submit (rule 13), and
+  allows a new call with corrected locations after a refusal for a path or
+  line outside the diff, as the reviewer supplement does:
   `tools.rs::submit_review_names_the_quiet_submit`.
+- The reviewer supplement and the `submit_review` description let a round
+  retry after an off-diff refusal, which posts nothing:
+  `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`,
+  `tools.rs::submit_review_allows_a_retry_after_an_off_diff_refusal`.
 - The review session escalates a thread its own review opened: a
   `from_review` comment of the integration login gets 200, posts nothing on
   the forge and marks the comment. Any other comment gets 403 and no mark
@@ -539,6 +571,9 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
 - `get_diff` accepts `since` only when that revision is an ancestor of the
   reviewed head; a present but unrelated revision answers 400:
   `pull_request_reviews.rs::the_diff_reads_the_worktree_against_its_base_and_since_narrows_it`.
+- `get_diff` takes optional `stat` and `path` on the full diff and on
+  `since`, and refuses a blank, absolute or `..` path with 400:
+  `pull_request_reviews.rs::the_diff_takes_a_stat_and_a_path`.
 - `get_diff` reads the base branch fetched from the remote, and writes no
   local branch:
   `pull_request_reviews.rs::the_diff_reads_the_base_branch_fetched_from_the_remote`.
@@ -567,6 +602,14 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   block. The round ends on the literal result shape:
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`,
   `skill_tests/template.rs::skill_size_caps_hold`.
+- A comment off the diff is refused with every off-diff comment listed, each
+  with its shown ranges or an absent path, and a quoted path reads unquoted, and an added line that reads like a
+  `+++` header stays hunk content:
+  `pull_request_reviews.rs::a_review_posts_its_findings_by_priority_and_an_approval_is_refused`,
+  `forge/pulls.rs::tests::a_quoted_path_reads_back_unquoted`,
+  `forge/pulls.rs::tests::an_emptied_file_is_present_with_no_shown_lines`,
+  `forge/pulls.rs::tests::a_pure_rename_names_its_destination_and_any_path_parses`,
+  `forge/pulls.rs::tests::an_added_line_that_looks_like_a_header_is_content`.
 - A request of mine is no work and gets no review until the user asks; the
   ask starts the work, and the review runs on the pin and with the skills
   they picked, detached at its head, and is a comment; stopping the asking
