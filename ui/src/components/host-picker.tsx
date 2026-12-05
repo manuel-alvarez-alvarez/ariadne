@@ -319,6 +319,19 @@ function StreamNote({ host }: { host: HostView }) {
   )
 }
 
+/** Pairs each problem with a key from its kind, item and message; identical entries get a counter. */
+function problemKeys<T extends { kind: string; item: string; message: string }>(
+  problems: T[],
+): [string, T][] {
+  const seen = new Map<string, number>()
+  return problems.map((problem) => {
+    const base = `${problem.kind}:${problem.item}:${problem.message}`
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    return [`${base}#${n}`, problem]
+  })
+}
+
 /** A host's problems, grouped, under its row. */
 function ProblemList({ id, host }: { id: string; host: HostView }) {
   const now = useClock(15_000)
@@ -348,25 +361,15 @@ function ProblemList({ id, host }: { id: string; host: HostView }) {
       </p>
       {failures.length > 0 ? (
         <ProblemGroup title="Failures" count={failures.length}>
-          {failures.map((problem) => (
-            <Problem
-              key={`${problem.kind}:${problem.item}`}
-              problem={problem}
-              tone="danger"
-              now={now}
-            />
+          {problemKeys(failures).map(([key, problem]) => (
+            <Problem key={key} problem={problem} tone="danger" now={now} />
           ))}
         </ProblemGroup>
       ) : null}
       {warnings.length > 0 ? (
         <ProblemGroup title="Warnings" count={warnings.length}>
-          {warnings.map((problem) => (
-            <Problem
-              key={`${problem.kind}:${problem.item}`}
-              problem={problem}
-              tone="warn"
-              now={now}
-            />
+          {problemKeys(warnings).map(([key, problem]) => (
+            <Problem key={key} problem={problem} tone="warn" now={now} />
           ))}
         </ProblemGroup>
       ) : null}

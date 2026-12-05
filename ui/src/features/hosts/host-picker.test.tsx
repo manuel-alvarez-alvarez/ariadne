@@ -493,7 +493,10 @@ it("keeps the relative times and the retry countdown current while the drop down
   stubHosts([LOCAL, FAILED])
   const user = userEvent.setup({ delay: null, advanceTimers: vi.advanceTimersByTime })
   renderScreen(<HostPicker />)
-  await open(user)
+  const trigger = await screen.findByRole("button", { name: "Host" })
+  trigger.focus()
+  await user.keyboard("{ArrowDown}")
+  await screen.findAllByRole("menuitemradio")
 
   expect(within(row("box")).getByText("Sync failed · 3 problems · next retry in 40 s")).toBeTruthy()
   const box = screen.getByRole("region", { name: "Sync problems of box" })
