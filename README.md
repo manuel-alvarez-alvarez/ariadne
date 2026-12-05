@@ -222,6 +222,7 @@ ui/              Ariadne Desktop (Tauri 2 + React): a REST/SSE client of the dae
 | [How Ariadne works](docs/how-it-works.md) | a goal from planning through its workflow's columns, task lifecycle, and ACP sessions |
 | [Sending tasks to other hosts](docs/hosts.md) | how the orchestrator picks a host and its models for each task |
 | [The forge integration](docs/forge.md) | enabling GitHub, the pull request and review sessions, webhooks and the tunnel, issues |
+| [The watchdog](docs/watchdog.md) | turning the watchdog on, talking to it, reading its incidents, notes and mutes, what it does alone, and its limits |
 | [Ariadne Desktop](ui/README.md) | running the desktop app |
 
 ## Development

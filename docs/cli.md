@@ -995,7 +995,9 @@ ariadne doctor
 
 `ariadne doctor` checks the CLI, daemon, configuration, service, and ACP
 registry. It distinguishes an agent command your shell cannot find from one
-the daemon cannot find or cannot use.
+the daemon cannot find or cannot use. It also warns when the
+[watchdog](watchdog.md) is on with no usable model, or when its session cannot
+start.
 
 ## Update an SSH worker
 
