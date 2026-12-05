@@ -24,6 +24,7 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         status: TaskStatus::InProgress,
         agents: Vec::new(),
         depends_on: Vec::new(),
+        stacked_on: Vec::new(),
         branch: format!("branch-{id}"),
         worktree_path: None,
         stalled: false,

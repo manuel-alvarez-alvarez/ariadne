@@ -47,6 +47,7 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         operation: None,
         agents: Vec::new(),
         depends_on: Vec::new(),
+        stacked_on: Vec::new(),
         branch: "task-branch".into(),
         worktree_path: None,
         stalled: false,

@@ -398,3 +398,39 @@ it("draws the task reason in the summary as Markdown", async () => {
   const summary = await screen.findByRole("region", { name: "Execution summary" })
   expect(summary.querySelector("strong")?.textContent).toBe("broke")
 })
+
+it("shows the stacked badge in the header with the first title and a count, each upstream a link", async () => {
+  const task = aTask({ stacked_on: ["up-1", "up-2"] })
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
+    seed: (client) => {
+      client.setQueryData(qk.tasks.detail("local", task.id), task)
+      client.setQueryData(qk.goals.detail("local", GOAL_ID), aGoal({ id: GOAL_ID }))
+      client.setQueryData(qk.tasks.detail("local", "up-1"), aTask({ id: "up-1", title: "Lay it" }))
+      client.setQueryData(
+        qk.tasks.detail("local", "up-2"),
+        aTask({ id: "up-2", title: "Route it" }),
+      )
+    },
+  })
+  const badge = await screen.findByRole("note", { name: "Stacked on Lay it, Route it" })
+  expect(badge.textContent).toBe("Stacked onLay it+1")
+  const first = within(badge).getByRole("link", { name: "Lay it" })
+  expect(first.getAttribute("href")).toContain("up-1")
+  await userEvent
+    .setup({ delay: null })
+    .click(within(badge).getByRole("button", { name: /1 more/ }))
+  const second = await screen.findByRole("link", { name: "Route it" })
+  expect(second.getAttribute("href")).toContain("up-2")
+})
+
+it("shows no stacked badge in the header when the task is stacked on nothing", async () => {
+  const task = aTask({ stacked_on: [] })
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
+    seed: (client) => {
+      client.setQueryData(qk.tasks.detail("local", task.id), task)
+      client.setQueryData(qk.goals.detail("local", GOAL_ID), aGoal({ id: GOAL_ID }))
+    },
+  })
+  await screen.findByRole("heading", { name: task.title })
+  expect(screen.queryByText(/Stacked on/)).toBeNull()
+})

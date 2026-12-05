@@ -6577,6 +6577,12 @@ export interface components {
             reason?: string | null;
             /** @description Id of the repository the task works in, one of its goal's. */
             repo_id: string;
+            /**
+             * @description Ids of the dependencies the task started on, before they finished
+             *     (001 rule 10), that have not finished yet. Empty for every other
+             *     task, and once every one of them has finished.
+             */
+            stacked_on?: string[];
             /** @description Set when the agent went idle without advancing the task. */
             stalled: boolean;
             status: components["schemas"]["TaskStatus"];

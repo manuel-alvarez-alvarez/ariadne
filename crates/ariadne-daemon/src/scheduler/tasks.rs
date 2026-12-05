@@ -15,8 +15,18 @@ use crate::launcher;
 
 use super::SPAWN_RETRY_BUDGET;
 
-/// Why a task became ready before its upstreams finished (001 rule 10).
-const STACKED_START: &str = "every upstream passed review; the task starts on their branches";
+/// Why a task starts on the branches of its unfinished upstreams (001 rule
+/// 10): each one by title and branch.
+fn stacked_start(upstreams: &[Task]) -> String {
+    let named: Vec<String> = upstreams
+        .iter()
+        .map(|upstream| format!("\"{}\" ({})", upstream.title, upstream.branch))
+        .collect();
+    format!(
+        "every upstream passed review; the task starts on their branches: {}",
+        named.join(", ")
+    )
+}
 
 /// Why a request column waits (030): its request opens once every upstream
 /// request has merged.
@@ -121,15 +131,21 @@ impl super::Scheduler {
                 let reason = if self.store.task_dependencies_merged(&task.id).await? {
                     info!(task = %task.id, "dependencies finished, task ready");
                     None
-                } else if self.stacked_upstreams(&task).await?.is_some() {
+                } else if let Some(upstreams) = self.stacked_upstreams(&task).await? {
                     info!(task = %task.id, "every upstream passed review, task ready on their branches");
-                    Some(STACKED_START)
+                    Some(stacked_start(&upstreams))
                 } else {
                     return Ok(());
                 };
                 task = self
                     .store
-                    .transition_task(&task.id, TaskStatus::Ready, Actor::Daemon, reason, None)
+                    .transition_task(
+                        &task.id,
+                        TaskStatus::Ready,
+                        Actor::Daemon,
+                        reason.as_deref(),
+                        None,
+                    )
                     .await?;
             }
             // A task started on its upstream branches ends as a waiting one

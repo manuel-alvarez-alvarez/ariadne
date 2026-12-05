@@ -333,6 +333,16 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
     // so it is counted under the session it belongs to, for that session's
     // consoles to read ([`EventBus::dropped`]). An event of no session is
     // on no console.
+    // A task that finishes ends the stacked start of the tasks that started
+    // on its branch: their `stacked_on` shrinks, so each is told (001 rule
+    // 10). A task of another host finishes by a cache update with no
+    // transition, so the status is what counts. Read before `change` is spent.
+    let finished = match &change {
+        Change::TaskUpdated { task, .. } if task.status() == ariadne_core::TaskStatus::Finished => {
+            Some(task.id.clone())
+        }
+        _ => None,
+    };
     let of_session = match &change {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
@@ -347,6 +357,25 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
                 bus.count_dropped(&session);
             }
             warn!(error = %e, "dropping domain event: loading its payload failed");
+        }
+    }
+    if let Some(id) = finished {
+        match store.started_dependents(&id).await {
+            Ok(dependents) => {
+                for task in dependents {
+                    let change = Change::TaskUpdated {
+                        task,
+                        transition: None,
+                    };
+                    match fatten(store, change).await {
+                        Ok(event) => bus.publish(event),
+                        Err(e) => {
+                            warn!(error = %e, "dropping domain event: loading its payload failed")
+                        }
+                    }
+                }
+            }
+            Err(e) => warn!(error = %e, "reading the dependents of a finished task failed"),
         }
     }
 }

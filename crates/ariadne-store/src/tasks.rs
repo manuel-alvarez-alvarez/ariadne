@@ -902,6 +902,24 @@ impl Store {
         .execute(&mut **tx)
         .await?;
 
+        // The first start records the unfinished dependencies it starts on.
+        // The marker outlives the transitions, which a move drops.
+        if to == TaskStatus::InProgress && from == TaskStatus::Ready {
+            sqlx::query(
+                "INSERT OR IGNORE INTO task_stacked_starts (task_id, depends_on_task_id)
+                 SELECT ?1, dep.id FROM task_dependencies td
+                 JOIN task_index dep ON dep.id = td.depends_on_task_id
+                 WHERE td.task_id = ?1 AND dep.status <> 'finished'
+                   AND NOT EXISTS (SELECT 1 FROM task_first_starts WHERE task_id = ?1)",
+            )
+            .bind(&task.id)
+            .execute(&mut **tx)
+            .await?;
+            sqlx::query("INSERT OR IGNORE INTO task_first_starts (task_id) VALUES (?)")
+                .bind(&task.id)
+                .execute(&mut **tx)
+                .await?;
+        }
         let transition = TaskTransition {
             from_step: task.step.clone(),
             to_step,
@@ -1114,6 +1132,35 @@ impl Store {
         )
         .bind(task_id)
         .fetch_one(self.r())
+        .await?)
+    }
+
+    /// The ids of the dependencies the task first started on that have not
+    /// finished, in id order: empty for a task that has not started, and
+    /// once every one of them has finished (001 rule 10). A retry that
+    /// replaces the dependencies leaves them as they were at the start.
+    pub async fn task_stacked_on(&self, task_id: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT dep.id FROM task_stacked_starts s
+             JOIN task_index dep ON dep.id = s.depends_on_task_id
+             WHERE s.task_id = ? AND dep.status <> 'finished'
+             ORDER BY dep.id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// The tasks that first started on this task, unfinished at that start.
+    pub async fn started_dependents(&self, task_id: &str) -> Result<Vec<Task>> {
+        Ok(sqlx::query_as::<_, Task>(
+            "SELECT t.* FROM task_stacked_starts s
+             JOIN task_index t ON t.id = s.task_id
+             WHERE s.depends_on_task_id = ?
+             ORDER BY t.id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
         .await?)
     }
 

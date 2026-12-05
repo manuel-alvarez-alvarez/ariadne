@@ -3082,8 +3082,24 @@ content blocks that are not text.
      `{}` for "Automatic". The move is not optimistic. A refusal shows the
      daemon's reason in the dialog, which stays open, and the task stays as it
      was. The new host shows through `task_updated`.
+130. Stacked tasks. A task whose `stacked_on` (012) is not empty shows a badge
+     "Stacked on <upstream title>" on its board card and in its panel header.
+     With more than one upstream the badge shows the first title and a count
+     of the others, as "Stacked on <title> +2". The card's badge holds the
+     full list in its tooltip and its accessible name. The panel header's
+     badge shows the same summary: the first title is a link that opens that
+     task, and the count opens a list of the other titles as links. A task
+     with an empty `stacked_on` shows no badge, and a `task_updated` event
+     that empties it takes the badge away without a reload.
 
 ## Acceptance criteria
+
+- Rule 130: `ui/src/features/tasks/task-card.test.tsx::shows a Stacked on badge with the upstream title`,
+  `::shows the first upstream title and a count of the others, with the full list as its name`,
+  `::shows no Stacked on badge when the task is stacked on nothing` and
+  `::drops the Stacked on badge when task_updated empties stacked_on`;
+  `ui/src/features/tasks/task-panel.test.tsx::shows the stacked badge in the header with the first title and a count, each upstream a link` and
+  `::shows no stacked badge in the header when the task is stacked on nothing`.
 
 - Rule 129: `ui/src/features/goals/goal-board.test.tsx::keeps cancel pending and reports its result for an active %s row`;
   `ui/src/features/goals/attention-blocks.test.tsx::keeps a standalone row's task dialog open when an attention block appears`;

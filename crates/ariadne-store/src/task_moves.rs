@@ -125,6 +125,12 @@ impl Store {
             ));
         }
         let links = Self::dependency_links_in_tx(&mut tx, id).await?;
+        let starts = Self::stacked_start_links_in_tx(&mut tx, id).await?;
+        let started: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_first_starts WHERE task_id = ?)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         sqlx::query("DELETE FROM tasks WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -143,6 +149,13 @@ impl Store {
         )
         .await?;
         Self::restore_dependency_links_in_tx(&mut tx, &links).await?;
+        Self::restore_stacked_start_links_in_tx(&mut tx, &starts).await?;
+        if started {
+            sqlx::query("INSERT OR IGNORE INTO task_first_starts (task_id) VALUES (?)")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         self.publish_move(id).await
     }
@@ -295,6 +308,12 @@ impl Store {
         let reference =
             Self::marked_reference_in_tx(&mut tx, id, from_host, from_worker, move_id).await?;
         let links = Self::dependency_links_in_tx(&mut tx, id).await?;
+        let starts = Self::stacked_start_links_in_tx(&mut tx, id).await?;
+        let started: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_first_starts WHERE task_id = ?)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         sqlx::query("DELETE FROM source_task_references WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -329,6 +348,13 @@ impl Store {
             Self::revoke_in_tx(&mut tx, &reference).await?;
         }
         Self::restore_dependency_links_in_tx(&mut tx, &links).await?;
+        Self::restore_stacked_start_links_in_tx(&mut tx, &starts).await?;
+        if started {
+            sqlx::query("INSERT OR IGNORE INTO task_first_starts (task_id) VALUES (?)")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         self.publish_revoked(revoked);
         self.publish_move(id).await
@@ -517,6 +543,38 @@ impl Store {
         .bind(id)
         .fetch_all(&mut **tx)
         .await?)
+    }
+
+    /// Each stacked start record that names task `id`, either way round.
+    async fn stacked_start_links_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        id: &str,
+    ) -> Result<Vec<(String, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT task_id, depends_on_task_id FROM task_stacked_starts WHERE task_id = ? OR depends_on_task_id = ?",
+        )
+        .bind(id)
+        .bind(id)
+        .fetch_all(&mut **tx)
+        .await?)
+    }
+
+    /// Write the stacked start records that the swap of a task's record
+    /// dropped.
+    async fn restore_stacked_start_links_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        links: &[(String, String)],
+    ) -> Result<()> {
+        for (task, upstream) in links {
+            sqlx::query(
+                "INSERT OR IGNORE INTO task_stacked_starts (task_id, depends_on_task_id) VALUES (?, ?)",
+            )
+            .bind(task)
+            .bind(upstream)
+            .execute(&mut **tx)
+            .await?;
+        }
+        Ok(())
     }
 
     /// Write the dependency edges that the swap of a task's record dropped.

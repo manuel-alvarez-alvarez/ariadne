@@ -160,6 +160,7 @@ dto! {
             })
             .collect(),
         depends_on: depends_on,
+        stacked_on: Vec::new(),
         usage: usage,
         reason: reason,
         .. id, goal_id, repo_id, title, description, branch, worktree_path, step,
@@ -280,6 +281,7 @@ pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<Task
         })
         .await?;
     let depends_on = store.list_task_dependencies(&task.id).await?;
+    let stacked_on = store.task_stacked_on(&task.id).await?;
     let usage = task_usage(store, &task.id, &agents).await?;
     // A host wait is set after the scheduler made the task ready. A task
     // read before that is stale: read it again, and look the wait up again
@@ -320,6 +322,7 @@ pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<Task
         Vec::new()
     };
     let mut dto = task_dto(task, agents, sessions, depends_on, usage, reason, operation);
+    dto.stacked_on = stacked_on;
     dto.workflow = workflow;
     dto.steps = steps;
     if let Some(remote) = remote {

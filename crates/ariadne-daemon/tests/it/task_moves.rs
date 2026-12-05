@@ -15,7 +15,7 @@ use crate::common::{
 };
 use crate::far_tasks::{
     Front, Pair, activate, back, forge_repository, go_away, goal_on, host, pair, pair_limited,
-    task, task_body,
+    pair_on, task, task_body,
 };
 use crate::host_load::FULL;
 
@@ -1354,4 +1354,216 @@ async fn another_workers_refusal_keeps_a_waiting_move() {
         task(&p.local, &mover.id).await.host == LOCAL_HOST
     })
     .await;
+}
+
+/// A task that moves to this daemon starts on the branch of its unfinished
+/// upstream as a task created here does: it shows `stacked_on` and the
+/// reason that names the upstream.
+#[tokio::test]
+async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
+    let (p, _) = on(pair_on(true).await).await;
+    let repo = p.local.store.list_repositories().await.unwrap().remove(0);
+    let goal: GoalDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/goals",
+                json!({
+                    "title": "Ship the widgets",
+                    "description": "Across the machines.",
+                    "repository_ids": [repo.id],
+                    "model": crate::common::test_pin().model,
+                    "workflow": "develop-review-pr",
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let mover = create(
+        &p,
+        &goal,
+        "Mover",
+        json!({"host": "far", "depends_on": [upstream.id]}),
+    )
+    .await;
+    let here = moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+    // The far model is not one this daemon launches: staff the columns with
+    // its own.
+    let agents: Vec<Value> = here
+        .agents
+        .iter()
+        .map(|agent| json!({"step": agent.step, "model": crate::common::test_pin().model}))
+        .collect();
+    let _: TaskDto = p
+        .local
+        .json(
+            patch_json(
+                &format!("/v1/tasks/{}", mover.id),
+                json!({"agents": agents}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    // The upstream's branch, which its column agents would have cut. The
+    // fake forge remote is dropped: nothing answers at it.
+    crate::common::sh(
+        std::path::Path::new(&repo.path),
+        &format!(
+            "git remote remove origin && git branch {} main",
+            upstream.branch
+        ),
+    );
+    activate(&p.local, &goal).await;
+    let upstream_row = p.local.store.get_task(&upstream.id).await.unwrap();
+    p.local.advance_to(&upstream_row, "pr").await;
+    p.local.notify(&mover.id);
+    p.local.flush_scheduler().await;
+
+    eventually(TIMEOUT, "the mover to start on its upstream", async || {
+        task(&p.local, &mover.id).await.status == TaskStatus::InProgress
+    })
+    .await;
+    let started = task(&p.local, &mover.id).await;
+    assert_eq!(started.host, LOCAL_HOST);
+    assert_eq!(started.stacked_on, vec![upstream.id.clone()]);
+    let reasons: Vec<String> = p
+        .local
+        .store
+        .list_task_transitions(&mover.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.to_status == "ready")
+        .filter_map(|t| t.reason)
+        .collect();
+    let reason = reasons.last().expect("a ready transition with a reason");
+    assert!(
+        reason.contains(&format!("\"Upstream\" ({})", upstream.branch)),
+        "{reason}"
+    );
+}
+
+/// A started dependent keeps `stacked_on` when its upstream moves to another
+/// host, and learns when the upstream finishes there.
+#[tokio::test]
+async fn a_moved_upstream_stays_in_stacked_on_until_it_finishes_on_its_host() {
+    let (p, goal) = setup().await;
+    activate(&p.local, &goal).await;
+    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let dependent = create(
+        &p,
+        &goal,
+        "Dependent",
+        json!({"host": LOCAL_HOST, "depends_on": [upstream.id]}),
+    )
+    .await;
+    let store = &p.local.store;
+    store
+        .transition_task(&dependent.id, TaskStatus::Ready, Actor::Daemon, None, None)
+        .await
+        .unwrap();
+    store.start_first_step(&dependent.id).await.unwrap();
+    assert_eq!(
+        task(&p.local, &dependent.id).await.stacked_on,
+        vec![upstream.id.clone()]
+    );
+
+    moved(&p.local, &upstream.id, Some("far")).await;
+    assert_eq!(
+        task(&p.local, &dependent.id).await.stacked_on,
+        vec![upstream.id.clone()]
+    );
+
+    eventually(TIMEOUT, "the copy gets authorization", async || {
+        task(&p.far, &upstream.id).await.status == TaskStatus::Ready
+    })
+    .await;
+    let mut events = p.local.state.events.subscribe();
+    p.far.store.start_first_step(&upstream.id).await.unwrap();
+    crate::far_tasks::merge_on_far(&p.far, &upstream.id, "abc123").await;
+    crate::common::next_event(&mut events, |e| {
+        matches!(&e.event, DomainEvent::TaskUpdated(u)
+            if u.task.id == dependent.id && u.task.stacked_on.is_empty())
+    })
+    .await;
+    assert!(task(&p.local, &dependent.id).await.stacked_on.is_empty());
+}
+
+/// A started task that changes its dependencies in a retry, moves away and
+/// comes back keeps what it first started on: the move drops its
+/// transitions, not the first start.
+#[tokio::test]
+async fn a_task_that_moves_away_and_back_keeps_what_it_first_started_on() {
+    let (p, goal) = setup().await;
+    activate(&p.local, &goal).await;
+    let first = create(&p, &goal, "First", json!({"host": LOCAL_HOST})).await;
+    let second = create(&p, &goal, "Second", json!({"host": LOCAL_HOST})).await;
+    let mover = create(
+        &p,
+        &goal,
+        "Mover",
+        json!({"host": LOCAL_HOST, "depends_on": [first.id]}),
+    )
+    .await;
+    let store = &p.local.store;
+    let go = async |to: TaskStatus| {
+        store
+            .transition_task(&mover.id, to, Actor::Daemon, None, None)
+            .await
+            .unwrap();
+    };
+    go(TaskStatus::Ready).await;
+    store.start_first_step(&mover.id).await.unwrap();
+    go(TaskStatus::Failed).await;
+    go(TaskStatus::Ready).await;
+    store
+        .set_task_dependencies(&mover.id, std::slice::from_ref(&second.id))
+        .await
+        .unwrap();
+
+    moved(&p.local, &mover.id, Some("far")).await;
+    moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+    go(TaskStatus::Ready).await;
+    store.start_first_step(&mover.id).await.unwrap();
+
+    assert_eq!(
+        task(&p.local, &mover.id).await.stacked_on,
+        vec![first.id.clone()]
+    );
+}
+
+/// A started stacked task that moves to another host keeps its badge on the
+/// source daemon: the cache of the new copy holds no start records, so the
+/// source reads them from its own store.
+#[tokio::test]
+async fn a_stacked_task_on_another_host_keeps_stacked_on_in_the_source_read() {
+    let (p, goal) = setup().await;
+    activate(&p.local, &goal).await;
+    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let mover = create(
+        &p,
+        &goal,
+        "Mover",
+        json!({"host": LOCAL_HOST, "depends_on": [upstream.id]}),
+    )
+    .await;
+    let store = &p.local.store;
+    for to in [TaskStatus::Ready, TaskStatus::Failed] {
+        if to == TaskStatus::Failed {
+            store.start_first_step(&mover.id).await.unwrap();
+        }
+        store
+            .transition_task(&mover.id, to, Actor::Daemon, None, None)
+            .await
+            .unwrap();
+    }
+
+    let answer = moved(&p.local, &mover.id, Some("far")).await;
+
+    assert_eq!(answer.stacked_on, vec![upstream.id.clone()]);
+    assert_eq!(
+        task(&p.local, &mover.id).await.stacked_on,
+        vec![upstream.id.clone()]
+    );
 }

@@ -14652,6 +14652,13 @@
             "type": "string",
             "description": "Id of the repository the task works in, one of its goal's."
           },
+          "stacked_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the dependencies the task started on, before they finished\n(001 rule 10), that have not finished yet. Empty for every other\ntask, and once every one of them has finished."
+          },
           "stalled": {
             "type": "boolean",
             "description": "Set when the agent went idle without advancing the task."

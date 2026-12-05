@@ -416,3 +416,64 @@ it("keeps the reason of a failed task in the badge hint, not on a wait line", ()
   card({ status: "failed", reason: "the build broke" })
   expect(document.querySelector("[data-task-wait]")).toBeNull()
 })
+
+function stackedCard(stacked_on: string[], titles: Record<string, string>) {
+  renderScreen(
+    <TaskCard host="local" task={aTask({ status: "in_progress", stacked_on })} steps={STEPS} />,
+    {
+      seed: (client) => {
+        for (const [id, title] of Object.entries(titles)) {
+          client.setQueryData(qk.tasks.detail("local", id), aTask({ id, title }))
+        }
+      },
+    },
+  )
+}
+
+it("shows a Stacked on badge with the upstream title", async () => {
+  stackedCard(["up-1"], { "up-1": "Lay the schema" })
+  const badge = await screen.findByRole("group", { name: "Stacked on Lay the schema" })
+  expect(badge.textContent).toBe("Stacked on Lay the schema")
+})
+
+it("shows the first upstream title and a count of the others, with the full list as its name", async () => {
+  stackedCard(["up-1", "up-2", "up-3"], {
+    "up-1": "Lay the schema",
+    "up-2": "Add the routes",
+    "up-3": "Wire the screen",
+  })
+  const badge = await screen.findByRole("group", {
+    name: "Stacked on Lay the schema, Add the routes, Wire the screen",
+  })
+  expect(badge.textContent).toBe("Stacked on Lay the schema +2")
+})
+
+it("shows no Stacked on badge when the task is stacked on nothing", () => {
+  card({ status: "in_progress", stacked_on: [] })
+  expect(screen.queryByText(/Stacked on/)).toBeNull()
+})
+
+it("drops the Stacked on badge when task_updated empties stacked_on", async () => {
+  const task = aTask({ status: "in_progress", stacked_on: ["up-1"] })
+  const options = taskListQueryOptions("local", { goal: GOAL_ID })
+  const { queryClient } = renderScreen(<GoalTasks host="local" goalId={GOAL_ID} steps={STEPS} />, {
+    seed: (client) => {
+      client.setQueryData(options.queryKey, [task])
+      client.setQueryData(qk.tasks.detail("local", "up-1"), aTask({ id: "up-1", title: "Lay it" }))
+    },
+  })
+  await screen.findByText("Stacked on Lay it")
+  const updated = { ...task, stacked_on: [] }
+  daemonFetch.mockImplementation((input: Request | string | URL) => {
+    const url = new URL(
+      typeof input === "string" || input instanceof URL ? input : input.url,
+      "http://x",
+    )
+    return Promise.resolve(jsonResponse(url.pathname === "/v1/tasks" ? [updated] : []))
+  })
+  dispatchDomainEvent(queryClient, "local", {
+    event: "task_updated",
+    data: { task: updated, transition: null },
+  })
+  await waitFor(() => expect(screen.queryByText(/Stacked on/)).toBeNull())
+})
