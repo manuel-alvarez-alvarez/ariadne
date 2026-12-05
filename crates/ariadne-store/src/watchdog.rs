@@ -374,13 +374,27 @@ impl Store {
         Ok(())
     }
 
+    /// Find a recorded location, preferring its generic log incident.
+    pub async fn watchdog_location_kind(&self, location: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("SELECT kind FROM watchdog_incidents WHERE json_extract(subject,'$.id')=? ORDER BY kind='log' DESC LIMIT 1")
+            .bind(location).fetch_optional(self.r()).await?)
+    }
+
     pub async fn mute_watchdog_location(
         &self,
         location: &str,
         reason: &str,
     ) -> Result<WatchdogMute> {
-        let row=sqlx::query_as("INSERT INTO watchdog_mutes(id,location,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(location) DO UPDATE SET reason=excluded.reason RETURNING *")
-            .bind(ariadne_core::id::new_id()).bind(location).bind(reason).bind(crate::now()).fetch_one(self.w()).await?;
+        let mut tx = self.w().begin().await?;
+        let row=sqlx::query_as("INSERT INTO watchdog_mutes(id,location,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(location) DO NOTHING RETURNING *")
+            .bind(ariadne_core::id::new_id()).bind(location).bind(reason).bind(crate::now()).fetch_optional(&mut *tx).await?
+            .ok_or_else(|| crate::StoreError::Conflict("The location is already muted.".into()))?;
+        let closed: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='muted' WHERE kind='log' AND json_extract(subject,'$.id')=? AND state != 'closed' RETURNING *")
+            .bind(crate::now()).bind(location).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        for incident in closed {
+            self.publish_watchdog_incident(incident);
+        }
         self.publish(crate::Change::WatchdogMutesUpdated);
         Ok(row)
     }

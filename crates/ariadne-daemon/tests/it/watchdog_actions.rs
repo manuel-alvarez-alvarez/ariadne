@@ -85,7 +85,9 @@ async fn watchdog(h: &super::common::Harness) -> ariadne_store::AgentSession {
         .unwrap()
 }
 fn all_fields(path: &str) -> Value {
-    if path.ends_with("/send") {
+    if path.ends_with("/mutes") {
+        json!({"location":"missing","reason":"noise"})
+    } else if path.ends_with("/send") {
         json!({"body":"Continue"})
     } else if path.ends_with("/switch") {
         json!({"model":"stub:old-model"})
@@ -112,6 +114,7 @@ async fn an_action_route_refuses_every_caller_but_the_watchdog() {
     let cast = h.active_cast().await;
     let agent = h.agent_session(&cast, "develop").await;
     for path in [
+        "mutes",
         "incidents/missing/resolve",
         "incidents/missing/raise",
         "sessions/missing/send",
@@ -740,4 +743,150 @@ async fn a_refused_incident_action_keeps_the_incident_subject() {
         serde_json::from_str::<Value>(&subject).unwrap(),
         json!({"type":"incident","id":"absent"})
     );
+}
+
+#[tokio::test]
+async fn a_log_mute_closes_without_changing_disposition_and_clear_restores_capture() {
+    let h = harness().await;
+    let session = watchdog(&h).await;
+    let subject = json!({"type":"location","id":"mute.rs:7"});
+    let row = h
+        .store
+        .observe_watchdog_incident("log", &subject, "log:mute.rs:7", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    h.store
+        .decide_watchdog_incident(&row.id, "dismissed", Some("noise"), None)
+        .await
+        .unwrap();
+    let mut events = h.bus.subscribe();
+    let mut request = post_json(
+        "/v1/watchdog/mutes",
+        json!({"location":"mute.rs:7","reason":"Known noise","incident_id":row.id}),
+    );
+    request
+        .headers_mut()
+        .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+    let mute: Value = h.json(request, StatusCode::CREATED).await;
+    assert_eq!(mute["reason"], "Known noise");
+    super::common::next_event(&mut events, |e| matches!(&e.event, ariadne_api::stream::DomainEvent::WatchdogIncident(r) if r.id == row.id && r.state == "closed" && r.close_reason.as_deref() == Some("muted"))).await;
+    super::common::next_event(&mut events, |e| matches!(&e.event, ariadne_api::stream::DomainEvent::WatchdogMutesUpdated(r) if r.mutes.iter().any(|m| m.reason == "Known noise"))).await;
+    let actions = h.store.watchdog_actions(&row.id).await.unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].action, "mute_location");
+    assert_eq!(actions[0].outcome, "done");
+    assert_eq!(actions[0].arguments["reason"], "Known noise");
+
+    let closed = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(closed.state, "closed");
+    assert_eq!(closed.close_reason.as_deref(), Some("muted"));
+    assert_eq!(closed.disposition.as_deref(), Some("dismissed"));
+    assert!(
+        h.store
+            .observe_watchdog_incident("log", &subject, "log:mute.rs:7", &json!({}))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let mutes: Value = h.get("/v1/watchdog/mutes").await;
+    assert_eq!(mutes["mutes"][0]["reason"], "Known noise");
+    assert_eq!(
+        h.send(super::common::delete(&format!(
+            "/v1/watchdog/mutes/{}",
+            mute["id"].as_str().unwrap()
+        )))
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let next = h
+        .store
+        .observe_watchdog_incident("log", &subject, "log:mute.rs:7", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(next.id, row.id);
+}
+
+#[tokio::test]
+async fn mute_refuses_other_callers_unknown_and_typed_locations_and_duplicates() {
+    let h = harness().await;
+    let session = watchdog(&h).await;
+    let body = json!({"location":"typed","reason":"noise"});
+    let error = h
+        .error(
+            post_json("/v1/watchdog/mutes", body.clone()),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    assert_eq!(error.error.code, "watchdog_only");
+    for (location, kind, expected, code) in [
+        ("unknown", None, StatusCode::NOT_FOUND, "not_found"),
+        (
+            "typed",
+            Some("task_failed"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_a_log_location",
+        ),
+        ("log", Some("log"), StatusCode::CREATED, ""),
+        ("log", None, StatusCode::CONFLICT, "already_muted"),
+    ] {
+        if let Some(kind) = kind {
+            h.store
+                .observe_watchdog_incident(
+                    kind,
+                    &json!({"type":"location","id":location}),
+                    location,
+                    &json!({}),
+                )
+                .await
+                .unwrap();
+        }
+        let mut request = post_json(
+            "/v1/watchdog/mutes",
+            json!({"location":location,"reason":"noise"}),
+        );
+        request
+            .headers_mut()
+            .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+        if expected == StatusCode::CREATED {
+            let _: Value = h.json(request, expected).await;
+        } else {
+            let error = h.error(request, expected).await;
+            assert_eq!(error.error.code, code);
+        }
+    }
+}
+
+#[tokio::test]
+async fn mute_limit_counts_ten_successful_calls_per_daemon_hour() {
+    let h = harness().await;
+    let session = watchdog(&h).await;
+    for i in 0..11 {
+        let location = format!("limit.rs:{i}");
+        h.store
+            .observe_watchdog_incident(
+                "log",
+                &json!({"type":"location","id":location}),
+                &location,
+                &json!({}),
+            )
+            .await
+            .unwrap();
+        let mut req = post_json(
+            "/v1/watchdog/mutes",
+            json!({"location":location,"reason":"noise"}),
+        );
+        req.headers_mut()
+            .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+        if i < 10 {
+            let _: Value = h.json(req, StatusCode::CREATED).await;
+        } else {
+            assert_eq!(
+                h.error(req, StatusCode::CONFLICT).await.error.code,
+                "watchdog_limit"
+            );
+        }
+    }
 }

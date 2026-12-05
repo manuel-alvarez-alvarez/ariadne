@@ -3340,7 +3340,7 @@ export interface paths {
         };
         get: operations["watchdog_mutes"];
         put?: never;
-        post?: never;
+        post: operations["watchdog_mute"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5543,6 +5543,11 @@ export interface components {
         MuteDto: {
             created_at: string;
             id: string;
+            location: string;
+            reason: string;
+        };
+        MuteRequest: {
+            incident_id?: string | null;
             location: string;
             reason: string;
         };
@@ -12130,6 +12135,53 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MutesResponse"];
                 };
+            };
+        };
+    };
+    watchdog_mute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MuteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MuteDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
