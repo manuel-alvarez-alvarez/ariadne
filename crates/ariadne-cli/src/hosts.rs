@@ -419,6 +419,7 @@ const KINDS: &[(&str, Kind)] = &[
     ("task inspect", Kind::ReadOne),
     ("task logs", Kind::Stream),
     ("task ls", Kind::List),
+    ("task move", Kind::Write),
     ("task retry", Kind::Write),
     ("task update", Kind::Write),
     ("update check", Kind::ReadOne),
