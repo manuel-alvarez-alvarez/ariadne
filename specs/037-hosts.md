@@ -1138,10 +1138,12 @@ picker, the Hosts screen and one stream per host — is spec
 
 ### Placement
 
-128. The daemon places a new task that names no host: `POST /v1/goals/{id}/tasks` and
-     `POST /v1/tasks`. `local` or a host name pins the task, with the checks of rules 95
-     and 111. Placement happens at create time only. A task of a linked goal is never
-     placed: it stays on the daemon of that goal.
+128. The daemon places a new task that names no host: `POST /v1/goals/{id}/tasks`, in a
+     linked goal too, and `POST /v1/tasks`. `local` or a host name pins the task, with the
+     checks of rules 95 and 111. Placement happens at create time only. A create with
+     `origin_task_id` takes no host but `local` (001 rule 15), so it is not placed: it
+     stays on the daemon that gets it. Placements run one at a time, and each lasts until
+     its task is saved, so creates that arrive together count each other.
 129. A host is eligible only when all of these are true: its `status` is `ready`; it is not
      `held`; it holds a checkout of the task's repository by rule 26; and it lists every
      staffed model, turned on. `local` holds its own repositories, and lists the models of
@@ -1172,7 +1174,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 92: `docs/hosts.md` is the page.
 - Rule 128: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`,
   `::a_named_host_pins_the_task`, `::a_task_with_no_goal_and_no_host_is_placed_too`,
-  `::a_task_of_a_linked_goal_stays_on_this_daemon`.
+  `::a_linked_goal_places_each_task_but_the_one_with_an_origin_task`,
+  `::creates_that_arrive_together_spread_over_the_hosts`.
 - Rule 129: `placement.rs::a_held_host_gets_no_task`,
   `::a_host_with_no_checkout_of_the_repository_gets_no_task`,
   `::a_host_that_turned_a_staffed_model_off_gets_no_task`,

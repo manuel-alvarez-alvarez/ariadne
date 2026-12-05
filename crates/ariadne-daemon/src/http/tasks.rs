@@ -277,7 +277,7 @@ pub(super) async fn create(
         }
     };
 
-    // A linked goal runs the tasks of another daemon, so its tasks stay here.
+    let mut placing = None;
     let host = match req.host.as_deref() {
         // `local` names the goal's own daemon.
         Some(ariadne_api::tasks::LOCAL_HOST) => None,
@@ -293,8 +293,13 @@ pub(super) async fn create(
             .await?;
             Some(host.to_string())
         }
-        None if goal.origin_goal_id.is_some() => None,
-        None => placed(&state, &repo_id, &req.agents).await?,
+        // The task that runs the far task of another daemon stays here: only
+        // this daemon holds its replay key (037).
+        None if req.origin_task_id.is_some() => None,
+        None => {
+            placing = Some(state.placement.clone().lock_owned().await);
+            placed(&state, &repo_id, &req.agents).await?
+        }
     };
     let agents = match &host {
         Some(_) => far_agents(&req.agents)?,
@@ -312,8 +317,16 @@ pub(super) async fn create(
                 .map(super::convert::step_dto)
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        return super::source_tasks::create(&state, Some(&goal), workflow, &repo_id, host, req)
-            .await;
+        return super::source_tasks::create(
+            &state,
+            Some(&goal),
+            workflow,
+            &repo_id,
+            host,
+            req,
+            placing,
+        )
+        .await;
     }
     let new = NewTask {
         goal_id: goal.id,
@@ -330,6 +343,7 @@ pub(super) async fn create(
         (None, Some(origin)) => state.store.create_linked_task(new, origin).await?,
         (None, None) => (state.store.create_task(new).await?, true),
     };
+    drop(placing);
     if created && goal.origin_goal_id.is_some() {
         state.notify_scheduler(&task.id);
     }
@@ -838,6 +852,7 @@ pub(super) async fn create_standalone(
         ));
     }
     check_staffing_shape(&req.agents, req.workflow.is_some())?;
+    let mut placing = None;
     let host = match req.host.as_deref() {
         Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) => {
@@ -845,7 +860,10 @@ pub(super) async fn create_standalone(
             check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
             Some(host.to_string())
         }
-        None => placed(&state, &req.repo_id, &req.agents).await?,
+        None => {
+            placing = Some(state.placement.clone().lock_owned().await);
+            placed(&state, &req.repo_id, &req.agents).await?
+        }
     };
     if let Some(host) = &host {
         let mut agents = far_agents(&req.agents)?;
@@ -869,8 +887,16 @@ pub(super) async fn create_standalone(
             host: Some(host.clone()),
             origin_task_id: None,
         };
-        return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)
-            .await;
+        return super::source_tasks::create(
+            &state,
+            None,
+            workflow,
+            &req.repo_id,
+            host,
+            request,
+            placing,
+        )
+        .await;
     }
     let agents = resolve_agents(&state, &req.agents, true).await?;
     let task = state
@@ -883,6 +909,7 @@ pub(super) async fn create_standalone(
             agents,
         )
         .await?;
+    drop(placing);
     state.notify_scheduler(&task.id);
     Ok((
         StatusCode::CREATED,

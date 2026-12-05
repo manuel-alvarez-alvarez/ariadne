@@ -52,8 +52,11 @@ When no host is eligible, the daemon refuses the task. The message gives each
 host and the reason. To run a model that no host lists, name the host, for
 example `local`.
 
-The daemon does not place a task of a linked goal. Such a task stays on the
-daemon of that goal.
+Tasks that arrive together are placed one after another. Each placement counts
+the tasks placed before it.
+
+One task is not placed: the task that runs a far task of another daemon, which
+names an `origin_task_id`. It stays on the daemon that gets it.
 
 ## Why the models are those of the host
 

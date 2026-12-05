@@ -23,6 +23,9 @@ pub struct Refusal {
 /// The host for a new task of `repo` that staffs `models`, among the hosts
 /// that `exclude` does not name: `local` or a host name. Where no host is
 /// eligible, the reason for each one.
+///
+/// A caller that saves the task on the host holds [`AppState::placement`]
+/// from before this call until the task is saved.
 pub async fn place_task(
     state: &AppState,
     repo: &Repository,

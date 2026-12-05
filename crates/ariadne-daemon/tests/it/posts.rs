@@ -286,7 +286,7 @@ async fn a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused() {
         .json(
             common::post_json(
                 &format!("/v1/goals/{}/tasks", goal.id),
-                json!({"title": "Mirror", "agents": agents}),
+                json!({"title": "Mirror", "host": "local", "agents": agents}),
             ),
             StatusCode::CREATED,
         )

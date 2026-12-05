@@ -7,6 +7,7 @@
 use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
 use ariadne_daemon::http::placement::place_task;
 use axum::http::StatusCode;
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 
 use crate::common::{TIMEOUT, eventually, post, post_json};
@@ -184,9 +185,10 @@ async fn a_task_with_no_goal_and_no_host_is_placed_too() {
     assert_eq!(task.host, "far");
 }
 
-/// A linked goal runs the tasks another daemon sent here, so they stay.
+/// A task of a linked goal is placed as any other. One that runs the far task
+/// of another daemon stays here, since only this daemon holds its replay key.
 #[tokio::test]
-async fn a_task_of_a_linked_goal_stays_on_this_daemon() {
+async fn a_linked_goal_places_each_task_but_the_one_with_an_origin_task() {
     let p = pair().await;
     let (repo, goal) = both(&p).await;
     let linked: GoalDto = p
@@ -204,8 +206,41 @@ async fn a_task_of_a_linked_goal_stays_on_this_daemon() {
             StatusCode::CREATED,
         )
         .await;
-    let task = create(&p, &linked, "Stays", json!({})).await;
-    assert_eq!(task.host, LOCAL_HOST);
+    let sent = create(
+        &p,
+        &linked,
+        "Sent here",
+        json!({"origin_task_id": "far-task"}),
+    )
+    .await;
+    assert_eq!(sent.host, LOCAL_HOST);
+    let own = create(&p, &linked, "Its own", json!({})).await;
+    assert_eq!(own.host, "far");
+}
+
+/// Creates that arrive together each see the tasks placed before them, so
+/// they spread over the hosts.
+#[tokio::test]
+async fn creates_that_arrive_together_spread_over_the_hosts() {
+    let p = pair().await;
+    let (repo, goal) = both(&p).await;
+    let (p, goal, repo) = (&p, &goal, &repo);
+    let in_goal =
+        (0..3).map(|n| async move { create(p, goal, &format!("Burst {n}"), json!({})).await });
+    let loose = (0..3).map(|n| async move {
+        let body = json!({"repo_id": repo.id, "title": format!("Loose {n}"),
+                          "agents": [{"model": p.model}]});
+        p.local
+            .json::<TaskDto>(post_json("/v1/tasks", body), StatusCode::CREATED)
+            .await
+    });
+    let (in_goal, loose) = tokio::join!(join_all(in_goal), join_all(loose));
+    let far = in_goal
+        .iter()
+        .chain(&loose)
+        .filter(|task| task.host == "far")
+        .count();
+    assert_eq!(far, 3, "six tasks over two equal hosts");
 }
 
 #[tokio::test]

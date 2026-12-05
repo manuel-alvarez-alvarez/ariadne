@@ -19,6 +19,7 @@ pub(super) async fn create(
     repo_id: &str,
     host: &str,
     request: ariadne_api::tasks::CreateTaskRequest,
+    placing: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     let ariadne_api::tasks::CreateTaskRequest {
         title,
@@ -133,6 +134,8 @@ pub(super) async fn create(
             &dependencies,
         )
         .await?;
+    // The reservation counts for the next placement, and the host can be slow.
+    drop(placing);
     // A lost response leaves the reservation for the host follower to replay.
     let response: Result<TaskDto, _> = client
         .put_json(&format!("/v1/remote-tasks/{id}"), &request)

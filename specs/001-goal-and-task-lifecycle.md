@@ -129,7 +129,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 17. `CreateTaskRequest` takes an optional string `host`. `local` creates a task on the goal's
     own daemon. Any other name creates a far task on that host (037, rules 95 to 100).
     An omitted host leaves the choice to the daemon: it places the task at create time
-    (037, rules 128 to 134). A task of a linked goal with no host stays on its daemon.
+    (037, rules 128 to 134). A task with an `origin_task_id` and no host stays on its daemon.
 18. `TaskDto.host` is `local` for a task on the goal's own daemon, else the name of its host.
     `TaskDto.host_unreachable` is true while the host of a far task is not `ready` (037 rule 99).
     It is always false for a `local` task. OpenAPI carries both fields and `CreateTaskRequest.host`.
@@ -281,7 +281,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   on the goal's own daemon (`far_tasks.rs::a_task_with_no_other_host_runs_on_the_goals_own_daemon`).
   A named host pins the task (`placement.rs::a_named_host_pins_the_task`), an omitted one
   is placed (`::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`), and a
-  task of a linked goal stays (`::a_task_of_a_linked_goal_stays_on_this_daemon`).
+  task with an `origin_task_id` stays
+  (`::a_linked_goal_places_each_task_but_the_one_with_an_origin_task`).
 - Rule 18: a far task carries its host and clears `host_unreachable` while its host is
   `ready` (`far_tasks.rs::a_far_task_mirrors_the_state_its_host_reports`). OpenAPI carries
   both fields and the request's `host`
