@@ -80,8 +80,9 @@ pub(crate) async fn push_limits(h: &Harness, limits: Value) {
     assert_eq!(applied["state"], "in_sync", "{applied}");
 }
 
-/// A task of an active goal on the develop-review-merge workflow.
-async fn stepped(h: &Harness) -> Task {
+/// A task of a goal that has not started, on the develop-review-merge
+/// workflow.
+async fn unstarted(h: &Harness) -> (Task, String) {
     let path = h.git_repo("load-repo");
     let repo = h.repository(&path).await;
     let goal = h
@@ -116,8 +117,14 @@ async fn stepped(h: &Harness) -> Task {
         })
         .await
         .unwrap();
+    (task, goal.id)
+}
+
+/// A task of an active goal on the develop-review-merge workflow.
+async fn stepped(h: &Harness) -> Task {
+    let (task, goal) = unstarted(h).await;
     h.store
-        .set_goal_status(&goal.id, GoalStatus::Active)
+        .set_goal_status(&goal, GoalStatus::Active)
         .await
         .unwrap();
     h.notify(&task.id);
@@ -509,6 +516,26 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
     })
     .await;
     assert_eq!(held.status, TaskStatus::Ready, "{held:?}");
+}
+
+/// A pending task waits on its dependencies, never on the host: a read that
+/// takes the task before the scheduler makes it ready must not pair that
+/// `pending` with the host wait the scheduler sets a moment after.
+#[tokio::test]
+async fn a_pending_task_never_carries_a_host_wait() {
+    let h = harness().scheduler().host_load(CALM).await;
+    let (task, _) = unstarted(&h).await;
+    assert_eq!(task.status(), TaskStatus::Pending);
+    h.store
+        .set_task_wait(
+            &task.id,
+            Some("Waiting: host box is over capacity (memory 23 %)"),
+        )
+        .await
+        .unwrap();
+    let dto: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
+    assert_eq!(dto.status, TaskStatus::Pending);
+    assert_eq!(dto.reason, None);
 }
 
 /// The row that says `ready` already carries the hold of the answer that made
