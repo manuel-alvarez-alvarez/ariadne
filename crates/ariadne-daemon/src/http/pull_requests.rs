@@ -10,6 +10,7 @@ use super::{
 use crate::forge::live::{self, Details, Live};
 use crate::forge::pulls::{DraftComment, ReviewDraft};
 use crate::forge::{ForgeClient, PullRequestRef, pulls};
+use crate::gitwt::DiffView;
 use ariadne_api::pull_requests::{
     AskBabysitRequest, AskReviewRequest, EscalateCommentRequest, PULL_REQUEST_PAGE_SIZE,
     PullRequestCommentDto, PullRequestCommentQuery, PullRequestDiffQuery, PullRequestDto,
@@ -989,6 +990,10 @@ pub(super) async fn diff(
         .ok_or_else(|| ApiError::conflict("the session has no worktree"))?;
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
+    let view = DiffView {
+        stat: q.stat.unwrap_or(false),
+        path: diff_path(q.path.as_deref())?,
+    };
     if let Some(since) = q.since.as_deref() {
         if !is_sha(since) || !git.has_commit(&worktree, since).await.map_err(failed)? {
             return Err(ApiError::bad_request(format!(
@@ -1004,10 +1009,26 @@ pub(super) async fn diff(
                 "{since} is not an ancestor of the current head: review the full diff"
             )));
         }
-        return git.diff_since(&worktree, since).await.map_err(failed);
+        return git.diff_since(&worktree, since, view).await.map_err(failed);
     }
     let pull = read_held(&state, row).await?;
-    change_diff(&state, &worktree, &pull).await
+    change_diff(&state, &worktree, &pull, view).await
+}
+
+/// The `path` of a diff query, where it is a path inside the repository:
+/// not blank, not absolute, and with no `..` part.
+fn diff_path(path: Option<&str>) -> ApiResult<Option<&str>> {
+    let Some(path) = path else { return Ok(None) };
+    let bad = path.trim().is_empty()
+        || std::path::Path::new(path).is_absolute()
+        || path.starts_with(['/', '\\'])
+        || path.split(['/', '\\']).any(|part| part == "..");
+    if bad {
+        return Err(ApiError::bad_request(format!(
+            "{path:?} is not a path inside the repository"
+        )));
+    }
+    Ok(Some(path))
 }
 
 /// The worktree `session` runs in, where it has one that still exists.
@@ -1026,6 +1047,7 @@ async fn change_diff(
     state: &AppState,
     worktree: &std::path::Path,
     pull: &PullRequest,
+    view: DiffView<'_>,
 ) -> ApiResult<String> {
     let git = &state.launcher.git;
     let failed = |e: anyhow::Error| ApiError::conflict(format!("{e:#}"));
@@ -1050,7 +1072,9 @@ async fn change_diff(
             false => return Err(failed(e)),
         },
     };
-    git.diff(worktree, &base, "HEAD").await.map_err(failed)
+    git.diff_view(worktree, &base, "HEAD", view)
+        .await
+        .map_err(failed)
 }
 
 /// Post one round of a review of a request, in the user's name (029): only
@@ -1184,12 +1208,32 @@ pub(super) async fn submit_review(
     // the reviewer learns which line to correct; a session with no
     // worktree left has no diff to check against and goes on unchecked.
     if let Some(worktree) = session_worktree(&session).filter(|_| !comments.is_empty()) {
-        let shown = pulls::ShownLines::parse(&change_diff(&state, &worktree, &pull).await?);
-        if let Some(off) = comments.iter().find(|c| !shown.shows(&c.path, c.line)) {
+        let shown = pulls::ShownLines::parse(
+            &change_diff(&state, &worktree, &pull, DiffView::default()).await?,
+        );
+        let off: Vec<String> = comments
+            .iter()
+            .filter(|c| !shown.shows(&c.path, c.line))
+            .map(|c| match shown.ranges(&c.path) {
+                Some(ranges) if ranges.is_empty() => format!(
+                    "the diff shows no line {} of {}; the file has no new-side lines",
+                    c.line, c.path
+                ),
+                Some(ranges) => format!(
+                    "the diff shows no line {} of {}; it shows new-side lines {ranges}",
+                    c.line, c.path
+                ),
+                None => format!(
+                    "the diff shows no line {} of {}; the path is not in the diff",
+                    c.line, c.path
+                ),
+            })
+            .collect();
+        if !off.is_empty() {
             return Err(ApiError::bad_request(format!(
-                "the diff shows no line {} of {}: a finding sits on a line the change \
-                 shows, numbered as get_diff shows it on its new side",
-                off.line, off.path
+                "a finding sits on a line the change shows, numbered as get_diff shows it \
+                 on its new side: {}",
+                off.join("; ")
             )));
         }
     }

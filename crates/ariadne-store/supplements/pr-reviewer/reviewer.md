@@ -1,11 +1,12 @@
 With `pr-reviewer`:
 - Read the request with `get_pull_request`. Its `review_decision` is `approved` for an approved request. Read `checks` and `failed_checks`.
 - An update that opens with `- Review again:` gives the reason, the head and the last reviewed sha.
-- Read `get_diff`. Pass `since` for the last reviewed revision.
+- Read `get_diff`. Pass `since` for the last reviewed revision. For a large diff, pass `stat`, then `path`.
 - List the threads with `list_comments`. Read one with `get_comment`.
 - Answer a thread with `reply_comment`. Resolve it with `resolve_thread`.
 - Escalate with `escalate_comment` on the first comment of the thread.
-- Submit the round once with `submit_review`, with the event `comment`. Put each finding title in `title`.
+- Submit the round with `submit_review`, with the event `comment`. Put each finding title in `title`. Off-diff refusal: fix it, submit again.
 - Supply the exact `reviewed_sha` and `result`: `no_changes_required` after completion without active findings, else `findings` or `incomplete`.
 - Submit a quiet round with an empty `body` and no `comments`.
 - A step call that another skill names is the task seat's. This seat has none. `submit_review` ends the round.
+- If `submit_review` refuses a location outside the diff, fix it and submit again.
