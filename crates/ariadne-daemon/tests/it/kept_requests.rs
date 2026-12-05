@@ -661,22 +661,21 @@ async fn the_pr_agent_replies_and_reports_and_no_other_session_may() {
         call.args.contains(&"body=Renamed it.".to_string()),
         "{call:?}"
     );
-    // The reply itself wakes a round of its own, but waiting for it here
-    // would be wrong, not merely unneeded: nothing is awaited before the
-    // reprogram and the `wake` inside `fetch_again` below, so the worker's
-    // own wake debounce folds this reply's wake into that same later round,
-    // which runs against the script reprogrammed below, never the one
-    // before this reply. Proving this round over first would instead force
-    // it to run alone, against the old script, at a `since` generation
-    // taken after the reply's own local addition — which
-    // `LivePulls::set_details` then reads as safe to drop.
+    // The reply wakes a round of its own: wait it out before the script
+    // changes, or `fetch_again` below counts that round as its own. Run
+    // against the old script, it reads the thread unanswered, and the next
+    // round below reads it answered.
+    settle_request_fetches(&h, &stub).await;
     // The forge holds the reply now, and the next read finds the thread
     // answered.
     let answered = [
         review_comment(101, "alice", None, "2026-10-02T00:00:00Z"),
         review_comment(201, "me", Some(101), "2026-10-03T00:00:00Z"),
     ];
-    stub.reprogram(script("OPEN", &answered, json!([])));
+    stub.reprogram(moved_at(
+        script("OPEN", &answered, json!([])),
+        "2026-10-03T00:00:00Z",
+    ));
     fetch_again(&h, &stub, &repo).await;
     let dto: Value = h.get(&format!("/v1/pull-requests/{id}")).await;
     assert_eq!(dto["unanswered_comments"], 0);
@@ -713,6 +712,115 @@ async fn the_pr_agent_replies_and_reports_and_no_other_session_may() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+/// What the stub forge answers once the request moved to the head `def`.
+fn moved_to_def(script: &Value) -> Value {
+    serde_json::from_str(&script.to_string().replace("abc", "def")).unwrap()
+}
+
+/// A router over the harness's state whose scheduler channel the test holds,
+/// so the test sees which wakes a route sends and in what state it sends them.
+fn router_with_own_scheduler(
+    h: &Harness,
+) -> (
+    axum::Router,
+    tokio::sync::mpsc::UnboundedReceiver<SchedEvent>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = h.state.clone();
+    state.sched_tx = Some(tx);
+    (ariadne_daemon::http::router(state), rx)
+}
+
+/// A keeping agent's reply refreshes the request off the forge before the
+/// scheduler hears of it, so a push the poll has not read yet is never judged
+/// on the stale head (029 rule 8a).
+#[tokio::test]
+async fn a_keepers_reply_reads_the_request_again_before_it_wakes_the_scheduler() {
+    let comments = [review_comment(101, "alice", None, "2026-10-02T00:00:00Z")];
+    let before = script("OPEN", &comments, json!([]));
+    let Kept {
+        h, stub, agent, id, ..
+    } = kept_request(before.clone()).await;
+    settle_request_fetches(&h, &stub).await;
+    let comment_id = h
+        .get::<Vec<Value>>(&format!("/v1/pull-requests/{id}/comments"))
+        .await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(h.launcher.live.get(&id).unwrap().pull.head_sha, "abc");
+    stub.reprogram(moved_to_def(&before));
+    let (router, mut woken) = router_with_own_scheduler(&h);
+    let response = router
+        .oneshot(as_session(
+            &format!("/v1/pull-requests/{id}/comments/{comment_id}/reply"),
+            &agent.id,
+            json!({"body": "Renamed it."}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let event = tokio::time::timeout(TIMEOUT, woken.recv())
+        .await
+        .expect("the reply wakes the scheduler")
+        .unwrap();
+    assert!(matches!(event, SchedEvent::PullRequestChanged(ref pull) if *pull == id));
+    assert_eq!(
+        h.launcher.live.get(&id).unwrap().pull.head_sha,
+        "def",
+        "the wake comes after the read of the pushed head"
+    );
+}
+
+/// A reply whose refresh fails still posts: it answers 201 and wakes the
+/// forge poll, which reads the request on its own, but it never wakes the
+/// scheduler on the stale head (029 rule 8a).
+#[tokio::test]
+async fn a_keepers_reply_whose_read_fails_wakes_the_poll_and_not_the_scheduler() {
+    let comments = [review_comment(101, "alice", None, "2026-10-02T00:00:00Z")];
+    let before = script("OPEN", &comments, json!([]));
+    let Kept {
+        h, stub, agent, id, ..
+    } = kept_request(before.clone()).await;
+    settle_request_fetches(&h, &stub).await;
+    let comment_id = h
+        .get::<Vec<Value>>(&format!("/v1/pull-requests/{id}/comments"))
+        .await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut failing = before;
+    for entry in failing.as_array_mut().unwrap() {
+        if entry["args"] == json!(["pr", "view"]) {
+            entry["exit"] = json!(1);
+            entry["stdout"] = json!("boom");
+        }
+    }
+    stub.reprogram(failing);
+    let fetches = stub.started_fetches();
+    let (router, mut woken) = router_with_own_scheduler(&h);
+    let response = router
+        .oneshot(as_session(
+            &format!("/v1/pull-requests/{id}/comments/{comment_id}/reply"),
+            &agent.id,
+            json!({"body": "Renamed it."}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    eventually(TIMEOUT, "the reply to wake the forge poll", async || {
+        stub.started_fetches() > fetches
+    })
+    .await;
+    assert_quiet(async || {
+        assert!(
+            woken.try_recv().is_err(),
+            "a failed read leaves the scheduler unwoken"
+        );
+    })
+    .await;
 }
 
 /// The task's `pr` agent escalates a disputed thread with one call (026):
@@ -1235,24 +1343,39 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
     )
     .await;
 
-    let reply: Value = h
-        .json(
+    // The reply's own read of the request waits on the same gate, so the gate
+    // opens once the reply reached the forge: the poll's read began before the
+    // reply, and lands after it.
+    let reply_posted = || {
+        stub.invocations().iter().any(|i| {
+            i.args.first().map(String::as_str) == Some("pr")
+                && i.args.get(1).map(String::as_str) == Some("comment")
+        })
+    };
+    let release_when_posted = async {
+        eventually(TIMEOUT, "the reply to reach the forge", async || {
+            reply_posted()
+        })
+        .await;
+        std::fs::write(&gate, "go").unwrap();
+    };
+    let (reply, ()) = tokio::join!(
+        h.json::<Value>(
             as_session(
                 &format!("/v1/pull-requests/{id}/comments/{other_side}/reply"),
                 &agent.id,
                 json!({"body": "Thanks!"}),
             ),
             StatusCode::CREATED,
-        )
-        .await;
+        ),
+        release_when_posted
+    );
 
-    // Let the poll's held, stale read land now that the reply exists.
     // The cache is read directly, not through the comments route: that
     // route always reads the forge again, which would race this same
     // generation check a second time, on a since this call captures only
     // after the reply, rather than prove what the poll's own read did
     // with it.
-    std::fs::write(&gate, "go").unwrap();
     let reply_forge_id = reply["id"].as_str().unwrap().to_string();
     eventually(
         TIMEOUT,
@@ -2044,6 +2167,16 @@ async fn an_ariadne_review_of_a_kept_request_reaches_its_pr_agent() {
         "the review is not told its own finding"
     );
 
+    // The forge holds the agent's answer from the moment it is posted, so
+    // the read the reply route makes right after it, and every round it
+    // wakes, find it.
+    let mut answered = posted.as_array().unwrap().clone();
+    answered.push(
+        json!({"id": 601, "in_reply_to_id": 501, "user": me, "body": "Added the test.",
+        "path": "widget", "line": 1, "created_at": "2026-10-03T00:00:00Z"}),
+    );
+    holds(&mut script, json!(answered), summary);
+    stub.reprogram(script.clone());
     let answer: Value = h
         .json(
             as_session(
@@ -2054,20 +2187,6 @@ async fn an_ariadne_review_of_a_kept_request_reaches_its_pr_agent() {
             StatusCode::CREATED,
         )
         .await;
-    // The reply wakes the one round the wait below leans on to tell the
-    // review of the answer, but no wait is needed before the reprogram
-    // right below: nothing is awaited in between, so that round's own
-    // calls have not even started by the time it runs against the script
-    // reprogrammed here (as above, proving it over first would instead run
-    // it alone, against the old script, old enough to read the reply's own
-    // local addition as safe to drop).
-    let mut answered = posted.as_array().unwrap().clone();
-    answered.push(
-        json!({"id": 601, "in_reply_to_id": 501, "user": me, "body": "Added the test.",
-        "path": "widget", "line": 1, "created_at": "2026-10-03T00:00:00Z"}),
-    );
-    holds(&mut script, json!(answered), summary);
-    stub.reprogram(script.clone());
     h.flush_scheduler().await;
     eventually(TIMEOUT, "the answer starts a reviewer round", async || {
         h.prompts_to(&review)
