@@ -26,9 +26,8 @@
  * `local` under All. The repositories, the workflows and the models offered
  * are that host's, so a change of host reloads them and clears the
  * repositories, the workflow and the model with its effort picked on the host
- * before. A host whose sync is pending or failed is warned about, and the goal
- * can still be created. The toast after a create on a named host names it, and
- * offers "Show all hosts" when the pick leaves the new goal out.
+ * before. The toast after a create on a named host names it, and offers "Show
+ * all hosts" when the pick leaves the new goal out.
  *
  * Everything else the daemon still validates: the client only catches what it
  * can know on its own (empty title, nothing picked) and shows the daemon's
@@ -62,7 +61,6 @@ import {
 } from "@/components/form-dialog"
 import { HostLabel } from "@/components/host-label"
 import { MarkdownField } from "@/components/markdown-field"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -153,7 +151,6 @@ export function CreateGoalDialog({
     hosts.length > 1 || host !== LOCAL_HOST
       ? hosts.map((one) => ({ host: one.name, reason: one.unreachable, load: one }))
       : undefined
-  const sync = hosts.find((one) => one.name === host)?.sync
 
   const repositories = useQuery({ ...repositoriesQueryOptions(host), enabled: ready })
   const models = useQuery({ ...modelsQueryOptions(host), enabled: ready })
@@ -386,17 +383,6 @@ export function CreateGoalDialog({
                 it. The goal's tasks and agents run on that host.
               </FieldDescription>
             )}
-            {sync && sync.state !== "in_sync" ? (
-              <Alert>
-                <AlertTitle>
-                  <HostLabel host={host} /> has not taken your catalogs and settings: sync{" "}
-                  {sync.state}
-                </AlertTitle>
-                <AlertDescription>
-                  {sync.error ? `${sync.error} ` : ""}You can still create the goal.
-                </AlertDescription>
-              </Alert>
-            ) : null}
           </Field>
         </FormDialogBody>
       </FormDialogContent>

@@ -23,7 +23,7 @@ import { type ForgeTunnelDto, type HostView, LOCAL_HOST, type RepositoryDto, use
 import { CopyableId, MiddleTruncated } from "@/components/copyable-id"
 import { DataTable, RowAction } from "@/components/data-table"
 import { HostLabel } from "@/components/host-label"
-import { HostSync, syncLabel } from "@/components/host-sync"
+import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -92,7 +92,7 @@ export function RepositoriesPage() {
           </Button>
         }
       />
-      <HostSync />
+      <LocalNote />
 
       <DataTable
         query={repositories}
@@ -228,22 +228,13 @@ function RepositoryRow({
 }
 
 /**
- * One host's pill for a repository. A checkout reads at full colour with a
- * check; a pending sync, a missing checkout and a repository with no forge to
- * match one by read dimmed with a muted icon. The reason is the tooltip and
- * the accessible name, since the pill itself is only the host's name.
+ * One host's pill for a repository: a check for a checkout, and dimmed with a
+ * muted icon without one. The reason is the tooltip and the accessible name,
+ * since the pill itself is only the host's name.
  */
 function HostCheckout({ host, repository }: { host: HostView; repository: RepositoryDto }) {
-  const pending = host.sync.state === "pending"
-  const missing = host.sync.missing_repositories.some((entry) => entry.id === repository.id)
-  const reason = pending
-    ? syncLabel(host)
-    : missing
-      ? repository.forge
-        ? "no checkout"
-        : "no forge to match by"
-      : "checkout"
-  const held = !pending && !missing
+  const held = !host.sync.missing_repositories.some((entry) => entry.id === repository.id)
+  const reason = held ? "checkout" : repository.forge ? "no checkout" : "no forge to match by"
   const Icon = held ? CheckIcon : MinusIcon
   return (
     <li>

@@ -605,9 +605,8 @@ Out: the daemon endpoints themselves (012).
     Edit flags, until `local`'s agents answer (rule 113). A flag edit replaces the list whole through
     `PUT /v1/agents/{id}` on `local`, even for an agent only a remote host
     reports, and the dialog and the toast name `local` while several hosts are
-    selected. A host whose flags are not `local`'s yet is named beside them,
-    "not yet matching local on" its `HostLabel`. The screen shows `HostSync`
-    under the tabs while a named host exists. A Refresh control beside the tabs
+    selected. No note names a host whose flags are not `local`'s yet. While a
+    named host is listed, the note of rule 65 shows under the tabs. A Refresh control beside the tabs
     calls `POST /v1/acp-agents/refresh` once on each selected host, which
     reprobes every registry agent and picks up one installed since the daemon
     started; on its answer the agent configs, the ACP agents and the models are
@@ -662,7 +661,6 @@ Out: the daemon endpoints themselves (012).
     “shows what each host's discovery made of the agent, each host by its pill”,
     “says a host rejected the agent, and why”,
     “names no host in the ACP status where one host is selected”,
-    “shows the sync of every named host under the tabs”,
     “names local in the flags dialog and writes the list to local, for an agent only a host lists”,
     “names the hosts that offer a model in its Hosts column”,
     “writes a switch to local, whichever host the row came from”,
@@ -1447,15 +1445,15 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     stays the last field. The picker opens on the picked host when the app can
     reach it, else on `local`. Its repositories, workflows and models read that
     host. A host change in the picker clears the repositories and the workflow
-    and reloads them for the new host. The sync warning of a host that is not
-    in sync shows below the picker. Tests in
+    and reloads them for the new host. The dialog shows no sync warning
+    (rule 79). Tests in
     `ui/src/features/goals/create-goal-hosts.test.tsx`: “defaults the goal dialog to the
     picked host, and reads that host only”, “reloads the lists of the new host
     when the goal dialog's host changes”, “clears the
     repositories and the workflow when the picker's host changes, and keeps the
     picker last”, “clears the model and the effort when the goal dialog's host
-    changes”, “sends no effort for a model picked again after the goal dialog's host changes”, “warns in the goal dialog of a host whose sync is failed, and
-    still creates”, “opens the goal dialog on local under All”; and in
+    changes”, “sends no effort for a model picked again after the goal dialog's host changes”, “shows no sync warning for a picked host whose sync is
+    failed, and creates”, “opens the goal dialog on local under All”; and in
     `ui/src/features/unreachable-hosts.test.tsx`: “opens the goal dialog on
     local when the picked host cannot be reached”, “lists an unreachable host
     in the goal dialog's model picker as a disabled row with its reason”.
@@ -1521,24 +1519,17 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     (not rule 74's no-host row under one pick), and opens on it. The `ariadne attach <id>`
     action copies `--host NAME` when the host is not `local`. "New task" is
     offered for the open goal, read on the host of its `?host=` under any pick.
-65. The skills, workflows, learned permissions, AI permission and repositories
-    screens read and write `local` only, and the host picker does not change
-    them. While a named host is listed, each says that it shows and writes the
-    settings of `local`, and sets the lines under a heading, "Sync to other
-    hosts": one per named host from `HostDto.sync`: in sync, pending, or failed
-    with the error. A pending sync of a host the app cannot reach reads
-    "waiting for host", since it waits for the host and not for the daemon. Each
-    skipped agent is named with its missing command and an instruction to install
-    the command on that host. An empty skipped-agent list adds no text. The Learned
-    tab's line also says how many local learned
-    permissions the host skipped, from `sync.skipped_permissions`. With only
-    `local` listed, no screen shows the note, the heading or the lines
-    (`ui/src/components/host-sync.test.tsx::says it shows and writes local, and heads the sync lines of the named hosts`,
-    `::shows no note, heading or sync line with only local listed`,
-    `::names skipped agents and commands with an instruction to install them`,
-    `::adds no skipped agent text for an empty list`,
-    `ui/src/features/permissions/permissions-hosts.test.tsx::shows a sync line per host: in sync, pending, or failed with its error`,
-    `::counts the learned rows a host skipped on the Learned tab only`).
+65. The skills, workflows, learned permissions, AI permission, agents and
+    repositories screens write `local`, and the host picker does not change
+    where they write. While a named host is listed, each says in one note that
+    it shows and writes the settings of `local`, and that Ariadne pushes them
+    to the other hosts. No screen shows the sync state or a sync problem of a
+    host: the header picker's drop down is the one place for both (rule 55).
+    With only `local` listed, no screen shows the note. A skeleton stands for
+    it while the hosts load
+    (`ui/src/components/local-note.test.tsx::says it shows and writes local, and shows no sync of the named hosts`,
+    `::shows no note with only local listed`,
+    `ui/src/hooks/hosts-loading.test.tsx::keeps the %s screen unresolved while hosts load`).
 66. The AI permission model's `device` is not synced. The AI tab shows a card
     per host, read from that host's `GET /v1/permissions/ai`, with its install
     state, hardware, Refresh and Device. A host the app cannot reach shows its
@@ -1546,20 +1537,20 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `PUT /v1/permissions/ai` with `device` alone to that host. The switch,
     thresholds, flavour and test panel are `local`'s card only.
 67. The repositories table has a Hosts column. For each named host it shows one
-    host pill, in a row that wraps. A host with a checkout shows at full colour
-    with a check icon, from `sync.missing_repositories`. Until the host's first
-    sync completes (`sync.state` is `pending`) the pill is dimmed with a muted
-    icon, since the list is empty then and says nothing about a checkout. A
-    host the app cannot reach reads "waiting for host" as in rule 65. A
-    repository with no forge is always in the host's `missing_repositories`,
-    since a checkout is matched by forge; its pill is dimmed and reads "no forge
-    to match by", not "no checkout". The tooltip and the accessible name of each
-    pill give that reason: checkout, no checkout, no forge to match by, or the
-    sync label. With only `local` listed the table has no Hosts column, and a
-    skeleton shows while the hosts load. The forge tunnel switch is `local`'s
+    host pill, in a row that wraps, with a checkout mark or a no-checkout mark,
+    from `sync.missing_repositories` alone. A host with a checkout shows at
+    full colour with a check icon. A host without one is dimmed with a muted
+    icon. A repository with no forge is always in the host's
+    `missing_repositories`, since a checkout is matched by forge; its mark is
+    the no-checkout one and reads "no forge to match by", not "no checkout".
+    The tooltip and the accessible name of each pill give that reason:
+    checkout, no checkout or no forge to match by. The column shows no sync
+    state, no pending style and no sync error. The list is empty until the
+    host's first repository push, so the mark is a checkout until then. With
+    only `local` listed the table has no Hosts column, and a skeleton shows
+    while the hosts load. The forge tunnel switch is `local`'s
     (`ui/src/features/repositories/repositories-page.test.tsx::says which hosts hold a checkout of each repository and which lack one`,
-    `::shows a host as pending, not as holding a checkout, until its first sync completes`,
-    `::reads a pending sync of a host the app cannot reach as waiting for host`,
+    `::marks a checkout of a host whose sync is pending with no pending style`,
     `::says a repository with no forge has none to match a checkout by, not that it has no checkout`,
     `::shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps`,
     `::has no Hosts column when only local is listed`,
@@ -1567,7 +1558,10 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 68. The agents screen reads the agents and models of the selected hosts, and
     `local`'s beside them (rule 30). One tab holds one agent id over every
     selected host, with no chip per host. Refresh reprobes every selected host.
-    Each host whose agents or models failed to load follows rule 75.
+    Each host whose agents or models failed to load follows rule 75. The
+    screen shows no sync state, no sync problem and no note of a host whose
+    flags are not `local`'s yet (rule 65); the ACP status of rule 30a shows
+    discovery, not sync.
     While a selected host's models load, the table keeps the rows that arrived
     and appends a loading row, or shows loading rows alone while none has
     arrived, and says "No models" only once every host answered none. If they
@@ -1583,6 +1577,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     “says 'No models' once every host answered none”,
     “shows the error of a host's models in the table, with its name and Retry”,
     “counts the models of the agent over the hosts, one for each id, and the models turned off”,
+    “makes one tab and one row of an agent and a model two hosts share, with no switcher chips”,
     “reads local beside the picked host, and shows local's rank and switch” and
     “shows only local when a named host goes down”.
 69. The Forge tabs merge the pull requests and issues of the selected hosts,
@@ -1775,9 +1770,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 
 79. The goal dialog sends only what the chosen host has, and says where the
     new goal is. A change of host clears the repositories, the workflow, the
-    model and the effort. A chosen host whose sync is `pending` or `failed`
-    shows a warning with the state and the error, and the goal can still be
-    created. The toast after a create on a named host names the host. When the
+    model and the effort. The dialog shows no sync warning for the chosen host,
+    whatever its sync state, and the goal can be created. The toast after a create on a named host names the host. When the
     pick leaves the new goal's host out, the toast has a "Show all hosts"
     action that sets the pick to All hosts.
 
@@ -1790,8 +1784,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     tokens are `--host-<name>` in `index.css`, for the light and the dark theme.
     - `HostLabel` draws the pill. `HostDot` draws the dot beside a name in the
       header picker's trigger, the logs drawer's and the Dashboards screen's
-      host selects. The picker rows, the Name column of the Hosts screen and
-      the `HostSync` rows draw `HostLabel`.
+      host selects. The picker rows and the Name column of the Hosts screen
+      draw `HostLabel`.
     - The same holds for every other host name on screen, in a title, a
       warning, a message or a toast as in a row: the attention list, the goal
       board's table and warnings, the agents screen's ACP status, Hosts column, tooltip and flags
@@ -2870,7 +2864,7 @@ content blocks that are not text.
 
 113. A block that depends on remote data shows a Skeleton until the data resolves.
      It never presents a local default as the remote answer.
-     This includes host controls, sync blocks, table cells, forms, labels and colours.
+     This includes host controls, notes, table cells, forms, labels and colours.
 
 114. Display untrusted prose between `<<<untrusted>>>` and `<<<end untrusted>>>`
      with a highlight and a tooltip on hover and keyboard focus. Hide the markers.
@@ -3159,7 +3153,7 @@ content blocks that are not text.
 
 - Remote loading follows rule 113
   (`ui/src/hooks/hosts-loading.test.tsx::keeps All unresolved until the hosts answer`,
-  `::shows skeletons for the host picker and catalog sync until hosts answer`).
+  `::shows skeletons for the host picker and local note until hosts answer`).
 
 - Untrusted prose hides its markers and retains Markdown formatting and literal inline code
   (`ui/src/components/markdown.test.tsx::marks untrusted prose while preserving Markdown and code examples`).
@@ -4196,8 +4190,6 @@ content blocks that are not text.
   `::draws the words of each state line legibly on the drop down, in the dark theme`);
   the stream state and heartbeat of each named host
   (`ui/src/events/provider-hosts.test.tsx::keeps each named host's stream state and last heartbeat, and drops them with the stream`);
-  a sync line waits for a host the app cannot reach
-  (`ui/src/components/host-sync.test.tsx::reads a pending sync of a host the app cannot reach as waiting for host`);
   one stream per reachable host under its own keys, with the connection
   state `local`'s (`ui/src/events/provider-hosts.test.tsx::opens one stream per reachable host, and none for a host that is down`,
   `::dispatches a named host's event under that host's keys`,
@@ -4225,11 +4217,9 @@ content blocks that are not text.
   `ui/src/features/goals/create-goal-hosts.test.tsx::defaults the goal dialog to the picked host, and reads that host only`,
   `::opens the goal dialog on local under All`).
 
-- Catalog screens show a sync line per host, naming skipped agents and their missing
-  commands (`ui/src/components/host-sync.test.tsx::names skipped agents and commands with an instruction to install them`,
-  `::adds no skipped agent text for an empty list`), with skipped permissions on the
-  Learned tab (`ui/src/features/permissions/permissions-hosts.test.tsx::shows a sync line per host: in sync, pending, or failed with its error`,
-  `::counts the learned rows a host skipped on the Learned tab only`); the AI tab
+- The screens that write `local` say so and show no host sync
+  (`ui/src/components/local-note.test.tsx::says it shows and writes local, and shows no sync of the named hosts`);
+  the AI tab
   shows and writes each host's device
   (`::shows each host's own device and writes a device change to that host alone`);
   the repositories table names the hosts with and without a checkout
@@ -4280,8 +4270,8 @@ content blocks that are not text.
   `ui/dashboard/src/page-params.test.ts::reads the daemon, the dashboard and the theme off the query string`).
 - The goal dialog follows rule 79
   (`ui/src/features/goals/create-goal-hosts.test.tsx::clears the model and the effort when the goal dialog's host changes`,
-  `::warns in the goal dialog of a host whose sync is failed, and still creates`,
-  `::warns in the goal dialog of a host whose sync is pending, and still creates`,
+  `::shows no sync warning for a picked host whose sync is failed, and creates`,
+  `::shows no sync warning for a picked host whose sync is pending, and creates`,
   `::names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out`).
 
 

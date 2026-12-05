@@ -20,7 +20,7 @@ import { useSearchParams } from "react-router-dom"
 import { type Host, LOCAL_HOST, useHosts } from "@/api"
 import { ErrorState, hostErrorDescription } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
-import { HostSync } from "@/components/host-sync"
+import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -56,7 +56,7 @@ export function PermissionsPage() {
         description="What a repository's agents may do without asking again — approvals learned from a console pick or added by hand, and the AI model that answers the rest."
       />
 
-      <HostSync skippedPermissions={tab === "learned"} />
+      <LocalNote />
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
         <TabsList>
