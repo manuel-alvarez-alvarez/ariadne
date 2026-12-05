@@ -240,6 +240,11 @@ impl Store {
         let _order = self.far_mirrors.lock().await;
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
+        // Only a far task takes what a host reports. A task that moved to
+        // this daemon while the report was on its way takes nothing (037).
+        if task.host.is_none() {
+            return Ok(false);
+        }
         let mapped = mapping.is_some();
         if let Some((far_goal_id, far_task_id)) = mapping {
             sqlx::query(

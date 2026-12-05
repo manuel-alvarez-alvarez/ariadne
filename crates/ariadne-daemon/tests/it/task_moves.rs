@@ -566,8 +566,13 @@ async fn a_late_revoke_of_an_earlier_copy_leaves_the_copy_of_a_return_alone() {
         revoke(&p.far, &mover.id, "", true).await,
         RevokeOutcome::Newer
     );
+    // The goal is active, so the new copy may have its authorization by now.
     let copy = task(&p.far, &mover.id).await;
-    assert_eq!(copy.status, TaskStatus::Pending);
+    assert!(
+        matches!(copy.status, TaskStatus::Pending | TaskStatus::Ready),
+        "{:?}",
+        copy.status
+    );
     assert!(copy.agents.iter().all(|a| !first.contains(&a.id)));
     eventually(TIMEOUT, "the new copy gets authorization", async || {
         task(&p.far, &mover.id)
@@ -908,4 +913,198 @@ async fn an_unacknowledged_create_moves_with_its_branch() {
     assert_eq!(answer.branch, ariadne_store::branch_name(title, id));
     assert!(!answer.branch.is_empty());
     assert_eq!(answer.agents.len(), goal.steps.len());
+}
+
+/// The reference of `id` on this daemon, once no move holds it.
+async fn until_no_move_holds(h: &Harness, id: &str) {
+    eventually(TIMEOUT, "no move holds the task", async || {
+        h.store
+            .source_task_reference(id)
+            .await
+            .unwrap()
+            .is_some_and(|reference| reference.moving.is_none())
+    })
+    .await;
+}
+
+/// A revoke that went out and got no answer leaves the move waiting, also
+/// for a copy with no authorization: only the worker's answer decides.
+#[tokio::test]
+async fn a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Lost too", json!({"host": "far"})).await;
+    p.front.lose_next("revoke task");
+
+    let (status, _) = p.local.send(move_to(&mover.id, Some(LOCAL_HOST))).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    eventually(TIMEOUT, "the follower finishes the move", async || {
+        task(&p.local, &mover.id).await.host == LOCAL_HOST
+    })
+    .await;
+}
+
+/// A worker that kept a changed copy and whose answer was lost keeps the
+/// change: the follower asks again, and the move ends.
+#[tokio::test]
+async fn a_lost_changed_answer_ends_the_move_and_keeps_the_change() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Before", json!({"host": "far"})).await;
+    p.front.hold_before("revoke task");
+    p.front.lose_next("revoke task");
+    let edit = async {
+        eventually(TIMEOUT, "the revoke waits", async || p.front.waiting() == 1).await;
+        let _: TaskDto = p
+            .far
+            .json(
+                patch_json(
+                    &format!("/v1/tasks/{}", mover.id),
+                    json!({"title": "Edited there"}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        p.front.release();
+    };
+
+    let ((status, _), ()) = tokio::join!(p.local.send(move_to(&mover.id, Some(LOCAL_HOST))), edit);
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    until_no_move_holds(&p.local, &mover.id).await;
+    let copy = task(&p.far, &mover.id).await;
+    assert_eq!(
+        (copy.status, copy.title.as_str()),
+        (TaskStatus::Pending, "Edited there")
+    );
+    assert_eq!(task(&p.local, &mover.id).await.host, "far");
+}
+
+/// A goal deleted after the old worker revoked its copy ends the move: the
+/// mark goes, and nothing waits on a refusal that holds.
+#[tokio::test]
+async fn a_goal_deleted_during_the_move_ends_it() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Gone goal", json!({"host": "far"})).await;
+    p.front.hold_after("revoke task");
+    let delete = async {
+        eventually(TIMEOUT, "the revoke answer waits", async || {
+            p.front.waiting() == 1
+        })
+        .await;
+        p.local.store.delete_goal(&goal.id).await.unwrap();
+        p.front.release();
+    };
+
+    let ((status, _), ()) =
+        tokio::join!(p.local.send(move_to(&mover.id, Some(LOCAL_HOST))), delete);
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    if let Some(reference) = p
+        .local
+        .store
+        .source_task_reference(&mover.id)
+        .await
+        .unwrap()
+    {
+        assert!(reference.moving.is_none());
+    }
+}
+
+/// A worker without `task-moves-v1` records no revoke of a copy it does not
+/// hold. A move off it while it answers is refused. A copy it does not hold
+/// when the source cancels stays recorded, for each pass to cancel again.
+#[tokio::test]
+async fn an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold() {
+    let (p, goal) = setup().await;
+    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
+    protocol["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c != ariadne_api::tasks::TASK_MOVES);
+    *p.front.protocol_override.lock().unwrap() = Some(protocol);
+    let mover = create(&p, &goal, "Old worker", json!({"host": "far"})).await;
+
+    let reason = refused(&p.local, &mover.id, Some(LOCAL_HOST), StatusCode::CONFLICT).await;
+    assert!(reason.contains("upgrade Ariadne on host far"), "{reason}");
+
+    go_away(&p).await;
+    moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+    p.front.absent.lock().unwrap().push("cancel task");
+    back(&p).await;
+    eventually(TIMEOUT, "the follower cancels", async || {
+        p.front.count("cancel task") >= 1
+    })
+    .await;
+    let kept = p.local.store.revoked_task_copies("far").await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].task_id, mover.id);
+}
+
+/// A copy that an abandoned move left on a worker is revoked before the next
+/// draft goes there, also under another host name of the worker. A late
+/// create of the abandoned copy then makes no copy.
+#[tokio::test]
+async fn an_abandoned_draft_is_revoked_before_a_draft_under_another_name() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Two names", json!({"host": LOCAL_HOST})).await;
+    p.front.lose_next("create remote task");
+    p.front.refuse.lock().unwrap().push("revoke task");
+    let (status, _) = p.local.send(move_to(&mover.id, Some("far"))).await;
+    assert_ne!(status, StatusCode::OK);
+    let abandoned = task(&p.far, &mover.id)
+        .await
+        .execution_context
+        .unwrap()
+        .move_id;
+    let _: HostDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/hosts",
+                json!({"name": "alias", "endpoint": format!("http://{}", p.address)}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the host alias is ready", async || {
+        host(&p.local, "alias").await.status == HostStatus::Ready
+    })
+    .await;
+
+    moved(&p.local, &mover.id, Some("alias")).await;
+
+    let copy = task(&p.far, &mover.id).await;
+    let current = copy.execution_context.unwrap().move_id;
+    assert_ne!(current, abandoned);
+    let mut late: Value = serde_json::from_str(
+        &p.far
+            .store
+            .remote_task_context(&mover.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .request,
+    )
+    .unwrap();
+    late["moved"]["id"] = json!(abandoned);
+    let (status, _) = p
+        .far
+        .send(
+            axum::http::Request::builder()
+                .method("PUT")
+                .uri(format!("/v1/remote-tasks/{}", mover.id))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(late.to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        task(&p.far, &mover.id)
+            .await
+            .execution_context
+            .unwrap()
+            .move_id,
+        current
+    );
 }

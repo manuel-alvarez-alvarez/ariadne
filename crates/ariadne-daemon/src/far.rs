@@ -1544,6 +1544,15 @@ impl Follower<'_> {
                 .fenced(revoke_copy(&self.client, moves, &copy, true))
                 .await
                 .ok_or(Unsent::Left)??;
+            // An older worker records no revoke of a copy it does not hold:
+            // a create that arrives late could still make it. The record
+            // stays, and each pass cancels again.
+            if !moves
+                && copy.move_id.is_empty()
+                && outcome == ariadne_api::tasks::RevokeOutcome::Missing
+            {
+                continue;
+            }
             store.remove_revoked_task_copy(&copy).await?;
             info!(host = self.host, task = %copy.task_id, ?outcome, "revoked the copy of a moved task");
         }

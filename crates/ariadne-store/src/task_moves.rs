@@ -362,6 +362,17 @@ impl Store {
         .await?)
     }
 
+    /// The copies of task `id` that the source does not own, on any host
+    /// name: a worker under two names holds the copies of both.
+    pub async fn revoked_copies_of_task(&self, id: &str) -> Result<Vec<RevokedTaskCopy>> {
+        Ok(sqlx::query_as(
+            "SELECT c.* FROM revoked_task_copies c WHERE c.task_id = ? AND c.deciding = 0 AND NOT EXISTS (SELECT 1 FROM source_task_references r WHERE r.id = c.task_id AND r.host = c.host AND r.worker_id = c.worker_id AND r.move_id = c.move_id) ORDER BY c.created_at",
+        )
+        .bind(id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
     /// Forget a revoked copy: its worker cancelled it, holds a later copy,
     /// or holds no such task.
     pub async fn remove_revoked_task_copy(&self, copy: &RevokedTaskCopy) -> Result<()> {

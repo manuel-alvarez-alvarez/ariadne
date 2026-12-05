@@ -1195,7 +1195,9 @@ picker, the Hosts screen and one stream per host — is spec
      worker names it with. The draft has no authorization, so it cannot start. The source
      records it before it sends it. A move that does not finish gives the record up, and
      the host's follower revokes the draft. A daemon start gives up the drafts of local moves
-     that a stop ended.
+     that a stop ended. Before it sends a draft, the move revokes each copy of the task that
+     the new worker still holds from an earlier move, under any host name of that worker. A
+     move runs to its end also where its caller hangs up.
 139. A move off a worker hands the old copy off first. In one write, the source marks the
      reference as moving, with the move's plan, and reads its authorization state as the
      mark finds it. While marked, no worker answer is cached on it, no authorization is
@@ -1207,11 +1209,15 @@ picker, the Hosts screen and one stream per host — is spec
      copy started, has a running agent, ended, or changed since that `updated_at`.
      - A copy with authorization, or whose authorization the source claimed, moves only where
        its worker answers the revoke. Where the revoke cannot go out, the move answers `409`.
+     - A worker that answers and does not list `task-moves-v1` cannot record a revoke of a
+       copy it does not hold. A move off it answers `409` and names the upgrade.
      - A copy with none cannot start, so a move off a worker that does not answer records the
        copy as revoked. The host's follower revokes it when the host is `ready` again (rule
-       100), where the host still names that worker, and ends it also where it started.
-     - A revoke that went out and got no answer leaves the move waiting: the move answers
-       `502`, and the task keeps its mark. The follower of the old host asks again when the
+       100), where the host still names that worker, and ends it also where it started. A
+       worker without `task-moves-v1` that answers `404` keeps the record, and each pass of
+       the follower cancels again.
+     - A revoke that went out and got no answer leaves the move waiting, whatever the copy's
+       authorization: the move answers `502`, and the task keeps its mark. The follower of the old host asks again when the
        host answers, and finishes or ends the move by the answer. A move of a source reference
        that a daemon stop ended waits the same way.
      The worker records each copy that a source revoked, by its move id, also a copy it does
@@ -1226,7 +1232,8 @@ picker, the Hosts screen and one stream per host — is spec
      The task keeps its id, title, description, branch, agents, dependencies and goal. A task
      of no goal keeps its workflow. The write publishes `task_updated` with the new `host`, so
      `task ls` and the app show it. A move that does not finish ends the mark, and the task
-     stays with its old worker. From then on, the source caches only answers about the copy of
+     stays with its old worker. A swap that a cancel or a deleted goal refuses ends the move
+     too, and gives its draft up; nothing waits on that refusal. From then on, the source caches only answers about the copy of
      the reference's move id, and its authorization names that move id.
 141. A move back to a worker that held the task before revokes the old copy there first.
      `PUT /v1/remote-tasks/{id}` with `moved` replaces a copy from the same source that is
@@ -1273,6 +1280,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 138: `task_moves.rs::a_draft_whose_answer_is_lost_is_revoked`,
   `::a_renamed_task_keeps_its_branch_on_every_host`,
   `::an_unacknowledged_create_moves_with_its_branch`,
+  `::an_abandoned_draft_is_revoked_before_a_draft_under_another_name`,
   `crates/ariadne-store/tests/store.rs::a_move_that_a_stop_ended_waits_for_its_host_or_gives_up_its_draft`.
 - Rule 139: `task_moves.rs::a_far_task_moves_to_this_daemon_and_its_copy_on_the_host_is_cancelled`,
   `::a_move_off_an_unreachable_host_revokes_its_copy_until_the_host_answers`,
@@ -1283,9 +1291,13 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_lost_revoke_answer_leaves_the_move_to_the_follower_of_the_host`,
   `::a_change_on_the_worker_during_the_move_refuses_it`,
   `::a_late_create_of_a_revoked_copy_makes_no_copy`,
+  `::a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization`,
+  `::a_lost_changed_answer_ends_the_move_and_keeps_the_change`,
+  `::an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold`,
   `crates/ariadne-store/tests/store.rs::a_revoked_copy_of_a_moved_task_never_gets_authorization`.
 - Rule 140: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
-  `::a_far_task_moves_to_another_far_host`, `::an_edit_during_the_move_refuses_the_move`.
+  `::a_far_task_moves_to_another_far_host`, `::an_edit_during_the_move_refuses_the_move`,
+  `::a_goal_deleted_during_the_move_ends_it`.
 - Rule 141: `task_moves.rs::a_task_moves_back_to_a_host_that_ran_it_before`,
   `::a_late_revoke_of_an_earlier_copy_leaves_the_copy_of_a_return_alone`,
   `::a_task_moved_twice_before_it_starts_keeps_its_start_column`.

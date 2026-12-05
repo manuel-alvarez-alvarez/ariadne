@@ -111,6 +111,9 @@ for example a `ready` copy on a held host or a failed copy that the host can
 retry, moves only while its host answers. A task can move back to a host that
 ran it before. It then starts there with new agent sessions.
 
+A task moves off a host that answers only if that host runs an Ariadne that
+takes moved tasks. Upgrade an older host first.
+
 ## Why the models are those of the host
 
 Each host finds its own agents and models. A model of this machine can be
