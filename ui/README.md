@@ -54,7 +54,10 @@ Use Retry connection after checking the setup. The other settings apply immediat
 That daemon is `local`. The app also reads every host its `GET /v1/hosts`
 lists: the `[hosts.<name>]` tables of its `config.toml`. The Hosts screen
 (`#/hosts`) lists each host's name, kind, status, endpoint and error, as
-`ariadne host ls` does. A named host is reached at its endpoint when that is
+`ariadne host ls` does, and each named host's sync state line. "Sync now" on a
+named host's row asks the daemon for a full sync; it is disabled, with the
+reason, while the host is not `ready`. "View logs" on a row opens the daemon
+logs drawer on that host. A named host is reached at its endpoint when that is
 `http://` or `https://` and the host is `ready`; the app opens one event
 stream per reachable host. The host picker in the header picks All, `local`
 or one named host, and is kept under `ariadne.settings`. Its drop down shows

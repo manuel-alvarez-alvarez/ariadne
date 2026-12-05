@@ -260,7 +260,8 @@ src/
     repositories/  the registered checkouts goals are created against, their
                    forge integration, and the webhook tunnel switch
                    the settings dialog shows
-    hosts/         the Hosts screen: the hosts table, the edit and remove
+    hosts/         the Hosts screen: the hosts table with its Sync column and
+                   row actions ("Sync now", "View logs"), the edit and remove
                    dialogs, the "Update" dialog of a host row, the "Continue setup" and "Discard setup"
                    actions of a saved setup, and "Add machine": one
                    step-by-step dialog that installs Ariadne through SSH

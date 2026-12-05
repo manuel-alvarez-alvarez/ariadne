@@ -10,11 +10,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import type { ReactNode } from "react"
 import { createBrowserRouter, RouterProvider } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { AppShell } from "@/components/app-shell"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { dispatchDomainEvent } from "@/events/dispatch"
+import { HostsPage } from "@/features/hosts/hosts-page"
 import type { useConnection } from "@/hooks/use-connection"
 import { byContent } from "@/test/text-content"
 
@@ -48,10 +50,10 @@ afterEach(() => {
 
 let lastClient: QueryClient
 
-function mountShell() {
+function mountShell(page: ReactNode = <div />) {
   startAt("/")
   const router = createBrowserRouter([
-    { path: "/", element: <AppShell />, children: [{ index: true, element: <div /> }] },
+    { path: "/", element: <AppShell />, children: [{ index: true, element: page }] },
   ])
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -249,4 +251,28 @@ it("keeps the host it opened on when that host goes down, and says why", async (
     dispatchDomainEvent(lastClient, "local", { event: "host_updated", data: pink })
   })
   await vi.waitFor(() => expect(hueOfName()).toBe("pink"))
+})
+
+it("opens with the host of a Hosts row's View logs picked, and from the footer as before", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubHosts({ local: { "/v1/host-setups": [] } }, [LOCAL, BOX_DOWN, { ...BOX, name: "spare" }])
+  useSettingsStore.setState({ hostFilter: "spare" })
+  const footerButton = mountShell(<HostsPage />)
+
+  // A host the app cannot reach is still the pick, and the drawer says why.
+  await user.click(await screen.findByRole("button", { name: "View logs of box" }))
+  expect(await screen.findByText(byContent("Host box is not reachable: ssh closed"))).toBeTruthy()
+  expect(FakeEventSource.instances).toHaveLength(0)
+  expect(screen.getByRole("combobox", { name: "Host" }).textContent).toContain("box")
+  await user.keyboard("{Escape}")
+
+  await user.click(screen.getByRole("button", { name: "View logs of local" }))
+  expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream")
+  expect(screen.getByRole("combobox", { name: "Host" }).textContent).toContain("local")
+  await user.keyboard("{Escape}")
+
+  // The footer keeps no host of a row: it opens the picker's host.
+  await user.click(footerButton)
+  await vi.waitFor(() => expect(latestSource().url).toBe("http://box.test:7676/v1/logs/stream"))
+  expect(screen.getByRole("combobox", { name: "Host" }).textContent).toContain("spare")
 })

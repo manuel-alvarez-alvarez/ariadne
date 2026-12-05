@@ -1,6 +1,7 @@
 /**
  * Bottom drawer with a live tail of the daemon's own log, opened from the
- * footer's status button.
+ * footer's status button, the command palette, or a Hosts row's "View logs",
+ * which names the host it opens on.
  *
  * The stream only exists while the drawer is open: the `EventSource` connects
  * on open and is torn down on close, so an idle app holds no log connection.
@@ -80,9 +81,12 @@ const LEVELS = [
 export function DaemonLogsDrawer({
   open,
   onOpenChange,
+  host: asked = null,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The host to open on, reachable or not; null opens the picker's. */
+  host?: Host | null
 }) {
   const { hosts, isPending } = useHosts()
   // The picker's host, or `local` under All, until the user picks another here.
@@ -91,16 +95,17 @@ export function DaemonLogsDrawer({
   const named = useHasNamedHosts()
   // The picked host when the app can reach it, else `local`.
   const pickedReachable = hosts.find((row) => row.name === picked)?.url != null
-  const fallback = pickedReachable && picked ? picked : LOCAL_HOST
+  const fallback = asked ?? (pickedReachable && picked ? picked : LOCAL_HOST)
+  const known = asked !== null || picked !== null
   const host = choice ?? fallback
   // Keep the host the drawer opened on, so a later outage shows its reason
   // rather than switching the stream to `local`.
   useEffect(() => {
-    if (open && choice === null && picked !== null) setChoice(fallback)
-  }, [open, choice, picked, fallback])
+    if (open && choice === null && known) setChoice(fallback)
+  }, [open, choice, known, fallback])
   // A pick the hosts list has not answered for yet opens no stream, rather
   // than one on `local`.
-  const waiting = choice === null && picked === null
+  const waiting = choice === null && !known
   const baseUrl = waiting ? null : hostBaseUrl(host)
   const unreachable = hosts.find((row) => row.name === host)?.unreachable ?? null
   const [lines, setLines] = useState<LogLineDto[]>([])
