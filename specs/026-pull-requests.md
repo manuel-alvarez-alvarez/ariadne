@@ -379,7 +379,8 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 
 - Auto-merge defaults and updates: `store.rs::repository_auto_merge_defaults_off_and_round_trips`.
 - GitHub mutation confirmation and the title rule: `workflow_pull_request::github_accepts_auto_merge_only_with_a_confirmed_mutation`.
-- Armed once, on its head, with no failed check: `workflow_pull_request::auto_merge_arms_a_head_with_no_failed_check`.
+- A pending head is armed once: `workflow_pull_request::auto_merge_arms_a_pending_head_once`.
+- A failed head is not armed: `workflow_pull_request::auto_merge_does_not_arm_a_failed_head`.
 - Attempt persistence and cleanup: `store.rs::auto_merge_attempts_survive_reopen_and_end_with_the_request`.
 - Opt-in, squash, title, refusal and one attempt: `workflow_pull_request::auto_merge_refusal_is_visible_and_does_not_repeat`.
 
