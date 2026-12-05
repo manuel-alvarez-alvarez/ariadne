@@ -2408,6 +2408,17 @@ impl Harness {
         .unwrap();
     }
 
+    /// Move the task's automatic retry back until it is due.
+    pub(crate) async fn make_retry_due(&self, task: &Task) {
+        sqlx::query(
+            "UPDATE task_auto_retries SET due_at = '2000-01-01T00:00:00.000Z' WHERE task_id = ?",
+        )
+        .bind(&task.id)
+        .execute(&self.db)
+        .await
+        .unwrap();
+    }
+
     /// Move the columns the watchdog's clock is read from back, since the
     /// store only ever stamps them "now" and every threshold is minutes away.
     pub(crate) async fn backdate(&self, columns: &[&str], session: &AgentSession, secs: i64) {

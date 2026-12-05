@@ -168,6 +168,8 @@ async fn main() -> Result<()> {
     let store = ariadne_store::Store::open(&config.db_path)
         .await
         .with_context(|| format!("opening database {}", config.db_path.display()))?;
+    store.recover_watchdog_delivery().await?;
+    telemetry.capture_watchdog_logs(store.clone());
     ariadne_daemon::agents::sync_skills(&store, &config.skills_dir, &config.native_home).await?;
 
     // The daemon's own `PATH`, which is the one its agents are started from:

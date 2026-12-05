@@ -127,11 +127,16 @@ impl super::Scheduler {
             return;
         };
         if switches >= SPAWN_RETRY_BUDGET {
+            self.fail_exhausted_task(session).await;
             return;
         }
-        let Ok(Some(model)) = switch_target(&self.store, &self.launcher, session, &used).await
-        else {
-            return;
+        let model = match switch_target(&self.store, &self.launcher, session, &used).await {
+            Ok(Some(model)) => model,
+            Ok(None) => {
+                self.fail_exhausted_task(session).await;
+                return;
+            }
+            Err(_) => return,
         };
         match self
             .launcher
@@ -199,6 +204,25 @@ impl super::Scheduler {
             Err(error) => {
                 warn!(session = %session.id, error = %format!("{error:#}"), "switching an exhausted session failed");
             }
+        }
+    }
+
+    /// No switch is left for an exhausted column agent: its task fails, and
+    /// an automatic retry is scheduled (009 rule 50).
+    async fn fail_exhausted_task(&mut self, session: &AgentSession) {
+        let (Some(task_id), Some(Seat::Agent), None) =
+            (&session.task_id, session.seat(), &session.pull_request_id)
+        else {
+            return;
+        };
+        self.fail_for_retry(
+            task_id,
+            "its session ran out of its model limit and no model is left to switch to",
+        )
+        .await;
+        // The failed task must not carry the flag into a manual retry.
+        if let Err(error) = self.store.clear_session_attention(&session.id).await {
+            warn!(session = %session.id, %error, "clearing the exhausted flag failed");
         }
     }
 
