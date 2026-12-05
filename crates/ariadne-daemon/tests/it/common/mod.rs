@@ -1002,22 +1002,39 @@ fn template_dir_and_key() -> (PathBuf, String) {
     (dir, key)
 }
 
+/// Publish the working tree, bare origin and head together so every reader
+/// uses the same build, even when several nextest processes start at once.
+fn pr_git_template(name: &str, build: impl FnOnce(&Path, &Path)) -> (PathBuf, PathBuf, String) {
+    let (dir, key) = template_dir_and_key();
+    let template = dir.join(format!("{key}.{name}"));
+    if !template.is_dir() {
+        std::fs::create_dir_all(&dir).unwrap();
+        let partial = tempfile::tempdir_in(&dir).unwrap();
+        let repo = partial.path().join("repo");
+        let bare = partial.path().join("origin.git");
+        copy_tree(&git_repo_template(), &repo);
+        build(&repo, &bare);
+        let head = sh(&repo, "git rev-parse fix");
+        std::fs::write(partial.path().join("head"), head).unwrap();
+        match std::fs::rename(partial.path(), &template) {
+            Ok(()) => {}
+            Err(_) if template.is_dir() => {}
+            Err(e) => panic!("publishing the {name} git test template: {e}"),
+        }
+    }
+    let head = std::fs::read_to_string(template.join("head")).unwrap();
+    (
+        template.join("repo"),
+        template.join("origin.git"),
+        head.trim().to_string(),
+    )
+}
+
 /// Pre-built `(working_tree, bare_origin, fix_head)` for `pull_request_reviews`.
 pub(crate) fn review_git_template() -> (PathBuf, PathBuf, String) {
-    let (dir, key) = template_dir_and_key();
-    let repo = dir.join(format!("{key}.review.git"));
-    let bare = dir.join(format!("{key}.review-origin.git"));
-    let head_file = dir.join(format!("{key}.review-head"));
-    if !head_file.exists() {
-        std::fs::create_dir_all(&dir).unwrap();
-        let partial_repo = dir.join(format!("{key}.{}.review.git", std::process::id()));
-        let partial_bare = dir.join(format!("{key}.{}.review-origin.git", std::process::id()));
-        let partial_head = dir.join(format!("{key}.{}.review-head", std::process::id()));
-        let _ = std::fs::remove_dir_all(&partial_repo);
-        let _ = std::fs::remove_dir_all(&partial_bare);
-        copy_tree(&git_repo_template(), &partial_repo);
+    pr_git_template("review", |repo, bare| {
         sh(
-            &partial_repo,
+            repo,
             &format!(
                 "printf 'x\\n' > gone.txt && printf 'r\\n' > old.txt && git add gone.txt old.txt && \
                  git -c user.email=t@t -c user.name=t commit -qm gone && \
@@ -1026,58 +1043,23 @@ pub(crate) fn review_git_template() -> (PathBuf, PathBuf, String) {
                  git -c user.email=t@t -c user.name=t commit -qm a && git checkout -q main && \
                  git clone -q --bare . '{}' && \
                  git remote add origin https://github.com/acme/widgets.git",
-                partial_bare.display()
+                bare.display()
             ),
         );
-        let head = sh(&partial_repo, "git rev-parse fix");
-        std::fs::write(&partial_head, &head).unwrap();
-        for (src, dst) in [(&partial_repo, &repo), (&partial_bare, &bare)] {
-            if std::fs::rename(src, dst).is_err() {
-                let _ = std::fs::remove_dir_all(src);
-            }
-        }
-        if std::fs::rename(&partial_head, &head_file).is_err() {
-            let _ = std::fs::remove_file(&partial_head);
-        }
-    }
-    let head = std::fs::read_to_string(&head_file).unwrap();
-    (repo, bare, head.trim().to_string())
+    })
 }
 
 /// Pre-built `(working_tree, bare_origin, fix_head)` for `pull_request_babysit`.
 pub(crate) fn babysit_git_template() -> (PathBuf, PathBuf, String) {
-    let (dir, key) = template_dir_and_key();
-    let repo = dir.join(format!("{key}.babysit.git"));
-    let bare = dir.join(format!("{key}.babysit-origin.git"));
-    let head_file = dir.join(format!("{key}.babysit-head"));
-    if !head_file.exists() {
-        std::fs::create_dir_all(&dir).unwrap();
-        let partial_repo = dir.join(format!("{key}.{}.babysit.git", std::process::id()));
-        let partial_bare = dir.join(format!("{key}.{}.babysit-origin.git", std::process::id()));
-        let partial_head = dir.join(format!("{key}.{}.babysit-head", std::process::id()));
-        let _ = std::fs::remove_dir_all(&partial_repo);
-        let _ = std::fs::remove_dir_all(&partial_bare);
-        copy_tree(&git_repo_template(), &partial_repo);
+    pr_git_template("babysit", |repo, bare| {
         sh(
-            &partial_repo,
+            repo,
             &format!(
                 "git branch fix next && git clone -q --bare . '{}'",
-                partial_bare.display()
+                bare.display()
             ),
         );
-        let head = sh(&partial_repo, "git rev-parse fix");
-        std::fs::write(&partial_head, &head).unwrap();
-        for (src, dst) in [(&partial_repo, &repo), (&partial_bare, &bare)] {
-            if std::fs::rename(src, dst).is_err() {
-                let _ = std::fs::remove_dir_all(src);
-            }
-        }
-        if std::fs::rename(&partial_head, &head_file).is_err() {
-            let _ = std::fs::remove_file(&partial_head);
-        }
-    }
-    let head = std::fs::read_to_string(&head_file).unwrap();
-    (repo, bare, head.trim().to_string())
+    })
 }
 
 /// Copy the template's whole repository, including its `.git` directory.
