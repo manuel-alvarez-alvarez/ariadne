@@ -809,6 +809,20 @@ pub(crate) fn host_names() -> Vec<CompletionCandidate> {
 }
 
 fn host_candidates(hosts: &[Value]) -> Vec<CompletionCandidate> {
+    let mut names = target_candidates(hosts);
+    names.push(CompletionCandidate::new("all"));
+    names
+}
+
+/// What `task move --to` takes: `local` and each configured host, never the
+/// `all` fan-out selector, which only reads may use.
+pub(crate) fn target_host_names() -> Vec<CompletionCandidate> {
+    let words: Vec<String> = std::env::args().collect();
+    let hosts = round(async { registry(&typed_client(&words)).await }).unwrap_or_default();
+    target_candidates(&hosts)
+}
+
+fn target_candidates(hosts: &[Value]) -> Vec<CompletionCandidate> {
     let mut names = Vec::new();
     if !hosts.iter().any(|host| s(host, "name") == "local") {
         names.push(candidate("local", "this daemon".into()));
@@ -818,7 +832,6 @@ fn host_candidates(hosts: &[Value]) -> Vec<CompletionCandidate> {
             .iter()
             .map(|host| candidate(s(host, "name"), s(host, "status").into())),
     );
-    names.push(CompletionCandidate::new("all"));
     names
 }
 
@@ -1084,6 +1097,22 @@ mod tests {
             json!({"name": "build", "status": "down"}),
         ];
         assert_eq!(offered(&reconnect_candidates(&hosts)), ["all", "build"]);
+    }
+
+    #[test]
+    fn move_offers_local_and_each_host_but_not_all() {
+        let hosts = [
+            json!({"name": "build", "status": "ready"}),
+            json!({"name": "down", "status": "down"}),
+        ];
+        assert_eq!(
+            offered(&target_candidates(&hosts)),
+            ["local", "build", "down"]
+        );
+        assert_eq!(
+            offered(&host_candidates(&hosts)),
+            ["local", "build", "down", "all"]
+        );
     }
 
     #[test]
