@@ -6,10 +6,79 @@ use ariadne_core::{
 use ariadne_store::defaults::{DEFAULT_WORKFLOW, PULL_REQUEST_WORKFLOW};
 use ariadne_store::*;
 
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
 async fn test_store() -> (Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path().join("test.db")).await.unwrap();
+    let db_path = dir.path().join("test.db");
+    std::fs::copy(template_db().await, &db_path).unwrap();
+    let store = Store::open(&db_path).await.unwrap();
     (store, dir)
+}
+
+/// A store at the current migrations with built-in skills, workflows, and
+/// dashboards already seeded: copied per test instead of running all
+/// migrations from scratch in every case.
+async fn template_db() -> PathBuf {
+    use std::hash::{Hash, Hasher};
+
+    let exe = std::env::current_exe().unwrap();
+    let exe_meta = std::fs::metadata(&exe).unwrap();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    exe.hash(&mut hasher);
+    exe_meta.len().hash(&mut hasher);
+    exe_meta.modified().unwrap().hash(&mut hasher);
+    let dir = std::env::temp_dir().join("ariadne-store-test-template");
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = format!("{:016x}", hasher.finish());
+    let path = dir.join(format!("{key}.db"));
+    if path.exists() {
+        return path;
+    }
+    let lock_path = dir.join(format!("{key}.lock"));
+    let lock_file = match wait_for_template_lock(&path, &lock_path).await {
+        Some(file) => file,
+        None => return path,
+    };
+    if !path.exists() {
+        let partial = dir.join(format!("{key}.{}.db", std::process::id()));
+        {
+            let store = Store::open(&partial).await.unwrap();
+            store.checkpoint().await.unwrap();
+        }
+        std::fs::rename(&partial, &path).unwrap();
+        let _ = std::fs::remove_file(partial.with_extension("db-wal"));
+        let _ = std::fs::remove_file(partial.with_extension("db-shm"));
+    }
+    drop(lock_file);
+    path
+}
+
+async fn wait_for_template_lock(path: &Path, lock_path: &Path) -> Option<std::fs::File> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_path)
+            .unwrap();
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if path.exists() {
+                    return None;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for another process's template store build"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(e) => panic!("locking the template store build: {e}"),
+        }
+    }
 }
 
 fn bash_choice(repository_id: &str, call_id: &str, selected: &str) -> NewLearnedPermission {
