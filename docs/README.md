@@ -20,4 +20,5 @@ reads.
 | [How Ariadne works](how-it-works.md) | a goal from planning through its workflow's columns, skills and their Ariadne rules, task lifecycle, and ACP sessions |
 | [Sending tasks to other hosts](hosts.md) | how the orchestrator picks a host and its models for each task |
 | [The forge integration](forge.md) | enabling GitHub, the pull request and review sessions, webhooks and the tunnel, issues |
+| [The watchdog](watchdog.md) | turning the watchdog on, talking to it, reading its incidents, notes and mutes, what it does alone, and its limits |
 | [Ariadne Desktop](../ui/README.md) | running the desktop app |

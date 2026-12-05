@@ -26,7 +26,7 @@ tests:
   - crates/ariadne-cli/tests/watchdog.rs
   - crates/ariadne-cli/src/commands/mcp.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
-  - crates/ariadne-cli/src/commands/doctor/watchdog.rs (unbuilt)
+  - crates/ariadne-cli/src/commands/doctor/watchdog.rs
   - ui/src/features/goals/attention-alerts.test.tsx
   - ui/src/features/goals/attention-watchdog.test.tsx
   - ui/src/features/watchdog/watchdog-page.test.tsx
@@ -58,7 +58,8 @@ Out:
   reads (031 rule 2).
 - A sync of the setting between hosts. Each daemon keeps its own (rule 1),
   and the host sync (037 rule 23) does not push it.
-- The user manual, `docs/watchdog.md`. Task 11 writes it.
+- The user manual is `docs/watchdog.md`. It explains these rules and restates
+  none.
 
 ### Build tasks
 
@@ -868,11 +869,14 @@ the watchdog acts only on its own daemon (rule 51).
 
 ### Doctor (task 11)
 
-105. `ariadne doctor` reports a `watchdog` line from the daemon's doctor
-     route. It is `ok` with "off", or with "running" and the model. It is a
-     warning with the reason for `exhausted` and `given_up`, for a model
-     that the catalog no longer lists or lists off, and while the item of
-     rule 69 stands. It never fails the report.
+105. `ariadne doctor` reports a `watchdog` line. It reads the setting
+     (`GET /v1/watchdog`), the model catalog (`GET /v1/models`) and the
+     attention list of the daemon. It is `ok` with "off", or with the state
+     and the model. It is a warning, with the reason and the command that
+     fixes it, for a switch that is on with no model, for a model that the
+     catalog no longer lists or lists off, for the state `given_up` (the
+     session cannot start) and `exhausted`, and while the item of rule 69
+     stands. It never fails the report.
 
 ## Numbers
 
@@ -1169,7 +1173,7 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 11
 
-- Rule 105: `doctor/watchdog.rs::tests::the_watchdog_line_warns_and_never_fails` (unbuilt).
+- Rule 105: `doctor/watchdog.rs::tests::the_watchdog_line_warns_and_never_fails`.
 
 ## Known gap
 
