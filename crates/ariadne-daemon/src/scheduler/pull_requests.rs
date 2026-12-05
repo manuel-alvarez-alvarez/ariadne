@@ -279,15 +279,8 @@ impl super::Scheduler {
         }
         // The request number is scoped to its repository: a row left from
         // another forge repository is not the integration's request.
-        let expected = format!(
-            "{}/{}/{}/pull/{}",
-            integration.host, integration.owner, integration.name, row.number
-        );
-        if !row
-            .url
-            .trim_end_matches('/')
-            .to_ascii_lowercase()
-            .ends_with(&expected.to_ascii_lowercase())
+        if crate::forge::PullRequestRef::parse(&row.url, &integration)
+            .is_none_or(|reference| reference.number != row.number)
         {
             return Ok(());
         }
