@@ -7,7 +7,7 @@
 
 use tracing::{info, warn};
 
-use ariadne_core::{Actor, AttentionReason, PromptKind, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{AttentionReason, PromptKind, Seat, SessionStatus};
 use ariadne_store::{AgentSession, Store};
 
 use super::{QUIET_FLAG_SECS, QUIET_NUDGE_SECS, QUIET_RELAUNCH_SECS, SPAWN_RETRY_BUDGET};
@@ -288,15 +288,7 @@ impl super::Scheduler {
             }
             // The task carries why it ended: its status and the reason on it
             // are what the user reads.
-            let _ = self
-                .store
-                .transition_task(
-                    &task_id,
-                    TaskStatus::Failed,
-                    Actor::Daemon,
-                    Some("its agent reported nothing after every relaunch"),
-                    None,
-                )
+            self.fail_for_retry(&task_id, "its agent reported nothing after every relaunch")
                 .await;
             return Ok(());
         }

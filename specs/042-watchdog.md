@@ -567,7 +567,8 @@ the watchdog acts only on its own daemon (rule 51).
     - rules 26 and 29: the failure of a task whose launch budget is spent.
       The daemon counts the attempts and starts no more, and the task stays
       in its status;
-    - rules 36 to 40: the automatic switch of an exhausted session.
+    - rules 36 to 40: the automatic switch of an exhausted session;
+    - rule 50: the automatic retry of a failed task.
 
     Each situation in which one of them would act records an incident of
     rule 62, 63 or 64. Every other rule of 009 acts as before: the resume,

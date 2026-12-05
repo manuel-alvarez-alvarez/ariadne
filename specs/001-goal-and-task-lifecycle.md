@@ -1,7 +1,7 @@
 ---
 id: goal-and-task-lifecycle
 status: current
-updated: 2026-11-26
+updated: 2026-12-05
 areas: [core, store, daemon]
 commits: [e4816cf6, c98b83da, ad268ee0, 7bcb30a0, 94486b02, a69b953f, 29e6d84e, 1b09ac10]
 tests:
@@ -73,7 +73,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
    - `in_progress → finished` (agent, daemon), through `complete_step` on
      the last column, or by the daemon once a merged request's column is
      last and its agent fell quiet (030)
-   - `failed → ready` (user, orchestrator, watchdog), which is a retry
+   - `failed → ready` (user, orchestrator, watchdog, daemon), which is a retry;
+     the daemon's is the automatic retry of 009 rule 50
 6. Two blanket rules sit above that table: the **user** and the
    **orchestrator** and **watchdog** cancel a task. The **daemon**, **watchdog** or one of the
    task's own **agents** fails one. Cancellation is refused only after a task
@@ -89,7 +90,9 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 9. A failed or cancelled task carries its ending reason, which `ariadne task inspect` shows.
 10. Dependencies are declared per task and gate `pending → ready`. Cycles are
     refused. A dependency that ends unmerged is reported as blocking, and a
-    dependency that failed or was cancelled fails the task waiting on it.
+    dependency that failed or was cancelled fails the task waiting on it. A
+    failed dependency that waits for an automatic retry (009 rule 50) does not
+    fail it: the task waits until the retries are spent.
 11. A goal carries no numbers about its plan. How many tasks it takes is
     settled between the orchestrator and the user (003); how each task is
     checked is settled by the columns of the goal's workflow (030). A cap
@@ -185,6 +188,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 
 ## Acceptance criteria
 
+- Rule 10, a dependency that waits for an automatic retry: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
 - Rule 25: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
   Worker columns and gates: `remote_tasks::goal_less_remote_columns_keep_their_gates_and_can_retry`.
   No workflow: `remote_tasks::a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call`.

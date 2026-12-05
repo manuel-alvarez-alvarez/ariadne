@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-12-03
+updated: 2026-12-05
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -16,6 +16,7 @@ tests:
   - crates/ariadne-daemon/src/scheduler/mod.rs
   - crates/ariadne-daemon/tests/it/acp_recovery.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
+  - crates/ariadne-store/tests/store.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
 ---
 
@@ -111,7 +112,8 @@ the ACP runtime that takes a prompt (021).
     (`SPAWN_RETRY_BUDGET`). A task whose agent wedges again after every
     relaunch fails, with the reason "its agent reported nothing after every
     relaunch". That failure gives the relaunches back, so a retry of the
-    task starts with the whole budget.
+    task starts with the whole budget. The failure gets an automatic retry
+    (rule 50).
     While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 15. Attention on a session means a human must act. It is raised only while
     the work that session was started for is still its own to do.
@@ -249,8 +251,11 @@ the ACP runtime that takes a prompt (021).
     breaks ties. The ladder is `fast`, `balanced`, `frontier`; `local` is never
     selected.
     While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
-39. An unranked model, no candidate, disabled automatic switching, or a spent
-    spawn-retry budget leaves the session flagged `exhausted`.
+39. Disabled automatic switching leaves the session flagged `exhausted`.
+    An unranked model, no candidate, or a spent spawn-retry budget fails the
+    task of a column agent's session instead, with the reason "its session
+    ran out of its model limit and no model is left to switch to", and the
+    task gets an automatic retry (rule 50).
     While the watchdog switch is on, 042 rule 61 gates this action, except for the watchdog seat.
 40. An automatic switch uses the target agent's default effort and records
     `exhausted` as its reason. It tells the task's orchestrator once and names
@@ -309,9 +314,32 @@ the ACP runtime that takes a prompt (021).
     that has not been measured. While the host is held, the quiet watchdog
     relaunches no agent (rule 9): the relaunch starts a process, and it waits
     for the lift.
+50. A task that the daemon fails for its agent that reported nothing after
+    every relaunch (rule 14), or for its exhausted session with no switch
+    left (rule 39), gets an automatic retry. No other failure gets one: not a
+    failed gate, a review verdict or a closed pull request. The retries come
+    15, 30 and 60 minutes after the failures, at most 3 for one task
+    (`Timeouts::auto_retry_delays`). Each scheduled retry and each retry that
+    runs tells the task's orchestrator once. The scheduled one gives the
+    reason and the time of the retry. The retry puts the task back on its
+    first column as the daemon's own `failed → ready` move (001 rule 6). The
+    retry is kept in the store, so a daemon restart keeps it and its count.
+    While a retry is scheduled, a task that depends on the failed one waits
+    and does not fail (001 rule 10). After the last retry fails, the task
+    stays failed and its dependents fail. A manual `retry_task`, a cancel
+    or an update of the task removes the scheduled retry and its count.
+    While the watchdog switch is on, 042 rule 61 gates this action: the
+    daemon schedules no retry.
 
 ## Acceptance criteria
 
+- Rule 50, a quiet agent: `scheduler_attention::a_task_failed_for_a_quiet_agent_is_retried_after_the_backoff`.
+  Rule 50, an exhausted session: `auto_switch::an_exhausted_task_with_no_switch_left_fails_and_is_retried_later`.
+  Rule 39, disabled switching: `auto_switch::disabled_auto_switch_stays_exhausted`.
+  Rule 50, the 15, 30 and 60 minutes and the cap of 3: `store::an_automatic_retry_runs_three_times_and_then_stays_failed`.
+  Rule 50, the wait of a dependent: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
+  Rule 50, a cancel, a manual retry or an edit: `store::a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry` and `scheduler_attention::a_cancel_or_a_manual_retry_removes_the_scheduled_retry`.
+  Rule 50, the watchdog on: `scheduler_attention::the_watchdog_on_means_no_automatic_retry_is_scheduled`.
 - Rules 46, 47 and 49, a new task: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`.
   Rules 46 to 49, a next column, with the quiet agent of the column before
   past its relaunch time and more passes than the launch budget:

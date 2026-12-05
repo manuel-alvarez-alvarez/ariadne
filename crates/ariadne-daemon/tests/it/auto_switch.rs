@@ -329,41 +329,73 @@ async fn a_plain_error_does_not_switch() {
 }
 
 #[tokio::test]
-async fn an_unranked_model_and_disabled_auto_switch_stay_exhausted() {
-    for auto_switch in [true, false] {
-        let world = world(codex_error(), auto_switch, &["other"]).await;
-        if !auto_switch {
-            rank(
-                &world.h,
-                &[
-                    ("codex:old", ModelRank::Fast),
-                    ("other:old-model", ModelRank::Fast),
-                ],
-            )
-            .await;
-        }
-        wake(&world).await;
-        scheduler::flush_for_test(&world.scheduler).await;
-        assert!(
-            world
-                .h
-                .store
-                .switched_successor(&world.agent.id)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            world.h.attention(&world.agent).await,
-            Some(AttentionReason::Exhausted),
-            "auto_switch={auto_switch} task={:?} session={:?}",
-            world
-                .h
-                .status(world.agent.task_id.as_deref().unwrap())
-                .await,
-            world.h.session_status(&world.agent).await
-        );
-    }
+async fn disabled_auto_switch_stays_exhausted() {
+    let world = world(codex_error(), false, &["other"]).await;
+    rank(
+        &world.h,
+        &[
+            ("codex:old", ModelRank::Fast),
+            ("other:old-model", ModelRank::Fast),
+        ],
+    )
+    .await;
+    wake(&world).await;
+    scheduler::flush_for_test(&world.scheduler).await;
+    assert!(
+        world
+            .h
+            .store
+            .switched_successor(&world.agent.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        world.h.attention(&world.agent).await,
+        Some(AttentionReason::Exhausted)
+    );
+    let task_id = world.agent.task_id.as_deref().unwrap();
+    assert_eq!(
+        world.h.status(task_id).await,
+        ariadne_core::TaskStatus::InProgress
+    );
+    assert_eq!(
+        world.h.store.auto_retry_due_at(task_id).await.unwrap(),
+        None
+    );
+}
+
+/// An unranked model has no model to switch to, so the exhausted task fails
+/// and waits 15 minutes for an automatic retry (009 rule 50).
+#[tokio::test]
+async fn an_exhausted_task_with_no_switch_left_fails_and_is_retried_later() {
+    let world = world(codex_error(), true, &["other"]).await;
+    wake(&world).await;
+    let task_id = world.agent.task_id.clone().unwrap();
+    eventually(TIMEOUT, "the task to fail for the exhaustion", || async {
+        world.h.status(&task_id).await == ariadne_core::TaskStatus::Failed
+    })
+    .await;
+    let due = world
+        .h
+        .store
+        .auto_retry_due_at(&task_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let wait = chrono::DateTime::parse_from_rfc3339(&due)
+        .unwrap()
+        .signed_duration_since(chrono::Utc::now())
+        .num_seconds();
+    assert!((14 * 60..=15 * 60).contains(&wait), "due in {wait} s");
+    eventually(TIMEOUT, "the orchestrator to be told", || async {
+        world
+            .control
+            .prompts_for(&world.orchestrator.id)
+            .iter()
+            .any(|prompt| prompt.contains("Retry 1 of 3 is due at"))
+    })
+    .await;
 }
 
 #[tokio::test]

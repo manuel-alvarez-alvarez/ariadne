@@ -204,6 +204,9 @@ pub struct Timeouts {
     /// keeping its own `Duration` constant, so every clock a test waits on
     /// stays in one place.
     pub dead_launch_patience: Duration,
+    /// The wait before each of the three automatic retries of a task that
+    /// failed for a rate limit or a quiet agent (009 rule 50).
+    pub auto_retry_delays: [Duration; 3],
     /// How long a test may wait for one round trip through the telemetry
     /// pipeline: a captured log line reaching the store, or a log stream's
     /// next delta. Not a pace the runtime keeps either. Each SDK
@@ -265,6 +268,11 @@ impl Default for Timeouts {
             checkpoint: Duration::from_secs(30),
             telemetry_retention: Duration::from_secs(3600),
             dead_launch_patience: Duration::from_secs(30),
+            auto_retry_delays: [
+                Duration::from_secs(15 * 60),
+                Duration::from_secs(30 * 60),
+                Duration::from_secs(60 * 60),
+            ],
             telemetry_pipeline_patience: Duration::from_secs(120),
         }
     }

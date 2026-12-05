@@ -1323,18 +1323,12 @@ async fn illegal_transitions_are_rejected_and_unaudited() {
     assert_eq!(still.status(), TaskStatus::InProgress);
     assert_eq!(still.step.as_deref(), Some("develop"));
 
-    // Failed: only the user or the orchestrator retries it, and it cannot be
-    // failed again.
+    // Failed: only the user, the orchestrator or the daemon's own automatic
+    // retry retries it, and it cannot be failed again.
     store
         .transition_task(&task.id, TaskStatus::Failed, Actor::Agent, Some("no"), None)
         .await
         .unwrap();
-    refused(
-        store
-            .transition_task(&task.id, TaskStatus::Ready, Actor::Daemon, None, None)
-            .await,
-        "failed -> ready by the daemon",
-    );
     refused(
         store
             .transition_task(&task.id, TaskStatus::Failed, Actor::Daemon, None, None)
@@ -1476,6 +1470,136 @@ async fn a_dependency_that_ended_unmerged_is_reported_as_blocking() {
             .map(|t| t.id),
         Some(cancelled.id)
     );
+}
+
+/// A failed task that waits for its automatic retry is on its way, so what
+/// depends on it waits; once the retries are spent it is as final as a failure.
+#[tokio::test]
+async fn a_dependency_that_waits_for_an_automatic_retry_blocks_nothing() {
+    let w = World::new().await;
+    let (store, dep) = (&w.store, &w.task);
+    let task = seed_task(store, &w.goal, &w.repo, vec![dep.id.clone()]).await;
+    let blocked = async || {
+        store
+            .task_dependencies_blocked(&task.id)
+            .await
+            .unwrap()
+            .map(|t| t.id)
+    };
+    let minutes = |m: u64| std::time::Duration::from_secs(m * 60);
+    let delays = [minutes(15), minutes(30), minutes(60)];
+    walk_to(store, &dep.id, TaskStatus::InProgress).await;
+
+    let retry = store.schedule_auto_retry(&dep.id, &delays).await.unwrap();
+    store
+        .transition_task(&dep.id, TaskStatus::Failed, Actor::Daemon, None, None)
+        .await
+        .unwrap();
+    let retry = retry.expect("the first retry is scheduled");
+    assert_eq!((retry.attempt, retry.of), (1, 3));
+    let due = chrono::DateTime::parse_from_rfc3339(&retry.due_at).unwrap();
+    let wait = due.signed_duration_since(chrono::Utc::now()).num_seconds();
+    assert!((14 * 60..=15 * 60).contains(&wait), "due in {wait} s");
+    assert_eq!(blocked().await, None, "a dependent waits for the retry");
+    assert!(store.due_auto_retries().await.unwrap().is_empty());
+
+    store.clear_auto_retry(&dep.id).await.unwrap();
+    assert_eq!(blocked().await, Some(dep.id.clone()), "no retry, no wait");
+}
+
+/// The retries come after 15, 30 and 60 minutes, at most three, and only the
+/// failure after the last one is final.
+#[tokio::test]
+async fn an_automatic_retry_runs_three_times_and_then_stays_failed() {
+    let w = World::new().await;
+    let (store, task) = (&w.store, &w.task);
+    let minutes = |m: u64| std::time::Duration::from_secs(m * 60);
+    let now = std::time::Duration::ZERO;
+    walk_to(store, &task.id, TaskStatus::InProgress).await;
+
+    let mut waits = Vec::new();
+    for attempt in 1..=3u32 {
+        // Due at once, so the run is not a wait on a clock.
+        let delays = [now; 3];
+        let retry = store.schedule_auto_retry(&task.id, &delays).await.unwrap();
+        assert_eq!(retry.unwrap().attempt, attempt);
+        store
+            .transition_task(&task.id, TaskStatus::Failed, Actor::Daemon, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.due_auto_retries().await.unwrap(),
+            vec![task.id.clone()]
+        );
+        let (retried, number) = store.run_auto_retry(&task.id).await.unwrap().unwrap();
+        assert_eq!((retried.status(), number), (TaskStatus::Ready, attempt));
+        assert!(store.run_auto_retry(&task.id).await.unwrap().is_none());
+        waits.push(minutes(15 << (attempt - 1)));
+        walk_to(store, &task.id, TaskStatus::InProgress).await;
+    }
+    assert_eq!(waits, [minutes(15), minutes(30), minutes(60)]);
+    assert!(
+        store
+            .schedule_auto_retry(&task.id, &[now; 3])
+            .await
+            .unwrap()
+            .is_none(),
+        "a fourth retry is never scheduled"
+    );
+    assert_eq!(store.auto_retry_due_at(&task.id).await.unwrap(), None);
+}
+
+/// Where a retry waits, a person's retry, cancel or edit of the task takes it
+/// away, and the count with it.
+#[tokio::test]
+async fn a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry() {
+    let delays = [std::time::Duration::from_secs(900); 3];
+    for action in ["retry", "cancel", "edit"] {
+        let w = World::new().await;
+        let (store, task) = (&w.store, &w.task);
+        walk_to(store, &task.id, TaskStatus::InProgress).await;
+        store.schedule_auto_retry(&task.id, &delays).await.unwrap();
+        store
+            .transition_task(&task.id, TaskStatus::Failed, Actor::Daemon, None, None)
+            .await
+            .unwrap();
+        assert!(store.auto_retry_due_at(&task.id).await.unwrap().is_some());
+        match action {
+            "retry" => {
+                store
+                    .transition_task(&task.id, TaskStatus::Ready, Actor::User, None, None)
+                    .await
+                    .unwrap();
+            }
+            "cancel" => {
+                store
+                    .transition_task(&task.id, TaskStatus::Cancelled, Actor::User, None, None)
+                    .await
+                    .unwrap();
+            }
+            _ => {
+                store
+                    .update_task(
+                        &task.id,
+                        TaskUpdate {
+                            title: Some("renamed".into()),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            store.auto_retry_due_at(&task.id).await.unwrap(),
+            None,
+            "{action}"
+        );
+        assert!(
+            store.due_auto_retries().await.unwrap().is_empty(),
+            "{action}"
+        );
+    }
 }
 
 #[tokio::test]
