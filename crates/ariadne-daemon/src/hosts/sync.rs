@@ -1408,7 +1408,9 @@ impl Pusher<'_> {
             .then_some(update)
         });
         UpdateRepositoryRequest {
-            auto_merge: Some(local.auto_merge),
+            // Sent only where it moves, so a host that predates the setting
+            // still takes every other repository setting.
+            auto_merge: (local.auto_merge != remote.auto_merge).then_some(local.auto_merge),
             default_workflow: Some(local.default_workflow.clone()),
             path: None,
             // Sent only where it moves: a sent branch is checked against

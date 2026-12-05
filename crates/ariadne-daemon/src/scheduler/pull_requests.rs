@@ -277,6 +277,20 @@ impl super::Scheduler {
         if !repository.auto_merge || integration.kind() != ariadne_core::ForgeKind::Github {
             return Ok(());
         }
+        // The request number is scoped to its repository: a row left from
+        // another forge repository is not the integration's request.
+        let expected = format!(
+            "{}/{}/{}/pull/{}",
+            integration.host, integration.owner, integration.name, row.number
+        );
+        if !row
+            .url
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+            .ends_with(&expected.to_ascii_lowercase())
+        {
+            return Ok(());
+        }
         let columns = self.store.task_steps(&task).await?;
         if !columns.iter().any(|column| {
             Some(&column.id) == task.step.as_ref()
