@@ -43,7 +43,8 @@ use crate::far::{CopyRevoke, revoke_copy, takes_moves};
     responses((status = 200, body = TaskDto),
         (status = 400, description = "an unknown host, or a model the host does not list"),
         (status = 403), (status = 404),
-        (status = 409, description = "the task cannot move, or the host is not eligible"),
+        (status = 409, description = "the task cannot move, or the host is not eligible; code \
+            `move_pending` instead where the move waits for the old host's answer"),
         (status = 502, description = "a host did not answer")))]
 pub(super) async fn move_task(
     State(state): State<AppState>,
@@ -215,11 +216,18 @@ async fn run(
                     // The follower of the old host finishes or ends the move
                     // when the host answers.
                     state.store.leave_move_to_host(&id, &start.move_id).await?;
-                    return Err(ApiError::conflict(format!(
-                        "host {} did not answer the revoke of its copy; the move finishes or \
-                         ends when the host answers",
-                        reference.host
-                    )));
+                    // Not a refusal: the move goes on, and its own code
+                    // tells the caller so.
+                    return Err(ApiError::new(
+                        axum::http::StatusCode::CONFLICT,
+                        MOVE_PENDING,
+                        format!(
+                            "host {} did not answer the revoke of its copy; the move finishes \
+                             or ends when the host answers, and the task takes no change \
+                             meanwhile",
+                            reference.host
+                        ),
+                    ));
                 }
             }
         }
@@ -227,6 +235,10 @@ async fn run(
     state.notify_scheduler(&id);
     Ok(Json(task_dto_of(&state.store, moved).await?))
 }
+
+/// The error code of a `409` that is no refusal: the old worker may have
+/// revoked its copy, and the move waits for the host's answer (037).
+pub(crate) const MOVE_PENDING: &str = "move_pending";
 
 /// What a move gives the task's start on its new host.
 struct Start {

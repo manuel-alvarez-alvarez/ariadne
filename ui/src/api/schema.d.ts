@@ -11857,7 +11857,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the task cannot move, or the host is not eligible */
+            /** @description the task cannot move, or the host is not eligible; code `move_pending` instead where the move waits for the old host's answer */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -1189,6 +1189,8 @@ picker, the Hosts screen and one stream per host — is spec
      or model answers `400`. A host that is not eligible answers `409`. A far host must also
      list `task-moves-v1` in its protocol (rule 101), else `409` names the upgrade. A refused
      move changes nothing: the task stays on its old host, and no copy on the new host can start.
+     A `409` with the error code `move_pending` is no refusal: the move waits for the old host
+     (rule 139). Every refusal has another code.
 138. A move to a far host sends a worker draft with `moved` in `CreateRemoteTaskRequest`: a
      new move id, the start column (009 rule 51), the task's branch and the daemon ID of the
      worker that the endpoint named. Another worker refuses the draft with `409` and makes no
@@ -1220,13 +1222,17 @@ picker, the Hosts screen and one stream per host — is spec
        copy as revoked. The host's follower revokes it when the host is `ready` again (rule
        100), where the host still names that worker, and ends it also where it started. A
        worker without `task-moves-v1` gets no request for the copy, not even a plain cancel:
-       its record stays, and the copy, which has no authorization, cannot start. Once the
-       worker lists `task-moves-v1`, the named revoke cancels the copy.
+       such a worker cannot check which worker a request is for, so a plain cancel could
+       reach the task's current copy on another worker behind the endpoint. Its record stays,
+       and the copy, which has no authorization, cannot start. Once the worker lists
+       `task-moves-v1`, the named revoke cancels the copy. Until then the copy stays on the
+       older worker, and no two hosts run the task.
      - Each record of a copy to revoke wakes the followers of the hosts when it is due. A
        follower whose revoke fails, or whose record stays, tries again after `far_retry`, on
        a link that stays open too.
      - A revoke that went out and got no answer leaves the move waiting, whatever the copy's
-       authorization: the move answers `409` with the reason, and the task keeps its mark. The follower of the old host asks again when the
+       authorization: the move answers `409` with the code `move_pending` and the reason, and
+       the task keeps its mark and takes no change. The follower of the old host asks again when the
        host answers, and finishes or ends the move by the answer. A move of a source reference
        that a daemon stop ended waits the same way.
      The worker records each copy that a source revoked, by its move id, also a copy it does
@@ -1285,7 +1291,9 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 136: `task_moves.rs::a_task_in_another_status_cannot_move`,
   `::a_ready_task_that_waits_on_a_held_host_moves`,
   `::a_move_to_another_name_of_the_same_worker_is_refused`.
-- Rule 137: `task_moves.rs::a_move_the_new_host_cannot_take_is_refused_and_changes_nothing`.
+- Rule 137: `task_moves.rs::a_move_the_new_host_cannot_take_is_refused_and_changes_nothing`,
+  `::an_authorized_copy_does_not_move_off_a_host_that_does_not_answer` (code `conflict`) and
+  `::a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization` (code `move_pending`).
 - Rule 138: `task_moves.rs::a_draft_whose_answer_is_lost_is_revoked`,
   `::a_renamed_task_keeps_its_branch_on_every_host`,
   `::an_unacknowledged_create_moves_with_its_branch`,

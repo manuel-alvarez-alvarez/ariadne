@@ -482,9 +482,18 @@ async fn an_authorized_copy_does_not_move_off_a_host_that_does_not_answer() {
     let mover = authorized_copy(&p, &goal, "Can start").await;
     go_away(&p).await;
 
-    let reason = refused(&p.local, &mover.id, Some(LOCAL_HOST), StatusCode::CONFLICT).await;
+    let refusal = p
+        .local
+        .error(move_to(&mover.id, Some(LOCAL_HOST)), StatusCode::CONFLICT)
+        .await;
 
-    assert!(reason.contains("does not answer"), "{reason}");
+    // A refusal, not a move that waits: the task stays as it was.
+    assert_eq!(refusal.error.code, "conflict");
+    assert!(
+        refusal.error.message.contains("does not answer"),
+        "{}",
+        refusal.error.message
+    );
     assert_eq!(task(&p.local, &mover.id).await.host, "far");
     assert!(
         p.local
@@ -740,9 +749,12 @@ async fn a_lost_revoke_answer_leaves_the_move_to_the_follower_of_the_host() {
     let mover = authorized_copy(&p, &goal, "Lost answer").await;
     p.front.lose_next("revoke task");
 
-    let (status, _) = p.local.send(move_to(&mover.id, Some(LOCAL_HOST))).await;
+    let pending = p
+        .local
+        .error(move_to(&mover.id, Some(LOCAL_HOST)), StatusCode::CONFLICT)
+        .await;
 
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(pending.error.code, "move_pending");
     assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Cancelled);
     eventually(TIMEOUT, "the follower finishes the move", async || {
         task(&p.local, &mover.id).await.host == LOCAL_HOST
@@ -935,9 +947,12 @@ async fn a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization() {
     let mover = create(&p, &goal, "Lost too", json!({"host": "far"})).await;
     p.front.lose_next("revoke task");
 
-    let (status, _) = p.local.send(move_to(&mover.id, Some(LOCAL_HOST))).await;
+    let pending = p
+        .local
+        .error(move_to(&mover.id, Some(LOCAL_HOST)), StatusCode::CONFLICT)
+        .await;
 
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(pending.error.code, "move_pending");
     eventually(TIMEOUT, "the follower finishes the move", async || {
         task(&p.local, &mover.id).await.host == LOCAL_HOST
     })
@@ -967,9 +982,11 @@ async fn a_lost_changed_answer_ends_the_move_and_keeps_the_change() {
         p.front.release();
     };
 
-    let ((status, _), ()) = tokio::join!(p.local.send(move_to(&mover.id, Some(LOCAL_HOST))), edit);
+    let ((status, body), ()) =
+        tokio::join!(p.local.send(move_to(&mover.id, Some(LOCAL_HOST))), edit);
 
     assert_eq!(status, StatusCode::CONFLICT);
+    assert!(String::from_utf8_lossy(&body).contains("move_pending"));
     until_no_move_holds(&p.local, &mover.id).await;
     let copy = task(&p.far, &mover.id).await;
     assert_eq!(

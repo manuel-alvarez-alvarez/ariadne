@@ -893,7 +893,7 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "Move a task to another host. Only a pending, ready or failed task with no running agent moves. It keeps its ticket, agents and dependencies, and its current column starts again on the new host. Returns the task's `id`, `host` and `status`."
+        description = "Move a pending, ready or failed task with no running agent to another host. It keeps its ticket, agents and dependencies, and its column starts again there. Returns `id`, `host` and `status`. A refusal changes nothing. A `move_pending` error: the move ends when the old host answers."
     )]
     async fn move_task(
         &self,
