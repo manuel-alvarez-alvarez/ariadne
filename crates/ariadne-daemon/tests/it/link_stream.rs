@@ -1375,7 +1375,7 @@ async fn an_older_snapshot_of_a_legacy_task_writes_nothing() {
 async fn a_request_longer_than_the_silence_bound_keeps_the_host_ready() {
     let local = Timeouts {
         host_check: RUNS_OUT / 10,
-        host_unanswered: RUNS_OUT * 2,
+        host_unanswered: RUNS_OUT / 2,
         ..pair_timeouts()
     };
     let p = timed(Some(beating()), local).await;
@@ -1392,7 +1392,7 @@ async fn a_request_longer_than_the_silence_bound_keeps_the_host_ready() {
     let mut raw = open_raw(&p, "an-observer", None).await;
     until_link(&mut raw).await;
     // Twice the bound: the request outlasts it.
-    for _ in 0..40 {
+    for _ in 0..10 {
         next_of(&mut raw, "heartbeat").await;
     }
     assert_eq!(host(&p.local, "far").await.status, HostStatus::Ready);

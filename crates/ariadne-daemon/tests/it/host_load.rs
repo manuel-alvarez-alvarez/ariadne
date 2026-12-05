@@ -45,7 +45,7 @@ pub(crate) fn limits(memory_hold: Option<f64>) -> Value {
 pub(crate) fn timeouts() -> Timeouts {
     Timeouts {
         host_check: RUNS_OUT / 10,
-        host_hold_settle: RUNS_OUT,
+        host_hold_settle: RUNS_OUT / 3,
         full_reconcile: TIMEOUT * 2,
         cancel_grace: RUNS_OUT,
         turn_end_grace: RUNS_OUT,

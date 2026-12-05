@@ -56,7 +56,7 @@ async fn local_with_host_reading(
     hardware: HardwareOverride,
     interval: std::time::Duration,
 ) -> (Harness, tempfile::TempDir) {
-    local_with_agents(endpoint, hardware, interval, None, RUNS_OUT).await
+    local_with_agents(endpoint, hardware, interval, None, RUNS_OUT / 3).await
 }
 
 /// [`local_with_host_reading`] with `path` as the `PATH` that holds the

@@ -23,7 +23,7 @@ use axum::response::IntoResponse;
 use serde_json::{Value, json};
 
 /// The shortest wait between two pushes in these tests.
-const SETTLE: Duration = RUNS_OUT;
+const SETTLE: Duration = RUNS_OUT.checked_div(3).unwrap();
 
 /// What stands in front of the host: it records each `PUT /v1/fleet`, and it
 /// can refuse some of them or name other capabilities.
