@@ -549,6 +549,8 @@ the ACP runtime that takes a prompt (021).
 - Exhausted sessions prefer another agent at the same rank and keep no pinned
   effort
   (`auto_switch.rs::a_codex_exhaustion_switches_to_another_agent_at_the_same_rank`).
+  A successful prompt response with limit metadata also triggers a switch
+  (`auto_switch.rs::a_prompt_response_with_limit_metadata_switches_to_another_agent`).
   They prefer the same rank before moving up and then down
   (`scheduler/auto_switch.rs::tests::rank_ladder_prefers_another_agent_then_the_rank_above_then_below`).
   A chain avoids earlier models, notifies the orchestrator once per switch,
