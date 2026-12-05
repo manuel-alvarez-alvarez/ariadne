@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeEach, expect, it } from "vitest"
+import { toast } from "sonner"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import type { AttentionListDto, GoalDto, SessionDto, TaskDto, WorkflowStepDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
@@ -12,7 +13,10 @@ import { GoalBoard } from "./goal-board"
 
 const GOAL_TITLE = "Ship the board"
 
-afterEach(() => forgetHosts())
+afterEach(() => {
+  forgetHosts()
+  vi.restoreAllMocks()
+})
 beforeEach(() => localStorage.clear())
 
 /** The daemon of one host: these tasks, sessions and attention items, nothing else. */
@@ -831,3 +835,51 @@ it("gives the row of a task held by a host over capacity the daemon's wait reaso
     document.getElementById(link.getAttribute("aria-describedby") ?? "")?.textContent,
   ).toContain(reason)
 })
+it.each([
+  ["goal", true],
+  ["standalone", false],
+] as const)(
+  "keeps cancel pending and reports its result for an active %s row",
+  async (_kind, grouped) => {
+    const goal = aGoal({ status: "active" })
+    const task = aTask({ goal_id: grouped ? goal.id : null, status: "pending" })
+    let respond: (response: Response) => void = () => {}
+    const tasks = [task]
+    stubDaemon(tasks)
+    const success = vi.spyOn(toast, "success").mockImplementation(() => "cancelled")
+    const read = daemonFetch.getMockImplementation()
+    daemonFetch.mockImplementation((input) =>
+      input instanceof Request && input.url.endsWith("/cancel")
+        ? new Promise<Response>((resolve) => {
+            respond = resolve
+          })
+        : (read?.(input) ?? Promise.resolve(jsonResponse([]))),
+    )
+    board(grouped ? [goal] : [], { activeOnly: true })
+
+    const user = userEvent.setup({ delay: null })
+    await user.click(await screen.findByRole("button", { name: "More task actions" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Cancel task" }))
+    const dialog = await screen.findByRole("dialog")
+    const confirm = within(dialog).getByRole("button", { name: "Cancel task" })
+
+    await user.click(confirm)
+    expect(screen.getByRole("dialog")).toBe(dialog)
+    expect(confirm.getAttribute("aria-busy")).toBe("true")
+    await act(() => respond(errorResponse(409, "conflict", "Cancel was refused")))
+    expect(await within(dialog).findByText("Cancel was refused (conflict)")).toBeTruthy()
+
+    await user.click(confirm)
+    await waitFor(() => expect(confirm.getAttribute("aria-busy")).toBe("true"))
+    const cancelled = { ...task, status: "cancelled" as const }
+    tasks[0] = cancelled
+    await act(() => respond(jsonResponse(cancelled)))
+    await waitFor(() => {
+      expect(success).toHaveBeenCalledWith("Task cancelled", {
+        description: "Cancellation confirmed.",
+      })
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(rowTitles()).not.toContain(task.title)
+    })
+  },
+)

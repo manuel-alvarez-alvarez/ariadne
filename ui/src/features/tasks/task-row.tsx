@@ -95,6 +95,7 @@ export function TaskRow({
   attention,
   lastActivityAt,
   showHost = false,
+  activeOnly = false,
 }: {
   /** The host the task runs on, which its panel link carries. */
   host: Host
@@ -110,6 +111,7 @@ export function TaskRow({
    * board that shows more than one host.
    */
   showHost?: boolean
+  activeOnly?: boolean
 }) {
   const { host: executionHost, isPending: executionPending } = useSourceHost(
     task.execution_context?.execution_owner,
@@ -258,6 +260,7 @@ export function TaskRow({
         <TaskMenu
           host={host}
           task={task}
+          waitForCancel={activeOnly}
           size="icon-xs"
           tabIndex={NOT_A_STOP}
           className="size-5 text-muted-foreground"

@@ -3031,7 +3031,11 @@ content blocks that are not text.
      keeps the branch and worktree, and disables while the request is pending.
      Cancel task appears when the task can be cancelled and opens a confirmation.
      Each action uses the daemon that supplied the task. The panel groups these
-     actions in the menu. Move to host is always listed. On the card and the row the
+     actions in the menu. On the Active board, cancellation waits for the daemon
+     response before the row can leave the list. The dialog stays open during
+     the request and shows a refusal. Success reports the daemon's result.
+     Attention block updates keep an open task dialog on a standalone row.
+     Move to host is always listed. On the card and the row the
      button is outside the link and takes no tab stop; the panel is the
      keyboard route. Move to host is enabled only for a task that is pending,
      ready or failed and has no agent with a live session (`session_id`).
@@ -3049,7 +3053,9 @@ content blocks that are not text.
 
 ## Acceptance criteria
 
-- Rule 129: `ui/src/features/tasks/move-task.test.tsx::offers Move to host on the task %s`,
+- Rule 129: `ui/src/features/goals/goal-board.test.tsx::keeps cancel pending and reports its result for an active %s row`;
+  `ui/src/features/goals/attention-blocks.test.tsx::keeps a standalone row's task dialog open when an attention block appears`;
+  `ui/src/features/tasks/move-task.test.tsx::offers Move to host on the task %s`,
   `::offers edit and cancel in the menu on the task %s`,
   `::retries from a %s on the task daemon`,
   `::keeps the %s one tab stop beside its menu`,

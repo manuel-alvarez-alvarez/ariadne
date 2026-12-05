@@ -139,16 +139,16 @@ export function useUpdateTask(host: Host, taskId: string) {
 }
 
 /**
- * Cancel is optimistic: it is a confirmed, terminal state flip, so the card
+ * Where the row can stay mounted, cancel is optimistic: it is a confirmed, terminal state flip, so the card
  * moves to `cancelled` on the click and only comes back if the daemon refuses
  * (it does, with a `409`, when the task already left a cancellable state).
  */
-export function useCancelTask(host: Host, taskId: string, remote = false) {
+export function useCancelTask(host: Host, taskId: string, optimistic: boolean) {
   return useTaskAction(
     host,
     taskId,
     () => unwrap(api(host).POST("/v1/tasks/{id}/cancel", { params: { path: { id: taskId } } })),
-    remote ? undefined : "cancelled",
+    optimistic ? "cancelled" : undefined,
   )
 }
 

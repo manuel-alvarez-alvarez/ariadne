@@ -26,6 +26,7 @@ export function TaskMenu({
   size,
   variant = "ghost",
   className,
+  waitForCancel = false,
 }: {
   /** The daemon the task was read from, which receives the actions. */
   host: Host
@@ -35,8 +36,10 @@ export function TaskMenu({
   size?: "icon-xs" | "icon-sm"
   variant?: "ghost" | "outline"
   className?: string
+  /** Keep cancellation from hiding its own dialog in lists that filter cancelled tasks. */
+  waitForCancel?: boolean
 }) {
-  const cancel = useCancelTask(host, task.id, !!task.execution_context)
+  const cancel = useCancelTask(host, task.id, !waitForCancel && !task.execution_context)
   const retry = useRetryTask(host, task.id)
   const [open, setOpen] = useState<"edit" | "cancel" | "move" | null>(null)
 
@@ -47,6 +50,21 @@ export function TaskMenu({
   function close() {
     setOpen(null)
     cancel.reset()
+  }
+
+  async function confirmCancel() {
+    // The response can remove the row before its mutation observer runs callbacks.
+    const result = await cancel.mutateAsync().catch(() => undefined)
+    if (!result) return
+    close()
+    if (result.status === "cancelled")
+      toast.success("Task cancelled", { description: "Cancellation confirmed." })
+    else if (result.status === "finished")
+      toast.success("Task finished before cancellation", { description: "The task completed." })
+    else
+      toast.success("Cancellation requested", {
+        description: `Status: ${TASK_STATUS_META[result.status].label}`,
+      })
   }
 
   return (
@@ -148,23 +166,7 @@ export function TaskMenu({
         destructive
         pending={cancel.isPending}
         error={cancel.error}
-        onConfirm={() =>
-          cancel.mutate(undefined, {
-            onSuccess: (result) => {
-              close()
-              if (result.status === "cancelled")
-                toast.success("Task cancelled", { description: "Cancellation confirmed." })
-              else if (result.status === "finished")
-                toast.success("Task finished before cancellation", {
-                  description: "The task completed.",
-                })
-              else
-                toast.success("Cancellation requested", {
-                  description: `Status: ${TASK_STATUS_META[result.status].label}`,
-                })
-            },
-          })
-        }
+        onConfirm={() => void confirmCancel()}
       />
     </>
   )
