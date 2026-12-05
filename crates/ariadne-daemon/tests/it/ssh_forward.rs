@@ -372,7 +372,7 @@ async fn an_unanswered_forward_names_the_far_daemon_and_ssh_last_line() {
         &stub,
         Some("/nowhere/far.sock"),
         Timeouts {
-            host_unanswered: RUNS_OUT,
+            host_connect: RUNS_OUT,
             ..Timeouts::default()
         },
     )

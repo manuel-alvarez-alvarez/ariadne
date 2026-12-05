@@ -110,7 +110,7 @@ picker, the Hosts screen and one stream per host — is spec
     `GET /v1/health` through the port every `ssh_probe_interval`, each probe
     bounded by `ssh_probe`. On the first good answer the host is `ready` and
     its `endpoint` is `http://127.0.0.1:<port>`. When no good answer comes in
-    `host_unanswered`, the daemon kills the process and the host is `down`
+    `host_connect`, the daemon kills the process and the host is `down`
     with the error `the far daemon does not answer through the forward:
     <reason>`, followed by `: <line>` when SSH wrote a last stderr line. The
     restart of rule 12 follows.
@@ -145,7 +145,7 @@ picker, the Hosts screen and one stream per host — is spec
     `endpoint`.
 31. A `direct` host starts `connecting`. The daemon checks it every
     `ssh_probe_interval`. Its first good answer makes it `ready`. With no
-    good answer in `host_unanswered` it is `down`, and `error` is
+    good answer in `host_connect` it is `down`, and `error` is
     `<endpoint> does not answer: <reason>`.
 32. The daemon goes on to check a `direct` host that is `down`, every
     `host_check`. Its first good answer makes it `ready` again.
@@ -1584,7 +1584,8 @@ port to its remote, with a second harness daemon as the far machine. The sync
 and query tests serve the second harness daemon on a loopback port, and give
 the local one a `direct` host that points at it. The health tests serve the
 second harness daemon behind a switch that turns its `GET /v1/health` off and
-on, and shorten `host_unanswered` and `host_check` through `Timeouts`.
+on, and shorten `host_connect`, `host_unanswered` and `host_check` through
+`Timeouts`. A test that needs a forward to come up keeps `host_connect` long.
 
 - Failed skill pushes wait for backoff despite supporting-file scans
   (`host_sync.rs::a_failed_skill_waits_for_backoff_despite_bundle_scans`).

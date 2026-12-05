@@ -2182,9 +2182,25 @@ async fn a_ready_claim_on_a_disabled_integration_raises_no_readiness_item() {
 /// again, on the new head.
 #[tokio::test]
 async fn fresh_evidence_on_a_new_head_needs_no_session_confirmation() {
-    let h = harness().await;
+    use crate::common::forge::{answer, stub_forge_cli};
+
+    // Enabling the integration starts one fetch. It must end before the test
+    // seeds evidence: a late fetch marks the seeded evidence as failed.
+    let stub = stub_forge_cli(serde_json::json!([
+        answer(&["pr", "list"], 0, "[]"),
+        answer(
+            &["api", "repos/acme/widgets/issues?state=open&per_page=100"],
+            0,
+            "[]"
+        ),
+    ]));
+    let h = harness().forge_cli(&stub).await;
     let cast = h.cast().await;
     crate::common::forge::enable_integration(&h, &cast.repo.id, "ariadne-bot").await;
+    crate::common::eventually(crate::common::TIMEOUT, "the first fetch", || async {
+        stub.fetches() == 1
+    })
+    .await;
     let (pull, _) = h
         .store
         .upsert_pull_request(ariadne_store::NewPullRequest {
