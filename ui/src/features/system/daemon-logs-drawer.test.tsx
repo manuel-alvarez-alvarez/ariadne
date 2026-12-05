@@ -111,7 +111,7 @@ it("reconnects with a service and level filter when one is picked", async () => 
   const footerButton = mountShell()
 
   await user.click(footerButton)
-  expect(FakeEventSource.instances).toHaveLength(1)
+  await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(1))
   expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream")
 
   await user.click(screen.getByRole("combobox", { name: "Filter by service" }))
@@ -132,7 +132,7 @@ it("says when it has nothing to show yet", async () => {
   const footerButton = mountShell()
 
   await user.click(footerButton)
-  const source = latestSource()
+  const source = await vi.waitFor(() => latestSource())
   source.onopen?.()
   source.emit("snapshot", { lines: [] })
 
@@ -144,7 +144,7 @@ it("says out loud when the stream drops", async () => {
   const footerButton = mountShell()
 
   await user.click(footerButton)
-  const source = latestSource()
+  const source = await vi.waitFor(() => latestSource())
   source.onopen?.()
   source.onerror?.()
 
@@ -192,7 +192,7 @@ it("defaults to local under All hosts", async () => {
   const footerButton = mountShell()
 
   await user.click(footerButton)
-  expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream")
+  await vi.waitFor(() => expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream"))
 })
 
 const BOX_DOWN = { ...BOX, status: "down" as const, endpoint: null, error: "ssh closed" }
@@ -203,7 +203,7 @@ it("shows no host select while the daemon lists local alone", async () => {
   const footerButton = mountShell()
 
   await user.click(footerButton)
-  expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream")
+  await vi.waitFor(() => expect(latestSource().url).toBe("http://127.0.0.1:7676/v1/logs/stream"))
   expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull()
 })
 
