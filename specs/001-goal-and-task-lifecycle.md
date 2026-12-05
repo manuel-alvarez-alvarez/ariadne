@@ -112,7 +112,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     (030 rule 10).
     The reason of the transition that starts such a task names each upstream
     by title and branch. `TaskDto.stacked_on` (012) lists the ids of the
-    dependencies the task started on that have not finished. It is empty for
+    dependencies the task first started on that have not finished. A retry that
+    replaces the dependencies leaves the list as it was at that start. It is empty for
     every other task, and becomes empty when the last of them finishes. The
     daemon then sends a `task_updated` event for each started dependent of
     the task that finished. A task that moved to this daemon and then starts
@@ -230,6 +231,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   (`stacked_dependencies.rs::a_stacked_start_lists_its_upstreams_and_names_them_in_its_reason`);
   the field empties and a `task_updated` event follows when the upstream finishes
   (`::stacked_on_empties_and_a_task_event_follows_when_the_upstream_finishes`);
+  a retry with new dependencies keeps what the task started on
+  (`::a_retry_with_new_dependencies_keeps_what_the_task_started_on`);
   a task that moved to this daemon shows both
   (`task_moves.rs::a_task_that_moves_here_and_starts_stacked_shows_its_upstreams`).
 - Rule 25: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.

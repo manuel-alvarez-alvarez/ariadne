@@ -399,7 +399,7 @@ it("draws the task reason in the summary as Markdown", async () => {
   expect(summary.querySelector("strong")?.textContent).toBe("broke")
 })
 
-it("shows the stacked badge in the header, each upstream title a link that opens that task", async () => {
+it("shows the stacked badge in the header with the first title and a count, each upstream a link", async () => {
   const task = aTask({ stacked_on: ["up-1", "up-2"] })
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
     seed: (client) => {
@@ -413,9 +413,14 @@ it("shows the stacked badge in the header, each upstream title a link that opens
     },
   })
   const badge = await screen.findByRole("note", { name: "Stacked on Lay it, Route it" })
-  const links = within(badge).getAllByRole("link")
-  expect(links.map((link) => link.textContent)).toEqual(["Lay it", "Route it"])
-  expect(links[0]?.getAttribute("href")).toContain("up-1")
+  expect(badge.textContent).toBe("Stacked onLay it+1")
+  const first = within(badge).getByRole("link", { name: "Lay it" })
+  expect(first.getAttribute("href")).toContain("up-1")
+  await userEvent
+    .setup({ delay: null })
+    .click(within(badge).getByRole("button", { name: /1 more/ }))
+  const second = await screen.findByRole("link", { name: "Route it" })
+  expect(second.getAttribute("href")).toContain("up-2")
 })
 
 it("shows no stacked badge in the header when the task is stacked on nothing", async () => {

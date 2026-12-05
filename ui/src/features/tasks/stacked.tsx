@@ -13,6 +13,7 @@ import { Link } from "react-router-dom"
 
 import type { Host, TaskDto } from "@/api"
 import { StatusBadge } from "@/components/status-badge"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useTaskPanelTo } from "@/routes/paths"
 import { taskQueryOptions } from "./queries"
 
@@ -63,11 +64,16 @@ export function StackedBadge({
   )
 }
 
-/** The pill for the panel header: each upstream title is a link that opens that task. */
+/**
+ * The pill for the panel header: the same summary as the card's, with the
+ * first title a link, and the others behind the count, each a link too.
+ */
 export function StackedLinks({ host, task }: { host: Host; task: TaskDto }) {
   const ids = stackedOn(task)
   const upstreams = useUpstreams(host, ids)
   if (ids.length === 0) return null
+  const [first, ...others] = upstreams
+  if (!first) return null
   return (
     <span
       role="note"
@@ -75,12 +81,24 @@ export function StackedLinks({ host, task }: { host: Host; task: TaskDto }) {
       className={`inline-flex min-w-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${STACKED_TONE}`}
     >
       <span>Stacked on</span>
-      {upstreams.map((upstream, index) => (
-        <span key={upstream.id} className="min-w-0 truncate">
-          {index > 0 ? ", " : null}
-          <UpstreamLink host={host} id={upstream.id} title={upstream.title} />
-        </span>
-      ))}
+      <span className="min-w-0 truncate">
+        <UpstreamLink host={host} id={first.id} title={first.title} />
+      </span>
+      {others.length > 0 && (
+        <Popover>
+          <PopoverTrigger
+            aria-label={`${others.length} more upstream ${others.length === 1 ? "task" : "tasks"}`}
+            className="rounded-full underline-offset-3 hover:underline"
+          >
+            +{others.length}
+          </PopoverTrigger>
+          <PopoverContent className="w-auto max-w-xs gap-1 p-2">
+            {others.map((upstream) => (
+              <UpstreamLink key={upstream.id} host={host} id={upstream.id} title={upstream.title} />
+            ))}
+          </PopoverContent>
+        </Popover>
+      )}
     </span>
   )
 }

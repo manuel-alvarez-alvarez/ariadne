@@ -494,3 +494,71 @@ async fn stacked_on_empties_and_a_task_event_follows_when_the_upstream_finishes(
     assert!(update.transition.is_none());
     assert!(dto(h, &s.dependent).await.stacked_on.is_empty());
 }
+
+/// A retry that replaces the dependencies of a started task leaves
+/// `stacked_on` at what the task started on.
+#[tokio::test]
+async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
+    let h = harness().await;
+    let path = h.git_repo("widgets");
+    let repo = h.repository(&path).await;
+    let goal = h
+        .store
+        .create_goal(NewGoal {
+            workflow: Some("develop-review-pr".into()),
+            issue_url: None,
+            title: "Ship the UI".into(),
+            description: "desc".into(),
+            repository_ids: vec![repo.id.clone()],
+            pin: test_pin(),
+        })
+        .await
+        .unwrap();
+    let first = h
+        .task_on(&goal, &repo, "Build the engine", test_pin())
+        .await;
+    let second = h
+        .task_on(&goal, &repo, "Build the wheels", test_pin())
+        .await;
+    let agents = h
+        .store
+        .goal_steps(&goal.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
+        .collect();
+    let dependent = h
+        .store
+        .create_task(NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: repo.id.clone(),
+            title: "Drive what the upstreams built".into(),
+            description: "do things".into(),
+            agents,
+            depends_on: vec![first.id.clone()],
+        })
+        .await
+        .unwrap();
+    let go = async |to: TaskStatus| {
+        let actor = Actor::Daemon;
+        h.store
+            .transition_task(&dependent.id, to, actor, Some("test"), None)
+            .await
+            .unwrap();
+    };
+    h.store
+        .transition_task(&dependent.id, TaskStatus::Ready, Actor::Daemon, None, None)
+        .await
+        .unwrap();
+    go(TaskStatus::InProgress).await;
+    assert_eq!(dto(&h, &dependent).await.stacked_on, vec![first.id.clone()]);
+
+    go(TaskStatus::Failed).await;
+    go(TaskStatus::Ready).await;
+    h.store
+        .set_task_dependencies(&dependent.id, std::slice::from_ref(&second.id))
+        .await
+        .unwrap();
+    assert_eq!(dto(&h, &dependent).await.stacked_on, vec![first.id.clone()]);
+}
