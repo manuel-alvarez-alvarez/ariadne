@@ -66,7 +66,7 @@ pub struct WatchdogDto {
     pub open_incidents: i64,
 }
 /// The default of `held_wait_secs`: ten minutes (042 rule 106).
-pub const DEFAULT_HELD_WAIT_SECS: i64 = 600;
+const DEFAULT_HELD_WAIT_SECS: i64 = 600;
 fn default_held_wait_secs() -> i64 {
     DEFAULT_HELD_WAIT_SECS
 }
