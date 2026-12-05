@@ -51,6 +51,7 @@ import {
 import { cn, formatTokens, plural } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
 import { useSourceHost } from "./source-host"
+import { StackedBadge, stackedOn } from "./stacked"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack } from "./step-track"
@@ -251,6 +252,12 @@ export function TaskCard({
         <div className="mt-1.5 flex min-w-0 items-center text-xs text-muted-foreground">
           <StepTrack task={task} steps={steps} />
         </div>
+
+        {stackedOn(task).length > 0 && (
+          <div className="mt-1 flex min-w-0">
+            <StackedBadge host={host} task={task} hintTabIndex={NOT_A_STOP} />
+          </div>
+        )}
 
         {wait && (
           <p

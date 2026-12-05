@@ -1117,6 +1117,41 @@ impl Store {
         .await?)
     }
 
+    /// The ids of the dependencies the task started on that have not
+    /// finished, in id order: empty for a task that has not started, and
+    /// once every one of them has finished (001 rule 10).
+    pub async fn task_stacked_on(&self, task_id: &str) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT dep.id FROM task_dependencies td
+             JOIN task_index dep ON dep.id = td.depends_on_task_id
+             WHERE td.task_id = ?1 AND dep.status <> 'finished'
+               AND EXISTS (SELECT 1 FROM task_transitions
+                            WHERE task_id = ?1 AND from_status = 'ready'
+                              AND to_status = 'in_progress')
+             ORDER BY dep.id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// The tasks that depend on the task and have started, whether on its
+    /// branch or after it finished.
+    pub async fn started_dependents(&self, task_id: &str) -> Result<Vec<Task>> {
+        Ok(sqlx::query_as::<_, Task>(
+            "SELECT t.* FROM task_dependencies td
+             JOIN task_index t ON t.id = td.task_id
+             WHERE td.depends_on_task_id = ?1
+               AND EXISTS (SELECT 1 FROM task_transitions
+                            WHERE task_id = t.id AND from_status = 'ready'
+                              AND to_status = 'in_progress')
+             ORDER BY t.id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
     /// The first dependency of the task that ended without finishing —
     /// `failed` or `cancelled` — if there is one.
     ///

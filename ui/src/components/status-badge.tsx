@@ -58,6 +58,7 @@ export function StatusBadge({
   hint,
   hintTabIndex,
   compact = false,
+  ariaLabel,
   className,
 }: VariantProps<typeof statusBadgeVariants> & {
   /** What the status is called, already capitalized. */
@@ -87,6 +88,8 @@ export function StatusBadge({
    * narrow; the label stays for assistive technology and in the hint.
    */
   compact?: boolean
+  /** The pill's accessible name, where the label is a short form of it. */
+  ariaLabel?: string
   className?: string
 }) {
   const content = (
@@ -112,11 +115,17 @@ export function StatusBadge({
     className,
   )
 
-  if (!hint) return <span className={classes}>{content}</span>
+  const named = ariaLabel ? { role: "group", "aria-label": ariaLabel } : {}
+  if (!hint)
+    return (
+      <span className={classes} {...named}>
+        {content}
+      </span>
+    )
 
   return (
     <Tooltip>
-      <TooltipTrigger tabIndex={hintTabIndex} render={<span className={classes} />}>
+      <TooltipTrigger tabIndex={hintTabIndex} render={<span className={classes} {...named} />}>
         {content}
       </TooltipTrigger>
       <TooltipContent>{hint}</TooltipContent>

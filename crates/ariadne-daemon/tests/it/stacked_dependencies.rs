@@ -8,11 +8,13 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
+use ariadne_api::stream::DomainEvent;
+use ariadne_api::tasks::TaskDto;
 use ariadne_core::{Actor, TaskStatus};
 use ariadne_store::{AgentSession, NewGoal, NewTask, NewTaskAgent, SessionFilter, Task};
 use serde_json::json;
 
-use common::{Harness, TIMEOUT, as_session, eventually, harness, sh, test_pin};
+use common::{Harness, TIMEOUT, as_session, eventually, harness, next_event, sh, test_pin};
 
 /// Upstream tasks and one task that depends on all of them, on an active
 /// goal that runs `workflow` in a real repository.
@@ -411,4 +413,84 @@ async fn a_failed_upstream_fails_the_dependent_at_work_on_its_branch() {
 #[tokio::test]
 async fn a_cancelled_upstream_fails_the_dependent_at_work_on_its_branch() {
     an_upstream_that_ends_unmerged_fails_the_dependent(TaskStatus::Cancelled).await;
+}
+
+async fn dto(h: &Harness, task: &Task) -> TaskDto {
+    h.get(&format!("/v1/tasks/{}", task.id)).await
+}
+
+/// A dependent that starts on the branches of two unfinished upstreams
+/// names both ids in `stacked_on`, and its start names both by title and
+/// branch. Until it starts, `stacked_on` is empty.
+#[tokio::test]
+async fn a_stacked_start_lists_its_upstreams_and_names_them_in_its_reason() {
+    let s = stack(
+        "develop-review-pr",
+        &["Build the engine", "Build the wheels"],
+    )
+    .await;
+    let h = &s.h;
+    assert!(dto(h, &s.dependent).await.stacked_on.is_empty());
+    pass_review(h, &s.upstreams[0], "engine", "v1").await;
+    pass_review(h, &s.upstreams[1], "wheels", "v1").await;
+    agent_session(h, &s.dependent, "develop").await;
+
+    let mut ids: Vec<String> = s.upstreams.iter().map(|t| t.id.clone()).collect();
+    ids.sort();
+    assert_eq!(dto(h, &s.dependent).await.stacked_on, ids);
+    let reasons: Vec<String> = h
+        .store
+        .list_task_transitions(&s.dependent.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.to_status == "ready")
+        .filter_map(|t| t.reason)
+        .collect();
+    let reason = reasons.last().expect("a ready transition with a reason");
+    for upstream in &s.upstreams {
+        assert!(
+            reason.contains(&format!("\"{}\" ({})", upstream.title, upstream.branch)),
+            "the reason does not name {}: {reason}",
+            upstream.title
+        );
+    }
+    assert!(dto(h, &s.upstreams[0]).await.stacked_on.is_empty());
+}
+
+/// When the last unfinished upstream finishes, `stacked_on` is empty and a
+/// task event says so.
+#[tokio::test]
+async fn stacked_on_empties_and_a_task_event_follows_when_the_upstream_finishes() {
+    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let h = &s.h;
+    let upstream = &s.upstreams[0];
+    pass_review(h, upstream, "engine", "v1").await;
+    agent_session(h, &s.dependent, "develop").await;
+    assert_eq!(
+        dto(h, &s.dependent).await.stacked_on,
+        vec![upstream.id.clone()]
+    );
+
+    let mut rx = h.bus.subscribe();
+    h.store
+        .transition_task(
+            &upstream.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            Some("merged"),
+            None,
+        )
+        .await
+        .unwrap();
+    let event = next_event(&mut rx, |e| {
+        matches!(&e.event, DomainEvent::TaskUpdated(u)
+            if u.task.id == s.dependent.id && u.task.stacked_on.is_empty())
+    })
+    .await;
+    let DomainEvent::TaskUpdated(update) = event.event else {
+        unreachable!("matched on the variant above");
+    };
+    assert!(update.transition.is_none());
+    assert!(dto(h, &s.dependent).await.stacked_on.is_empty());
 }

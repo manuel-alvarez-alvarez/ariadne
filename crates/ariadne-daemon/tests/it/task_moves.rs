@@ -15,7 +15,7 @@ use crate::common::{
 };
 use crate::far_tasks::{
     Front, Pair, activate, back, forge_repository, go_away, goal_on, host, pair, pair_limited,
-    task, task_body,
+    pair_on, task, task_body,
 };
 use crate::host_load::FULL;
 
@@ -1352,4 +1352,92 @@ async fn another_workers_refusal_keeps_a_waiting_move() {
         task(&p.local, &mover.id).await.host == LOCAL_HOST
     })
     .await;
+}
+
+/// A task that moves to this daemon starts on the branch of its unfinished
+/// upstream as a task created here does: it shows `stacked_on` and the
+/// reason that names the upstream.
+#[tokio::test]
+async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
+    let (p, _) = on(pair_on(true).await).await;
+    let repo = p.local.store.list_repositories().await.unwrap().remove(0);
+    let goal: GoalDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/goals",
+                json!({
+                    "title": "Ship the widgets",
+                    "description": "Across the machines.",
+                    "repository_ids": [repo.id],
+                    "model": crate::common::test_pin().model,
+                    "workflow": "develop-review-pr",
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let mover = create(
+        &p,
+        &goal,
+        "Mover",
+        json!({"host": "far", "depends_on": [upstream.id]}),
+    )
+    .await;
+    let here = moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+    // The far model is not one this daemon launches: staff the columns with
+    // its own.
+    let agents: Vec<Value> = here
+        .agents
+        .iter()
+        .map(|agent| json!({"step": agent.step, "model": crate::common::test_pin().model}))
+        .collect();
+    let _: TaskDto = p
+        .local
+        .json(
+            patch_json(
+                &format!("/v1/tasks/{}", mover.id),
+                json!({"agents": agents}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    // The upstream's branch, which its column agents would have cut. The
+    // fake forge remote is dropped: nothing answers at it.
+    crate::common::sh(
+        std::path::Path::new(&repo.path),
+        &format!(
+            "git remote remove origin && git branch {} main",
+            upstream.branch
+        ),
+    );
+    activate(&p.local, &goal).await;
+    let upstream_row = p.local.store.get_task(&upstream.id).await.unwrap();
+    p.local.advance_to(&upstream_row, "pr").await;
+    p.local.notify(&mover.id);
+    p.local.flush_scheduler().await;
+
+    eventually(TIMEOUT, "the mover to start on its upstream", async || {
+        task(&p.local, &mover.id).await.status == TaskStatus::InProgress
+    })
+    .await;
+    let started = task(&p.local, &mover.id).await;
+    assert_eq!(started.host, LOCAL_HOST);
+    assert_eq!(started.stacked_on, vec![upstream.id.clone()]);
+    let reasons: Vec<String> = p
+        .local
+        .store
+        .list_task_transitions(&mover.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|t| t.to_status == "ready")
+        .filter_map(|t| t.reason)
+        .collect();
+    let reason = reasons.last().expect("a ready transition with a reason");
+    assert!(
+        reason.contains(&format!("\"Upstream\" ({})", upstream.branch)),
+        "{reason}"
+    );
 }

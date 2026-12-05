@@ -43,6 +43,7 @@ import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionNavigation } from "@/routes/paths"
 import { taskQueryOptions } from "./queries"
 import { useSourceHost } from "./source-host"
+import { StackedLinks } from "./stacked"
 import { StalledBadge } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { TaskMenu } from "./task-actions"
@@ -250,6 +251,7 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
             </span>
           ) : null}
           {task.stalled && <StalledBadge />}
+          <StackedLinks host={host} task={task} />
           {showHost ? <HostLabel host={host} /> : null}
           {task.execution_context ? (
             executionPending ? (

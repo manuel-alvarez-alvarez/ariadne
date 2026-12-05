@@ -64,6 +64,7 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
         status: TaskStatus::InProgress,
         agents: vec![agent("01DEVELOP", "develop", &["coding"])],
         depends_on: Vec::new(),
+        stacked_on: Vec::new(),
         branch: format!("a-task-{id}"),
         worktree_path: None,
         stalled: false,

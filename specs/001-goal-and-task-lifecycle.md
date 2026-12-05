@@ -110,6 +110,13 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     branches fails as a waiting task does when a dependency fails or is
     cancelled. Its request column waits until every dependency finished
     (030 rule 10).
+    The reason of the transition that starts such a task names each upstream
+    by title and branch. `TaskDto.stacked_on` (012) lists the ids of the
+    dependencies the task started on that have not finished. It is empty for
+    every other task, and becomes empty when the last of them finishes. The
+    daemon then sends a `task_updated` event for each started dependent of
+    the task that finished. A task that moved to this daemon and then starts
+    stacked has the same field and reason.
 11. A goal carries no numbers about its plan. How many tasks it takes is
     settled between the orchestrator and the user (003); how each task is
     checked is settled by the columns of the goal's workflow (030). A cap
@@ -219,6 +226,12 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   an upstream that fails or is cancelled fails the task at work on its branch
   (`::a_failed_upstream_fails_the_dependent_at_work_on_its_branch`,
   `::a_cancelled_upstream_fails_the_dependent_at_work_on_its_branch`).
+- Rule 10, `stacked_on` and the reason of a stacked start: the field lists the unfinished upstreams, and the reason names each by title and branch
+  (`stacked_dependencies.rs::a_stacked_start_lists_its_upstreams_and_names_them_in_its_reason`);
+  the field empties and a `task_updated` event follows when the upstream finishes
+  (`::stacked_on_empties_and_a_task_event_follows_when_the_upstream_finishes`);
+  a task that moved to this daemon shows both
+  (`task_moves.rs::a_task_that_moves_here_and_starts_stacked_shows_its_upstreams`).
 - Rule 25: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
   Worker columns and gates: `remote_tasks::goal_less_remote_columns_keep_their_gates_and_can_retry`.
   No workflow: `remote_tasks::a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call`.

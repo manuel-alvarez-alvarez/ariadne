@@ -35,6 +35,11 @@ pub struct TaskDto {
     pub agents: Vec<TaskAgentDto>,
     /// Ids of tasks that must finish before this one starts.
     pub depends_on: Vec<String>,
+    /// Ids of the dependencies the task started on, before they finished
+    /// (001 rule 10), that have not finished yet. Empty for every other
+    /// task, and once every one of them has finished.
+    #[serde(default)]
+    pub stacked_on: Vec<String>,
     /// The branch every column works on, in the one worktree the task has.
     pub branch: String,
     pub worktree_path: Option<String>,

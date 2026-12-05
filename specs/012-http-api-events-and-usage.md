@@ -1,11 +1,12 @@
 ---
 id: http-api-events-and-usage
 status: current
-updated: 2026-11-28
+updated: 2026-12-05
 areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
   - crates/ariadne-daemon/tests/it/remote_tasks.rs
+  - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/docs.rs
   - crates/ariadne-daemon/tests/it/events.rs
   - crates/ariadne-daemon/tests/it/session_list.rs
@@ -88,6 +89,11 @@ and the ACP runtime that reports the agent events (021).
    instead, in the response only: the stored `tasks.pr_url` stays null, so no
    daemon reader of it changes
    (`pull_request_reviews.rs::a_review_is_one_goal_less_task_and_a_repeat_keeps_it`).
+   `TaskDto.stacked_on` is a list of task ids, `serde(default)` so an older
+   far host still decodes. It holds the dependencies the task started on
+   before they finished (001 rule 10) that have not finished, and is empty
+   for every other task
+   (`stacked_dependencies.rs::a_stacked_start_lists_its_upstreams_and_names_them_in_its_reason`).
 4. Every write emits a **fat event**: the changed entity, whole, so a client
    can apply it without a re-fetch. A task transition carries the transition
    that caused it, whether it came through HTTP or from the scheduler.
