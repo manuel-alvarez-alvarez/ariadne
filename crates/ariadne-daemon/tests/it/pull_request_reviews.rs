@@ -879,6 +879,58 @@ async fn the_diff_reads_the_worktree_against_its_base_and_since_narrows_it() {
     .await;
 }
 
+/// `stat` gives the changed files, and `path` narrows the diff to one file,
+/// on the full diff and on `since`; a path outside the repository is refused.
+#[tokio::test]
+async fn the_diff_takes_a_stat_and_a_path() {
+    let stub = stub_forge_cli(json!([]));
+    let h = request_harness().forge_cli(&stub).await;
+    let (path, first) = checkout(&h);
+    let second = push(&path);
+    stub.reprogram(script(&Shown::open(&second)));
+    let repo = repository(&h, &path).await;
+    let id = the_request(&h).await;
+    ask_review(&h, &id, &repo, 1, PIN).await;
+    let session = idle_session(&h, &id).await;
+
+    let read = async |query: String| {
+        let (status, body) = h
+            .send(get_as(
+                &format!("/v1/pull-requests/{id}/diff?{query}"),
+                &session.id,
+            ))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        String::from_utf8(body).unwrap()
+    };
+    let stat = read("stat=true".into()).await;
+    assert!(stat.contains("a.txt "), "{stat}");
+    assert!(stat.contains("b.txt "), "{stat}");
+    assert!(!stat.contains("+++ "), "{stat}");
+    let one = read("path=b.txt".into()).await;
+    assert!(one.contains("+++ b/b.txt"), "{one}");
+    assert!(!one.contains("a.txt"), "{one}");
+    let since = read(format!("since={first}&stat=true&path=b.txt")).await;
+    assert!(since.contains("b.txt "), "{since}");
+    assert!(!since.contains("a.txt"), "{since}");
+    let dash = read("path=-x".into()).await;
+    assert_eq!(dash, "", "a leading dash is a path, not an option");
+
+    for bad in [
+        "path=",
+        "path=%20",
+        "path=/etc/passwd",
+        "path=a/../b",
+        "path=..",
+    ] {
+        h.error(
+            get_as(&format!("/v1/pull-requests/{id}/diff?{bad}"), &session.id),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+}
+
 /// The diff is read against the forge's current base, fetched from the
 /// remote, not against a local base branch that has fallen behind it: the
 /// remote's `main` has taken the request's commit, so nothing is left to show.

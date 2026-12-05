@@ -144,7 +144,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    - **pull request reviewer** — a session with `ARIADNE_PULL_REQUEST_ID`
      set and seat `reviewer` (029): `get_pull_request`, `get_diff` (on a
      request it reads `/v1/pull-requests/{id}/diff`, and `since` narrows it
-     to the commits after that sha), `list_comments`, `get_comment`,
+     to the commits after that sha, `stat` gives the changed files with
+     their line counts, and `path` reads one file's diff; the query is
+     URL-encoded: `tools.rs::the_pull_request_reviewer_tools_call_the_routes_of_the_sessions_request`), `list_comments`, `get_comment`,
      `reply_comment`, `escalate_comment` (one `comment_id` of a thread it
      opened, and a `reason`; rule 16), `submit_review` (one round: an
      `event` of `request_changes` or `comment`, and the round's new inline
@@ -220,7 +222,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     after `open_pull_request`, `submit_review` says to call it once every
     round and that a round with nothing new sends an empty `body` and no
     `comments`, so nothing is posted
-    (`tools.rs::submit_review_names_the_quiet_submit`), `complete_step`,
+    (`tools.rs::submit_review_names_the_quiet_submit`) and that a call
+    refused for a path or line outside the diff is corrected and called
+    again (same test), `complete_step`,
     `fail_step` and `fail_task` end on "End your turn after this call."
     (`mcp.rs::each_shared_rule_is_written_in_its_owner_alone`), every write of rule 14
     names what it returns, and `get_task`, `list_tasks`, `get_pull_request`

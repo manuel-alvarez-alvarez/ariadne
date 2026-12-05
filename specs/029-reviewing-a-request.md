@@ -258,7 +258,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     `kept_requests.rs::the_review_session_escalates_only_a_comment_the_review_posted`,
     `attention.rs::a_review_sessions_escalation_raises_the_same_item_as_a_keepers`,
     `mcp.rs::the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool`.
-12. `GET /v1/pull-requests/{id}/diff?since=` answers `git diff <base>...HEAD`
+12. `GET /v1/pull-requests/{id}/diff?since=&stat=&path=` answers `git diff <base>...HEAD`
     in the session's worktree, or `git diff <since>..HEAD` only where `since`
     is an ancestor of the current head. The base is `<remote>/<base_branch>`,
     fetched from the remote first (rule 4), so the diff matches the forge's
@@ -266,7 +266,11 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     the local base branch. Where the remote exists and the fetch fails, the
     existing tracking ref stands, and the call fails where there is none. A `since` that is
     not a hex sha of a commit in the worktree, or is not an ancestor, answers
-    400 so rewritten history receives the full diff.
+    400 so rewritten history receives the full diff. `stat=true` adds
+    `--stat`, and `path` adds the path after `--`, so a leading `-` is data,
+    to either diff; a large diff is read as its stat and then file by file.
+    Omitting both leaves the full unified diff. A `path` that is blank,
+    absolute or has a `..` part answers 400.
 13. `POST /v1/pull-requests/{id}/reviews` takes `event`, a round `body`, and
     `comments` of `path`, `line`, `title`, `body` and `priority` (`P0`, `P1`
     or `P2`). One call is one round of the review. `comments` are the
@@ -471,7 +475,9 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
   the round that resolves the last must-fix thread; the supplement names
   `submit_review`, the empty body and `review_decision` (rules 13, 17):
   `skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`.
-- The MCP `submit_review` description names the quiet submit (rule 13):
+- The MCP `submit_review` description names the quiet submit (rule 13), and
+  allows a new call with corrected locations after a refusal for a path or
+  line outside the diff, as the reviewer supplement does:
   `tools.rs::submit_review_names_the_quiet_submit`.
 - The reviewer supplement and the `submit_review` description let a round
   retry after an off-diff refusal, which posts nothing:
@@ -565,6 +571,9 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
 - `get_diff` accepts `since` only when that revision is an ancestor of the
   reviewed head; a present but unrelated revision answers 400:
   `pull_request_reviews.rs::the_diff_reads_the_worktree_against_its_base_and_since_narrows_it`.
+- `get_diff` takes optional `stat` and `path` on the full diff and on
+  `since`, and refuses a blank, absolute or `..` path with 400:
+  `pull_request_reviews.rs::the_diff_takes_a_stat_and_a_path`.
 - `get_diff` reads the base branch fetched from the remote, and writes no
   local branch:
   `pull_request_reviews.rs::the_diff_reads_the_base_branch_fetched_from_the_remote`.
