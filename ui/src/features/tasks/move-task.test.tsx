@@ -273,6 +273,8 @@ it("says a failed read of a named host's hosts, and reads them again on Retry", 
   showOnBox()
   const dialog = await openPicker()
   expect(await within(dialog).findByText(/no host list/)).toBeTruthy()
+  // The description and the warning each draw the daemon's host as its label.
+  expect(dialog.querySelectorAll("[data-host-color]").length).toBeGreaterThanOrEqual(3)
   fails = false
   await user().click(within(dialog).getByRole("button", { name: "Retry" }))
   await waitFor(() => expect(within(dialog).queryByText(/no host list/)).toBeNull())

@@ -18,6 +18,7 @@ import { toast } from "sonner"
 import { type Host, LOCAL_HOST, type TaskDto, useDaemonHosts } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { RefreshWarning } from "@/components/error-state"
+import { HostLabel } from "@/components/host-label"
 import { HostOption } from "@/components/host-option"
 import { IconButton } from "@/components/icon-button"
 import {
@@ -164,13 +165,25 @@ function MoveTaskDialog({
         )}
         <FieldDescription>
           Automatic lets the daemon pick the host.
-          {host === LOCAL_HOST
-            ? null
-            : ` These are the hosts of ${host}, where "local" is ${host}.`}
+          {host === LOCAL_HOST ? null : (
+            <>
+              {" "}
+              These are the hosts of <HostLabel host={host} />, where "local" is{" "}
+              <HostLabel host={host} />.
+            </>
+          )}
         </FieldDescription>
         {error ? (
           <RefreshWarning
-            what={host === LOCAL_HOST ? "the hosts" : `the hosts of ${host}`}
+            what={
+              host === LOCAL_HOST ? (
+                "the hosts"
+              ) : (
+                <>
+                  the hosts of <HostLabel host={host} />
+                </>
+              )
+            }
             error={error}
             onRetry={refetch}
             cached={false}
