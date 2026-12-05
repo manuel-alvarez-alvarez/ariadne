@@ -29,6 +29,7 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
             ariadne_api::tasks::SOURCE_DEPENDENCY_CONTROLS.into(),
             "goal-less-tasks-v1".into(),
             ariadne_api::tasks::LINK_STREAM.into(),
+            ariadne_api::tasks::TASK_MOVES.into(),
             "sync-digest-v1".into(),
             ariadne_api::fleet::FLEET_STATE.into(),
         ],
@@ -109,9 +110,30 @@ pub(super) async fn create(
             ));
         }
     }
+    if let Some(expected) = req.moved.as_ref().and_then(|m| m.worker_id.as_ref()) {
+        let worker_id = state.store.daemon_id().await?;
+        if *expected != worker_id {
+            return Err(ApiError::conflict(format!(
+                "this is worker {worker_id}, not worker {expected}; it makes no copy of the task"
+            )));
+        }
+    }
+    if let Some(moved) = &req.moved
+        && (moved.id.is_empty()
+            || !moved.id.bytes().all(|b| b.is_ascii_alphanumeric())
+            || !crate::gitwt::plain_branch_name(&moved.branch))
+    {
+        return Err(ApiError::bad_request(
+            "a moved task names its move and a plain branch name",
+        ));
+    }
     let request = serde_json::to_string(&req).map_err(|e| ApiError::bad_request(e.to_string()))?;
     // Repeat delivery remains valid after catalogs change or the task ends.
-    if let Some(prior) = state.store.remote_task_context(&id).await? {
+    // A moved task replaces the copy this worker holds of it, where the
+    // store finds that copy cancelled or never authorized (037).
+    if let Some(prior) = state.store.remote_task_context(&id).await?
+        && req.moved.is_none()
+    {
         if prior.request != request {
             return Err(ApiError::conflict(
                 "the task ID already has another creation request; edit the task instead",
@@ -123,6 +145,7 @@ pub(super) async fn create(
         ));
     }
     let agents = super::tasks::resolve_agents(&state, &req.agents, false).await?;
+    let moved = req.moved.clone();
     let steps = req
         .workflow
         .steps
@@ -166,6 +189,11 @@ pub(super) async fn create(
             steps,
             agents,
             request,
+            moved: moved.map(|moved| ariadne_store::RemoteMove {
+                id: moved.id,
+                step: moved.step,
+                branch: moved.branch,
+            }),
         })
         .await?;
     state.notify_scheduler(&task.id);
@@ -179,6 +207,57 @@ pub(super) async fn create(
     ))
 }
 
+/// Revoke the copy of a task that a move made (037): the source moved the
+/// task to another host. A copy that has not started is cancelled in one
+/// write, so it never starts. A later copy is left as it is, and so,
+/// without `force`, is a copy that started or has a running agent.
+#[utoipa::path(post, path = "/v1/remote-tasks/{id}/revoke", tag = "tasks",
+    request_body = ariadne_api::tasks::RevokeRemoteTaskRequest, params(("id" = String, Path)),
+    responses((status = 200, body = ariadne_api::tasks::RevokeRemoteTaskResponse), (status = 403)))]
+pub(super) async fn revoke(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ariadne_api::tasks::RevokeRemoteTaskRequest>,
+) -> ApiResult<Json<ariadne_api::tasks::RevokeRemoteTaskResponse>> {
+    use ariadne_api::tasks::RevokeOutcome as Api;
+    use ariadne_store::RevokeOutcome as Store;
+    source_only(&headers)?;
+    let worker_id = state.store.daemon_id().await?;
+    if let Some(expected) = &req.worker_id
+        && *expected != worker_id
+    {
+        return Err(ApiError::conflict(format!(
+            "this is worker {worker_id}, not worker {expected}; its copy is not here"
+        )));
+    }
+    let outcome = state
+        .store
+        .revoke_remote_task(
+            &id,
+            &req.move_id,
+            &req.by,
+            req.updated_at.as_deref(),
+            req.force,
+        )
+        .await?;
+    if outcome == Store::Revoked {
+        state.notify_scheduler(&id);
+    }
+    Ok(Json(ariadne_api::tasks::RevokeRemoteTaskResponse {
+        outcome: match outcome {
+            Store::Revoked => Api::Revoked,
+            Store::Ended => Api::Ended,
+            Store::Finished => Api::Finished,
+            Store::Newer => Api::Newer,
+            Store::Missing => Api::Missing,
+            Store::Running => Api::Running,
+            Store::Changed => Api::Changed,
+        },
+        worker_id,
+    }))
+}
+
 #[utoipa::path(post, path = "/v1/remote-tasks/{id}/authorize", tag = "tasks",
     request_body = AuthorizeRemoteTaskRequest, params(("id" = String, Path)),
     responses((status = 200, body = TaskDto), (status = 400), (status = 409)))]
@@ -189,7 +268,10 @@ pub(super) async fn authorize(
     Json(req): Json<AuthorizeRemoteTaskRequest>,
 ) -> ApiResult<Json<TaskDto>> {
     source_only(&headers)?;
-    let task = state.store.authorize_remote_task(&id, req.revision).await?;
+    let task = state
+        .store
+        .authorize_remote_task(&id, req.revision, req.move_id.as_deref())
+        .await?;
     state.notify_scheduler(&task.id);
     Ok(Json(task_dto_of(&state.store, task).await?))
 }

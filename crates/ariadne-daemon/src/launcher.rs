@@ -841,6 +841,24 @@ impl Launcher {
                 .join(task.goal_id.as_deref().map(tail).unwrap_or("tasks"))
                 .join(format!("{}-eng", tail(&task.id))),
         };
+        // A task that moved here starts its branch afresh, once (037): the
+        // tree and the branch of an earlier run on this host go first.
+        let fresh = self
+            .store
+            .task_move(&task.id)
+            .await?
+            .is_some_and(|moved| moved.fresh_branch != 0);
+        if fresh {
+            let repo_path = Path::new(&repo.path);
+            if worktree.exists() {
+                self.git.remove_worktree(repo_path, &worktree).await?;
+            }
+            self.git.prune_worktrees(repo_path).await?;
+            let remote = repo.forge.as_ref().map_or("origin", |f| f.remote.as_str());
+            self.git
+                .restart_branch(repo_path, &task.branch, remote)
+                .await?;
+        }
         if !worktree.exists() {
             let goal = self.store.task_goal(task).await?;
             let repo_path = Path::new(&repo.path);
@@ -861,6 +879,9 @@ impl Launcher {
                     .add_worktree(repo_path, &worktree, &task.branch, &repo.base_branch)
                     .await?;
             }
+        }
+        if fresh {
+            self.store.clear_fresh_branch(&task.id).await?;
         }
         self.store
             .set_task_worktree(&task.id, Some(&worktree.display().to_string()))

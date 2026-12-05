@@ -60,7 +60,7 @@ const ID_TAIL: usize = 6;
 /// Only ASCII letters and digits survive, which keeps the result a valid git
 /// ref (`git check-ref-format --branch`) whatever the title was. A title with
 /// nothing to slug falls back to `task-<tail>`.
-pub(crate) fn branch_name(title: &str, id: &str) -> String {
+pub fn branch_name(title: &str, id: &str) -> String {
     let tail = id_tail(id);
     let slug = slug(title);
     let head = if slug.is_empty() { "task" } else { &slug };
@@ -858,12 +858,26 @@ impl Store {
         // A task starting, or starting again, enters its first column; one
         // retried waits in no column until it does; every other move keeps
         // the column it is in.
+        // A task that moved here enters the column it was in on its old
+        // host once (037).
         let first_step: Option<String> =
             if to == TaskStatus::InProgress && from == TaskStatus::Ready {
-                Self::task_steps_in_tx(tx, task)
-                    .await?
-                    .first()
-                    .map(|step| step.id.clone())
+                let steps = Self::task_steps_in_tx(tx, task).await?;
+                let moved: Option<String> =
+                    sqlx::query_scalar("SELECT step FROM task_moves WHERE task_id = ?")
+                        .bind(&task.id)
+                        .fetch_optional(&mut **tx)
+                        .await?
+                        .flatten();
+                if moved.is_some() {
+                    sqlx::query("UPDATE task_moves SET step = NULL WHERE task_id = ?")
+                        .bind(&task.id)
+                        .execute(&mut **tx)
+                        .await?;
+                }
+                moved
+                    .filter(|moved| steps.iter().any(|step| &step.id == moved))
+                    .or_else(|| steps.first().map(|step| step.id.clone()))
             } else {
                 None
             };

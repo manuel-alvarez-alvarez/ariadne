@@ -266,8 +266,8 @@ fn live_session_id(agent_id: &str, sessions: &[store::AgentSession]) -> Option<S
 /// The skills beside every agent are what a task is read for: an agent is its
 /// skills, and no prompt can teach a reader to read an id.
 pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<TaskDto, StoreError> {
-    if store.source_task_reference(&task.id).await?.is_some() {
-        return super::source_tasks::project(store, &task).await;
+    if let Some(reference) = store.source_task_reference(&task.id).await? {
+        return super::source_tasks::project_reference(store, &task.id, reference).await;
     }
     let mut agents = Vec::new();
     for agent in store.list_task_agents(&task.id).await? {
@@ -350,6 +350,7 @@ pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<Task
             revision: remote.revision,
             authorized: remote.authorized_revision.is_some(),
             authorized_revision: remote.authorized_revision,
+            move_id: remote.move_id,
         });
     }
     Ok(dto)

@@ -14,6 +14,12 @@ pub struct RemoteTaskContext {
     pub request: String,
     pub revision: i64,
     pub authorized_revision: Option<i64>,
+    /// The move that made this copy, empty where no move made it (037).
+    #[sqlx(default)]
+    pub move_id: String,
+    /// The move whose revoke cancelled this copy.
+    #[sqlx(default)]
+    pub revoked_by: Option<String>,
 }
 
 pub struct NewRemoteTask {
@@ -29,6 +35,30 @@ pub struct NewRemoteTask {
     pub request: String,
     pub steps: Vec<GoalStep>,
     pub agents: Vec<NewTaskAgent>,
+    /// Where the source moved the task here (037).
+    pub moved: Option<RemoteMove>,
+}
+
+/// The move that brings a task to this worker (037).
+pub struct RemoteMove {
+    /// The move, unique for each one.
+    pub id: String,
+    /// The column the task starts on.
+    pub step: Option<String>,
+    /// The branch the task works on.
+    pub branch: String,
+}
+
+/// What a revoke did to a worker copy (037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevokeOutcome {
+    Revoked,
+    Ended,
+    Finished,
+    Newer,
+    Missing,
+    Running,
+    Changed,
 }
 
 const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, gate FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, gate FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
@@ -188,6 +218,8 @@ impl Store {
                 request: String::new(),
                 revision: 1,
                 authorized_revision: Some(1),
+                move_id: String::new(),
+                revoked_by: None,
             },
         };
         Ok(Goal {
@@ -262,20 +294,48 @@ impl Store {
     pub async fn create_remote_task(&self, mut new: NewRemoteTask) -> Result<(Task, bool)> {
         self.get_repository(&new.repo_id).await?;
         let mut tx = self.w().begin().await?;
+        // A copy that the source revoked before its create arrived is never
+        // made (037).
+        let generation = new
+            .moved
+            .as_ref()
+            .map(|m| m.id.as_str())
+            .unwrap_or_default();
+        if sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM remote_task_revocations WHERE task_id = ? AND move_id = ?)",
+        )
+        .bind(&new.id)
+        .bind(generation)
+        .fetch_one(&mut *tx)
+        .await?
+        {
+            return Err(StoreError::Conflict(
+                "the source revoked this copy of the task; it is not made".into(),
+            ));
+        }
         let prior: Option<RemoteTaskContext> =
             sqlx::query_as("SELECT * FROM remote_task_contexts WHERE task_id = ?")
                 .bind(&new.id)
                 .fetch_optional(&mut *tx)
                 .await?;
         if let Some(prior) = prior {
-            if prior.request != new.request {
-                return Err(StoreError::Conflict(
-                    "the task ID already has another creation request; edit the task instead"
-                        .into(),
-                ));
+            // A repeated delivery answers the copy. A move answers the copy it
+            // made, and replaces a copy of the same source that another move
+            // or the create made.
+            let same = match &new.moved {
+                Some(moved) => prior.move_id == moved.id,
+                None => prior.request == new.request,
+            };
+            if same {
+                drop(tx);
+                return Ok((self.get_task(&new.id).await?, false));
             }
-            drop(tx);
-            return Ok((self.get_task(&new.id).await?, false));
+            if new.moved.is_some() && prior.source_daemon_id == new.source_daemon_id {
+                return self.replace_remote_task_in_tx(tx, prior, new).await;
+            }
+            return Err(StoreError::Conflict(
+                "the task ID already has another creation request; edit the task instead".into(),
+            ));
         }
         if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?)")
             .bind(&new.id)
@@ -286,12 +346,18 @@ impl Store {
         }
         Self::check_step_staffing(&new.steps, &mut new.agents, None)?;
         let ts = now();
-        sqlx::query("INSERT INTO remote_task_contexts (task_id, source_daemon_id, source_goal_id, source_title, source_description, workflow, request) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        let move_id = new.moved.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+        let branch = match &new.moved {
+            Some(moved) => moved.branch.clone(),
+            None => crate::tasks::branch_name(&new.title, &new.id),
+        };
+        sqlx::query("INSERT INTO remote_task_contexts (task_id, source_daemon_id, source_goal_id, source_title, source_description, workflow, request, move_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&new.id).bind(&new.source_daemon_id).bind(&new.source_goal_id).bind(&new.source_title)
-            .bind(&new.source_description).bind(&new.workflow).bind(&new.request).execute(&mut *tx).await?;
+            .bind(&new.source_description).bind(&new.workflow).bind(&new.request).bind(&move_id)
+            .execute(&mut *tx).await?;
         sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, branch, created_at, updated_at) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)")
             .bind(&new.id).bind(&new.source_goal_id).bind(&new.repo_id).bind(&new.title).bind(&new.description)
-            .bind(crate::tasks::branch_name(&new.title, &new.id)).bind(&ts).bind(&ts).execute(&mut *tx).await?;
+            .bind(&branch).bind(&ts).bind(&ts).execute(&mut *tx).await?;
         if new.source_goal_id.is_empty() && !new.workflow.is_empty() {
             sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
                 .bind(&new.id)
@@ -305,13 +371,204 @@ impl Store {
                 .bind(step.skills).bind(step.ranks).bind(step.gate).execute(&mut *tx).await?;
         }
         Self::staff_agents_in_tx(&mut tx, &new.id, &new.agents).await?;
+        if let Some(moved) = &new.moved {
+            Self::record_move_in_tx(&mut tx, &new.id, moved.step.as_deref()).await?;
+        }
         tx.commit().await?;
         let task = self.get_task(&new.id).await?;
         self.publish(Change::TaskCreated(task.clone()));
         Ok((task, true))
     }
 
-    pub async fn authorize_remote_task(&self, id: &str, revision: i64) -> Result<Task> {
+    /// A task that moves back to this worker (037) replaces the copy the
+    /// worker holds of it: one that is cancelled, or one that never got
+    /// authorization. The copy keeps its transitions, and is a new draft on
+    /// new agent rows: no session of the old copy resumes, and no launch it
+    /// spent counts.
+    async fn replace_remote_task_in_tx(
+        &self,
+        mut tx: Transaction<'_, Sqlite>,
+        prior: RemoteTaskContext,
+        mut new: NewRemoteTask,
+    ) -> Result<(Task, bool)> {
+        let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", &new.id).await?;
+        let replaceable = task.status() == TaskStatus::Cancelled
+            || task.status() == TaskStatus::Pending && prior.authorized_revision.is_none();
+        if !replaceable {
+            return Err(StoreError::Conflict(format!(
+                "this worker holds a {} copy of the task; the source cancels it first",
+                task.status
+            )));
+        }
+        Self::check_step_staffing(&new.steps, &mut new.agents, None)?;
+        let ts = now();
+        let moved = new.moved.take().expect("a replacement is a move");
+        sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=? WHERE task_id=?")
+            .bind(&new.source_goal_id).bind(&new.source_title).bind(&new.source_description)
+            .bind(&new.workflow).bind(&new.request).bind(&moved.id).bind(&new.id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=? WHERE id=?")
+            .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.id)
+            .execute(&mut *tx).await?;
+        for table in ["remote_task_steps", "task_workflows", "task_auto_retries"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE task_id = ?"
+            )))
+            .bind(&new.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if new.source_goal_id.is_empty() && !new.workflow.is_empty() {
+            sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
+                .bind(&new.id)
+                .bind(&new.workflow)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for step in &new.steps {
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                .bind(&new.id).bind(step.ordinal).bind(&step.id).bind(&step.title).bind(&step.description)
+                .bind(&step.skills).bind(&step.ranks).bind(&step.gate).execute(&mut *tx).await?;
+        }
+        sqlx::query("DELETE FROM task_agents WHERE task_id = ?")
+            .bind(&new.id)
+            .execute(&mut *tx)
+            .await?;
+        Self::staff_agents_in_tx(&mut tx, &new.id, &new.agents).await?;
+        Self::record_move_in_tx(&mut tx, &new.id, moved.step.as_deref()).await?;
+        let transition = crate::TaskTransition {
+            from_step: task.step.clone(),
+            to_step: None,
+            id: new_id(),
+            task_id: new.id.clone(),
+            from_status: task.status.clone(),
+            to_status: TaskStatus::Pending.as_str().into(),
+            actor: Actor::Daemon.as_str().into(),
+            reason: Some("the source moved the task back to this host".into()),
+            created_at: ts,
+        };
+        sqlx::query("INSERT INTO task_transitions (id, task_id, from_status, to_status, actor, reason, created_at, from_step, to_step) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&transition.id).bind(&transition.task_id).bind(&transition.from_status)
+            .bind(&transition.to_status).bind(&transition.actor).bind(&transition.reason)
+            .bind(&transition.created_at).bind(&transition.from_step).bind(&transition.to_step)
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        let task = self.get_task(&new.id).await?;
+        self.publish(Change::TaskUpdated {
+            task: task.clone(),
+            transition: Some(transition),
+        });
+        Ok((task, true))
+    }
+
+    /// Revoke the copy of task `id` that move `move_id` made, for the move
+    /// `by` (037): the source owns it no more. In one write the copy is
+    /// cancelled, so it never starts after this. The same revoke again
+    /// answers `Revoked`. A copy of another move is left as it is, and so,
+    /// unless `force`, is a copy that started, has a running agent, or
+    /// changed since `updated_at`. Except for such a live copy, the copy of
+    /// `move_id` is recorded as revoked, also where it is not here, so a
+    /// create of it that arrives late makes no copy.
+    pub async fn revoke_remote_task(
+        &self,
+        id: &str,
+        move_id: &str,
+        by: &str,
+        updated_at: Option<&str>,
+        force: bool,
+    ) -> Result<RevokeOutcome> {
+        let mut tx = self.w().begin().await?;
+        let ctx: Option<RemoteTaskContext> =
+            sqlx::query_as("SELECT * FROM remote_task_contexts WHERE task_id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let outcome = match &ctx {
+            None => Some(RevokeOutcome::Missing),
+            Some(ctx) if ctx.move_id != move_id => Some(RevokeOutcome::Newer),
+            Some(_) => None,
+        };
+        if let Some(outcome) = outcome {
+            Self::record_revocation_in_tx(&mut tx, id, move_id).await?;
+            tx.commit().await?;
+            return Ok(outcome);
+        }
+        let ctx = ctx.expect("the copy is here");
+        let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", id).await?;
+        let ended = match task.status() {
+            TaskStatus::Cancelled if !by.is_empty() && ctx.revoked_by.as_deref() == Some(by) => {
+                Some(RevokeOutcome::Revoked)
+            }
+            TaskStatus::Cancelled => Some(RevokeOutcome::Ended),
+            TaskStatus::Finished => Some(RevokeOutcome::Finished),
+            _ => None,
+        };
+        if let Some(outcome) = ended {
+            Self::record_revocation_in_tx(&mut tx, id, move_id).await?;
+            tx.commit().await?;
+            return Ok(outcome);
+        }
+        if !force {
+            let live: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE task_id = ? AND status IN ('starting', 'running', 'idle'))",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if live || task.status() == TaskStatus::InProgress {
+                return Ok(RevokeOutcome::Running);
+            }
+            if updated_at.is_some_and(|at| at != task.updated_at) {
+                return Ok(RevokeOutcome::Changed);
+            }
+        }
+        let transition = Self::transition_in_tx(
+            &mut tx,
+            &task,
+            TaskStatus::Cancelled,
+            Actor::User,
+            Some("the source moved the task to another host"),
+            None,
+        )
+        .await?;
+        sqlx::query("UPDATE remote_task_contexts SET revoked_by = ? WHERE task_id = ?")
+            .bind((!by.is_empty()).then_some(by))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        Self::record_revocation_in_tx(&mut tx, id, move_id).await?;
+        tx.commit().await?;
+        self.publish(Change::TaskUpdated {
+            task: self.get_task(id).await?,
+            transition: Some(transition),
+        });
+        Ok(RevokeOutcome::Revoked)
+    }
+
+    /// Record that the source revoked the copy of task `id` that move
+    /// `move_id` made: a create of that copy makes no copy after this.
+    async fn record_revocation_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        id: &str,
+        move_id: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO remote_task_revocations (task_id, move_id) VALUES (?, ?)",
+        )
+        .bind(id)
+        .bind(move_id)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Authorize revision `revision` of the copy of task `id`. Where the
+    /// source names `move_id`, only the copy that move made gets it (037).
+    pub async fn authorize_remote_task(
+        &self,
+        id: &str,
+        revision: i64,
+        move_id: Option<&str>,
+    ) -> Result<Task> {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", id).await?;
         let ctx: RemoteTaskContext =
@@ -323,6 +580,11 @@ impl Store {
         if task.status() == TaskStatus::Cancelled {
             return Err(StoreError::Conflict(
                 "a cancelled task cannot receive authorization".into(),
+            ));
+        }
+        if move_id.is_some_and(|move_id| move_id != ctx.move_id) {
+            return Err(StoreError::Conflict(
+                "the authorization names another copy of the task".into(),
             ));
         }
         if ctx.authorized_revision == Some(revision) {

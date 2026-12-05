@@ -20,7 +20,7 @@ use ariadne_api::pull_requests::{
 use ariadne_api::sessions::SwitchSessionRequest;
 use ariadne_api::skills::{SkillDto, SkillSeat};
 use ariadne_api::tasks::{
-    AgentAssignment, CompleteStepRequest, CreateTaskRequest, FailStepRequest,
+    AgentAssignment, CompleteStepRequest, CreateTaskRequest, FailStepRequest, MoveTaskRequest,
     OpenPullRequestRequest, TransitionRequest, UpdateTaskRequest,
 };
 use ariadne_core::TaskStatus;
@@ -102,6 +102,16 @@ pub(super) struct TaskId {
 
     /// Task id, as `list_tasks` gives it.
     pub task_id: String,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) struct MoveTaskReq {
+    /// Task id, as `list_tasks` gives it.
+    pub task_id: String,
+    /// A host `name` from `list_hosts`, or `local`. Omit it to let the
+    /// daemon pick the best other host.
+    pub host: Option<String>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -880,6 +890,24 @@ impl AriadneMcp {
         }
         let task = self.post(&path, &serde_json::json!({})).await?;
         json_result(task_ack(&task))
+    }
+
+    #[tool(
+        description = "Move a pending, ready or failed task with no running agent to another host. It keeps its ticket, agents and dependencies, and its column starts again there. Returns `id`, `host` and `status`. A refusal changes nothing. A `move_pending` error: the move ends when the old host answers."
+    )]
+    async fn move_task(
+        &self,
+        Parameters(req): Parameters<MoveTaskReq>,
+    ) -> Result<CallToolResult, McpError> {
+        let path = format!("/v1/tasks/{}/move", path_segment(&req.task_id));
+        let task = self
+            .post(&path, &MoveTaskRequest { host: req.host })
+            .await?;
+        json_result(serde_json::json!({
+            "id": task["id"],
+            "host": task["host"],
+            "status": task["status"],
+        }))
     }
 
     #[tool(
@@ -2742,6 +2770,36 @@ mod tests {
     /// A host reaches the orchestrator as its name, status, sync, stats,
     /// worst pressure level and hold, in the order the daemon lists them,
     /// and `list_models` with a host asks for that host's models.
+    /// `move_task` posts the host to the move route, and answers the task's
+    /// id, its new host and its status (037).
+    #[tokio::test]
+    async fn a_moved_task_answers_its_new_host() {
+        let (endpoint, seen) = recording_daemon_answering(
+            r#"{"id": "t1", "host": "far", "status": "pending", "title": "Moved"}"#,
+        )
+        .await;
+        let answered = orchestrator_at(&endpoint)
+            .move_task(Parameters(MoveTaskReq {
+                task_id: "t1".into(),
+                host: Some("far".into()),
+            }))
+            .await
+            .expect("move the task");
+        let seen = seen.lock().expect("lock");
+        assert_eq!(seen[0].path, "/v1/tasks/t1/move");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
+            serde_json::json!({"host": "far"})
+        );
+        let ContentBlock::Text(text) = &answered.content[0] else {
+            panic!("the move came back as something other than text");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text.text).expect("json"),
+            serde_json::json!({"id": "t1", "host": "far", "status": "pending"})
+        );
+    }
+
     #[tokio::test]
     async fn the_hosts_and_the_models_of_a_host_reach_the_orchestrator() {
         const HOSTS: &str = r#"[

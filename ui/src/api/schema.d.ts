@@ -2391,6 +2391,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/remote-tasks/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the copy of a task that a move made (037): the source moved the
+         *     task to another host. A copy that has not started is cancelled in one
+         *     write, so it never starts. A later copy is left as it is, and so,
+         *     without `force`, is a copy that started or has a running agent.
+         */
+        post: operations["tasks_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/repositories": {
         parameters: {
             query?: never;
@@ -3106,6 +3128,23 @@ export interface paths {
         get: operations["tasks_diff"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move a task that has no running agent to another host. */
+        post: operations["tasks_move_task"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4055,6 +4094,11 @@ export interface components {
             section: string;
         };
         AuthorizeRemoteTaskRequest: {
+            /**
+             * @description The move that made the copy the source authorizes (037). A worker
+             *     refuses the authorization of another copy.
+             */
+            move_id?: string | null;
             /** Format: int64 */
             revision: number;
         };
@@ -4349,6 +4393,7 @@ export interface components {
         CreateRemoteTaskRequest: {
             agents: components["schemas"]["AgentAssignment"][];
             description?: string;
+            moved?: components["schemas"]["RemoteTaskMove"] | null;
             repo_id: string;
             /** @description Source identity for goal-less work. Goal work uses source_goal.daemon_id. */
             source_daemon_id?: string | null;
@@ -4357,6 +4402,7 @@ export interface components {
             workflow: components["schemas"]["TaskWorkflowContext"];
         };
         CreateRepositoryRequest: {
+            auto_merge?: boolean | null;
             /** @description Omit for the repo's currently checked-out branch. */
             base_branch?: string | null;
             /**
@@ -4372,7 +4418,6 @@ export interface components {
              */
             path: string;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
-            auto_merge?: boolean | null;
         };
         CreateSkillRequest: {
             /**
@@ -5548,6 +5593,19 @@ export interface components {
          * @enum {string}
          */
         ModelRank: "frontier" | "balanced" | "fast" | "local";
+        /**
+         * @description Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
+         *     moves to (037).
+         */
+        MoveTaskRequest: {
+            /**
+             * @description `local` for this daemon, else a `ready` host of `GET /v1/hosts`.
+             *     Omitted = the daemon places the task on the best eligible host other
+             *     than the one it is on.
+             * @example worker
+             */
+            host?: string | null;
+        };
         MuteDto: {
             created_at: string;
             id: string;
@@ -6119,6 +6177,29 @@ export interface components {
             /** @description The column of a staffed agent of the task. */
             to: string;
         };
+        /** @description How a moved task starts on its new host. */
+        RemoteTaskMove: {
+            /**
+             * @description The branch the task works on. It keeps it on every host, also after a
+             *     rename.
+             */
+            branch: string;
+            /**
+             * @description The move, unique for each one. A revoke names it, so it reaches only
+             *     the copy this move made.
+             */
+            id: string;
+            /**
+             * @description The column the task was in on its old host. It starts on this column,
+             *     not on the first one. Null = the first column.
+             */
+            step?: string | null;
+            /**
+             * @description The daemon ID of the worker the source sends the draft to. Another
+             *     worker behind the endpoint refuses it with `409` and makes no copy.
+             */
+            worker_id?: string | null;
+        };
         /** @description Explicit protocol negotiation, independent of application version. */
         RemoteTaskProtocol: {
             /** @description Negotiated optional operations. New source references require source-dependency-controls-v1. */
@@ -6131,6 +6212,8 @@ export interface components {
             body: string;
         };
         RepositoryDto: {
+            /** @default false */
+            auto_merge: boolean;
             base_branch: string;
             created_at: string;
             /**
@@ -6150,8 +6233,6 @@ export interface components {
              */
             permission_mode: components["schemas"]["PermissionMode"];
             updated_at: string;
-            /** @default false */
-            auto_merge: boolean;
         };
         ResolveRequest: {
             disposition: string;
@@ -6196,6 +6277,45 @@ export interface components {
             priority: string;
             /** @description A short title of the defect; the comment opens on `[P0] Title`. */
             title?: string;
+        };
+        /**
+         * @description What a revoke did to the copy.
+         * @enum {string}
+         */
+        RevokeOutcome: "revoked" | "ended" | "finished" | "newer" | "missing" | "running" | "changed";
+        /**
+         * @description Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns
+         *     the copy that move `move_id` made (037).
+         */
+        RevokeRemoteTaskRequest: {
+            /**
+             * @description The move that revokes the copy. The same revoke again answers
+             *     `revoked`, so a source that lost the answer can ask again.
+             */
+            by?: string;
+            /**
+             * @description Cancel the copy also where it started. Without it, a copy that
+             *     started or has a running agent is left as it is.
+             */
+            force?: boolean;
+            /** @description The move that made the copy, empty for a copy that no move made. */
+            move_id?: string;
+            /**
+             * @description The copy's `updated_at` as the source last read it. A copy that
+             *     changed since, by an edit or a new status, is left as it is.
+             */
+            updated_at?: string | null;
+            /**
+             * @description The daemon ID of the worker the source revokes the copy on. Another
+             *     worker behind the same endpoint refuses the revoke with `409`.
+             */
+            worker_id?: string | null;
+        };
+        /** @description Answer of `POST /v1/remote-tasks/{id}/revoke`. */
+        RevokeRemoteTaskResponse: {
+            outcome: components["schemas"]["RevokeOutcome"];
+            /** @description The daemon ID of the worker that answered. */
+            worker_id?: string;
         };
         RouteRequest: {
             incident_id?: string | null;
@@ -6864,6 +6984,8 @@ export interface components {
             authorized_revision?: number | null;
             /** @description Persistent daemon ID of the worker that owns execution. */
             execution_owner: string;
+            /** @description The move that made this copy, empty where no move made it (037). */
+            move_id?: string;
             /**
              * Format: int64
              * @description Draft edits advance this revision. Authorization must name this revision.
@@ -7356,6 +7478,7 @@ export interface components {
         };
         /** @description Partial update; absent fields stay unchanged. */
         UpdateRepositoryRequest: {
+            auto_merge?: boolean | null;
             base_branch?: string | null;
             /** @description Absent = unchanged. */
             default_workflow?: string | null;
@@ -7364,7 +7487,6 @@ export interface components {
             forge?: components["schemas"]["ForgeUpdate"] | null;
             path?: string | null;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
-            auto_merge?: boolean | null;
         };
         /** @description Explicit updates use the selected worker's saved SSH connection. */
         UpdateRequest: {
@@ -10215,6 +10337,37 @@ export interface operations {
             };
         };
     };
+    tasks_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeRemoteTaskRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeRemoteTaskResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     repositories_list: {
         parameters: {
             query?: never;
@@ -11654,6 +11807,65 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_move_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveTaskRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            /** @description an unknown host, or a model the host does not list */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the task cannot move, or the host is not eligible; code `move_pending` instead where the move waits for the old host's answer */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a host did not answer */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

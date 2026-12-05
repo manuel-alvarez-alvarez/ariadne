@@ -99,13 +99,15 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      `held` and `held_reason`, in the order of `GET /v1/hosts`, and no
      other field; a `null` and an empty `missing_repositories` stay, an
      exception to rule 14), `list_skills`, `finalize_plan`, `list_tasks`, `retry_task`,
-     `cancel_task`, `switch_session` (which moves a session, named by the
+     `cancel_task`, `move_task` (a `task_id` and an optional `host`, sent to
+     `POST /v1/tasks/{id}/move`; it answers the task's `id`, `host` and
+     `status`: 037 rules 135 to 142), `switch_session` (which moves a session, named by the
      `session_id` `get_task` carries beside its agent, to the model or agent
      it is given, refusing `default` as a model the way `update_task` does;
      its description says what each switch does: a switch to another agent
      starts a new session on a briefing, a handoff of the old conversation
      and a resume, and a switch on the same agent keeps the conversation),
-     `complete_goal` — the last five are what it supervises the goal with
+     `complete_goal` — the last six are what it supervises the goal with
      once the plan is under way (003) — and `post_to_session` (039).
    - **agent**: `get_task`, `complete_step`, `fail_step`, `fail_task`,
      `get_diff`, `open_pull_request` (a title and a body; the daemon runs
@@ -292,6 +294,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   with the rank of each model, under a description that names the four ranks
   and the direction of the ladder
   (`tools.rs::the_rank_of_each_model_reaches_the_orchestrator`).
+- `move_task` posts its host to the move route and answers the task's id,
+  host and status (`tools.rs::a_moved_task_answers_its_new_host`).
 - Every seat has the tools its playbook names and no others
   (`mcp.rs::every_seat_has_the_tools_its_playbook_names_and_no_others`), and
   every allowed tool is one the router actually serves
