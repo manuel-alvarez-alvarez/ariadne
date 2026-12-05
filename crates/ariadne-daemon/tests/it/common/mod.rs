@@ -517,15 +517,15 @@ impl HarnessBuilder {
         config.ai_permissions_installer = self.ai_permissions_installer;
         config.ai_permissions_serve_command = self.ai_permissions_serve_command;
         config.ai_permissions_endpoint = self.ai_permissions_endpoint;
-        config.ai_permissions_hardware = self
-            .ai_permissions_hardware
-            .or_else(|| self.nvidia_smi_bin.is_none().then(roomy_hardware));
         if let Some(python_bin) = self.python_bin {
             config.python_bin = Some(python_bin);
         }
         if let Some(nvidia_smi_bin) = self.nvidia_smi_bin {
             config.nvidia_smi_bin = Some(nvidia_smi_bin);
         }
+        config.ai_permissions_hardware = self
+            .ai_permissions_hardware
+            .or_else(|| config.nvidia_smi_bin.is_none().then(roomy_hardware));
         if let Some(gh_bin) = self.gh_bin {
             config.gh_bin = Some(gh_bin);
         }
