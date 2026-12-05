@@ -651,6 +651,8 @@ pub(crate) enum Revoke {
     Unknown,
     /// The worker refused the revoke.
     Refused(String),
+    /// Another worker behind the endpoint answered, not the named one.
+    OtherWorker(String),
 }
 
 /// How a move of a source reference ended.
@@ -698,6 +700,9 @@ pub(crate) async fn settle(
         // The worker may have revoked the copy, or kept a changed one: only
         // its answer decides.
         Revoke::Unknown => return Ok(Settled::Pending),
+        // The first revoke of the move can have revoked the copy, so only
+        // the named worker ends a move that waits.
+        Revoke::OtherWorker(_) if reference.move_waits != 0 => return Ok(Settled::Pending),
         Revoke::Unsent => format!(
             "host {host} does not answer, and its copy of the task can start; move the task \
              when the host answers"
@@ -714,7 +719,7 @@ pub(crate) async fn settle(
         Revoke::Answered(RevokeOutcome::Changed) => {
             format!("the task changed on host {host} during the move; read it again")
         }
-        Revoke::Refused(reason) => reason,
+        Revoke::Refused(reason) | Revoke::OtherWorker(reason) => reason,
     };
     end(store, reference, &move_id, &plan).await?;
     Ok(Settled::Ended(ended))
@@ -900,17 +905,25 @@ pub(crate) async fn revoke_for_move(
     match answer {
         // Only the worker that holds the copy answers for it.
         Ok(answer) if answer.worker_id == reference.worker_id => Revoke::Answered(answer.outcome),
-        Ok(answer) => Revoke::Refused(format!(
+        Ok(answer) => Revoke::OtherWorker(format!(
             "host {} answered as worker {}, not as the worker of the task; move the task when \
              its worker answers",
             reference.host, answer.worker_id
         )),
         Err(ariadne_client::ClientError::Api {
             status, message, ..
-        }) if status.is_client_error() => Revoke::Refused(format!(
-            "host {} refused to revoke its copy: {message}",
-            reference.host
-        )),
+        }) if status.is_client_error() => {
+            let reason = format!(
+                "host {} refused to revoke its copy: {message}",
+                reference.host
+            );
+            // A worker answers `409` to a revoke that names another worker.
+            if status == axum::http::StatusCode::CONFLICT {
+                Revoke::OtherWorker(reason)
+            } else {
+                Revoke::Refused(reason)
+            }
+        }
         Err(_) => Revoke::Unknown,
     }
 }

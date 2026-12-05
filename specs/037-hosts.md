@@ -1212,7 +1212,8 @@ picker, the Hosts screen and one stream per host — is spec
      `POST /v1/remote-tasks/{id}/revoke`. The revoke names the worker's daemon ID, the move
      id of the copy, the move that revokes it, and the copy's `updated_at` as the source read
      it. Another worker behind the endpoint answers `409`, and the source takes an answer
-     only from the worker it named. In one write the
+     only from the worker it named. Another worker's answer refuses the first revoke of a
+     move. It does not end a move that waits: that move waits for the named worker. In one write the
      worker cancels the copy, so the copy never starts after this, and the same revoke again
      answers the same. The worker leaves the copy as it is, and the move is refused, where the
      copy started, has a running agent, ended, or changed since that `updated_at`.
@@ -1324,6 +1325,7 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_draft_is_revoked_when_its_first_cleanup_fails`,
   `crates/ariadne-store/tests/store.rs::a_revoked_copy_of_a_moved_task_never_gets_authorization`.
   `task_moves.rs::a_refused_create_that_arrives_after_a_move_keeps_the_moved_task` proves the late refusal.
+  `task_moves.rs::another_workers_refusal_keeps_a_waiting_move` proves the other worker.
 - Rule 140: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
   `::a_far_task_moves_to_another_far_host`, `::an_edit_during_the_move_refuses_the_move`,
   `::a_goal_deleted_during_the_move_ends_it`.

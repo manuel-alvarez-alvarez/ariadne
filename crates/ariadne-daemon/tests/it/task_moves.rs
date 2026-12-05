@@ -1325,3 +1325,31 @@ async fn an_omitted_host_skips_another_name_of_the_same_worker() {
 
     assert_eq!(moved(&p.local, &mover.id, None).await.host, LOCAL_HOST);
 }
+
+/// the move waits for the worker it named.
+#[tokio::test]
+async fn another_workers_refusal_keeps_a_waiting_move() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Wrong worker", json!({"host": "far"})).await;
+    p.front.hold_after("revoke task");
+    p.front.lose_next("revoke task");
+    let wrong = async {
+        eventually(TIMEOUT, "the revoke answer waits", async || {
+            p.front.waiting() == 1
+        })
+        .await;
+        // The next revoke is answered as another worker answers it.
+        p.front.conflict_next("revoke task");
+        p.front.release();
+    };
+
+    let ((status, body), ()) =
+        tokio::join!(p.local.send(move_to(&mover.id, Some(LOCAL_HOST))), wrong);
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(String::from_utf8_lossy(&body).contains("move_pending"));
+    eventually(TIMEOUT, "the follower finishes the move", async || {
+        task(&p.local, &mover.id).await.host == LOCAL_HOST
+    })
+    .await;
+}
