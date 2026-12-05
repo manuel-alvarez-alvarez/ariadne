@@ -124,6 +124,7 @@ in the root [`AGENTS.md`](../AGENTS.md).
   no pushed range runs the areas changed since `origin/main`, committed,
   uncommitted and untracked, and no other area's), `hand-run-unchanged` (a
   hand run with nothing changed runs no command and says so),
+  `hand-run-terminal` (a hand run with terminal input starts scoped checks without waiting for input),
   `hand-run-without-main` (a hand run without `origin/main` runs every area),
   `all` (`--all` runs every area), `parallel` (the areas run at once: the
   Rust area waits for the ui area to start), `interrupt` (a stopped hook

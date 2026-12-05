@@ -453,6 +453,31 @@ case "$test_case" in
             grep -F 'No checked area changed since origin/main' "$TEST_ROOT/output"
         fi
         ;;
+    hand-run-terminal)
+        setup_repo
+        git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
+        printf 'fn added() {}\n' > "$TEST_ROOT/repo/ui/src-tauri/added.rs"
+        rm -f "$TEST_ROOT/commands"
+        python3 - <<'PYTHON'
+import os
+import pty
+import subprocess
+
+master, slave = pty.openpty()
+try:
+    root = os.environ["TEST_ROOT"]
+    with open(root + "/output", "w") as output:
+        subprocess.run(
+            [root + "/repo/.githooks/pre-push"],
+            stdin=slave, stdout=output, stderr=subprocess.STDOUT,
+            timeout=10, check=True,
+        )
+finally:
+    os.close(slave)
+    os.close(master)
+PYTHON
+        assert_push_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
+        ;;
     hand-run-untracked)
         setup_repo
         git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD

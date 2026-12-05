@@ -79,7 +79,7 @@ else
 
     had_line=0
     run_all=0
-    while read -r _ local_sha remote_ref remote_sha; do
+    while [ ! -t 0 ] && read -r _ local_sha remote_ref remote_sha; do
         [ -z "${local_sha:-}" ] && continue
         had_line=1
         if [ "$local_sha" = "$ZERO_SHA" ]; then
