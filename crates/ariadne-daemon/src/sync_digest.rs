@@ -104,7 +104,7 @@ pub(crate) fn workflow(document: &str) -> String {
 }
 
 pub(crate) fn repository(repository: &RepositoryDto) -> String {
-    of(&json!({
+    let mut value = json!({
         "default_workflow": repository.default_workflow,
         "description": repository.description.clone().unwrap_or_default(),
         "permission_mode": to_value(&repository.permission_mode),
@@ -115,7 +115,13 @@ pub(crate) fn repository(repository: &RepositoryDto) -> String {
             .forge
             .as_ref()
             .and_then(|forge| forge.poll_interval_minutes),
-    }))
+    });
+    // Present only where on, so the digest of an off setting stays what a
+    // host that predates the setting computes.
+    if repository.auto_merge {
+        value["auto_merge"] = json!(true);
+    }
+    of(&value)
 }
 
 /// The key of a learned permission on the host repository `host_repository`.
