@@ -183,3 +183,10 @@ The rules are in [the daemon link specification](../specs/041-daemon-link.md).
 - Wait for the host to clone a repository that is in `sync.missing_repositories`.
   If `sync.error` names the repository, correct the reason. A repository with
   no forge remote is not cloned: register it on the host yourself.
+- Read `sync.problems` for each push that failed and is not repaired yet, with
+  its item, its message, the time of its last failure and its attempt count.
+  `sync.next_retry_at` gives the time of the next retry, and
+  `sync.last_in_sync_at` the last time the host was `in_sync`.
+- After you correct a reason, send `POST /v1/hosts/{name}/sync` to push
+  everything to the host at once, with no wait for the next retry.
+  The rules are in [rules 143 and 144](../specs/037-hosts.md#sync-problems-and-the-sync-request).

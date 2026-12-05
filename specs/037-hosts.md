@@ -45,7 +45,8 @@ tests:
 ## Scope
 
 In: database host connections, their validation, the
-`GET /v1/hosts` route, the `POST /v1/hosts/{name}/reconnect` route,
+`GET /v1/hosts` route, the `POST /v1/hosts/{name}/reconnect` route, the
+`POST /v1/hosts/{name}/sync` route,
 `HostDto`, the `host_updated` event, `ssh_bin`, the
 SSH forward the daemon keeps for each `ssh://` host, the push of the local
 catalogs and settings to each host, and the query routes under
@@ -221,8 +222,9 @@ picker, the Hosts screen and one stream per host — is spec
 22. `sync` is `state` (`in_sync`, `pending`, `pending_restart`, `failed`), `error` (string or
     null) and `missing_repositories` (`MissingRepositoryDto[]`: the local
     repository's `id`, and `forge`, its `owner/repo`, or null for a
-    repository with no forge) and `skipped_permissions` (rule 27). `local`
-    is always `in_sync` with an empty list and no skipped permission. A
+    repository with no forge), `skipped_permissions` (rule 27), `problems`,
+    `last_in_sync_at` and `next_retry_at` (rule 143). `local` is always
+    `in_sync` with empty lists, no skipped permission and null times. A
     configured host starts `pending`.
 23. When a host becomes `ready`, the daemon pushes, in order: every skill
     (`PUT /v1/skills/{name}`, else `POST /v1/skills` on a 404), every workflow
@@ -250,8 +252,8 @@ picker, the Hosts screen and one stream per host — is spec
     A later push of the same item ends its failed push, both when it is
     queued and when it runs, so no retry writes an older version over a
     newer one. When the host leaves `ready`, the tries stop and the host is
-    `pending` with a null `error`. Its next `ready` starts the push of rule
-    23 again. Queued or interrupted deletions remain pending across recovery.
+    `pending` with a null `error`. Its `problems` stay (rule 143). Its next
+    `ready` starts the push of rule 23 again. Queued or interrupted deletions remain pending across recovery.
     A later change of the same item supersedes its pending deletion.
 26. A local repository matches a host repository on the same forge
     repository (kind, host, owner, name). One on the same base branch is
@@ -344,7 +346,8 @@ picker, the Hosts screen and one stream per host — is spec
     Complete transfers remain mandatory and retries recover when the daemon is upgraded.
 44. Escaping symbolic links fail that skill push and name the offending path.
     Other skills continue. Failed staging or replacement preserves recoverable previous worker contents.
-    Explicit Markdown local-file links outside the skill directory produce warnings in `sync.error`.
+    Explicit Markdown local-file links outside the skill directory produce warnings in `sync.error`,
+    and each warning is a problem of kind `warning` (rule 143).
     Such warnings leave successful transfers `in_sync`; web links produce no warning.
     External files are not transferred. Prose and shell examples are not dependency detection inputs.
 
@@ -1265,8 +1268,60 @@ picker, the Hosts screen and one stream per host — is spec
      spec 009 rule 51.
 142. The orchestrator seat has the MCP tool `move_task` (spec 013).
 
+### Sync problems and the sync request
+
+143. `sync.problems` lists each push that failed and that no push has
+     repaired yet, not only the last one, in the order they first failed.
+     Each problem has `kind`, `item`, `message`, `at` and `attempts`:
+     - `kind` is `failure`.
+     - `item` is the prefix of the reason, before the first `: `, for
+       example `skill coding` or `repository owner/name`. A reason with no
+       prefix takes the item of its push, and the whole reason is the
+       message.
+     - `message` is the reason after the prefix.
+     - `at` is the RFC 3339 time of the last failure of the item.
+     - `attempts` counts the failed pushes of the item since it last landed.
+     A push of the item that lands removes its problem, and so does a push of
+     the repositories for each repository it covers. The next `host_updated`
+     carries the shorter list. When the host is `in_sync`, no failure is left.
+     The problems stay when the host leaves `ready` (rule 25), until a push
+     repairs them. While the host is `in_sync` or `pending_restart`, each
+     skill warning of rule 44 is a problem too: `kind` `warning`, `item`
+     `skill NAME`, the warning as `message`, the time the warning appeared as
+     `at`, and `attempts` 0. `last_in_sync_at` is the RFC 3339 time of the
+     last change of `state` to `in_sync`, or null where none occurred. It
+     stays when the host leaves `ready`. `next_retry_at` is the RFC 3339 time
+     of the next retry of rule 25 while `state` is `failed`, else null.
+     `error` keeps its value of rule 25, so `ariadne host ls` and the MCP tool
+     `list_hosts` do not change.
+144. `POST /v1/hosts/{name}/sync` takes no body. For a `ready` host it stops
+     the push under way, starts the push of rule 23 at once and puts the
+     wait of rule 25 back to `host_sync_retry`. It answers `202` with the
+     `HostDto` once that push has started. The name `local` answers `400`,
+     an unknown name `404`, and a host that is not `ready` answers `409` with
+     the code `host_not_ready` and a message that names its status, each in
+     the error envelope. A sync makes no change to `problems`: a push of the
+     item repairs it as rule 143 states. The OpenAPI document carries the
+     route.
+
 ## Acceptance criteria
 
+- Rule 143, every failure with its item, message, time and attempts, the
+  repair in the next `host_updated`, `error` unchanged and the two times
+  (`host_sync.rs::every_failed_push_is_a_problem_until_a_push_repairs_it`).
+- Rule 143, the problems of a host that leaves `ready`
+  (`host_sync.rs::the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them`).
+- Rule 143, a skill warning as a problem
+  (`host_sync.rs::external_markdown_links_warn_without_copying_external_files`).
+- Rule 144, the push at once
+  (`host_sync.rs::a_sync_request_pushes_everything_at_once`).
+- Rule 144, the backoff reset
+  (`host_sync.rs::a_sync_request_resets_the_retry_backoff`).
+- Rule 144, the refusals
+  (`host_sync.rs::the_sync_route_refuses_local_an_unknown_host_and_one_not_ready`).
+- Rules 143 and 144, the OpenAPI document
+  (`host_sync.rs::openapi_carries_the_sync_route_and_the_problems`,
+  `hosts.rs::openapi_carries_the_route_the_dto_and_the_event`).
 - Rule 90: `crates/ariadne-cli/src/commands/mcp/tools.rs::the_hosts_and_the_models_of_a_host_reach_the_orchestrator`
   proves the fields and the order, and `mcp.rs::every_seat_has_the_tools_its_playbook_names_and_no_others` proves the seat.
   `crates/ariadne-store/src/skill_tests/operate.rs::the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon` proves the supplement text.

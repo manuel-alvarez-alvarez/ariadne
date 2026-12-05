@@ -1,7 +1,7 @@
-//! The host list and the reconnect of one host (037).
+//! The host list, and the reconnect and the sync of one host (037).
 use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
-use crate::hosts::{DiscardError, ReconnectError, SkipError};
+use crate::hosts::{DiscardError, ReconnectError, SkipError, SyncRequestError};
 use ariadne_api::hosts::HostDto;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -91,6 +91,41 @@ pub(super) async fn reconnect(
             StatusCode::NOT_FOUND,
             "not_found",
             format!("unknown host {name}"),
+        )),
+    }
+}
+
+/// Start the push of everything to one `ready` host now, and reset the wait
+/// of its retries. Answers the host once the push has started.
+#[utoipa::path(post, path = "/v1/hosts/{name}/sync", tag = "hosts",
+    params(("name" = String, Path, description = "host name; not `local`")),
+    responses(
+        (status = 202, body = HostDto),
+        (status = 400, description = "the name is `local`"),
+        (status = 404, description = "no configured host has the name"),
+        (status = 409, description = "the host is not ready; the message names its status"),
+    ))]
+pub(super) async fn sync(
+    State(s): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<(StatusCode, Json<HostDto>)> {
+    match s.hosts.sync_now(&name).await {
+        Ok(host) => Ok((StatusCode::ACCEPTED, Json(host))),
+        Err(SyncRequestError::Local) => Err(ApiError::bad_request(
+            "local is this daemon: there is nothing to sync",
+        )),
+        Err(SyncRequestError::Unknown) => Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("unknown host {name}"),
+        )),
+        Err(SyncRequestError::NotReady(status)) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "host_not_ready",
+            format!(
+                "host {name} is {}: a sync needs a ready host",
+                format!("{status:?}").to_lowercase()
+            ),
         )),
     }
 }

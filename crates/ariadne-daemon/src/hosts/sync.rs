@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use ariadne_api::dashboards::{CreateDashboardRequest, DashboardDto, UpdateDashboardRequest};
 use ariadne_api::hosts::{
-    ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncDigestDto, SyncState,
+    ConfigSyncDto, HostLimitsDto, MissingRepositoryDto, PortableConfigDto, SyncDigestDto,
+    SyncProblemDto, SyncProblemKind, SyncState,
 };
 use ariadne_api::models::{SyncModelEntry, SyncModelsRequest};
 use ariadne_api::permissions::{
@@ -36,12 +37,13 @@ use ariadne_core::models::ModelRank;
 use axum::http::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tracing::warn;
 
-use super::Inner;
 use super::clone::{known_host_entries, ssh_host};
 use super::scan::Change;
+use super::{Inner, Reconnect};
 use crate::bus::BusEvent;
 use crate::http::convert::{
     dashboard_dto, learned_permission_dto, repository_dto, skill_dto, workflow_dto,
@@ -169,6 +171,29 @@ impl Push {
         )
     }
 
+    /// The item of a reason that names none.
+    fn label(&self) -> String {
+        match self {
+            Push::All => "full push".into(),
+            Push::Drift(_) => "sync digest".into(),
+            Push::Skill(skill) => format!("skill {}", skill.name),
+            Push::SkillDeleted(name) => format!("skill {name}"),
+            Push::Workflow(workflow) => format!("workflow {}", workflow.name),
+            Push::WorkflowDeleted(name) => format!("workflow {name}"),
+            Push::Repositories(_) => "repositories".into(),
+            Push::Repository(id) => format!("repository {id}"),
+            Push::Learned(row) | Push::LearnedDeleted(row) => {
+                format!("learned permission {}", row.id)
+            }
+            Push::Ai(_) => "AI permission settings".into(),
+            Push::Config => "daemon configuration".into(),
+            Push::Models | Push::ModelEntries(_) => "model settings".into(),
+            Push::Dashboard(dashboard) => format!("dashboard {}", dashboard.name),
+            Push::DashboardDeleted(name) => format!("dashboard {name}"),
+            Push::Tunnel(_) => "tunnel switch".into(),
+        }
+    }
+
     fn item(&self) -> Item<'_> {
         match self {
             Push::All => Item::All,
@@ -220,6 +245,7 @@ pub(super) async fn run(
     index: usize,
     mut events: broadcast::Receiver<BusEvent>,
     mut changes: broadcast::Receiver<Change>,
+    mut requests: mpsc::UnboundedReceiver<Reconnect>,
 ) {
     let mut ready = inner.ready[index].subscribe();
     let base = inner.timeouts.host_sync_retry;
@@ -234,6 +260,8 @@ pub(super) async fn run(
         pending_deletions: Vec::new(),
         verify: false,
         after_drift: false,
+        problems: Vec::new(),
+        next_retry_at: None,
     };
     loop {
         // Until the host is ready, a change waits for the push of
@@ -244,6 +272,8 @@ pub(super) async fn run(
             }
             tokio::select! {
                 changed = ready.changed() => if changed.is_err() { return },
+                // The host is not `ready`: there is nothing to push now.
+                Some(done) = requests.recv() => { let _ = done.send(()); }
                 event = events.recv() => match event {
                     Ok(event) => pushes.enqueue(&event.event),
                     Err(RecvError::Lagged(_)) => pushes.enqueue_all(),
@@ -272,6 +302,10 @@ pub(super) async fn run(
         let mut backoff = base;
         // When the failed pushes are next tried; `None` while none failed.
         let mut retry_at: Option<Instant> = None;
+        pushes.next_retry_at = None;
+        // A sync asked on `requests`: answered once the push of everything
+        // starts again.
+        let mut requested: Option<Reconnect> = None;
         'ready: loop {
             if ready.has_changed().unwrap_or(true) {
                 break 'ready;
@@ -303,6 +337,10 @@ pub(super) async fn run(
                 tokio::select! {
                     biased;
                     _ = ready.changed() => break 'ready,
+                    Some(done) = requests.recv() => {
+                        requested = Some(done);
+                        break 'ready;
+                    }
                     () = pushes.run(&mut pusher, push) => {}
                 }
                 if pushes.failed.is_empty() {
@@ -311,6 +349,7 @@ pub(super) async fn run(
                 } else if retry_at.is_none() {
                     retry_at = Some(Instant::now() + backoff);
                 }
+                pushes.next_retry_at = retry_at.map(wall_time);
                 pushes.show(&inner, index, &pusher.warnings, pusher.pending_restart);
                 continue;
             }
@@ -321,13 +360,24 @@ pub(super) async fn run(
                     tokio::select! {
                         biased;
                         _ = ready.changed() => break 'ready,
+                        Some(done) = requests.recv() => {
+                            requested = Some(done);
+                            break 'ready;
+                        }
                         () = pushes.retry(&mut pusher) => {}
                     }
                     backoff = (backoff * 2).min(BACKOFF_CAP);
                     retry_at = (!pushes.failed.is_empty()).then(|| Instant::now() + backoff);
+                    pushes.next_retry_at = retry_at.map(wall_time);
                     if pushes.failed.is_empty() {
                         backoff = base;
                     }
+                }
+                // A sync asked now: the push of everything starts again, with
+                // the first wait of the backoff (037).
+                Some(done) = requests.recv() => {
+                    requested = Some(done);
+                    break 'ready;
                 }
                 () = sleep_until(pusher.next_digest.unwrap_or(far)), if pusher.next_digest.is_some() => {
                     pusher.next_digest = None;
@@ -353,13 +403,42 @@ pub(super) async fn run(
         if pusher.models_known {
             models_sent = Some(pusher.models_sent.clone());
         }
-        // The host left `ready`: what is left waits for the next push of
-        // everything.
+        // The host left `ready`, or a sync was asked: what is left waits for
+        // the next push of everything. The problems stay until a push repairs
+        // them.
+        pushes.next_retry_at = None;
         inner.set_sync(index, |sync| {
             sync.state = SyncState::Pending;
             sync.error = None;
+            sync.next_retry_at = None;
         });
+        if let Some(done) = requested {
+            let _ = done.send(());
+        }
     }
+}
+
+/// The time now, as RFC 3339.
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// The wall time of the instant `at`, as RFC 3339.
+fn wall_time(at: Instant) -> String {
+    let wait = chrono::Duration::from_std(at.saturating_duration_since(Instant::now()))
+        .unwrap_or_default();
+    (chrono::Utc::now() + wait).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// A push that failed and that no push has repaired yet.
+struct Problem {
+    /// The last push of the item that failed.
+    push: Push,
+    item: String,
+    message: String,
+    /// When it last failed, as RFC 3339.
+    at: String,
+    attempts: u32,
 }
 
 /// What is left to push to a `ready` host.
@@ -380,6 +459,11 @@ struct Pushes {
     /// differs it pushes nothing: the next timed read does. So a host that
     /// never agrees is written once for each interval, not in a loop.
     after_drift: bool,
+    /// Each failed push that no push has repaired yet, in the order they
+    /// first failed. They outlive a recovery.
+    problems: Vec<Problem>,
+    /// When the failed pushes are next tried, as RFC 3339.
+    next_retry_at: Option<String>,
 }
 
 impl Pushes {
@@ -457,6 +541,7 @@ impl Pushes {
             self.after_drift = false;
             match pusher.everything().await {
                 Ok(items) => {
+                    self.repair(&push);
                     for item in items.into_iter().rev() {
                         self.supersede(&item);
                         self.queue.push_front(item);
@@ -473,6 +558,7 @@ impl Pushes {
             }
             match pusher.drift().await {
                 Ok(mut items) => {
+                    self.repair(&push);
                     // A change of the bus that is queued is about to push
                     // the same item.
                     for queued in &self.queue {
@@ -559,6 +645,9 @@ impl Pushes {
         if result.is_ok() && !restart_read && pusher.digest.supported() {
             self.verify = true;
         }
+        if result.is_ok() {
+            self.repair(&push);
+        }
         match result {
             Ok(()) if push.is_deletion() => self
                 .pending_deletions
@@ -583,7 +672,49 @@ impl Pushes {
     fn fail(&mut self, pusher: &Pusher<'_>, push: Push, error: String) {
         warn!(host = %pusher.inner.cfg.hosts[pusher.index].0, %error, "host sync failed");
         self.supersede(&push);
+        // The item is the prefix of the reason, else the push's own.
+        let (item, message) = match error.split_once(": ") {
+            Some((item, message)) => (item.to_string(), message.to_string()),
+            None => (push.label(), error.clone()),
+        };
+        match self
+            .problems
+            .iter_mut()
+            .find(|problem| problem.push.item() == push.item())
+        {
+            Some(problem) => {
+                problem.push = push.clone();
+                problem.item = item;
+                problem.message = message;
+                problem.at = now();
+                problem.attempts += 1;
+            }
+            None => self.problems.push(Problem {
+                push: push.clone(),
+                item,
+                message,
+                at: now(),
+                attempts: 1,
+            }),
+        }
         self.failed.push((push, error));
+    }
+
+    /// Drop the problems that the landed push `push` repairs: its item's,
+    /// and those of each repository a push of the repositories covers.
+    fn repair(&mut self, push: &Push) {
+        let item = push.item();
+        self.problems.retain(|problem| {
+            let covered = match (push, &problem.push) {
+                (Push::Repositories(Scope::All), Push::Repository(_)) => true,
+                (Push::Repositories(Scope::Moved(id)), Push::Repository(other)) => id == other,
+                (Push::Repositories(Scope::Ids(ids)), Push::Repository(other)) => {
+                    ids.contains(other)
+                }
+                _ => false,
+            };
+            problem.push.item() != item && !covered
+        });
     }
 
     /// Try each failed push again, on its own and in the order they failed.
@@ -594,14 +725,17 @@ impl Pushes {
     }
 
     /// Publish where the sync stands: `failed` while any push has failed,
-    /// else `pending` while one waits, else `in_sync`.
+    /// else `pending` while one waits, else `in_sync`. Each unrepaired
+    /// failure is a problem, and so is each skill warning of a host whose
+    /// every push landed.
     fn show(
-        &self,
+        &mut self,
         inner: &Inner,
         index: usize,
-        warnings: &HashMap<String, Vec<String>>,
+        warnings: &HashMap<String, (String, Vec<String>)>,
         pending_restart: bool,
     ) {
+        let mut warned = Vec::new();
         let (state, error) = match self.failed.last() {
             Some((_, error)) => (SyncState::Failed, Some(error.clone())),
             None if self.queue.iter().all(|push| {
@@ -611,13 +745,28 @@ impl Pushes {
             }) && !self.verify
                 && (!self.after_drift || pending_restart) =>
             {
+                // Every push landed: no failure is left to repair.
+                self.problems.clear();
                 let mut messages: Vec<_> = warnings
                     .iter()
-                    .flat_map(|(name, rows)| {
+                    .flat_map(|(name, (_, rows))| {
                         rows.iter().map(move |row| format!("skill {name}: {row}"))
                     })
                     .collect();
                 messages.sort();
+                warned = warnings
+                    .iter()
+                    .flat_map(|(name, (at, rows))| {
+                        rows.iter().map(move |row| SyncProblemDto {
+                            kind: SyncProblemKind::Warning,
+                            item: format!("skill {name}"),
+                            message: row.clone(),
+                            at: at.clone(),
+                            attempts: 0,
+                        })
+                    })
+                    .collect();
+                warned.sort_by(|a, b| (&a.item, &a.message).cmp(&(&b.item, &b.message)));
                 (
                     if pending_restart {
                         SyncState::PendingRestart
@@ -629,9 +778,29 @@ impl Pushes {
             }
             None => (SyncState::Pending, None),
         };
+        let mut problems: Vec<SyncProblemDto> = self
+            .problems
+            .iter()
+            .map(|problem| SyncProblemDto {
+                kind: SyncProblemKind::Failure,
+                item: problem.item.clone(),
+                message: problem.message.clone(),
+                at: problem.at.clone(),
+                attempts: problem.attempts,
+            })
+            .collect();
+        problems.extend(warned);
+        let next_retry_at = (state == SyncState::Failed)
+            .then(|| self.next_retry_at.clone())
+            .flatten();
         inner.set_sync(index, |sync| {
+            if state == SyncState::InSync && sync.state != SyncState::InSync {
+                sync.last_in_sync_at = Some(now());
+            }
             sync.state = state;
             sync.error = error;
+            sync.problems = problems;
+            sync.next_retry_at = next_retry_at;
         });
     }
 }
@@ -698,7 +867,9 @@ struct Pusher<'a> {
     pair_keys: HashMap<String, PairKey>,
     /// The host repositories as the last read or push left them, by id.
     remotes: HashMap<String, RepositoryDto>,
-    warnings: HashMap<String, Vec<String>>,
+    /// The warnings of each skill the host took, with when they first
+    /// appeared, as RFC 3339.
+    warnings: HashMap<String, (String, Vec<String>)>,
     digest: Digest,
     /// When the digest is next read, while the host has one.
     next_digest: Option<Instant>,
@@ -1275,10 +1446,12 @@ impl Pusher<'_> {
         if latest != files || current.document_text() != skill.document {
             return Err(format!("skill {} changed during transfer", skill.name));
         }
-        self.warnings.insert(
-            skill.name.clone(),
-            crate::skill_bundle::warnings(&root, &skill.document, &files),
-        );
+        let rows = crate::skill_bundle::warnings(&root, &skill.document, &files);
+        let at = match self.warnings.get(&skill.name) {
+            Some((at, old)) if *old == rows => at.clone(),
+            _ => now(),
+        };
+        self.warnings.insert(skill.name.clone(), (at, rows));
         Ok(())
     }
 
