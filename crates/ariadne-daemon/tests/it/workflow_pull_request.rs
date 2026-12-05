@@ -826,6 +826,8 @@ async fn auto_merge_refusal_is_visible_and_does_not_repeat() {
             .iter()
             .any(|a| a == "headline=feat: ship it")
     );
+    // GitHub arms the head whose checks passed, and no later one.
+    assert!(mutations[0].args.iter().any(|a| a == "head=abc"));
     assert!(h.store.get_task(&task.id).await.unwrap().status() != TaskStatus::Finished);
     assert!(!h.store.claim_auto_merge(&id).await.unwrap());
 }
@@ -851,14 +853,14 @@ async fn github_accepts_auto_merge_only_with_a_confirmed_mutation() {
         ariadne_daemon::forge::ForgeClient::new(&cfg, ariadne_core::ForgeKind::Github);
     assert_eq!(
         github
-            .enable_auto_merge("github.com/acme/widgets", 1, "feat: ship it")
+            .enable_auto_merge("github.com/acme/widgets", 1, "feat: ship it", "abc")
             .await,
         Ok(())
     );
     // A title outside the commit conventions never reaches GitHub.
     assert!(
         github
-            .enable_auto_merge("github.com/acme/widgets", 1, "Update widgets")
+            .enable_auto_merge("github.com/acme/widgets", 1, "Update widgets", "abc")
             .await
             .is_err()
     );

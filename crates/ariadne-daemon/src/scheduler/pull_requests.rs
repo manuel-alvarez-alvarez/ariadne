@@ -302,7 +302,7 @@ impl super::Scheduler {
             integration.host, integration.owner, integration.name
         );
         if let Err(error) = github
-            .enable_auto_merge(&slug, row.number, &read.pull.title)
+            .enable_auto_merge(&slug, row.number, &read.pull.title, &read.pull.head_sha)
             .await
         {
             let keeper = self.keeper_of(&task).await?;

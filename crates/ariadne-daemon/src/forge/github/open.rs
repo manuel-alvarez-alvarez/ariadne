@@ -27,12 +27,15 @@ impl Github {
 }
 
 impl Github {
-    /// Ask GitHub to squash the request when its rules permit the merge.
+    /// Ask GitHub to squash the request when its rules permit the merge. GitHub
+    /// refuses the call if the head is no longer `head_sha`, the head whose
+    /// checks passed.
     pub async fn enable_auto_merge(
         &self,
         repo: &str,
         number: i64,
         title: &str,
+        head_sha: &str,
     ) -> Result<(), String> {
         if !is_conventional_subject(title) {
             return Err(format!(
@@ -54,8 +57,8 @@ impl Github {
             .as_str()
             .ok_or("the request has no node id")?;
         let output = self.cli.answer(&["api", "graphql", "--hostname", host, "-f",
-            "query=mutation($id: ID!, $headline: String!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH, commitHeadline: $headline}) { pullRequest { id } } }",
-            "-f", &format!("id={id}"), "-f", &format!("headline={title}")]).await?;
+            "query=mutation($id: ID!, $headline: String!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH, commitHeadline: $headline, expectedHeadOid: $head}) { pullRequest { id } } }",
+            "-f", &format!("id={id}"), "-f", &format!("headline={title}"), "-f", &format!("head={head_sha}")]).await?;
         let value: serde_json::Value = serde_json::from_str(&output).map_err(|e| e.to_string())?;
         if value["data"]["enablePullRequestAutoMerge"]["pullRequest"]["id"].as_str() != Some(id) {
             return Err(format!("GitHub refused auto-merge: {output}"));
