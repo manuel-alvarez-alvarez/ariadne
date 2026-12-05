@@ -1284,3 +1284,44 @@ async fn a_refused_create_that_arrives_after_a_move_keeps_the_moved_task() {
     assert_eq!(task(&p.local, &id).await.host, "far2");
     assert_eq!(task(&far2, &id).await.status, TaskStatus::Pending);
 }
+
+/// first: a worker without `task-moves-v1`.
+#[tokio::test]
+async fn an_omitted_host_skips_a_worker_without_task_moves() {
+    let (p, goal) = setup().await;
+    let (far2, front) = add_far2(&p).await;
+    let mut protocol: Value = far2.get("/v1/remote-tasks/protocol").await;
+    protocol["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|c| c != ariadne_api::tasks::TASK_MOVES);
+    *front.protocol_override.lock().unwrap() = Some(protocol);
+    create(&p, &goal, "Filler", json!({"host": "far"})).await;
+    let mover = create(&p, &goal, "Skips old", json!({"host": LOCAL_HOST})).await;
+
+    assert_eq!(moved(&p.local, &mover.id, None).await.host, "far");
+}
+
+/// first.
+#[tokio::test]
+async fn an_omitted_host_skips_another_name_of_the_same_worker() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Skips alias", json!({"host": "far"})).await;
+    create(&p, &goal, "Filler", json!({"host": LOCAL_HOST})).await;
+    let _: HostDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/hosts",
+                json!({"name": "alias", "endpoint": format!("http://{}", p.address)}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the host alias is ready", async || {
+        host(&p.local, "alias").await.status == HostStatus::Ready
+    })
+    .await;
+
+    assert_eq!(moved(&p.local, &mover.id, None).await.host, LOCAL_HOST);
+}

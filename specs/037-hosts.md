@@ -1175,7 +1175,9 @@ picker, the Hosts screen and one stream per host — is spec
 
 135. `POST /v1/tasks/{id}/move` with `MoveTaskRequest { host }` moves a task to another
      host and answers its `TaskDto`. `host` is `local` or a host name. An omitted `host`
-     calls `place_task` (rule 134) with the task's current host left out. The orchestrator
+     calls `place_task` (rule 134) with the task's current host left out. A far host that it
+     gives can lack `task-moves-v1`, or be another name of the task's worker. The daemon then
+     leaves that host out too, and calls `place_task` again. The orchestrator
      and the user can move a task. An orchestrator session moves only a task of its own goal.
      Moves and placements run one at a time, and each move reads the task under that lock.
 136. A task moves only where it has no running agent session, and only in the status
@@ -1291,6 +1293,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 134: `placement.rs::placement_leaves_out_the_excluded_hosts`.
 - Rule 135: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
   `::an_omitted_host_places_the_task_on_another_host`.
+  `task_moves.rs::an_omitted_host_skips_a_worker_without_task_moves` and
+  `::an_omitted_host_skips_another_name_of_the_same_worker` prove the hosts that placement skips.
 - Rule 136: `task_moves.rs::a_task_in_another_status_cannot_move`,
   `::a_ready_task_that_waits_on_a_held_host_moves`,
   `::a_move_to_another_name_of_the_same_worker_is_refused`.

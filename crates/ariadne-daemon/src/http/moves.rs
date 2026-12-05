@@ -19,7 +19,7 @@ use axum::http::HeaderMap;
 
 use ariadne_api::tasks::{
     AgentAssignment, CreateRemoteTaskRequest, LOCAL_HOST, MoveTaskRequest, RemoteTaskMove,
-    RevokeOutcome, SourceGoalReference, TaskDto, TaskWorkflowContext,
+    RemoteTaskProtocol, RevokeOutcome, SourceGoalReference, TaskDto, TaskWorkflowContext,
 };
 use ariadne_api::workflows::WorkflowStepDto;
 use ariadne_client::Client;
@@ -102,7 +102,10 @@ async fn run(
             check_host(&state, host, &repo, &models, ctx.actor != Actor::User).await?;
             host.to_string()
         }
-        None => placed(&state, &repo, &models, goal.is_none(), &dto.host).await?,
+        None => {
+            let worker = reference.as_ref().map(|r| r.worker_id.as_str());
+            placed(&state, &repo, &models, goal.is_none(), &dto.host, worker).await?
+        }
     };
     // A create that its worker has not acknowledged has no branch in the
     // cache yet: the worker names it as every create does.
@@ -371,27 +374,67 @@ fn assignments(
         .collect())
 }
 
-/// The best eligible host other than `from` (037).
+/// The best eligible host other than `from` that can take the move from
+/// `current`, the worker the task is on (037).
 async fn placed(
     state: &AppState,
     repo: &Repository,
     models: &[String],
     goal_less: bool,
     from: &str,
+    current: Option<&str>,
 ) -> ApiResult<String> {
-    match super::placement::place_task(state, repo, models, goal_less, &[from.to_string()]).await? {
-        Ok(host) => Ok(host),
-        Err(refusals) => {
-            let reasons: Vec<String> = refusals
-                .into_iter()
-                .map(|r| format!("{}: {}", r.host, r.reason))
-                .collect();
-            Err(ApiError::conflict(format!(
-                "no other host is eligible for this task. {}",
-                reasons.join(". ")
-            )))
+    let mut exclude = vec![from.to_string()];
+    let mut reasons = Vec::new();
+    loop {
+        let place = super::placement::place_task(state, repo, models, goal_less, &exclude);
+        match place.await? {
+            Ok(host) if host == LOCAL_HOST => return Ok(host),
+            Ok(host) => match target(state, &host, goal_less, current).await {
+                Ok(_) => return Ok(host),
+                Err(error) => {
+                    reasons.push(format!("{host}: {}", error.body.error.message));
+                    exclude.push(host);
+                }
+            },
+            Err(refusals) => {
+                reasons.extend(
+                    refusals
+                        .into_iter()
+                        .map(|r| format!("{}: {}", r.host, r.reason)),
+                );
+                return Err(ApiError::conflict(format!(
+                    "no other host is eligible for this task. {}",
+                    reasons.join(". ")
+                )));
+            }
         }
     }
+}
+
+/// The client and the protocol of the far `host` that a move sends a draft
+/// to. Refused where it does not take moved tasks, or where its worker is
+/// `current`, the worker the task is on.
+async fn target(
+    state: &AppState,
+    host: &str,
+    goal_less: bool,
+    current: Option<&str>,
+) -> ApiResult<(Client, RemoteTaskProtocol)> {
+    let client = far_client(state, host)?;
+    let protocol = super::source_tasks::worker_protocol(state, host, &client, goal_less).await?;
+    if !takes_moves(&protocol) {
+        return Err(ApiError::conflict(format!(
+            "upgrade Ariadne on host {host}: {} is required",
+            ariadne_api::tasks::TASK_MOVES
+        )));
+    }
+    if current == Some(protocol.daemon_id.as_str()) {
+        return Err(ApiError::conflict(format!(
+            "host {host} is the worker the task is on already"
+        )));
+    }
+    Ok((client, protocol))
 }
 
 /// The worker draft of the task, as a move sends it.
@@ -464,21 +507,7 @@ async fn send(
     current: Option<&str>,
     start: &Start,
 ) -> ApiResult<Draft> {
-    let client = far_client(state, host)?;
-    let protocol =
-        super::source_tasks::worker_protocol(state, host, &client, request.source_goal.is_none())
-            .await?;
-    if !takes_moves(&protocol) {
-        return Err(ApiError::conflict(format!(
-            "upgrade Ariadne on host {host}: {} is required",
-            ariadne_api::tasks::TASK_MOVES
-        )));
-    }
-    if current == Some(protocol.daemon_id.as_str()) {
-        return Err(ApiError::conflict(format!(
-            "host {host} is the worker the task is on already"
-        )));
-    }
+    let (client, protocol) = target(state, host, request.source_goal.is_none(), current).await?;
     let local = state
         .store
         .list_repositories()
