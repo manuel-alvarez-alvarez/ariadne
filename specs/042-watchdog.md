@@ -1150,7 +1150,8 @@ Each test that is not built is marked `(unbuilt)`
 ### Task 9c: Mute tool
 
 - Rules 42, 97 and 98: `watchdog_actions.rs::the_watchdog_mcp_mute_and_user_clear_restore_generic_capture`
-  invokes the shipped watchdog MCP seat against one daemon, checks suppression,
+  builds the current CLI through Nextest setup, invokes its watchdog MCP seat
+  against one daemon, checks suppression,
   clears through its user route, and checks restored generic capture.
 
 - Rules 97 and 98: `watchdog_actions.rs::a_log_mute_closes_without_changing_disposition_and_clear_restores_capture`, `watchdog_actions.rs::mute_refuses_other_callers_unknown_and_typed_locations_and_duplicates`, `watchdog_actions.rs::mute_limit_counts_ten_successful_calls_per_daemon_hour`,

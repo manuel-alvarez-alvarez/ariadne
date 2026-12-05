@@ -891,8 +891,7 @@ async fn mute_limit_counts_ten_successful_calls_per_daemon_hour() {
     }
 }
 
-/// Uses the shipped CLI beside the test binary; build it with
-/// `cargo build -p ariadne-cli --bin ariadne` before this module.
+/// Nextest builds the current CLI and supplies its path before this test.
 #[tokio::test]
 async fn the_watchdog_mcp_mute_and_user_clear_restore_generic_capture() {
     use super::common::{TIMEOUT, eventually};
@@ -940,17 +939,8 @@ async fn the_watchdog_mcp_mute_and_user_clear_restore_generic_capture() {
     let _server = Server(tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     }));
-    let binary = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join(format!("ariadne{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        binary.is_file(),
-        "Build the CLI with cargo build -p ariadne-cli --bin ariadne"
-    );
+    let binary = std::env::var_os("ARIADNE_TEST_CLI")
+        .expect("Run this test with cargo nextest run; its setup builds the current CLI");
     let mut child = tokio::process::Command::new(binary)
         .args(["mcp", "serve"])
         .env("ARIADNE_ENDPOINT", &endpoint)

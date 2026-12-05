@@ -107,9 +107,9 @@ The daemon's integration tests are one test binary, `it`: every file under
 declares, and a new file runs only once it is declared there. Keep one binary
 to avoid rebuilding `common` and relinking the daemon for every file.
 
-The watchdog action tests start the shipped CLI as an MCP server. Before running
-`watchdog_actions` alone, run `cargo build -p ariadne-cli --bin ariadne`.
-CI builds all shipped binaries before it runs the workspace tests.
+The watchdog MCP action test starts the shipped CLI. Its Nextest setup builds
+the current CLI automatically and supplies Cargo’s executable path to the test.
+The setup runs only when this test is selected, in both default and CI profiles.
 
 A daemon test does not wait on a clock. Wait for the thing itself:
 
