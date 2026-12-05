@@ -903,19 +903,22 @@ impl Store {
         .await?;
 
         // The first start records the unfinished dependencies it starts on.
+        // The marker outlives the transitions, which a move drops.
         if to == TaskStatus::InProgress && from == TaskStatus::Ready {
             sqlx::query(
                 "INSERT OR IGNORE INTO task_stacked_starts (task_id, depends_on_task_id)
                  SELECT ?1, dep.id FROM task_dependencies td
                  JOIN task_index dep ON dep.id = td.depends_on_task_id
                  WHERE td.task_id = ?1 AND dep.status <> 'finished'
-                   AND NOT EXISTS (SELECT 1 FROM task_transitions
-                                    WHERE task_id = ?1 AND from_status = 'ready'
-                                      AND to_status = 'in_progress')",
+                   AND NOT EXISTS (SELECT 1 FROM task_first_starts WHERE task_id = ?1)",
             )
             .bind(&task.id)
             .execute(&mut **tx)
             .await?;
+            sqlx::query("INSERT OR IGNORE INTO task_first_starts (task_id) VALUES (?)")
+                .bind(&task.id)
+                .execute(&mut **tx)
+                .await?;
         }
         let transition = TaskTransition {
             from_step: task.step.clone(),

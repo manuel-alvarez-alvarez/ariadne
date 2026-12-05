@@ -1487,3 +1487,46 @@ async fn a_moved_upstream_stays_in_stacked_on_until_it_finishes_on_its_host() {
     .await;
     assert!(task(&p.local, &dependent.id).await.stacked_on.is_empty());
 }
+
+/// A started task that changes its dependencies in a retry, moves away and
+/// comes back keeps what it first started on: the move drops its
+/// transitions, not the first start.
+#[tokio::test]
+async fn a_task_that_moves_away_and_back_keeps_what_it_first_started_on() {
+    let (p, goal) = setup().await;
+    activate(&p.local, &goal).await;
+    let first = create(&p, &goal, "First", json!({"host": LOCAL_HOST})).await;
+    let second = create(&p, &goal, "Second", json!({"host": LOCAL_HOST})).await;
+    let mover = create(
+        &p,
+        &goal,
+        "Mover",
+        json!({"host": LOCAL_HOST, "depends_on": [first.id]}),
+    )
+    .await;
+    let store = &p.local.store;
+    let go = async |to: TaskStatus| {
+        store
+            .transition_task(&mover.id, to, Actor::Daemon, None, None)
+            .await
+            .unwrap();
+    };
+    go(TaskStatus::Ready).await;
+    store.start_first_step(&mover.id).await.unwrap();
+    go(TaskStatus::Failed).await;
+    go(TaskStatus::Ready).await;
+    store
+        .set_task_dependencies(&mover.id, std::slice::from_ref(&second.id))
+        .await
+        .unwrap();
+
+    moved(&p.local, &mover.id, Some("far")).await;
+    moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+    go(TaskStatus::Ready).await;
+    store.start_first_step(&mover.id).await.unwrap();
+
+    assert_eq!(
+        task(&p.local, &mover.id).await.stacked_on,
+        vec![first.id.clone()]
+    );
+}

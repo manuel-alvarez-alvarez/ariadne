@@ -126,6 +126,11 @@ impl Store {
         }
         let links = Self::dependency_links_in_tx(&mut tx, id).await?;
         let starts = Self::stacked_start_links_in_tx(&mut tx, id).await?;
+        let started: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_first_starts WHERE task_id = ?)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         sqlx::query("DELETE FROM tasks WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -145,6 +150,12 @@ impl Store {
         .await?;
         Self::restore_dependency_links_in_tx(&mut tx, &links).await?;
         Self::restore_stacked_start_links_in_tx(&mut tx, &starts).await?;
+        if started {
+            sqlx::query("INSERT OR IGNORE INTO task_first_starts (task_id) VALUES (?)")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         self.publish_move(id).await
     }
@@ -298,6 +309,11 @@ impl Store {
             Self::marked_reference_in_tx(&mut tx, id, from_host, from_worker, move_id).await?;
         let links = Self::dependency_links_in_tx(&mut tx, id).await?;
         let starts = Self::stacked_start_links_in_tx(&mut tx, id).await?;
+        let started: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_first_starts WHERE task_id = ?)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
         sqlx::query("DELETE FROM source_task_references WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -333,6 +349,12 @@ impl Store {
         }
         Self::restore_dependency_links_in_tx(&mut tx, &links).await?;
         Self::restore_stacked_start_links_in_tx(&mut tx, &starts).await?;
+        if started {
+            sqlx::query("INSERT OR IGNORE INTO task_first_starts (task_id) VALUES (?)")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         self.publish_revoked(revoked);
         self.publish_move(id).await

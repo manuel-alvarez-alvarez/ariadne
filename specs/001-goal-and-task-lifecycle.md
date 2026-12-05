@@ -115,8 +115,9 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     by title and branch. `TaskDto.stacked_on` (012) lists the ids of the
     dependencies the task first started on that have not finished. A retry that
     replaces the dependencies leaves the list as it was at that start, and so
-    does a move of an upstream to another host. An upgrade records the start of
-    a started task that was never made ready again, and none for a retried one. It is empty for
+    does a move of an upstream to another host, and a move of the task away and
+    back. An upgrade records the start of a started task that never went back
+    to pending, and none for one that did, whose dependencies may have changed. It is empty for
     every other task, and becomes empty when the last of them finishes. The
     daemon then sends a `task_updated` event for each started dependent of
     the task that finished. A task that moved to this daemon and then starts
@@ -238,8 +239,10 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   (`::a_retry_with_new_dependencies_keeps_what_the_task_started_on`);
   a moved upstream stays in the list and its finish on the other host sends the event
   (`task_moves.rs::a_moved_upstream_stays_in_stacked_on_until_it_finishes_on_its_host`);
-  an upgrade records a task never retried and none for a retried one
-  (`ariadne-store/tests/stacked_start_migration.rs::an_upgrade_records_the_start_of_a_task_that_was_never_retried`);
+  an upgrade records a started task unless it went back to pending
+  (`ariadne-store/tests/stacked_start_migration.rs::an_upgrade_records_the_start_of_a_task_unless_its_dependencies_may_have_changed`);
+  a task that moves away and back keeps its first start
+  (`task_moves.rs::a_task_that_moves_away_and_back_keeps_what_it_first_started_on`);
   a task that moved to this daemon shows both
   (`task_moves.rs::a_task_that_moves_here_and_starts_stacked_shows_its_upstreams`).
 - Rule 25: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
