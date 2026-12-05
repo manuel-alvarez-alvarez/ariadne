@@ -243,7 +243,14 @@ async fn action_inner(
             reason,
         ));
     }
-    let result = execute(state, ctx, id, action, req, headers.clone()).await;
+    let result = execute(state, ctx, &row.id, id, action, req, headers.clone()).await;
+    // A move that waits for the old host has not ended: its slot stays taken,
+    // and the host's follower ends the row (042 rule 52).
+    if let Err(error) = &result
+        && error.body.error.code == super::moves::MOVE_PENDING
+    {
+        return result;
+    }
     let reason = result.as_ref().err().map(|e| e.body.error.message.clone());
     state
         .store
@@ -259,6 +266,7 @@ async fn action_inner(
 async fn execute(
     state: &AppState,
     ctx: &CallCtx,
+    action_id: &str,
     id: &str,
     action: &str,
     req: &ActionRequest,
@@ -416,6 +424,7 @@ async fn execute(
             let Json(task) = super::moves::move_for_watchdog(
                 state.clone(),
                 ctx.session.clone(),
+                action_id.to_string(),
                 id.to_string(),
                 ariadne_api::tasks::MoveTaskRequest {
                     host: req.host.clone(),

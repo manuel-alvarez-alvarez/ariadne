@@ -512,7 +512,12 @@ the watchdog acts only on its own daemon (rule 51).
     as the actor `watchdog` by the rules of 037 rules 135 to 139. With no
     host, the daemon places the task on the best other host (037 rule 134).
     A `409` with the code `move_pending` is no refusal: the move waits for
-    the old host. Every other `409` is a refusal, and the task stays. The
+    the old host. Its action keeps its slot (rule 52), and reads `refused`
+    with "The action did not finish." until the move ends. A move that then
+    moves the task ends the action as `done`. A move that ends without it
+    ends the action as `refused` with the reason, which frees the slot. The
+    daemon records the metric of rule 55 then. Every other `409` is a
+    refusal, and the task stays. The
     watchdog session reads the hosts with `list_hosts` and their models with
     `list_models`, as the orchestrator does (013 rule 4).
 51. The watchdog acts only on the sessions and tasks of its own daemon. A
@@ -526,7 +531,8 @@ the watchdog acts only on its own daemon (rule 51).
 ### Limits (task 4)
 
 52. The daemon counts the `done` calls of each tool on its subject, and
-    refuses a call that the limit of rule 106 does not leave room for:
+    each `move_task` call that waits (rule 50a). It refuses a call that the
+    limit of rule 106 does not leave room for:
     - `send_to_session`, `relaunch_session` and `switch_session` count on
       the session, `fail_task`, `retry_task`, `cancel_task` and `move_task`
       on the task,
@@ -1233,6 +1239,9 @@ Every test below exists (specs/AGENTS.md). Each group belongs to one build task.
 - Rules 50a, 51, 52 and 106, the move: `far_tasks::watchdog::only_the_source_watchdog_moves_a_far_task`
   proves the worker's refusal, the source's move with no host, its `done` row and the limit.
   `watchdog/limits.rs::tests::each_fixed_number_has_its_value` proves the limit of `move_task`.
+- Rules 50a and 52, a waiting move:
+  `far_tasks::watchdog::a_pending_watchdog_move_keeps_its_slot_until_it_finishes`
+  and `::a_pending_watchdog_move_that_ends_frees_its_slot`.
 - Rule 91a: `watchdog_moves.rs::a_task_held_past_the_limit_is_one_incident_until_it_starts`,
   `::a_held_task_records_nothing_while_the_switch_is_off`
   and `far_tasks::watchdog::a_task_held_on_its_worker_is_an_incident_of_the_source_until_it_moves`.

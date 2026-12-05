@@ -179,7 +179,9 @@ places it on the best other host. It moves only a `pending`, `ready` or
 `failed` task with no running agent.
 
 - When the move waits for the old host to answer (`move_pending`), the
-  incident stays open. The move ends by itself when the host answers.
+  incident stays open. The move ends by itself when the host answers. It
+  uses up the `move_task` count while it waits, and frees it only if it
+  ends without moving the task.
 - When the daemon refuses the move, the task stays, and the watchdog gives
   you the incident with the reason. For example, no other host is eligible,
   or a copy that can start sits on a host that does not answer.

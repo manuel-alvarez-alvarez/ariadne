@@ -508,6 +508,127 @@ async fn only_the_source_watchdog_moves_a_far_task() {
     );
 }
 
+/// An open `task_held_wait` incident of `task` on the source.
+async fn held_incident(p: &Pair, task: &TaskDto) -> String {
+    p.local
+        .store
+        .observe_watchdog_incident(
+            "task_held_wait",
+            &json!({"type": "task", "id": task.id, "label": task.title}),
+            &format!("task_held_wait:{}", task.id),
+            &json!({"host": "far", "reason": HELD_ON_FAR}),
+        )
+        .await
+        .unwrap()
+        .expect("a new incident")
+        .id
+}
+
+/// A watchdog move of `task` to this daemon, on `incident` where given.
+fn move_here(
+    dog: &AgentSession,
+    task: &str,
+    incident: Option<&str>,
+) -> axum::http::Request<axum::body::Body> {
+    as_watchdog(
+        &format!("/v1/watchdog/tasks/{task}/move"),
+        &dog.id,
+        json!({"host": "local", "incident_id": incident}),
+    )
+}
+
+/// A pending watchdog move keeps its slot, and the follower that finishes the
+/// move ends its action as `done` (042 rules 50a and 52).
+#[tokio::test]
+async fn a_pending_watchdog_move_keeps_its_slot_until_it_finishes() {
+    let p = pair().await;
+    let mover = held_on_far(&p, "Held").await;
+    let dog = watchdog(&p.local).await;
+    let incident = held_incident(&p, &mover).await;
+    p.front.lose_next_then_hold("revoke task", "revoke task");
+    let pending = p
+        .local
+        .error(
+            move_here(&dog, &mover.id, Some(&incident)),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(pending.error.code, "move_pending");
+    eventually(TIMEOUT, "the follower asks again", async || {
+        p.front.waiting() == 1
+    })
+    .await;
+    let while_pending = p
+        .local
+        .error(move_here(&dog, &mover.id, None), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(while_pending.error.code, "watchdog_limit");
+
+    p.front.release();
+
+    eventually(TIMEOUT, "the action ends done", async || {
+        let actions = p.local.store.watchdog_actions(&incident).await.unwrap();
+        actions[0].outcome == "done"
+    })
+    .await;
+    assert_eq!(task(&p.local, &mover.id).await.host, "local");
+    let after = p
+        .local
+        .error(move_here(&dog, &mover.id, None), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(after.error.code, "watchdog_limit");
+}
+
+/// A pending watchdog move that the follower ends records the refusal and
+/// frees its slot (042 rules 50a and 52).
+#[tokio::test]
+async fn a_pending_watchdog_move_that_ends_frees_its_slot() {
+    let p = pair().await;
+    let mover = held_on_far(&p, "Held").await;
+    let dog = watchdog(&p.local).await;
+    let incident = held_incident(&p, &mover).await;
+    p.front.hold_before("revoke task");
+    p.front.lose_next("revoke task");
+    // The worker keeps a copy that changed, and that answer is lost.
+    let edit = async {
+        eventually(TIMEOUT, "the revoke waits", async || p.front.waiting() == 1).await;
+        let _: TaskDto = p
+            .far
+            .json(
+                crate::common::patch_json(
+                    &format!("/v1/tasks/{}", mover.id),
+                    json!({"title": "Edited there"}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        p.front.release();
+    };
+    let (pending, ()) = tokio::join!(
+        p.local.error(
+            move_here(&dog, &mover.id, Some(&incident)),
+            StatusCode::CONFLICT,
+        ),
+        edit
+    );
+    assert_eq!(pending.error.code, "move_pending");
+
+    eventually(TIMEOUT, "the action ends refused", async || {
+        let actions = p.local.store.watchdog_actions(&incident).await.unwrap();
+        actions[0]
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("changed"))
+    })
+    .await;
+    let actions = p.local.store.watchdog_actions(&incident).await.unwrap();
+    assert_eq!(actions[0].outcome, "refused");
+    // The slot is free: the next call reaches the move again.
+    let next = p.local.send(move_here(&dog, &mover.id, None)).await;
+    let body = String::from_utf8_lossy(&next.1);
+    assert!(!body.contains("watchdog_limit"), "{} {body}", next.0);
+}
+
 /// A `host_down` incident names each task of this daemon on the host that
 /// has not ended, so the watchdog can move each one (042 rule 91).
 #[tokio::test]
