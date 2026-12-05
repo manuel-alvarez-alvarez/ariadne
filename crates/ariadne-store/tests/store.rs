@@ -7,77 +7,245 @@ use ariadne_store::defaults::{DEFAULT_WORKFLOW, PULL_REQUEST_WORKFLOW};
 use ariadne_store::*;
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn test_store() -> (Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
-    std::fs::copy(template_db().await, &db_path).unwrap();
+    if let Some(template) = try_template_db(dir.path()).await
+        && std::fs::copy(&template, &db_path).is_err()
+    {
+        let _ = std::fs::remove_file(&db_path);
+    }
     let store = Store::open(&db_path).await.unwrap();
     (store, dir)
 }
 
+/// Private cache directory for the migrated template database.
+///
+/// On Unix, keyed by the effective UID derived from `owner_probe` (the test's
+/// freshly created `0700` temp directory) and created with mode `0700` so two
+/// users sharing `/tmp` never collide; rejects symlinks or foreign ownership.
+fn template_cache_dir(owner_probe: &Path) -> Option<PathBuf> {
+    template_cache_dir_in(&std::env::temp_dir(), owner_probe)
+}
+
+fn template_cache_dir_in(base: &Path, owner_probe: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+
+        let uid = std::fs::metadata(owner_probe).ok()?.uid();
+        let dir = base.join(format!("ariadne-store-test-template-{uid}"));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .ok()?;
+        let meta = std::fs::symlink_metadata(&dir).ok()?;
+        if !meta.is_dir() || meta.uid() != uid {
+            return None;
+        }
+        Some(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = owner_probe;
+        let dir = base.join("ariadne-store-test-template");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    }
+}
+
 /// A store at the current migrations with built-in skills, workflows, and
 /// dashboards already seeded: copied per test instead of running all
-/// migrations from scratch in every case.
-async fn template_db() -> PathBuf {
+/// migrations from scratch in every case. Returns `None` when the cache
+/// directory is unavailable so callers fall back to a fresh database.
+async fn try_template_db(owner_probe: &Path) -> Option<PathBuf> {
+    let dir = template_cache_dir(owner_probe)?;
+    try_template_db_in(&dir).await
+}
+
+async fn try_template_db_in(dir: &Path) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
 
-    let exe = std::env::current_exe().unwrap();
-    let exe_meta = std::fs::metadata(&exe).unwrap();
+    let exe = std::env::current_exe().ok()?;
+    let exe_meta = std::fs::metadata(&exe).ok()?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     exe.hash(&mut hasher);
     exe_meta.len().hash(&mut hasher);
-    exe_meta.modified().unwrap().hash(&mut hasher);
-    let dir = std::env::temp_dir().join("ariadne-store-test-template");
-    std::fs::create_dir_all(&dir).unwrap();
+    exe_meta.modified().ok()?.hash(&mut hasher);
     let key = format!("{:016x}", hasher.finish());
     let path = dir.join(format!("{key}.db"));
     if path.exists() {
-        return path;
+        return Some(path);
     }
     let lock_path = dir.join(format!("{key}.lock"));
-    let lock_file = match wait_for_template_lock(&path, &lock_path).await {
-        Some(file) => file,
-        None => return path,
+    let lock_file = match wait_for_template_lock(path.clone(), lock_path).await {
+        TemplateLock::Acquired(file) => file,
+        TemplateLock::TemplateReady => return Some(path),
+        TemplateLock::Unavailable => return None,
     };
     if !path.exists() {
         let partial = dir.join(format!("{key}.{}.db", std::process::id()));
-        {
-            let store = Store::open(&partial).await.unwrap();
-            store.checkpoint().await.unwrap();
+        let built = async {
+            let store = Store::open(&partial).await.ok()?;
+            store.checkpoint().await.ok()?;
+            Some(())
         }
-        std::fs::rename(&partial, &path).unwrap();
+        .await;
+        if built.is_none() || std::fs::rename(&partial, &path).is_err() {
+            let _ = std::fs::remove_file(&partial);
+            let _ = std::fs::remove_file(partial.with_extension("db-wal"));
+            let _ = std::fs::remove_file(partial.with_extension("db-shm"));
+            return None;
+        }
         let _ = std::fs::remove_file(partial.with_extension("db-wal"));
         let _ = std::fs::remove_file(partial.with_extension("db-shm"));
     }
     drop(lock_file);
-    path
+    Some(path)
 }
 
-async fn wait_for_template_lock(path: &Path, lock_path: &Path) -> Option<std::fs::File> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let file = std::fs::OpenOptions::new()
+/// Try the process-wide template lock once, without parking a runtime thread.
+///
+/// The outer poll owns the wait. A completed template has priority over a lock
+/// another process still holds, since the caller only needs its path.
+fn template_lock_attempt(lock_path: &Path, path: &Path) -> Option<TemplateLock> {
+    let Ok(lock_file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_path)
+    else {
+        return Some(TemplateLock::Unavailable);
+    };
+    match lock_file.try_lock() {
+        Ok(()) => Some(TemplateLock::Acquired(lock_file)),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            path.exists().then_some(TemplateLock::TemplateReady)
+        }
+        Err(_) => Some(TemplateLock::Unavailable),
+    }
+}
+
+/// Poll for the process-wide template lock without parking a runtime thread.
+async fn wait_for_template_lock(path: PathBuf, lock_path: PathBuf) -> TemplateLock {
+    eventually_some(
+        TIMEOUT,
+        "another process's template store build",
+        move || std::future::ready(template_lock_attempt(&lock_path, &path)),
+    )
+    .await
+}
+
+/// Poll a condition until it yields a value, bounding the wait by `patience`.
+async fn eventually_some<T, F, Fut>(patience: Duration, what: &str, mut check: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    tokio::time::timeout(patience, async {
+        loop {
+            if let Some(value) = check().await {
+                return value;
+            }
+            // The poll interval: the check, not the clock, ends the wait.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+}
+
+/// The outcomes that end the template-lock poll.
+enum TemplateLock {
+    /// This process owns the lock and must build the database if it is absent.
+    Acquired(std::fs::File),
+    /// Another process published the complete database before this one locked.
+    TemplateReady,
+    /// The cache directory is not writable or lockable; fall back to a fresh DB.
+    Unavailable,
+}
+
+mod template_db_tests {
+    use super::{TemplateLock, template_lock_attempt, try_template_db_in};
+
+    #[test]
+    fn a_published_template_ends_a_contended_lock_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("template.lock");
+        let template_path = dir.path().join("template.db");
+        let holder = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(lock_path)
+            .open(&lock_path)
             .unwrap();
-        match file.try_lock() {
-            Ok(()) => return Some(file),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                if path.exists() {
-                    return None;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "timed out waiting for another process's template store build"
-                );
-                tokio::time::sleep(Duration::from_millis(10)).await;
+        holder.try_lock().unwrap();
+
+        assert!(template_lock_attempt(&lock_path, &template_path).is_none());
+        std::fs::write(&template_path, "complete").unwrap();
+        assert!(matches!(
+            template_lock_attempt(&lock_path, &template_path),
+            Some(TemplateLock::TemplateReady)
+        ));
+    }
+
+    #[tokio::test]
+    async fn unavailable_cache_dir_falls_back_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_a_dir = dir.path().join("file-not-dir");
+        std::fs::write(&not_a_dir, "occupied").unwrap();
+        assert!(try_template_db_in(&not_a_dir).await.is_none());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+            if std::fs::metadata(dir.path()).unwrap().uid() != 0 {
+                let readonly = dir.path().join("readonly-cache");
+                std::fs::create_dir(&readonly).unwrap();
+                std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o555))
+                    .unwrap();
+
+                let result = try_template_db_in(&readonly).await;
+                std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+
+                assert!(result.is_none());
             }
-            Err(e) => panic!("locking the template store build: {e}"),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn template_cache_dir_is_private_and_rejects_symlinks() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+
+        let base = tempfile::tempdir().unwrap();
+        let probe = tempfile::tempdir().unwrap();
+        let uid = std::fs::metadata(probe.path()).unwrap().uid();
+
+        let cache = super::template_cache_dir_in(base.path(), probe.path()).unwrap();
+        let meta = std::fs::symlink_metadata(&cache).unwrap();
+        assert!(meta.is_dir());
+        assert_eq!(meta.uid(), uid);
+        assert_eq!(meta.mode() & 0o077, 0);
+
+        let symlink_base = tempfile::tempdir().unwrap();
+        let target = symlink_base.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        symlink(
+            &target,
+            symlink_base
+                .path()
+                .join(format!("ariadne-store-test-template-{uid}")),
+        )
+        .unwrap();
+        assert!(super::template_cache_dir_in(symlink_base.path(), probe.path()).is_none());
     }
 }
 
