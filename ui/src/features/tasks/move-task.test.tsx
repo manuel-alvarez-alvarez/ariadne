@@ -80,6 +80,20 @@ it.each(["card", "row", "panel"])("offers Move to host on the task %s", async (n
   expect((await openMenu()).getAttribute("aria-disabled")).not.toBe("true")
 })
 
+it.each(["card", "row", "panel"])(
+  "offers edit and cancel in the menu on the task %s",
+  async (name) => {
+    stubHosts({}, HOSTS)
+    show(name)
+    await openMenu()
+    expect(screen.getByRole("menuitem", { name: "Edit task" })).toBeTruthy()
+    expect(screen.getByRole("menuitem", { name: "Cancel task" })).toBeTruthy()
+    expect(screen.queryByRole("menuitem", { name: "Retry task" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Edit task" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Cancel task" })).toBeNull()
+  },
+)
+
 it("closes the panel on Escape from the focus tooltip of its menu button", async () => {
   stubHosts({}, HOSTS)
   const task = aTask({ status: "finished", goal_id: null })
@@ -234,6 +248,28 @@ it("posts a picked host of a named host's daemon to that daemon", async () => {
   expect(posts.map((request) => [request.origin, request.body])).toEqual([
     [new URL(BOX.endpoint ?? "").origin, '{"host":"gpu"}'],
   ])
+})
+
+it.each([
+  ["card", TaskCard],
+  ["row", TaskRow],
+] as const)("retries from a %s on the task daemon", async (_name, Surface) => {
+  const task = { ...PENDING, status: "failed" as const }
+  const route = `/v1/tasks/${task.id}/retry`
+  const seen = stubHosts({ box: { [route]: { ...task, status: "ready" } } }, HOSTS)
+  rememberHosts(HOSTS)
+  const { location } = renderScreen(<Surface host="box" task={task} steps={[]} />, {
+    route: "/goals",
+  })
+
+  await openMenu()
+  await user().click(screen.getByRole("menuitem", { name: "Retry task" }))
+  await waitFor(() =>
+    expect(
+      seen.filter((request) => request.method === "POST").map((request) => request.origin),
+    ).toEqual([new URL(BOX.endpoint ?? "").origin]),
+  )
+  expect(location.url).toBe("/goals")
 })
 
 it("follows host_updated of a named host in its open picker", async () => {

@@ -2726,11 +2726,10 @@ content blocks that are not text.
      for a screen reader. It is a `Button`: it keeps `aria-pressed`, `pending`
      and `disabled`.
      - The goal actions (New task, Complete goal, Cancel goal, Delete goal),
-       the task actions (Edit task, Retry task, Cancel task, More task
-       actions) and the session
+       the task menu trigger (More task actions) and the session
        actions (Switch, Kill session, Resume session) use it. Cancel goal,
        Delete goal, Cancel task and Kill session keep their confirmation.
-       Retry task shows what a retry keeps in its tooltip.
+       The task menu explains what a retry keeps.
      - The attention block shows its open action (in the drawer) and Dismiss,
        and the attention strip shows View all and Retry, as icon buttons.
      - The step detail shows `Raw`, which keeps `aria-pressed`. The
@@ -2754,10 +2753,10 @@ content blocks that are not text.
        `::draws Delete goal as an icon-only button on a stopped goal`,
        `::draws New task as an icon-only button in the goal panel header`,
        `::draws New task as an icon-only button in the empty task list`,
-       `::draws Edit task and Cancel task as icon-only buttons on a task that waits`,
+       `::draws More task actions as an icon-only button`,
        `::draws Resume session as an icon-only button on a session that ended`;
        `ui/src/features/sessions/session-actions.test.tsx::draws Switch and Kill session as icon-only buttons, and Kill session still asks first`;
-       `ui/src/features/tasks/task-action-feedback.test.tsx::draws Retry task as an icon whose tooltip says what a retry keeps`;
+       `ui/src/features/tasks/task-action-feedback.test.tsx::explains what Retry task keeps in the menu`;
        `ui/src/components/app-shell.test.tsx::shows Search as an icon whose tooltip names the palette chord`;
        `ui/src/components/settings-dialog.test.tsx::keeps the footer to Reset to default and Close, with no Save button there`;
        `ui/src/features/goals/attention-blocks.test.tsx::draws the content of a drawer row: summary, action, age, links, target and Dismiss`;
@@ -3025,11 +3024,16 @@ content blocks that are not text.
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`).
 
 128. Removed with the watchdog; the number is not reused.
-129. Move to host. The task card, the task row and the task panel each have a
-     button "More task actions" whose menu has the item "Move to host"
-     (`ui/src/features/tasks/move-task.tsx`). On the card and the row the
+129. Task actions. The task card, the task row and the task panel each have a
+     button "More task actions" that opens the shared menu
+     (`ui/src/features/tasks/task-actions.tsx`). Edit task appears for pending
+     and ready tasks. Retry task appears for failed tasks, explains that retry
+     keeps the branch and worktree, and disables while the request is pending.
+     Cancel task appears when the task can be cancelled and opens a confirmation.
+     Each action uses the daemon that supplied the task. The panel groups these
+     actions in the menu. Move to host is always listed. On the card and the row the
      button is outside the link and takes no tab stop; the panel is the
-     keyboard route. The item is enabled only for a task that is pending,
+     keyboard route. Move to host is enabled only for a task that is pending,
      ready or failed and has no agent with a live session (`session_id`).
      It opens a dialog with the host picker of rule 87, with its pressure dots
      and load lines. "Automatic" is the first choice and the one the dialog
@@ -3046,6 +3050,8 @@ content blocks that are not text.
 ## Acceptance criteria
 
 - Rule 129: `ui/src/features/tasks/move-task.test.tsx::offers Move to host on the task %s`,
+  `::offers edit and cancel in the menu on the task %s`,
+  `::retries from a %s on the task daemon`,
   `::keeps the %s one tab stop beside its menu`,
   `::enables the item for %s: %#`,
   `::opens a picker of the ready hosts with their pressure dots, Automatic first`,
@@ -3378,7 +3384,7 @@ content blocks that are not text.
 - Removing an action or closing an expanded view restores focus inside the pane
   (`ui/src/components/pane-focus.test.tsx::keeps focus in the pane after confirming %s`,
   run for `Cancel goal` and for `Cancel task`,
-  `::keeps focus in the pane after Retry task removes its button`,
+  `::keeps focus in the pane after selecting Retry task`,
   `::keeps focus in the pane after collapsing the %s`, run for `console` and
   for `diff`).
 - A pointer drag clamps and persists the pane width across a remount, and

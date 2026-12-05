@@ -32,12 +32,12 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
-import { TaskMenu } from "./move-task"
 import { useSourceHost } from "./source-host"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack, stepDotsWidth } from "./step-track"
 import { findStep, stepTitle } from "./steps"
+import { TaskMenu } from "./task-actions"
 import { cardBorder, cardHints, cardState, repeatsCard, waitReason } from "./task-card"
 
 /** Nothing inside the row's link takes a tab stop of its own. */

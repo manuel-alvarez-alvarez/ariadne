@@ -41,13 +41,11 @@ import { usePanelShowsHost } from "@/hooks/use-host-label"
 import { taskCopyEntries } from "@/lib/clipboard"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionNavigation } from "@/routes/paths"
-
-import { TaskMenu } from "./move-task"
 import { taskQueryOptions } from "./queries"
 import { useSourceHost } from "./source-host"
 import { StalledBadge } from "./stalled"
 import { TASK_STATUS_META } from "./status"
-import { TaskActions } from "./task-actions"
+import { TaskMenu } from "./task-actions"
 import { TaskDiff } from "./task-diff"
 import { TaskFacts } from "./task-facts"
 import { TaskHistory } from "./task-history"
@@ -237,7 +235,6 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
       title={task.title}
       actions={
         <div className="flex items-center gap-2">
-          <TaskActions task={task} />
           <TaskMenu host={host} task={task} variant="outline" />
         </div>
       }

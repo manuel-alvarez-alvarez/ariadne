@@ -5,7 +5,7 @@ import { expect, it } from "vitest"
 
 import { qk } from "@/api"
 import { SessionActions } from "@/features/sessions/session-actions"
-import { TaskActions } from "@/features/tasks/task-actions"
+import { TaskMenu } from "@/features/tasks/task-actions"
 import { aGoal, aSession, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
 
@@ -52,11 +52,10 @@ it("draws New task as an icon-only button in the empty task list", async () => {
   iconOnly("New task")
 })
 
-it("draws Edit task and Cancel task as icon-only buttons on a task that waits", () => {
-  renderScreen(<TaskActions task={aTask({ status: "ready" })} />)
+it("draws More task actions as an icon-only button", () => {
+  renderScreen(<TaskMenu host="local" task={aTask({ status: "ready" })} />)
 
-  iconOnly("Edit task")
-  iconOnly("Cancel task")
+  iconOnly("More task actions")
 })
 
 it("draws Resume session as an icon-only button on a session that ended", () => {

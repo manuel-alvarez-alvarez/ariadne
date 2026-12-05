@@ -360,7 +360,8 @@ it("keeps remote task progress while cancellation is pending", async () => {
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
-  await user.click(screen.getByRole("button", { name: "Cancel task" }))
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Cancel task" }))
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel task" }))
   await waitFor(() => expect(requested).toBe(true))
   expect(screen.getAllByText("Cancelled")).toHaveLength(1)
