@@ -72,8 +72,8 @@ over every picked host; its flags, ranks and switches are written to `local`) an
 the Forge tabs (a pull request opens on its
 row's host; Start review and Start babysit pick among the hosts with the
 repository) read the picked hosts too. The skills, workflows, permissions and
-repositories screens read and write `local`, and show how far each host has
-taken them: in sync, pending, or failed. The AI tab also shows each host's own
+repositories screens read and write `local`, and say so. They show no host sync
+state: the hosts drop down is the one place for sync problems. The AI tab also shows each host's own
 device and install. The daemon logs drawer and the dashboards screen have a
 host select of their own, defaulting to the pick. A goal lives on one host: the
 goal dialog's model picker has a host column that says which, and its tasks and

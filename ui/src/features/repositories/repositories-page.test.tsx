@@ -483,10 +483,10 @@ describe("hosts", () => {
     ]
     renderScreen(<RepositoriesPage />)
 
-    expect(await screen.findByText("failed: connection reset")).toBeTruthy()
     const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
     expect(hostPill(ariadne)).toBe("box: checkout")
     expect(hostPill(sandbox)).toBe("box: no checkout")
+    expect(document.body.textContent).not.toContain("connection reset")
   })
 
   it("says a repository with no forge has none to match a checkout by, not that it has no checkout", async () => {
@@ -509,22 +509,7 @@ describe("hosts", () => {
     expect(hostPill(sandbox)).toBe("box: no forge to match by")
   })
 
-  it("shows a host as pending, not as holding a checkout, until its first sync completes", async () => {
-    hosts = [
-      LOCAL,
-      {
-        ...BOX,
-        sync: { state: "pending", error: null, missing_repositories: [], skipped_permissions: 0 },
-      },
-    ]
-    renderScreen(<RepositoriesPage />)
-
-    const [ariadne, sandbox] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(hostPill(ariadne)).toBe("box: pending")
-    expect(hostPill(sandbox)).toBe("box: pending")
-  })
-
-  it("reads a pending sync of a host the app cannot reach as waiting for host", async () => {
+  it("marks a checkout of a host whose sync is pending with no pending style", async () => {
     hosts = [
       LOCAL,
       {
@@ -540,7 +525,10 @@ describe("hosts", () => {
     renderScreen(<RepositoriesPage />)
 
     const [ariadne] = await screen.findAllByRole("list", { name: "Checkouts" })
-    expect(hostPill(ariadne)).toBe("far: waiting for host")
+    expect(hostPill(ariadne)).toBe("far: checkout")
+    const mark = ariadne?.querySelector('[role="img"]')
+    expect(mark?.className).not.toContain("opacity")
+    expect(mark?.querySelector("svg.lucide-check")).not.toBeNull()
   })
 
   it("shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps", async () => {

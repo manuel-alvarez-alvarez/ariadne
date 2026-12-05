@@ -47,11 +47,10 @@ it("makes one tab and one row of an agent and a model two hosts share, with no s
   expect(await screen.findAllByRole("switch")).toHaveLength(1)
   expect(screen.queryByRole("group", { name: "Host" })).toBeNull()
   expect(screen.queryByRole("button", { name: "box" })).toBeNull()
-  // The flags shown are local's, and the host the push has not reached is named.
+  // The flags shown are local's, with no note of the host whose flags differ.
   expect(await screen.findByText("--on-local")).toBeTruthy()
   expect(screen.queryByText("--on-box")).toBeNull()
-  const behind = await screen.findByText(/not yet matching local on/)
-  expect(within(behind).getByText("box")).toBeTruthy()
+  expect(screen.queryByText(/not yet matching local/)).toBeNull()
 })
 
 it("names the hosts that offer a model in its Hosts column", async () => {
@@ -174,8 +173,9 @@ it("says which host's agents failed to load beside the agents of the host that a
 
   failing = false
   await user().click(screen.getByRole("button", { name: "Retry" }))
-  expect(await screen.findByText(/not yet matching local on/)).toBeTruthy()
-  expect(screen.queryByText(byContent("Could not load the agents on box"))).toBeNull()
+  await waitFor(() =>
+    expect(screen.queryByText(byContent("Could not load the agents on box"))).toBeNull(),
+  )
 })
 
 const broken = () =>
@@ -427,13 +427,6 @@ it("names no host in the ACP status where one host is selected", async () => {
   const box = within(await screen.findByTestId("acp-box"))
   expect(box.getByText("ready")).toBeTruthy()
   expect(box.queryByText("box")).toBeNull()
-})
-
-it("shows the sync of every named host under the tabs", async () => {
-  stubHosts({ local: answers("--on-local", true), box: answers("--on-box", true) })
-  renderScreen(<AgentsPage />)
-
-  expect(await screen.findByTestId("sync-box")).toBeTruthy()
 })
 
 it("keeps the models selected on a tab only until the tab changes", async () => {

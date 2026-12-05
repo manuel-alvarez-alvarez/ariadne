@@ -167,7 +167,7 @@ it("sends no effort for a model picked again after the goal dialog's host change
   expect(body).not.toHaveProperty("effort")
 })
 
-async function warnsAndCreates(state: "failed" | "pending", error: string | null) {
+async function createsWithNoWarning(state: "failed" | "pending", error: string | null) {
   const user = userEvent.setup({ delay: null })
   useSettingsStore.setState({ hostFilter: "box" })
   const behind = { ...BOX, sync: { ...BOX.sync, state, error } }
@@ -190,11 +190,9 @@ async function warnsAndCreates(state: "failed" | "pending", error: string | null
   )
   renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)
 
-  const alert = await screen.findByRole("alert")
-  expect(alert.textContent).toContain(state)
-  if (error) expect(alert.textContent).toContain(error)
-
   const dialog = await pickModel(user, aModel().id)
+  expect(within(dialog).queryByRole("alert")).toBeNull()
+  expect(dialog.textContent).not.toMatch(/sync|disk full/)
   await user.click(await within(dialog).findByRole("combobox", { name: "Repositories" }))
   await user.click(await screen.findByText(/box-repo/))
   await user.keyboard("{Escape}")
@@ -203,11 +201,11 @@ async function warnsAndCreates(state: "failed" | "pending", error: string | null
   await waitFor(() => expect(created).toBe(true))
 }
 
-it("warns in the goal dialog of a host whose sync is failed, and still creates", () =>
-  warnsAndCreates("failed", "push refused: disk full"))
+it("shows no sync warning for a picked host whose sync is failed, and creates", () =>
+  createsWithNoWarning("failed", "push refused: disk full"))
 
-it("warns in the goal dialog of a host whose sync is pending, and still creates", () =>
-  warnsAndCreates("pending", null))
+it("shows no sync warning for a picked host whose sync is pending, and creates", () =>
+  createsWithNoWarning("pending", null))
 
 it("names the host in the toast of a goal created on a named host, and offers all hosts when the pick leaves it out", async () => {
   const user = userEvent.setup({ delay: null })

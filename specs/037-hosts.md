@@ -604,6 +604,7 @@ picker, the Hosts screen and one stream per host — is spec
     Successful replacement restores normal scheduling and reports `in_sync`.
     A replacement failure reports `failed` with its reason and restores admission.
     A later configuration transfer retries maintenance. CLI and desktop expose the state and error.
+    On the desktop, the hosts drop down is the one place for sync problems (spec 015, rule 65).
 69. Host checks detect source configuration and explicit agent-flag changes.
     Configuration failures use the existing independent retry queue from rule 25.
     They do not block catalog, repository, learned permission, or AI permission synchronization.
@@ -1704,8 +1705,9 @@ on, and shorten `host_connect`, `host_unanswered` and `host_check` through
   (`host_sync.rs::portable_policies_and_flags_reach_the_worker_after_source_changes`,
   `::unmapped_configuration_fails_without_blocking_catalogs_and_can_retry`).
 - CLI listings expose pending restart (`crates/ariadne-cli/tests/hosts.rs::named_hosts_and_guards_use_the_local_registry`).
-  Desktop sync lines expose pending restart and configuration errors
-  (`ui/src/components/host-sync.test.tsx`: `shows configuration status %s`).
+  The desktop hosts drop down exposes pending restart and sync failures
+  (`ui/src/features/hosts/host-picker.test.tsx::says the state of each host in one line of plain words, with its own icon and colour`,
+  `::shows each failure and warning with its item, message, relative time and attempt count`).
 
 Inspection and review proof: `hosts.rs::inspection_needs_only_ssh_and_does_not_install_or_register`
 and `hosts.rs::review_lists_transfers_and_manual_actions_without_changing_the_worker`.

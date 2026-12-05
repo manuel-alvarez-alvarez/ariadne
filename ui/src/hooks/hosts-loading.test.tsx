@@ -4,7 +4,8 @@ import { render, renderHook } from "@testing-library/react"
 import { createMemoryRouter, RouterProvider } from "react-router-dom"
 import { expect, it } from "vitest"
 import { HostPicker } from "@/components/host-picker"
-import { HostSync } from "@/components/host-sync"
+import { LocalNote } from "@/components/local-note"
+import { AgentsPage } from "@/features/agents/agents-page"
 import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
 import { HostsPage } from "@/features/hosts/hosts-page"
 import { PermissionsPage } from "@/features/permissions/permissions-page"
@@ -32,12 +33,12 @@ it("keeps All unresolved until the hosts answer", () => {
   expect(result.current.picked).toBeNull()
 })
 
-it("shows skeletons for the host picker and catalog sync until hosts answer", () => {
+it("shows skeletons for the host picker and local note until hosts answer", () => {
   stubHosts({ local: { "/v1/hosts": () => undefined } })
   const { container } = render(
     <>
       <HostPicker />
-      <HostSync />
+      <LocalNote />
     </>,
     { wrapper },
   )
@@ -53,10 +54,11 @@ it("shows no host colour before the hosts answer", () => {
 
 it.each([
   ["hosts", HostsPage, "Loading hosts"],
-  ["repositories", RepositoriesPage, "Loading host sync"],
-  ["permissions", PermissionsPage, "Loading host sync"],
-  ["skills", SkillsPage, "Loading host sync"],
-  ["workflows", WorkflowsPage, "Loading host sync"],
+  ["repositories", RepositoriesPage, "Loading local note"],
+  ["permissions", PermissionsPage, "Loading local note"],
+  ["skills", SkillsPage, "Loading local note"],
+  ["workflows", WorkflowsPage, "Loading local note"],
+  ["agents", AgentsPage, "Loading local note"],
 ])("keeps the %s screen unresolved while hosts load", (_name, Page, label) => {
   stubHosts({ local: { "/v1/hosts": () => undefined } })
   const router = createMemoryRouter([{ path: "/", element: <Page /> }])

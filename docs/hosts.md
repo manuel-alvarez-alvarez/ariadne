@@ -179,6 +179,8 @@ The rules are in [the daemon link specification](../specs/041-daemon-link.md).
 ## What you do
 
 - Check that each host is `ready` in `ariadne host ls` before you start a goal.
+- In the desktop app, open the hosts drop down to read the sync state and the
+  sync problems of each host. The drop down is the one place for sync problems.
 - Wait until `sync.state` is `in_sync`, or the host can lack a skill or a setting.
 - Wait for the host to clone a repository that is in `sync.missing_repositories`.
   If `sync.error` names the repository, correct the reason. A repository with

@@ -25,9 +25,8 @@
  * listed them, and each tab is every selected host at once: the flags, the
  * rank and the switch of an agent are `local`'s to set and are pushed to the
  * other hosts (037), so there is one set of controls per tab rather than one
- * per host, and what a host has not taken from `local` yet is named beside
- * them. What each host's discovery made of the agent is the one thing a tab
- * says per host.
+ * per host. What each host's discovery made of the agent is the one thing a
+ * tab's header says per host.
  */
 
 import { PencilIcon, RefreshCwIcon } from "lucide-react"
@@ -45,7 +44,7 @@ import {
 import { EmptyState } from "@/components/empty-state"
 import { HostListErrors } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
-import { HostSync } from "@/components/host-sync"
+import { LocalNote } from "@/components/local-note"
 import { PageHeader } from "@/components/page-header"
 import { TabCount } from "@/components/tab-count"
 import { Badge } from "@/components/ui/badge"
@@ -171,7 +170,7 @@ export function AgentsPage() {
         onEdit={openEdit}
       />
 
-      <HostSync />
+      <LocalNote />
 
       {editing ? (
         <AgentFlagsDialog
@@ -475,13 +474,6 @@ function AgentPanel({
       default_flags: [],
     }
   const customized = !sameFlags(config.extra_flags, config.default_flags)
-  // The hosts the push of `local`'s flags has not reached yet.
-  const behind = local
-    ? hosts.filter((host) =>
-        configs.some((one) => one.host === host && !sameFlags(one.extra_flags, local.extra_flags)),
-      )
-    : []
-
   return (
     <div className="flex flex-col gap-3">
       {acp.length > 0 ? (
@@ -496,30 +488,18 @@ function AgentPanel({
         {localConfigPending ? (
           // The flags are `local`'s: a host's would be shown as its own value.
           <Skeleton aria-label="Loading flags" className="h-5 w-40" />
+        ) : config.extra_flags.length > 0 ? (
+          <div className="flex gap-1.5">
+            {config.extra_flags.map((flag) => (
+              <Badge key={flag} variant="outline" className="font-mono">
+                {flag}
+              </Badge>
+            ))}
+          </div>
         ) : (
-          <>
-            {config.extra_flags.length > 0 ? (
-              <div className="flex gap-1.5">
-                {config.extra_flags.map((flag) => (
-                  <Badge key={flag} variant="outline" className="font-mono">
-                    {flag}
-                  </Badge>
-                ))}
-              </div>
-            ) : (
-              <span className="text-muted-foreground text-sm italic">
-                none — Ariadne's own arguments only
-              </span>
-            )}
-            {behind.length > 0 ? (
-              <span className="flex items-center gap-1.5 text-status-warn text-xs">
-                not yet matching local on
-                {behind.map((host) => (
-                  <HostLabel key={host} host={host} />
-                ))}
-              </span>
-            ) : null}
-          </>
+          <span className="text-muted-foreground text-sm italic">
+            none — Ariadne's own arguments only
+          </span>
         )}
         {/* Whether this list is still what Ariadne ships — the one thing a
             flag list does not say about itself — and the way to change it.

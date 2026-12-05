@@ -429,8 +429,11 @@ Which host a screen reads follows who owns what it shows:
 
 - The skills, workflows, learned permissions, AI settings and repositories are
   `local`'s and are pushed to every host (037). Their screens read and write
-  `local`, and `components/host-sync.tsx` shows each host's `HostDto.sync` under
-  them. The AI `device` is the one setting not pushed: the AI tab has a card per
+  `local`, and `components/local-note.tsx` says so on them. No screen shows a
+  host's `HostDto.sync` state or problems: the header's hosts drop down
+  (`components/host-picker.tsx`) is the one place for sync problems. The
+  repositories table reads `sync.missing_repositories` for its checkout marks
+  alone. The AI `device` is the one setting not pushed: the AI tab has a card per
   host, and a device change goes to that host with `device` alone.
 - The Forge tabs read the selected hosts. A repository id is a host's own, so
   a repository filter and the hosts a request can be reviewed on go through
@@ -447,7 +450,7 @@ Which host a screen reads follows who owns what it shows:
   or a model only a remote host offers. Until `local` answers, the flags, the
   rank and the switch show a Skeleton, never a host's value (rule 113). A model write patches every read host's
   `qk.models.list(host)` and refetches `local`'s alone, and the screen shows
-  `HostSync` and each host's ACP discovery status (`HostLabel` per host).
+  `LocalNote` and each host's ACP discovery status (`HostLabel` per host).
 - The logs drawer and the dashboards screen carry a host select of their own,
   which defaults to the picker. The dashboard iframe takes `host=` and its
   datasources use `/v1/hosts/{host}/` of the settings daemon.

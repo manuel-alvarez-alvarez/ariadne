@@ -10,7 +10,6 @@ import { HostColorSwatch } from "@/components/host-color-swatch"
 import { HostDot } from "@/components/host-dot"
 import { HostLabel } from "@/components/host-label"
 import { HostPicker } from "@/components/host-picker"
-import { HostSync } from "@/components/host-sync"
 import { dispatchDomainEvent } from "@/events/dispatch"
 import { HostsPage } from "@/features/hosts/hosts-page"
 import { hostColor } from "@/lib/host-color"
@@ -96,7 +95,6 @@ it("repaints every place a host name is drawn when host_updated changes its colo
     <>
       <HostPicker />
       <HostsPage />
-      <HostSync />
       <HostLabel host="box" />
     </>,
   )
@@ -105,9 +103,6 @@ it("repaints every place a host name is drawn when host_updated changes its colo
       .getByText("box")
       .closest("[data-host-color]")
   await waitFor(async () => expect((await row())?.getAttribute("data-host-color")).toBe("red"))
-  expect(
-    within(screen.getByLabelText("Sync")).getByText("box").getAttribute("data-host-color"),
-  ).toBe("red")
 
   await user.click(screen.getByRole("button", { name: "Host" }))
   const menu = await screen.findByRole("menu")
@@ -122,7 +117,7 @@ it("repaints every place a host name is drawn when host_updated changes its colo
     })
   })
   await waitFor(() => expect(document.querySelectorAll('[data-host-color="red"]').length).toBe(0))
-  expect(document.querySelectorAll('[data-host-color="blue"]').length).toBeGreaterThanOrEqual(3)
+  expect(document.querySelectorAll('[data-host-color="blue"]').length).toBeGreaterThanOrEqual(2)
 })
 
 it("draws the host name of each error, warning and message in its colour, and repaints it live", async () => {

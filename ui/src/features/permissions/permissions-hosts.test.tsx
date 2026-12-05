@@ -8,15 +8,10 @@ import { afterEach, expect, it } from "vitest"
 
 import { anAiPermissionsStatus } from "@/test/fixtures"
 import { jsonResponse, renderScreen } from "@/test/harness"
-import { BOX, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { BOX, forgetHosts, stubHosts } from "@/test/hosts"
 import { PermissionsPage } from "./permissions-page"
 
 afterEach(() => forgetHosts())
-
-const synced = (overrides: Partial<typeof BOX.sync>) => ({
-  ...BOX,
-  sync: { ...BOX.sync, ...overrides },
-})
 
 it("shows each host's own device and writes a device change to that host alone", async () => {
   const seen = stubHosts({
@@ -45,38 +40,4 @@ it("shows each host's own device and writes a device change to that host alone",
     expect(JSON.parse(write?.body ?? "{}")).toEqual({ device: "mlx" })
   })
   expect(seen.filter((request) => request.method === "PUT")).toHaveLength(1)
-})
-
-it("shows a sync line per host: in sync, pending, or failed with its error", async () => {
-  stubHosts({ local: { "/v1/permissions/learned": { items: [] }, "/v1/repositories": [] } }, [
-    LOCAL,
-    synced({ state: "pending" }),
-    { ...synced({ state: "failed", error: "ssh closed" }), name: "far" },
-  ])
-  renderScreen(<PermissionsPage />)
-
-  expect((await screen.findByTestId("sync-box")).textContent).toContain("pending")
-  expect(screen.getByTestId("sync-far").textContent).toContain("failed: ssh closed")
-})
-
-it("counts the learned rows a host skipped on the Learned tab only", async () => {
-  stubHosts(
-    {
-      local: {
-        "/v1/permissions/learned": { items: [] },
-        "/v1/repositories": [],
-        "/v1/permissions/ai": anAiPermissionsStatus(),
-      },
-      box: { "/v1/permissions/ai": anAiPermissionsStatus() },
-    },
-    [LOCAL, synced({ skipped_permissions: 3 })],
-  )
-  const view = renderScreen(<PermissionsPage />)
-  expect((await screen.findByTestId("sync-box")).textContent).toContain(
-    "3 learned permissions skipped",
-  )
-
-  view.rerender(<PermissionsPage />)
-  await userEvent.setup({ delay: null }).click(screen.getByRole("tab", { name: "AI" }))
-  expect(screen.getByTestId("sync-box").textContent).not.toContain("skipped")
 })
