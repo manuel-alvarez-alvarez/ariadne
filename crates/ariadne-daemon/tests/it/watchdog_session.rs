@@ -659,7 +659,10 @@ async fn concurrent_watchdog_launches_start_one_agent() {
 
 #[tokio::test]
 async fn a_watchdog_that_cannot_start_gives_one_item_after_three_attempts() {
+    use super::common::next_event;
+    use ariadne_api::stream::DomainEvent;
     let h = harness().cannot_spawn().scheduler().await;
+    let mut events = h.bus.subscribe();
     h.store
         .update_watchdog_setting(Some(true), Some("stub:test-model"), None)
         .await
@@ -667,6 +670,11 @@ async fn a_watchdog_that_cannot_start_gives_one_item_after_three_attempts() {
     for _ in 0..5 {
         reconcile(&h).await;
     }
+    next_event(
+        &mut events,
+        |e| matches!(&e.event, DomainEvent::WatchdogUpdated(dto) if dto.state == "given_up"),
+    )
+    .await;
     let rows = h
         .store
         .list_sessions(SessionFilter::default())

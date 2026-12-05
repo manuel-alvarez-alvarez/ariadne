@@ -1,6 +1,6 @@
 ---
 id: watchdog
-status: draft
+status: current
 updated: 2026-12-05
 areas: [api, cli, core, daemon, mcp, store, ui]
 commits: []
@@ -12,9 +12,7 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_recovery.rs
   - crates/ariadne-daemon/tests/it/watchdog_read.rs
   - crates/ariadne-daemon/tests/it/watchdog_actions.rs
-  - crates/ariadne-daemon/tests/it/watchdog_renewal.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/scheduler_attention.rs
-  - crates/ariadne-daemon/tests/it/watchdog_quiet.rs (unbuilt)
   - crates/ariadne-daemon/tests/it/watchdog_questions.rs
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs
   - crates/ariadne-daemon/tests/it/watchdog_incidents.rs
@@ -26,10 +24,11 @@ tests:
   - crates/ariadne-cli/tests/watchdog.rs
   - crates/ariadne-cli/src/commands/mcp.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
-  - crates/ariadne-cli/src/commands/doctor/watchdog.rs (unbuilt)
+  - crates/ariadne-cli/src/commands/doctor/watchdog.rs
   - ui/src/features/goals/attention-alerts.test.tsx
   - ui/src/features/goals/attention-watchdog.test.tsx
   - ui/src/features/watchdog/watchdog-page.test.tsx
+  - ui/src/events/watchdog.test.ts
 ---
 
 # Watchdog
@@ -58,12 +57,13 @@ Out:
   reads (031 rule 2).
 - A sync of the setting between hosts. Each daemon keeps its own (rule 1),
   and the host sync (037 rule 23) does not push it.
-- The user manual, `docs/watchdog.md`. Task 11 writes it.
+- The user manual is `docs/watchdog.md`. It explains these rules and restates
+  none.
 
 ### Build tasks
 
 Each later task of the goal builds one group of rules, and removes the
-`(unbuilt)` mark of each test of its group. Task 11 lands last and sets
+unbuilt mark of each test of its group. Task 11 lands last and sets
 `status: current`. Task 2 writes one migration with every table of this
 spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 
@@ -262,9 +262,9 @@ the watchdog acts only on its own daemon (rule 51).
       `watchdog` with the incident id.
 
     Each change that adds or removes this item publishes `attention_changed`.
-    Before task 10 builds the Watchdog page, the desktop shows the summary,
-    the required action and Dismiss for a watchdog target. It shows no
-    navigation link or Open action for that target.
+    The desktop shows the summary, the required action and Dismiss for a
+    watchdog target. Its link opens the Watchdog page on the host of the
+    item, with the incident open (rule 104).
 
     The item goes when the row closes. The producer also raises the items
     of rules 66, 67, 68 and 69.
@@ -868,11 +868,15 @@ the watchdog acts only on its own daemon (rule 51).
 
 ### Doctor (task 11)
 
-105. `ariadne doctor` reports a `watchdog` line from the daemon's doctor
-     route. It is `ok` with "off", or with "running" and the model. It is a
-     warning with the reason for `exhausted` and `given_up`, for a model
-     that the catalog no longer lists or lists off, and while the item of
-     rule 69 stands. It never fails the report.
+105. `ariadne doctor` reports a `watchdog` line. It reads the setting
+     (`GET /v1/watchdog`), the model catalog (`GET /v1/models`) and the
+     attention list of the daemon. It is `ok` with "off", or with the state
+     and the model. It is a warning, with the reason and the command that
+     fixes it, for a setting or catalog that the daemon does not answer,
+     for a switch that is on with no model, for a model that the
+     catalog no longer lists or lists off, for the state `given_up` (the
+     session cannot start) and `exhausted`, and while the item of rule 69
+     stands. It never fails the report.
 
 ## Numbers
 
@@ -929,8 +933,7 @@ Each item is stated in the rule it names.
 
 ## Acceptance criteria
 
-Each test that is not built is marked `(unbuilt)`
-(specs/AGENTS.md). Each group belongs to one build task.
+Every test below exists (specs/AGENTS.md). Each group belongs to one build task.
 
 ### Task 2
 
@@ -952,8 +955,8 @@ Each test that is not built is marked `(unbuilt)`
 - Rules 15 to 17: `watchdog.rs::an_incident_past_its_deadline_becomes_a_watchdog_item`,
   `::with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit`
   and `::the_item_targets_the_subject_or_the_watchdog_page`.
-- Rule 17, the desktop fallback: `attention-watchdog.test.tsx::keeps a watchdog row readable and dismissible without an Open action (expanded=%s)`.
-  `attention-alerts.test.tsx::announces a watchdog item without an Open action` also proves that the toast has no Open action.
+- Rule 17, the desktop item: `attention-watchdog.test.tsx::opens a watchdog incident and keeps it dismissible (expanded=%s)`.
+  `attention-alerts.test.tsx::opens a watchdog item from its alert` proves that the alert opens the Watchdog page.
 - Rule 18: `watchdog.rs::a_failed_forge_fetch_records_an_incident_that_a_good_fetch_ends`.
 - Rules 19 and 20: `watchdog.rs::the_notes_take_the_user_and_refuse_another_session`,
   `::notes_over_the_size_limit_are_refused` and `::the_user_reads_and_clears_the_mutes`.
@@ -1057,12 +1060,15 @@ Each test that is not built is marked `(unbuilt)`
   The test proves the incident stays open when a resume fails.
   It also proves the flag waits for the deadline, and a resume closes the incident.
 - Rule 65: `scheduler_attention.rs::the_watchdog_turn_keeps_the_fixed_relaunch_rule`.
-- Rule 66: `watchdog_quiet.rs::a_watchdog_that_cannot_start_gives_one_item` (unbuilt).
-- Rules 67 and 68: `watchdog_quiet.rs::an_automatic_switch_never_selects_an_unsupported_agent` (unbuilt),
-  `::an_exhausted_watchdog_with_only_unsupported_candidates_gives_one_item` (unbuilt),
-  `::the_next_watchdog_session_tries_the_users_model_again` (unbuilt)
-  and `::an_exhausted_watchdog_with_no_candidate_gives_one_item` (unbuilt).
-- Rule 2, a give-up and an exhaustion: `watchdog_quiet.rs::a_give_up_and_an_exhaustion_publish_watchdog_updated` (unbuilt).
+- Rule 66: `watchdog_session.rs::a_watchdog_that_cannot_start_gives_one_item_after_three_attempts`.
+- Rules 67 and 68: `watchdog_recovery.rs::an_exhausted_watchdog_moves_by_the_ladder_and_names_both_models`,
+  `::an_exhausted_watchdog_with_only_unsupported_candidates_gives_one_item`
+  and `::an_exhausted_watchdog_with_no_candidate_gives_one_item`.
+  A new session tries the setting's model again:
+  `watchdog_session.rs::turning_the_switch_off_and_on_starts_on_the_users_pin_again`.
+- Rule 2, a give-up and an exhaustion: `watchdog_session.rs::a_watchdog_that_cannot_start_gives_one_item_after_three_attempts`
+  and `watchdog_recovery.rs::an_exhausted_watchdog_with_no_candidate_gives_one_item`
+  each wait for `watchdog_updated`.
 - Rule 69, incident-code failures: Task 9a gives the proof.
 
 ### Task 7
@@ -1159,21 +1165,23 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 10
 
-- Rules 99 and 100: `watchdog-page.test.tsx::sets the watchdog of the chosen host` (unbuilt)
-  and `::puts the old values back on a refusal` (unbuilt).
-- Rule 101: `watchdog-page.test.tsx::opens the console of the watchdog session` (unbuilt).
-- Rule 102: `watchdog-page.test.tsx::lists the incidents and shows evidence as plain text` (unbuilt).
-- Rule 103: `watchdog-page.test.tsx::edits the notes and clears a mute` (unbuilt).
-- Rule 104 and rule 2: `watchdog-page.test.tsx::reads again on the watchdog events of the host` (unbuilt)
-  and `::shows a new state from watchdog_updated without a poll` (unbuilt).
+- Rules 99 and 100: `watchdog-page.test.tsx::sends a switch change to the selected host`,
+  `::sends only the changed effort from the host model picker`
+  and `::puts the old values back and shows the daemon's message on a refusal`.
+- Rule 101: `watchdog-page.test.tsx::opens the mocked watchdog session and sends a message to it`
+  and `::follows a renewed session while its console is open`.
+- Rule 102: `watchdog-page.test.tsx::shows incident facts, evidence, and recorded actions`
+  and `::requests closed incidents and opens a linked incident on the same host`.
+- Rule 103: `watchdog-page.test.tsx::saves notes and clears a mute on the selected daemon`.
+- Rule 104 and rule 2: `events/watchdog.test.ts::%s refreshes watchdog data on the emitting host only`
+  and `watchdog-page.test.tsx::updates notes when another client changes them`.
 
 ### Task 11
 
-- Rule 105: `doctor/watchdog.rs::tests::the_watchdog_line_warns_and_never_fails` (unbuilt).
+- Rule 105: `doctor/watchdog.rs::tests::the_watchdog_line_warns_and_never_fails`.
 
 ## Known gap
 
-- This spec is a draft. Task 11 sets `status: current`.
 - The path check of rule 32 covers only a client that asks before a read
   or a search. A client that reads with no permission request reads any
   path.
