@@ -1066,6 +1066,43 @@ impl Store {
         Ok(unmerged == 0)
     }
 
+    /// The dependencies of the task that have not finished, in id order.
+    pub async fn task_dependencies_unfinished(&self, task_id: &str) -> Result<Vec<Task>> {
+        Ok(sqlx::query_as::<_, Task>(
+            "SELECT dep.* FROM task_dependencies td
+             JOIN task_index dep ON dep.id = td.depends_on_task_id
+             WHERE td.task_id = ? AND dep.status <> 'finished'
+             ORDER BY dep.id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// True when the task first started before one of its dependencies
+    /// finished: it started on that dependency's branch (001 rule 10), so
+    /// its branch holds commits the base branch holds only once squashed.
+    pub async fn task_started_stacked(&self, task_id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (
+               SELECT 1 FROM task_dependencies td
+               JOIN task_index dep ON dep.id = td.depends_on_task_id
+               WHERE td.task_id = ?1
+                 AND (SELECT MIN(id) FROM task_transitions
+                       WHERE task_id = ?1 AND from_status = 'ready'
+                         AND to_status = 'in_progress') IS NOT NULL
+                 AND (dep.status <> 'finished'
+                      OR (SELECT MAX(id) FROM task_transitions
+                           WHERE task_id = dep.id AND to_status = 'finished')
+                         > (SELECT MIN(id) FROM task_transitions
+                             WHERE task_id = ?1 AND from_status = 'ready'
+                               AND to_status = 'in_progress')))",
+        )
+        .bind(task_id)
+        .fetch_one(self.r())
+        .await?)
+    }
+
     /// The first dependency of the task that ended without finishing —
     /// `failed` or `cancelled` — if there is one.
     ///

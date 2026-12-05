@@ -26,6 +26,7 @@ tests:
   - crates/ariadne-daemon/tests/it/pull_request_keep_retry.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
+  - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/scheduler_attention.rs
   - crates/ariadne-daemon/tests/it/adapters.rs
   - crates/ariadne-daemon/tests/it/session_list.rs
@@ -252,6 +253,11 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
 22. `open_pull_request`'s body fills the repository's own pull request template where the repository has one. Where it has none, the body carries three sections, Why, What changed and How to test, each written from the task and its diff rather than one line. The title still follows the repository's commit conventions (030 rule 10).
 23. Every pull request opened by a task's `pr` column is a draft.
     `open_pull_request` has no `draft` field.
+23a. `open_pull_request` refuses with 409 `upstream_unmerged` while a dependency of the task has not finished, and names it.
+     A task that started on its upstream branches opens its request after every upstream request merged (001 rule 10, 030 rule 10).
+     Its branch holds the upstream commits unsquashed, so `open_pull_request` also refuses with 409 `base_unmerged`
+     while the merge commit of an upstream in its repository is not on its branch. The message says to merge the base branch.
+     The request then shows only the task's own change.
 24. Replies post to the forge immediately under rule 16. Reviews post their inline findings (029).
 
 26. A request's title, URL, head branch, base branch, head sha and
@@ -639,6 +645,10 @@ A session with a `pull_request_id` shows the request's title and a link to its U
   `kept_requests.rs::a_pending_reviews_comments_give_no_live_view_comment_and_no_news`.
 - Every task request opens as a draft:
   `kept_requests.rs::open_pull_request_always_opens_a_draft`.
+- Rule 23a: a request is refused while an upstream has not merged, and the request column waits for every upstream:
+  `stacked_dependencies.rs::the_request_column_waits_for_every_upstream_and_then_takes_the_base_in`.
+  A request before the base merge is refused, and passes that check once the base is merged:
+  `stacked_dependencies.rs::a_request_before_the_base_merge_is_refused`.
 - Repositories and comment marks have no supervision columns:
   `store.rs::repositories_and_comment_marks_have_no_post_supervision_columns`.
 

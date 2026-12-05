@@ -69,6 +69,7 @@ mod session_list;
 mod shutdown;
 mod skill_documents;
 mod ssh_forward;
+mod stacked_dependencies;
 mod stub_lifetime;
 mod subagents;
 mod switch;
