@@ -1133,7 +1133,7 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 9b: Log capture and hourly delivery limit
 
-- Rules 94, 95 and 98: `watchdog_incidents.rs::generic_capture_filters_folds_and_honors_mutes_and_the_switch`.
+- Rules 94, 95 and 98: `watchdog_incidents.rs::generic_capture_filters_folds_and_honors_mutes_and_the_switch`, `watchdog_incidents.rs::ordinary_tracing_events_keep_distinct_source_locations`, and `watchdog_recovery.rs::a_failed_watchdog_session_does_not_create_a_generic_incident`.
 - Rule 95: `watchdog_incidents.rs::a_full_generic_queue_keeps_telemetry_and_counts_dropped_records`.
 - Rules 39 and 96: `watchdog_session.rs::cancelling_an_unwritten_incident_prompt_releases_its_location_for_delivery`.
 - Rule 96, concurrent release: `ariadne-store/src/watchdog.rs::delivery_release_tests::a_refused_delivery_cannot_release_another_attempts_claim`.

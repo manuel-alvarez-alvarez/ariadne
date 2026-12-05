@@ -395,12 +395,13 @@ impl Store {
             .await?;
         let cutoff = (chrono::Utc::now() - chrono::Duration::hours(1))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let rows: Vec<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='cause_ended' WHERE state != 'closed' AND kind IN ('webhook_refused','api_internal_error','log') AND last_seen_at <= ? RETURNING *")
+        let rows: Vec<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='cause_ended' WHERE state != 'closed' AND kind IN ('webhook_refused','api_internal_error') AND last_seen_at <= ? RETURNING *")
             .bind(crate::now()).bind(cutoff).fetch_all(self.w()).await?;
         for row in rows {
             self.publish_watchdog_incident(row);
         }
         self.backstop_watchdog_incidents().await?;
+        self.close_expired_watchdog_logs().await?;
         Ok(())
     }
 }
@@ -664,7 +665,7 @@ mod generic_log_tests {
                 .unwrap()
                 .unwrap();
             sqlx::query(
-                "UPDATE watchdog_incidents SET state=?,told_at=?,with_user_at=? WHERE id=?",
+                "UPDATE watchdog_incidents SET state=?,told_at=?,with_user_at=?,last_seen_at='2000-01-01T00:00:00.000Z' WHERE id=?",
             )
             .bind(if told.is_some() { "told" } else { "with_user" })
             .bind(told)
@@ -673,7 +674,7 @@ mod generic_log_tests {
             .execute(store.w())
             .await
             .unwrap();
-            store.close_expired_watchdog_logs().await.unwrap();
+            store.maintain_watchdog_incidents().await.unwrap();
             assert_eq!(
                 store.watchdog_incident(&row.id).await.unwrap().state,
                 expected

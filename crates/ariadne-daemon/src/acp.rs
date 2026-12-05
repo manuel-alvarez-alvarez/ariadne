@@ -2758,7 +2758,11 @@ impl AcpRuntime {
         // A call still open when the agent ends ends with it.
         abandon_open_calls(&turn, &sink, "session_ended").await;
         if let Some(Err(error)) = &outcome {
-            tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
+            if crate::acp_watchdog::is_watchdog(&launch.config) {
+                tracing::warn!(target: "ariadne_daemon::watchdog", session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
+            } else {
+                tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
+            }
             let protocol = error
                 .chain()
                 .find_map(|cause| cause.downcast_ref::<agent_client_protocol::Error>());

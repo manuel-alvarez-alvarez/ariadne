@@ -939,6 +939,34 @@ async fn a_queued_unreachable_update_records_after_a_quick_recovery() {
 }
 
 #[tokio::test]
+async fn ordinary_tracing_events_keep_distinct_source_locations() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let h = harness().await;
+    h.telemetry.capture_watchdog_logs(h.store.clone());
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:model"), None)
+        .await
+        .unwrap();
+    {
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry().with(h.telemetry.log_layer()),
+        );
+        tracing::warn!(target: "location_test", "first");
+        tracing::warn!(target: "location_test", "second");
+    }
+    h.flush_telemetry().await;
+    eventually(TIMEOUT, "distinct locations", async || {
+        h.store
+            .watchdog_incidents(None, Some("log"), 100)
+            .await
+            .unwrap()
+            .len()
+            == 2
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn generic_capture_filters_folds_and_honors_mutes_and_the_switch() {
     use tracing_subscriber::layer::SubscriberExt;
     let h = harness().await;
@@ -986,12 +1014,14 @@ async fn generic_capture_filters_folds_and_honors_mutes_and_the_switch() {
             .unwrap()
             .starts_with("generic warning")
     );
-    assert_eq!(
+    assert!(
         rows.iter()
             .find(|r| r.evidence["target"] == "generic_end")
             .unwrap()
-            .subject["id"],
-        "generic_end"
+            .subject["id"]
+            .as_str()
+            .unwrap()
+            .starts_with(file!())
     );
     h.store
         .mute_watchdog_location(row.subject["id"].as_str().unwrap(), "test")
