@@ -4800,25 +4800,32 @@ async fn a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired() {
     .await;
 
     let mut held = gate.held_events.subscribe();
-    gate.hold_only(&["DELETE /v1/skills/second"]);
-    allow_deletion_of(&far, "first").await;
-    let mark = gate.answered.lock().unwrap().len();
-    // Hold the retry of `second` in a round whose retry of `first` came after
-    // the repair, and so landed.
-    loop {
-        let what = tokio::time::timeout(TIMEOUT, held.recv())
+    gate.hold_only(&["DELETE /v1/skills/first", "DELETE /v1/skills/second"]);
+    let mut next_held = async || {
+        tokio::time::timeout(TIMEOUT, held.recv())
             .await
             .expect("a held retry")
-            .unwrap();
-        assert_eq!(what, "DELETE /v1/skills/second");
-        let repaired = gate.answered.lock().unwrap()[mark..]
-            .iter()
-            .any(|answer| answer == "DELETE /v1/skills/first");
-        if repaired {
-            break;
-        }
+            .unwrap()
+    };
+    // Hold a retry of `first`. A retry of `second` from a round under way
+    // goes on, refused.
+    while next_held().await != "DELETE /v1/skills/first" {
         gate.permits.add_permits(1);
     }
+    // Repair `first`, then let its held retry land.
+    allow_deletion_of(&far, "first").await;
+    gate.permits.add_permits(1);
+    // The same round then sends `second`, which the gate holds.
+    assert_eq!(next_held().await, "DELETE /v1/skills/second");
+    assert!(
+        gate.answered
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|answer| answer == "DELETE /v1/skills/first")
+    );
+    assert!(skill_on(&far, "first").await.is_none());
+
     let mut rx = local.bus.subscribe();
     let _: HostDto = local
         .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
