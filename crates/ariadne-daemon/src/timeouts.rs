@@ -277,3 +277,19 @@ impl Default for Timeouts {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::Timeouts;
+
+    #[test]
+    fn a_daemon_retries_after_15_30_and_60_minutes() {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        assert_eq!(
+            Timeouts::default().auto_retry_delays,
+            [minutes(15), minutes(30), minutes(60)]
+        );
+    }
+}

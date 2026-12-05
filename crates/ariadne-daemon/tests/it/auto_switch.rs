@@ -366,7 +366,7 @@ async fn disabled_auto_switch_stays_exhausted() {
 }
 
 /// An unranked model has no model to switch to, so the exhausted task fails
-/// and waits 15 minutes for an automatic retry (009 rule 50).
+/// and waits for an automatic retry (009 rule 50).
 #[tokio::test]
 async fn an_exhausted_task_with_no_switch_left_fails_and_is_retried_later() {
     let world = world(codex_error(), true, &["other"]).await;
@@ -376,18 +376,15 @@ async fn an_exhausted_task_with_no_switch_left_fails_and_is_retried_later() {
         world.h.status(&task_id).await == ariadne_core::TaskStatus::Failed
     })
     .await;
-    let due = world
-        .h
-        .store
-        .auto_retry_due_at(&task_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let wait = chrono::DateTime::parse_from_rfc3339(&due)
-        .unwrap()
-        .signed_duration_since(chrono::Utc::now())
-        .num_seconds();
-    assert!((14 * 60..=15 * 60).contains(&wait), "due in {wait} s");
+    assert!(
+        world
+            .h
+            .store
+            .auto_retry_due_at(&task_id)
+            .await
+            .unwrap()
+            .is_some()
+    );
     eventually(TIMEOUT, "the orchestrator to be told", || async {
         world
             .control

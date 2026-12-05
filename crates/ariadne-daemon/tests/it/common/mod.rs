@@ -2408,14 +2408,13 @@ impl Harness {
 
     /// Move the task's automatic retry back until it is due.
     pub(crate) async fn make_retry_due(&self, task: &Task) {
-        let past = (chrono::Utc::now() - chrono::Duration::seconds(1))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        sqlx::query("UPDATE task_auto_retries SET due_at = ? WHERE task_id = ?")
-            .bind(past)
-            .bind(&task.id)
-            .execute(&self.db)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE task_auto_retries SET due_at = '2000-01-01T00:00:00.000Z' WHERE task_id = ?",
+        )
+        .bind(&task.id)
+        .execute(&self.db)
+        .await
+        .unwrap();
     }
 
     /// Move the columns the watchdog's clock is read from back, since the

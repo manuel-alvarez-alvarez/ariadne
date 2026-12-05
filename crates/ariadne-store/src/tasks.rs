@@ -726,6 +726,10 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM task_auto_retry_notices WHERE task_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         let title = update.title.unwrap_or(task.title);
         let description = update.description.unwrap_or(task.description);
         sqlx::query(
@@ -902,6 +906,10 @@ impl Store {
             || (to == TaskStatus::Ready && actor != Actor::Daemon)
         {
             sqlx::query("DELETE FROM task_auto_retries WHERE task_id = ?")
+                .bind(&task.id)
+                .execute(&mut **tx)
+                .await?;
+            sqlx::query("DELETE FROM task_auto_retry_notices WHERE task_id = ?")
                 .bind(&task.id)
                 .execute(&mut **tx)
                 .await?;

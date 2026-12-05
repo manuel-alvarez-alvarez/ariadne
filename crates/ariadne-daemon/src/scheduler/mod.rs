@@ -37,7 +37,6 @@ use crate::launcher::Launcher;
 use crate::sleep::SleepInhibitor;
 use crate::timeouts::Timeouts;
 
-use auto_retry::RetryNotice;
 use auto_switch::ExhaustedNotice;
 use coalesce::Coalesced;
 use quiet::Quiet;
@@ -212,8 +211,6 @@ pub(crate) struct Scheduler {
     goal_done_repeat: Duration,
     /// Exhausted switches the task's orchestrator has not received yet.
     exhausted_notices: HashMap<String, ExhaustedNotice>,
-    /// Automatic retries the task's orchestrator has not been told of yet.
-    retry_notices: HashMap<String, RetryNotice>,
     /// The wait before each automatic retry of a task (009 rule 50).
     auto_retry_delays: [Duration; 3],
     pull_request_cleanup_retry: HashMap<String, std::time::Instant>,
@@ -269,7 +266,6 @@ pub fn start(
         goal_done: HashMap::new(),
         goal_done_repeat: timeouts.goal_done_repeat,
         exhausted_notices: HashMap::new(),
-        retry_notices: HashMap::new(),
         auto_retry_delays: timeouts.auto_retry_delays,
         pull_request_cleanup_retry: HashMap::new(),
         pull_request_read_retry: HashMap::new(),

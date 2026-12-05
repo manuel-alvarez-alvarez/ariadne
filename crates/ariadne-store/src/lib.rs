@@ -44,7 +44,7 @@ mod workflows;
 pub use watchdog::*;
 
 pub use ai_permissions::AiPermissionSettingsUpdate;
-pub use auto_retries::ScheduledRetry;
+pub use auto_retries::{RetryNotice, ScheduledRetry};
 pub use change::Change;
 pub use dashboards::NewDashboard;
 pub use display_state::{SessionCost, SessionDisplayState, SessionModes};
