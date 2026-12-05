@@ -165,7 +165,7 @@ impl Detector {
                     &self.store,
                     "host_down",
                     subject("host", name),
-                    Some(json!({"host":self.hosts.get(name)})),
+                    Some(json!({"host":self.hosts.get(name),"tasks":self.tasks_on(name).await})),
                 )
                 .await;
             }
@@ -183,6 +183,27 @@ impl Detector {
             )
             .await;
         }
+    }
+    /// The tasks of this daemon on `host` that have not ended, so the
+    /// watchdog can move each one off a down host (042 rule 91).
+    async fn tasks_on(&self, host: &str) -> Vec<Value> {
+        let references = match self.store.source_task_references(host).await {
+            Ok(references) => references,
+            Err(error) => {
+                self.store
+                    .watchdog_incident_code_error(Some(error.to_string()));
+                return Vec::new();
+            }
+        };
+        references
+            .into_iter()
+            .filter_map(|reference| {
+                let cache: Value = serde_json::from_str(&reference.cache).unwrap_or_default();
+                let status = cache["status"].as_str().unwrap_or("pending").to_owned();
+                (!matches!(status.as_str(), "finished" | "cancelled"))
+                    .then(|| json!({"id": reference.id, "title": cache["title"], "status": status}))
+            })
+            .collect()
     }
     async fn event(&mut self, event: DomainEvent) {
         match event {

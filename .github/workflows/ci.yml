@@ -80,14 +80,16 @@ jobs:
         with:
           tool: sccache@0.16.0
 
-      # The sccache GitHub Actions backend reads the cache URL and token from
-      # the environment. The runner gives them to actions only, not to `run`
-      # steps, so export them for the steps below.
+      # The sccache GitHub Actions backend reads the cache URL, v2 flag, and
+      # token from the environment. The runner gives them to actions only, not
+      # to `run` steps, so export them for the steps below.
       - name: Export the cache variables for sccache
         uses: actions/github-script@v9
         with:
           script: |
             core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL || '');
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_CACHE_SERVICE_V2', process.env.ACTIONS_CACHE_SERVICE_V2 || 'true');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
 
       - name: Install tmux for relay tests
@@ -192,9 +194,8 @@ jobs:
   ui:
     name: UI
     runs-on: ubuntu-latest
-    # About twice the baseline of 3 minutes, and 4 for the browsers and
-    # their tests.
-    timeout-minutes: 10
+    # About twice the baseline of 2.5 minutes.
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: ui
@@ -230,14 +231,6 @@ jobs:
       - name: Test
         run: npm test
 
-      # The browser tests run in Chromium and WebKit, which need their
-      # system libraries on the runner.
-      - name: Install the test browsers
-        run: npx playwright install --with-deps chromium webkit
-
-      - name: Browser tests
-        run: npm run test:browser
-
       # Name the failed test in the run summary and as an annotation, rather
       # than leaving it to a dig through the raw log. Runs even when a test
       # above failed.
@@ -245,8 +238,65 @@ jobs:
         uses: mikepenz/action-junit-report@v6
         if: always()
         with:
-          report_paths: 'ui/junit*.xml'
+          report_paths: 'ui/junit.xml'
           check_name: UI tests
+          annotate_only: true
+
+  ui-browser:
+    name: UI browser
+    runs-on: ubuntu-latest
+    # Runs beside `ui` so Playwright install and browser tests stay off the
+    # unit-test critical path. About twice the baseline of 2 minutes.
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Read Playwright cache key inputs
+        id: playwright-cache-key
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
+          os_release=$(. /etc/os-release && printf '%s-%s' "${ID:?}" "${VERSION_ID:?}")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "os-release=$os_release" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ steps.playwright-cache-key.outputs.os-release }}-playwright-${{ steps.playwright-cache-key.outputs.version }}
+
+      # The browser tests run in Chromium and WebKit, which need their
+      # system libraries on the runner even when the browser binaries hit cache.
+      - name: Install the test browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Install browser system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium webkit
+
+      - name: Browser tests
+        run: npm run test:browser
+
+      - name: Report test results
+        uses: mikepenz/action-junit-report@v6
+        if: always()
+        with:
+          report_paths: 'ui/junit-browser.xml'
+          check_name: UI browser tests
           annotate_only: true
 
   dashboard:

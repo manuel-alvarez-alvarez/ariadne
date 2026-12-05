@@ -17,6 +17,35 @@ async fn turning_the_watchdog_on_with_no_model_is_refused() {
     assert_eq!(row["enabled"], false);
     assert_eq!(row["session_id"], Value::Null);
 }
+/// The held-wait limit starts at 600 s, changes alone, and refuses a value
+/// outside 60 s to one day.
+#[tokio::test]
+async fn the_held_wait_limit_is_read_and_changed_alone() {
+    let h = harness().await;
+    let row: Value = h.get("/v1/watchdog").await;
+    assert_eq!(row["held_wait_secs"], 600);
+    let row: Value = h
+        .json(
+            put_json("/v1/watchdog", json!({"held_wait_secs":120})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(row["held_wait_secs"], 120);
+    assert_eq!(row["enabled"], false);
+    assert_eq!(row["model"], Value::Null);
+    for wrong in [59, 86_401] {
+        let error = h
+            .error(
+                put_json("/v1/watchdog", json!({"held_wait_secs":wrong})),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
+        assert_eq!(error.error.code, "watchdog_held_wait_invalid");
+    }
+    let row: Value = h.get("/v1/watchdog").await;
+    assert_eq!(row["held_wait_secs"], 120);
+}
+
 #[tokio::test]
 async fn an_agent_cannot_change_the_setting() {
     let h = harness().await;
@@ -864,6 +893,7 @@ async fn with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit() {
         "api_internal_error",
         "background_loop_failed",
         "relay_failed",
+        "task_held_wait",
         "log",
     ];
     let mut rows = Vec::new();

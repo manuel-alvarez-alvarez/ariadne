@@ -69,6 +69,9 @@ impl McpSeat {
                 "fail_task",
                 "retry_task",
                 "cancel_task",
+                "list_hosts",
+                "list_models",
+                "move_task",
             ],
             McpSeat::Orchestrator => &[
                 "answer_question",
@@ -595,7 +598,7 @@ pub(crate) mod tests {
     fn the_watchdog_seat_is_told_its_seat_and_no_id() {
         let seat = mcp_seat("watchdog", false).expect("watchdog needs no owner");
         assert_eq!(seat.as_str(), "watchdog");
-        assert_eq!(seat.tools().len(), 19);
+        assert_eq!(seat.tools().len(), 22);
         assert!(seat_text(&seat).contains("watchdog"));
         let mcp = server_at(seat, Client::resolve(Some("http://127.0.0.1:1"), None));
         assert!(mcp.goal_id.is_none());
@@ -619,7 +622,10 @@ pub(crate) mod tests {
                 "get_incident",
                 "get_session",
                 "get_task",
+                "list_hosts",
                 "list_incidents",
+                "list_models",
+                "move_task",
                 "mute_location",
                 "raise_user_item",
                 "read_notes",
@@ -653,6 +659,24 @@ pub(crate) mod tests {
         assert!(text.contains("earlier user answer"));
         assert!(text.contains("Route each other question"));
         assert!(text.contains("task needs the call"));
+    }
+
+    /// The briefing tells the watchdog how to move a task off a held or a
+    /// down host, and what to do with each answer of `move_task` (042).
+    #[test]
+    fn the_watchdog_seat_text_says_how_to_move_tasks() {
+        let text = include_str!("../../../ariadne-store/supplements/supervision/watchdog.md");
+        for rule in [
+            "On `task_held_wait`, call `move_task` with the `task_id` and no host.",
+            "On `host_down`, call `move_task` with no host for each movable task of that host.",
+            "Its evidence `tasks` lists them.",
+            "When `move_task` answers `move_pending`, leave the incident open.",
+            "Do not raise it to the user.",
+            "When `move_task` refuses the move, leave the task.",
+            "Call `raise_user_item` with the refusal reason.",
+        ] {
+            assert!(text.contains(rule), "the briefing has no {rule}");
+        }
     }
 
     /// What the launcher's skill index opens with.

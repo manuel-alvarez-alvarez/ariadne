@@ -82,6 +82,11 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      `retry_task` and `cancel_task`, `mute_location`, `read_notes` and `write_notes`, with the routes and fields of
      042 rules 19, 45, 46a and 59.
      It also lists `answer_question`, `route_question` and `answer_permission` (042 rules 70 to 84).
+     It also lists `list_hosts`, `list_models` and `move_task`. Its
+     `move_task` calls `POST /v1/watchdog/tasks/{id}/move` with the
+     `incident_id`, so the move counts on the watchdog's limit (042 rules
+     50a and 52). Its `list_hosts` and `list_models` answer as the
+     orchestrator's do.
      Later tasks add the other tools assigned to them in 042 rule 42.
    - **orchestrator**: `answer_question` for a question routed to this session (042 rule 75), `get_task`, `create_task` (staffing the task with
      `agents`, one per column of the goal's workflow, each naming its
@@ -94,7 +99,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      efforts and the user-set `rank` the staffing ladder reads — no `rank`
      field where the user set none — and narrows to one `agent_id` on request:
      011; with a `host`, the models of that host, 037 rule 91), `list_hosts`
-     (the orchestrator's alone: each host's `name`, `status`, `sync.state`,
+     (the orchestrator's and the watchdog's: each host's `name`, `status`, `sync.state`,
      `sync.missing_repositories`, `stats`, `pressure` (its worst level),
      `held` and `held_reason`, in the order of `GET /v1/hosts`, and no
      other field; a `null` and an empty `missing_repositories` stay, an

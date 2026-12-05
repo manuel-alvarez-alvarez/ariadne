@@ -41,6 +41,7 @@ pub(crate) async fn setting(store: &Store) -> Result<WatchdogDto> {
         enabled: row.enabled,
         model: row.model,
         effort: row.effort,
+        held_wait_secs: row.held_wait_secs,
         state: state.into(),
         session_id,
         open_incidents: count,

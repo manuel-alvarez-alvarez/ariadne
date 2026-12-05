@@ -172,7 +172,7 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
-        watchdog_actions::mute,watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
+        watchdog_actions::mute,watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,watchdog_actions::move_task,
         watchdog_sessions::get,
         watchdog_questions::answer, watchdog_questions::route, watchdog_questions::permission,
         watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
@@ -279,8 +279,18 @@ impl AppState {
 )]
 struct ApiDoc;
 
-fn api_doc() -> utoipa::openapi::OpenApi {
-    ApiDoc::openapi()
+fn openapi_json() -> &'static str {
+    static DOC: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        serde_json::to_string(&ApiDoc::openapi()).expect("OpenAPI document serializes")
+    });
+    &DOC
+}
+
+async fn serve_openapi() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        openapi_json(),
+    )
 }
 
 /// Build the daemon router.
@@ -472,6 +482,10 @@ pub fn router(state: AppState) -> Router {
             post(watchdog_actions::cancel),
         )
         .route(
+            "/v1/watchdog/tasks/{id}/move",
+            post(watchdog_actions::move_task),
+        )
+        .route(
             "/v1/watchdog/permissions/{session_id}/answer",
             post(watchdog_questions::permission),
         )
@@ -609,8 +623,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/events/stream", get(stream::stream))
         // debug spawn (manual agent launch until the scheduler lands)
         .route("/internal/spawn", post(sessions::debug_spawn))
-        // docs (SwaggerUi also serves the spec at /api-docs/openapi.json)
-        .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", api_doc()))
+        // docs (build and serialize the OpenAPI spec lazily on first read so
+        // daemon startup and tests that never read `/api-docs/openapi.json` do
+        // not pay for constructing the entire schema graph eagerly)
+        .route("/api-docs/openapi.json", get(serve_openapi))
+        .merge(
+            SwaggerUi::new("/docs")
+                .config(utoipa_swagger_ui::Config::from("/api-docs/openapi.json")),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             source_tasks::forward,

@@ -309,6 +309,51 @@ impl Store {
         Ok(store)
     }
 
+    /// Open a copied pre-migrated, pre-seeded template database for tests.
+    ///
+    /// Production callers must use [`Self::open`]. Skipping migration
+    /// verification, built-in seeding, and synchronous fsyncs is safe only on a
+    /// private copy of a template produced by [`Self::open`] + [`Self::checkpoint`]
+    /// from the same binary.
+    #[doc(hidden)]
+    pub async fn open_prepared(path: impl AsRef<Path>) -> Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path.as_ref())
+            .create_if_missing(false)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Off)
+            .busy_timeout(Duration::from_secs(5))
+            .foreign_keys(true)
+            .pragma("wal_autocheckpoint", "0")
+            .pragma("cache_size", format!("-{}", 8 * 1024));
+
+        let write = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone())
+            .await?;
+        let read = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(options.read_only(true))
+            .await?;
+
+        let store = Self {
+            write,
+            read,
+            changes: Arc::default(),
+            event_order: Arc::default(),
+            attention_order: Arc::default(),
+            watchdog_enabled: Arc::default(),
+            watchdog_incident_error: Arc::default(),
+            watchdog_setting_order: Arc::default(),
+            watchdog_session_order: Arc::default(),
+            pr_locks: Arc::default(),
+            task_waits: Arc::default(),
+            far_mirrors: Arc::default(),
+        };
+        store.watchdog_setting().await?;
+        Ok(store)
+    }
+
     /// Open the database at `path` for reading alone: no migration, no seed,
     /// and every connection read-only, so a write through it fails. For a
     /// reader on a runtime of its own — the metric collector (035) — whose

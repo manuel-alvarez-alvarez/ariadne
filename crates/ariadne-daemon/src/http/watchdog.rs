@@ -9,6 +9,9 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
+/// The bounds of `held_wait_secs` (042 rule 3).
+const HELD_WAIT_MIN_SECS: i64 = 60;
+const HELD_WAIT_MAX_SECS: i64 = 86_400;
 fn user(headers: &HeaderMap) -> ApiResult<()> {
     if headers.contains_key(SESSION_HEADER) {
         return Err(ApiError::forbidden(
@@ -41,6 +44,14 @@ pub(super) async fn update(
         .map_or(old.effort.as_ref(), |e| e.as_ref());
     let invalid =
         |code: &str, message: &str| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, code, message);
+    if let Some(secs) = req.held_wait_secs
+        && !(HELD_WAIT_MIN_SECS..=HELD_WAIT_MAX_SECS).contains(&secs)
+    {
+        return Err(invalid(
+            "watchdog_held_wait_invalid",
+            "Set the held wait from 60 to 86400 seconds.",
+        ));
+    }
     if req.enabled.unwrap_or(old.enabled) && model.is_none() {
         return Err(invalid(
             "watchdog_model_required",
@@ -83,13 +94,18 @@ pub(super) async fn update(
             "Select a watchdog model first.",
         ));
     }
-    s.store
-        .update_watchdog_setting(
-            req.enabled,
-            req.model.as_deref(),
-            req.effort.as_ref().map(|e| e.as_deref()),
-        )
-        .await?;
+    if let Some(secs) = req.held_wait_secs {
+        s.store.set_watchdog_held_wait(secs).await?;
+    }
+    if req.enabled.is_some() || req.model.is_some() || req.effort.is_some() {
+        s.store
+            .update_watchdog_setting(
+                req.enabled,
+                req.model.as_deref(),
+                req.effort.as_ref().map(|e| e.as_deref()),
+            )
+            .await?;
+    }
     s.wake(crate::scheduler::SchedEvent::FullReconcile);
     Ok(Json(setting(&s.store).await?))
 }

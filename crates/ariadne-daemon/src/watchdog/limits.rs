@@ -4,7 +4,7 @@ pub(crate) fn action_limit(action: &str) -> i64 {
         "send_to_session" | "relaunch_session" | "switch_session" | "send_to_source" => 3,
         "route_question" => 2,
         "answer_question" | "answer_permission" | "resolve_incident" | "raise_user_item"
-        | "fail_task" | "retry_task" | "cancel_task" => 1,
+        | "fail_task" | "retry_task" | "cancel_task" | "move_task" => 1,
         _ => unreachable!("only bounded action routes call this function"),
     }
 }
@@ -31,6 +31,7 @@ mod tests {
             "fail_task",
             "retry_task",
             "cancel_task",
+            "move_task",
         ] {
             assert_eq!(action_limit(action), 1);
         }
