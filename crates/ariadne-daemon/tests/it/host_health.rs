@@ -26,6 +26,7 @@ use tokio::sync::broadcast::Receiver;
 /// host is checked ten times in that while.
 fn timeouts() -> Timeouts {
     Timeouts {
+        host_connect: RUNS_OUT,
         host_unanswered: RUNS_OUT,
         host_check: RUNS_OUT / 10,
         ssh_retry: RUNS_OUT,
@@ -309,13 +310,19 @@ async fn a_ready_forward_that_stops_answering_loses_its_forward_and_starts_again
     let (socket, _socket_dir) = serve_on_socket(&far, &health).await;
     let stub = stub_ssh(json!({"forward": true}));
     let host = format!("endpoint = \"ssh://box\"\nremote = \"{socket}\"\n");
-    let (local, _dir) = local(&host, Some(&stub)).await;
+    // Both forwards must come up: no bound of this test covers the start of
+    // the stub.
+    let timeouts = Timeouts {
+        host_connect: TIMEOUT,
+        ..timeouts()
+    };
+    let (local, _dir) = local_with(&host, Some(&stub), timeouts).await;
     let mut updates = Updates(local.bus.subscribe());
     local.state.hosts.start();
 
     assert_eq!(updates.next().await.status, HostStatus::Connecting);
     let ready = updates.next().await;
-    assert_eq!(ready.status, HostStatus::Ready);
+    assert_eq!(ready.status, HostStatus::Ready, "{ready:?}");
     let endpoint = ready.endpoint.unwrap();
 
     health.set_off(true);
@@ -332,7 +339,7 @@ async fn a_ready_forward_that_stops_answering_loses_its_forward_and_starts_again
     let connecting = updates.next_status(HostStatus::Down).await;
     assert_eq!(connecting.status, HostStatus::Connecting);
     let again = updates.next_status(HostStatus::Connecting).await;
-    assert_eq!(again.status, HostStatus::Ready);
+    assert_eq!(again.status, HostStatus::Ready, "{again:?}");
     assert_eq!(stub.runs().len(), 2);
 }
 

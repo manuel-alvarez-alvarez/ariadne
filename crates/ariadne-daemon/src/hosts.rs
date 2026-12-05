@@ -921,7 +921,7 @@ impl Inner {
     }
 
     /// Keep the status of `direct` host `index` true: `connecting` until
-    /// its first good answer or `host_unanswered`, then `ready` while it
+    /// its first good answer or `host_connect`, then `ready` while it
     /// answers and `down` while it does not. A reconnect asked on
     /// `requests` checks it at once, and its status follows the answer.
     async fn direct(&self, index: usize, mut requests: mpsc::UnboundedReceiver<Reconnect>) {
@@ -1038,7 +1038,7 @@ impl Inner {
 
     /// One run of the forward, from its start to its end. A forward that
     /// came up resets `backoff` to `base`. A forward whose far daemon does
-    /// not answer in `host_unanswered` is killed. A reconnect asked on
+    /// not answer in `host_connect` is killed. A reconnect asked on
     /// `requests` while it connects kills it. One asked while it is ready
     /// checks the host at once, and a failed check kills it with the host
     /// `down`. The reconnect in `asked` is answered once the host is
@@ -1265,10 +1265,10 @@ impl Inner {
     }
 
     /// Check a `connecting` host every `ssh_probe_interval` until its first
-    /// good answer. Answers why it failed once `host_unanswered` ran out
+    /// good answer. Answers why it failed once `host_connect` ran out
     /// with no good answer.
     async fn answer_within(&self, client: &Client) -> Result<HealthResponse, String> {
-        let deadline = Instant::now() + self.timeouts.host_unanswered;
+        let deadline = Instant::now() + self.timeouts.host_connect;
         let mut why = String::from("no answer yet");
         let checks = async {
             loop {
