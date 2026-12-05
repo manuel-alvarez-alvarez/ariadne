@@ -133,7 +133,7 @@ fn main() {
     };
 
     #[cfg(unix)]
-    set_stdin_nonblocking();
+    set_stdin_blocking();
 
     let options = script
         .get("config_options")
@@ -282,11 +282,50 @@ fn parent_alive(_parent: i32, _relay_parent: bool) -> bool {
 }
 
 #[cfg(unix)]
-fn set_stdin_nonblocking() {
+fn set_stdin_blocking() {
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     let stdin = rustix::stdio::stdin();
-    if let Ok(flags) = fcntl_getfl(stdin) {
-        let _ = fcntl_setfl(stdin, flags | OFlags::NONBLOCK);
+    if let Ok(flags) = fcntl_getfl(stdin)
+        && flags.contains(OFlags::NONBLOCK)
+    {
+        let _ = fcntl_setfl(stdin, flags & !OFlags::NONBLOCK);
+    }
+}
+
+#[cfg(unix)]
+struct StdinNonblockGuard {
+    original: Option<rustix::fs::OFlags>,
+}
+
+#[cfg(unix)]
+impl StdinNonblockGuard {
+    fn enter() -> Self {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        let stdin = rustix::stdio::stdin();
+        let original = fcntl_getfl(stdin).ok();
+        if let Some(flags) = original {
+            let _ = fcntl_setfl(stdin, flags | OFlags::NONBLOCK);
+        }
+        Self { original }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StdinNonblockGuard {
+    fn drop(&mut self) {
+        if let Some(flags) = self.original {
+            let _ = rustix::fs::fcntl_setfl(rustix::stdio::stdin(), flags);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct StdinNonblockGuard;
+
+#[cfg(not(unix))]
+impl StdinNonblockGuard {
+    fn enter() -> Self {
+        Self
     }
 }
 
@@ -370,6 +409,12 @@ impl StubState {
         append_json_line(&self.log_path, &logged);
     }
 
+    fn parse_logged_line(&self, line: &str) -> Value {
+        let message: Value = serde_json::from_str(line).expect("parse incoming json");
+        self.log_message(&message);
+        message
+    }
+
     fn drain_stdin_available(&mut self) -> bool {
         let mut chunk = [0u8; 4096];
         let mut stdin = io::stdin().lock();
@@ -390,25 +435,28 @@ impl StubState {
         Some(String::from_utf8_lossy(&line).into_owned())
     }
 
+    fn finish_eof(&mut self) -> Value {
+        if !self.stdin_buf.is_empty() {
+            let rest = String::from_utf8_lossy(&self.stdin_buf).into_owned();
+            self.stdin_buf.clear();
+            return self.parse_logged_line(&rest);
+        }
+        std::process::exit(0);
+    }
+
     fn try_read_message(&mut self) -> Option<Value> {
         if self.stdin_closed {
             return None;
         }
+        if let Some(line) = self.pop_buffered_line() {
+            return Some(self.parse_logged_line(&line));
+        }
         let eof = self.drain_stdin_available();
         if let Some(line) = self.pop_buffered_line() {
-            let message: Value = serde_json::from_str(&line).expect("parse incoming json");
-            self.log_message(&message);
-            return Some(message);
+            return Some(self.parse_logged_line(&line));
         }
         if eof {
-            if !self.stdin_buf.is_empty() {
-                let rest = String::from_utf8_lossy(&self.stdin_buf).into_owned();
-                self.stdin_buf.clear();
-                let message: Value = serde_json::from_str(&rest).expect("parse trailing json");
-                self.log_message(&message);
-                return Some(message);
-            }
-            std::process::exit(0);
+            return Some(self.finish_eof());
         }
         None
     }
@@ -416,18 +464,32 @@ impl StubState {
     fn read_message(&mut self) -> Value {
         if self.stdin_closed {
             loop {
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::park();
             }
         }
+        let mut chunk = [0u8; 4096];
         loop {
-            if let Some(message) = self.try_read_message() {
-                return message;
+            if let Some(line) = self.pop_buffered_line() {
+                return self.parse_logged_line(&line);
             }
-            std::thread::sleep(Duration::from_millis(1));
+            let read_result = {
+                let mut stdin = io::stdin().lock();
+                stdin.read(&mut chunk)
+            };
+            match read_result {
+                Ok(0) => return self.finish_eof(),
+                Ok(n) => self.stdin_buf.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return self.finish_eof(),
+            }
         }
     }
 
     fn cancelled_meanwhile(&mut self) -> bool {
+        if self.stdin_closed {
+            return false;
+        }
+        let _nonblocking = StdinNonblockGuard::enter();
         while let Some(message) = self.try_read_message() {
             if message.get("method").and_then(Value::as_str) == Some("session/cancel") {
                 return true;
