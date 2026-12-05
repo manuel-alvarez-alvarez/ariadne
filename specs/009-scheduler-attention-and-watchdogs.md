@@ -324,9 +324,9 @@ the ACP runtime that takes a prompt (021).
     reason and the time of the retry. The one for a retry that runs gives the
     reason and the earliest time of the next retry. The notice stays in the
     store until the turn of its prompt ends, and a cancel or a retry of the
-    task keeps it, so a restart or a busy orchestrator loses none. Each
-    notice has an id of its own, and it is claimed as its prompt goes out,
-    so one notice goes out once. The retry puts the task
+    task keeps it, so a busy orchestrator or a refused prompt loses none.
+    Each notice has an id of its own, and it is claimed as its prompt goes
+    out, so one notice goes out at most once. The retry puts the task
     back on its first column as the daemon's own `failed → ready` move
     (001 rule 6). The failure and the schedule are one store write, and so
     are the claim and the move back to `ready`. The retry is kept in the
@@ -563,6 +563,9 @@ the ACP runtime that takes a prompt (021).
   classify, so it cannot trigger an automatic switch.
 - An automatic-switch notice waits in memory when no orchestrator is live. A
   daemon restart before delivery loses that notice.
+- An automatic-retry notice (rule 50) is claimed before its prompt goes out
+  and goes out at most once. A daemon crash between the claim and the
+  delivery loses that notice. The retry itself stays scheduled.
 
 - Startup reconnect precedes the first liveness sweep, and a changed forced setting does not replace the live agent
   (`acp_runtime.rs::reconnect_keeps_the_live_relay_place_when_the_forced_setting_changes`).
