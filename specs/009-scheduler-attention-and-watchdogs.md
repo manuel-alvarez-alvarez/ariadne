@@ -321,9 +321,13 @@ the ACP runtime that takes a prompt (021).
     15, 30 and 60 minutes after the failures, at most 3 for one task
     (`Timeouts::auto_retry_delays`). Each scheduled retry and each retry that
     runs tells the task's orchestrator once. The scheduled one gives the
-    reason and the time of the retry. The retry puts the task back on its
-    first column as the daemon's own `failed → ready` move (001 rule 6). The
-    retry is kept in the store, so a daemon restart keeps it and its count.
+    reason and the time of the retry. The one for a retry that runs gives the
+    reason and the earliest time of the next retry. The notice stays in the
+    store until it is told, so a restart loses none. The retry puts the task
+    back on its first column as the daemon's own `failed → ready` move
+    (001 rule 6). The failure and the schedule are one store write, and so
+    are the claim and the move back to `ready`. The retry is kept in the
+    store, so a daemon restart keeps it and its count.
     While a retry is scheduled, a task that depends on the failed one waits
     and does not fail (001 rule 10). After the last retry fails, the task
     stays failed and its dependents fail. A manual `retry_task`, a cancel
@@ -336,7 +340,9 @@ the ACP runtime that takes a prompt (021).
 - Rule 50, a quiet agent: `scheduler_attention::a_task_failed_for_a_quiet_agent_is_retried_after_the_backoff`.
   Rule 50, an exhausted session: `auto_switch::an_exhausted_task_with_no_switch_left_fails_and_is_retried_later`.
   Rule 39, disabled switching: `auto_switch::disabled_auto_switch_stays_exhausted`.
-  Rule 50, the 15, 30 and 60 minutes and the cap of 3: `store::an_automatic_retry_runs_three_times_and_then_stays_failed`.
+  Rule 50, the 15, 30 and 60 minutes of the daemon: `timeouts::tests::a_daemon_retries_after_15_30_and_60_minutes`.
+  Rule 50, each of the three delays and the cap of 3, on a fixed clock: `store::an_automatic_retry_runs_three_times_and_then_stays_failed`.
+  Rule 50, a notice kept until told: `store::a_retry_notice_stays_until_it_is_told`.
   Rule 50, the wait of a dependent: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
   Rule 50, a cancel, a manual retry or an edit: `store::a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry` and `scheduler_attention::a_cancel_or_a_manual_retry_removes_the_scheduled_retry`.
   Rule 50, the watchdog on: `scheduler_attention::the_watchdog_on_means_no_automatic_retry_is_scheduled`.
