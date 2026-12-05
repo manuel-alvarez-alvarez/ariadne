@@ -1323,18 +1323,12 @@ async fn illegal_transitions_are_rejected_and_unaudited() {
     assert_eq!(still.status(), TaskStatus::InProgress);
     assert_eq!(still.step.as_deref(), Some("develop"));
 
-    // Failed: only the user or the orchestrator retries it, and it cannot be
-    // failed again.
+    // Failed: only the user, the orchestrator or the daemon's own automatic
+    // retry retries it, and it cannot be failed again.
     store
         .transition_task(&task.id, TaskStatus::Failed, Actor::Agent, Some("no"), None)
         .await
         .unwrap();
-    refused(
-        store
-            .transition_task(&task.id, TaskStatus::Ready, Actor::Daemon, None, None)
-            .await,
-        "failed -> ready by the daemon",
-    );
     refused(
         store
             .transition_task(&task.id, TaskStatus::Failed, Actor::Daemon, None, None)
@@ -1476,6 +1470,295 @@ async fn a_dependency_that_ended_unmerged_is_reported_as_blocking() {
             .map(|t| t.id),
         Some(cancelled.id)
     );
+}
+
+/// The clock of the automatic-retry tests: a fixed instant, so a due time is
+/// compared with a value written down here and never with the wall clock.
+fn retry_clock() -> chrono::DateTime<chrono::Utc> {
+    "2030-01-01T00:00:00Z".parse().unwrap()
+}
+
+fn retry_delays() -> [std::time::Duration; 3] {
+    [15, 30, 60].map(|m| std::time::Duration::from_secs(m * 60))
+}
+
+/// A failed task that waits for its automatic retry is on its way, so what
+/// depends on it waits; once the retries are spent it is as final as a failure.
+/// An ended goal keeps no automatic retry (001 rule 3).
+#[tokio::test]
+async fn a_cancelled_goal_keeps_no_automatic_retry() {
+    let w = World::new().await;
+    let store = &w.store;
+    walk_to(store, &w.task.id, TaskStatus::InProgress).await;
+    store
+        .fail_task_for_retry(&w.task.id, "quiet", Some(&retry_delays()), retry_clock())
+        .await
+        .unwrap();
+    store
+        .end_goal(&w.goal.id, ariadne_core::GoalStatus::Cancelled)
+        .await
+        .unwrap();
+    let later = retry_clock() + std::time::Duration::from_secs(3600);
+    assert_eq!(store.auto_retry_due_at(&w.task.id).await.unwrap(), None);
+    assert!(store.due_auto_retries(later).await.unwrap().is_empty());
+    assert!(
+        store
+            .run_auto_retry(&w.task.id, &retry_delays(), later)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.get_task(&w.task.id).await.unwrap().status(),
+        TaskStatus::Failed
+    );
+}
+
+#[tokio::test]
+async fn a_dependency_that_waits_for_an_automatic_retry_blocks_nothing() {
+    let w = World::new().await;
+    let (store, dep) = (&w.store, &w.task);
+    let task = seed_task(store, &w.goal, &w.repo, vec![dep.id.clone()]).await;
+    let blocked = async || {
+        store
+            .task_dependencies_blocked(&task.id)
+            .await
+            .unwrap()
+            .map(|t| t.id)
+    };
+    walk_to(store, &dep.id, TaskStatus::InProgress).await;
+
+    let (failed, retry) = store
+        .fail_task_for_retry(&dep.id, "quiet", Some(&retry_delays()), retry_clock())
+        .await
+        .unwrap();
+    assert_eq!(failed.status(), TaskStatus::Failed);
+    assert_eq!(retry.unwrap().due_at, "2030-01-01T00:15:00.000Z");
+    assert_eq!(blocked().await, None, "a dependent waits for the retry");
+    assert!(
+        store
+            .due_auto_retries(retry_clock())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    store.clear_auto_retry(&dep.id).await.unwrap();
+    assert_eq!(blocked().await, Some(dep.id.clone()), "no retry, no wait");
+}
+
+/// The retries come after 15, 30 and 60 minutes, at most three, and only the
+/// failure after the last one is final. The claim and the move of the task are
+/// one write: a due retry is either still waiting or the task is `ready`.
+#[tokio::test]
+async fn an_automatic_retry_runs_three_times_and_then_stays_failed() {
+    let w = World::new().await;
+    let (store, task) = (&w.store, &w.task);
+    let delays = retry_delays();
+    let mut now = retry_clock();
+    walk_to(store, &task.id, TaskStatus::InProgress).await;
+
+    let dues = [
+        "2030-01-01T00:15:00.000Z",
+        "2030-01-01T00:45:00.000Z",
+        "2030-01-01T01:45:00.000Z",
+    ];
+    for (n, due) in dues.iter().enumerate() {
+        let attempt = n as u32 + 1;
+        let (_, retry) = store
+            .fail_task_for_retry(&task.id, "quiet", Some(&delays), now)
+            .await
+            .unwrap();
+        let retry = retry.unwrap();
+        assert_eq!(
+            (retry.attempt, retry.of, retry.due_at.as_str()),
+            (attempt, 3, *due)
+        );
+        // Before the time, nothing is due and nothing runs.
+        assert!(store.due_auto_retries(now).await.unwrap().is_empty());
+        assert!(
+            store
+                .run_auto_retry(&task.id, &delays, now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            store.get_task(&task.id).await.unwrap().status(),
+            TaskStatus::Failed
+        );
+
+        now = retry.due_at.parse().unwrap();
+        assert_eq!(
+            store.due_auto_retries(now).await.unwrap(),
+            vec![task.id.clone()]
+        );
+        let (retried, number) = store
+            .run_auto_retry(&task.id, &delays, now)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((retried.status(), number), (TaskStatus::Ready, attempt));
+        assert_eq!(store.auto_retry_due_at(&task.id).await.unwrap(), None);
+        assert!(
+            store
+                .run_auto_retry(&task.id, &delays, now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        walk_to(store, &task.id, TaskStatus::InProgress).await;
+    }
+    let (failed, retry) = store
+        .fail_task_for_retry(&task.id, "quiet", Some(&delays), now)
+        .await
+        .unwrap();
+    assert!(retry.is_none(), "a fourth retry is never scheduled");
+    assert_eq!(failed.status(), TaskStatus::Failed);
+    assert_eq!(store.auto_retry_due_at(&task.id).await.unwrap(), None);
+}
+
+/// Each retry leaves a notice that stays until the orchestrator is told, so a
+/// restart in between loses none. The one for a started retry names the
+/// earliest time of the next.
+#[tokio::test]
+async fn a_retry_notice_stays_until_it_is_told() {
+    let w = World::new().await;
+    let (store, task) = (&w.store, &w.task);
+    let delays = retry_delays();
+    walk_to(store, &task.id, TaskStatus::InProgress).await;
+    store
+        .fail_task_for_retry(&task.id, "quiet", Some(&delays), retry_clock())
+        .await
+        .unwrap();
+    let notices = store.pending_retry_notices().await.unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        (
+            notices[0].kind.as_str(),
+            notices[0].due_at.as_deref(),
+            notices[0].reason.as_str()
+        ),
+        ("scheduled", Some("2030-01-01T00:15:00.000Z"), "quiet")
+    );
+
+    let due: chrono::DateTime<chrono::Utc> = "2030-01-01T00:15:00Z".parse().unwrap();
+    store
+        .run_auto_retry(&task.id, &delays, due)
+        .await
+        .unwrap()
+        .unwrap();
+    // A notice goes out once: a second claim is refused, a claim given back
+    // is made again, and a told one is gone.
+    let first = notices[0].id.clone();
+    assert!(store.claim_retry_notice(&first).await.unwrap());
+    assert!(!store.claim_retry_notice(&first).await.unwrap());
+    assert_eq!(store.pending_retry_notices().await.unwrap().len(), 1);
+    store.release_retry_notice(&first).await.unwrap();
+    assert!(store.claim_retry_notice(&first).await.unwrap());
+    store.retry_notice_told(&first).await.unwrap();
+    let notices = store.pending_retry_notices().await.unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        (
+            notices[0].kind.as_str(),
+            notices[0].due_at.as_deref(),
+            notices[0].reason.as_str()
+        ),
+        ("started", Some("2030-01-01T00:45:00.000Z"), "quiet")
+    );
+    assert_ne!(notices[0].id, first);
+    store.retry_notice_told(&notices[0].id).await.unwrap();
+    assert!(store.pending_retry_notices().await.unwrap().is_empty());
+}
+
+/// A retry after a manual retry starts its count again, and its notice is a
+/// new one: the old notice, told late, cannot take the new one with it.
+#[tokio::test]
+async fn a_notice_of_the_same_attempt_after_a_manual_retry_is_a_new_notice() {
+    let w = World::new().await;
+    let (store, task) = (&w.store, &w.task);
+    let delays = retry_delays();
+    walk_to(store, &task.id, TaskStatus::InProgress).await;
+    store
+        .fail_task_for_retry(&task.id, "quiet", Some(&delays), retry_clock())
+        .await
+        .unwrap();
+    store
+        .transition_task(&task.id, TaskStatus::Ready, Actor::User, None, None)
+        .await
+        .unwrap();
+    walk_to(store, &task.id, TaskStatus::InProgress).await;
+    store
+        .fail_task_for_retry(&task.id, "quiet again", Some(&delays), retry_clock())
+        .await
+        .unwrap();
+    let notices = store.pending_retry_notices().await.unwrap();
+    assert_eq!(notices.len(), 2);
+    assert_eq!((notices[0].attempt, notices[1].attempt), (1, 1));
+    store.retry_notice_told(&notices[0].id).await.unwrap();
+    let left = store.pending_retry_notices().await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].reason, "quiet again");
+}
+
+/// Where a retry waits, a person's retry, cancel or edit of the task takes it
+/// away, and the count with it. A notice not yet told is kept.
+#[tokio::test]
+async fn a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry() {
+    let delays = retry_delays();
+    for action in ["retry", "cancel", "edit"] {
+        let w = World::new().await;
+        let (store, task) = (&w.store, &w.task);
+        walk_to(store, &task.id, TaskStatus::InProgress).await;
+        store
+            .fail_task_for_retry(&task.id, "quiet", Some(&delays), retry_clock())
+            .await
+            .unwrap();
+        assert!(store.auto_retry_due_at(&task.id).await.unwrap().is_some());
+        match action {
+            "retry" => {
+                store
+                    .transition_task(&task.id, TaskStatus::Ready, Actor::User, None, None)
+                    .await
+                    .unwrap();
+            }
+            "cancel" => {
+                store
+                    .transition_task(&task.id, TaskStatus::Cancelled, Actor::User, None, None)
+                    .await
+                    .unwrap();
+            }
+            _ => {
+                store
+                    .update_task(
+                        &task.id,
+                        TaskUpdate {
+                            title: Some("renamed".into()),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            store.auto_retry_due_at(&task.id).await.unwrap(),
+            None,
+            "{action}"
+        );
+        // What the orchestrator was not told yet stays owed.
+        assert_eq!(
+            store.pending_retry_notices().await.unwrap().len(),
+            1,
+            "{action}"
+        );
+        let far: chrono::DateTime<chrono::Utc> = "2031-01-01T00:00:00Z".parse().unwrap();
+        assert!(
+            store.due_auto_retries(far).await.unwrap().is_empty(),
+            "{action}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -261,7 +261,7 @@ impl Store {
 
     /// Queue a dependency failure without inventing a worker transition.
     pub async fn fail_source_dependency(&self, id: &str, reason: &str) -> Result<()> {
-        let n = sqlx::query("UPDATE source_task_references SET dependency_failure=?,failure_operation_id=?,failure_revision=json_extract(cache,'$.execution_context.revision') WHERE id=? AND dependency_failure IS NULL AND authorization_revision IS NULL AND json_extract(cache,'$.status')='pending' AND json_extract(cache,'$.execution_context.revision') IS NOT NULL AND EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=source_task_references.id AND t.status IN ('failed','cancelled'))")
+        let n = sqlx::query("UPDATE source_task_references SET dependency_failure=?,failure_operation_id=?,failure_revision=json_extract(cache,'$.execution_context.revision') WHERE id=? AND dependency_failure IS NULL AND authorization_revision IS NULL AND json_extract(cache,'$.status')='pending' AND json_extract(cache,'$.execution_context.revision') IS NOT NULL AND EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=source_task_references.id AND t.status IN ('failed','cancelled') AND NOT EXISTS(SELECT 1 FROM task_auto_retries r WHERE r.task_id=t.id AND r.due_at IS NOT NULL))")
             .bind(reason).bind(new_id()).bind(id).execute(self.w()).await?.rows_affected();
         if n != 0 {
             self.publish(Change::TaskUpdated {
