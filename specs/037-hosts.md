@@ -1190,7 +1190,9 @@ picker, the Hosts screen and one stream per host — is spec
      list `task-moves-v1` in its protocol (rule 101), else `409` names the upgrade. A refused
      move changes nothing: the task stays on its old host, and no copy on the new host can start.
 138. A move to a far host sends a worker draft with `moved` in `CreateRemoteTaskRequest`: a
-     new move id, the start column (009 rule 51) and the task's branch. The branch is the
+     new move id, the start column (009 rule 51), the task's branch and the daemon ID of the
+     worker that the endpoint named. Another worker refuses the draft with `409` and makes no
+     copy, and the source takes the draft only where its answer names that worker as owner. The branch is the
      stored one; a create that its worker has not acknowledged takes the branch that its
      worker names it with. The draft has no authorization, so it cannot start. The source
      records it before it sends it. A move that does not finish gives the record up, and
@@ -1211,17 +1213,20 @@ picker, the Hosts screen and one stream per host — is spec
      copy started, has a running agent, ended, or changed since that `updated_at`.
      - A copy with authorization, or whose authorization the source claimed, moves only where
        its worker answers the revoke. Where the revoke cannot go out, the move answers `409`.
-     - A worker that answers and does not list `task-moves-v1` cannot record a revoke of a
-       copy it does not hold. A move off it answers `409` and names the upgrade.
+     - A worker that answers and does not list `task-moves-v1` cannot check which worker a
+       request is for, nor record a revoke of a copy it does not hold. A move off it answers
+       `409` and names the upgrade.
      - A copy with none cannot start, so a move off a worker that does not answer records the
        copy as revoked. The host's follower revokes it when the host is `ready` again (rule
        100), where the host still names that worker, and ends it also where it started. A
-       worker without `task-moves-v1` that answers `404` keeps the record.
+       worker without `task-moves-v1` gets no request for the copy, not even a plain cancel:
+       its record stays, and the copy, which has no authorization, cannot start. Once the
+       worker lists `task-moves-v1`, the named revoke cancels the copy.
      - Each record of a copy to revoke wakes the followers of the hosts when it is due. A
        follower whose revoke fails, or whose record stays, tries again after `far_retry`, on
        a link that stays open too.
      - A revoke that went out and got no answer leaves the move waiting, whatever the copy's
-       authorization: the move answers `502`, and the task keeps its mark. The follower of the old host asks again when the
+       authorization: the move answers `409` with the reason, and the task keeps its mark. The follower of the old host asks again when the
        host answers, and finishes or ends the move by the answer. A move of a source reference
        that a daemon stop ended waits the same way.
      The worker records each copy that a source revoked, by its move id, also a copy it does
@@ -1284,6 +1289,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 138: `task_moves.rs::a_draft_whose_answer_is_lost_is_revoked`,
   `::a_renamed_task_keeps_its_branch_on_every_host`,
   `::an_unacknowledged_create_moves_with_its_branch`,
+  `::a_draft_for_another_worker_than_the_endpoint_holds_makes_no_copy`,
   `::an_abandoned_draft_is_revoked_before_a_draft_under_another_name`,
   `crates/ariadne-store/tests/store.rs::a_move_that_a_stop_ended_waits_for_its_host_or_gives_up_its_draft`.
 - Rule 139: `task_moves.rs::a_far_task_moves_to_this_daemon_and_its_copy_on_the_host_is_cancelled`,
@@ -1297,7 +1303,7 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_late_create_of_a_revoked_copy_makes_no_copy`,
   `::a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization`,
   `::a_lost_changed_answer_ends_the_move_and_keeps_the_change`,
-  `::an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold`,
+  `::an_older_worker_keeps_the_record_until_it_can_revoke`,
   `::a_revoke_for_another_worker_is_refused`,
   `::a_draft_is_revoked_when_its_first_cleanup_fails`,
   `crates/ariadne-store/tests/store.rs::a_revoked_copy_of_a_moved_task_never_gets_authorization`.

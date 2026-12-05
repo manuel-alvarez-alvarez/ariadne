@@ -110,6 +110,14 @@ pub(super) async fn create(
             ));
         }
     }
+    if let Some(expected) = req.moved.as_ref().and_then(|m| m.worker_id.as_ref()) {
+        let worker_id = state.store.daemon_id().await?;
+        if *expected != worker_id {
+            return Err(ApiError::conflict(format!(
+                "this is worker {worker_id}, not worker {expected}; it makes no copy of the task"
+            )));
+        }
+    }
     if let Some(moved) = &req.moved
         && (moved.id.is_empty()
             || !moved.id.bytes().all(|b| b.is_ascii_alphanumeric())

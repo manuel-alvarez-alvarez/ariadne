@@ -215,15 +215,11 @@ async fn run(
                     // The follower of the old host finishes or ends the move
                     // when the host answers.
                     state.store.leave_move_to_host(&id, &start.move_id).await?;
-                    return Err(ApiError::new(
-                        axum::http::StatusCode::BAD_GATEWAY,
-                        "host_unreachable",
-                        format!(
-                            "host {} did not answer the revoke of its copy; the move finishes \
-                             or ends when the host answers",
-                            reference.host
-                        ),
-                    ));
+                    return Err(ApiError::conflict(format!(
+                        "host {} did not answer the revoke of its copy; the move finishes or \
+                         ends when the host answers",
+                        reference.host
+                    )));
                 }
             }
         }
@@ -423,6 +419,8 @@ async fn remote_request(
             id: start.move_id.clone(),
             step: start.step.clone(),
             branch: start.branch.clone(),
+            // `send` names the worker it reads at the endpoint.
+            worker_id: None,
         }),
     })
 }
@@ -495,16 +493,35 @@ async fn send(
             }
         }
     }
+    if let Some(moved) = &mut request.moved {
+        moved.worker_id = Some(protocol.daemon_id.clone());
+    }
     let copy = RevokedTaskCopy::new(id, host, &protocol.daemon_id, &start.move_id);
     state.store.record_move_draft(&copy).await?;
     let answer: Result<TaskDto, _> = client
         .put_json(&format!("/v1/remote-tasks/{id}"), &request)
         .await;
     match answer {
-        Ok(answer) => Ok(Draft {
-            copy,
-            cache: serde_json::to_string(&answer).expect("a task serializes"),
-        }),
+        // The draft is the named worker's: it refuses a draft for another
+        // one, and its answer names it as the owner.
+        Ok(answer)
+            if answer
+                .execution_context
+                .as_ref()
+                .is_some_and(|c| c.execution_owner == protocol.daemon_id) =>
+        {
+            Ok(Draft {
+                copy,
+                cache: serde_json::to_string(&answer).expect("a task serializes"),
+            })
+        }
+        Ok(_) => {
+            abandon(state, &copy).await;
+            Err(ApiError::conflict(format!(
+                "another worker than {} answered for host {host}; move the task again",
+                protocol.daemon_id
+            )))
+        }
         Err(error) => {
             abandon(state, &copy).await;
             Err(far_error(host, error))

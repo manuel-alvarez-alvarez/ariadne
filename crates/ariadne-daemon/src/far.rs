@@ -1639,9 +1639,8 @@ pub(crate) enum CopyRevoke {
 
 /// Revoke `copy` on its worker through `client` (037). The revoke names the
 /// worker, and a worker that `moves` revokes only the copy that the copy's
-/// move made, and records the revoke. An older worker never got a moved
-/// copy, so its cancel can reach only the copy of the create: it gets the
-/// plain cancel, which ends a started copy too.
+/// move made, and records the revoke. An older worker gets no request: its
+/// record stays until it lists `task-moves-v1`.
 pub(crate) async fn revoke_copy(
     client: &Client,
     moves: bool,
@@ -1673,24 +1672,15 @@ pub(crate) async fn revoke_copy(
             Err(error) => Err(error),
         };
     }
+    // An older worker never got a moved copy.
     if !copy.move_id.is_empty() {
         return Ok(CopyRevoke::Done(RevokeOutcome::Missing));
     }
-    match client
-        .post_empty::<TaskDto>(&format!("/v1/tasks/{}/cancel", copy.task_id))
-        .await
-    {
-        Ok(_) => Ok(CopyRevoke::Done(RevokeOutcome::Revoked)),
-        Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
-            Ok(CopyRevoke::Done(RevokeOutcome::Ended))
-        }
-        // An older worker records no revoke of a copy it does not hold: a
-        // create that arrives late could still make it.
-        Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {
-            Ok(CopyRevoke::Keep)
-        }
-        Err(error) => Err(error),
-    }
+    // An older worker cannot check which worker a cancel is for, nor record
+    // the revoke of a copy it does not hold. Its copy has no authorization,
+    // so it cannot start: the record stays until the worker lists
+    // `task-moves-v1`, and the named revoke then cancels it.
+    Ok(CopyRevoke::Keep)
 }
 
 fn local_store(error: ariadne_store::StoreError) -> ClientError {

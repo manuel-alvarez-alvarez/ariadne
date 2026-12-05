@@ -100,7 +100,7 @@ The move hands the task off in this order, so two copies never run:
    the move makes the move refuse. Read the task again, and move it again.
 
 If the old host cancels its copy but its answer is lost, the move answers
-`502` and waits. The task cannot be changed meanwhile. The daemon asks the old
+`409` with the reason and waits. The task cannot be changed meanwhile. The daemon asks the old
 host again when it answers, and then finishes the move, or ends it and keeps
 the task where it was. A daemon restart during a move waits the same way.
 
@@ -112,7 +112,9 @@ retry, moves only while its host answers. A task can move back to a host that
 ran it before. It then starts there with new agent sessions.
 
 A task moves off a host that answers only if that host runs an Ariadne that
-takes moved tasks. Upgrade an older host first.
+takes moved tasks. Upgrade an older host first. A copy left on an older host
+that did not answer cannot start. The daemon cancels it after you upgrade that
+host.
 
 ## Why the models are those of the host
 

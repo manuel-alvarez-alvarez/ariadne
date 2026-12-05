@@ -6194,6 +6194,11 @@ export interface components {
              *     not on the first one. Null = the first column.
              */
             step?: string | null;
+            /**
+             * @description The daemon ID of the worker the source sends the draft to. Another
+             *     worker behind the endpoint refuses it with `409` and makes no copy.
+             */
+            worker_id?: string | null;
         };
         /** @description Explicit protocol negotiation, independent of application version. */
         RemoteTaskProtocol: {

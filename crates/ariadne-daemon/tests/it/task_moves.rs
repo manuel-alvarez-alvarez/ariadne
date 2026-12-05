@@ -742,7 +742,7 @@ async fn a_lost_revoke_answer_leaves_the_move_to_the_follower_of_the_host() {
 
     let (status, _) = p.local.send(move_to(&mover.id, Some(LOCAL_HOST))).await;
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Cancelled);
     eventually(TIMEOUT, "the follower finishes the move", async || {
         task(&p.local, &mover.id).await.host == LOCAL_HOST
@@ -937,7 +937,7 @@ async fn a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization() {
 
     let (status, _) = p.local.send(move_to(&mover.id, Some(LOCAL_HOST))).await;
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::CONFLICT);
     eventually(TIMEOUT, "the follower finishes the move", async || {
         task(&p.local, &mover.id).await.host == LOCAL_HOST
     })
@@ -969,7 +969,7 @@ async fn a_lost_changed_answer_ends_the_move_and_keeps_the_change() {
 
     let ((status, _), ()) = tokio::join!(p.local.send(move_to(&mover.id, Some(LOCAL_HOST))), edit);
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::CONFLICT);
     until_no_move_holds(&p.local, &mover.id).await;
     let copy = task(&p.far, &mover.id).await;
     assert_eq!(
@@ -1010,11 +1010,14 @@ async fn a_goal_deleted_during_the_move_ends_it() {
     }
 }
 
-/// A worker without `task-moves-v1` records no revoke of a copy it does not
-/// hold. A move off it while it answers is refused. A copy it does not hold
-/// when the source cancels stays recorded, for each pass to cancel again.
+/// A worker without `task-moves-v1` cannot check which worker a cancel is
+/// for, nor record the revoke of a copy it does not hold. A move off it while
+/// it answers is refused. A copy left on it when it did not answer gets no
+/// plain cancel: its record stays, and the copy, with no authorization,
+/// cannot start. Once the worker lists `task-moves-v1`, the named revoke
+/// cancels the copy.
 #[tokio::test]
-async fn an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold() {
+async fn an_older_worker_keeps_the_record_until_it_can_revoke() {
     let (p, goal) = setup().await;
     let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
     protocol["capabilities"]
@@ -1029,18 +1032,21 @@ async fn an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold() {
 
     go_away(&p).await;
     moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
-    p.front.absent.lock().unwrap().push("cancel task");
     back(&p).await;
-    eventually(TIMEOUT, "the follower cancels", async || {
-        p.front.count("cancel task") >= 1
+    let read = p.front.count("protocol");
+    eventually(TIMEOUT, "the follower tries the record twice", async || {
+        p.front.count("protocol") >= read + 2
     })
     .await;
+    assert_eq!(p.front.count("cancel task"), 0, "no plain cancel goes out");
     let kept = p.local.store.revoked_task_copies("far").await.unwrap();
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].task_id, mover.id);
-    // The copy turns up later, as a create that arrives late makes it: a
-    // later pass cancels it, on a link that stays open.
-    p.front.absent.lock().unwrap().clear();
+    let copy = task(&p.far, &mover.id).await;
+    assert_eq!(copy.status, TaskStatus::Pending);
+    assert!(!copy.execution_context.unwrap().authorized);
+
+    // The worker is upgraded: the named revoke cancels the copy.
+    *p.front.protocol_override.lock().unwrap() = None;
     until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
     eventually(TIMEOUT, "the record goes", async || {
         p.local
@@ -1051,6 +1057,30 @@ async fn an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold() {
             .is_empty()
     })
     .await;
+}
+
+/// The draft names the worker that discovery read at the endpoint. Another
+/// worker that answers the draft refuses it and makes no copy, and the move
+/// is refused.
+#[tokio::test]
+async fn a_draft_for_another_worker_than_the_endpoint_holds_makes_no_copy() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Switched", json!({"host": LOCAL_HOST})).await;
+    // Discovery reads worker A at the endpoint; the draft reaches the far
+    // daemon, worker B.
+    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
+    protocol["daemon_id"] = json!("worker-a");
+    *p.front.protocol_override.lock().unwrap() = Some(protocol);
+
+    let reason = refused(&p.local, &mover.id, Some("far"), StatusCode::CONFLICT).await;
+
+    assert!(reason.contains("not worker worker-a"), "{reason}");
+    assert_eq!(task(&p.local, &mover.id).await.host, LOCAL_HOST);
+    let (status, _) = p
+        .far
+        .send(crate::common::get(&format!("/v1/tasks/{}", mover.id)))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "worker B made no copy");
 }
 
 /// A copy that an abandoned move left on a worker is revoked before the next

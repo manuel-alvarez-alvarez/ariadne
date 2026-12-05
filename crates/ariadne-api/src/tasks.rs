@@ -399,6 +399,10 @@ pub struct RemoteTaskMove {
     /// The branch the task works on. It keeps it on every host, also after a
     /// rename.
     pub branch: String,
+    /// The daemon ID of the worker the source sends the draft to. Another
+    /// worker behind the endpoint refuses it with `409` and makes no copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
 }
 
 /// Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns
