@@ -2567,6 +2567,46 @@
         }
       }
     },
+    "/v1/hosts/{name}/sync": {
+      "post": {
+        "tags": [
+          "hosts"
+        ],
+        "summary": "Start the push of everything to one `ready` host now, and reset the wait\nof its retries. Answers the host once the push has started.",
+        "operationId": "sync",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "host name; not `local`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the name is `local`"
+          },
+          "404": {
+            "description": "no configured host has the name"
+          },
+          "409": {
+            "description": "the host is not ready; the message names its status"
+          }
+        }
+      }
+    },
     "/v1/hosts/{name}/update": {
       "get": {
         "tags": [
@@ -10377,12 +10417,33 @@
             ],
             "description": "Why the last push failed, when it did."
           },
+          "last_in_sync_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the sync last changed to `in_sync`, as RFC 3339. Null where it\nnever did."
+          },
           "missing_repositories": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MissingRepositoryDto"
             },
             "description": "The local repositories that have no checkout of the same forge\nrepository on the host. Nothing is registered for them."
+          },
+          "next_retry_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the failed pushes are next tried, as RFC 3339. Null while the\nstate is not `failed`."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncProblemDto"
+            },
+            "description": "Each push that failed and is not repaired yet, and each skill warning\nof a host that is `in_sync`."
           },
           "skipped_agents": {
             "type": "array",
@@ -14293,6 +14354,48 @@
           }
         },
         "additionalProperties": false
+      },
+      "SyncProblemDto": {
+        "type": "object",
+        "description": "One problem of the sync of a host (037).",
+        "required": [
+          "kind",
+          "item",
+          "message",
+          "at",
+          "attempts"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When the problem last occurred, as RFC 3339."
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many pushes of the item failed in a row. A warning has 0.",
+            "minimum": 0
+          },
+          "item": {
+            "type": "string",
+            "description": "What the push is about, for example `skill coding` or\n`repository owner/name`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SyncProblemKind"
+          },
+          "message": {
+            "type": "string",
+            "description": "What went wrong, with no item prefix."
+          }
+        }
+      },
+      "SyncProblemKind": {
+        "type": "string",
+        "description": "What a sync problem is.",
+        "enum": [
+          "failure",
+          "warning"
+        ]
       },
       "SyncState": {
         "type": "string",

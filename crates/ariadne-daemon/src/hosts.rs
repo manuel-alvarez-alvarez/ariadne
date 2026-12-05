@@ -102,6 +102,17 @@ pub enum ReconnectError {
     Unknown,
 }
 
+/// Why [`Hosts::sync_now`] refused a name.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SyncRequestError {
+    /// `local` is this daemon: there is nothing to push to.
+    Local,
+    /// No configured host has the name.
+    Unknown,
+    /// The host is not `ready`, with its status.
+    NotReady(HostStatus),
+}
+
 /// The daemon's configured hosts. Cheap to clone: every clone is the same.
 #[derive(Clone)]
 pub struct Hosts(Arc<Inner>);
@@ -133,6 +144,12 @@ struct Inner {
     /// The other end of each of `reconnects`, until [`Hosts::start`] gives
     /// it to the task of its host.
     asked: Mutex<Vec<Option<mpsc::UnboundedReceiver<Reconnect>>>>,
+    /// The syncs asked of each configured host, answered once the push of
+    /// everything starts again.
+    sync_requests: Vec<mpsc::UnboundedSender<Reconnect>>,
+    /// The other end of each of `sync_requests`, until [`Hosts::start`]
+    /// gives it to the sync of its host.
+    sync_asked: Mutex<Vec<Option<mpsc::UnboundedReceiver<Reconnect>>>>,
     started: AtomicBool,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// What every host of this daemon shares.
@@ -255,6 +272,13 @@ impl Hosts {
                 (send, Some(receive))
             })
             .unzip();
+        let (sync_requests, sync_asked) = hosts
+            .iter()
+            .map(|_| {
+                let (send, receive) = mpsc::unbounded_channel();
+                (send, Some(receive))
+            })
+            .unzip();
         let links = hosts.iter().map(|_| watch::Sender::new(None)).collect();
         let entered = hosts.iter().map(|_| AtomicU64::new(0)).collect();
         Self(Arc::new(Inner {
@@ -272,6 +296,8 @@ impl Hosts {
             ready,
             reconnects,
             asked: Mutex::new(asked),
+            sync_requests,
+            sync_asked: Mutex::new(sync_asked),
             started: AtomicBool::new(false),
             tasks: Mutex::new(Vec::new()),
             shared,
@@ -304,8 +330,13 @@ impl Hosts {
             // returns is on the receiver, however late the task runs.
             let events = self.0.events.subscribe();
             let changes = self.0.shared.changes.subscribe();
+            let requests = self.0.sync_asked.lock().unwrap()[index]
+                .take()
+                .expect("the sync requests of an unstarted host");
             let inner = self.0.clone();
-            tasks.push(tokio::spawn(sync::run(inner, index, events, changes)));
+            tasks.push(tokio::spawn(sync::run(
+                inner, index, events, changes, requests,
+            )));
         }
         // The root of the hosts has none of its own: its children hold them.
         if self.0.cfg.hosts.is_empty() {
@@ -496,6 +527,47 @@ impl Hosts {
         }
         Ok(self.0.hosts.lock().unwrap()[index].clone())
     }
+
+    /// Start the push of everything to the `ready` host `name` now, with the
+    /// first wait of its backoff, and answer the host once it has started.
+    pub async fn sync_now(&self, name: &str) -> Result<HostDto, SyncRequestError> {
+        let extra = self
+            .0
+            .extra
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|h| h.0.cfg.hosts[0].0 == name)
+            .cloned();
+        if let Some(host) = extra {
+            return host.sync_own(name).await;
+        }
+        self.sync_own(name).await
+    }
+
+    async fn sync_own(&self, name: &str) -> Result<HostDto, SyncRequestError> {
+        if name == "local" {
+            return Err(SyncRequestError::Local);
+        }
+        let index = self
+            .0
+            .cfg
+            .hosts
+            .iter()
+            .position(|(host, _)| host == name)
+            .ok_or(SyncRequestError::Unknown)?;
+        let status = self.0.hosts.lock().unwrap()[index].status;
+        if status != HostStatus::Ready {
+            return Err(SyncRequestError::NotReady(status));
+        }
+        let (done, acted) = oneshot::channel();
+        // Before `start` no sync reads the request, and after `shutdown`
+        // none is left: the host answers as it stands.
+        if self.0.started.load(Ordering::SeqCst) && self.0.sync_requests[index].send(done).is_ok() {
+            let _ = acted.await;
+        }
+        Ok(self.0.hosts.lock().unwrap()[index].clone())
+    }
 }
 
 /// A host as it stands before any forward, check or sync runs: nothing is
@@ -508,6 +580,9 @@ fn initial(name: &str, host: &HostConfig) -> HostDto {
         missing_repositories: Vec::new(),
         skipped_permissions: 0,
         skipped_agents: Vec::new(),
+        problems: Vec::new(),
+        last_in_sync_at: None,
+        next_retry_at: None,
     };
     if host.endpoint.starts_with("ssh://") {
         HostDto {

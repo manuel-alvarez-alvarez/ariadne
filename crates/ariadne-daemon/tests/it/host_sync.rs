@@ -11,7 +11,10 @@ use crate::common::{
     Harness, QUIET, RUNS_OUT, TIMEOUT, assert_quiet, delete, eventually, eventually_some, get,
     harness, next_event, post, post_json, put_json, roomy_hardware, sh,
 };
-use ariadne_api::hosts::{HostDto, HostStatus, HostSyncDto, MissingRepositoryDto, SyncState};
+use ariadne_api::hosts::{
+    HostDto, HostStatus, HostSyncDto, MissingRepositoryDto, SyncProblemDto, SyncProblemKind,
+    SyncState,
+};
 use ariadne_api::permissions::{AiPermissionsStatusDto, LearnedPermissionsResponse};
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::skills::SkillDto;
@@ -221,6 +224,12 @@ async fn sync_of(h: &Harness) -> HostSyncDto {
     hosts[1].sync.clone()
 }
 
+/// `sync` with no time of its last change to `in_sync`, which it must have.
+fn settled(mut sync: HostSyncDto) -> HostSyncDto {
+    assert!(sync.last_in_sync_at.take().is_some(), "{sync:?}");
+    sync
+}
+
 async fn until_in_sync(h: &Harness) {
     eventually(TIMEOUT, "the host in sync", || async {
         sync_of(h).await.state == SyncState::InSync
@@ -355,7 +364,7 @@ async fn a_ready_host_takes_every_item_and_keeps_its_own() {
     assert_eq!(learned.len(), 1);
     assert_eq!(learned[0].key, r#"{"command":"cargo test"}"#);
     assert_eq!(learned[0].repository_id, theirs.id);
-    assert_eq!(sync_of(&local).await, HostSyncDto::in_sync());
+    assert_eq!(settled(sync_of(&local).await), HostSyncDto::in_sync());
 }
 
 /// The sync sends the flavour and never the device. A device set on the host
@@ -1213,7 +1222,7 @@ async fn each_change_of_the_sync_publishes_one_host_updated() {
         SyncState::Pending
     );
     assert_eq!(
-        next_sync_host(&mut rx, &mut last).await,
+        settled(next_sync_host(&mut rx, &mut last).await),
         HostSyncDto::in_sync()
     );
 
@@ -1231,7 +1240,7 @@ async fn each_change_of_the_sync_publishes_one_host_updated() {
         SyncState::Pending
     );
     assert_eq!(
-        next_sync_host(&mut rx, &mut last).await,
+        settled(next_sync_host(&mut rx, &mut last).await),
         HostSyncDto::in_sync()
     );
 }
@@ -1538,6 +1547,14 @@ async fn external_markdown_links_warn_without_copying_external_files() {
     local.state.hosts.start();
     until_in_sync(&local).await;
     let status = sync_of(&local).await;
+    // The warning is a problem of its own, and no failure.
+    assert_eq!(status.problems.len(), 1, "{:?}", status.problems);
+    let problem = &status.problems[0];
+    assert_eq!(problem.kind, SyncProblemKind::Warning);
+    assert_eq!(problem.item, "skill bundle");
+    assert!(problem.message.contains("../external.txt"));
+    assert_eq!(problem.attempts, 0);
+    chrono::DateTime::parse_from_rfc3339(&problem.at).unwrap();
     let warning = status.error.unwrap();
     assert!(warning.contains("../external.txt"));
     assert!(!warning.contains("https://"));
@@ -3227,7 +3244,7 @@ async fn matching_digests_are_in_sync() {
     })
     .await;
     assert_eq!(spy.writes().len(), writes, "{:?}", spy.writes());
-    assert_eq!(sync_of(&local).await, HostSyncDto::in_sync());
+    assert_eq!(settled(sync_of(&local).await), HostSyncDto::in_sync());
     local.state.hosts.shutdown().await;
 }
 
@@ -4470,4 +4487,369 @@ async fn an_agent_only_a_ready_host_lists_takes_flags() {
         )
         .await;
     assert_eq!(config.extra_flags, ["--x"]);
+}
+
+/// Make the host refuse to delete the skill `name`: a workflow that only the
+/// host has names it.
+async fn refuse_deletion_of(far: &Harness, name: &str) {
+    let document =
+        format!("workflow far-{name}\n  build[Build]\n    Do the work.\n    skills: {name}\n");
+    let _: WorkflowDto = far
+        .json(
+            post_json(
+                "/v1/workflows",
+                json!({"name": format!("far-{name}"), "document": document}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+}
+
+/// Let the host delete the skill `name` again.
+async fn allow_deletion_of(far: &Harness, name: &str) {
+    let (status, _) = far.send(delete(&format!("/v1/workflows/far-{name}"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// The problem of the item `item`, if the sync lists one.
+fn problem<'a>(sync: &'a HostSyncDto, item: &str) -> Option<&'a SyncProblemDto> {
+    sync.problems.iter().find(|problem| problem.item == item)
+}
+
+/// A local skill `name`, in sync on the host, whose deletion the host refuses.
+async fn refused_skill(far: &Harness, local: &Harness, name: &str) {
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": name, "document": skill(name, "local")}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the skill on the host", || async {
+        skill_on(far, name).await.is_some()
+    })
+    .await;
+    refuse_deletion_of(far, name).await;
+    let (status, _) = local.send(delete(&format!("/v1/skills/{name}"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// The milliseconds from the time `from` to the time `to`, both RFC 3339.
+fn millis_between(from: &str, to: &str) -> i64 {
+    let from = chrono::DateTime::parse_from_rfc3339(from).unwrap();
+    let to = chrono::DateTime::parse_from_rfc3339(to).unwrap();
+    (to - from).num_milliseconds()
+}
+
+#[tokio::test]
+async fn every_failed_push_is_a_problem_until_a_push_repairs_it() {
+    let (far, local, _dir) = far_and_local().await;
+    assert_eq!(sync_of(&local).await.last_in_sync_at, None);
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let first_in_sync = sync_of(&local).await.last_in_sync_at.unwrap();
+    assert_eq!(sync_of(&local).await.next_retry_at, None);
+
+    refused_skill(&far, &local, "first").await;
+    refused_skill(&far, &local, "second").await;
+    // Both refused pushes are listed, and each retry counts.
+    let sync = eventually_some(TIMEOUT, "both failures, each tried again", || async {
+        let sync = sync_of(&local).await;
+        let tried = |item| problem(&sync, item).is_some_and(|problem| problem.attempts >= 2);
+        (tried("skill first") && tried("skill second")).then_some(sync)
+    })
+    .await;
+    assert_eq!(sync.state, SyncState::Failed);
+    assert_eq!(sync.problems.len(), 2, "{:?}", sync.problems);
+    for problem in &sync.problems {
+        assert_eq!(problem.kind, SyncProblemKind::Failure);
+        assert!(!problem.message.is_empty());
+        assert!(!problem.message.starts_with("skill"), "{}", problem.message);
+        chrono::DateTime::parse_from_rfc3339(&problem.at).unwrap();
+    }
+    // `error` keeps the reason of the last failure, with its prefix.
+    let error = sync.error.clone().unwrap();
+    assert!(
+        sync.problems
+            .iter()
+            .any(|problem| error == format!("{}: {}", problem.item, problem.message)),
+        "{error}"
+    );
+    chrono::DateTime::parse_from_rfc3339(sync.next_retry_at.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        sync.last_in_sync_at.as_deref(),
+        Some(first_in_sync.as_str())
+    );
+
+    // The repaired push leaves the list; the other stays.
+    let mut rx = local.bus.subscribe();
+    allow_deletion_of(&far, "first").await;
+    let repaired = loop {
+        let event = next_event(
+            &mut rx,
+            |event| matches!(&event.event, DomainEvent::HostUpdated(host) if host.name == "far"),
+        )
+        .await;
+        let DomainEvent::HostUpdated(host) = event.event else {
+            unreachable!()
+        };
+        if problem(&host.sync, "skill first").is_none() {
+            break host.sync;
+        }
+    };
+    assert!(problem(&repaired, "skill second").is_some(), "{repaired:?}");
+
+    allow_deletion_of(&far, "second").await;
+    until_in_sync(&local).await;
+    let sync = sync_of(&local).await;
+    assert_eq!(sync.problems, Vec::new());
+    assert_eq!(sync.next_retry_at, None);
+    let again = sync.last_in_sync_at.unwrap();
+    assert!(millis_between(&first_in_sync, &again) > 0, "{again}");
+}
+
+#[tokio::test]
+async fn the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    refused_skill(&far, &local, "shared").await;
+    eventually(TIMEOUT, "the refused push listed", || async {
+        problem(&sync_of(&local).await, "skill shared").is_some()
+    })
+    .await;
+
+    gate.health_off.store(true, Ordering::SeqCst);
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/reconnect"), StatusCode::OK)
+        .await;
+    eventually(TIMEOUT, "the host is down", || async {
+        let hosts: Vec<HostDto> = local.get("/v1/hosts").await;
+        hosts[1].status == HostStatus::Down
+    })
+    .await;
+    let sync = sync_of(&local).await;
+    assert_eq!(sync.state, SyncState::Pending);
+    assert_eq!(sync.error, None);
+    assert_eq!(sync.next_retry_at, None);
+    let kept = problem(&sync, "skill shared").unwrap();
+    assert_eq!(kept.kind, SyncProblemKind::Failure);
+
+    allow_deletion_of(&far, "shared").await;
+    gate.health_off.store(false, Ordering::SeqCst);
+    until_in_sync(&local).await;
+    assert_eq!(sync_of(&local).await.problems, Vec::new());
+    assert!(skill_on(&far, "shared").await.is_none());
+}
+
+#[tokio::test]
+async fn a_sync_request_pushes_everything_at_once() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve(&far, listener);
+    // No retry of its own comes within the test.
+    let (local, _dir) = local_with_agents(
+        &format!("http://{address}"),
+        roomy_hardware(),
+        RUNS_OUT / 10,
+        None,
+        TIMEOUT * 4,
+    )
+    .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    refused_skill(&far, &local, "shared").await;
+    eventually(TIMEOUT, "the refused push listed", || async {
+        sync_of(&local).await.state == SyncState::Failed
+    })
+    .await;
+    allow_deletion_of(&far, "shared").await;
+
+    let host: HostDto = local
+        .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
+        .await;
+    assert_eq!(host.name, "far");
+    until_in_sync(&local).await;
+    assert!(skill_on(&far, "shared").await.is_none());
+    assert_eq!(sync_of(&local).await.problems, Vec::new());
+}
+
+#[tokio::test]
+async fn a_sync_request_resets_the_retry_backoff() {
+    let (far, local, _dir) = far_and_local().await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    refused_skill(&far, &local, "shared").await;
+    // The first wait of the backoff, as `local_with_host` sets it.
+    let base = i64::try_from((RUNS_OUT / 3).as_millis()).unwrap();
+    // The wait from the last failure to the next retry.
+    let wait = |sync: &HostSyncDto| {
+        millis_between(
+            &problem(sync, "skill shared").unwrap().at,
+            sync.next_retry_at.as_deref().unwrap(),
+        )
+    };
+    let attempts = eventually_some(TIMEOUT, "the backoff doubled twice", || async {
+        let sync = sync_of(&local).await;
+        let failed = sync.next_retry_at.is_some() && problem(&sync, "skill shared").is_some();
+        (failed && wait(&sync) >= 4 * base - 1)
+            .then(|| problem(&sync, "skill shared").unwrap().attempts)
+    })
+    .await;
+
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
+        .await;
+    let reset = eventually_some(TIMEOUT, "the push of the request failed", || async {
+        let sync = sync_of(&local).await;
+        let tried = sync.next_retry_at.is_some()
+            && problem(&sync, "skill shared").is_some_and(|problem| problem.attempts > attempts);
+        tried.then(|| wait(&sync))
+    })
+    .await;
+    assert!(
+        reset < 2 * base,
+        "{reset} ms, against a first wait of {base} ms"
+    );
+}
+
+#[tokio::test]
+async fn the_sync_route_refuses_local_an_unknown_host_and_one_not_ready() {
+    // Nothing answers there, and the hosts are not started: `far` is not `ready`.
+    let (local, _dir) = local_with_host("http://127.0.0.1:9").await;
+    for (path, status, code) in [
+        (
+            "/v1/hosts/local/sync",
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        ),
+        ("/v1/hosts/nowhere/sync", StatusCode::NOT_FOUND, "not_found"),
+        ("/v1/hosts/far/sync", StatusCode::CONFLICT, "host_not_ready"),
+    ] {
+        let (got, body) = local.send(post(path)).await;
+        assert_eq!(got, status, "{path}");
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], code, "{body}");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .is_some_and(|m| !m.is_empty())
+        );
+    }
+    let (_, body) = local.send(post("/v1/hosts/far/sync")).await;
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("connecting"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn openapi_carries_the_sync_route_and_the_problems() {
+    let h = harness().await;
+    let doc: serde_json::Value = h.get("/api-docs/openapi.json").await;
+    let route = &doc["paths"]["/v1/hosts/{name}/sync"]["post"];
+    assert!(route.is_object(), "{}", doc["paths"]);
+    let accepted = route["responses"]["202"].to_string();
+    assert!(accepted.contains("HostDto"), "{accepted}");
+    for status in ["400", "404", "409"] {
+        assert!(route["responses"][status].is_object(), "{route}");
+    }
+    let sync = doc["components"]["schemas"]["HostSyncDto"].to_string();
+    for field in ["problems", "last_in_sync_at", "next_retry_at"] {
+        assert!(sync.contains(field), "{sync}");
+    }
+    let problem = doc["components"]["schemas"]["SyncProblemDto"].to_string();
+    for field in ["kind", "item", "message", "at", "attempts"] {
+        assert!(problem.contains(field), "{problem}");
+    }
+}
+
+#[tokio::test]
+async fn a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    // `first` fails first, so each retry round tries it before `second`.
+    refused_skill(&far, &local, "first").await;
+    eventually(TIMEOUT, "the first failure listed", || async {
+        problem(&sync_of(&local).await, "skill first").is_some()
+    })
+    .await;
+    refused_skill(&far, &local, "second").await;
+    eventually(TIMEOUT, "both failures listed", || async {
+        let sync = sync_of(&local).await;
+        problem(&sync, "skill first").is_some() && problem(&sync, "skill second").is_some()
+    })
+    .await;
+
+    let mut held = gate.held_events.subscribe();
+    gate.hold_only(&["DELETE /v1/skills/first", "DELETE /v1/skills/second"]);
+    let mut next_held = async || {
+        tokio::time::timeout(TIMEOUT, held.recv())
+            .await
+            .expect("a held retry")
+            .unwrap()
+    };
+    // Hold a retry of `first`. A retry of `second` from a round under way
+    // goes on, refused.
+    while next_held().await != "DELETE /v1/skills/first" {
+        gate.permits.add_permits(1);
+    }
+    // Repair `first`, then let its held retry land.
+    allow_deletion_of(&far, "first").await;
+    gate.permits.add_permits(1);
+    // The same round then sends `second`, which the gate holds.
+    assert_eq!(next_held().await, "DELETE /v1/skills/second");
+    assert!(
+        gate.answered
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|answer| answer == "DELETE /v1/skills/first")
+    );
+    assert!(skill_on(&far, "first").await.is_none());
+
+    let mut rx = local.bus.subscribe();
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
+        .await;
+    // The event of the cancelled retry already leaves the repaired problem out.
+    let event = next_event(
+        &mut rx,
+        |event| matches!(&event.event, DomainEvent::HostUpdated(host) if host.name == "far"),
+    )
+    .await;
+    let DomainEvent::HostUpdated(host) = event.event else {
+        unreachable!()
+    };
+    assert_eq!(host.sync.state, SyncState::Pending);
+    assert_eq!(host.sync.error, None);
+    assert!(
+        problem(&host.sync, "skill first").is_none(),
+        "{:?}",
+        host.sync
+    );
+    assert!(
+        problem(&host.sync, "skill second").is_some(),
+        "{:?}",
+        host.sync
+    );
+    gate.release();
 }

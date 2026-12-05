@@ -1738,6 +1738,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hosts/{name}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start the push of everything to one `ready` host now, and reset the wait
+         *     of its retries. Answers the host once the push has started.
+         */
+        post: operations["hosts_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hosts/{name}/update": {
         parameters: {
             query?: never;
@@ -4947,10 +4967,25 @@ export interface components {
             /** @description Why the last push failed, when it did. */
             error?: string | null;
             /**
+             * @description When the sync last changed to `in_sync`, as RFC 3339. Null where it
+             *     never did.
+             */
+            last_in_sync_at?: string | null;
+            /**
              * @description The local repositories that have no checkout of the same forge
              *     repository on the host. Nothing is registered for them.
              */
             missing_repositories: components["schemas"]["MissingRepositoryDto"][];
+            /**
+             * @description When the failed pushes are next tried, as RFC 3339. Null while the
+             *     state is not `failed`.
+             */
+            next_retry_at?: string | null;
+            /**
+             * @description Each push that failed and is not repaired yet, and each skill warning
+             *     of a host that is `in_sync`.
+             */
+            problems?: components["schemas"]["SyncProblemDto"][];
             skipped_agents?: components["schemas"]["SkippedAgentDto"][];
             /**
              * Format: int32
@@ -6384,6 +6419,29 @@ export interface components {
         SyncModelsRequest: {
             models: components["schemas"]["SyncModelEntry"][];
         };
+        /** @description One problem of the sync of a host (037). */
+        SyncProblemDto: {
+            /** @description When the problem last occurred, as RFC 3339. */
+            at: string;
+            /**
+             * Format: int32
+             * @description How many pushes of the item failed in a row. A warning has 0.
+             */
+            attempts: number;
+            /**
+             * @description What the push is about, for example `skill coding` or
+             *     `repository owner/name`.
+             */
+            item: string;
+            kind: components["schemas"]["SyncProblemKind"];
+            /** @description What went wrong, with no item prefix. */
+            message: string;
+        };
+        /**
+         * @description What a sync problem is.
+         * @enum {string}
+         */
+        SyncProblemKind: "failure" | "warning";
         /**
          * @description Whether a host holds what this daemon last pushed to it.
          * @enum {string}
@@ -8498,6 +8556,49 @@ export interface operations {
                 content?: never;
             };
             /** @description the setup is pending or running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    hosts_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description host name; not `local` */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostDto"];
+                };
+            };
+            /** @description the name is `local` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no configured host has the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the host is not ready; the message names its status */
             409: {
                 headers: {
                     [name: string]: unknown;

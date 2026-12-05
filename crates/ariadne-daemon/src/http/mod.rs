@@ -177,7 +177,7 @@ impl AppState {
         skills::reset_document,
         workflows::create, workflows::list, workflows::get, workflows::update,
         workflows::delete, workflows::reset, workflows::parse,
-        fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::version, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
+        fleet::list, fleet::put, hosts::resume_setup, hosts::skip_setup_step, hosts::list_setups, hosts::discard_setup, hosts::inspect_setup, hosts::review_setup, hosts::list, hosts::models, hosts::version, hosts::create, hosts::patch, hosts::delete, hosts::reconnect, hosts::sync, hosts::setup, hosts::setup_status, hosts::update, hosts::update_status, config::maintenance, config::maintenance_status,
         dashboards::create, dashboards::list, dashboards::get, dashboards::update, dashboards::delete, dashboards::reset,
         repositories::create, repositories::clone, repositories::list, repositories::get,
         repositories::update, repositories::delete,
@@ -226,7 +226,7 @@ impl AppState {
         ariadne_api::hosts::HostColor, hosts::CreateHost, hosts::PatchHost,
         ariadne_api::hosts::HostDto, ariadne_api::hosts::HostKind, ariadne_api::hosts::HostStatus,
         ariadne_api::hosts::ConfigSyncDto, ariadne_api::hosts::PortableConfigDto,
-        ariadne_api::hosts::PortableAgentDto, ariadne_api::hosts::SyncDigestDto, ariadne_api::hosts::HostSyncDto, ariadne_api::hosts::SyncState,
+        ariadne_api::hosts::PortableAgentDto, ariadne_api::hosts::SyncDigestDto, ariadne_api::hosts::HostSyncDto, ariadne_api::hosts::SyncProblemDto, ariadne_api::hosts::SyncProblemKind, ariadne_api::hosts::SyncState,
         ariadne_api::hosts::MissingRepositoryDto, ariadne_api::hosts::SkippedAgentDto,
         ariadne_api::hosts::HostStatsDto, ariadne_api::hosts::HostPressureDto,
         ariadne_api::hosts::PressureLevel, ariadne_api::hosts::HostLimitsDto,
@@ -405,6 +405,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/hosts/{name}/models", get(hosts::models))
         .route("/v1/hosts/{name}/version", get(hosts::version))
         .route("/v1/hosts/{name}/reconnect", post(hosts::reconnect))
+        .route("/v1/hosts/{name}/sync", post(hosts::sync))
         .route(
             "/v1/dashboards",
             post(dashboards::create).get(dashboards::list),

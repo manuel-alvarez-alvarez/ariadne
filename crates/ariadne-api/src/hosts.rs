@@ -242,6 +242,44 @@ pub struct HostSyncDto {
     pub skipped_permissions: u32,
     #[serde(default)]
     pub skipped_agents: Vec<SkippedAgentDto>,
+    /// Each push that failed and is not repaired yet, and each skill warning
+    /// of a host that is `in_sync`.
+    #[serde(default)]
+    pub problems: Vec<SyncProblemDto>,
+    /// When the sync last changed to `in_sync`, as RFC 3339. Null where it
+    /// never did.
+    #[serde(default)]
+    pub last_in_sync_at: Option<String>,
+    /// When the failed pushes are next tried, as RFC 3339. Null while the
+    /// state is not `failed`.
+    #[serde(default)]
+    pub next_retry_at: Option<String>,
+}
+
+/// What a sync problem is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncProblemKind {
+    /// A push the host did not take.
+    Failure,
+    /// A push that landed with a warning, such as a skill link to a file
+    /// outside the skill.
+    Warning,
+}
+
+/// One problem of the sync of a host (037).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SyncProblemDto {
+    pub kind: SyncProblemKind,
+    /// What the push is about, for example `skill coding` or
+    /// `repository owner/name`.
+    pub item: String,
+    /// What went wrong, with no item prefix.
+    pub message: String,
+    /// When the problem last occurred, as RFC 3339.
+    pub at: String,
+    /// How many pushes of the item failed in a row. A warning has 0.
+    pub attempts: u32,
 }
 
 impl HostSyncDto {
@@ -253,6 +291,9 @@ impl HostSyncDto {
             missing_repositories: Vec::new(),
             skipped_permissions: 0,
             skipped_agents: Vec::new(),
+            problems: Vec::new(),
+            last_in_sync_at: None,
+            next_retry_at: None,
         }
     }
 }

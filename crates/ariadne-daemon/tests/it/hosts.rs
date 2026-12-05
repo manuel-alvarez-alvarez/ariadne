@@ -28,6 +28,9 @@ fn pending() -> HostSyncDto {
         missing_repositories: Vec::new(),
         skipped_permissions: 0,
         skipped_agents: Vec::new(),
+        problems: Vec::new(),
+        last_in_sync_at: None,
+        next_retry_at: None,
     }
 }
 
@@ -203,7 +206,13 @@ async fn openapi_carries_the_route_the_dto_and_the_event() {
     let host = doc["components"]["schemas"]["HostDto"].to_string();
     assert!(host.contains("\"sync\""), "{host}");
     let sync = doc["components"]["schemas"]["HostSyncDto"].to_string();
-    for field in ["missing_repositories", "skipped_permissions"] {
+    for field in [
+        "missing_repositories",
+        "skipped_permissions",
+        "problems",
+        "last_in_sync_at",
+        "next_retry_at",
+    ] {
         assert!(sync.contains(field), "{sync}");
     }
     assert!(doc["components"]["schemas"]["MissingRepositoryDto"].is_object());
