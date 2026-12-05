@@ -145,4 +145,22 @@ it("falls back to native CSS matching for custom stylesheets mentioning [data-so
     if (sonnerTag) sonnerTag.textContent = originalText
     probe.remove()
   }
+
+  // CSSOM edits through the injected stylesheet's API also invalidate the exemption.
+  const cssomTarget = document.createElement("div")
+  cssomTarget.id = "cssom-sonner-target"
+  document.body.appendChild(cssomTarget)
+  const sheet = sonnerTag?.sheet
+  expect(sheet).not.toBeNull()
+  try {
+    expect(window.getComputedStyle(cssomTarget).visibility).toBe("visible")
+    const index = sheet?.insertRule(
+      "#cssom-sonner-target { visibility: hidden }",
+      sheet.cssRules.length,
+    )
+    expect(window.getComputedStyle(cssomTarget).visibility).toBe("hidden")
+    if (sheet && typeof index === "number") sheet.deleteRule(index)
+  } finally {
+    cssomTarget.remove()
+  }
 })

@@ -105,6 +105,13 @@ function isInjectedSonnerStyle(owner: Element | ProcessingInstruction | null): b
     owner.firstChild?.nodeValue === injected
   )
 }
+function invalidateSonnerStyle(sheet: unknown) {
+  if (!(sheet instanceof window.CSSStyleSheet)) return
+  const owner = sheet.ownerNode as SonnerStyleNode | null
+  if (owner && sonnerStyle in owner) {
+    delete owner[sonnerStyle]
+  }
+}
 function hasCustomStylesheets(): boolean {
   if (document.adoptedStyleSheets && document.adoptedStyleSheets.length > 0) return true
   const sheets = document.styleSheets
@@ -238,6 +245,40 @@ function inheritedVisibility(element: Element, fallback: () => string): string {
 }
 if (typeof window !== "undefined" && !(fastComputedStyle in window)) {
   ;(window as FastStyleWindow)[fastComputedStyle] = true
+  const sheetProto = window.CSSStyleSheet?.prototype
+  if (sheetProto) {
+    for (const method of [
+      "insertRule",
+      "deleteRule",
+      "replace",
+      "replaceSync",
+      "addRule",
+      "removeRule",
+    ] as const) {
+      const descriptor = Object.getOwnPropertyDescriptor(sheetProto, method)
+      if (typeof descriptor?.value !== "function") continue
+      const original = descriptor.value as (...args: unknown[]) => unknown
+      Object.defineProperty(sheetProto, method, {
+        ...descriptor,
+        value(this: CSSStyleSheet, ...args: unknown[]) {
+          invalidateSonnerStyle(this)
+          return original.apply(this, args)
+        },
+      })
+    }
+    for (const prop of ["cssRules", "rules"] as const) {
+      const descriptor = Object.getOwnPropertyDescriptor(sheetProto, prop)
+      if (typeof descriptor?.get !== "function") continue
+      const getter = descriptor.get
+      Object.defineProperty(sheetProto, prop, {
+        ...descriptor,
+        get(this: CSSStyleSheet) {
+          invalidateSonnerStyle(this)
+          return getter.call(this)
+        },
+      })
+    }
+  }
   const nativeGetComputedStyle = window.getComputedStyle.bind(window)
   const readOnlyStyleTarget = Object.create(
     window.CSSStyleDeclaration.prototype,
