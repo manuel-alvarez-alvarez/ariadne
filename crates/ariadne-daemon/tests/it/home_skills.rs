@@ -1,6 +1,7 @@
 //! Integration tests for the shared copy of skill documents under the home.
 
 use crate::common;
+use ariadne_core::flaky_test;
 
 use axum::http::StatusCode;
 use tracing_subscriber::layer::SubscriberExt;
@@ -97,65 +98,70 @@ async fn the_home_skill_copy_tracks_the_catalog_and_its_documents() {
     let _: SkillDto = h.json(get("/v1/skills/coding"), StatusCode::OK).await;
 }
 
-/// Native folders belong to their user unless the existing name is an
-/// Ariadne link back into the shared skill copy. A collision is reported but
-/// must not block another native directory from receiving its link.
-#[tokio::test]
-async fn a_user_native_skill_collision_is_logged_and_left_untouched() {
-    let h = harness().await;
-    let skills_dir = h.launcher.cfg.skills_dir.clone();
-    let collision = h.launcher.cfg.native_home.join(".claude/skills/coding");
-    std::fs::remove_file(&collision).unwrap();
-    std::fs::create_dir_all(&collision).unwrap();
-    std::fs::write(collision.join("keep"), "ours").unwrap();
+// Timed out and passed on revision 63c68bd9 (CI run 47529486340, Ubuntu). The
+// test hung for 60 s with no output, and no local run hung, so the cause is
+// not known.
+flaky_test! {
+    /// Native folders belong to their user unless the existing name is an
+    /// Ariadne link back into the shared skill copy. A collision is reported but
+    /// must not block another native directory from receiving its link.
+    #[tokio::test]
+    async fn a_user_native_skill_collision_is_logged_and_left_untouched() {
+        let h = harness().await;
+        let skills_dir = h.launcher.cfg.skills_dir.clone();
+        let collision = h.launcher.cfg.native_home.join(".claude/skills/coding");
+        std::fs::remove_file(&collision).unwrap();
+        std::fs::create_dir_all(&collision).unwrap();
+        std::fs::write(collision.join("keep"), "ours").unwrap();
 
-    {
-        let _guard = tracing::subscriber::set_default(
-            tracing_subscriber::registry().with(h.telemetry.log_layer()),
+        {
+            let _guard = tracing::subscriber::set_default(
+                tracing_subscriber::registry().with(h.telemetry.log_layer()),
+            );
+            ariadne_daemon::agents::sync_skills(
+                &h.store,
+                &h.launcher.cfg.skills_dir,
+                &h.launcher.cfg.native_home,
+            )
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            std::fs::read_to_string(collision.join("keep")).unwrap(),
+            "ours"
         );
-        ariadne_daemon::agents::sync_skills(
-            &h.store,
-            &h.launcher.cfg.skills_dir,
-            &h.launcher.cfg.native_home,
-        )
-        .await
-        .unwrap();
-    }
+        assert!(
+            h.launcher
+                .cfg
+                .native_home
+                .join(".agents/skills/coding")
+                .is_symlink()
+        );
 
-    assert_eq!(
-        std::fs::read_to_string(collision.join("keep")).unwrap(),
-        "ours"
-    );
-    assert!(
-        h.launcher
-            .cfg
-            .native_home
-            .join(".agents/skills/coding")
-            .is_symlink()
-    );
-
-    h.telemetry.flush();
-    eventually(TIMEOUT, "the native collision error", || async {
-        let logs: LogSnapshotResponse = h.get("/v1/logs?level=error").await;
-        logs.lines.iter().any(|line| {
-            line.message
-                .contains("native skill path collides with a user entry")
-                && line.message.contains("name=coding")
-                && line.message.contains(&format!(
-                    "shared_path={}",
-                    std::fs::canonicalize(&skills_dir)
-                        .unwrap()
-                        .join("coding")
-                        .display()
-                ))
-                && line
-                    .message
-                    .contains(&format!("native_path={}", collision.display()))
-                && line.message.contains("entry_kind=directory")
-                && line.message.contains("outcome=left_untouched")
+        h.telemetry.flush();
+        eventually(TIMEOUT, "the native collision error", || async {
+            let logs: LogSnapshotResponse = h.get("/v1/logs?level=error").await;
+            logs.lines.iter().any(|line| {
+                line.message
+                    .contains("native skill path collides with a user entry")
+                    && line.message.contains("name=coding")
+                    && line.message.contains(&format!(
+                        "shared_path={}",
+                        std::fs::canonicalize(&skills_dir)
+                            .unwrap()
+                            .join("coding")
+                            .display()
+                    ))
+                    && line
+                        .message
+                        .contains(&format!("native_path={}", collision.display()))
+                    && line.message.contains("entry_kind=directory")
+                    && line.message.contains("outcome=left_untouched")
+            })
         })
-    })
-    .await;
+        .await;
+    }
 }
 
 /// A native skill path can hold a symlink left over from a shared skill

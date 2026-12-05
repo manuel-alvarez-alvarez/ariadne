@@ -1909,8 +1909,8 @@ impl World {
     }
 }
 
-// Both tests are confirmed intermittent. Each one fails and passes on
-// the revisions recorded in the commit message. See
+// Each test here is confirmed intermittent. It failed and passed on one
+// revision, recorded in the commit message or beside the test. See
 // `crates/AGENTS.md#checks` for the marker's import and retry rule.
 flaky_test! {
     // Suspected race: the test counts the messages once it sees the
@@ -2007,6 +2007,83 @@ flaky_test! {
             w.prompted(&orchestrator).contains(MARKER)
         }).await;
         assert_eq!(w.done_messages(&orchestrator), 1);
+    }
+
+    // Failed and passed on revision f9412f80 (CI run 47531696403). The retried
+    // confirmation did not land within the 30 s timeout. The CI log holds no
+    // daemon log, and no local run failed, so the cause is not known.
+    /// The ledger key comes off a `GoalAttention` delivery's turn whether or
+    /// not `confirm_goal_orchestrator_answered`'s own write actually lands —
+    /// its only job is the one in-flight attempt, not standing in for the
+    /// store on whether a later pass should retry. A write that fails leaves
+    /// the store itself reading unconfirmed, which is what a later pass acts
+    /// on: forced here with a trigger that rejects the write once, so the
+    /// failure is the database's own rather than a guess about what a real
+    /// one looks like, on the same live launch throughout — no restart, no
+    /// relaunch, just the next pass finding the write can land now.
+    #[tokio::test]
+    async fn a_failed_confirmation_write_is_retried_once_the_write_can_land() {
+        let w = World::active().await;
+        let orchestrator = w.orchestrator_session(&w.goal).await;
+        w.agent_runs(&orchestrator).await;
+        w.set_status(&orchestrator, SessionStatus::Idle).await;
+        w.advance(&w.task, TaskStatus::InProgress).await;
+        w.store
+            .transition_task(
+                &w.task.id,
+                TaskStatus::Failed,
+                Actor::Agent,
+                Some("the crate the task names was deleted upstream"),
+                None,
+            )
+            .await
+            .unwrap();
+
+        w.reject_goal_confirm(&w.goal.id).await;
+
+        let sched = w.scheduler();
+        sched.goal(&w.goal);
+        eventually(
+            TIMEOUT,
+            "the orchestrator to hear the failure, its confirming write rejected",
+            async || w.prompted(&orchestrator).contains(&w.task.title),
+        )
+        .await;
+        eventually(
+            TIMEOUT,
+            "that turn to end despite the write failing",
+            async || w.session_status(&orchestrator).await == SessionStatus::Idle,
+        )
+        .await;
+        assert!(
+            w.store
+                .get_goal(&w.goal.id)
+                .await
+                .unwrap()
+                .orchestrator_answered_failed_task_ids
+                .is_none(),
+            "the rejected write must not have landed"
+        );
+
+        // The write can land now, and the next pass is the one that finds out:
+        // the ledger key this delivery's own failed turn already freed is what
+        // lets it try again, on the same launch, rather than finding its own
+        // prior attempt still blocking it.
+        w.stop_rejecting_goal_confirm(&w.goal.id).await;
+        sched.goal(&w.goal);
+        eventually(
+            TIMEOUT,
+            "the retried confirmation to land now that the write can succeed",
+            async || {
+                w.store
+                    .get_goal(&w.goal.id)
+                    .await
+                    .unwrap()
+                    .orchestrator_answered_failed_task_ids
+                    .is_some()
+            },
+        )
+        .await;
     }
 }
 
@@ -4624,80 +4701,6 @@ async fn a_tasks_stall_recurring_after_it_cleared_is_told_again() {
         TIMEOUT,
         "the recurring stall to be told again rather than found already confirmed",
         async || w.prompted(&orchestrator).matches("has gone quiet").count() > told_once,
-    )
-    .await;
-}
-
-/// The ledger key comes off a `GoalAttention` delivery's turn whether or
-/// not `confirm_goal_orchestrator_answered`'s own write actually lands —
-/// its only job is the one in-flight attempt, not standing in for the
-/// store on whether a later pass should retry. A write that fails leaves
-/// the store itself reading unconfirmed, which is what a later pass acts
-/// on: forced here with a trigger that rejects the write once, so the
-/// failure is the database's own rather than a guess about what a real
-/// one looks like, on the same live launch throughout — no restart, no
-/// relaunch, just the next pass finding the write can land now.
-#[tokio::test]
-async fn a_failed_confirmation_write_is_retried_once_the_write_can_land() {
-    let w = World::active().await;
-    let orchestrator = w.orchestrator_session(&w.goal).await;
-    w.agent_runs(&orchestrator).await;
-    w.set_status(&orchestrator, SessionStatus::Idle).await;
-    w.advance(&w.task, TaskStatus::InProgress).await;
-    w.store
-        .transition_task(
-            &w.task.id,
-            TaskStatus::Failed,
-            Actor::Agent,
-            Some("the crate the task names was deleted upstream"),
-            None,
-        )
-        .await
-        .unwrap();
-
-    w.reject_goal_confirm(&w.goal.id).await;
-
-    let sched = w.scheduler();
-    sched.goal(&w.goal);
-    eventually(
-        TIMEOUT,
-        "the orchestrator to hear the failure, its confirming write rejected",
-        async || w.prompted(&orchestrator).contains(&w.task.title),
-    )
-    .await;
-    eventually(
-        TIMEOUT,
-        "that turn to end despite the write failing",
-        async || w.session_status(&orchestrator).await == SessionStatus::Idle,
-    )
-    .await;
-    assert!(
-        w.store
-            .get_goal(&w.goal.id)
-            .await
-            .unwrap()
-            .orchestrator_answered_failed_task_ids
-            .is_none(),
-        "the rejected write must not have landed"
-    );
-
-    // The write can land now, and the next pass is the one that finds out:
-    // the ledger key this delivery's own failed turn already freed is what
-    // lets it try again, on the same launch, rather than finding its own
-    // prior attempt still blocking it.
-    w.stop_rejecting_goal_confirm(&w.goal.id).await;
-    sched.goal(&w.goal);
-    eventually(
-        TIMEOUT,
-        "the retried confirmation to land now that the write can succeed",
-        async || {
-            w.store
-                .get_goal(&w.goal.id)
-                .await
-                .unwrap()
-                .orchestrator_answered_failed_task_ids
-                .is_some()
-        },
     )
     .await;
 }

@@ -397,6 +397,11 @@ async fn an_orchestrator_is_the_agent_work_waits_on_until_the_goal_is_over() {
 #[tokio::test]
 async fn a_scheduler_pass_keeps_the_orchestrator_of_an_active_goal_and_types_nothing() {
     let h = harness().scheduler().await;
+    // The first pass of the scheduler is a full one. A late one retires the
+    // orchestrator that the test seeds and has not started yet. The first
+    // flush can be handled before that pass, and the second cannot.
+    h.flush_scheduler().await;
+    h.flush_scheduler().await;
     h.git_repo("repo");
     let cast = h.cast().await;
     let orchestrator = orchestrator_session(&h, &cast).await;

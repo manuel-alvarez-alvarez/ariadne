@@ -660,7 +660,7 @@ written into the system prompt (006), and the lifecycle the seats sit in
   a user collision is logged with the skill, both paths, the entry kind and
   the outcome, and left untouched while the other directory
   continues syncing (`home_skills.rs::the_home_skill_copy_tracks_the_catalog_and_its_documents`,
-  `::a_user_native_skill_collision_is_logged_and_left_untouched`).
+  `home_skills.rs::flaky::a_user_native_skill_collision_is_logged_and_left_untouched`).
 - A launch of `claude-acp`, `codex-acp`, `opencode` and `opencode-v2` gets
   the skill index in its system prompt and MCP instructions, and the run
   directory's `skills` link

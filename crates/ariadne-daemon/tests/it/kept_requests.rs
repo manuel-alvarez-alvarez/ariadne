@@ -1335,6 +1335,7 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
     // conversation read before the reply below posts: its own snapshot
     // of "since" is taken before the reply exists.
     let before = conversation_reads(&stub);
+    let fetched = stub.fetches();
     h.state.forge_poll.wake(&repo);
     eventually(
         TIMEOUT,
@@ -1343,9 +1344,18 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
     )
     .await;
 
-    // The reply's own read of the request waits on the same gate, so the gate
-    // opens once the reply reached the forge: the poll's read began before the
-    // reply, and lands after it.
+    // Each later conversation read fails: the stub never lists the reply, so
+    // a read that began after it would drop it as deleted. Only the held read
+    // answers, with no word of the reply.
+    for entry in script.as_array_mut().unwrap() {
+        if entry["args"] == json!(["api", "repos/acme/widgets/issues/1/comments"]) {
+            entry.as_object_mut().unwrap().remove("wait_for");
+            entry["exit"] = json!(1);
+        }
+    }
+
+    // The gate opens once the reply reached the forge: the poll's read began
+    // before the reply, and lands after it.
     let reply_posted = || {
         stub.invocations().iter().any(|i| {
             i.args.first().map(String::as_str) == Some("pr")
@@ -1357,6 +1367,7 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
             reply_posted()
         })
         .await;
+        stub.reprogram(script.clone());
         std::fs::write(&gate, "go").unwrap();
     };
     let (reply, ()) = tokio::join!(
@@ -1371,29 +1382,19 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
         release_when_posted
     );
 
-    // The cache is read directly, not through the comments route: that
-    // route always reads the forge again, which would race this same
-    // generation check a second time, on a since this call captures only
-    // after the reply, rather than prove what the poll's own read did
-    // with it.
-    let reply_forge_id = reply["id"].as_str().unwrap().to_string();
-    eventually(
-        TIMEOUT,
-        "the poll's stale read to leave the reply standing",
-        async || {
-            h.launcher
-                .live
-                .get(&id)
-                .and_then(|live| live.details)
-                .is_some_and(|details| {
-                    details
-                        .comments
-                        .iter()
-                        .any(|c| c.forge_id == reply_forge_id)
-                })
-        },
-    )
+    eventually(TIMEOUT, "the held poll to end", async || {
+        stub.fetches() > fetched
+    })
     .await;
+    // The cache is read directly, not through the comments route: that
+    // route always reads the forge again, on a since it captures only after
+    // the reply, rather than prove what the poll's own read did with it.
+    let reply_forge_id = reply["id"].as_str().unwrap();
+    let held = h.launcher.live.get(&id).and_then(|live| live.details);
+    assert!(
+        held.is_some_and(|d| d.comments.iter().any(|c| c.forge_id == reply_forge_id)),
+        "the poll's stale read erased the reply"
+    );
 
     h.error(
         as_session(

@@ -1296,7 +1296,8 @@ mod tests {
             &client,
             "01PR",
             ariadne_core::Seat::Reviewer,
-            Duration::from_millis(500),
+            // The poll ends on the live session. The bound only stops a hang.
+            Duration::from_secs(30),
             Duration::from_millis(5),
         )
         .await
