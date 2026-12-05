@@ -1,7 +1,7 @@
 ---
 id: watchdog
 status: draft
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [api, cli, core, daemon, mcp, store, ui]
 commits: []
 tests:
@@ -398,7 +398,10 @@ the watchdog acts only on its own daemon (rule 51).
 37. When `enabled` becomes false, the daemon ends the watchdog session.
     Each row that is not `closed` closes with the close reason
     `switched_off`, and keeps its disposition. A question or a permission request that waits on the
-    watchdog goes to the user at once, as rules 77 and 83 say.
+    watchdog goes to the user at once, as rules 77 and 83 say. The daemon
+    reads the switch again in the statement that closes the rows. So a
+    scheduler pass that began before the user enabled the watchdog closes
+    no row.
 
 ### Delivery (task 4)
 
@@ -980,6 +983,8 @@ Each test that is not built is marked `(unbuilt)`
 - Rule 36: `watchdog_session.rs::an_idle_watchdog_is_never_nudged`.
 - Rule 2, the events of the session: `watchdog_session.rs::a_start_and_an_end_publish_watchdog_updated`.
 - Rule 37: `watchdog_session.rs::turning_the_switch_off_closes_each_incident_as_switched_off_and_keeps_its_disposition`.
+  `store.rs::a_switched_off_close_leaves_each_row_while_the_switch_is_on`
+  proves that the close reads the switch again.
 
 - A pending pin keeps quiet recovery active: `watchdog_recovery.rs::a_pending_model_change_does_not_suspend_quiet_recovery`
   and `::a_pending_effort_change_does_not_suspend_quiet_recovery`.

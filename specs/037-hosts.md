@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -229,6 +229,9 @@ picker, the Hosts screen and one stream per host — is spec
     Each item is a push of its own (rule 25). A host item with the same name
     or key is overwritten. An item that only the host has stays as it is.
     The host is `in_sync` when every push has landed.
+    This push covers each change made before it, also one whose event the
+    bus publishes late. The daemon takes those events first and pushes no
+    item a second time for one. It keeps only their deletions (rule 25).
 24. After that, each local domain event of those items is pushed as it
     happens: a created or updated skill or workflow as in rule 23, a deleted
     one with `DELETE` (a 404 counts as done), and any repository event
@@ -333,7 +336,8 @@ picker, the Hosts screen and one stream per host — is spec
     Matching names take source contents; worker-only skills remain unchanged.
     The daemon checks supporting files at each `host_check`, including file removals.
     A transfer rechecks its source before it reports success.
-    Scans skip failed skills; only the backoff of rule 25 retries them.
+    A scan that finds no change queues nothing (041 rule 31), so only the
+    backoff of rule 25 retries a failed skill.
     A remote rejection of the `files` field reports an incompatible skill API,
     names the host and skill, and instructs the user to upgrade the remote daemon.
     Complete transfers remain mandatory and retries recover when the daemon is upgraded.
@@ -1404,8 +1408,9 @@ the local one a `direct` host that points at it. The health tests serve the
 second harness daemon behind a switch that turns its `GET /v1/health` off and
 on, and shorten `host_unanswered` and `host_check` through `Timeouts`.
 
-- Failed skill pushes wait for backoff despite supporting-file scans
-  (`host_sync.rs::a_failed_skill_waits_for_backoff_despite_bundle_scans`).
+- Failed skill pushes wait for backoff despite supporting-file scans, and
+  despite a late event of a change made before `ready` (rules 23 and 43:
+  `host_sync.rs::a_failed_skill_waits_for_backoff_despite_bundle_scans`).
 - Skill bundles retain layout, executable bits, updates and removals
   (`host_sync.rs::supporting_files_reach_the_worker_and_later_changes_replace_them`).
 - Unsafe paths preserve the worker document (`host_sync.rs::an_invalid_bundle_preserves_the_worker_skill`).

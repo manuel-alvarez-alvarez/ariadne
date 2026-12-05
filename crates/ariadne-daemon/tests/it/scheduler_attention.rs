@@ -2095,6 +2095,11 @@ async fn the_goal_done_item_goes_when_a_task_is_open_again() {
 async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done() {
     let w = World::build(harness().session_place("tmux").await).await;
     let _cleanup = common::RelayCleanup(w.launcher.cfg.root.clone());
+    let mut script = common::acp::script();
+    // The stub's parent is the relay's pane, not this test.
+    script["relay_parent"] = serde_json::json!(true);
+    script["reject_config_value"] = serde_json::json!("refused-model");
+    w.agent.reprogram(script);
     let orchestrator = w.orchestrator_session(&w.goal).await;
     w.agent_runs(&orchestrator).await;
     let (status, _) = w
@@ -2104,8 +2109,16 @@ async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done
         ))
         .await;
     assert_eq!(status, axum::http::StatusCode::NO_CONTENT);
+    // The `stop` writes `idle` before the driver is done with the turn. The
+    // orchestrator is between turns once the relay drops the turn's file.
+    let turn = w
+        .launcher
+        .cfg
+        .root
+        .join("relays")
+        .join(format!("{}.turn.json", orchestrator.id));
     eventually(TIMEOUT, "the orchestrator's turn to end", async || {
-        w.session_status(&orchestrator).await == SessionStatus::Idle
+        w.session_status(&orchestrator).await == SessionStatus::Idle && !turn.exists()
     })
     .await;
 
@@ -2114,14 +2127,25 @@ async fn an_orchestrator_that_outlives_a_daemon_restart_hears_every_task_is_done
     w.launcher.acp.detach_relays().await;
     assert_eq!(w.launcher.acp.reconnect_relays().await.unwrap(), 1);
     // The driver takes a pin switch only once the replayed setup is
-    // through, and a switch on the same agent moves no status.
-    let (status, _) = w
-        .send(common::post_json(
-            &format!("/v1/sessions/{}/switch", orchestrator.id),
-            serde_json::json!({"model": orchestrator.model}),
-        ))
+    // through. The agent refuses this one, so it starts no turn: a switch
+    // that lands sends an idle orchestrator its resume (021, rule 4).
+    let refused = w
+        .error(
+            common::post_json(
+                &format!("/v1/sessions/{}/switch", orchestrator.id),
+                serde_json::json!({"model": "stub:refused-model"}),
+            ),
+            axum::http::StatusCode::CONFLICT,
+        )
         .await;
-    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(
+        refused
+            .error
+            .message
+            .contains("the agent refused the option"),
+        "{}",
+        refused.error.message
+    );
     assert_eq!(
         w.session_status(&orchestrator).await,
         SessionStatus::Idle,

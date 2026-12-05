@@ -7486,6 +7486,45 @@ async fn the_watchdog_setting_is_one_row_that_starts_off() {
 }
 
 #[tokio::test]
+async fn a_switched_off_close_leaves_each_row_while_the_switch_is_on() {
+    let (store, _dir) = test_store().await;
+    store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let incident = store
+        .observe_watchdog_incident(
+            "forge_fetch_failed",
+            &serde_json::json!({"type":"repository","id":"repo","label":"Repository"}),
+            "forge:repo",
+            &serde_json::json!({}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store
+            .close_switched_off_watchdog_incidents()
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store.watchdog_incident(&incident.id).await.unwrap().state,
+        "open"
+    );
+    store
+        .update_watchdog_setting(Some(false), None, None)
+        .await
+        .unwrap();
+    let closed = store.close_switched_off_watchdog_incidents().await.unwrap();
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].id, incident.id);
+    assert_eq!(closed[0].state, "closed");
+    assert_eq!(closed[0].close_reason.as_deref(), Some("switched_off"));
+}
+
+#[tokio::test]
 async fn watchdog_observations_fold_until_the_cause_ends() {
     let (store, _dir) = test_store().await;
     let subject = serde_json::json!({"type":"repository","id":"repo","label":"Repository"});
