@@ -2511,8 +2511,43 @@ async fn a_task_failed_for_a_quiet_agent_is_retried_after_the_backoff() {
     eventually(
         TIMEOUT,
         "the orchestrator to hear of the retry",
-        async || w.prompted(&orchestrator).contains("started retry 1 of 3"),
+        async || {
+            let told = w.prompted(&orchestrator);
+            told.contains("started retry 1 of 3") && told.contains("the next retry is due at")
+        },
     )
+    .await;
+    eventually(TIMEOUT, "every notice to be told", async || {
+        w.store.pending_retry_notices().await.unwrap().is_empty()
+    })
+    .await;
+}
+
+/// A retry that is due waits while the watchdog is on, and runs once it is off.
+#[tokio::test]
+async fn a_due_retry_waits_for_the_watchdog_to_go_off() {
+    let w = World::active().await;
+    let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    w.make_resumable(&w.task, &session).await;
+    let sched = w.scheduler();
+    w.wedge_until_failed(&sched, &session).await;
+    w.make_retry_due(&w.task).await;
+    w.store
+        .update_watchdog_setting(Some(true), Some(&test_pin().model), None)
+        .await
+        .unwrap();
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    sched.flush().await;
+    assert_eq!(w.status(&w.task.id).await, TaskStatus::Failed);
+
+    w.store
+        .update_watchdog_setting(Some(false), None, None)
+        .await
+        .unwrap();
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    eventually(TIMEOUT, "the retry to run", async || {
+        w.status(&w.task.id).await != TaskStatus::Failed
+    })
     .await;
 }
 

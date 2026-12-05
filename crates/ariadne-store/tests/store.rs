@@ -1640,7 +1640,7 @@ async fn a_retry_notice_stays_until_it_is_told() {
 }
 
 /// Where a retry waits, a person's retry, cancel or edit of the task takes it
-/// away, and the count with it.
+/// away, and the count with it. A notice not yet told is kept.
 #[tokio::test]
 async fn a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry() {
     let delays = retry_delays();
@@ -1684,8 +1684,10 @@ async fn a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry() {
             None,
             "{action}"
         );
-        assert!(
-            store.pending_retry_notices().await.unwrap().is_empty(),
+        // What the orchestrator was not told yet stays owed.
+        assert_eq!(
+            store.pending_retry_notices().await.unwrap().len(),
+            1,
             "{action}"
         );
         let far: chrono::DateTime<chrono::Utc> = "2031-01-01T00:00:00Z".parse().unwrap();

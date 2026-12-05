@@ -119,15 +119,12 @@ impl Store {
     }
 
     /// Remove the scheduled retry of a task, and the count of the ones it had.
+    /// The notices not yet told stay until they are told.
     pub async fn clear_auto_retry(&self, task_id: &str) -> Result<()> {
-        for table in ["task_auto_retries", "task_auto_retry_notices"] {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DELETE FROM {table} WHERE task_id = ?"
-            )))
+        sqlx::query("DELETE FROM task_auto_retries WHERE task_id = ?")
             .bind(task_id)
             .execute(self.w())
             .await?;
-        }
         Ok(())
     }
 

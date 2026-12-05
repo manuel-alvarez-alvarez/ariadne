@@ -29,7 +29,17 @@ impl super::Scheduler {
     /// Run each retry that is due, and tell the orchestrators.
     pub(super) async fn auto_retry_sweep(&mut self) {
         let now = chrono::Utc::now();
-        if let Ok(due) = self.store.due_auto_retries(now).await {
+        // With the watchdog on, a due retry is detected and not run (042
+        // rule 61): the failed task already stands as its `task_failed`
+        // incident (042 rule 64).
+        let watchdog = self.store.watchdog_setting().await.is_ok_and(|s| s.enabled);
+        if let Some(due) = self
+            .store
+            .due_auto_retries(now)
+            .await
+            .ok()
+            .filter(|_| !watchdog)
+        {
             for task_id in due {
                 match self
                     .store
@@ -66,12 +76,16 @@ impl super::Scheduler {
             let Some(orchestrator) = orchestrators.first() else {
                 continue;
             };
-            if self.hand_prompt(orchestrator, notice_text(&notice)) {
-                let _ = self
-                    .store
-                    .retry_notice_told(&notice.task_id, notice.attempt, &notice.kind)
-                    .await;
-            }
+            // The store forgets the notice when the turn of this prompt ends
+            // (`Delivery::RetryNotice`), not when the prompt is queued.
+            let sent = self.launcher.acp.send_retry_notice(
+                &orchestrator.id,
+                notice.task_id.clone(),
+                notice.attempt,
+                notice.kind.clone(),
+                notice_text(&notice),
+            );
+            self.handed(orchestrator, sent);
         }
     }
 }

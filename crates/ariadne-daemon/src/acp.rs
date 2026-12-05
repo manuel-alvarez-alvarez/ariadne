@@ -435,6 +435,15 @@ pub(crate) enum Delivery {
         goal_id: String,
         failed_tasks: Vec<(String, String)>,
     },
+    /// The news of an automatic retry (009 rule 50). The store keeps the
+    /// notice until this prompt's own turn ends, so a restart, a busy
+    /// orchestrator or a refused prompt loses none; it is forgotten only
+    /// then, like a goal's failures above.
+    RetryNotice {
+        task_id: String,
+        attempt: u32,
+        kind: String,
+    },
 }
 
 /// One pull request's news, as its prompt delivers it: the comments it
@@ -465,6 +474,11 @@ impl Delivery {
                 goal_id,
                 failed_tasks,
             } => format!("goal_attention:{goal_id}:{failed_tasks:?}"),
+            Delivery::RetryNotice {
+                task_id,
+                attempt,
+                kind,
+            } => format!("retry_notice:{task_id}:{attempt}:{kind}"),
         }
     }
 }
@@ -1461,6 +1475,28 @@ impl AcpRuntime {
             Some(Delivery::GoalAttention {
                 goal_id,
                 failed_tasks,
+            }),
+            None,
+        )
+    }
+
+    /// Hand the running orchestrator the news of an automatic retry. The
+    /// store drops the notice once the turn of this prompt ends.
+    pub(crate) fn send_retry_notice(
+        &self,
+        session_id: &str,
+        task_id: String,
+        attempt: u32,
+        kind: String,
+        text: String,
+    ) -> Result<()> {
+        self.queue_daemon_prompt(
+            session_id,
+            text,
+            Some(Delivery::RetryNotice {
+                task_id,
+                attempt,
+                kind,
             }),
             None,
         )
@@ -2699,7 +2735,9 @@ impl AcpRuntime {
                 // Nothing was claimed ahead of the write (`claim_message`),
                 // so there is nothing to release: the next pass over the
                 // goal queues it again on its own.
-                Delivery::GoalAttention { .. } | Delivery::Watchdog(..) => Ok(()),
+                Delivery::GoalAttention { .. }
+                | Delivery::RetryNotice { .. }
+                | Delivery::Watchdog(..) => Ok(()),
             };
             if let Err(error) = released {
                 tracing::warn!(session = %launch.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "releasing the delivery failed");
@@ -4963,7 +5001,7 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
     // later hand-over may queue it again.
     if !matches!(
         delivery,
-        Delivery::GoalAttention { .. } | Delivery::Watchdog(..)
+        Delivery::GoalAttention { .. } | Delivery::RetryNotice { .. } | Delivery::Watchdog(..)
     ) {
         sink.runtime
             .dequeue_message(&sink.session_id, &sink.launch_id, &delivery.key());
@@ -4987,7 +5025,9 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
         // this situation from being queued twice, and what this delivery
         // confirms is written only once its own turn ends (`prompt_once`),
         // never before.
-        Delivery::GoalAttention { .. } | Delivery::Watchdog(..) => Ok(true),
+        Delivery::GoalAttention { .. } | Delivery::RetryNotice { .. } | Delivery::Watchdog(..) => {
+            Ok(true)
+        }
     };
     match claimed {
         Ok(true) => {
@@ -5792,6 +5832,29 @@ async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result
         // still held over it would instead have refused the retry's own
         // attempt to queue, keeping the failure stuck unconfirmed for the
         // rest of this launch despite the store being free to correct it.
+        rpc.sink.runtime.dequeue_message(
+            &rpc.sink.session_id,
+            &rpc.sink.launch_id,
+            &delivery.key(),
+        );
+    }
+    // A retry notice is told once its own turn has ended: only now does the
+    // store forget it, and a crash before this line tells it again.
+    if let Some(
+        delivery @ Delivery::RetryNotice {
+            task_id,
+            attempt,
+            kind,
+        },
+    ) = &prompt.delivery
+    {
+        let _ = rpc
+            .sink
+            .runtime
+            .inner
+            .store
+            .retry_notice_told(task_id, *attempt, kind)
+            .await;
         rpc.sink.runtime.dequeue_message(
             &rpc.sink.session_id,
             &rpc.sink.launch_id,

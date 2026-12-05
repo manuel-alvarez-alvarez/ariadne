@@ -323,7 +323,8 @@ the ACP runtime that takes a prompt (021).
     runs tells the task's orchestrator once. The scheduled one gives the
     reason and the time of the retry. The one for a retry that runs gives the
     reason and the earliest time of the next retry. The notice stays in the
-    store until it is told, so a restart loses none. The retry puts the task
+    store until the turn of its prompt ends, and a cancel or a retry of the
+    task keeps it, so a restart or a busy orchestrator loses none. The retry puts the task
     back on its first column as the daemon's own `failed → ready` move
     (001 rule 6). The failure and the schedule are one store write, and so
     are the claim and the move back to `ready`. The retry is kept in the
@@ -333,7 +334,7 @@ the ACP runtime that takes a prompt (021).
     stays failed and its dependents fail. A manual `retry_task`, a cancel
     or an update of the task removes the scheduled retry and its count.
     While the watchdog switch is on, 042 rule 61 gates this action: the
-    daemon schedules no retry.
+    daemon schedules no retry and runs none that is due.
 
 ## Acceptance criteria
 
@@ -345,7 +346,7 @@ the ACP runtime that takes a prompt (021).
   Rule 50, a notice kept until told: `store::a_retry_notice_stays_until_it_is_told`.
   Rule 50, the wait of a dependent: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
   Rule 50, a cancel, a manual retry or an edit: `store::a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry` and `scheduler_attention::a_cancel_or_a_manual_retry_removes_the_scheduled_retry`.
-  Rule 50, the watchdog on: `scheduler_attention::the_watchdog_on_means_no_automatic_retry_is_scheduled`.
+  Rule 50, the watchdog on: `scheduler_attention::the_watchdog_on_means_no_automatic_retry_is_scheduled` and `scheduler_attention::a_due_retry_waits_for_the_watchdog_to_go_off`.
 - Rules 46, 47 and 49, a new task: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`.
   Rules 46 to 49, a next column, with the quiet agent of the column before
   past its relaunch time and more passes than the launch budget:

@@ -568,7 +568,8 @@ the watchdog acts only on its own daemon (rule 51).
       The daemon counts the attempts and starts no more, and the task stays
       in its status;
     - rules 36 to 40: the automatic switch of an exhausted session;
-    - rule 50: the automatic retry of a failed task.
+    - rule 50: the automatic retry of a failed task. A retry that is due is
+      not run; the task stands as its `task_failed` incident (rule 64).
 
     Each situation in which one of them would act records an incident of
     rule 62, 63 or 64. Every other rule of 009 acts as before: the resume,
