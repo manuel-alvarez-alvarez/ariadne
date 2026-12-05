@@ -433,6 +433,44 @@ async fn loki_lines_carry_attributes_as_key_value_pairs() {
 }
 
 #[tokio::test]
+async fn loki_filters_explicit_source_fields() {
+    let h = harness().await;
+    h.telemetry_store
+        .write_logs(&[NewLogRecord {
+            ts: at(-60),
+            observed_ts: at(-60),
+            severity_number: None,
+            severity_text: Some("ERROR".into()),
+            body: Some("failure".into()),
+            service: Some("ariadned".into()),
+            scope: None,
+            target: None,
+            attributes: json!({"code.filepath":"import/config.rs", "code.lineno":42}),
+            trace_id: None,
+            span_id: None,
+        }])
+        .await
+        .unwrap();
+    let (start, end) = ((T - 3600).to_string(), T.to_string());
+    let data = ok(
+        &h,
+        get(&uri(
+            "/loki/api/v1/query_range",
+            &[
+                (
+                    "query",
+                    r#"{service="ariadned"} |= "code.filepath=import/config.rs""#,
+                ),
+                ("start", &start),
+                ("end", &end),
+            ],
+        )),
+    )
+    .await;
+    assert_eq!(data["result"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn loki_lines_include_message_and_diagnostic_fields() {
     let h = harness().await;
     h.telemetry_store

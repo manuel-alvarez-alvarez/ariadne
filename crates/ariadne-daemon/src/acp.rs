@@ -2695,7 +2695,7 @@ impl AcpRuntime {
         // A claimed delivery whose prompt never reached the agent's stdin —
         // the write failed, or a kill came first — waits for the next live
         // agent again (026).
-        if let Some(delivery) = in_flight.unwritten() {
+        if let Some((delivery, watchdog_claim)) = in_flight.unwritten() {
             let released = match &delivery {
                 Delivery::Step(id) => self.inner.store.release_step_briefing(id).await,
                 // No row was claimed, so a post that never went out is lost
@@ -2716,10 +2716,28 @@ impl AcpRuntime {
                 // so there is nothing to release: the next pass over the
                 // goal queues it again on its own.
                 Delivery::RetryNotice(id) => self.inner.store.release_retry_notice(id).await,
-                Delivery::GoalAttention { .. } | Delivery::Watchdog(..) => Ok(()),
+                Delivery::GoalAttention { .. } => Ok(()),
+                Delivery::Watchdog(ids, _) => {
+                    self.inner
+                        .store
+                        .release_watchdog_delivery(
+                            ids,
+                            watchdog_claim
+                                .as_deref()
+                                .expect("watchdog delivery has a claim identifier"),
+                        )
+                        .await
+                }
             };
             if let Err(error) = released {
-                tracing::warn!(session = %launch.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "releasing the delivery failed");
+                if matches!(delivery, Delivery::Watchdog(..)) {
+                    self.inner
+                        .store
+                        .watchdog_incident_code_error(Some(error.to_string()));
+                    tracing::warn!(target: "ariadne_daemon::watchdog", %error, "releasing incident delivery failed");
+                } else {
+                    tracing::warn!(session = %launch.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "releasing the delivery failed");
+                }
             }
         }
         // The conversation's outcome where it reached one; otherwise the
@@ -2757,7 +2775,11 @@ impl AcpRuntime {
         // A call still open when the agent ends ends with it.
         abandon_open_calls(&turn, &sink, "session_ended").await;
         if let Some(Err(error)) = &outcome {
-            tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
+            if crate::acp_watchdog::is_watchdog(&launch.config) {
+                tracing::warn!(target: "ariadne_daemon::watchdog", session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
+            } else {
+                tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
+            }
             let protocol = error
                 .chain()
                 .find_map(|cause| cause.downcast_ref::<agent_client_protocol::Error>());
@@ -5039,6 +5061,7 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
 #[derive(Clone, Default)]
 struct MessageInFlight {
     claimed: Arc<Mutex<Option<Delivery>>>,
+    watchdog_claim: Arc<Mutex<Option<String>>>,
     writes: PromptWrites,
 }
 
@@ -5046,24 +5069,35 @@ impl MessageInFlight {
     /// The driver claimed this delivery, and its prompt goes out next.
     fn claim(&self, delivery: Delivery) {
         self.writes.reset();
+        *self.watchdog_claim.lock().expect("watchdog claim lock") =
+            matches!(delivery, Delivery::Watchdog(..)).then(new_id);
         *self.claimed.lock().expect("message in flight lock") = Some(delivery);
     }
 
     /// The prompt's turn ended: the agent had the text.
     fn settle(&self) {
         self.claimed.lock().expect("message in flight lock").take();
+        self.watchdog_claim
+            .lock()
+            .expect("watchdog claim lock")
+            .take();
     }
 
     /// The claimed delivery whose prompt the agent's stdin never took whole.
     /// A prompt that was written keeps its claim, whatever came after: the
     /// agent may have read it.
-    fn unwritten(&self) -> Option<Delivery> {
+    fn unwritten(&self) -> Option<(Delivery, Option<String>)> {
         let claimed = self
             .claimed
             .lock()
             .expect("message in flight lock")
             .take()?;
-        (!self.writes.written()).then_some(claimed)
+        let owner = self
+            .watchdog_claim
+            .lock()
+            .expect("watchdog claim lock")
+            .take();
+        (!self.writes.written()).then_some((claimed, owner))
     }
 }
 
@@ -5560,6 +5594,71 @@ fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
 /// switch carries the seat brief ahead of it; a slash command the agent
 /// offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
+    let watchdog_claim = rpc
+        .in_flight
+        .watchdog_claim
+        .lock()
+        .expect("watchdog claim lock")
+        .clone();
+    if let Some(delivery @ Delivery::Watchdog(ids, _)) = &prompt.delivery
+        && !rpc
+            .sink
+            .runtime
+            .inner
+            .store
+            .claim_watchdog_delivery(
+                ids,
+                watchdog_claim
+                    .as_deref()
+                    .expect("watchdog delivery has a claim identifier"),
+            )
+            .await?
+    {
+        rpc.sink.runtime.dequeue_message(
+            &rpc.sink.session_id,
+            &rpc.sink.launch_id,
+            &delivery.key(),
+        );
+        // A held replay must not become the full text of the next unrelated turn.
+        rpc.active_turn = None;
+        if let Some(settings) = rpc
+            .effects
+            .as_ref()
+            .and_then(|_| rpc.sink.runtime.inner.places.as_ref())
+        {
+            let _ = std::fs::remove_file(
+                settings
+                    .home
+                    .join("relays")
+                    .join(format!("{}.turn.json", rpc.sink.session_id)),
+            );
+        }
+        rpc.turn.lock().await.owed = false;
+        rpc.turn_ended.notify_waiters();
+        report(&rpc.reports, TurnReport::TurnEnded);
+        return Ok(());
+    }
+    let result = prompt_once_inner(rpc, session_id, prompt).await;
+    if result.is_err()
+        && !rpc.in_flight.writes.written()
+        && let Some(Delivery::Watchdog(ids, _)) = &prompt.delivery
+    {
+        rpc.sink
+            .runtime
+            .inner
+            .store
+            .release_watchdog_delivery(
+                ids,
+                watchdog_claim
+                    .as_deref()
+                    .expect("watchdog delivery has a claim identifier"),
+            )
+            .await?;
+    }
+    result
+}
+
+async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
     let full = match rpc.brief.take_if(|_| !command) {
