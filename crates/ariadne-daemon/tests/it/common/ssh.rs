@@ -264,10 +264,28 @@ if [ -f "$dir/ssh-fast.env" ]; then
         if [ $slow = 0 ]; then
             # Publish only complete records. Concurrent writers use separate files.
             seq=0
-            while [ -e "$dir/ssh-runs/pending.$$.$seq.record" ] || ! (set -C; printf '%s' "$record" > "$dir/ssh-runs/pending.$$.$seq") 2>/dev/null; do
-                seq=$((seq + 1))
+            while :; do
+                pending="$dir/ssh-runs/pending.$$.$seq"
+                if [ -e "$pending" ] || [ -L "$pending" ] || [ -e "$pending.record" ] || [ -L "$pending.record" ]; then
+                    seq=$((seq + 1))
+                    continue
+                fi
+                set -C
+                if true > "$pending"; then
+                    set +C
+                    break
+                fi
+                set +C
+                if [ -e "$pending" ] || [ -L "$pending" ]; then
+                    seq=$((seq + 1))
+                    continue
+                fi
+                exit 1
             done
-            mv "$dir/ssh-runs/pending.$$.$seq" "$dir/ssh-runs/pending.$$.$seq.record"
+            if ! printf '%s' "$record" > "$pending" || ! mv "$pending" "$pending.record"; then
+                rm -f "$pending"
+                exit 1
+            fi
             if [ "$maintenance_fixture" = 1 ]; then
                 case $last in
                     *--maintenance-protocol*)
@@ -547,6 +565,57 @@ async fn concurrent_log_records_remain_complete_while_they_are_published() {
     for payload in &payloads {
         assert_eq!(runs.iter().filter(|r| r.args.contains(payload)).count(), 1);
     }
+}
+
+#[tokio::test]
+async fn permanent_log_write_errors_fail_promptly_instead_of_spinning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ssh = stub_ssh(serde_json::json!({"setup":{"home":"/tmp","os":"Linux"}}));
+    std::fs::set_permissions(&ssh.log, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let enforce_mode = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(ssh.log.join("probe"))
+        .is_err();
+    if !enforce_mode {
+        // Root ignores 0500; remove the directory so writes still fail permanently.
+        std::fs::remove_dir_all(&ssh.log).unwrap();
+    }
+    let out = tokio::time::timeout(
+        super::TIMEOUT,
+        tokio::process::Command::new(&ssh.ssh)
+            .kill_on_drop(true)
+            .args(["-T", "target", "daemon status"])
+            .output(),
+    )
+    .await
+    .expect("launcher must exit promptly on permanent log write errors")
+    .unwrap();
+    if enforce_mode {
+        std::fs::set_permissions(&ssh.log, std::fs::Permissions::from_mode(0o700)).unwrap();
+    } else {
+        std::fs::create_dir(&ssh.log).unwrap();
+    }
+    assert!(
+        !out.status.success(),
+        "launcher must fail when logging fails"
+    );
+    assert!(
+        !out.stderr.is_empty(),
+        "launcher must report the log write error on stderr"
+    );
+    let recovered = tokio::time::timeout(
+        super::TIMEOUT,
+        tokio::process::Command::new(&ssh.ssh)
+            .kill_on_drop(true)
+            .args(["-T", "target", "daemon status"])
+            .output(),
+    )
+    .await
+    .expect("launcher must succeed once the log directory is writable")
+    .unwrap();
+    assert!(recovered.status.success());
 }
 
 #[cfg(test)]
