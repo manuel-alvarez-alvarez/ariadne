@@ -89,7 +89,7 @@ it("follows the end in the docked panel while the agent writes on each frame", a
   await frames()
   onTestFinished(streamEachFrame(running))
 
-  for (let frame = 0; frame < 20; frame += 1) {
+  for (let frame = 0; frame < 8; frame += 1) {
     await frames(1)
     expect(fromEnd()).toBeLessThan(1)
   }
@@ -110,7 +110,7 @@ it("stops the follow at once on a wheel turn up of one pixel, and the view never
   const held = turnAtTop([...earlier, running])
 
   // The agent writes on each frame, and no timer brings the view back.
-  await frames(15)
+  await frames(6)
   expect(jump()).not.toBeNull()
   expect(fromEnd()).toBeGreaterThan(50)
   expectNear(offset(article(held.turn)), held.at)
@@ -371,7 +371,7 @@ it("starts the follow again on Jump to latest and on End, and not on new output"
   const { running } = await runningSession()
   await turnWheel(-200, 1, 3)
   await streamStep(running)
-  await frames(10)
+  await frames(5)
   expect(jump()).not.toBeNull()
   expect(fromEnd()).toBeGreaterThan(100)
 

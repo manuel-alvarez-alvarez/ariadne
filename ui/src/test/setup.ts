@@ -77,6 +77,194 @@ if (typeof window !== "undefined") {
     }) as MediaQueryList
 }
 
+// `sonner` is inlined so `vi.resetModules()` reloads its toast store per file,
+// which also re-runs its top-level `__insertCSS` and appends another `<style>`
+// tag to `document.head`. Because the jsdom window outlives the file
+// (`isolate: false`), those stylesheets otherwise accumulate across every file
+// in the worker and make jsdom's CSS selector matching progressively slower.
+if (typeof document !== "undefined") {
+  for (const style of document.head.querySelectorAll("style")) style.remove()
+}
+
+// jsdom runs a full CSS cascade over its built-in UA stylesheet and any
+// injected `<style>` tags on every `getComputedStyle` call (`css-tree` +
+// `@asamuzakjp/dom-selector`), which `@testing-library/dom` (`*ByRole`) and
+// `@floating-ui` call across the entire tree even though unit tests load no
+// app CSS (`test.css: false`). When no non-sonner stylesheets are attached and
+// no pseudo-element is queried, resolve directly from inline styles and
+// standard initial values, falling back to jsdom's own implementation whenever
+// a test adds its own stylesheet.
+function hasCustomStylesheets(): boolean {
+  const sheets = document.styleSheets
+  for (let index = 0; index < sheets.length; index += 1) {
+    const owner = sheets[index]?.ownerNode
+    if (!owner?.textContent?.includes("[data-sonner-toaster]")) return true
+  }
+  return false
+}
+const fastComputedStyle = Symbol.for("ariadne.test.fastComputedStyle")
+type FastStyleWindow = Window & { [fastComputedStyle]?: boolean }
+const HIDDEN_TAGS = new Set([
+  "HEAD",
+  "LINK",
+  "META",
+  "NOSCRIPT",
+  "SCRIPT",
+  "STYLE",
+  "TEMPLATE",
+  "TITLE",
+])
+const BLOCK_TAGS = new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "BODY",
+  "DD",
+  "DETAILS",
+  "DIALOG",
+  "DIV",
+  "DL",
+  "DT",
+  "FIELDSET",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "FORM",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "HGROUP",
+  "HR",
+  "HTML",
+  "LEGEND",
+  "MAIN",
+  "MENU",
+  "NAV",
+  "OL",
+  "P",
+  "PRE",
+  "SEARCH",
+  "SECTION",
+  "SUMMARY",
+  "UL",
+])
+const SPECIAL_DISPLAY: Record<string, string> = {
+  LI: "list-item",
+  TABLE: "table",
+  THEAD: "table-header-group",
+  TBODY: "table-row-group",
+  TFOOT: "table-footer-group",
+  TR: "table-row",
+  TD: "table-cell",
+  TH: "table-cell",
+  CAPTION: "table-caption",
+}
+function defaultDisplayOf(element: Element): string {
+  if (element.hasAttribute("hidden")) return "none"
+  const tag = element.tagName
+  if (HIDDEN_TAGS.has(tag)) return "none"
+  if (BLOCK_TAGS.has(tag)) return "block"
+  return SPECIAL_DISPLAY[tag] ?? "inline"
+}
+const STYLE_DEFAULTS: Record<string, string> = {
+  display: "block",
+  visibility: "visible",
+  opacity: "1",
+  position: "static",
+  pointerEvents: "auto",
+  "pointer-events": "auto",
+  fontSize: "16px",
+  "font-size": "16px",
+  overflow: "visible",
+  overflowX: "visible",
+  "overflow-x": "visible",
+  overflowY: "visible",
+  "overflow-y": "visible",
+  direction: "ltr",
+  boxSizing: "content-box",
+  "box-sizing": "content-box",
+  transform: "none",
+  filter: "none",
+  backdropFilter: "none",
+  "backdrop-filter": "none",
+  perspective: "none",
+  contain: "none",
+  willChange: "auto",
+  "will-change": "auto",
+  transitionDuration: "0s",
+  "transition-duration": "0s",
+  animationDuration: "0s",
+  "animation-duration": "0s",
+  borderTopWidth: "0px",
+  "border-top-width": "0px",
+  borderRightWidth: "0px",
+  "border-right-width": "0px",
+  borderBottomWidth: "0px",
+  "border-bottom-width": "0px",
+  borderLeftWidth: "0px",
+  "border-left-width": "0px",
+}
+function inheritedVisibility(element: Element): string {
+  for (let cur: Element | null = element; cur; cur = cur.parentElement) {
+    const value = (cur as HTMLElement).style?.visibility
+    if (value) return value
+  }
+  return "visible"
+}
+if (typeof window !== "undefined" && !(fastComputedStyle in window)) {
+  ;(window as FastStyleWindow)[fastComputedStyle] = true
+  const nativeGetComputedStyle = window.getComputedStyle.bind(window)
+  const fastGetComputedStyle = (
+    element: Element,
+    pseudoElt?: string | null,
+  ): CSSStyleDeclaration => {
+    if (
+      pseudoElt ||
+      hasCustomStylesheets() ||
+      !(element instanceof Element) ||
+      !(element as HTMLElement).style
+    ) {
+      return nativeGetComputedStyle(element, pseudoElt)
+    }
+    const style = (element as HTMLElement).style
+    const resolveProp = (prop: string): string => {
+      if (prop === "display") return style.display || defaultDisplayOf(element)
+      if (prop === "visibility") return inheritedVisibility(element)
+      const direct = style.getPropertyValue(prop)
+      if (direct) return direct
+      const camel = (style as unknown as Record<string, unknown>)[prop]
+      if (typeof camel === "string" && camel !== "") return camel
+      return STYLE_DEFAULTS[prop] ?? ""
+    }
+    return new Proxy(style, {
+      get(target, prop) {
+        if (prop === "getPropertyValue") return (name: string) => resolveProp(name)
+        if (typeof prop === "string") {
+          if (prop === "display" || prop === "visibility" || prop in STYLE_DEFAULTS) {
+            return resolveProp(prop)
+          }
+          const val = Reflect.get(target, prop, target)
+          return typeof val === "function" ? val.bind(target) : val
+        }
+        return Reflect.get(target, prop, target)
+      },
+      set(target, prop, value) {
+        return Reflect.set(target, prop, value, target)
+      },
+    })
+  }
+  window.getComputedStyle = fastGetComputedStyle
+  globalThis.getComputedStyle = fastGetComputedStyle
+  if (document.defaultView && document.defaultView !== window) {
+    document.defaultView.getComputedStyle = fastGetComputedStyle
+  }
+}
+
 // A `popstate` listener belongs to the router that added it. The window outlives
 // the test file (`isolate: false`), and a data router from a finished test —
 // `createBrowserRouter` never removes its own — would answer the next file's
