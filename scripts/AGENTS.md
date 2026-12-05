@@ -120,7 +120,14 @@ in the root [`AGENTS.md`](../AGENTS.md).
   `tauri-push` (a pushed range touching one area runs that area's pre-push
   commands, and no other area's), `push-isolation` (a linked-worktree commit
   and push leave its HEAD, refs, index and files unchanged while a cargo stand-in uses Git
-  in another repository), `all` (`--all` runs every area), `fail` (a
+  in another repository), `hand-run`, `hand-run-untracked` (a hand run with
+  no pushed range runs the areas changed since `origin/main`, committed,
+  uncommitted and untracked, and no other area's), `hand-run-unchanged` (a
+  hand run with nothing changed runs no command and says so),
+  `hand-run-without-main` (a hand run without `origin/main` runs every area),
+  `all` (`--all` runs every area), `parallel` (the areas run at once: the
+  Rust area waits for the ui area to start), `interrupt` (a stopped hook
+  stops the area still running), `fail` (a
   stand-in that exits 1 fails the hook and prints the failed command).
 - `tests/githooks-command.sh` — the stand-in for `cargo`, `npm`, `npx` and
   `shellcheck` the githooks boundary tests put on `PATH`, and for
@@ -128,6 +135,10 @@ in the root [`AGENTS.md`](../AGENTS.md).
   invocation and exits 1 only when `TEST_FAIL` names it exactly. With
   `TEST_GIT_PROBE=1`, its cargo clippy and nextest calls use Git in a
   separate repository to prove the hooks clear Git routing variables.
+  `TEST_SIGNAL=LINE=FILE` makes the command `LINE` create `FILE`,
+  `TEST_AWAIT=LINE=FILE` makes it wait up to 20 s for `FILE` and fail
+  without it, and `TEST_HOLD=LINE` makes it write its pid to
+  `$TEST_ROOT/held` and hold for at most 30 s.
 - `tests/check-migrations.sh` — run as `bash scripts/tests/check-migrations.sh
   CASE` for one of its cases: `reject-edit`, `reject-delete` (a migration
   already on `main` is modified or deleted), `accept-add` (a new, correctly

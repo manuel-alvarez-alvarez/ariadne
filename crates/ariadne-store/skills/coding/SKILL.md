@@ -60,8 +60,9 @@ Use `documentation` for a prose-only task.
    Done when no instance in the task scope remains and excluded instances
    are reported.
 9. Commit the work in the form below. Run the checks of what you changed at
-   the committed revision. Run each test file you touched whole. Run each
-   check the repository runs before a push.
+   the committed revision. Take them from the repository's rules. Where its
+   rules name none, run the tests of the files you changed and the push
+   hook's checks. Run each test file you touched whole.
 
    Done when the required checks are green.
 10. Send the report. End it with one line per

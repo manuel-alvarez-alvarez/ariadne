@@ -21,6 +21,7 @@ that stops being used is a failing check. Run it from anywhere:
 
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -86,6 +87,10 @@ DECLARATION = re.compile(
     re.MULTILINE,
 )
 
+# A word of code. An identifier matches `\bname\b` in a text exactly when it
+# is one of the text's words, so one pass over each file answers every item.
+WORD = re.compile(r"\w+")
+
 COMMENT = re.compile(
     r"//[^\n]*"  # a line comment, doc comments included
     r"|/\*.*?\*/"  # a block comment
@@ -107,6 +112,9 @@ def main() -> int:
         if "target" not in path.relative_to(ROOT).parts
     )
     code = {path: strip_comments(path.read_text()) for path in files}
+    words = {path: set(WORD.findall(text)) for path, text in code.items()}
+    # How many files name each word.
+    naming = Counter(word for found in words.values() for word in found)
 
     findings = []
     stale = set(IGNORED)
@@ -123,8 +131,8 @@ def main() -> int:
                 if key in IGNORED:
                     stale.discard(key)
                     continue
-                word = re.compile(rf"\b{re.escape(name)}\b")
-                if not any(word.search(text) for other, text in code.items() if other != path):
+                # Named by no file other than its own.
+                if naming[name] <= (name in words[path]):
                     finding = f"{key} ({kind})"
                     # Two impls in one file can each declare the same name.
                     if finding not in findings:

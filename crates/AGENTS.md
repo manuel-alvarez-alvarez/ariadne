@@ -168,21 +168,25 @@ The pre-commit hook (`.githooks/pre-commit`) runs, for what is staged:
 `cargo machete .` when a `Cargo.toml` is staged.
 
 The pre-push hook (`.githooks/pre-push`) runs the whole workspace, for a push
-that touches `crates/`, except the test suite:
+that touches `crates/`, except the tests:
 
 ```sh
 cargo machete .
 cargo audit
 cargo build --locked --workspace --bins
-cargo test --doc --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 scripts/check-unused-rust
 scripts/check-migrations.sh
 ```
 
-`cargo nextest run --workspace --profile ci` runs for main pushes.
-Run it manually for task branches when the change warrants it.
+`cargo nextest run --workspace --profile ci` and `cargo test --doc
+--workspace` run for main pushes, and CI runs both on every pull request. On
+a task branch, run the whole suite only for the changes that
+[Testing a change](../AGENTS.md#testing-a-change) names.
+
+Run by hand, `.githooks/pre-push` runs the commands of the areas the branch
+changed since `origin/main`, the same as its push.
 
 `cargo build --workspace --bins` links every shipped binary.
 `ariadne-daemon` sets `test = false` on its `[[bin]]`, so nextest never
