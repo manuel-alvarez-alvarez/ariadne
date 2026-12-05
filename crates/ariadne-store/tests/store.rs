@@ -14,9 +14,10 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 async fn test_store() -> (Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("test.db");
-    if let Some(template) = try_template_db(dir.path()).await
-        && std::fs::copy(&template, &db_path).is_err()
-    {
+    if let Some(template) = try_template_db(dir.path()).await {
+        if std::fs::copy(&template, &db_path).is_ok() {
+            return (Store::open_prepared(&db_path).await.unwrap(), dir);
+        }
         let _ = std::fs::remove_file(&db_path);
     }
     let store = Store::open(&db_path).await.unwrap();

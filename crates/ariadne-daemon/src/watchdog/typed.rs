@@ -359,8 +359,7 @@ mod tests {
 
     #[tokio::test]
     async fn recovery_closes_an_incident_while_watchdog_is_disabled() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("test.db")).await.unwrap();
+        let (store, _dir) = crate::test_store::open().await;
         store
             .update_watchdog_setting(Some(true), Some("stub:model"), None)
             .await
@@ -386,8 +385,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_loop_that_ends_or_panics_records_its_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("test.db")).await.unwrap();
+        let (store, _dir) = crate::test_store::open().await;
         store
             .update_watchdog_setting(Some(true), Some("stub:model"), None)
             .await

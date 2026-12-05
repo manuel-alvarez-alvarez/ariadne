@@ -6997,10 +6997,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_prompt_leaves_its_incidents_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = ariadne_store::Store::open(dir.path().join("test.db"))
-            .await
-            .unwrap();
+        let (store, _dir) = crate::test_store::open().await;
         store
             .update_watchdog_setting(Some(true), Some("stub:model"), None)
             .await
@@ -7034,10 +7031,7 @@ mod tests {
     /// there, which is the proof that it got past the wait.
     #[tokio::test]
     async fn a_launch_waits_for_the_gate_of_a_kill() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = ariadne_store::Store::open(dir.path().join("test.db"))
-            .await
-            .unwrap();
+        let (store, dir) = crate::test_store::open().await;
         let runtime = super::AcpRuntime::new(store);
         let (reaped, gate) = runtime.kill_gated("session");
         reaped.await;

@@ -217,6 +217,11 @@ pub struct Timeouts {
     /// (`crate::telemetry`) on its own schedule. Under the full suite's load
     /// on every core at once, that took longer than the generic test wait.
     pub telemetry_pipeline_patience: Duration,
+    /// How long a unit test may wait for another test process to build the
+    /// shared template database (`crate::test_store`). Not a pace the
+    /// runtime keeps. A wait that runs out opens a freshly migrated store
+    /// instead, so the test still runs, only slower.
+    pub template_store_patience: Duration,
 }
 
 impl Default for Timeouts {
@@ -277,6 +282,7 @@ impl Default for Timeouts {
                 Duration::from_secs(60 * 60),
             ],
             telemetry_pipeline_patience: Duration::from_secs(120),
+            template_store_patience: Duration::from_secs(30),
         }
     }
 }
