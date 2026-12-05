@@ -14,7 +14,8 @@ history rules live in the root [`AGENTS.md`](../AGENTS.md).
   on Ubuntu and macOS; `ui` runs `npm run lint`, `npm run typecheck`, `npm
   run check:unused`, `npm run check:audit`, and `npm test` under `ui/`;
   `ui-browser` runs in parallel under `ui/`, caching Playwright's browser
-  binaries by `playwright-core` version and running `npm run test:browser`;
+  binaries by OS release and `playwright-core` version and running `npm run
+  test:browser`;
   `dashboard` runs the same five commands under `ui/dashboard/`, its own
   npm package; `tauri` runs `cargo check` under `ui/src-tauri` on Ubuntu and
   macOS.
@@ -93,8 +94,8 @@ its only compile step is `cargo check`.
 
 The UI caches npm's downloads through `actions/setup-node`, keyed by
 `ui/package-lock.json`, and runs `npm ci` on every build. `ui-browser` also
-caches `~/.cache/ms-playwright` keyed by OS and `playwright-core` version,
-running `npx playwright install-deps` on a cache hit.
+caches `~/.cache/ms-playwright` keyed by OS release and `playwright-core`
+version, running `npx playwright install-deps` on a cache hit.
 
 ## Rules
 
