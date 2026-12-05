@@ -5,7 +5,7 @@
  * settings daemon's `GET /v1/hosts`.
  */
 
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createBrowserRouter, RouterProvider } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -17,8 +17,8 @@ import { dispatchDomainEvent } from "@/events/dispatch"
 import { useHostFilter } from "@/hooks/use-host-filter"
 import { useSettingsStore } from "@/stores/settings"
 import { useHostStreamStore, useStreamStore } from "@/stores/stream"
-import { errorResponse, jsonResponse, renderScreen, startAt } from "@/test/harness"
-import { BOX, forgetHosts, LOCAL, LOCAL_ORIGIN, stubHosts as stubHostAnswers } from "@/test/hosts"
+import { errorResponse, renderScreen, startAt } from "@/test/harness"
+import { BOX, forgetHosts, LOCAL, stubHosts as stubHostAnswers } from "@/test/hosts"
 import { HostsPage } from "./hosts-page"
 
 function stubHosts(
@@ -123,33 +123,6 @@ function Selected() {
   return <p data-testid="selected">{useHostFilter().join(",")}</p>
 }
 
-it("picks All, local or a named host with its status, and keeps the pick", async () => {
-  const user = userEvent.setup({ delay: null })
-  stubHosts({}, [LOCAL, BOX, FAR])
-  renderScreen(
-    <>
-      <HostPicker />
-      <Selected />
-    </>,
-  )
-  // All reads every host the app can reach; the one that is down is left out.
-  await waitFor(() => expect(screen.getByTestId("selected").textContent).toBe("local,box"))
-
-  await user.click(screen.getByRole("button", { name: "Host" }))
-  const options = await screen.findAllByRole("menuitemradio")
-  expect(options.map((option) => option.textContent)).toEqual([
-    "All hosts",
-    "local",
-    "boxready",
-    "farnot reachablessh forward not started",
-  ])
-  await user.click(options[2] as HTMLElement)
-
-  await waitFor(() => expect(screen.getByTestId("selected").textContent).toBe("box"))
-  expect(useSettingsStore.getState().hostFilter).toBe("box")
-  expect(JSON.parse(localStorage.getItem("ariadne.settings") ?? "{}").state.hostFilter).toBe("box")
-})
-
 /** Says when the hosts list has answered. */
 function Answered() {
   return <p data-testid="answered">{useHosts().isPending ? "" : "yes"}</p>
@@ -171,28 +144,6 @@ it("shows the host picker for a named host that is down", async () => {
   stubHosts({}, [LOCAL, FAR])
   renderScreen(<HostPicker />)
   expect(await screen.findByRole("button", { name: "Host" })).toBeTruthy()
-})
-
-it("shows a host with a socket path as not reachable, never as ready", async () => {
-  const user = userEvent.setup({ delay: null })
-  stubHosts({}, [LOCAL, { ...FAR, status: "ready", endpoint: "/run/ariadned.sock", error: null }])
-  renderScreen(<HostPicker />)
-
-  await user.click(await screen.findByRole("button", { name: "Host" }))
-  const options = await screen.findAllByRole("menuitemradio")
-  expect(options[2]?.textContent).toBe(
-    "farnot reachable/run/ariadned.sock is not an http:// or https:// endpoint",
-  )
-})
-
-it("shows the status of a picked named host in the trigger", async () => {
-  useSettingsStore.setState({ hostFilter: "far" })
-  stubHosts({}, [LOCAL, BOX, FAR])
-  renderScreen(<HostPicker />)
-
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Host" }).textContent).toBe("farnot reachable"),
-  )
 })
 
 it("reads a saved pick the daemon no longer lists as All hosts", async () => {
@@ -252,117 +203,7 @@ it("shows the daemon version and uptime of each reachable host, from its stream'
   }
 })
 
-it("shows the app's stream state of a named host's row while the stream is not connected", async () => {
-  const user = userEvent.setup({ delay: null })
-  stubHosts({}, [LOCAL, BOX])
-  renderScreen(<HostPicker />)
-  await user.click(await screen.findByRole("button", { name: "Host" }))
-  const row = async () => (await screen.findAllByRole("menuitemradio"))[2]?.textContent
-  expect(await row()).toBe("boxready")
-
-  act(() => useHostStreamStore.getState().setStatus("box", "reconnecting", "stream dropped"))
-  await waitFor(async () => expect(await row()).toBe("boxreadystream reconnecting"))
-
-  act(() => useHostStreamStore.getState().markOpen("box"))
-  await waitFor(async () => expect(await row()).toBe("boxready"))
-  useHostStreamStore.setState({ streams: {} })
-})
-
-it("shows a pending or failed sync of a named host's row, and the error of a failed one", async () => {
-  const user = userEvent.setup({ delay: null })
-  const sync = (state: "pending" | "failed", error: string | null) => ({
-    state,
-    error,
-    missing_repositories: [],
-    skipped_permissions: 0,
-  })
-  stubHosts({}, [
-    LOCAL,
-    { ...BOX, sync: sync("pending", null) },
-    {
-      ...BOX,
-      name: "box2",
-      endpoint: "http://box2.test:7676",
-      sync: sync("failed", "connection reset"),
-    },
-    { ...FAR, sync: sync("pending", null) },
-  ])
-  renderScreen(<HostPicker />)
-  await user.click(await screen.findByRole("button", { name: "Host" }))
-  const options = await screen.findAllByRole("menuitemradio")
-
-  expect(options.map((option) => option.textContent)).toEqual([
-    "All hosts",
-    "local",
-    "boxreadysync pending",
-    "box2readysync failed: connection reset",
-    "farnot reachablessh forward not startedsync waiting for host",
-  ])
-})
-
-it("marks the trigger of All hosts while a listed host is not reachable or its sync failed", async () => {
-  const mark = () => screen.queryByRole("img", { name: /not reachable or failed to sync/ })
-  stubHosts({}, [LOCAL, BOX])
-  renderScreen(<HostPicker />)
-  await screen.findByRole("button", { name: "Host" })
-  expect(mark()).toBeNull()
-  cleanup()
-  forgetHosts()
-
-  stubHosts({}, [LOCAL, BOX, FAR])
-  renderScreen(<HostPicker />)
-  expect(await screen.findByRole("img", { name: /not reachable or failed to sync/ })).toBeTruthy()
-  cleanup()
-  forgetHosts()
-
-  stubHosts({}, [
-    LOCAL,
-    {
-      ...BOX,
-      sync: { state: "failed", error: "boom", missing_repositories: [], skipped_permissions: 0 },
-    },
-  ])
-  renderScreen(<HostPicker />)
-  expect(await screen.findByRole("img", { name: /not reachable or failed to sync/ })).toBeTruthy()
-})
-
 const RECONNECT = (name: string) => `/v1/hosts/${name}/reconnect`
-
-it("reconnects a named host from each picker row, in each status, and picks nothing", async () => {
-  const user = userEvent.setup({ delay: null })
-  const seen = stubHosts(
-    {
-      local: {
-        [RECONNECT("box")]: () => jsonResponse(BOX),
-        [RECONNECT("far")]: () => jsonResponse(FAR),
-      },
-    },
-    [LOCAL, BOX, FAR],
-  )
-  renderScreen(
-    <>
-      <HostPicker />
-      <Selected />
-    </>,
-  )
-  await waitFor(() => expect(screen.getByTestId("selected").textContent).toBe("local,box"))
-  await user.click(screen.getByRole("button", { name: "Host" }))
-  await screen.findAllByRole("menuitemradio")
-
-  expect(screen.queryByRole("button", { name: "Reconnect local" })).toBeNull()
-  await user.click(screen.getByRole("button", { name: "Reconnect far" }))
-  await user.click(screen.getByRole("button", { name: "Reconnect box" }))
-
-  await waitFor(() =>
-    expect(seen.filter((one) => one.method === "POST").map((one) => one.url.pathname)).toEqual([
-      RECONNECT("far"),
-      RECONNECT("box"),
-    ]),
-  )
-  expect(seen.find((one) => one.method === "POST")?.origin).toBe(LOCAL_ORIGIN)
-  expect(useSettingsStore.getState().hostFilter).toBe("")
-  expect(screen.getByTestId("selected").textContent).toBe("local,box")
-})
 
 it("reconnects a host from its Hosts row, disabled while it runs, and shows the new status", async () => {
   const user = userEvent.setup({ delay: null })

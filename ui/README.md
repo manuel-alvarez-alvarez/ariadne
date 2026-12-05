@@ -57,7 +57,14 @@ lists: the `[hosts.<name>]` tables of its `config.toml`. The Hosts screen
 `ariadne host ls` does. A named host is reached at its endpoint when that is
 `http://` or `https://` and the host is `ready`; the app opens one event
 stream per reachable host. The host picker in the header picks All, `local`
-or one named host, and is kept under `ariadne.settings`. The goals board, the
+or one named host, and is kept under `ariadne.settings`. Its drop down shows
+one state line per host, such as `In sync · 2 min ago` or `Sync failed · 3
+problems · next retry in 40 s`, each with its own icon and colour. A failed
+host opens its sync problems in place: failures, warnings, missing
+repositories, skipped agents and skipped permissions, each failure and warning
+with a copy control. The trigger counts the hosts with failures in red, else
+the hosts with warnings or pending work in amber. The footer link "Manage
+hosts" opens the Hosts screen, where a host is managed. The goals board, the
 goal panel, the goal dialog, the task panel, the sessions screen, the session
 panel and its console, the Needs attention list and the command palette read
 and write on the host each item belongs to. The agents screen (one tab per agent

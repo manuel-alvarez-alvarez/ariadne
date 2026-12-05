@@ -1,6 +1,6 @@
 /**
- * The reconnect button of a named host, in the header picker and in the
- * Hosts screen: `POST /v1/hosts/{name}/reconnect` of the settings
+ * The reconnect button of a named host, in the Hosts screen:
+ * `POST /v1/hosts/{name}/reconnect` of the settings
  * daemon. The answer is the host's row, and `host_updated` is what moves it
  * on screen. `local` has no button.
  */
@@ -23,7 +23,7 @@ export function ReconnectHostButton({ name }: { name: string }) {
   })
   if (name === LOCAL_HOST) return null
 
-  // Inside a picker row the click is this button's alone: it picks nothing.
+  // Inside a row the click is this button's alone: it selects nothing.
   const stop = (event: MouseEvent) => event.stopPropagation()
   return (
     <Button

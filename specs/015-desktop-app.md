@@ -1381,20 +1381,58 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     its row in the host picker.
 54. Every query key starts with its host: `[host, entity, "list" | "detail",
     ...]`, and `qk.<entity>.lists(host)` invalidates one host's lists.
-55. The header has a host picker, shown only with a named host: All hosts,
-    `local`, and each named host with its status. A host the app cannot reach
-    reads "not reachable" with its reason, whatever its own status says, so a
-    host with a socket path never reads as ready. While the app's stream to a
-    reachable host is not connected, its row also says "stream" and the
-    stream's state, and while its sync is pending or failed, "sync" and the
-    sync line of rule 65, with the error of a failed one. With All hosts
-    picked, the trigger shows a mark while a listed named host is not
-    reachable or has a failed sync. The trigger shows the status
-    of a picked named host. The pick is `hostFilter` in the settings store and
-    persists. Each named host's row has the same reconnect button as rule 52,
-    and a click on it changes no pick. A pick the daemon no longer lists
-    reads as All hosts in every host control. All hosts reads every reachable host; `useHostFilter()`
-    returns the selected names.
+55. The header has a host picker, shown only with a named host: a drop down
+    of All hosts, `local`, and each named host. A click on a row picks the
+    host. The pick is `hostFilter` in the settings store and persists. A pick
+    the daemon no longer lists reads as All hosts in every host control. All
+    hosts reads every reachable host; `useHostFilter()` returns the selected
+    names. A host the app cannot reach reads "not reachable" with its reason,
+    whatever its own status says, so a host with a socket path never reads as
+    ready (`hostStatus`, which the Hosts screen and the host selects also
+    use).
+    - Each host row shows its name, its pressure dot, one state line, the
+      reason of a host the app cannot reach, the app's stream note, and the
+      load line and held note of the "Host load" rules. The state line
+      (`HostSyncState`, `ui/src/components/host-sync-state.tsx`) is one of:
+      `Source of settings` (`local`), `In sync · 2 min ago` (from
+      `sync.last_in_sync_at`), `In sync · 1 warning`, `Syncing…`,
+      `Sync failed · 3 problems · next retry in 40 s` (the failures of
+      `sync.problems` and `sync.next_retry_at`), `Not reachable`,
+      `Restart pending` and `Waiting for host` (a pending sync of a host the
+      app cannot reach). A failed sync wins over the reach. Each state has
+      one colour and one icon: muted, green, blue, amber or red, and the
+      icon beside the words, so no state depends on its colour alone. A
+      healthy state draws its words muted; an amber or red one draws them in
+      its colour. The words are in the row's accessible name.
+    - While the app's stream to a reachable host is not connected, the row
+      also shows "Stream" and the stream's state, with an icon, in the form
+      of the state line.
+    - A row with problems (`sync.problems`, `missing_repositories`,
+      `skipped_agents` or `skipped_permissions`) has a control that opens and
+      closes its problem list in place and picks nothing. A host in state
+      `failed` starts open; each other host starts closed, at each opening of
+      the drop down. The list shows the time of the last `in_sync` state,
+      then the groups Failures, Warnings, Missing repositories, Skipped agents
+      and Skipped permissions, in that order, each with its count. An empty
+      group does not show. Each failure and warning shows its item, its
+      message, its relative time and its attempt count, and has a copy
+      control that copies `<item>: <message>` and keeps the drop down open. A
+      missing repository shows its forge name. A skipped agent shows its id
+      and its command, and the instruction to install the command on the
+      host.
+    - The drop down is at most 26rem wide and stays in the window. A long
+      message wraps and does not widen it. The rows scroll inside it, under a
+      footer link, "Manage hosts", that opens the Hosts page. It has no
+      reconnect button and no other management action.
+    - The trigger shows the picked host, the state icon of a picked named
+      host, and a count: the named hosts with failures (a `failed` sync, or
+      a problem of kind `failure` in any state) in red, or with none, the
+      named hosts with a warning or a sync that is not `in_sync` in amber.
+      A host the app cannot reach is not counted for that alone. With
+      neither, it shows no count.
+    - The arrow keys reach each row, each open control, each copy control
+      and the footer link. The relative times and the retry countdown stay
+      current while the drop down is open.
 56. The panel params `?goal=`, `?task=`, `?session=` and `?pr=` have a
     `?host=` beside them for a named host. A link without `?host=` resolves to
     `local`.
@@ -4111,28 +4149,51 @@ content blocks that are not text.
   `::builds a host's stream URL with its filters, and none for an unreachable host`,
   `::reads GET /v1/hosts from the settings daemon, and points api(host) at each host`,
   `::reads a host again at its new address once local's stream comes back`);
-  the Hosts screen lists the facts live, and the picker picks and keeps a
-  host (`ui/src/features/hosts/hosts-page.test.tsx::lists every host with its name, kind, status, endpoint and error, live through host_updated`,
-  `::picks All, local or a named host with its status, and keeps the pick`,
-  `::shows no host picker while the daemon lists local alone`,
-  `::shows the host picker for a named host that is down`,
-  `::shows a host with a socket path as not reachable, never as ready`,
-  `::shows the status of a picked named host in the trigger`,
+  the Hosts screen lists the facts live
+  (`ui/src/features/hosts/hosts-page.test.tsx::lists every host with its name, kind, status, endpoint and error, live through host_updated`,
   `::reads a saved pick the daemon no longer lists as All hosts`);
-  each named host has a reconnect button in its picker row and its Hosts row,
-  and `local` has none
-  (`ui/src/features/hosts/hosts-page.test.tsx::reconnects a named host from each picker row, in each status, and picks nothing`,
-  `::reconnects a host from its Hosts row, disabled while it runs, and shows the new status`,
+  the header picker shows only with a named host
+  (`ui/src/features/hosts/hosts-page.test.tsx::shows no host picker while the daemon lists local alone`,
+  `::shows the host picker for a named host that is down`);
+  each named host has a reconnect button in its Hosts row, and `local` has
+  none
+  (`ui/src/features/hosts/hosts-page.test.tsx::reconnects a host from its Hosts row, disabled while it runs, and shows the new status`,
   `::shows the error of a reconnect that fails`,
   `::shows no reconnect button while the daemon lists local alone`);
-  the Hosts table and the picker show the true state of each host: reach with
-  its reason, daemon version and uptime, the app's stream state, the sync, and
-  the mark on All hosts
+  the Hosts table shows the reach of each host with its reason, and the
+  daemon version and uptime
   (`ui/src/features/hosts/hosts-page.test.tsx::shows the reach of a socket-path host and its reason in the words of the picker`,
-  `::shows the daemon version and uptime of each reachable host, from its stream's heartbeat`,
-  `::shows the app's stream state of a named host's row while the stream is not connected`,
-  `::shows a pending or failed sync of a named host's row, and the error of a failed one`,
-  `::marks the trigger of All hosts while a listed host is not reachable or its sync failed`);
+  `::shows the daemon version and uptime of each reachable host, from its stream's heartbeat`);
+  the header drop down picks and keeps a host, shows one state line per host
+  with its own icon and colour, the reach, the stream note, the load line and
+  held note, opens a failed host's problems at the start, groups them, copies
+  a problem, counts the hosts on the trigger, has no management action and
+  opens the Hosts page, is reached by the keyboard, and keeps its times
+  current
+  (`ui/src/features/hosts/host-picker.test.tsx::picks All, local or a named host from its row, and keeps the pick`,
+  `::says the state of each host in one line of plain words, with its own icon and colour`,
+  `::shows a host with a socket path as not reachable with its reason, never as ready`,
+  `::shows the state of a picked named host in the trigger`,
+  `::shows the app's stream note in a named host's row while the stream is not connected`,
+  `::keeps the load line and the held note of a row`,
+  `::opens a failed host's problems at the start, keeps the others closed, and toggles in place without a pick`,
+  `::groups the problems in order, shows no empty group, and shows the last in-sync time`,
+  `::shows each failure and warning with its item, message, relative time and attempt count`,
+  `::copies the item and the full message of a failure and of a warning, and stays open`,
+  `::counts the hosts with failures in red on the trigger, or else the hosts with warnings or pending work in amber`,
+  `::has no reconnect or other management action, and opens the Hosts page from Manage hosts`,
+  `::reaches each row, each open control and each copy control by the keyboard`,
+  `::keeps the relative times and the retry countdown current while the drop down is open`);
+  in Chromium and WebKit, in the light and the dark theme, the drop down
+  stays in a window as narrow as the narrowest board, wraps a long message,
+  scrolls a long list with the footer in view, and draws each state line
+  legibly
+  (`ui/src/features/hosts/host-picker.browser.test.tsx::stays in a window as narrow as the narrowest board, and wraps a long message, in the light theme`,
+  `::stays in a window as narrow as the narrowest board, and wraps a long message, in the dark theme`,
+  `::scrolls a long list inside the drop down with the footer in view, in the light theme`,
+  `::scrolls a long list inside the drop down with the footer in view, in the dark theme`,
+  `::draws the words of each state line legibly on the drop down, in the light theme`,
+  `::draws the words of each state line legibly on the drop down, in the dark theme`);
   the stream state and heartbeat of each named host
   (`ui/src/events/provider-hosts.test.tsx::keeps each named host's stream state and last heartbeat, and drops them with the stream`);
   a sync line waits for a host the app cannot reach
