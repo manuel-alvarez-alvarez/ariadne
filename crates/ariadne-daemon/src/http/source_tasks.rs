@@ -213,6 +213,7 @@ pub(crate) async fn project_reference(
     dto.repo_id = reference.repo_id;
     dto.host_unreachable = reference.stale != 0;
     dto.depends_on = store.list_task_dependencies(id).await?;
+    dto.stacked_on = store.task_stacked_on(id).await?;
     for agent in &mut dto.agents {
         if let Some(session) = &mut agent.session_id {
             *session = format!("far~{id}~{session}");

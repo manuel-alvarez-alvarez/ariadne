@@ -1530,3 +1530,38 @@ async fn a_task_that_moves_away_and_back_keeps_what_it_first_started_on() {
         vec![first.id.clone()]
     );
 }
+
+/// A started stacked task that moves to another host keeps its badge on the
+/// source daemon: the cache of the new copy holds no start records, so the
+/// source reads them from its own store.
+#[tokio::test]
+async fn a_stacked_task_on_another_host_keeps_stacked_on_in_the_source_read() {
+    let (p, goal) = setup().await;
+    activate(&p.local, &goal).await;
+    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let mover = create(
+        &p,
+        &goal,
+        "Mover",
+        json!({"host": LOCAL_HOST, "depends_on": [upstream.id]}),
+    )
+    .await;
+    let store = &p.local.store;
+    for to in [TaskStatus::Ready, TaskStatus::Failed] {
+        if to == TaskStatus::Failed {
+            store.start_first_step(&mover.id).await.unwrap();
+        }
+        store
+            .transition_task(&mover.id, to, Actor::Daemon, None, None)
+            .await
+            .unwrap();
+    }
+
+    let answer = moved(&p.local, &mover.id, Some("far")).await;
+
+    assert_eq!(answer.stacked_on, vec![upstream.id.clone()]);
+    assert_eq!(
+        task(&p.local, &mover.id).await.stacked_on,
+        vec![upstream.id.clone()]
+    );
+}

@@ -243,6 +243,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   (`ariadne-store/tests/stacked_start_migration.rs::an_upgrade_records_the_start_of_a_task_unless_its_dependencies_may_have_changed`);
   a task that moves away and back keeps its first start
   (`task_moves.rs::a_task_that_moves_away_and_back_keeps_what_it_first_started_on`);
+  a started task read through its source daemon keeps `stacked_on`
+  (`task_moves.rs::a_stacked_task_on_another_host_keeps_stacked_on_in_the_source_read`);
   a task that moved to this daemon shows both
   (`task_moves.rs::a_task_that_moves_here_and_starts_stacked_shows_its_upstreams`).
 - Rule 25: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
