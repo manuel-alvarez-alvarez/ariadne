@@ -312,6 +312,64 @@ impl AgentRegistry {
         self.probe_all(false, None).await
     }
 
+    /// Populate discovery results with the exact snapshot produced by probing
+    /// the integration harness's default stub agent (`old-model`, effort `low`,
+    /// full ACP v1 + `loadSession` capabilities), without spawning a subprocess.
+    ///
+    /// For default test harnesses that do not test discovery itself; tests that
+    /// exercise discovery call [`Self::discover`] or [`Self::refresh`].
+    #[doc(hidden)]
+    pub async fn seed_default_stub(&self) {
+        let _guard = self.discovery.lock().await;
+        let entries = self.entries.read().unwrap().clone();
+        let capabilities = AcpCapabilitiesDto {
+            stdio: true,
+            protocol_v1: true,
+            session_new: true,
+            session_load: true,
+            model: true,
+            thought_level: true,
+        };
+        let catalog = Catalog {
+            models: vec![Choice {
+                value: "old-model".into(),
+                description: None,
+            }],
+            thought_level: true,
+            efforts: vec![Choice {
+                value: "low".into(),
+                description: None,
+            }],
+            default_effort: Some("low".into()),
+        };
+        let discovered: Vec<Discovery> = entries
+            .iter()
+            .map(|entry| {
+                if let Some(reason) = &entry.refused {
+                    return rejected(entry, reason.clone());
+                }
+                Discovery {
+                    agent: AcpAgentDto {
+                        id: entry.id.clone(),
+                        command: entry.command.clone(),
+                        source: entry.source,
+                        status: AcpAgentStatus::Ready,
+                        capabilities: capabilities.clone(),
+                        degraded: Vec::new(),
+                        rejection_reason: None,
+                        icon: entry.icon.clone(),
+                    },
+                    catalog: catalog.clone(),
+                    version: None,
+                    refuted: false,
+                    timed_out: false,
+                    agent_info_name: None,
+                }
+            })
+            .collect();
+        *self.results.write().await = discovered;
+    }
+
     /// Discovery on demand: every agent opens a session and its catalog is
     /// read again, for a catalog that moved without a new version — a model
     /// configured, or installed locally.

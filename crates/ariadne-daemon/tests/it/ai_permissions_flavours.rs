@@ -259,3 +259,26 @@ async fn a_configured_nvidia_smi_bin_reaches_the_hardware_probe() {
     assert_eq!(gpu.name, "NVIDIA A100-SXM4-80GB");
     assert_eq!(gpu.vram_bytes, 81920 * 1024 * 1024);
 }
+
+#[tokio::test]
+async fn a_home_configured_nvidia_smi_bin_reaches_the_hardware_probe() {
+    let stub = shared_script("#!/bin/sh\necho 'NVIDIA A100-SXM4-80GB, 81920'\n");
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        format!("nvidia_smi_bin = {:?}\n", stub.display().to_string()),
+    )
+    .unwrap();
+
+    let h = harness().home(home.clone()).await;
+    let probed = status(&h).await;
+    let gpu = probed.hardware.gpu.expect("the stub reported a GPU");
+    assert_eq!(gpu.name, "NVIDIA A100-SXM4-80GB");
+    assert_eq!(gpu.vram_bytes, 81920 * 1024 * 1024);
+
+    let overridden = harness().home(home).ai_permissions_hardware(mac(64)).await;
+    let masked = status(&overridden).await;
+    assert_eq!(masked.hardware.gpu, None);
+}

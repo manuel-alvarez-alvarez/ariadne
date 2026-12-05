@@ -216,11 +216,19 @@ that stub, so the suite needs no coding-agent CLI installed. A machine missing
 The relay integration tests use a private tmux server per test home.
 Install tmux with `brew install tmux` on macOS or `sudo apt-get install tmux` on Ubuntu.
 
-A harness's store starts from a template rather than a fresh migration: the
-first harness to build one migrates and seeds a database into the machine's
-temp directory, keyed by the test binary's own path, size and modified time
-— not the path alone, which cargo can leave unchanged across a rebuild whose
-content differs — and copies it for every harness after. Nextest runs every
+A harness's store and telemetry database both start from templates rather than
+fresh migrations: the first harness to build them migrates and seeds a clean
+database, a harness database with the default review/babysit model ranks, and a
+telemetry database into the machine's temp directory, keyed by the test binary's
+own path, size and modified time — not the path alone, which cargo can leave
+unchanged across a rebuild whose content differs — and copies them for every
+harness after, opening the private copies with `open_prepared` (skipping
+redundant migration checksum checks and synchronous fsyncs on copied templates).
+Default harnesses whose home, stub, and empty `PATH` are unchanged also seed
+their `AgentRegistry` with the default stub's discovery snapshot directly rather
+than spawning `python3` to probe it on every test; tests that exercise discovery
+call `.discover_agents()` or supply a custom `.home(...)` / `.agents_on_path(...)`.
+Nextest runs every
 test in a process of its own, so an exclusive `flock` on a lock file beside
 the template, not an in-process cache, keeps every other process racing to
 build the same template waiting on the one that gets there first — polled
