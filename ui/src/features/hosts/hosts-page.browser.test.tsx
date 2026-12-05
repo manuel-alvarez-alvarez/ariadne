@@ -107,7 +107,9 @@ for (const [name, width] of [
     const actions = row.lastElementChild as HTMLElement
     expect(actions.getBoundingClientRect().width).toBeLessThan(width / 2)
 
-    await userEvent.click(within(row).getByRole("button", { name: "Sync now build-worker" }))
+    await userEvent
+      .setup({ delay: null })
+      .click(within(row).getByRole("button", { name: "Sync now build-worker" }))
     await expect.poll(() => posted).toEqual(["/v1/hosts/build-worker/sync"])
   })
 }
