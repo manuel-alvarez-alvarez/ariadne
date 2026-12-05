@@ -402,7 +402,25 @@ it("counts the hosts with failures in red on the trigger, or else the hosts with
   expect((await count())?.dataset.tone).toBe("warn")
   expect((await count())?.textContent).toBe("2")
 
-  await show([LOCAL, FAILED, WARNED, unreachable("far", {})])
+  // A host the app cannot reach, with no failure and no pending work, is not counted.
+  await show([LOCAL, BOX, unreachable("far", {})])
+  await waitFor(async () => expect(await count()).toBeNull())
+
+  // A failure counts whatever the state: a pending host that keeps one is red;
+  // a host the app cannot reach is not.
+  const retrying = reachable("retrying", {
+    state: "pending",
+    problems: [
+      {
+        kind: "failure",
+        item: "skill coding",
+        message: "timed out",
+        at: NOW.toISOString(),
+        attempts: 2,
+      },
+    ],
+  })
+  await show([LOCAL, FAILED, WARNED, unreachable("far", {}), retrying])
   await waitFor(async () =>
     expect((await count())?.getAttribute("aria-label")).toBe("2 hosts with failures"),
   )

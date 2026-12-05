@@ -1425,9 +1425,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       footer link, "Manage hosts", that opens the Hosts page. It has no
       reconnect button and no other management action.
     - The trigger shows the picked host, the state icon of a picked named
-      host, and a count: the named hosts with failures (a failed sync or not
-      reachable) in red, or with none, the named hosts with warnings or
-      pending work in amber. With neither, it shows no count.
+      host, and a count: the named hosts with failures (a `failed` sync, or
+      a problem of kind `failure` in any state) in red, or with none, the
+      named hosts with a warning or a sync that is not `in_sync` in amber.
+      A host the app cannot reach is not counted for that alone. With
+      neither, it shows no count.
     - The arrow keys reach each row, each open control, each copy control
       and the footer link. The relative times and the retry countdown stay
       current while the drop down is open.

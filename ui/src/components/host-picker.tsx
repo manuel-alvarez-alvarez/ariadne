@@ -37,7 +37,6 @@ import {
   HostSyncIcon,
   HostSyncState,
   type SyncTone,
-  syncTone,
   useClock,
 } from "@/components/host-sync-state"
 import { Button } from "@/components/ui/button"
@@ -148,6 +147,26 @@ export function HostPicker() {
   )
 }
 
+/**
+ * Whether a host's sync has failures: a failed state, or a failure problem in
+ * any state, since a pending host keeps its failures until a push repairs
+ * them. A host the app cannot reach has none for that alone.
+ */
+function hasFailures(host: HostView): boolean {
+  return (
+    host.sync.state === "failed" ||
+    (host.sync.problems ?? []).some((problem) => problem.kind === "failure")
+  )
+}
+
+/** Whether a host's sync has a warning, or work that is not pushed yet. */
+function hasWarningsOrPendingWork(host: HostView): boolean {
+  return (
+    host.sync.state !== "in_sync" ||
+    (host.sync.problems ?? []).some((problem) => problem.kind === "warning")
+  )
+}
+
 const COUNT_CLASS: Record<"danger" | "warn", string> = {
   danger: "bg-status-danger-soft text-status-danger-fg",
   warn: "bg-status-warn-soft text-status-warn-fg",
@@ -158,9 +177,9 @@ const COUNT_CLASS: Record<"danger" | "warn", string> = {
  * named hosts with warnings or pending work, in amber; with neither, nothing.
  */
 function AttentionCount({ id, hosts }: { id: string; hosts: HostView[] }) {
-  const tones = hosts.filter((host) => host.name !== LOCAL_HOST).map(syncTone)
-  const failing = tones.filter((tone) => tone === "danger").length
-  const waiting = tones.filter((tone) => tone === "warn" || tone === "active").length
+  const named = hosts.filter((host) => host.name !== LOCAL_HOST)
+  const failing = named.filter(hasFailures).length
+  const waiting = named.filter(hasWarningsOrPendingWork).length
   if (failing === 0 && waiting === 0) return null
   const tone = failing > 0 ? "danger" : "warn"
   const count = failing > 0 ? failing : waiting

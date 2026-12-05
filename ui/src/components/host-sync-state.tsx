@@ -38,7 +38,7 @@ type SyncStateKind =
   | "unreachable"
   | "failed"
 
-/** The colour of a state: what the trigger's counts and a row's look read. */
+/** The colour of a state. */
 export type SyncTone = "muted" | "done" | "active" | "warn" | "danger"
 
 const STATE_META: Record<SyncStateKind, { tone: SyncTone; icon: LucideIcon }> = {
@@ -82,11 +82,6 @@ function warningsOf(host: HostView): number {
 
 function failuresOf(host: HostView): number {
   return (host.sync.problems ?? []).filter((problem) => problem.kind === "failure").length
-}
-
-/** The tone of a host's state. */
-export function syncTone(host: HostView): SyncTone {
-  return STATE_META[stateOf(host)].tone
 }
 
 /** A span of whole seconds in the line's short form: `40 s`, `3 min`, `2 h`, `5 d`. */
