@@ -17,8 +17,9 @@ import { dispatchDomainEvent } from "@/events/dispatch"
 import { useHostFilter } from "@/hooks/use-host-filter"
 import { useSettingsStore } from "@/stores/settings"
 import { useHostStreamStore, useStreamStore } from "@/stores/stream"
-import { errorResponse, renderScreen, startAt } from "@/test/harness"
-import { BOX, forgetHosts, LOCAL, stubHosts as stubHostAnswers } from "@/test/hosts"
+import { errorResponse, jsonResponse, renderScreen, startAt } from "@/test/harness"
+import { BOX, forgetHosts, LOCAL, LOCAL_ORIGIN, stubHosts as stubHostAnswers } from "@/test/hosts"
+import { daemonFetch } from "@/test/setup"
 import { HostsPage } from "./hosts-page"
 
 function stubHosts(
@@ -69,6 +70,7 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
     "local",
     "local",
     "ready",
+    "-",
     "No data",
     "http://127.0.0.1:7676",
     "-",
@@ -79,6 +81,7 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
     "box",
     "direct",
     "ready",
+    "In sync",
     "No data",
     "http://box.test:7676",
     "-",
@@ -89,11 +92,12 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
     "far",
     "ssh",
     "not reachable",
+    "Not reachable",
     "No data",
     "-",
     "ssh forward not started",
     "-",
-    "",
+    "Sync now needs a ready host. far is down.",
   ])
 
   // The daemon's own row moves first, as it does in production — the event
@@ -109,6 +113,7 @@ it("lists every host with its name, kind, status, endpoint and error, live throu
       "far",
       "ssh",
       "ready",
+      "In sync",
       "No data",
       "http://127.0.0.1:7701",
       "-",
@@ -165,8 +170,9 @@ it("shows the reach of a socket-path host and its reason in the words of the pic
   renderScreen(<HostsPage />)
 
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
-  expect(hostRow("far").slice(2, 6)).toEqual([
+  expect(hostRow("far").slice(2, 7)).toEqual([
     "not reachable",
+    "Not reachable",
     "No data",
     "/run/ariadned.sock",
     "/run/ariadned.sock is not an http:// or https:// endpoint",
@@ -193,9 +199,9 @@ it("shows the daemon version and uptime of each reachable host, from its stream'
       hostStreams.markHeartbeat("far", { version: "0.7.0", started_at: "2026-01-01T00:00:00Z" })
     })
 
-    await waitFor(() => expect(hostRow("box")[6]).toBe("0.8.1 · up 1h"))
-    expect(hostRow("local")[6]).toBe("0.9.0 · up 1h")
-    expect(hostRow("far")[6]).toBe("-")
+    await waitFor(() => expect(hostRow("box")[7]).toBe("0.8.1 · up 1h"))
+    expect(hostRow("local")[7]).toBe("0.9.0 · up 1h")
+    expect(hostRow("far")[7]).toBe("-")
   } finally {
     vi.useRealTimers()
     useHostStreamStore.setState({ streams: {} })
@@ -306,4 +312,126 @@ it("shows the hosts of local whatever the header host picker selects", async () 
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
   expect(hostRow("local")[0]).toBe("local")
   expect(hostRow("box")[0]).toBe("box")
+})
+
+it("shows the sync state line of each named host in its Sync column, and none for local", async () => {
+  const failed = {
+    ...BOX,
+    sync: {
+      ...BOX.sync,
+      state: "failed" as const,
+      problems: [
+        {
+          kind: "failure" as const,
+          item: "skill coding",
+          message: "connection reset",
+          at: "2026-01-01T00:00:00Z",
+          attempts: 1,
+        },
+      ],
+    },
+  }
+  const hosts = [LOCAL, failed]
+  stubHosts({}, hosts)
+  const { queryClient } = renderScreen(<HostsPage />)
+  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3))
+
+  const column = within(screen.getByRole("table"))
+    .getAllByRole("columnheader")
+    .findIndex((head) => head.textContent === "Sync")
+  expect(hostRow("box")[column]).toBe("Sync failed · 1 problem")
+  expect(hostRow("local")[column]).toBe("-")
+
+  const pending = { ...BOX, sync: { ...BOX.sync, state: "pending" as const } }
+  hosts[1] = pending
+  act(() => {
+    dispatchDomainEvent(queryClient, "local", { event: "host_updated", data: pending })
+  })
+  await waitFor(() => expect(hostRow("box")[column]).toBe("Syncing…"))
+})
+
+const SYNC_NOW = (name: string) => `/v1/hosts/${name}/sync`
+
+function button(name: string): HTMLButtonElement {
+  return screen.getByRole("button", { name }) as HTMLButtonElement
+}
+
+it("asks the daemon for a full sync of a host, and shows progress while the request runs", async () => {
+  const user = userEvent.setup({ delay: null })
+  let answer: (response: Response) => void = () => {}
+  const seen = stubHosts({}, [LOCAL, BOX])
+  const others = daemonFetch.getMockImplementation() as typeof fetch
+  daemonFetch.mockImplementation((input, init) => {
+    const request = input as Request
+    if (new URL(request.url).pathname !== SYNC_NOW("box")) return others(input, init)
+    void others(input, init)
+    return new Promise((resolve) => {
+      answer = resolve
+    })
+  })
+  renderScreen(<HostsPage />)
+  await screen.findByRole("button", { name: "Sync now box" })
+  expect(screen.queryByRole("button", { name: "Sync now local" })).toBeNull()
+
+  await user.click(button("Sync now box"))
+  await waitFor(() => expect(button("Sync now box").getAttribute("aria-busy")).toBe("true"))
+  await user.click(button("Sync now box"))
+  const posts = seen.filter((one) => one.method === "POST")
+  expect(posts.map((one) => [one.origin, one.url.pathname, one.body])).toEqual([
+    [LOCAL_ORIGIN, SYNC_NOW("box"), ""],
+  ])
+
+  await act(async () => answer(jsonResponse(BOX, 202)))
+  await waitFor(() => expect(button("Sync now box").getAttribute("aria-busy")).toBeNull())
+})
+
+it("shows the error of a sync request that fails", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubHosts(
+    {
+      local: {
+        [SYNC_NOW("box")]: () => errorResponse(409, "host_not_ready", "host box is down"),
+      },
+    },
+    [LOCAL, BOX],
+  )
+  renderScreen(
+    <>
+      <Toaster />
+      <HostsPage />
+    </>,
+  )
+  await user.click(await screen.findByRole("button", { name: "Sync now box" }))
+
+  expect(await screen.findByText("Could not sync box")).toBeTruthy()
+  expect(screen.getByText(/host box is down/)).toBeTruthy()
+})
+
+it("disables Sync now with its reason while the host is not ready", async () => {
+  const user = userEvent.setup({ delay: null })
+  const hosts = [LOCAL, FAR]
+  const seen = stubHosts({}, hosts)
+  const { queryClient } = renderScreen(<HostsPage />)
+  await screen.findByRole("button", { name: "Sync now far" })
+
+  const sync = button("Sync now far")
+  expect(sync.getAttribute("aria-disabled")).toBe("true")
+  expect(sync.disabled).toBe(false)
+  const reason = "Sync now needs a ready host. far is down."
+  expect(document.getElementById(sync.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    reason,
+  )
+  await user.click(sync)
+  expect(seen.filter((one) => one.method === "POST")).toHaveLength(0)
+  // The tooltip says the reason to a pointer and a keyboard.
+  act(() => sync.focus())
+  await waitFor(() => expect(screen.getAllByText(reason)).toHaveLength(2))
+
+  const up = { ...FAR, status: "ready" as const, endpoint: "http://127.0.0.1:7701", error: null }
+  hosts[1] = up
+  act(() => {
+    dispatchDomainEvent(queryClient, "local", { event: "host_updated", data: up })
+  })
+  await waitFor(() => expect(button("Sync now far").getAttribute("aria-disabled")).not.toBe("true"))
+  expect(button("Sync now far").getAttribute("aria-describedby")).toBeNull()
 })

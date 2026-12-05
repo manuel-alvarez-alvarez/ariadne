@@ -33,6 +33,7 @@ import { PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon, SettingsIcon } from 
 import { type ReactNode, useCallback, useMemo, useState } from "react"
 import { Outlet, useMatches, useNavigate } from "react-router-dom"
 
+import type { Host } from "@/api"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ConnectionBanner } from "@/components/connection-banner"
 import { ConnectionStatus } from "@/components/connection-status"
@@ -51,6 +52,7 @@ import { AttentionAlerts } from "@/features/goals/attention-alerts"
 import { AttentionPopover } from "@/features/goals/attention-strip"
 import { CreateGoalDialog } from "@/features/goals/create-goal-dialog"
 import { DaemonLogsDrawer } from "@/features/system/daemon-logs-drawer"
+import { OpenHostLogsContext } from "@/features/system/open-logs-context"
 import { PALETTE_SHORTCUT, useGlobalShortcuts } from "@/hooks/use-global-shortcuts"
 import { cn } from "@/lib/format"
 import { shortcutLabel } from "@/lib/shortcuts"
@@ -110,6 +112,8 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [createGoalOpen, setCreateGoalOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
+  // The host a screen asked the logs of; null opens the picker's.
+  const [logsHost, setLogsHost] = useState<Host | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null)
   const [description, setDescription] = useState<ReactNode>(null)
@@ -121,7 +125,14 @@ export function AppShell() {
   const openPalette = useCallback(() => setPaletteOpen(true), [])
   const openSettings = useCallback(() => setSettingsOpen(true), [])
   const openCreateGoal = useCallback(() => setCreateGoalOpen(true), [])
-  const openLogs = useCallback(() => setLogsOpen(true), [])
+  const openLogs = useCallback(() => {
+    setLogsHost(null)
+    setLogsOpen(true)
+  }, [])
+  const openHostLogs = useCallback((host: Host) => {
+    setLogsHost(host)
+    setLogsOpen(true)
+  }, [])
   const openShortcuts = useCallback(() => setShortcutsOpen(true), [])
   const goToScreen = useCallback((path: string) => void navigate(path), [navigate])
   useGlobalShortcuts({
@@ -261,7 +272,9 @@ export function AppShell() {
                   aria-label="Overview"
                   className="min-h-0 min-w-0 flex-1 overflow-auto p-4"
                 >
-                  <Outlet />
+                  <OpenHostLogsContext.Provider value={openHostLogs}>
+                    <Outlet />
+                  </OpenHostLogsContext.Provider>
                 </main>
               </div>
             </div>
@@ -285,7 +298,7 @@ export function AppShell() {
             onToggleSidebar={toggleSidebar}
           />
           <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
-          <DaemonLogsDrawer open={logsOpen} onOpenChange={setLogsOpen} />
+          <DaemonLogsDrawer open={logsOpen} onOpenChange={setLogsOpen} host={logsHost} />
           {/* `?` from anywhere, and a palette row for the people who reach for the
             palette first; the sheet is where every other chord is written down. */}
           <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

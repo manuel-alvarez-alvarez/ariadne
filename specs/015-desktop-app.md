@@ -1240,6 +1240,21 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     uptime of each reachable host, from the last heartbeat of the app's
     stream to it, and "-" before one arrives or for a host the app cannot
     reach (rule 78).
+    A Sync column, after Status, shows the state line of rule 55
+    (`HostSyncState`) for each named host, live through `host_updated`. The
+    row of `local` and the row of a saved setup show "-".
+    Each named host's row has a "Sync now" button, named "Sync now" and the
+    host name. A click sends `POST /v1/hosts/{name}/sync`, with no body, to
+    the settings daemon, which starts a full sync (037). The button shows
+    progress and is disabled while that request runs. A request that fails
+    shows its error in a toast. While the host's `status` is not `ready`, the
+    button is disabled and its tooltip and description say "Sync now needs a
+    ready host." with the status; it stays focusable. `local` has no button.
+    Each host row, `local` included, has a "View logs" button, named "View
+    logs of" and the host name. It opens the daemon logs drawer (rule 71)
+    with that host picked.
+    The actions column stays at the table's trailing edge, so every row action
+    is in view in the narrowest window while the other columns scroll.
     The screen reads the hosts of `local` only, so the header host picker
     does not change it. The settings dialog has no Hosts section.
     Its page header has one "Add machine" action, which opens the dialog of
@@ -1664,7 +1679,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     option with its reason. It defaults to the picked host when the app can
     reach it, else to `local`, and opens the log stream of that host. The host
     the drawer opened on stays chosen until the user picks another. If it goes
-    unreachable, the drawer opens no stream and says why.
+    unreachable, the drawer opens no stream and says why. A "View logs" button
+    of the Hosts screen (rule 52) opens the drawer on its row's host instead,
+    reachable or not. The footer and the command palette open it as above.
 72. The dashboards screen has a host select, shown only with a named host. It
     has All hosts and the hosts of the picker, and a host the app cannot reach
     is a disabled option with its reason. It defaults to the picked host when
@@ -4165,6 +4182,22 @@ content blocks that are not text.
   the header picker shows only with a named host
   (`ui/src/features/hosts/hosts-page.test.tsx::shows no host picker while the daemon lists local alone`,
   `::shows the host picker for a named host that is down`);
+  the Hosts table shows the state line of each named host in its Sync column,
+  and none for `local`
+  (`ui/src/features/hosts/hosts-page.test.tsx::shows the sync state line of each named host in its Sync column, and none for local`);
+  "Sync now" asks for a full sync, shows progress and a failure's error, and
+  is disabled with its reason while the host is not ready
+  (`ui/src/features/hosts/hosts-page.test.tsx::asks the daemon for a full sync of a host, and shows progress while the request runs`,
+  `::shows the error of a sync request that fails`,
+  `::disables Sync now with its reason while the host is not ready`);
+  "View logs" opens the logs drawer on the row's host, and the footer opens it
+  as before
+  (`ui/src/features/system/daemon-logs-drawer.test.tsx::opens with the host of a Hosts row's View logs picked, and from the footer as before`,
+  `::opens from the footer, tails the stream, and lets go of it on close`);
+  in Chromium and WebKit, every row action stays in view and usable in the
+  narrowest window and the narrowest board
+  (`ui/src/features/hosts/hosts-page.browser.test.tsx::keeps every row action in view and usable at the narrowest window`,
+  `::keeps every row action in view and usable at the narrowest board`);
   each named host has a reconnect button in its Hosts row, and `local` has
   none
   (`ui/src/features/hosts/hosts-page.test.tsx::reconnects a host from its Hosts row, disabled while it runs, and shows the new status`,

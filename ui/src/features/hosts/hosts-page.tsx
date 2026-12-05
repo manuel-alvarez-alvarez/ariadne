@@ -2,7 +2,13 @@
  * The Hosts screen: every host of the settings daemon's `GET /v1/hosts`, with
  * the facts `ariadne host ls` prints — name, kind, status, endpoint and
  * error — and its load and hold (a Load column of three meters, a Held badge),
- * live through `host_updated`.
+ * live through `host_updated`. A Sync column shows each named host's sync
+ * state line (`HostSyncState`).
+ *
+ * Each row's "Sync now" asks for a full push to a named host
+ * (`sync-host-button.tsx`), and "View logs" opens the shell's logs drawer on
+ * the row's host. The actions column is held against the trailing edge, so a
+ * narrow window scrolls the facts under it.
  *
  * Configured hosts and installed machines share this list. "Add machine"
  * opens one step-by-step dialog that installs Ariadne through SSH or connects
@@ -16,12 +22,14 @@
  * the header's host picker does not change it.
  */
 
-import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
-import { useState } from "react"
+import { PencilIcon, PlusIcon, ScrollTextIcon, Trash2Icon } from "lucide-react"
+import { useContext, useState } from "react"
 import { type HostView, LOCAL_HOST, useHosts } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { HostLoadCell } from "@/components/host-load"
 import { hostStatus } from "@/components/host-picker"
+import { HostSyncState } from "@/components/host-sync-state"
+import { IconButton } from "@/components/icon-button"
 import { PageHeader } from "@/components/page-header"
 import { ReconnectHostButton } from "@/components/reconnect-host-button"
 import { Badge } from "@/components/ui/badge"
@@ -35,14 +43,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { OpenHostLogsContext } from "@/features/system/open-logs-context"
 import { useHostDaemon } from "@/hooks/use-host-daemon"
-import { describeError, formatDuration } from "@/lib/format"
+import { cn, describeError, formatDuration } from "@/lib/format"
 import { AddMachineDialog } from "./add-machine-dialog"
 import { DiscardSetupDialog } from "./discard-setup-dialog"
 import { HostFormDialog } from "./host-form-dialog"
 import { type HostSetup, useHostSetups } from "./queries"
 import { RemoveHostDialog } from "./remove-host-dialog"
+import { SyncHostButton } from "./sync-host-button"
 import { UpdateMachineDialog } from "./update-machine-dialog"
+
+/**
+ * The actions column, held against the trailing edge — see `model-table.tsx`.
+ * Its rows are opaque, so nothing that scrolls under it shows through.
+ */
+const PINNED = "sticky right-0 z-20 bg-inherit"
+const ROW = "bg-background hover:bg-background"
 
 export function HostsPage() {
   const { hosts, error, isPending } = useHosts()
@@ -81,15 +98,16 @@ export function HostsPage() {
       ) : null}
       <Table>
         <TableHeader>
-          <TableRow>
+          <TableRow className={ROW}>
             <TableHead>Name</TableHead>
             <TableHead>Kind</TableHead>
             <TableHead>Status</TableHead>
+            <TableHead>Sync</TableHead>
             <TableHead>Load</TableHead>
             <TableHead>Endpoint</TableHead>
             <TableHead>Error</TableHead>
             <TableHead>Daemon</TableHead>
-            <TableHead>
+            <TableHead className={PINNED}>
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
@@ -98,7 +116,7 @@ export function HostsPage() {
           {isPending
             ? [0, 1, 2].map((row) => (
                 <TableRow key={row}>
-                  <TableCell colSpan={8}>
+                  <TableCell colSpan={9}>
                     <Skeleton aria-label="Loading hosts" className="h-10 w-full" />
                   </TableCell>
                 </TableRow>
@@ -127,7 +145,7 @@ export function HostsPage() {
               ))}
           {!isPending && setupsPending ? (
             <TableRow>
-              <TableCell colSpan={8}>
+              <TableCell colSpan={9}>
                 <Skeleton aria-label="Loading saved setups" className="h-10 w-full" />
               </TableCell>
             </TableRow>
@@ -174,8 +192,9 @@ function HostRow({
   onRemove: () => void
 }) {
   const daemon = useHostDaemon(host.name)
+  const openLogs = useContext(OpenHostLogsContext)
   return (
-    <TableRow>
+    <TableRow className={ROW}>
       <TableCell>
         <HostLabel host={host.name} />
       </TableCell>
@@ -189,6 +208,9 @@ function HostRow({
             </Badge>
           ) : null}
         </span>
+      </TableCell>
+      <TableCell className="min-w-36 whitespace-normal">
+        {host.name === LOCAL_HOST ? "-" : <HostSyncState host={host} />}
       </TableCell>
       <TableCell>
         <HostLoadCell load={host} />
@@ -204,13 +226,22 @@ function HostRow({
           ? `${daemon.version}${daemon.uptimeSecs === null ? "" : ` · up ${formatDuration(daemon.uptimeSecs)}`}`
           : "-"}
       </TableCell>
-      <TableCell>
+      <TableCell className={cn("text-right", PINNED)}>
         {onUpdate ? (
           <Button type="button" variant="ghost" size="xs" onClick={onUpdate}>
             Update
           </Button>
         ) : null}
         <ReconnectHostButton name={host.name} />
+        <SyncHostButton host={host} />
+        <IconButton
+          variant="ghost"
+          size="icon-xs"
+          icon={<ScrollTextIcon />}
+          label={`View logs of ${host.name}`}
+          tooltip="View logs"
+          onClick={() => openLogs(host.name)}
+        />
         <Button
           type="button"
           variant="ghost"
@@ -257,17 +288,18 @@ function SetupRow({
 }) {
   const stopped = setup.state === "incomplete" || setup.state === "failed"
   return (
-    <TableRow>
+    <TableRow className={ROW}>
       <TableCell>{setup.name}</TableCell>
       <TableCell>ssh</TableCell>
       <TableCell>{stateLabel(setup)}</TableCell>
+      <TableCell>-</TableCell>
       <TableCell>-</TableCell>
       <TableCell className="font-mono break-all whitespace-normal">{setup.ssh}</TableCell>
       <TableCell className="break-words whitespace-normal">
         {setup.steps.find((step) => step.error && !step.skipped)?.error ?? "-"}
       </TableCell>
       <TableCell>-</TableCell>
-      <TableCell>
+      <TableCell className={cn("text-right", PINNED)}>
         <Button type="button" variant="ghost" size="xs" onClick={onContinue}>
           {setup.operation === "update" ? "Continue update" : "Continue setup"}
         </Button>
