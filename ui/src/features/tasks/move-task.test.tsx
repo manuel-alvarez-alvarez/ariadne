@@ -8,7 +8,7 @@
 
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import { qk, rememberHosts, type TaskDto } from "@/api"
 import { dispatchDomainEvent } from "@/events/dispatch"
@@ -78,6 +78,34 @@ it.each(["card", "row", "panel"])("offers Move to host on the task %s", async (n
   stubHosts({}, HOSTS)
   show(name)
   expect((await openMenu()).getAttribute("aria-disabled")).not.toBe("true")
+})
+
+it("closes the panel on Escape from the focus tooltip of its menu button", async () => {
+  stubHosts({}, HOSTS)
+  const task = aTask({ status: "finished", goal_id: null })
+  const onClose = vi.fn()
+  renderScreen(<TaskPanel host="local" taskId={task.id} onClose={onClose} />, {
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
+  const button = screen.getByRole("button", { name: "More task actions" })
+  await waitFor(() => expect(document.activeElement).toBe(button))
+  await waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-content"]')).not.toBeNull(),
+  )
+  await user().keyboard("{Escape}")
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+it("keeps the panel open on Escape in its open menu", async () => {
+  stubHosts({}, HOSTS)
+  const onClose = vi.fn()
+  renderScreen(<TaskPanel host="local" taskId={PENDING.id} onClose={onClose} />, {
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", PENDING.id), PENDING),
+  })
+  await openMenu()
+  await user().keyboard("{Escape}")
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  expect(onClose).not.toHaveBeenCalled()
 })
 
 const STAFFED = PENDING.agents.map((agent) => ({ ...agent, session_id: "01JSESSION" }))

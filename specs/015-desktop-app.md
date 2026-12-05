@@ -3066,6 +3066,8 @@ content blocks that are not text.
   `::posts %s to the move route`,
   `::shows the reason of a %i refusal and leaves the task as it was`,
   `::shows the new host from the event stream after a move`,
+  `::closes the panel on Escape from the focus tooltip of its menu button`,
+  `::keeps the panel open on Escape in its open menu`,
   `::offers a task of a named host the ready hosts of that daemon, with their pressure dots`,
   `::posts a picked host of a named host's daemon to that daemon`,
   `::follows host_updated of a named host in its open picker`,
