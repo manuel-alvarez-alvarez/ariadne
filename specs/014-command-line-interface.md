@@ -1,7 +1,7 @@
 ---
 id: command-line-interface
 status: current
-updated: 2026-11-27
+updated: 2026-12-05
 areas: [cli]
 commits: [3dcba5f1, e94647fd, 3cd70453, 9f7fa36b, 1a862dfe, 87fa62cf, 03f9c8b7, 29e6d84e, 1b09ac10, 2a65c9cb]
 tests:
@@ -587,6 +587,13 @@ same binary also serves (013).
     names no host. `--host all` is refused, as for any write.
 66. `task ls --no-goal` lists only the tasks that have no goal, and conflicts
     with `--goal`.
+67. `task move ID [--to HOST]` sends `POST /v1/tasks/{id}/move` with
+    `MoveTaskRequest { host }`; without `--to`, the body names no host and the
+    daemon picks one. On success it prints the task id and its new host. A
+    refusal prints the daemon's reason and exits non-zero. A `409` with the
+    code `move_pending` prints that the move finishes by itself when the old
+    host answers, then the daemon's reason, and exits with the conflict code.
+    `--to` completes to `local` and the configured hosts, never `all`.
 
 ## Known gap
 
@@ -1068,6 +1075,17 @@ lists all four values. Add a CLI parser test before relying on this coverage.
 - The `--agent` of `task create` may omit the column; that of `task update`
   may not, rule 64
   (`crates/ariadne-cli/src/commands/task/edit.rs::tests::a_create_agent_may_leave_the_column_out_and_an_update_agent_may_not`).
+- `task move` posts the chosen host, or none, and prints the task and its
+  host, rule 67
+  (`crates/ariadne-cli/tests/task_hosts.rs::move_to_a_host_posts_that_host_and_prints_the_task_and_its_host`,
+  `crates/ariadne-cli/tests/task_hosts.rs::move_without_to_posts_no_host_and_prints_the_host_the_daemon_chose`).
+- A refused move prints the reason and exits non-zero, rule 67
+  (`crates/ariadne-cli/tests/task_hosts.rs::a_refused_move_prints_the_reason_and_exits_non_zero`).
+- A `move_pending` answer says the move finishes by itself and exits with the
+  conflict code, rule 67
+  (`crates/ariadne-cli/tests/task_hosts.rs::a_pending_move_says_it_finishes_by_itself_and_exits_with_the_conflict_code`).
+- `task move --to` completes to hosts and never to `all`, rule 67
+  (`crates/ariadne-cli/src/complete.rs::tests::move_offers_local_and_each_host_but_not_all`).
 - `task ls --no-goal` asks for the goal-less tasks, rule 66
   (`crates/ariadne-cli/tests/task_create.rs::ls_no_goal_asks_for_the_goal_less_tasks`).
 - `task ls --goal G --no-goal` is a usage error, rule 66

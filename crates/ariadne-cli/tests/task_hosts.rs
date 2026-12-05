@@ -1,8 +1,10 @@
 //! `task ls` shows the host of each task of a goal (spec 014, rules 58 to 61).
 use ariadne_api::tasks::{TaskDto, TaskUsageDto};
 use ariadne_core::TaskStatus;
-use axum::{Json, Router, routing::get};
+use axum::http::StatusCode;
+use axum::{Json, Router, routing::get, routing::post};
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 
@@ -289,4 +291,140 @@ async fn worker_task_list_resolves_a_saved_source_goal_prefix() {
     server.abort();
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.contains("worker-task"));
+}
+
+/// The id of the task the move tests move: 26 characters, so the CLI names it
+/// without asking the daemon for its list.
+const MOVED: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+/// Serve `POST /v1/tasks/{id}/move` as `answer` with `status`, and record the
+/// body each move sent. Returns the endpoint, the recorded body and the server.
+async fn move_daemon(
+    status: StatusCode,
+    answer: Value,
+) -> (
+    String,
+    Arc<Mutex<Option<Value>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    let sent = Arc::new(Mutex::new(None));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let seen = sent.clone();
+    let app = Router::new().route(
+        "/v1/tasks/{id}/move",
+        post(move |Json(body): Json<Value>| {
+            let seen = seen.clone();
+            let answer = answer.clone();
+            async move {
+                *seen.lock().unwrap() = Some(body);
+                (status, Json(answer))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (endpoint, sent, server)
+}
+
+#[tokio::test]
+async fn move_to_a_host_posts_that_host_and_prints_the_task_and_its_host() {
+    let (endpoint, sent, server) = move_daemon(
+        StatusCode::OK,
+        serde_json::to_value(TaskDto {
+            host: "build".into(),
+            ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()
+        })
+        .unwrap(),
+    )
+    .await;
+    let (code, stdout, stderr) = ariadne(
+        &endpoint,
+        "local",
+        &["task", "move", MOVED, "--to", "build"],
+    )
+    .await;
+    server.abort();
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(sent.lock().unwrap().clone(), Some(json!({"host": "build"})));
+    assert!(stdout.contains(MOVED), "{stdout}");
+    assert!(stdout.contains("build"), "{stdout}");
+}
+
+#[tokio::test]
+async fn move_without_to_posts_no_host_and_prints_the_host_the_daemon_chose() {
+    let (endpoint, sent, server) = move_daemon(
+        StatusCode::OK,
+        serde_json::to_value(TaskDto {
+            host: "build".into(),
+            ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()
+        })
+        .unwrap(),
+    )
+    .await;
+    let (code, stdout, stderr) = ariadne(&endpoint, "local", &["task", "move", MOVED]).await;
+    server.abort();
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(sent.lock().unwrap().clone(), Some(json!({})));
+    assert!(stdout.contains(MOVED), "{stdout}");
+    assert!(stdout.contains("build"), "{stdout}");
+}
+
+#[tokio::test]
+async fn a_refused_move_prints_the_reason_and_exits_non_zero() {
+    let (endpoint, _, server) = move_daemon(
+        StatusCode::BAD_REQUEST,
+        json!({"error": {"code": "unknown_host", "message": "no host named ghost"}}),
+    )
+    .await;
+    let (code, _, stderr) = ariadne(
+        &endpoint,
+        "local",
+        &["task", "move", MOVED, "--to", "ghost"],
+    )
+    .await;
+    server.abort();
+    assert_ne!(code, Some(0));
+    assert!(stderr.contains("no host named ghost"), "{stderr}");
+}
+
+#[tokio::test]
+async fn a_conflicting_move_prints_the_reason_and_exits_with_the_conflict_code() {
+    let (endpoint, _, server) = move_daemon(
+        StatusCode::CONFLICT,
+        json!({"error": {"code": "conflict", "message": "the task has a running agent"}}),
+    )
+    .await;
+    let (code, _, stderr) = ariadne(
+        &endpoint,
+        "local",
+        &["task", "move", MOVED, "--to", "build"],
+    )
+    .await;
+    server.abort();
+    assert_eq!(code, Some(5));
+    assert!(stderr.contains("the task has a running agent"), "{stderr}");
+    assert!(!stderr.contains("pending"), "{stderr}");
+}
+
+#[tokio::test]
+async fn a_pending_move_says_it_finishes_by_itself_and_exits_with_the_conflict_code() {
+    let (endpoint, _, server) = move_daemon(
+        StatusCode::CONFLICT,
+        json!({"error": {"code": "move_pending", "message": "the old host has not answered the revoke"}}),
+    )
+    .await;
+    let (code, _, stderr) = ariadne(
+        &endpoint,
+        "local",
+        &["task", "move", MOVED, "--to", "build"],
+    )
+    .await;
+    server.abort();
+    assert_eq!(code, Some(5));
+    assert!(stderr.contains("the move is pending"), "{stderr}");
+    assert!(stderr.contains("finishes by itself"), "{stderr}");
+    assert!(
+        stderr.contains("the old host has not answered the revoke"),
+        "{stderr}"
+    );
 }
