@@ -1282,14 +1282,17 @@ picker, the Hosts screen and one stream per host — is spec
      - `at` is the RFC 3339 time of the last failure of the item.
      - `attempts` counts the failed pushes of the item since it last landed.
      A push of the item that lands removes its problem, and so does a push of
-     the repositories for each repository it covers. The next `host_updated`
-     carries the shorter list, also where a sync request or a lost `ready`
-     cuts the retry round of the repair. When the host is `in_sync`, no failure is left.
+     the repositories for each repository it repairs, even when another
+     repository in the batch fails. Refused clones each have their own problem.
+     The next `host_updated` carries the shorter list, also where a sync request
+     or a lost `ready` cuts the retry round of the repair. When the host is
+     `in_sync`, no failure is left.
      The problems stay when the host leaves `ready` (rule 25), until a push
      repairs them. While the host is `in_sync` or `pending_restart`, each
      skill warning of rule 44 is a problem too: `kind` `warning`, `item`
      `skill NAME`, the warning as `message`, the time the warning appeared as
-     `at`, and `attempts` 0. `last_in_sync_at` is the RFC 3339 time of the
+     `at`, and `attempts` 0. A sync request keeps warnings for matching skills
+     and preserves their times. `last_in_sync_at` is the RFC 3339 time of the
      last change of `state` to `in_sync`, or null where none occurred. It
      stays when the host leaves `ready`. `next_retry_at` is the RFC 3339 time
      of the next retry of rule 25 while `state` is `failed`, else null.
@@ -1303,7 +1306,7 @@ picker, the Hosts screen and one stream per host — is spec
      the code `host_not_ready` and a message that names its status, each in
      the error envelope. A sync makes no change to `problems`: a push of the
      item repairs it as rule 143 states. The OpenAPI document carries the
-     route.
+     route and the error envelope for each refusal.
 
 ## Acceptance criteria
 
@@ -1316,6 +1319,12 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::external_markdown_links_warn_without_copying_external_files`).
 - Rule 143, a repair in a retry round that a sync request cuts
   (`host_sync.rs::a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired`).
+- Rule 143, one problem per refused clone
+  (`host_sync.rs::each_refused_clone_has_its_own_problem`).
+- Rule 143, an individual repair in a repository batch
+  (`host_sync.rs::a_repository_batch_clears_a_repaired_problem_while_another_stays`).
+- Rule 143, warnings for matching skills after a sync request
+  (`host_sync.rs::a_sync_request_keeps_warnings_for_matching_skills`).
 - Rule 144, the push at once
   (`host_sync.rs::a_sync_request_pushes_everything_at_once`).
 - Rule 144, the backoff reset
