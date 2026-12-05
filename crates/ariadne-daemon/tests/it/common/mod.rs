@@ -1383,6 +1383,7 @@ impl Harness {
         std::fs::create_dir_all(path).unwrap();
         self.store
             .create_repository(NewRepository {
+                auto_merge: None,
                 default_workflow: None,
                 path: path.display().to_string(),
                 base_branch: "main".into(),
@@ -1399,6 +1400,7 @@ impl Harness {
             .update_repository(
                 &repo.id,
                 RepositoryUpdate {
+                    auto_merge: None,
                     permission_mode: Some(mode),
                     ..Default::default()
                 },

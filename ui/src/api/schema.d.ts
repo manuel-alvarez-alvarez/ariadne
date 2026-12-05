@@ -4372,6 +4372,7 @@ export interface components {
              */
             path: string;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
+            auto_merge?: boolean | null;
         };
         CreateSkillRequest: {
             /**
@@ -6149,6 +6150,8 @@ export interface components {
              */
             permission_mode: components["schemas"]["PermissionMode"];
             updated_at: string;
+            /** @default false */
+            auto_merge: boolean;
         };
         ResolveRequest: {
             disposition: string;
@@ -7361,6 +7364,7 @@ export interface components {
             forge?: components["schemas"]["ForgeUpdate"] | null;
             path?: string | null;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
+            auto_merge?: boolean | null;
         };
         /** @description Explicit updates use the selected worker's saved SSH connection. */
         UpdateRequest: {

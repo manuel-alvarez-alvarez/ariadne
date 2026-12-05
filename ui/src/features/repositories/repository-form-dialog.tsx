@@ -86,6 +86,7 @@ const formSchema = z.object({
     .refine((value) => value.startsWith("/"), { message: "The path must be absolute." }),
   base_branch: z.string().trim(),
   description: z.string(),
+  auto_merge: z.boolean(),
   permission_mode: z.enum(["auto", "ask", "learn", "ai"]),
   default_workflow: z.string().min(1, "Pick a workflow."),
   forge_enabled: z.boolean(),
@@ -106,6 +107,7 @@ const EMPTY_VALUES: RepositoryFormValues = {
   path: "",
   base_branch: "",
   description: "",
+  auto_merge: false,
   permission_mode: "auto",
   default_workflow: "",
   forge_enabled: false,
@@ -215,6 +217,7 @@ export function RepositoryFormDialog({
         path: repository.path,
         base_branch: repository.base_branch,
         description: repository.description ?? "",
+        auto_merge: repository.auto_merge,
         permission_mode: repository.permission_mode,
         default_workflow: repository.default_workflow ?? "",
         forge_enabled: repository.forge?.enabled ?? false,
@@ -255,6 +258,7 @@ export function RepositoryFormDialog({
             base_branch: branch,
             // Empty is how the daemon spells "clear the description".
             description,
+            auto_merge: values.auto_merge,
             permission_mode: values.permission_mode,
             default_workflow: workflow,
             ...(Object.keys(forgeUpdate).length > 0 ? { forge: forgeUpdate } : {}),
@@ -267,6 +271,7 @@ export function RepositoryFormDialog({
           // Absent, not empty: that is what asks for the repo's current branch.
           base_branch: branch || null,
           description: description || null,
+          auto_merge: values.auto_merge,
           permission_mode: values.permission_mode,
           default_workflow: workflow,
           ...(detected
@@ -446,6 +451,27 @@ export function RepositoryFormDialog({
                 How every agent working in this checkout has its tool permission requests answered.
               </FieldDescription>
             )}
+          </Field>
+
+          <Field>
+            <div className="flex items-center gap-3">
+              <Controller
+                control={control}
+                name="auto_merge"
+                render={({ field }) => (
+                  <Switch
+                    id="repository-auto-merge"
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                )}
+              />
+              <FieldLabel htmlFor="repository-auto-merge">GitHub auto-merge</FieldLabel>
+            </div>
+            <FieldDescription>
+              Merge task pull requests with squash. Enable Allow auto-merge and required checks in
+              GitHub first.
+            </FieldDescription>
           </Field>
 
           <Field data-invalid={formState.errors.default_workflow ? true : undefined}>

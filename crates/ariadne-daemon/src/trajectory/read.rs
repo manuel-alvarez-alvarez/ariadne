@@ -1157,6 +1157,7 @@ mod tests {
         let store = Store::open(dir.path().join("test.db")).await.unwrap();
         let repository = store
             .create_repository(ariadne_store::NewRepository {
+                auto_merge: None,
                 default_workflow: None,
                 path: "/tmp/probe".into(),
                 base_branch: "main".into(),

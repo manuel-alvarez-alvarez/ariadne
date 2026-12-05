@@ -151,6 +151,7 @@ impl super::Scheduler {
             }
             return Ok(());
         }
+        self.enable_task_auto_merge(&row).await?;
         // Read off the forge by the fetch, which reads every request Ariadne
         // works on at once: until it has, there is nothing to act on.
         let Some(pull) = crate::forge::live::of_row(&self.store, &self.launcher.live, row).await?
@@ -249,6 +250,70 @@ impl super::Scheduler {
             return self.stop_working(&pull.id, (&pull).into()).await;
         }
         self.keep_pass(&pull, tick_now).await
+    }
+
+    /// Arm GitHub auto-merge once on an open request with no failed check.
+    async fn enable_task_auto_merge(
+        &self,
+        row: &ariadne_store::PullRequestRow,
+    ) -> anyhow::Result<()> {
+        let Some(task_id) = &row.origin_task_id else {
+            return Ok(());
+        };
+        let Some(read) = self.launcher.live.get(&row.id) else {
+            return Ok(());
+        };
+        // A failed head is not armed. Any other head is: GitHub then waits
+        // for the checks the base branch requires, and the head it was
+        // armed on is the one that passed them (`expectedHeadOid`).
+        if read.pull.state != "open" || read.pull.checks == "failure" {
+            return Ok(());
+        }
+        let task = self.store.get_task(task_id).await?;
+        if task.status() != TaskStatus::InProgress {
+            return Ok(());
+        }
+        let repository = self.store.get_repository(&row.repository_id).await?;
+        let Some(integration) = repository.forge.filter(|forge| forge.enabled) else {
+            return Ok(());
+        };
+        if !repository.auto_merge || integration.kind() != ariadne_core::ForgeKind::Github {
+            return Ok(());
+        }
+        // The request number is scoped to its repository: a row left from
+        // another forge repository is not the integration's request.
+        if crate::forge::PullRequestRef::parse(&row.url, &integration)
+            .is_none_or(|reference| reference.number != row.number)
+        {
+            return Ok(());
+        }
+        let columns = self.store.task_steps(&task).await?;
+        if !columns.iter().any(|column| {
+            Some(&column.id) == task.step.as_ref()
+                && column.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
+        }) || !self.store.claim_auto_merge(&row.id).await?
+        {
+            return Ok(());
+        }
+        let client = crate::forge::ForgeClient::for_repository(&self.launcher.cfg, &integration);
+        let crate::forge::ForgeClient::Github(github) = client;
+        let slug = format!(
+            "{}/{}/{}",
+            integration.host, integration.owner, integration.name
+        );
+        if let Err(error) = github
+            .enable_auto_merge(&slug, row.number, &read.pull.title, &read.pull.head_sha)
+            .await
+        {
+            let keeper = self.keeper_of(&task).await?;
+            self.store.create_event(ariadne_store::NewAgentEvent {
+                session_id: keeper.map(|session| session.id),
+                task_id: Some(task.id),
+                kind: "session.error".into(),
+                payload: serde_json::json!({"message": format!("GitHub auto-merge failed: {error}. Merge the request manually.")}),
+            }).await?;
+        }
+        Ok(())
     }
 
     /// The task of an operation on a request, held to the request (029,

@@ -563,6 +563,7 @@ mod tests {
 
     fn repo() -> Repository {
         Repository {
+            auto_merge: false,
             default_workflow: "develop-review-merge".into(),
             id: "01repoxxxxxxxxxxxxxxxxxxxx".into(),
             path: "/repos/ariadne".into(),

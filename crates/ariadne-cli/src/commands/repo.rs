@@ -30,6 +30,7 @@ const LS: &[Column] = &[
     col("permissions", UNCAPPED).rank(2),
     col("workflow", UNCAPPED).rank(1),
     col("forge", 40).rank(2),
+    col("auto-merge", UNCAPPED).rank(2),
     col("description", 40).rank(0),
 ];
 
@@ -82,6 +83,9 @@ impl ForgeArgs {
 pub(crate) enum RepoCommand {
     /// Register a repository
     Add {
+        /// Enable GitHub auto-merge for task requests
+        #[arg(long)]
+        auto_merge: Option<bool>,
         /// Absolute path of the checkout
         path: String,
         /// Base branch tasks branch off (default: the repo's current branch)
@@ -130,6 +134,10 @@ pub(crate) enum RepoCommand {
         #[arg(long, value_parser = Spelling::<PermissionMode>::new())]
         permission_mode: Option<PermissionMode>,
 
+        /// Enable GitHub auto-merge for task requests
+        #[arg(long)]
+        auto_merge: Option<bool>,
+
         /// New default workflow for the goals created in it from now on
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
@@ -150,11 +158,12 @@ pub(crate) enum RepoCommand {
 /// The first flag of `cmd` that names a setting `local` syncs to every host
 /// (spec 037, rule 26), and what the command takes on a named host instead.
 pub(crate) fn synced_flag(cmd: &RepoCommand) -> Option<(&'static str, &'static str)> {
-    let (branch, description, permission_mode, workflow, forge, takes) = match cmd {
+    let (branch, description, permission_mode, workflow, auto_merge, forge, takes) = match cmd {
         RepoCommand::Add {
             description,
             permission_mode,
             workflow,
+            auto_merge,
             forge,
             ..
         } => (
@@ -162,6 +171,7 @@ pub(crate) fn synced_flag(cmd: &RepoCommand) -> Option<(&'static str, &'static s
             description,
             permission_mode,
             workflow,
+            auto_merge,
             forge,
             "PATH and --branch",
         ),
@@ -170,6 +180,7 @@ pub(crate) fn synced_flag(cmd: &RepoCommand) -> Option<(&'static str, &'static s
             description,
             permission_mode,
             workflow,
+            auto_merge,
             forge,
             ..
         } => (
@@ -177,6 +188,7 @@ pub(crate) fn synced_flag(cmd: &RepoCommand) -> Option<(&'static str, &'static s
             description,
             permission_mode,
             workflow,
+            auto_merge,
             forge,
             "ID and --path",
         ),
@@ -187,6 +199,7 @@ pub(crate) fn synced_flag(cmd: &RepoCommand) -> Option<(&'static str, &'static s
         ("description", description.is_some()),
         ("permission-mode", permission_mode.is_some()),
         ("workflow", workflow.is_some()),
+        ("auto-merge", auto_merge.is_some()),
         ("forge", forge.forge.is_some()),
     ]
     .into_iter()
@@ -210,6 +223,7 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
     match cmd {
         RepoCommand::Add {
             path,
+            auto_merge,
             branch,
             description,
             permission_mode,
@@ -220,6 +234,7 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
                 .post_json(
                     "/v1/repositories",
                     &CreateRepositoryRequest {
+                        auto_merge,
                         default_workflow: workflow,
                         path,
                         base_branch: branch,
@@ -251,6 +266,7 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
         RepoCommand::Update {
             id,
             path,
+            auto_merge,
             branch,
             description,
             permission_mode,
@@ -262,6 +278,7 @@ pub(crate) async fn run(client: &Client, cmd: RepoCommand, format: Format) -> Re
                 .put_json(
                     &repo_path(&id),
                     &UpdateRepositoryRequest {
+                        auto_merge,
                         default_workflow: workflow,
                         path,
                         base_branch: branch,
@@ -307,6 +324,7 @@ fn ls_row(r: &RepositoryDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> 
         r.permission_mode.as_str().into(),
         r.default_workflow.clone(),
         r.forge.as_ref().map_or_else(|| "-".into(), forge_label),
+        switch_label(r.auto_merge).into(),
         r.description.clone().unwrap_or_else(|| "-".into()),
     ]
 }
@@ -338,6 +356,7 @@ fn inspect_rows(r: &RepositoryDto, tunnel: Option<&ForgeTunnelDto>) -> Vec<(&'st
         ("branch", r.base_branch.clone().into()),
         ("permissions", r.permission_mode.as_str().into()),
         ("default workflow", r.default_workflow.clone().into()),
+        ("auto merge", r.auto_merge.to_string().into()),
         (
             "description",
             r.description.clone().unwrap_or_else(|| "-".into()).into(),
@@ -597,6 +616,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn repo_auto_merge_accepts_explicit_on_and_off() {
+        #[derive(clap::Parser)]
+        struct Repo {
+            #[command(subcommand)]
+            command: RepoCommand,
+        }
+        for (word, expected) in [("true", true), ("false", false)] {
+            let parsed = <Repo as clap::Parser>::try_parse_from([
+                "repo",
+                "update",
+                "01R",
+                "--auto-merge",
+                word,
+            ])
+            .unwrap();
+            let RepoCommand::Update { auto_merge, .. } = parsed.command else {
+                panic!("update")
+            };
+            assert_eq!(auto_merge, Some(expected));
+        }
+    }
+
     /// `--workflow` reaches `add` and `update` the way every other flag of
     /// theirs does, and every repository shows the one it hands new goals.
     #[test]
@@ -655,6 +697,7 @@ mod tests {
             fixtures::WORKFLOW
         );
         let with_workflow = RepositoryDto {
+            auto_merge: false,
             default_workflow: "develop-review-pr".into(),
             ..fixtures::repository("01A", "/r", "main")
         };
