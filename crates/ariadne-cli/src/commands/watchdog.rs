@@ -7,7 +7,7 @@ use clap::Subcommand;
 #[derive(Subcommand)]
 pub(crate) enum WatchdogCommand {
     Show,
-    #[command(group(clap::ArgGroup::new("setting").required(true).multiple(true).args(["on","off","model","effort"])))]
+    #[command(group(clap::ArgGroup::new("setting").required(true).multiple(true).args(["on","off","model","effort","held_wait_secs"])))]
     Set {
         #[arg(long, conflicts_with = "off")]
         on: bool,
@@ -17,6 +17,10 @@ pub(crate) enum WatchdogCommand {
         model: Option<String>,
         #[arg(long)]
         effort: Option<String>,
+        /// Seconds a task may wait on a held host before the watchdog hears
+        /// of it, from 60 to 86400.
+        #[arg(long)]
+        held_wait_secs: Option<i64>,
     },
     Incidents {
         #[arg(long)]
@@ -51,6 +55,7 @@ fn set_body(
     off: bool,
     model: Option<String>,
     effort: Option<String>,
+    held_wait_secs: Option<i64>,
 ) -> UpdateWatchdogRequest {
     UpdateWatchdogRequest {
         enabled: if on {
@@ -62,6 +67,7 @@ fn set_body(
         },
         model,
         effort: effort.map(Some),
+        held_wait_secs,
     }
 }
 pub(crate) async fn run(client: &Client, command: WatchdogCommand, format: Format) -> Result<()> {
@@ -75,9 +81,13 @@ pub(crate) async fn run(client: &Client, command: WatchdogCommand, format: Forma
             off,
             model,
             effort,
+            held_wait_secs,
         } => {
             let row: WatchdogDto = client
-                .put_json("/v1/watchdog", &set_body(on, off, model, effort))
+                .put_json(
+                    "/v1/watchdog",
+                    &set_body(on, off, model, effort, held_wait_secs),
+                )
                 .await?;
             print_record(format, &row)?;
         }
@@ -228,13 +238,23 @@ mod tests {
     #[test]
     fn set_sends_only_the_flags_it_is_given() {
         assert_eq!(
-            serde_json::to_value(set_body(true, false, None, None)).unwrap(),
+            serde_json::to_value(set_body(true, false, None, None, None)).unwrap(),
             serde_json::json!({"enabled":true})
         );
         assert_eq!(
-            serde_json::to_value(set_body(false, false, Some("codex-acp:model".into()), None))
-                .unwrap(),
+            serde_json::to_value(set_body(
+                false,
+                false,
+                Some("codex-acp:model".into()),
+                None,
+                None
+            ))
+            .unwrap(),
             serde_json::json!({"model":"codex-acp:model"})
+        );
+        assert_eq!(
+            serde_json::to_value(set_body(false, false, None, None, Some(900))).unwrap(),
+            serde_json::json!({"held_wait_secs":900})
         );
     }
 }

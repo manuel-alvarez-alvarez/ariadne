@@ -56,9 +56,19 @@ pub struct WatchdogDto {
     pub enabled: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Seconds a task may wait on a held host before the daemon records
+    /// `task_held_wait`. A daemon older than the key sends none, and reads
+    /// as the default.
+    #[serde(default = "default_held_wait_secs")]
+    pub held_wait_secs: i64,
     pub state: String,
     pub session_id: Option<String>,
     pub open_incidents: i64,
+}
+/// The default of `held_wait_secs`: ten minutes (042 rule 106).
+pub const DEFAULT_HELD_WAIT_SECS: i64 = 600;
+fn default_held_wait_secs() -> i64 {
+    DEFAULT_HELD_WAIT_SECS
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct UpdateWatchdogRequest {
@@ -74,6 +84,9 @@ pub struct UpdateWatchdogRequest {
     )]
     #[schema(value_type = Option<String>, nullable = true)]
     pub effort: Option<Option<String>>,
+    /// Seconds a task may wait on a held host, from 60 to 86400.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_wait_secs: Option<i64>,
 }
 
 fn present_effort<'de, D: serde::Deserializer<'de>>(

@@ -6,6 +6,7 @@ import { api, type Host, qk, unwrap } from "@/api"
 import type { components } from "@/api/schema"
 import { PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { When } from "@/components/when"
@@ -71,8 +72,12 @@ function WatchdogHost({
   })
   const models = useQuery(modelsQueryOptions(host))
   const update = useMutation({
-    mutationFn: (body: { enabled?: boolean; model?: string; effort?: string | null }) =>
-      unwrap(api(host).PUT("/v1/watchdog", { body })),
+    mutationFn: (body: {
+      enabled?: boolean
+      model?: string
+      effort?: string | null
+      held_wait_secs?: number
+    }) => unwrap(api(host).PUT("/v1/watchdog", { body })),
     onSuccess: (value) => client.setQueryData(qk.watchdog.setting(host), value),
     onError: (error) =>
       toast.error("Could not change watchdog", { description: describeError(error) }),
@@ -121,6 +126,15 @@ function WatchdogHost({
             })
           }
         />
+        {/* A daemon older than the key sends none, and takes no change of it. */}
+        {value.held_wait_secs !== undefined && (
+          <HeldWait
+            key={value.held_wait_secs}
+            secs={value.held_wait_secs}
+            disabled={update.isPending}
+            onSave={(held_wait_secs) => update.mutate({ held_wait_secs })}
+          />
+        )}
       </div>
       {value.session_id ? (
         <Link
@@ -133,6 +147,45 @@ function WatchdogHost({
         <p>No live session: watchdog is {value.state}.</p>
       )}
       <WatchdogData host={host} />
+    </div>
+  )
+}
+
+/** The seconds a task may wait on a held host before it is an incident. A
+ * save sends the field alone, and only when it changed. */
+function HeldWait({
+  secs,
+  disabled,
+  onSave,
+}: {
+  secs: number
+  disabled: boolean
+  onSave: (secs: number) => void
+}) {
+  const [draft, setDraft] = useState(String(secs))
+  const save = () => {
+    const next = Number(draft)
+    if (Number.isInteger(next) && next !== secs) onSave(next)
+    else setDraft(String(secs))
+  }
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <label htmlFor="watchdog-held-wait">Held wait (s)</label>
+      <Input
+        id="watchdog-held-wait"
+        aria-label="Held wait in seconds"
+        className="w-24"
+        type="number"
+        min={60}
+        max={86400}
+        value={draft}
+        disabled={disabled}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") save()
+        }}
+      />
     </div>
   )
 }

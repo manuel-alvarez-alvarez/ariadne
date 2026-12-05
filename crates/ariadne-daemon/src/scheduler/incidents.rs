@@ -2,6 +2,7 @@
 use crate::attention;
 use ariadne_core::{AttentionReason, GoalStatus, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{AgentSession, SessionFilter, Task};
+use std::collections::HashMap;
 
 impl super::Scheduler {
     pub(super) async fn watchdog_failure_sweep(&self) -> ariadne_store::Result<()> {
@@ -30,6 +31,114 @@ impl super::Scheduler {
             self.observe_task_failure(&task).await?;
         }
         Ok(())
+    }
+
+    /// Record `task_held_wait` for each task that has waited on a held host
+    /// for longer than the setting's limit, and close the incident of each
+    /// task that no longer waits on that host: it started, moved or ended,
+    /// or the hold lifted (042 rule 91).
+    ///
+    /// Only the daemon that holds a task's worker reference records it: its
+    /// own tasks and its far tasks. A worker's copy of another daemon's task
+    /// is that daemon's incident, as only that daemon moves the task.
+    pub(super) async fn held_wait_sweep(
+        &mut self,
+        now: std::time::Instant,
+    ) -> ariadne_store::Result<()> {
+        let setting = self.store.watchdog_setting().await?;
+        if !setting.enabled {
+            self.held_waits.clear();
+            return Ok(());
+        }
+        let limit = std::time::Duration::from_secs(setting.held_wait_secs.max(0) as u64);
+        let mut waiting = HashMap::new();
+        for status in [
+            TaskStatus::Pending,
+            TaskStatus::Ready,
+            TaskStatus::InProgress,
+        ] {
+            for task in self
+                .store
+                .list_tasks(ariadne_store::TaskFilter {
+                    status: Some(status),
+                    ..Default::default()
+                })
+                .await?
+            {
+                if let Some((host, reason)) = self.held_wait(&task).await? {
+                    waiting.insert(task.id.clone(), (task, host, reason));
+                }
+            }
+        }
+        self.held_waits.retain(|id, (host, _)| {
+            waiting
+                .get(id)
+                .is_some_and(|(_, waits_on, _)| waits_on == host)
+        });
+        for incident in self
+            .store
+            .watchdog_incidents(None, Some("task_held_wait"), i64::MAX)
+            .await?
+        {
+            let id = incident.subject["id"].as_str().unwrap_or_default();
+            let still = waiting
+                .get(id)
+                .is_some_and(|(_, host, _)| incident.evidence["host"] == host.as_str());
+            if !still {
+                self.store
+                    .close_watchdog_incidents(&incident.fold_key, "cause_ended", None)
+                    .await?;
+            }
+        }
+        for (id, (task, host, reason)) in waiting {
+            let since = self
+                .held_waits
+                .entry(id.clone())
+                .or_insert_with(|| (host.clone(), now))
+                .1;
+            let waited = now.saturating_duration_since(since);
+            if waited < limit {
+                continue;
+            }
+            self.store
+                .observe_watchdog_incident(
+                    "task_held_wait",
+                    &serde_json::json!({"type":"task","id":id,"label":task.title}),
+                    &format!("task_held_wait:{id}"),
+                    &serde_json::json!({
+                        "host": host,
+                        "reason": reason,
+                        "status": task.status,
+                        "waited_secs": waited.as_secs(),
+                    }),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The host `task` waits on while that host is held, and the wait.
+    async fn held_wait(&self, task: &Task) -> ariadne_store::Result<Option<(String, String)>> {
+        if self.store.remote_task_context(&task.id).await?.is_some() {
+            return Ok(None);
+        }
+        let (host, reason) = match self.store.source_task_reference(&task.id).await? {
+            Some(reference) => {
+                let cache: serde_json::Value =
+                    serde_json::from_str(&reference.cache).unwrap_or_default();
+                let reason = cache["reason"].as_str().map(str::to_owned);
+                (reference.host, reason)
+            }
+            // A far task of a linked goal waits on its host's own rules.
+            None if task.is_far() => return Ok(None),
+            None => (
+                ariadne_api::tasks::LOCAL_HOST.to_string(),
+                self.store.task_wait(task),
+            ),
+        };
+        Ok(reason
+            .filter(|reason| crate::host_load::is_waiting_reason(reason))
+            .map(|reason| (host, reason)))
     }
 
     pub(super) async fn observe_session_failure(

@@ -30,7 +30,7 @@ use ariadne_store::{
 };
 
 use super::AppState;
-use super::caller::{call_ctx, ensure_task_scope};
+use super::caller::{CallCtx, call_ctx, ensure_task_scope};
 use super::convert::task_dto_of;
 use super::error::{ApiError, ApiResult, Json};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
@@ -72,11 +72,41 @@ async fn run(
         ));
     }
     ensure_task_scope(&ctx, &id)?;
+    run_as(state, ctx, id, req).await
+}
+
+/// Move a task as the live watchdog of this daemon (042): the watchdog route
+/// checked the caller and the subject, and counts the call on its limit.
+pub(super) async fn move_for_watchdog(
+    state: AppState,
+    session: Option<ariadne_store::AgentSession>,
+    id: String,
+    req: MoveTaskRequest,
+) -> ApiResult<Json<TaskDto>> {
+    let ctx = CallCtx {
+        actor: Actor::Watchdog,
+        session,
+    };
+    // As the route above: a caller that hangs up does not stop the move.
+    tokio::spawn(run_as(state, ctx, id, req))
+        .await
+        .map_err(|error| ariadne_store::StoreError::Invalid(error.to_string()))?
+}
+
+async fn run_as(
+    state: AppState,
+    ctx: CallCtx,
+    id: String,
+    req: MoveTaskRequest,
+) -> ApiResult<Json<TaskDto>> {
     // One move or placement at a time: each reads the owner it moves from
     // under the lock, and the next one sees the task on its new host.
     let _placing = state.placement.clone().lock_owned().await;
     let task = state.store.get_task(&id).await?;
-    if let Some(session) = &ctx.session
+    // The watchdog acts on every task of its daemon; an orchestrator only
+    // on the tasks of its own goal.
+    if ctx.actor == Actor::Orchestrator
+        && let Some(session) = &ctx.session
         && session.goal_id != task.goal_id
     {
         return Err(ApiError::forbidden("task belongs to another goal"));

@@ -7787,6 +7787,16 @@ async fn the_watchdog_setting_is_one_row_that_starts_off() {
 }
 
 #[tokio::test]
+async fn the_held_wait_limit_starts_at_ten_minutes_and_changes_alone() {
+    let (store, _dir) = test_store().await;
+    assert_eq!(store.watchdog_setting().await.unwrap().held_wait_secs, 600);
+    let changed = store.set_watchdog_held_wait(90).await.unwrap();
+    assert_eq!(changed.held_wait_secs, 90);
+    assert!(!changed.enabled);
+    assert_eq!(store.watchdog_setting().await.unwrap().held_wait_secs, 90);
+}
+
+#[tokio::test]
 async fn watchdog_observations_fold_until_the_cause_ends() {
     let (store, _dir) = test_store().await;
     let subject = serde_json::json!({"type":"repository","id":"repo","label":"Repository"});
@@ -7904,6 +7914,64 @@ async fn an_action_row_names_its_incident_and_goes_with_it() {
     assert!(store.watchdog_incident(&row.id).await.is_err());
     assert!(store.watchdog_actions(&row.id).await.unwrap().is_empty());
     pool.close().await;
+}
+
+/// The rebuild that adds `task_held_wait` keeps each incident and its
+/// actions, and the database then takes the new kind.
+#[tokio::test]
+async fn the_held_wait_rebuild_keeps_every_incident_and_its_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    let all = sqlx::migrate::Migrator::new(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations"),
+    )
+    .await
+    .unwrap();
+    let old = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all.migrations
+                .iter()
+                .filter(|m| m.version < 49)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    old.run(&pool).await.unwrap();
+    sqlx::query("INSERT INTO watchdog_incidents(id,kind,subject,fold_key,first_seen_at,last_seen_at,evidence,deadline_at) VALUES('old','host_down','{\"type\":\"host\",\"id\":\"far\"}','host_down:far','2000','2000','{}','2001')").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO watchdog_actions(id,incident_id,action,subject,arguments,outcome,at) VALUES('act','old','resolve_incident','{}','{}','done','2000')").execute(&pool).await.unwrap();
+    pool.close().await;
+    let store = Store::open(&path).await.unwrap();
+    assert_eq!(
+        store.watchdog_incident("old").await.unwrap().kind,
+        "host_down"
+    );
+    assert_eq!(store.watchdog_actions("old").await.unwrap().len(), 1);
+    assert_eq!(store.watchdog_setting().await.unwrap().held_wait_secs, 600);
+    store
+        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
+        .await
+        .unwrap();
+    let row = store
+        .observe_watchdog_incident(
+            "task_held_wait",
+            &serde_json::json!({"type":"task","id":"task","label":"Task"}),
+            "task_held_wait:task",
+            &serde_json::json!({"host":"far"}),
+        )
+        .await
+        .unwrap()
+        .expect("a new row");
+    assert_eq!(row.kind, "task_held_wait");
 }
 
 #[tokio::test]

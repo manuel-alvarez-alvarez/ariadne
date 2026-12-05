@@ -313,6 +313,43 @@ it("sends only the changed effort from the host model picker", async () => {
   )
 })
 
+it("shows the held wait and sends only its change", async () => {
+  const seen = stubHosts({
+    local: {
+      "/v1/watchdog": {
+        enabled: true,
+        state: "running",
+        model: "codex:test",
+        effort: null,
+        held_wait_secs: 600,
+        open_incidents: 0,
+      },
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  const input = await screen.findByRole("spinbutton", { name: "Held wait in seconds" })
+  expect((input as HTMLInputElement).value).toBe("600")
+  fireEvent.blur(input)
+  fireEvent.change(input, { target: { value: "900" } })
+  fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+  await waitFor(() =>
+    expect(
+      seen.some(
+        (r) =>
+          r.method === "PUT" &&
+          r.url.pathname === "/v1/watchdog" &&
+          r.body === '{"held_wait_secs":900}',
+      ),
+    ).toBe(true),
+  )
+  expect(seen.filter((r) => r.method === "PUT")).toHaveLength(1)
+})
+
 it("reports when no incidents exist", async () => {
   stubHosts({
     local: {

@@ -82,6 +82,7 @@ mod tests {
             enabled,
             model: model.map(Into::into),
             effort: None,
+            held_wait_secs: 600,
             state: state.into(),
             session_id: None,
             open_incidents: 0,

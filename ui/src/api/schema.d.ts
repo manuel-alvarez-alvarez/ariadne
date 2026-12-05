@@ -3578,6 +3578,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/watchdog/tasks/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_move_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/watchdog/tasks/{id}/retry": {
         parameters: {
             query?: never;
@@ -5593,6 +5609,20 @@ export interface components {
          * @enum {string}
          */
         ModelRank: "frontier" | "balanced" | "fast" | "local";
+        MoveAck: {
+            host: string;
+            id: string;
+            status: components["schemas"]["TaskStatus"];
+            step?: string | null;
+        };
+        MoveRequest: {
+            /**
+             * @description A host name, or `local`. Omit it to place the task on the best other
+             *     host.
+             */
+            host?: string | null;
+            incident_id?: string | null;
+        };
         /**
          * @description Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
          *     moves to (037).
@@ -7520,6 +7550,11 @@ export interface components {
             /** @description Omit to keep the effort; null selects the model's automatic effort. */
             effort?: string | null;
             enabled?: boolean | null;
+            /**
+             * Format: int64
+             * @description Seconds a task may wait on a held host, from 60 to 86400.
+             */
+            held_wait_secs?: number | null;
             model?: string | null;
         };
         /** @description Partial update; absent fields stay unchanged. */
@@ -7550,6 +7585,13 @@ export interface components {
         WatchdogDto: {
             effort?: string | null;
             enabled: boolean;
+            /**
+             * Format: int64
+             * @description Seconds a task may wait on a held host before the daemon records
+             *     `task_held_wait`. A daemon older than the key sends none, and reads
+             *     as the default.
+             */
+            held_wait_secs?: number;
             model?: string | null;
             /** Format: int64 */
             open_incidents: number;
@@ -12929,6 +12971,56 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_move_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveAck"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a refusal with its reason, or the code `move_pending` where the move waits for the old host */
             409: {
                 headers: {
                     [name: string]: unknown;

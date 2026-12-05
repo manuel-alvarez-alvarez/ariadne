@@ -16,6 +16,7 @@ tests:
   - crates/ariadne-daemon/tests/it/watchdog_questions.rs
   - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs
   - crates/ariadne-daemon/tests/it/watchdog_incidents.rs
+  - crates/ariadne-daemon/tests/it/watchdog_moves.rs
   - crates/ariadne-daemon/src/telemetry/retention.rs
   - crates/ariadne-daemon/src/watchdog/typed.rs
   - crates/ariadne-daemon/src/watchdog/limits.rs
@@ -81,6 +82,7 @@ spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 | 9c | Mute tool, atomic incident closure, and durable reasons | 97 and 98; `mute_location`; capture suppression belongs to 9b |
 | 10 | desktop page | 99 to 104 |
 | 11 | `doctor` check, manual and `status: current` | 105 |
+| 12 | moves off held and down hosts | 50a, 91a and the parts of 1, 3, 21, 42, 46a, 51, 52, 91, 100 and 106 that name them |
 
 ### Rules of other specs that change
 
@@ -104,7 +106,7 @@ same commit as its code. This spec does not restate those rules.
 | 009 rule 41 | 3 | An idle watchdog session is never nudged, flagged or relaunched (rule 36). |
 | 012 rule 29 | 7 | The answer route refuses a request with a session header (rule 76). |
 | 013 rule 1 | 3 | A watchdog session carries no goal, task or pull request (rule 33). |
-| 013 rule 4 | 3, 4, 5, 7, 8, 9c | A fifth seat, `Watchdog`, with the tools of rule 42. The orchestrator gains `answer_question` (task 7, rule 75). |
+| 013 rule 4 | 3, 4, 5, 7, 8, 9c, 12 | A fifth seat, `Watchdog`, with the tools of rule 42. The orchestrator gains `answer_question` (task 7, rule 75). |
 | 014 rule 2 | 2 | The tree gains `watchdog` (rules 21 to 25). |
 | 014 rule 19 | 11 | `doctor` reports the watchdog (rule 105). |
 | 014 rule 45 | 2 | `KINDS` gives the kind of each `watchdog` command (rule 25). |
@@ -123,8 +125,10 @@ same commit as its code. This spec does not restate those rules.
 | 041 rule 2 | 8 | The source adds `watchdog=v1` to the link stream (rule 85). |
 | 041 rule 3 | 8 | A link stream also sends `watchdog_post` and `watchdog_question` (rule 85). |
 | 041 rule 9 | 8 | The ring never holds the two frames (rule 90). |
+| 037 rule 135 | 12 | The watchdog also moves a task, as the actor `watchdog` (rule 50a). |
+| 037 rule 142 | 12 | The watchdog seat also has `move_task` (rule 50a). |
 
-No rule of 037 changes, and 039 gains its rule 21. A watchdog text is not a post (rule 47), and
+Only rules 135 and 142 of 037 change, and 039 gains its rule 21. A watchdog text is not a post (rule 47), and
 the watchdog acts only on its own daemon (rule 51).
 
 ## Behavior
@@ -132,10 +136,10 @@ the watchdog acts only on its own daemon (rule 51).
 ### Setting (task 2)
 
 1. Each daemon stores one watchdog setting in its own database: `enabled`,
-   `model` (`<agent>:<model>`, 011) and `effort`. A fresh database has
-   `enabled` false, and `model` and `effort` null. No other daemon reads or
-   writes it.
-2. `GET /v1/watchdog` answers `WatchdogDto`: the three settings; `state`
+   `model` (`<agent>:<model>`, 011), `effort` and `held_wait_secs` (rule
+   91a). A fresh database has `enabled` false, `model` and `effort` null, and
+   `held_wait_secs` 600. No other daemon reads or writes it.
+2. `GET /v1/watchdog` answers `WatchdogDto`: the four settings; `state`
    (`off`, `starting`, `running`, `exhausted` or `given_up`); `session_id`,
    the watchdog session or null; and `open_incidents`, the count of
    incidents that are not `closed`. The daemon publishes `watchdog_updated`
@@ -144,7 +148,7 @@ the watchdog acts only on its own daemon (rule 51).
    (rule 67), an exhaustion (rule 68) and a give-up (rule 66) among them.
    A change of `open_incidents` alone rides on `watchdog_incident` (rule
    14), and a client reads the count again.
-3. `PUT /v1/watchdog` takes `{enabled?, model?, effort?}` and changes only
+3. `PUT /v1/watchdog` takes `{enabled?, model?, effort?, held_wait_secs?}` and changes only
    the fields it holds. An omitted effort stays unchanged; a null effort
    selects the model's automatic effort. It refuses with `422`, and writes nothing:
    - `enabled: true` while the model is null, with the code
@@ -154,7 +158,9 @@ the watchdog acts only on its own daemon (rule 51).
    - an effort that the model does not list.
 
    - a model whose agent has no launch restriction of rule 32a, with the
-     code `watchdog_agent_unsupported`.
+     code `watchdog_agent_unsupported`;
+   - a `held_wait_secs` below 60 or above 86400, with the code
+     `watchdog_held_wait_invalid`.
 
    The daemon serializes the read, validation and write of each patch.
    Concurrent patches cannot store an unlisted model and effort pair.
@@ -295,7 +301,8 @@ the watchdog acts only on its own daemon (rule 51).
 
 21. `ariadne watchdog show` prints the `WatchdogDto` as a key-value block,
     and `--format json` prints it unchanged. `ariadne watchdog set` takes
-    `--on` or `--off`, `--model AGENT:MODEL` and `--effort EFFORT`. It needs
+    `--on` or `--off`, `--model AGENT:MODEL`, `--effort EFFORT` and
+    `--held-wait-secs SECS`. It needs
     one flag at least, and sends only the flags it is given. The daemon's
     refusal prints whole.
 22. `ariadne watchdog incidents [--all] [--kind KIND] [--state STATE]`
@@ -425,7 +432,8 @@ the watchdog acts only on its own daemon (rule 51).
     - task 5: `read_notes` and `write_notes`;
     - task 7: `answer_question`, `route_question` and `answer_permission`;
     - task 8: `send_to_source`;
-    - task 9c: `mute_location`.
+    - task 9c: `mute_location`;
+    - task 12: `list_hosts`, `list_models` and `move_task`.
 
     It lists no other tool. Each action tool takes an optional
     `incident_id`, which its row of rule 11 keeps.
@@ -470,6 +478,8 @@ the watchdog acts only on its own daemon (rule 51).
     | `fail_task` | `POST /v1/watchdog/tasks/{id}/fail` | `{reason}` | `200` `{id, status, step}` | `409` with the sentence of 001 rule 7 |
     | `retry_task` | `POST /v1/watchdog/tasks/{id}/retry` | `{}` | `200` `{id, status, step}` | `409` with the sentence of 001 rule 7 |
     | `cancel_task` | `POST /v1/watchdog/tasks/{id}/cancel` | `{reason}` | `200` `{id, status, step}` | `409` with the sentence of 001 rule 7 |
+    | `move_task` | `POST /v1/watchdog/tasks/{id}/move` | `{host?}` | `200` `{id, host, status, step}` | `409` with the reason of 037 rules 136 and 137, `409` `move_pending` (037 rule 139) |
+    | `list_hosts`, `list_models` | `GET /v1/hosts`, `GET /v1/models` and `GET /v1/hosts/{host}/models` | 037 | 037 | none |
     | `read_notes`, `write_notes` | `GET` and `PUT /v1/watchdog/notes` | rule 19 | rule 19 | rule 19 |
     | `answer_question` | `POST /v1/watchdog/questions/{question_id}/answer` | `{session_id, action, content}` | `204` | rule 76 |
     | `route_question` | `POST /v1/watchdog/questions/{question_id}/route` | `{session_id, to}` | `200` `IncidentDto` | `409` `no_route` with the reason of rule 74, `409` `incident_decided` |
@@ -498,16 +508,28 @@ the watchdog acts only on its own daemon (rule 51).
     moves that the orchestrator makes (001 rules 5 and 6), and it also
     fails a task that is `in_progress`. A reason starts with "The watchdog
     failed the task: " or "The watchdog cancelled the task: ".
+50a. `move_task` takes `task_id` and an optional `host`, and moves the task
+    as the actor `watchdog` by the rules of 037 rules 135 to 139. With no
+    host, the daemon places the task on the best other host (037 rule 134).
+    A `409` with the code `move_pending` is no refusal: the move waits for
+    the old host. Every other `409` is a refusal, and the task stays. The
+    watchdog session reads the hosts with `list_hosts` and their models with
+    `list_models`, as the orchestrator does (013 rule 4).
 51. The watchdog acts only on the sessions and tasks of its own daemon. A
     tool refuses a far task, a source reference and a far session (037
     rules 96 and 105), and names the host whose watchdog acts on it.
+    `move_task` is the one exception: it moves a task whose worker reference
+    this daemon holds, its own task or a source reference. It refuses a
+    worker's copy of another daemon's task with `422` `far_subject`, and
+    names the source daemon, whose watchdog moves it.
 
 ### Limits (task 4)
 
 52. The daemon counts the `done` calls of each tool on its subject, and
     refuses a call that the limit of rule 106 does not leave room for:
     - `send_to_session`, `relaunch_session` and `switch_session` count on
-      the session, `fail_task`, `retry_task` and `cancel_task` on the task,
+      the session, `fail_task`, `retry_task`, `cancel_task` and `move_task`
+      on the task,
       `send_to_source` on the task, and `raise_user_item` on the subject of
       its incident. These counts start again at each progress of the
       subject (rule 53). A subject that is not a session or a task makes no
@@ -520,8 +542,9 @@ the watchdog acts only on its own daemon (rule 51).
       counts never start again.
     - `write_notes` counts on the daemon, and `mute_location` on the
       daemon, in a window of one hour.
-    - `list_incidents`, `get_incident`, `get_task`, `get_session` and
-      `read_notes` change nothing, and have no limit.
+    - `list_incidents`, `get_incident`, `get_task`, `get_session`,
+      `read_notes`, `list_hosts` and `list_models` change nothing, and have
+      no limit.
 53. A session reports progress when its agent is heard from after the
     action (009 rule 28). A task reports progress when its status or its
     column changes by another actor than the watchdog, or when its current
@@ -795,6 +818,7 @@ the watchdog acts only on its own daemon (rule 51).
     | Kind | Subject | Opens when | Ends when |
     | --- | --- | --- | --- |
     | `host_down` | host | a configured host is not `ready` for 60 s (037 rule 4) | the host is `ready`, or is removed |
+    | `task_held_wait` | task | rule 91a | rule 91a |
     | `host_sync_failed` | host | `sync.state` is `failed` (037 rule 25) | `sync.state` is not `failed` |
     | `far_host_unreachable` | host | a far task or a source reference of the host has `host_unreachable` true (037 rule 99) | no task of the host has it |
     | `forge_rate_limited` | repository | a fetch of the requests ends `rate_limited` (035) | a fetch of the repository ends `ok` |
@@ -805,6 +829,22 @@ the watchdog acts only on its own daemon (rule 51).
     | `background_loop_failed` | `daemon`, the loop name | a pass of a loop that the daemon starts at its start ends with an error, or the loop ends | the next pass of the loop succeeds |
     | `relay_failed` | session | a relay reconnect fails (021 rule 19) | the session is live again, or is retired |
 
+91a. A task records `task_held_wait` when it waits on a held host (037 rule
+    117) for longer than `held_wait_secs` (rule 1). The wait is the task's
+    own on this daemon, or the wait that the worker of a source reference
+    reports. Only the daemon that holds the task's worker reference records
+    it, so a worker records nothing for its copy of another daemon's task.
+    The evidence is the host, the wait text, the status and the seconds of
+    the wait. The incident ends when the task no longer waits on that host:
+    it starts, moves or ends, or the hold lifts. The scheduler's full pass
+    detects it. A restart of the daemon starts each wait again.
+    The evidence of `host_down` also has `tasks`: the id, title and status
+    of each source reference on the host that has not ended.
+91b. The watchdog seat text says: on `task_held_wait`, move the task with
+    `move_task` and no host; on `host_down`, move each movable task of the
+    host the same way; on `move_pending`, leave the incident open and give
+    it to nobody; on a refusal, leave the task and raise the incident to
+    the user with the reason.
 92. `host_down` and `tunnel_down` wait 60 s before they record, so one
     forward that the backoff starts again (037 rule 12) records nothing.
     Every other kind records at its first observation.
@@ -852,7 +892,7 @@ the watchdog acts only on its own daemon (rule 51).
     with a host picker. Each read and write goes to the chosen host
     directly (`ui/AGENTS.md`).
 100. The page shows the setting: the switch, the model from the catalog of
-     that host, and the effort. A save sends only the changed fields. A
+     that host, the effort, and the held wait in seconds. A save sends only the changed fields. A
      refusal shows the daemon's message and puts the old values back.
 101. It shows the `state` and the model, and opens the console of the
      watchdog session in the session pane (015 rule 2).
@@ -889,7 +929,9 @@ the watchdog acts only on its own daemon (rule 51).
      | limit of `send_to_session` | 3 for a subject | 52 | Three texts give an agent three turns to answer before a stronger action. |
      | limit of `relaunch_session` | 3 for a subject | 52 | It is the spawn-retry budget of 009 rule 14. |
      | limit of `switch_session` | 3 for a subject | 52 | Three models cover the steps of the ladder of 009 rule 38: another agent at the same rank, a rank above and a rank below. |
-     | limit of `fail_task`, `retry_task` and `cancel_task` | 1 each for a subject | 52 | Each one ends or starts the work again. A second one with no progress is a loop. |
+     | limit of `fail_task`, `retry_task`, `cancel_task` and `move_task` | 1 each for a subject | 52 | Each one ends or starts the work again. A second one with no progress is a loop. |
+     | default of `held_wait_secs` | 600 s | 1, 91a | It is `QUIET_FLAG_SECS`: a task held as long as a stalled agent is worth a move. |
+     | bounds of `held_wait_secs` | 60 s to 86400 s | 3 | Below the 60 s settle time of a hold (037 rule 115) a short hold moves work. Above one day the incident tells nobody in time. |
      | limit of `raise_user_item` | 1 for a subject | 52 | The user needs one item for one subject. |
      | limit of `resolve_incident`, `answer_question` and `answer_permission` | 1 each for an incident | 52 | Rule 9 allows one decision, and a question or a request takes one answer. |
      | limit of `route_question` | 2 for an incident | 52 | One route to the orchestrator, then one to the user. |
@@ -920,7 +962,7 @@ Each item is stated in the rule it names.
   /v1/remote-tasks/{id}/questions/{question_id}/answer` (88).
 - Commands: `ariadne watchdog show`, `set`, `incidents`, `incident`,
   `notes`, `notes set`, `mutes`, `unmute` and `attach` (21 to 25).
-- Tools of the seat `watchdog`: rule 42. The orchestrator's
+- Tools of the seat `watchdog`: rules 42 and 50a. The orchestrator's
   `answer_question`: rule 75.
 - Events: `watchdog_updated` (2), `watchdog_incident` (14),
   `watchdog_notes_updated` (19) and `watchdog_mutes_updated` (20). The
@@ -1179,6 +1221,26 @@ Every test below exists (specs/AGENTS.md). Each group belongs to one build task.
 ### Task 11
 
 - Rule 105: `doctor/watchdog.rs::tests::the_watchdog_line_warns_and_never_fails`.
+
+### Task 12: Moves off held and down hosts
+
+- Rules 1 and 3, the key: `store.rs::the_held_wait_limit_starts_at_ten_minutes_and_changes_alone`
+  and `watchdog.rs::the_held_wait_limit_is_read_and_changed_alone`.
+- Rule 21, the key: `commands/watchdog.rs::tests::set_sends_only_the_flags_it_is_given`
+  and `crates/ariadne-cli/tests/watchdog.rs::the_held_wait_limit_is_set_alone_and_shown`.
+- Rule 42: `mcp.rs::the_watchdog_seat_is_told_its_seat_and_no_id` checks the complete tool list.
+- Rules 46a and 50a: `tools.rs::tests::a_watchdog_move_posts_its_own_route_with_the_incident`.
+- Rules 50a, 51, 52 and 106, the move: `far_tasks::watchdog::only_the_source_watchdog_moves_a_far_task`
+  proves the worker's refusal, the source's move with no host, its `done` row and the limit.
+  `watchdog/limits.rs::tests::each_fixed_number_has_its_value` proves the limit of `move_task`.
+- Rule 91a: `watchdog_moves.rs::a_task_held_past_the_limit_is_one_incident_until_it_starts`,
+  `::a_held_task_records_nothing_while_the_switch_is_off`
+  and `far_tasks::watchdog::a_task_held_on_its_worker_is_an_incident_of_the_source_until_it_moves`.
+  The kind reaches the user at its limit: `watchdog.rs::with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit`.
+  The rebuild of the kind check: `store.rs::the_held_wait_rebuild_keeps_every_incident_and_its_actions`.
+- Rule 91a, `host_down`: `far_tasks::watchdog::a_down_host_incident_names_the_tasks_on_the_host`.
+- Rule 91b: `mcp.rs::the_watchdog_seat_text_says_how_to_move_tasks`.
+- Rule 100, the key: `watchdog-page.test.tsx::shows the held wait and sends only its change`.
 
 ## Known gap
 
