@@ -110,14 +110,17 @@ pub(super) async fn create(
         .await;
     if let Err(ariadne_client::ClientError::Api { status, .. }) = &response
         && status.is_client_error()
+        // A task that moved meanwhile stays: the refusal is of its old copy.
+        && state
+            .store
+            .remove_source_reservation(&id, host, &protocol.daemon_id)
+            .await?
     {
-        state.store.remove_source_task_reference(&id).await?;
         return Err(super::tasks::far_error(host, response.unwrap_err()));
     }
     if let Ok(task) = response
         && connection.current(state)
-    {
-        state
+        && let Err(error) = state
             .store
             .cache_source_task(
                 &id,
@@ -125,12 +128,16 @@ pub(super) async fn create(
                 &serde_json::to_value(task).unwrap(),
                 true,
             )
-            .await?;
+            .await
+        // A task that moved to this daemon meanwhile has no reference.
+        && state.store.source_task_reference(&id).await?.is_some()
+    {
+        return Err(error.into());
     }
     state.notify_scheduler(&id);
     Ok((
         StatusCode::CREATED,
-        Json(project(&state.store, &state.store.get_task(&id).await?).await?),
+        Json(super::convert::task_dto_of(&state.store, state.store.get_task(&id).await?).await?),
     ))
 }
 

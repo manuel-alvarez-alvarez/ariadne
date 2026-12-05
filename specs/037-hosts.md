@@ -1236,6 +1236,8 @@ picker, the Hosts screen and one stream per host — is spec
        the task keeps its mark and takes no change. The follower of the old host asks again when the
        host answers, and finishes or ends the move by the answer. A move of a source reference
        that a daemon stop ended waits the same way.
+     A create whose send the old worker refuses after its task moved keeps the task. The
+     source removes only the unacknowledged reservation of that host and worker.
      The worker records each copy that a source revoked, by its move id, also a copy it does
      not hold yet. A create of that copy that arrives late makes no copy. A revoke that names
      another move id leaves a later copy as it is.
@@ -1317,6 +1319,7 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_revoke_for_another_worker_is_refused`,
   `::a_draft_is_revoked_when_its_first_cleanup_fails`,
   `crates/ariadne-store/tests/store.rs::a_revoked_copy_of_a_moved_task_never_gets_authorization`.
+  `task_moves.rs::a_refused_create_that_arrives_after_a_move_keeps_the_moved_task` proves the late refusal.
 - Rule 140: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
   `::a_far_task_moves_to_another_far_host`, `::an_edit_during_the_move_refuses_the_move`,
   `::a_goal_deleted_during_the_move_ends_it`.

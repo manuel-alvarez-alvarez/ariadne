@@ -320,6 +320,28 @@ impl Store {
         Ok(())
     }
 
+    /// Remove reservation `id`, which the worker `worker_id` of `host`
+    /// refused to make. Answers false, and keeps the task, where it is no
+    /// longer that unacknowledged reservation: a move took it meanwhile.
+    pub async fn remove_source_reservation(
+        &self,
+        id: &str,
+        host: &str,
+        worker_id: &str,
+    ) -> Result<bool> {
+        let goal_id: Option<String> = sqlx::query_scalar(
+            "DELETE FROM source_task_references WHERE id = ? AND host = ? AND worker_id = ? AND move_id = '' AND request IS NOT NULL AND moving IS NULL RETURNING goal_id",
+        )
+        .bind(id)
+        .bind(host)
+        .bind(worker_id)
+        .fetch_optional(self.w())
+        .await?;
+        let removed = goal_id.is_some();
+        self.publish_removed_reference(goal_id).await?;
+        Ok(removed)
+    }
+
     pub async fn remove_source_task_reference(&self, id: &str) -> Result<()> {
         let goal_id: Option<String> =
             sqlx::query_scalar("SELECT goal_id FROM source_task_references WHERE id = ?")
@@ -330,8 +352,13 @@ impl Store {
             .bind(id)
             .execute(self.w())
             .await?;
-        // The task is gone, so nothing refetches it: a client that holds it
-        // reads its goal again, or the attention list for a task of no goal.
+        self.publish_removed_reference(goal_id).await
+    }
+
+    /// The task of a removed reference is gone, so nothing refetches it: a
+    /// client that holds it reads its goal again, or the attention list for a
+    /// task of no goal.
+    async fn publish_removed_reference(&self, goal_id: Option<String>) -> Result<()> {
         match goal_id {
             Some(goal) if !goal.is_empty() => {
                 if self.get_goal(&goal).await.is_ok() {

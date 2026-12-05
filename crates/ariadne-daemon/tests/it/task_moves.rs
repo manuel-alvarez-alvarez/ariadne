@@ -10,7 +10,9 @@ use ariadne_api::stream::DomainEvent;
 use ariadne_api::tasks::{LOCAL_HOST, RevokeOutcome, RevokeRemoteTaskResponse, TaskDto};
 use ariadne_core::{Actor, TaskStatus};
 
-use crate::common::{Harness, TIMEOUT, eventually, harness, patch_json, post, post_json};
+use crate::common::{
+    Harness, TIMEOUT, eventually, eventually_some, harness, patch_json, post, post_json,
+};
 use crate::far_tasks::{
     Front, Pair, activate, back, forge_repository, go_away, goal_on, host, pair, pair_limited,
     task, task_body,
@@ -1254,4 +1256,31 @@ async fn a_task_that_moves_already_takes_no_second_move() {
         task(&p.local, &mover.id).await.host == "far2"
     })
     .await;
+}
+
+/// moved task.
+#[tokio::test]
+async fn a_refused_create_that_arrives_after_a_move_keeps_the_moved_task() {
+    let (p, goal) = setup().await;
+    let (far2, _front) = add_far2(&p).await;
+    p.front.hold_before("create remote task");
+    let create = create(&p, &goal, "Slow create", json!({"host": "far"}));
+    let moving = async {
+        let id = eventually_some(TIMEOUT, "the reservation is listed", async || {
+            let listed: Vec<TaskDto> = p.local.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+            listed.into_iter().next().map(|task| task.id)
+        })
+        .await;
+        eventually(TIMEOUT, "the create waits", async || p.front.waiting() >= 1).await;
+        moved(&p.local, &id, Some("far2")).await;
+        p.front.release();
+        id
+    };
+
+    let (created, id) = tokio::join!(create, moving);
+
+    assert_eq!(created.id, id);
+    assert_eq!(created.host, "far2");
+    assert_eq!(task(&p.local, &id).await.host, "far2");
+    assert_eq!(task(&far2, &id).await.status, TaskStatus::Pending);
 }
