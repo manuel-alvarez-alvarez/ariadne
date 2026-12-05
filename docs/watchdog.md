@@ -164,8 +164,9 @@ and the refusal names the host whose watchdog can act on it.
 
 ### Hard limits
 
-The daemon counts each call and refuses the call past its limit with the code
-`watchdog_limit`. A count of a session or a task starts again when the subject
+The daemon counts the calls that finished (`done`) and refuses a call that the
+limit leaves no room for, with the code `watchdog_limit`. A call that failed
+or was refused does not use up a count, but the daemon records it. A count of a session or a task starts again when the subject
 makes progress (the agent is heard from, or another actor moves the task).
 
 | Action | Limit |
@@ -195,8 +196,12 @@ Other limits:
 - The switch, the model and the effort.
 - Each incident that the watchdog does not settle in time. The daemon is the
   backstop: when the deadline of an incident passes with no decision, it goes to
-  you as an attention item. The deadline is 10 minutes, and 2 minutes for a
-  permission request. This holds while the switch is on, also when the
+  you. The deadline is 10 minutes, and 2 minutes for a permission request.
+  Most incidents become one attention item. A question, a permission request
+  and a session error raise no new item: the item of today stands for them. A
+  permission request goes to the console as a question, and the other two
+  reach you as the item that the daemon raised before the watchdog existed.
+  This holds while the switch is on, also when the
   watchdog session is down. With the switch off, the daemon records no
   incident, so no backstop runs.
 - A question that the watchdog raised, a permission request that it gave back,
