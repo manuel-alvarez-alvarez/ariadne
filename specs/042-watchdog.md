@@ -1147,8 +1147,6 @@ Every test below exists (specs/AGENTS.md). Each group belongs to one build task.
 - Rule 96, concurrent release: `ariadne-store/src/watchdog.rs::delivery_release_tests::a_refused_delivery_cannot_release_another_attempts_claim`.
 - Rules 37 and 94, enablement during cleanup: `ariadne-store/src/watchdog.rs::switch_off_cleanup_tests::stale_switch_off_cleanup_preserves_incidents_observed_after_enable`.
   `watchdog_session.rs::a_new_session_gets_the_notes_and_open_incidents` proves startup delivery.
-  `watchdog_session.rs::a_stale_switch_off_pass_keeps_a_new_incident_for_the_first_prompt`
-  proves both for a scheduler pass that read the switch before the user enabled it.
 - Rule 96: `watchdog_session.rs::generic_delivery_keeps_a_reopened_location_out_of_the_next_prompt`,
   `ariadne-store/src/watchdog.rs::generic_log_tests::log_closure_uses_delivery_or_undelivered_user_raise_time`,
   `::an_expired_location_hold_allows_a_new_claim`,
