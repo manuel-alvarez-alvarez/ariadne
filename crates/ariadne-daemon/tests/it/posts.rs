@@ -313,26 +313,3 @@ async fn a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused() {
         "{message}"
     );
 }
-
-#[tokio::test]
-async fn no_post_reaches_the_watchdog_session() {
-    let h = harness().await;
-    let cast = h.active_cast().await;
-    let sender = h.agent_session(&cast, "develop").await;
-    h.store
-        .update_watchdog_setting(Some(true), Some("stub:test-model"), None)
-        .await
-        .unwrap();
-    let watchdog = h
-        .launcher
-        .spawn_watchdog_session(ariadne_store::AgentPin {
-            model: "stub:test-model".into(),
-            effort: None,
-        })
-        .await
-        .unwrap();
-    let reason = refusal(&h, &posts_uri(&cast), &sender.id, "watchdog").await;
-    assert!(reason.contains("staffs no column watchdog"), "{reason}");
-    let row = h.store.get_session(&watchdog.id).await.unwrap();
-    assert!(row.task_id.is_none());
-}

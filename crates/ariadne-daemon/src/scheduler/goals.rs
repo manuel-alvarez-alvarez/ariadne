@@ -427,9 +427,6 @@ impl super::Scheduler {
             self.goal_done.remove(&goal.id);
             self.launcher.acp.clear_goal_done_open(&goal.id);
         }
-        if self.store.watchdog_setting().await?.enabled && !every_task_done(tasks) {
-            return Ok(());
-        }
         // A failed task that waits for an automatic retry is not news: the
         // orchestrator has its notice (009 rule 50).
         let mut waiting = std::collections::HashSet::new();

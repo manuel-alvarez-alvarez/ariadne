@@ -97,9 +97,6 @@ pub(super) struct UpdateTaskReq {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct TaskId {
-    pub incident_id: Option<String>,
-    pub reason: Option<String>,
-
     /// Task id, as `list_tasks` gives it.
     pub task_id: String,
 }
@@ -112,15 +109,11 @@ pub(super) struct MoveTaskReq {
     /// A host `name` from `list_hosts`, or `local`. Omit it to let the
     /// daemon pick the best other host.
     pub host: Option<String>,
-    /// The watchdog's incident that the move acts on.
-    pub incident_id: Option<String>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct SwitchSessionReq {
-    pub incident_id: Option<String>,
-
     /// The session to switch, the `session_id` beside an agent on `get_task`.
     pub session_id: String,
     /// What to run it on, `<agent>:<model>`, from `list_models`. A model is
@@ -144,9 +137,6 @@ pub(super) struct ListModelsReq {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct FailTaskReq {
-    pub incident_id: Option<String>,
-    pub task_id: Option<String>,
-
     /// Why you cannot do the task as written.
     pub reason: String,
 }
@@ -419,251 +409,8 @@ fn goal_ack(goal: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"id": goal["id"], "status": goal["status"]})
 }
 
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-struct ReadSessionReq {
-    session_id: String,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct IncidentId {
-    incident_id: String,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct ResolveIncident {
-    incident_id: String,
-    disposition: String,
-    note: String,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct RaiseIncident {
-    incident_id: String,
-    summary: String,
-    required_action: String,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct SendSession {
-    session_id: String,
-    body: String,
-    incident_id: Option<String>,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct MuteLocation {
-    location: String,
-    reason: String,
-    incident_id: Option<String>,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct SendSource {
-    task_id: String,
-    body: String,
-    incident_id: Option<String>,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct RelaunchSession {
-    session_id: String,
-    incident_id: Option<String>,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct ListIncidents {
-    state: Option<String>,
-    kind: Option<String>,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct WriteNotes {
-    body: String,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct AnswerQuestion {
-    session_id: String,
-    question_id: String,
-    action: String,
-    content: Option<serde_json::Map<String, serde_json::Value>>,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct RouteQuestion {
-    session_id: String,
-    question_id: String,
-    to: String,
-}
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct AnswerPermission {
-    session_id: String,
-    decision: String,
-}
-
 #[tool_router(vis = "pub(super)")]
 impl AriadneMcp {
-    #[tool(description = "Read the watchdog notes.")]
-    async fn read_notes(&self) -> Result<CallToolResult, McpError> {
-        json_result(self.get::<serde_json::Value>("/v1/watchdog/notes").await?)
-    }
-
-    #[tool(description = "Replace the watchdog notes with the supplied body.")]
-    async fn write_notes(
-        &self,
-        Parameters(req): Parameters<WriteNotes>,
-    ) -> Result<CallToolResult, McpError> {
-        let value: serde_json::Value = self
-            .client
-            .put_json("/v1/watchdog/notes", &serde_json::json!({"body": req.body}))
-            .await
-            .map_err(super::to_mcp_err)?;
-        json_result(value)
-    }
-    #[tool(
-        description = "Answer an open question. The orchestrator can answer only a question routed to its session."
-    )]
-    async fn answer_question(
-        &self,
-        Parameters(req): Parameters<AnswerQuestion>,
-    ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/watchdog/questions/{}/answer", req.question_id);
-        let body = serde_json::json!({"session_id":req.session_id,"action":req.action,"content":req.content});
-        self.client
-            .send_no_content(http::Method::POST, &path, Some(&body))
-            .await
-            .map_err(to_mcp_err)?;
-        json_result(serde_json::json!({"answered":true}))
-    }
-    #[tool(description = "Route an open question to user or orchestrator.")]
-    async fn route_question(
-        &self,
-        Parameters(req): Parameters<RouteQuestion>,
-    ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/watchdog/questions/{}/route", req.question_id);
-        let body = serde_json::json!({"session_id":req.session_id,"to":req.to});
-        json_result(self.post(&path, &body).await?)
-    }
-    #[tool(
-        description = "Answer a scored permission request with allow, deny or raise. Allow only a call that the task needs."
-    )]
-    async fn answer_permission(
-        &self,
-        Parameters(req): Parameters<AnswerPermission>,
-    ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/watchdog/permissions/{}/answer", req.session_id);
-        let body = serde_json::json!({"decision":req.decision});
-        json_result(self.post(&path, &body).await?)
-    }
-
-    #[tool(
-        description = "List watchdog incidents. Omit state for rows that are not closed. Use all for every row."
-    )]
-    async fn list_incidents(
-        &self,
-        Parameters(req): Parameters<ListIncidents>,
-    ) -> Result<CallToolResult, McpError> {
-        let mut path = String::from("/v1/watchdog/incidents?");
-        if let Some(state) = req.state {
-            path.push_str(&format!("state={}&", state));
-        }
-        if let Some(kind) = req.kind {
-            path.push_str(&format!("kind={}", kind));
-        }
-        json_result(self.get::<serde_json::Value>(&path).await?)
-    }
-    #[tool(description = "Read one incident and its action record.")]
-    async fn get_incident(
-        &self,
-        Parameters(req): Parameters<IncidentId>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(
-            self.get::<serde_json::Value>(&format!("/v1/watchdog/incidents/{}", req.incident_id))
-                .await?,
-        )
-    }
-    #[tool(description = "Decide an incident as handled or dismissed. Supply the reason in note.")]
-    async fn resolve_incident(
-        &self,
-        Parameters(req): Parameters<ResolveIncident>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(
-            self.post(
-                &format!("/v1/watchdog/incidents/{}/resolve", req.incident_id),
-                &serde_json::json!({"disposition":req.disposition,"note":req.note}),
-            )
-            .await?,
-        )
-    }
-    #[tool(
-        description = "Raise one incident to the user. Supply a summary and the required action."
-    )]
-    async fn raise_user_item(
-        &self,
-        Parameters(req): Parameters<RaiseIncident>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(
-            self.post(
-                &format!("/v1/watchdog/incidents/{}/raise", req.incident_id),
-                &serde_json::json!({"summary":req.summary,"required_action":req.required_action}),
-            )
-            .await?,
-        )
-    }
-    #[tool(description = "Send text to a live local session. The recipient cannot reply.")]
-    async fn send_to_session(
-        &self,
-        Parameters(req): Parameters<SendSession>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(
-            self.post(
-                &format!("/v1/watchdog/sessions/{}/send", req.session_id),
-                &serde_json::json!({"body":req.body,"incident_id":req.incident_id}),
-            )
-            .await?,
-        )
-    }
-    #[tool(
-        description = "Send text to the orchestrator of the source goal of a task of this host. The recipient cannot reply."
-    )]
-    async fn send_to_source(
-        &self,
-        Parameters(req): Parameters<SendSource>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(
-            self.post(
-                "/v1/watchdog/source-posts",
-                &serde_json::json!({"task_id":req.task_id,"body":req.body,"incident_id":req.incident_id}),
-            )
-            .await?,
-        )
-    }
-    #[tool(
-        description = "Mute a log incident location until the user clears it. Supply the location and a reason."
-    )]
-    async fn mute_location(
-        &self,
-        Parameters(req): Parameters<MuteLocation>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(self.post("/v1/watchdog/mutes", &serde_json::json!({"location":req.location,"reason":req.reason,"incident_id":req.incident_id})).await?)
-    }
-    #[tool(description = "Relaunch a local session on its conversation. Its work must be active.")]
-    async fn relaunch_session(
-        &self,
-        Parameters(req): Parameters<RelaunchSession>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(
-            self.post(
-                &format!("/v1/watchdog/sessions/{}/relaunch", req.session_id),
-                &serde_json::json!({"incident_id":req.incident_id}),
-            )
-            .await?,
-        )
-    }
-    #[tool(
-        description = "Read one session by session_id. The result gives its identity, state, attention, context window and bounded last turn text."
-    )]
-    async fn get_session(
-        &self,
-        Parameters(req): Parameters<ReadSessionReq>,
-    ) -> Result<CallToolResult, McpError> {
-        json_result(
-            self.get::<serde_json::Value>(&format!("/v1/watchdog/sessions/{}", req.session_id))
-                .await?,
-        )
-    }
-
     #[tool(
         description = "Read one task: its title, description, status, column, branch, dependencies, `pr_url` and `reason`. Each agent gives its `id`, column, model, skills and `session_id`. `goal_steps` gives each column's ranks and gate. Omit `task_id` for your own task."
     )]
@@ -671,12 +418,6 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<TaskIdOpt>,
     ) -> Result<CallToolResult, McpError> {
-        if self.seat == super::McpSeat::Watchdog {
-            return json_result(
-                self.get::<serde_json::Value>(&self.task_path(req.task_id, "")?)
-                    .await?,
-            );
-        }
         self.task_with_steps(req.task_id).await
     }
 
@@ -879,17 +620,7 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<TaskId>,
     ) -> Result<CallToolResult, McpError> {
-        let path = if self.seat == super::McpSeat::Watchdog {
-            format!("/v1/watchdog/tasks/{}/retry", req.task_id)
-        } else {
-            format!("/v1/tasks/{}/retry", req.task_id)
-        };
-        if self.seat == super::McpSeat::Watchdog {
-            return json_result(
-                self.post(&path, &serde_json::json!({"incident_id":req.incident_id}))
-                    .await?,
-            );
-        }
+        let path = format!("/v1/tasks/{}/retry", req.task_id);
         let task = self.post(&path, &serde_json::json!({})).await?;
         json_result(task_ack(&task))
     }
@@ -901,17 +632,10 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<MoveTaskReq>,
     ) -> Result<CallToolResult, McpError> {
-        let task = if self.seat == super::McpSeat::Watchdog {
-            self.post(
-                &format!("/v1/watchdog/tasks/{}/move", path_segment(&req.task_id)),
-                &serde_json::json!({"host": req.host, "incident_id": req.incident_id}),
-            )
-            .await?
-        } else {
-            let path = format!("/v1/tasks/{}/move", path_segment(&req.task_id));
-            self.post(&path, &MoveTaskRequest { host: req.host })
-                .await?
-        };
+        let path = format!("/v1/tasks/{}/move", path_segment(&req.task_id));
+        let task = self
+            .post(&path, &MoveTaskRequest { host: req.host })
+            .await?;
         json_result(serde_json::json!({
             "id": task["id"],
             "host": task["host"],
@@ -926,20 +650,7 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<TaskId>,
     ) -> Result<CallToolResult, McpError> {
-        let path = if self.seat == super::McpSeat::Watchdog {
-            format!("/v1/watchdog/tasks/{}/cancel", req.task_id)
-        } else {
-            format!("/v1/tasks/{}/cancel", req.task_id)
-        };
-        if self.seat == super::McpSeat::Watchdog {
-            return json_result(
-                self.post(
-                    &path,
-                    &serde_json::json!({"incident_id":req.incident_id,"reason":req.reason}),
-                )
-                .await?,
-            );
-        }
+        let path = format!("/v1/tasks/{}/cancel", req.task_id);
         let task = self.post(&path, &serde_json::json!({})).await?;
         json_result(task_ack(&task))
     }
@@ -957,9 +668,6 @@ impl AriadneMcp {
                  `list_models`",
                 None,
             ));
-        }
-        if self.seat == super::McpSeat::Watchdog {
-            return json_result(self.post(&format!("/v1/watchdog/sessions/{}/switch", req.session_id), &serde_json::json!({"model":req.model,"effort":req.effort,"incident_id":req.incident_id})).await?);
         }
         let path = format!("/v1/sessions/{}/switch", req.session_id);
         json_result(
@@ -1001,18 +709,6 @@ impl AriadneMcp {
                 "fail_task needs a reason: it is all the user is told about the task",
                 None,
             ));
-        }
-        if self.seat == super::McpSeat::Watchdog {
-            let id = req
-                .task_id
-                .ok_or_else(|| McpError::invalid_params("Supply task_id.", None))?;
-            return json_result(
-                self.post(
-                    &format!("/v1/watchdog/tasks/{id}/fail"),
-                    &serde_json::json!({"reason":reason,"incident_id":req.incident_id}),
-                )
-                .await?,
-            );
         }
         let task = self
             .transition(TaskStatus::Failed, Some(reason.to_string()))
@@ -1700,7 +1396,6 @@ mod tests {
         let (endpoint, _seen) = recording_daemon().await;
         let err = orchestrator_at(&endpoint)
             .switch_session(Parameters(SwitchSessionReq {
-                incident_id: None,
                 session_id: "01SESSION2".into(),
                 model: "default".into(),
                 effort: None,
@@ -1711,11 +1406,7 @@ mod tests {
 
         let (endpoint, _seen) = recording_daemon().await;
         let err = agent_at(&endpoint)
-            .fail_task(Parameters(FailTaskReq {
-                incident_id: None,
-                task_id: None,
-                reason: "".into(),
-            }))
+            .fail_task(Parameters(FailTaskReq { reason: "".into() }))
             .await
             .expect_err("a failure with no reason");
         texts.push(("fail_task's refusal", err.message.to_string()));
@@ -2051,39 +1742,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn the_watchdog_read_tools_call_their_routes() {
-        let (endpoint, seen) =
-            recording_daemon_answering(r#"{"id":"subject","goal_id":"goal"}"#).await;
-        let mut mcp = server_at(
-            McpSeat::Watchdog,
-            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
-        );
-        mcp.goal_id = None;
-        mcp.task_id = None;
-        mcp.get_task(Parameters(TaskIdOpt {
-            task_id: Some("subject".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.get_session(Parameters(ReadSessionReq {
-            session_id: "session".into(),
-        }))
-        .await
-        .unwrap();
-        assert!(
-            mcp.get_task(Parameters(TaskIdOpt { task_id: None }))
-                .await
-                .is_err()
-        );
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 2);
-        assert_eq!(seen[0].method, "GET");
-        assert_eq!(seen[0].path, "/v1/tasks/subject");
-        assert_eq!(seen[1].method, "GET");
-        assert_eq!(seen[1].path, "/v1/watchdog/sessions/session");
-    }
-
     /// Giving a task up moves it to `failed` with the reason on it, which is
     /// all the user is ever told; a reason with nothing in it is refused here
     /// rather than recorded, since a failed task saying nothing says nothing.
@@ -2095,8 +1753,6 @@ mod tests {
             Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
         );
         mcp.fail_task(Parameters(FailTaskReq {
-            incident_id: None,
-            task_id: None,
             reason: "the crate it names was deleted upstream".into(),
         }))
         .await
@@ -2121,8 +1777,6 @@ mod tests {
             );
             let err = mcp
                 .fail_task(Parameters(FailTaskReq {
-                    incident_id: None,
-                    task_id: None,
                     reason: empty.into(),
                 }))
                 .await
@@ -2644,7 +2298,6 @@ mod tests {
         let (endpoint, seen) = recording_daemon().await;
         orchestrator_at(&endpoint)
             .switch_session(Parameters(SwitchSessionReq {
-                incident_id: None,
                 session_id: "01SESSION2".into(),
                 model: "codex-acp:gpt-5.6-sol".into(),
                 effort: Some("high".into()),
@@ -2671,7 +2324,6 @@ mod tests {
         let (endpoint, seen) = recording_daemon().await;
         let err = orchestrator_at(&endpoint)
             .switch_session(Parameters(SwitchSessionReq {
-                incident_id: None,
                 session_id: "01SESSION2".into(),
                 model: "default".into(),
                 effort: None,
@@ -2791,7 +2443,6 @@ mod tests {
             .move_task(Parameters(MoveTaskReq {
                 task_id: "t1".into(),
                 host: Some("far".into()),
-                incident_id: None,
             }))
             .await
             .expect("move the task");
@@ -2800,40 +2451,6 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
             serde_json::json!({"host": "far"})
-        );
-        let ContentBlock::Text(text) = &answered.content[0] else {
-            panic!("the move came back as something other than text");
-        };
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&text.text).expect("json"),
-            serde_json::json!({"id": "t1", "host": "far", "status": "pending"})
-        );
-    }
-
-    /// The watchdog's `move_task` posts to its own route with the incident,
-    /// and no host lets the daemon place the task (042).
-    #[tokio::test]
-    async fn a_watchdog_move_posts_its_own_route_with_the_incident() {
-        let (endpoint, seen) = recording_daemon_answering(
-            r#"{"id": "t1", "host": "far", "status": "pending", "step": null}"#,
-        )
-        .await;
-        let answered = server_at(
-            McpSeat::Watchdog,
-            Client::resolve(Some(&endpoint), None).with_session("watchdog"),
-        )
-        .move_task(Parameters(MoveTaskReq {
-            task_id: "t1".into(),
-            host: None,
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .expect("move the task");
-        let seen = seen.lock().expect("lock");
-        assert_eq!(seen[0].path, "/v1/watchdog/tasks/t1/move");
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
-            serde_json::json!({"host": null, "incident_id": "incident"})
         );
         let ContentBlock::Text(text) = &answered.content[0] else {
             panic!("the move came back as something other than text");
@@ -3115,8 +2732,6 @@ mod tests {
         assert_eq!(text_of(failed_step).await, ACK);
         let failed_task = agent
             .fail_task(Parameters(FailTaskReq {
-                incident_id: None,
-                task_id: None,
                 reason: "Cannot.".into(),
             }))
             .await
@@ -3126,8 +2741,6 @@ mod tests {
         let orchestrator = orchestrator_at(&endpoint);
         let retried = orchestrator
             .retry_task(Parameters(TaskId {
-                incident_id: None,
-                reason: None,
                 task_id: "01TASK".into(),
             }))
             .await
@@ -3135,8 +2748,6 @@ mod tests {
         assert_eq!(text_of(retried).await, ACK);
         let cancelled = orchestrator
             .cancel_task(Parameters(TaskId {
-                incident_id: None,
-                reason: None,
                 task_id: "01TASK".into(),
             }))
             .await
@@ -3167,166 +2778,6 @@ mod tests {
         assert_eq!(
             text_of(completed).await,
             r#"{"id":"01GOAL","status":"completed"}"#
-        );
-    }
-    #[tokio::test]
-    async fn the_notes_tools_read_and_replace_the_body() {
-        let (endpoint, seen) = recording_daemon().await;
-        let mcp = server_at(
-            McpSeat::Watchdog,
-            Client::resolve(Some(&endpoint), None).with_session("watchdog"),
-        );
-        mcp.read_notes().await.unwrap();
-        mcp.write_notes(Parameters(WriteNotes {
-            body: "Remember".into(),
-        }))
-        .await
-        .unwrap();
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen[0].method, "GET");
-        assert_eq!(seen[0].path, "/v1/watchdog/notes");
-        assert_eq!(seen[1].method, "PUT");
-        assert_eq!(seen[1].path, "/v1/watchdog/notes");
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(),
-            serde_json::json!({"body":"Remember"})
-        );
-    }
-
-    #[tokio::test]
-    async fn each_watchdog_tool_calls_its_route() {
-        let (endpoint, seen) = recording_daemon().await;
-        let mcp = server_at(
-            McpSeat::Watchdog,
-            Client::resolve(Some(&endpoint), None).with_session("watchdog"),
-        );
-        mcp.list_incidents(Parameters(ListIncidents {
-            state: None,
-            kind: None,
-        }))
-        .await
-        .unwrap();
-        mcp.get_incident(Parameters(IncidentId {
-            incident_id: "incident".into(),
-        }))
-        .await
-        .unwrap();
-        mcp.resolve_incident(Parameters(ResolveIncident {
-            incident_id: "incident".into(),
-            disposition: "handled".into(),
-            note: "Done".into(),
-        }))
-        .await
-        .unwrap();
-        mcp.raise_user_item(Parameters(RaiseIncident {
-            incident_id: "incident".into(),
-            summary: "Read".into(),
-            required_action: "Check".into(),
-        }))
-        .await
-        .unwrap();
-        mcp.send_to_session(Parameters(SendSession {
-            session_id: "session".into(),
-            body: "Continue".into(),
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.send_to_source(Parameters(SendSource {
-            task_id: "task".into(),
-            body: "Continue".into(),
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.relaunch_session(Parameters(RelaunchSession {
-            session_id: "session".into(),
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.switch_session(Parameters(SwitchSessionReq {
-            session_id: "session".into(),
-            model: "stub:model".into(),
-            effort: None,
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.fail_task(Parameters(FailTaskReq {
-            task_id: Some("task".into()),
-            reason: "Stop".into(),
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.retry_task(Parameters(TaskId {
-            task_id: "task".into(),
-            reason: None,
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.cancel_task(Parameters(TaskId {
-            task_id: "task".into(),
-            reason: Some("Stop".into()),
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        mcp.answer_question(Parameters(AnswerQuestion {
-            session_id: "session".into(),
-            question_id: "question".into(),
-            action: "decline".into(),
-            content: None,
-        }))
-        .await
-        .unwrap();
-        mcp.route_question(Parameters(RouteQuestion {
-            session_id: "session".into(),
-            question_id: "question".into(),
-            to: "orchestrator".into(),
-        }))
-        .await
-        .unwrap();
-        mcp.answer_permission(Parameters(AnswerPermission {
-            session_id: "session".into(),
-            decision: "deny".into(),
-        }))
-        .await
-        .unwrap();
-        mcp.mute_location(Parameters(MuteLocation {
-            location: "source.rs:7".into(),
-            reason: "noise".into(),
-            incident_id: Some("incident".into()),
-        }))
-        .await
-        .unwrap();
-        let seen = seen.lock().unwrap();
-        let paths: Vec<_> = seen.iter().map(|r| r.path.as_str()).collect();
-        assert_eq!(
-            paths,
-            [
-                "/v1/watchdog/incidents?",
-                "/v1/watchdog/incidents/incident",
-                "/v1/watchdog/incidents/incident/resolve",
-                "/v1/watchdog/incidents/incident/raise",
-                "/v1/watchdog/sessions/session/send",
-                "/v1/watchdog/source-posts",
-                "/v1/watchdog/sessions/session/relaunch",
-                "/v1/watchdog/sessions/session/switch",
-                "/v1/watchdog/tasks/task/fail",
-                "/v1/watchdog/tasks/task/retry",
-                "/v1/watchdog/tasks/task/cancel",
-                "/v1/watchdog/questions/question/answer",
-                "/v1/watchdog/questions/question/route",
-                "/v1/watchdog/permissions/session/answer",
-                "/v1/watchdog/mutes"
-            ]
-        );
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&seen[4].body).unwrap()["incident_id"],
-            "incident"
         );
     }
 }

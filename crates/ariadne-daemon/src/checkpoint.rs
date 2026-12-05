@@ -16,37 +16,24 @@ use ariadne_store::Store;
 
 /// Start folding the log back in, every `every`, until the daemon ends.
 pub fn start(store: Store, every: Duration) {
-    tokio::spawn(crate::watchdog::typed::guard(
-        store.clone(),
-        "checkpoint",
-        async move {
-            let mut tick = tokio::time::interval(every);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // The first tick is immediate and there is nothing to fold in yet.
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The first tick is immediate and there is nothing to fold in yet.
+        tick.tick().await;
+        loop {
             tick.tick().await;
-            loop {
-                tick.tick().await;
-                checkpoint_tick(&store).await;
-            }
-        },
-    ));
+            checkpoint_tick(&store).await;
+        }
+    });
 }
 
 async fn checkpoint_tick(store: &Store) {
-    let result = store.checkpoint().await;
-    crate::watchdog::typed::background(
-        store,
-        "checkpoint",
-        result.as_ref().err().map(ToString::to_string),
-    )
-    .await;
-    match result {
+    match store.checkpoint().await {
         Ok(()) => debug!(store = "daemon", "folded the write-ahead log back in"),
         // Readers held it, or the store is closing. Either way the next one
         // folds in what this one could not, so it is said once and not raised.
-        Err(error) => {
-            warn!(incident="background_loop_failed", store = "daemon", %error, "could not fold the write-ahead log back in")
-        }
+        Err(error) => warn!(store = "daemon", %error, "could not fold the write-ahead log back in"),
     }
 }
 

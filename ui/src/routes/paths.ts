@@ -112,7 +112,6 @@ export const paths = {
   agents: () => "/agents",
   hosts: () => "/hosts",
   permissions: () => "/permissions",
-  watchdog: () => "/watchdog",
   repositories: () => "/repositories",
   dashboards: () => "/dashboards",
   /**

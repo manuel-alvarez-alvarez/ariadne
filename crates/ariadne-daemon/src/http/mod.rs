@@ -42,10 +42,6 @@ mod stream;
 mod tasks;
 mod terminal;
 mod trajectory;
-mod watchdog;
-mod watchdog_actions;
-mod watchdog_questions;
-mod watchdog_sessions;
 mod workflows;
 
 use std::sync::Arc;
@@ -172,10 +168,6 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
-        watchdog_actions::mute,watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,watchdog_actions::move_task,
-        watchdog_sessions::get,
-        watchdog_questions::answer, watchdog_questions::route, watchdog_questions::permission,
-        watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
         health,
         config::status, config::apply, config::digest,
         version,
@@ -227,7 +219,7 @@ impl AppState {
     ),
     components(schemas(
         ariadne_api::stream::DomainEvent, ariadne_api::stream::ResyncDto,
-        ariadne_api::stream::HeartbeatDto, ariadne_api::stream::LinkDto, ariadne_api::messages::SourcePostDto, ariadne_api::messages::RemoteAnswerRequest,
+        ariadne_api::stream::HeartbeatDto, ariadne_api::stream::LinkDto, ariadne_api::messages::SourcePostDto,
         ariadne_api::fleet::FleetStateDto, ariadne_api::fleet::FleetSourceDto, ariadne_api::fleet::FleetHostDto,
         ariadne_api::fleet::FleetGoalDto, ariadne_api::fleet::FleetTaskDto, ariadne_api::fleet::ReceivedFleetStateDto,
         ariadne_api::fleet::FleetStatesResponse,
@@ -448,71 +440,6 @@ pub fn router(state: AppState) -> Router {
             "/v1/permissions/ai",
             get(permissions::get).put(permissions::update),
         )
-        .route(
-            "/v1/watchdog/incidents/{id}/resolve",
-            post(watchdog_actions::resolve),
-        )
-        .route(
-            "/v1/watchdog/incidents/{id}/raise",
-            post(watchdog_actions::raise),
-        )
-        .route(
-            "/v1/watchdog/sessions/{id}/send",
-            post(watchdog_actions::send),
-        )
-        .route(
-            "/v1/watchdog/source-posts",
-            post(watchdog_actions::send_to_source),
-        )
-        .route(
-            "/v1/watchdog/sessions/{id}/relaunch",
-            post(watchdog_actions::relaunch),
-        )
-        .route(
-            "/v1/watchdog/sessions/{id}/switch",
-            post(watchdog_actions::switch),
-        )
-        .route("/v1/watchdog/tasks/{id}/fail", post(watchdog_actions::fail))
-        .route(
-            "/v1/watchdog/tasks/{id}/retry",
-            post(watchdog_actions::retry),
-        )
-        .route(
-            "/v1/watchdog/tasks/{id}/cancel",
-            post(watchdog_actions::cancel),
-        )
-        .route(
-            "/v1/watchdog/tasks/{id}/move",
-            post(watchdog_actions::move_task),
-        )
-        .route(
-            "/v1/watchdog/permissions/{session_id}/answer",
-            post(watchdog_questions::permission),
-        )
-        .route(
-            "/v1/watchdog/questions/{question_id}/answer",
-            post(watchdog_questions::answer),
-        )
-        .route(
-            "/v1/watchdog/questions/{question_id}/route",
-            post(watchdog_questions::route),
-        )
-        .route("/v1/watchdog/sessions/{id}", get(watchdog_sessions::get))
-        .route("/v1/watchdog", get(watchdog::get).put(watchdog::update))
-        .route("/v1/watchdog/incidents", get(watchdog::incidents))
-        .route("/v1/watchdog/incidents/{id}", get(watchdog::incident))
-        .route(
-            "/v1/watchdog/notes",
-            get(watchdog::notes).put(watchdog::write_notes),
-        )
-        .route(
-            "/v1/watchdog/mutes",
-            get(watchdog::mutes).post(watchdog_actions::mute),
-        )
-        .route(
-            "/v1/watchdog/mutes/{id}",
-            axum::routing::delete(watchdog::unmute),
-        )
         .route("/v1/permissions/ai/refresh", post(permissions::refresh))
         .route(
             "/v1/permissions/learned",
@@ -560,10 +487,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/tasks/{id}/move", post(moves::move_task))
         .route("/v1/tasks/{id}/posts", post(posts::post_to_session))
         .route("/v1/remote-tasks/{id}/posts", post(posts::post_from_source))
-        .route(
-            "/v1/remote-tasks/{id}/questions/{question_id}/answer",
-            post(watchdog_questions::answer_from_source),
-        )
         .route("/v1/tasks/{id}/diff", get(channel::diff))
         .route("/v1/tasks/{id}/step/complete", post(steps::complete))
         .route("/v1/tasks/{id}/step/fail", post(steps::fail))
@@ -639,12 +562,9 @@ pub fn router(state: AppState) -> Router {
             state.closing.clone(),
             end_streams_on_close,
         ))
-        .with_state(state.clone())
+        .with_state(state)
         .layer(compression())
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            record_request_duration,
-        ))
+        .layer(middleware::from_fn(record_request_duration))
 }
 
 /// The answer of a request that accepts `gzip`: a JSON body of 1 KiB or
@@ -735,11 +655,7 @@ where
 
 /// Measure normal HTTP routes after routing selected their template. Long
 /// streams and telemetry ingestion are intentionally not request metrics.
-async fn record_request_duration(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Response {
+async fn record_request_duration(request: Request, next: Next) -> Response {
     let started = Instant::now();
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
@@ -748,27 +664,6 @@ async fn record_request_duration(
         .get::<MatchedPath>()
         .map(|route| route.as_str().to_string());
     let response = next.run(request).await;
-    if response.status() == axum::http::StatusCode::INTERNAL_SERVER_ERROR
-        && path.starts_with("/v1/watchdog")
-    {
-        state
-            .store
-            .watchdog_incident_code_error(Some(format!("Watchdog request failed: {path}")));
-    } else if response.status() == axum::http::StatusCode::INTERNAL_SERVER_ERROR {
-        let route = matched.as_deref().unwrap_or(&path);
-        tracing::error!(
-            incident = "api_internal_error",
-            route,
-            "HTTP internal error"
-        );
-        crate::watchdog::typed::observation(
-            &state.store,
-            "api_internal_error",
-            serde_json::json!({"type":"location","id":route,"label":route}),
-            Some(serde_json::json!({"status":500,"method":method,"route":route})),
-        )
-        .await;
-    }
     let excluded = matches!(path.as_str(), "/v1/events/stream" | "/v1/logs/stream")
         || path.contains("/trajectory/stream")
         || path.contains("/console/terminal")

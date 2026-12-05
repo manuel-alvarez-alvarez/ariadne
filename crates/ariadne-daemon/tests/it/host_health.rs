@@ -22,14 +22,14 @@ use axum::response::IntoResponse;
 use serde_json::json;
 use tokio::sync::broadcast::Receiver;
 
-/// The checks of these tests: a host gives up after `RUNS_OUT`, and a ready
-/// host is checked ten times in that while.
+/// A host starts within `RUNS_OUT` and stops answering within `RUNS_OUT / 2`.
+/// A ready host is checked ten times in the silence window.
 fn timeouts() -> Timeouts {
     Timeouts {
         host_connect: RUNS_OUT,
-        host_unanswered: RUNS_OUT,
-        host_check: RUNS_OUT / 10,
-        ssh_retry: RUNS_OUT,
+        host_unanswered: RUNS_OUT / 2,
+        host_check: RUNS_OUT / 20,
+        ssh_retry: RUNS_OUT / 2,
         ..Timeouts::default()
     }
 }

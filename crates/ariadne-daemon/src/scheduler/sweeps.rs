@@ -43,25 +43,15 @@ impl super::Scheduler {
     /// Returns how many sessions came out of it still alive, or `None` if the
     /// store could not be listed.
     pub(super) async fn liveness_sweep(&mut self) -> Option<usize> {
-        let result = self
+        let Ok(live) = self
             .store
             .list_sessions(SessionFilter {
                 live_only: true,
                 ..Default::default()
             })
-            .await;
-        crate::watchdog::typed::background(
-            &self.store,
-            "scheduler_liveness",
-            result.as_ref().err().map(ToString::to_string),
-        )
-        .await;
-        let live = match result {
-            Ok(live) => live,
-            Err(error) => {
-                tracing::warn!(incident="background_loop_failed", %error, "liveness sweep failed");
-                return None;
-            }
+            .await
+        else {
+            return None;
         };
         let mut alive = 0;
         for session in live {
@@ -90,19 +80,10 @@ impl super::Scheduler {
             .await;
         if attention::work_is_active(&self.store, session).await {
             warn!(session = %session.id, seat = ?session.seat, "agent disconnected with work still active");
-            if session.seat() != Some(ariadne_core::Seat::Watchdog)
-                && self.store.watchdog_setting().await.is_ok_and(|s| s.enabled)
-            {
-                let _ = self.store.observe_watchdog_incident("session_disconnected",
-                    &serde_json::json!({"type":"session","id":session.id,"label":session.model}),
-                    &format!("session_disconnected:{}",session.id),
-                    &serde_json::json!({"seat":session.seat,"task_id":session.task_id})).await;
-            } else {
-                let _ = self
-                    .store
-                    .set_session_attention(&session.id, AttentionReason::Disconnected)
-                    .await;
-            }
+            let _ = self
+                .store
+                .set_session_attention(&session.id, AttentionReason::Disconnected)
+                .await;
         }
     }
 

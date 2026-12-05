@@ -48,8 +48,3 @@ it("leads nowhere from the outside-sessions screen the merge dropped", async () 
 
   expect(await screen.findByText("Nothing here")).toBeDefined()
 })
-
-it("mounts the watchdog screen at #/watchdog", async () => {
-  await open("/watchdog")
-  expect(await screen.findByRole("heading", { name: "Watchdog", level: 1 })).toBeDefined()
-})

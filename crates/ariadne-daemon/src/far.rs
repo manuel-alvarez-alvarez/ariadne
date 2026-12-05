@@ -599,12 +599,12 @@ impl Follower<'_> {
             None => return Lost::Left,
             Some(Ok(stream)) => stream,
             Some(Err(error)) => {
-                warn!(incident="far_host_unreachable", host = self.host, %error, "cannot open the event stream of the host");
+                warn!(host = self.host, %error, "cannot open the event stream of the host");
                 return Lost::Stream;
             }
         };
         if let Err(error) = self.refresh().await {
-            warn!(incident="far_host_unreachable", host = self.host, %error, "cannot read the far tasks of the host");
+            warn!(host = self.host, %error, "cannot read the far tasks of the host");
             return Lost::Stream;
         }
         let mut retry = self.dispatch_all().await;
@@ -633,12 +633,12 @@ impl Follower<'_> {
                 frame = stream.next() => match frame {
                     Some(Ok(frame)) => {
                         if let Err(error) = self.on_frame(frame).await {
-                            warn!(incident="far_host_unreachable", host = self.host, %error, "cannot read the far tasks of the host");
+                            warn!(host = self.host, %error, "cannot read the far tasks of the host");
                             return Lost::Stream;
                         }
                     }
                     Some(Err(error)) => {
-                        warn!(incident="far_host_unreachable", host = self.host, %error, "the event stream of the host broke");
+                        warn!(host = self.host, %error, "the event stream of the host broke");
                         return Lost::Stream;
                     }
                     None => return Lost::Stream,
@@ -1482,7 +1482,7 @@ impl Follower<'_> {
     /// the answer. `only` narrows it to one task. Answers whether a move still
     /// waits.
     pub(crate) async fn settle_moves(&self, only: Option<&str>) -> Result<bool, Unsent> {
-        use crate::http::moves::{Settled, finish_watchdog_move, revoke_for_move, settle};
+        use crate::http::moves::{Settled, revoke_for_move, settle};
         let store = &self.ctx.store;
         let moves: Vec<_> = store
             .waiting_source_moves(self.host)
@@ -1508,18 +1508,7 @@ impl Follower<'_> {
                 .fenced(revoke_for_move(&self.client, &protocol, &reference))
                 .await
                 .ok_or(Unsent::Left)?;
-            let settled = settle(store, &reference, revoke).await;
-            let refusal = match &settled {
-                Ok(Settled::Moved { .. }) => Some(None),
-                Ok(Settled::Ended(reason)) => Some(Some(reason.as_str())),
-                _ => None,
-            };
-            if let Some(refusal) = refusal
-                && let Err(error) = finish_watchdog_move(store, &reference, refusal).await
-            {
-                warn!(host = self.host, task = %reference.id, error = %error.body.error.message, "cannot end the watchdog call of a move");
-            }
-            match settled {
+            match settle(store, &reference, revoke).await {
                 Ok(Settled::Moved { task, .. }) => {
                     info!(host = self.host, task = %task.id, "finished a move that waited for the host");
                     self.ctx.wake(&task.id);

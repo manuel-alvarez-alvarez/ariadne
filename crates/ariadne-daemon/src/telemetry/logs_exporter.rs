@@ -27,7 +27,6 @@ pub(super) struct StoreLogExporter {
     stream: LogStream,
     /// Set once by `set_resource`, before the first export.
     service: Mutex<Option<String>>,
-    pub(super) incidents: std::sync::Arc<Mutex<Option<tokio::sync::mpsc::Sender<NewLogRecord>>>>,
 }
 
 impl StoreLogExporter {
@@ -36,7 +35,6 @@ impl StoreLogExporter {
             store,
             stream,
             service: Mutex::new(None),
-            incidents: Default::default(),
         }
     }
 
@@ -109,40 +107,6 @@ impl LogExporter for StoreLogExporter {
             return Ok(());
         }
 
-        if let Some(sender) = self
-            .incidents
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            for record in &records {
-                if record
-                    .severity_number
-                    .is_some_and(|level| (13..=24).contains(&level))
-                    && !record
-                        .attributes
-                        .as_object()
-                        .is_some_and(|attrs| attrs.contains_key("incident"))
-                    && !record
-                        .target
-                        .as_deref()
-                        .is_some_and(|target| target.starts_with("ariadne_daemon::watchdog"))
-                    && let Err(tokio::sync::mpsc::error::TrySendError::Full(_)) =
-                        sender.try_send(record.clone())
-                {
-                    opentelemetry::global::meter("ariadne")
-                        .u64_counter("ariadne.watchdog.dropped")
-                        .build()
-                        .add(1, &[opentelemetry::KeyValue::new("kind", "log")]);
-                }
-            }
-        }
-        for record in &mut records {
-            if let Some(attrs) = record.attributes.as_object_mut() {
-                attrs.remove("ariadne.internal.file");
-                attrs.remove("ariadne.internal.line");
-            }
-        }
         let store = self.store.clone();
         let written = super::export(store.write_logs(&records))?;
 

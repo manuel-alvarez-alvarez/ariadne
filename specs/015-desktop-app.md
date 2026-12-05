@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -3024,21 +3024,7 @@ content blocks that are not text.
      `ui/src/features/sessions/trajectory/console-keys.test.tsx::opens an image at full size and closes it with Escape`,
      `ui/src/features/sessions/trajectory/console-keys.browser.test.tsx::keeps the scroll place when an image opens at full size and closes`).
 
-128. The Watchdog page reads the chosen host's setting, incidents, notes and
-     mutes. Empty lists say so. Incident details show loading and error states.
-     It opens that host's session console and follows a renewed session.
-     A host change closes that console. If the previous setting has not
-     loaded, it closes the session panel because its identity is unknown.
-     Closed incidents load on request. Each row shows its ID and age.
-     A successful notes save keeps edits made while that save was pending.
-     Watchdog events refresh that host's views. Incident attention links open
-     the matching incident. The sidebar, palette and `G W` chord open the page
-     (`ui/src/features/watchdog/watchdog-page.test.tsx`,
-     `ui/src/features/watchdog/watchdog-page.browser.test.tsx`,
-     `ui/src/events/watchdog.test.ts`,
-     `ui/src/features/goals/attention-watchdog.test.tsx`,
-     `ui/src/routes/router.test.tsx`,
-     `ui/src/hooks/use-global-shortcuts.test.tsx`).
+128. Removed with the watchdog; the number is not reused.
 129. Move to host. The task card, the task row and the task panel each have a
      button "More task actions" whose menu has the item "Move to host"
      (`ui/src/features/tasks/move-task.tsx`). On the card and the row the
@@ -3073,10 +3059,6 @@ content blocks that are not text.
   `::follows host_updated of a named host in its open picker`,
   `::drops a host of a named host from its open picker on host_deleted` and
   `::says a failed read of a named host's hosts, and reads them again on Retry`.
-- Rule 128: `ui/src/features/watchdog/watchdog-page.test.tsx`,
-  `ui/src/features/watchdog/watchdog-page.browser.test.tsx`,
-  `ui/src/events/watchdog.test.ts`, and
-  `ui/src/features/goals/attention-watchdog.test.tsx`.
 
 - Rule 81a: `release-updates.test.tsx::notifies at startup and installs a tagged release only after a click`
   `::checks a named SSH host through the connected daemon`, and

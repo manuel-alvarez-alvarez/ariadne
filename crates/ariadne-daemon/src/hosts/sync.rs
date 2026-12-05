@@ -581,7 +581,7 @@ impl Pushes {
     }
 
     fn fail(&mut self, pusher: &Pusher<'_>, push: Push, error: String) {
-        warn!(incident="host_sync_failed", host = %pusher.inner.cfg.hosts[pusher.index].0, %error, "host sync failed");
+        warn!(host = %pusher.inner.cfg.hosts[pusher.index].0, %error, "host sync failed");
         self.supersede(&push);
         self.failed.push((push, error));
     }

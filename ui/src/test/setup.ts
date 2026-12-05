@@ -77,6 +77,319 @@ if (typeof window !== "undefined") {
     }) as MediaQueryList
 }
 
+// `sonner` is inlined so `vi.resetModules()` reloads its toast store per file,
+// which also re-runs its top-level `__insertCSS` and appends another `<style>`
+// tag to `document.head`. Because the jsdom window outlives the file
+// (`isolate: false`), those stylesheets otherwise accumulate across every file
+// in the worker and make jsdom's CSS selector matching progressively slower.
+if (typeof document !== "undefined") {
+  for (const style of document.head.querySelectorAll("style")) style.remove()
+}
+
+// jsdom runs a full CSS cascade over its built-in UA stylesheet and any
+// injected `<style>` tags on every `getComputedStyle` call (`css-tree` +
+// `@asamuzakjp/dom-selector`), which `@testing-library/dom` (`*ByRole`) and
+// `@floating-ui` call across the entire tree even though unit tests load no
+// app CSS (`test.css: false`). When no non-sonner stylesheets are attached and
+// no pseudo-element is queried, resolve directly from inline styles and
+// standard initial values, falling back to jsdom's own implementation whenever
+// a test adds its own stylesheet.
+const sonnerStyle = Symbol.for("ariadne.test.sonnerStyle")
+type SonnerStyleNode = Element & { [sonnerStyle]?: string }
+function isInjectedSonnerStyle(owner: Element | ProcessingInstruction | null): boolean {
+  if (owner?.nodeName !== "STYLE") return false
+  const injected = (owner as SonnerStyleNode)[sonnerStyle]
+  return (
+    typeof injected === "string" &&
+    owner.childNodes.length === 1 &&
+    owner.firstChild?.nodeValue === injected
+  )
+}
+function invalidateSonnerStyle(sheet: unknown) {
+  if (!(sheet instanceof window.CSSStyleSheet)) return
+  const owner = sheet.ownerNode as SonnerStyleNode | null
+  if (owner && sonnerStyle in owner) {
+    delete owner[sonnerStyle]
+  }
+}
+function hasCustomStylesheets(): boolean {
+  if (document.adoptedStyleSheets && document.adoptedStyleSheets.length > 0) return true
+  const sheets = document.styleSheets
+  for (let index = 0; index < sheets.length; index += 1) {
+    if (!isInjectedSonnerStyle(sheets[index]?.ownerNode ?? null)) return true
+  }
+  return false
+}
+const fastComputedStyle = Symbol.for("ariadne.test.fastComputedStyle")
+type FastStyleWindow = Window & { [fastComputedStyle]?: boolean }
+const HIDDEN_TAGS = new Set([
+  "HEAD",
+  "LINK",
+  "META",
+  "NOSCRIPT",
+  "SCRIPT",
+  "STYLE",
+  "TEMPLATE",
+  "TITLE",
+])
+const BLOCK_TAGS = new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "BODY",
+  "DD",
+  "DETAILS",
+  "DIALOG",
+  "DIV",
+  "DL",
+  "DT",
+  "FIELDSET",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "FORM",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "HGROUP",
+  "HR",
+  "HTML",
+  "LEGEND",
+  "MAIN",
+  "MENU",
+  "NAV",
+  "OL",
+  "P",
+  "PRE",
+  "SEARCH",
+  "SECTION",
+  "SUMMARY",
+  "UL",
+])
+const SPECIAL_DISPLAY: Record<string, string> = {
+  LI: "list-item",
+  TABLE: "table",
+  THEAD: "table-header-group",
+  TBODY: "table-row-group",
+  TFOOT: "table-footer-group",
+  TR: "table-row",
+  TD: "table-cell",
+  TH: "table-cell",
+  CAPTION: "table-caption",
+}
+function defaultDisplayOf(element: Element): string {
+  if (element.hasAttribute("hidden")) return "none"
+  const tag = element.tagName
+  if (HIDDEN_TAGS.has(tag)) return "none"
+  if (BLOCK_TAGS.has(tag)) return "block"
+  return SPECIAL_DISPLAY[tag] ?? "inline"
+}
+const STYLE_DEFAULTS: Record<string, string> = {
+  display: "block",
+  visibility: "visible",
+  opacity: "1",
+  position: "static",
+  pointerEvents: "auto",
+  "pointer-events": "auto",
+  fontSize: "16px",
+  "font-size": "16px",
+  overflow: "visible",
+  overflowX: "visible",
+  "overflow-x": "visible",
+  overflowY: "visible",
+  "overflow-y": "visible",
+  direction: "ltr",
+  boxSizing: "content-box",
+  "box-sizing": "content-box",
+  transform: "none",
+  filter: "none",
+  backdropFilter: "none",
+  "backdrop-filter": "none",
+  perspective: "none",
+  contain: "none",
+  willChange: "auto",
+  "will-change": "auto",
+  transitionDuration: "0s",
+  "transition-duration": "0s",
+  animationDuration: "0s",
+  "animation-duration": "0s",
+  borderTopWidth: "0px",
+  "border-top-width": "0px",
+  borderRightWidth: "0px",
+  "border-right-width": "0px",
+  borderBottomWidth: "0px",
+  "border-bottom-width": "0px",
+  borderLeftWidth: "0px",
+  "border-left-width": "0px",
+}
+const CSS_WIDE_KEYWORDS = new Set(["inherit", "initial", "unset", "revert", "revert-layer"])
+function isCssWideKeyword(value: string): boolean {
+  return CSS_WIDE_KEYWORDS.has(value.trim().toLowerCase())
+}
+function inheritedVisibility(element: Element, fallback: () => string): string {
+  for (let cur: Element | null = element; cur; cur = cur.parentElement) {
+    const value = (cur as HTMLElement).style?.visibility
+    if (!value) continue
+    const normalized = value.trim().toLowerCase()
+    if (normalized === "inherit" || normalized === "unset") continue
+    if (normalized === "initial") return "visible"
+    if (CSS_WIDE_KEYWORDS.has(normalized)) return fallback()
+    return value
+  }
+  return "visible"
+}
+if (typeof window !== "undefined" && !(fastComputedStyle in window)) {
+  ;(window as FastStyleWindow)[fastComputedStyle] = true
+  const sheetProto = window.CSSStyleSheet?.prototype
+  if (sheetProto) {
+    for (const method of [
+      "insertRule",
+      "deleteRule",
+      "replace",
+      "replaceSync",
+      "addRule",
+      "removeRule",
+    ] as const) {
+      const descriptor = Object.getOwnPropertyDescriptor(sheetProto, method)
+      if (typeof descriptor?.value !== "function") continue
+      const original = descriptor.value as (...args: unknown[]) => unknown
+      Object.defineProperty(sheetProto, method, {
+        ...descriptor,
+        value(this: CSSStyleSheet, ...args: unknown[]) {
+          invalidateSonnerStyle(this)
+          return original.apply(this, args)
+        },
+      })
+    }
+    for (const prop of ["cssRules", "rules"] as const) {
+      const descriptor = Object.getOwnPropertyDescriptor(sheetProto, prop)
+      if (typeof descriptor?.get !== "function") continue
+      const getter = descriptor.get
+      Object.defineProperty(sheetProto, prop, {
+        ...descriptor,
+        get(this: CSSStyleSheet) {
+          invalidateSonnerStyle(this)
+          return getter.call(this)
+        },
+      })
+    }
+  }
+  const nativeGetComputedStyle = window.getComputedStyle.bind(window)
+  const readOnlyStyleTarget = Object.create(
+    window.CSSStyleDeclaration.prototype,
+  ) as CSSStyleDeclaration
+  const readOnlyError = (target: string) =>
+    new window.DOMException(`${target} can not be modified.`, "NoModificationAllowedError")
+  const fastGetComputedStyle = (
+    element: Element,
+    pseudoElt?: string | null,
+  ): CSSStyleDeclaration => {
+    if (
+      pseudoElt ||
+      hasCustomStylesheets() ||
+      !(element instanceof Element) ||
+      !(element as HTMLElement).style
+    ) {
+      return nativeGetComputedStyle(element, pseudoElt)
+    }
+    const style = (element as HTMLElement).style
+    let nativeStyle: CSSStyleDeclaration | undefined
+    const getNative = () => {
+      nativeStyle ??= nativeGetComputedStyle(element)
+      return nativeStyle
+    }
+    const resolveProp = (prop: string): string => {
+      if (prop === "display") {
+        const inlineDisplay = style.display
+        if (inlineDisplay) {
+          return isCssWideKeyword(inlineDisplay) ? getNative().display : inlineDisplay
+        }
+        return defaultDisplayOf(element)
+      }
+      if (prop === "visibility") {
+        return inheritedVisibility(element, () => getNative().visibility)
+      }
+      const direct = style.getPropertyValue(prop)
+      if (direct) {
+        return isCssWideKeyword(direct) ? getNative().getPropertyValue(prop) : direct
+      }
+      const camel = (style as unknown as Record<string, unknown>)[prop]
+      if (typeof camel === "string" && camel !== "") {
+        if (isCssWideKeyword(camel)) {
+          const resolved = (getNative() as unknown as Record<string, unknown>)[prop]
+          return typeof resolved === "string" ? resolved : ""
+        }
+        return camel
+      }
+      return STYLE_DEFAULTS[prop] ?? ""
+    }
+    let overrides: Record<PropertyKey, unknown> | undefined
+    return new Proxy(readOnlyStyleTarget, {
+      get(target, prop) {
+        if (overrides && prop in overrides) return overrides[prop]
+        if (prop === "getPropertyValue") return (name: string) => resolveProp(name)
+        if (prop === "getPropertyPriority") return () => ""
+        if (prop === "setProperty") {
+          return (name: string) => {
+            throw readOnlyError(`Property ${name}`)
+          }
+        }
+        if (prop === "removeProperty") {
+          return (name: string) => {
+            throw readOnlyError(`Property ${name}`)
+          }
+        }
+        if (prop === "item") return (index: number) => style.item(index)
+        if (prop === "cssText") return ""
+        if (prop === "parentRule") return null
+        if (prop === "length") return style.length
+        if (prop === Symbol.iterator) {
+          return function* () {
+            for (let index = 0; index < style.length; index += 1) {
+              yield style.item(index)
+            }
+          }
+        }
+        if (typeof prop === "string") {
+          if (prop === "display" || prop === "visibility" || prop in STYLE_DEFAULTS) {
+            return resolveProp(prop)
+          }
+          if (prop in Object.prototype) return Reflect.get(target, prop, target)
+          if (/^\d+$/.test(prop)) return style.item(Number(prop))
+          if (prop in style) return resolveProp(prop)
+          return undefined
+        }
+        return Reflect.get(target, prop, target)
+      },
+      set(_target, prop, value) {
+        if (prop === "cssText") throw readOnlyError("cssText")
+        overrides ??= Object.create(null) as Record<PropertyKey, unknown>
+        overrides[prop] = value
+        return true
+      },
+      defineProperty() {
+        return false
+      },
+      deleteProperty() {
+        return false
+      },
+      setPrototypeOf() {
+        return false
+      },
+    })
+  }
+  window.getComputedStyle = fastGetComputedStyle
+  globalThis.getComputedStyle = fastGetComputedStyle
+  if (document.defaultView && document.defaultView !== window) {
+    document.defaultView.getComputedStyle = fastGetComputedStyle
+  }
+}
+
 // A `popstate` listener belongs to the router that added it. The window outlives
 // the test file (`isolate: false`), and a data router from a finished test —
 // `createBrowserRouter` never removes its own — would answer the next file's

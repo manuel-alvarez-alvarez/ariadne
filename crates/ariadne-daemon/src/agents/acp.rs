@@ -21,9 +21,7 @@ use super::{SpawnCtx, SpawnPlan, base_env};
 
 /// Plan a fresh spawn: a new agent session, briefed with the initial prompt.
 pub fn plan_spawn(ctx: &SpawnCtx) -> Result<SpawnPlan> {
-    let prompt = (!(ctx.seat == ariadne_core::Seat::Watchdog && ctx.initial_prompt.is_empty()))
-        .then_some(ctx.initial_prompt.as_str());
-    plan(ctx, None, prompt)
+    plan(ctx, None, Some(&ctx.initial_prompt))
 }
 
 /// Plan a resume of the agent session `internal_id`, with `instruction` as

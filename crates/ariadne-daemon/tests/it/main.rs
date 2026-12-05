@@ -104,15 +104,3 @@ mod placement;
 mod acp_recovery;
 
 mod standalone_tasks;
-
-mod watchdog;
-mod watchdog_actions;
-mod watchdog_chat;
-mod watchdog_policy;
-mod watchdog_questions;
-mod watchdog_read;
-mod watchdog_recovery;
-mod watchdog_session;
-
-mod watchdog_incidents;
-mod watchdog_moves;

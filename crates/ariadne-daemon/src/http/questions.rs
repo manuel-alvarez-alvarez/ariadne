@@ -3,7 +3,7 @@
 
 use ariadne_api::sessions::{AnswerQuestionRequest, QuestionDto};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 
 use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
@@ -36,14 +36,8 @@ pub(crate) async fn list(
 pub(crate) async fn answer(
     State(state): State<AppState>,
     Path((id, question_id)): Path<(String, String)>,
-    headers: HeaderMap,
     Json(request): Json<AnswerQuestionRequest>,
 ) -> ApiResult<StatusCode> {
-    if headers.contains_key(ariadne_api::SESSION_HEADER) {
-        return Err(ApiError::forbidden(
-            "Only the user can answer through this route.",
-        ));
-    }
     take_answer(&state, &id, &question_id, &request).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -56,7 +50,6 @@ pub(super) async fn take_answer(
     request: &AnswerQuestionRequest,
 ) -> ApiResult<()> {
     state.store.get_session(id).await?;
-    let _answer_guard = state.launcher.acp.question_answer_guard(id).await;
     if let Some(problem) = answer_problem(request) {
         return Err(ApiError::bad_request(problem));
     }

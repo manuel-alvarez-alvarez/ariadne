@@ -9,10 +9,6 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
-    /// A short reconnect records no host or tunnel incident (042 rule 92).
-    pub watchdog_infrastructure_wait: Duration,
-    /// Maximum watchdog ownership of a permission request (042).
-    pub watchdog_permission: Duration,
     /// How long a stopping daemon lets its open requests finish once its
     /// listeners are closed and its event streams ended (016). A connection
     /// still open then is left behind.
@@ -217,13 +213,16 @@ pub struct Timeouts {
     /// (`crate::telemetry`) on its own schedule. Under the full suite's load
     /// on every core at once, that took longer than the generic test wait.
     pub telemetry_pipeline_patience: Duration,
+    /// How long a unit test may wait for another test process to build the
+    /// shared template database (`crate::test_store`). Not a pace the
+    /// runtime keeps. A wait that runs out opens a freshly migrated store
+    /// instead, so the test still runs, only slower.
+    pub template_store_patience: Duration,
 }
 
 impl Default for Timeouts {
     fn default() -> Self {
         Self {
-            watchdog_infrastructure_wait: Duration::from_secs(60),
-            watchdog_permission: Duration::from_secs(120),
             shutdown_drain: Duration::from_secs(10),
             cancel_grace: Duration::from_secs(5),
             turn_end_grace: Duration::from_secs(30),
@@ -277,6 +276,7 @@ impl Default for Timeouts {
                 Duration::from_secs(60 * 60),
             ],
             telemetry_pipeline_patience: Duration::from_secs(120),
+            template_store_patience: Duration::from_secs(30),
         }
     }
 }

@@ -16,12 +16,10 @@ mod auto_retry;
 pub(crate) mod auto_switch;
 mod coalesce;
 pub(crate) mod goals;
-mod incidents;
 mod pull_requests;
 mod quiet;
 mod sweeps;
 mod tasks;
-mod watchdog;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -45,8 +43,6 @@ use quiet::Quiet;
 pub enum SchedEvent {
     /// A task's status, reviews or deps changed.
     TaskChanged(String),
-    /// A bounded watchdog relaunch refunds the task launch budget.
-    WatchdogRelaunch(String),
     /// A goal was created, finalized or cancelled.
     GoalChanged(String),
     /// An agent session reported activity.
@@ -103,13 +99,6 @@ pub const START_GRACE_SECS: i64 = 30;
 /// Spawn attempts before the daemon stops trying: per task, after which it is
 /// failed, and per goal, after which its orchestrator is left alone.
 pub const SPAWN_RETRY_BUDGET: u32 = 3;
-/// Renew the idle watchdog before its conversation exhausts its window (042).
-const WATCHDOG_RENEW_CONTEXT_PERCENT: i64 = 70;
-/// Fallback for an agent that reports no context window size (042).
-const WATCHDOG_RENEW_TURNS: usize = 100;
-/// Notes writes permitted per watchdog in one hour (042).
-pub(crate) const WATCHDOG_NOTES_WRITES: i64 = 30;
-pub(crate) const WATCHDOG_NOTES_WINDOW_SECS: i64 = 3600;
 /// A process-wide descriptor shortage cannot clear between adjacent scheduler
 /// wakes. Leave time for another task to end before spending another attempt.
 const DESCRIPTOR_RETRY: Duration = Duration::from_secs(30);
@@ -172,8 +161,6 @@ pub(crate) struct Scheduler {
     /// The earliest time a task may retry after the process ran out of file
     /// descriptors.
     spawn_retry_at: HashMap<String, tokio::time::Instant>,
-    /// The targets of each shared loop whose last pass failed.
-    loop_failures: LoopFailures,
     /// The launch each seat's last death on arrival was already counted for,
     /// keyed like the map above and holding the `launch_id` that died: an
     /// agent that came up and was never heard from is counted once, not once
@@ -191,11 +178,6 @@ pub(crate) struct Scheduler {
     /// What the quiet-clock watchdog has done about each session it has had
     /// to act on, by session id (in memory like the map above).
     quiet: HashMap<String, Quiet>,
-    /// Each task that waits on a held host, with that host and the moment
-    /// the sweep first saw the wait (042 `task_held_wait`). In memory: a
-    /// restart starts each wait again.
-    held_waits: HashMap<String, (String, Instant)>,
-    watchdog_state: Option<(String, Option<String>)>,
     /// What each goal's orchestrator was last told its tasks needed, by goal
     /// id, so a situation that has not changed is not sent to it every tick.
     /// In memory like the maps below: a daemon that restarts over a failed
@@ -260,12 +242,9 @@ pub fn start(
         launcher,
         spawn_failures: HashMap::new(),
         spawn_retry_at: HashMap::new(),
-        loop_failures: LoopFailures::default(),
         dead_launch: HashMap::new(),
         refunded_launch: HashMap::new(),
         quiet: HashMap::new(),
-        held_waits: HashMap::new(),
-        watchdog_state: None,
         goal_told: HashMap::new(),
         goal_held: HashMap::new(),
         goal_done: HashMap::new(),
@@ -279,54 +258,49 @@ pub fn start(
         sleep: SleepInhibitor::new(),
         prevent_sleep,
     };
-    tokio::spawn(crate::watchdog::typed::guard(
-        scheduler.store.clone(),
-        "scheduler",
-        async move {
-            let mut tick = tokio::time::interval(timeouts.full_reconcile);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // An agent reports far more often than its task changes, so its wakes
-            // are folded per session rather than acted on one by one.
-            let mut wakes = Coalesced::new(timeouts.session_wake);
-            scheduler.reconcile_watchdog().await;
-            loop {
-                tokio::select! {
-                    event = rx.recv() => {
-                        let Some(event) = event else { break }; // daemon shutting down
-                        scheduler.handle(event, &mut wakes).await;
-                        // Then what the channel already holds, and no more. A
-                        // burst that queued behind a slow pass is folded whole
-                        // into the window that pass opened, before that window
-                        // may end: taken one event per turn of this loop, the
-                        // window could end with the rest of the burst still in
-                        // the channel — a loop held off the CPU for longer than
-                        // the window, under exactly the load the folding is
-                        // for — and the wakes behind it would cost a pass of
-                        // their own. Bounded by what was queued when the batch
-                        // began, so a stream of wakes that never pauses still
-                        // lets every window end, right below, and the tick
-                        // come round, at the select above.
-                        for _ in 0..rx.len() {
-                            match rx.try_recv() {
-                                Ok(event) => scheduler.handle(event, &mut wakes).await,
-                                Err(_) => break,
-                            }
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(timeouts.full_reconcile);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // An agent reports far more often than its task changes, so its wakes
+        // are folded per session rather than acted on one by one.
+        let mut wakes = Coalesced::new(timeouts.session_wake);
+        loop {
+            tokio::select! {
+                event = rx.recv() => {
+                    let Some(event) = event else { break }; // daemon shutting down
+                    scheduler.handle(event, &mut wakes).await;
+                    // Then what the channel already holds, and no more. A
+                    // burst that queued behind a slow pass is folded whole
+                    // into the window that pass opened, before that window
+                    // may end: taken one event per turn of this loop, the
+                    // window could end with the rest of the burst still in
+                    // the channel — a loop held off the CPU for longer than
+                    // the window, under exactly the load the folding is
+                    // for — and the wakes behind it would cost a pass of
+                    // their own. Bounded by what was queued when the batch
+                    // began, so a stream of wakes that never pauses still
+                    // lets every window end, right below, and the tick
+                    // come round, at the select above.
+                    for _ in 0..rx.len() {
+                        match rx.try_recv() {
+                            Ok(event) => scheduler.handle(event, &mut wakes).await,
+                            Err(_) => break,
                         }
-                        scheduler.settle_due(&mut wakes).await;
                     }
-                    _ = window_end(wakes.next_window_end()) => scheduler.settle_due(&mut wakes).await,
-                    // The host's hold started or lifted (037): what it holds
-                    // says why at once, and what it held starts at once.
-                    Ok(()) = held.changed() => scheduler.reconcile_all().await,
-                    _ = tick.tick() => {
-                        let started = Instant::now();
-                        scheduler.reconcile_all().await;
-                        crate::metrics::record_scheduler_tick(started.elapsed().as_secs_f64());
-                    }
+                    scheduler.settle_due(&mut wakes).await;
+                }
+                _ = window_end(wakes.next_window_end()) => scheduler.settle_due(&mut wakes).await,
+                // The host's hold started or lifted (037): what it holds
+                // says why at once, and what it held starts at once.
+                Ok(()) = held.changed() => scheduler.reconcile_all().await,
+                _ = tick.tick() => {
+                    let started = Instant::now();
+                    scheduler.reconcile_all().await;
+                    crate::metrics::record_scheduler_tick(started.elapsed().as_secs_f64());
                 }
             }
-        },
-    ));
+        }
+    });
     tx
 }
 
@@ -334,9 +308,6 @@ impl Scheduler {
     /// One event off the channel, acted on.
     async fn handle(&mut self, event: SchedEvent, wakes: &mut Coalesced) {
         match event {
-            SchedEvent::WatchdogRelaunch(id) => {
-                self.spawn_failures.remove(&id);
-            }
             SchedEvent::TaskChanged(id) => self.reconcile(Target::Task(&id)).await,
             SchedEvent::GoalChanged(id) => self.reconcile(Target::Goal(&id)).await,
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
@@ -479,12 +450,6 @@ impl Scheduler {
             Target::Goal(id) => self.reconcile_goal(id).await.err(),
             Target::Task(id) => self.reconcile_task(id).await.err(),
         };
-        let (name, id) = match target {
-            Target::Goal(id) => ("scheduler_goals", id),
-            Target::Task(id) => ("scheduler_tasks", id),
-        };
-        self.loop_pass(name, id, failed.as_ref().map(|error| format!("{error:#}")))
-            .await;
         let Some(e) = failed else {
             if let Target::Task(id) = target {
                 self.spawn_retry_at.remove(id);
@@ -493,10 +458,10 @@ impl Scheduler {
         };
         match target {
             Target::Goal(id) => {
-                warn!(incident="background_loop_failed", goal = %id, error = %format!("{e:#}"), "goal reconciliation failed")
+                warn!(goal = %id, error = %format!("{e:#}"), "goal reconciliation failed")
             }
             Target::Task(id) => {
-                warn!(incident="background_loop_failed", task = %id, error = %format!("{e:#}"), "task reconciliation failed");
+                warn!(task = %id, error = %format!("{e:#}"), "task reconciliation failed");
                 let cost = cost_of(&e, out_of_descriptors());
                 let exhausted = match cost.attempt {
                     Some(reason) => self.record_spawn_failure(id, reason).await,
@@ -551,59 +516,24 @@ impl Scheduler {
         if let Some(live) = self.liveness_sweep().await {
             self.sleep.set_active(self.prevent_sleep && live > 0);
         }
-        if let Err(error) = self.store.maintain_watchdog_incidents().await {
-            tracing::warn!(target:"ariadne_daemon::watchdog", %error,"cannot maintain watchdog incidents");
-            self.store
-                .watchdog_incident_code_error(Some(error.to_string()));
-        }
-        if let Err(error) = self.watchdog_failure_sweep().await {
-            tracing::warn!(%error, "cannot sweep watchdog failures");
-        }
-        if let Err(error) = self.held_wait_sweep(now).await {
-            tracing::warn!(%error, "cannot sweep held waits");
-        }
         self.exhausted_sweep().await;
         self.auto_retry_sweep().await;
-        self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;
         self.reconcile_entities().await;
         self.reconcile_pull_requests_at(now).await;
         self.stale_attention_sweep().await;
-        crate::watchdog::typed::background(&self.store, "scheduler", None).await;
         let _ = crate::attention::collect(&self.store, &self.launcher).await;
-    }
-
-    /// One pass of a shared loop over one target. The loop's incident
-    /// closes only when no target of the loop still fails (042 rule 91).
-    async fn loop_pass(&mut self, name: &'static str, id: &str, error: Option<String>) {
-        if self.loop_failures.pass(name, id, error.is_some()) {
-            crate::watchdog::typed::background(&self.store, name, error).await;
-        }
-    }
-
-    /// Forget the failed targets a complete sweep of the loop no longer
-    /// reaches, and close the loop's incident when none is left.
-    async fn loop_swept(&mut self, name: &'static str, swept: &HashSet<String>) {
-        if self.loop_failures.swept(name, swept) {
-            crate::watchdog::typed::background(&self.store, name, None).await;
-        }
     }
 
     /// Every goal, and every task of the active ones, reconciled in turn.
     async fn reconcile_entities(&mut self) {
-        let mut swept_tasks = HashSet::new();
-        let mut tasks_complete = true;
         match self.store.tasks_without_local_goals().await {
             Ok(tasks) => {
                 for task in tasks {
-                    swept_tasks.insert(task.id.clone());
                     self.reconcile(Target::Task(&task.id)).await;
                 }
             }
-            Err(error) => {
-                tasks_complete = false;
-                warn!(%error, "reconcile: listing tasks without local goals failed")
-            }
+            Err(error) => warn!(%error, "reconcile: listing tasks without local goals failed"),
         }
         let goals = match self.store.list_goals(&[]).await {
             Ok(goals) => goals,
@@ -612,7 +542,6 @@ impl Scheduler {
                 return;
             }
         };
-        let swept_goals = goals.iter().map(|goal| goal.id.clone()).collect();
         for goal in goals {
             self.reconcile(Target::Goal(&goal.id)).await;
             if goal.status() == GoalStatus::Active {
@@ -626,7 +555,6 @@ impl Scheduler {
                 {
                     Ok(tasks) => tasks,
                     Err(e) => {
-                        tasks_complete = false;
                         warn!(goal = %goal.id, error = %e, "reconcile: listing tasks failed");
                         continue;
                     }
@@ -648,15 +576,10 @@ impl Scheduler {
                     .collect();
                 for task in tasks {
                     if !task.status().is_terminal() || live_task_ids.contains(&task.id) {
-                        swept_tasks.insert(task.id.clone());
                         self.reconcile(Target::Task(&task.id)).await;
                     }
                 }
             }
-        }
-        self.loop_swept("scheduler_goals", &swept_goals).await;
-        if tasks_complete {
-            self.loop_swept("scheduler_tasks", &swept_tasks).await;
         }
     }
 
@@ -673,21 +596,10 @@ impl Scheduler {
         let Ok(session) = self.store.get_session(session_id).await else {
             return;
         };
-        if let Err(error) = self.observe_session_failure(&session).await {
-            warn!(%error, "cannot record the session incident");
-        }
-        let _ = self.close_scheduler_incidents(Some(&session.id)).await;
-        if let Some(task) = &session.task_id {
-            let _ = self.close_scheduler_incidents(Some(task)).await;
-        }
         if self.launcher.acp.is_user_resumed(&session.id) {
             return;
         }
         self.auto_switch_exhausted(&session).await;
-        if session.seat() == Some(Seat::Watchdog) {
-            self.reconcile_watchdog().await;
-            return;
-        }
         match (&session.task_id, &session.goal_id, &session.pull_request_id) {
             // A request's own session is the request's to reconcile, even
             // where an operation's goal and task stand behind it (029).
@@ -837,50 +749,8 @@ fn spawn_failure(error: &anyhow::Error) -> SpawnFailure {
     }
 }
 
-/// The targets whose last pass failed, by the shared loop that passes them.
-/// The loop's incident stays open while one of them still fails.
-#[derive(Default)]
-struct LoopFailures(HashMap<&'static str, HashSet<String>>);
-
-impl LoopFailures {
-    /// Whether the pass goes to the loop's incident: a failure always, a
-    /// success only when no target of the loop still fails.
-    fn pass(&mut self, name: &'static str, id: &str, failed: bool) -> bool {
-        let failing = self.0.entry(name).or_default();
-        if failed {
-            failing.insert(id.to_owned());
-        } else {
-            failing.remove(id);
-        }
-        failed || failing.is_empty()
-    }
-
-    /// Whether a complete sweep ends the loop's incident: it forgets the
-    /// failed targets the sweep no longer reaches. An incident kept from
-    /// before a restart ends with the first sweep where nothing fails.
-    fn swept(&mut self, name: &'static str, swept: &HashSet<String>) -> bool {
-        let failing = self.0.entry(name).or_default();
-        failing.retain(|id| swept.contains(id));
-        failing.is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_loop_incident_stays_while_any_target_still_fails() {
-        let mut failures = super::LoopFailures::default();
-        assert!(failures.pass("loop", "a", true));
-        assert!(!failures.pass("loop", "b", false));
-        assert!(failures.pass("other", "b", false));
-        assert!(failures.pass("loop", "a", false));
-        assert!(failures.pass("loop", "a", true));
-        let swept = ["a".to_owned()].into_iter().collect();
-        assert!(!failures.swept("loop", &swept));
-        assert!(failures.swept("loop", &Default::default()));
-        assert!(super::LoopFailures::default().swept("loop", &Default::default()));
-    }
-
     use ariadne_core::{TaskStatus, TransitionError};
     use ariadne_store::StoreError;
 

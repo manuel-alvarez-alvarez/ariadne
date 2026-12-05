@@ -13,7 +13,6 @@ pub(crate) mod planning;
 pub(crate) mod pull_requests;
 pub(crate) mod questions;
 pub(crate) mod recovery;
-pub(crate) mod watchdog;
 
 use ariadne_api::attention::AttentionListDto;
 use ariadne_core::{GoalStatus, Seat, TaskStatus};
@@ -33,107 +32,45 @@ use crate::launcher::Launcher;
 pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> AttentionListDto {
     let mut items = Vec::new();
     let mut complete = true;
-    match watchdog::items(store).await {
+    match recovery::items(store, launcher).await {
         Ok(found) => items.extend(found),
         Err(error) => {
-            tracing::warn!(target:"ariadne_daemon::watchdog", %error,"cannot read watchdog attention");
-            store.watchdog_incident_code_error(Some(error.to_string()));
-            complete = false;
-        }
-    }
-    match recovery::items(store, launcher).await {
-        Ok(found) => {
-            items.extend(found);
-            crate::watchdog::typed::background(store, "attention_recovery", None).await;
-        }
-        Err(error) => {
-            tracing::warn!(incident="background_loop_failed", %error, "the recovery attention producer could not read its evidence");
-            crate::watchdog::typed::background(
-                store,
-                "attention_recovery",
-                Some(error.to_string()),
-            )
-            .await;
+            tracing::warn!(%error, "the recovery attention producer could not read its evidence");
             complete = false;
         }
     }
     match agent_requests::items(store).await {
-        Ok(found) => {
-            items.extend(found);
-            crate::watchdog::typed::background(store, "attention_agent_requests", None).await;
-        }
+        Ok(found) => items.extend(found),
         Err(error) => {
-            tracing::warn!(incident="background_loop_failed", %error, "the session attention producer could not read its evidence");
-            crate::watchdog::typed::background(
-                store,
-                "attention_agent_requests",
-                Some(error.to_string()),
-            )
-            .await;
+            tracing::warn!(%error, "the session attention producer could not read its evidence");
             complete = false;
         }
     }
     match planning::items(store).await {
-        Ok(found) => {
-            items.extend(found);
-            crate::watchdog::typed::background(store, "attention_planning", None).await;
-        }
+        Ok(found) => items.extend(found),
         Err(error) => {
-            tracing::warn!(incident="background_loop_failed", %error, "the planning attention producer could not read its evidence");
-            crate::watchdog::typed::background(
-                store,
-                "attention_planning",
-                Some(error.to_string()),
-            )
-            .await;
+            tracing::warn!(%error, "the planning attention producer could not read its evidence");
             complete = false;
         }
     }
     match goal_done::items(store, launcher).await {
-        Ok(found) => {
-            items.extend(found);
-            crate::watchdog::typed::background(store, "attention_goal_done", None).await;
-        }
+        Ok(found) => items.extend(found),
         Err(error) => {
-            tracing::warn!(incident="background_loop_failed", %error, "the goal-done attention producer could not read its evidence");
-            crate::watchdog::typed::background(
-                store,
-                "attention_goal_done",
-                Some(error.to_string()),
-            )
-            .await;
+            tracing::warn!(%error, "the goal-done attention producer could not read its evidence");
             complete = false;
         }
     }
     match questions::items(store, launcher).await {
-        Ok(found) => {
-            items.extend(found);
-            crate::watchdog::typed::background(store, "attention_questions", None).await;
-        }
+        Ok(found) => items.extend(found),
         Err(error) => {
-            tracing::warn!(incident="background_loop_failed", %error, "the question attention producer could not read its evidence");
-            crate::watchdog::typed::background(
-                store,
-                "attention_questions",
-                Some(error.to_string()),
-            )
-            .await;
+            tracing::warn!(%error, "the question attention producer could not read its evidence");
             complete = false;
         }
     }
     match pull_requests::items(store, &launcher.live).await {
-        Ok(found) => {
-            items.extend(found);
-            crate::watchdog::typed::background(store, "attention_pull_requests", None).await;
-        }
+        Ok(found) => items.extend(found),
         Err(error) => {
-            tracing::warn!(incident="background_loop_failed", %error, "the pull-request attention producer could not read its evidence");
-            crate::watchdog::typed::background(
-                store,
-                "attention_pull_requests",
-                Some(error.to_string()),
-            )
-            .await;
+            tracing::warn!(%error, "the pull-request attention producer could not read its evidence");
             complete = false;
         }
     }
@@ -178,22 +115,6 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
             complete = false;
         }
     }
-    if let Some((since, error)) = store.watchdog_incident_code_failure() {
-        use ariadne_api::attention::*;
-        items.push(AttentionItemDto {
-            id: "watchdog:incident_code".into(),
-            occurrence: since.clone(),
-            producer: AttentionProducer::Watchdog,
-            reason: AttentionCause::Unknown,
-            summary: error,
-            required_action: "Read the daemon logs and repair incident recording.".into(),
-            since,
-            affected: vec![],
-            target: AttentionTarget::Settings {
-                section: "watchdog".into(),
-            },
-        });
-    }
     AttentionListDto { items, complete }
 }
 
@@ -206,7 +127,6 @@ pub(crate) async fn collect_raw(store: &Store, launcher: &Launcher) -> Attention
 pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
     match session.seat() {
         None => session.status().is_live(),
-        Some(Seat::Watchdog) => store.watchdog_setting().await.is_ok_and(|s| s.enabled),
         // Only the current column's agent is owed anything.
         Some(Seat::Agent) => {
             let Some(task) = task_of(store, session).await else {
@@ -259,7 +179,6 @@ async fn task_of(store: &Store, session: &AgentSession) -> Option<Task> {
 pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession) -> Result<bool> {
     Ok(match session.seat() {
         None => session.status().is_live(),
-        Some(Seat::Watchdog) => store.watchdog_setting().await?.enabled,
         Some(Seat::Agent) => {
             let Some(task_id) = session.task_id.as_deref() else {
                 return Ok(false);

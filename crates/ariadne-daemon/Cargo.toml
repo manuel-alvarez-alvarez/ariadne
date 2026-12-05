@@ -7,12 +7,18 @@ license.workspace = true
 # The integration tests are the one binary `tests/it/main.rs` declares below,
 # not a binary per file under `tests/`.
 autotests = false
+default-run = "ariadned"
 
 [[bin]]
 name = "ariadned"
 path = "src/main.rs"
 # `main.rs` holds no tests, and a test harness for it is one more binary to
 # compile and link on every change to the daemon.
+test = false
+
+[[bin]]
+name = "acp-stub"
+path = "tests/acp_stub.rs"
 test = false
 
 [[test]]
@@ -50,6 +56,7 @@ futures-util = { workspace = true }
 notify = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
+opentelemetry-appender-tracing = { workspace = true }
 reqwest = { workspace = true }
 regex = { workspace = true }
 rustix = { workspace = true }

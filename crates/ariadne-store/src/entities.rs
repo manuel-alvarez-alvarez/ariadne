@@ -123,8 +123,6 @@ impl Skill {
 /// without a column saying whose it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillSeat {
-    /// Loaded by the daemon watchdog and staffable on nothing.
-    Watchdog,
     /// Loaded by every orchestrator session, staffable on nothing.
     Orchestrator,
     /// Staffed on the agent of a workflow column.
@@ -140,7 +138,6 @@ impl SkillSeat {
     /// The seat of the skill called `name`.
     pub fn of(name: &str) -> Self {
         match name {
-            crate::defaults::WATCHDOG_SKILL => Self::Watchdog,
             ORCHESTRATION_SKILL => Self::Orchestrator,
             PR_BABYSIT_SKILL | PR_REVIEWER_SKILL => Self::PullRequest,
             _ => Self::Task,

@@ -25,19 +25,6 @@ const UPSTREAM_WAIT: &str = "waits for every upstream request to merge";
 impl super::Scheduler {
     pub(super) async fn reconcile_task(&mut self, task_id: &str) -> anyhow::Result<()> {
         let task = self.store.get_task(task_id).await?;
-        self.close_scheduler_incidents(Some(task_id)).await?;
-        self.observe_task_failure(&task).await?;
-        if self.store.watchdog_setting().await?.enabled && !task.status().is_terminal() {
-            let blocked = self
-                .store
-                .watchdog_incidents(None, Some("launch_failed"), i64::MAX)
-                .await?
-                .iter()
-                .any(|i| i.subject["id"] == task_id);
-            if blocked {
-                return Ok(());
-            }
-        }
         let goal = self.store.task_goal(&task).await?;
         if goal.status() != GoalStatus::Active {
             return Ok(());
@@ -528,18 +515,6 @@ impl super::Scheduler {
         if *failures < SPAWN_RETRY_BUDGET {
             return false;
         }
-        if self.store.watchdog_setting().await.is_ok_and(|s| s.enabled) {
-            let _ = self
-                .store
-                .observe_watchdog_incident(
-                    "launch_failed",
-                    &serde_json::json!({"type":"task","id":task_id,"label":task_id}),
-                    &format!("launch_failed:{task_id}"),
-                    &serde_json::json!({"error":why}),
-                )
-                .await;
-            return true;
-        }
         warn!(task = %task_id, failures, why, "retry budget exhausted, failing task");
         let _ = self
             .store
@@ -821,13 +796,6 @@ impl super::Scheduler {
             .rev()
             .find(|s| s.task_agent_id.as_deref() == Some(agent_id))
         {
-            if self.store.watchdog_setting().await.is_ok_and(|s| s.enabled) {
-                let _ = self.store.observe_watchdog_incident("session_disconnected",
-                    &serde_json::json!({"type":"session","id":previous.id,"label":previous.model}),
-                    &format!("session_disconnected:{}",previous.id),
-                    &serde_json::json!({"task_id":task.id})).await;
-                return;
-            }
             warn!(task = %task.id, session = %previous.id, "starting the column's agent failed, flagging its last session disconnected");
             let _ = self
                 .store

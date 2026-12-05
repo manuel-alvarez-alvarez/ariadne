@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-12-03
+updated: 2026-12-02
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -42,7 +42,6 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 ## Behavior
 
 1. A staffed session belongs to a goal and seat, and a column session also belongs to its task.
-   A watchdog session has no goal, task, repository or pull request (042 rule 28).
 2. A session stores its worktree, model, optional effort, agent session id, and optional place.
 3. A session is starting, running, idle, exited, or failed.
 4. A task reuses one session for each column agent, and a goal reuses one orchestrator session.
@@ -50,15 +49,11 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 6. A stale launch report cannot update a later launch of the same session.
 7. Killing a live session kills its process and leaves the row resumable.
 8. Resume revives the same row and conversation, using the repository checkout when its worktree is absent.
-   A watchdog resumes in its own directory (042 rule 30).
    Place selection and old-process cleanup follow 021 rule 17.
-9. A session without an agent conversation cannot resume, except a watchdog starts a fresh conversation in the same row.
-   `watchdog_session.rs::a_console_resume_without_a_conversation_starts_a_fresh_agent_in_the_same_row` proves this exception.
-   A cancelled goal session cannot revive.
+9. A session without an agent conversation cannot resume, and a cancelled goal session cannot revive.
 10. `GET /v1/sessions/{id}/console` and `GET /v1/sessions/{id}/console/stream` are gone: each answers `404`, also for a session on a remote host, which the source answers without asking the worker, and the OpenAPI document lists neither.
 11. A session's turns are read through the trajectory (040), and its stored events through `GET /v1/events` (012).
 12. `POST /v1/sessions/{id}/console/input` sends or queues one prompt and answers a pending permission request.
-    A watchdog takes console text only from the user (042 rules 34 and 35).
 13. A finished or unavailable session refuses console input with `409`.
 14. `POST /v1/sessions/{id}/console/cancel` cancels a running turn and refuses a session without a running turn with `409`.
 15. `GET /v1/sessions/{id}/console/terminal` upgrades a known session to the terminal WebSocket.

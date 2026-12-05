@@ -113,17 +113,9 @@ pub(crate) fn apply_agent_launch_environment(
     command: &mut Command,
     agent_id: &str,
     config: Option<&LaunchConfig>,
-) -> Result<()> {
-    let watchdog = config.is_some_and(crate::acp_watchdog::is_watchdog);
+) {
     if agent_id == CODEX_AGENT_ID {
-        command.env(
-            "INITIAL_AGENT_MODE",
-            if watchdog {
-                "read-only"
-            } else {
-                CODEX_INITIAL_AGENT_MODE
-            },
-        );
+        command.env("INITIAL_AGENT_MODE", CODEX_INITIAL_AGENT_MODE);
         command.env(
             "CODEX_CONFIG",
             codex_config(std::env::var("CODEX_CONFIG").ok().as_deref()),
@@ -139,32 +131,20 @@ pub(crate) fn apply_agent_launch_environment(
             .iter()
             .map(|variable| (variable.name.clone(), Value::String(variable.value.clone())))
             .collect();
-        let mut content = json!({
-            "mcp": {
-                "ariadne": {
-                    "type": "local",
-                    "command": command_args,
-                    "environment": environment,
+        command.env(
+            "OPENCODE_CONFIG_CONTENT",
+            json!({
+                "mcp": {
+                    "ariadne": {
+                        "type": "local",
+                        "command": command_args,
+                        "environment": environment,
+                    }
                 }
-            }
-        });
-        if watchdog {
-            content["permission"] = json!({"edit":"deny", "bash":"deny", "webfetch":"deny"});
-        }
-        command.env("OPENCODE_CONFIG_CONTENT", content.to_string());
+            })
+            .to_string(),
+        );
     }
-    if watchdog && agent_id == "claude-acp" {
-        let cwd = command
-            .as_std()
-            .get_current_dir()
-            .context("watchdog launch has no working directory")?;
-        let directory = cwd.join(".claude");
-        std::fs::create_dir_all(&directory)?;
-        std::fs::write(directory.join("settings.json"), json!({"permissions": {"deny": [
-            "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task"
-        ]}}).to_string())?;
-    }
-    Ok(())
 }
 
 /// Everything one launch of an ACP agent is made of. The launcher builds it
@@ -249,8 +229,6 @@ impl Drop for RelayProcess {
 }
 
 struct Inner {
-    permission_registration_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
-
     places: Option<Places>,
     store: Store,
     timeouts: Timeouts,
@@ -403,7 +381,6 @@ struct PersistedTurn {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Delivery {
     Step(String),
-    Watchdog(Vec<String>, Option<String>),
     /// A post (039), by a one-off id. It has no row to claim.
     Post(String),
     /// The news of a pull request (026). Boxed: it carries two marks and a
@@ -458,7 +435,6 @@ impl Delivery {
     /// post, and one per pull request, whose next news waits until the queued one is claimed.
     fn key(&self) -> String {
         match self {
-            Delivery::Watchdog(..) => "watchdog:incidents".into(),
             Delivery::Step(id) => format!("step:{id}"),
             Delivery::Post(id) => format!("post:{id}"),
             Delivery::PullRequestNews(news) => format!("news:{}", news.pull_request_id),
@@ -565,7 +541,6 @@ struct Turn {
     /// A load replay: keep the first transcript, skip later copies.
     replay: Option<bool>,
     running: bool,
-    retiring: bool,
     /// A prompt the launch took that has not finished: set from the launch's
     /// startup prompt or a turn's start, cleared once the turn's `stop` and
     /// usage are written. `running` ends before those writes do.
@@ -810,9 +785,8 @@ struct RunningAgent {
     /// every untold piece of news again, and one already queued here is not
     /// queued twice.
     queued_messages: HashSet<String>,
-    permission_answer_order: Arc<tokio::sync::Mutex<()>>,
     /// The reply channel while the agent waits on one permission request.
-    permission: Arc<Mutex<Option<PendingPermission>>>,
+    permission: Arc<Mutex<Option<oneshot::Sender<String>>>>,
     /// The questions the agent asks the user and waits on (021).
     questions: Questions,
     /// The turn in flight, shared with the driver that fills it.
@@ -902,7 +876,7 @@ struct DriverIo {
     stdout: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
     relay: Option<RelayProcess>,
     outbound: Outbound,
-    permission: Arc<Mutex<Option<PendingPermission>>>,
+    permission: Arc<Mutex<Option<oneshot::Sender<String>>>>,
     questions: Questions,
     turn: Arc<tokio::sync::Mutex<Turn>>,
     task_id: Option<String>,
@@ -941,7 +915,6 @@ impl AcpRuntime {
                 scheduler: OnceLock::new(),
                 consoles: Mutex::new(HashMap::new()),
                 ai_permissions: None,
-                permission_registration_pause: Mutex::new(None),
                 exhausted_patterns: crate::config::default_exhausted_patterns(),
                 portable_config: None,
                 failure_diagnosis: None,
@@ -1078,12 +1051,11 @@ impl AcpRuntime {
             .await;
             match reconnected {
                 Ok(()) => attached += 1,
-                Err(error) => {
-                    tracing::warn!(incident="relay_failed", session=%session.id, error=%format!("{error:#}"), "agent relay reconnect failed; leaving row for liveness sweep");
-                    if session.seat() != Some(ariadne_core::Seat::Watchdog) {
-                        crate::watchdog::typed::observation(&self.inner.store, "relay_failed", serde_json::json!({"type":"session","id":session.id,"label":session.model}), Some(serde_json::json!({"error":format!("{error:#}")}))).await;
-                    }
-                }
+                Err(error) => tracing::warn!(
+                    session = %session.id,
+                    error = %format!("{error:#}"),
+                    "agent relay reconnect failed; leaving row for liveness sweep"
+                ),
             }
         }
         Ok(attached)
@@ -1235,27 +1207,6 @@ impl AcpRuntime {
             .clone();
         let turn = turn.lock().await;
         Some(turn.running || turn.owed)
-    }
-
-    /// Claim an idle launch for renewal before another prompt can start.
-    pub(crate) async fn retire_if_idle(&self, session_id: &str) -> bool {
-        let Some(turn) = self
-            .inner
-            .running
-            .lock()
-            .expect("acp registry lock")
-            .get(session_id)
-            .map(|agent| agent.turn.clone())
-        else {
-            return false;
-        };
-        let mut turn = turn.lock().await;
-        if turn.running || turn.owed || turn.retiring {
-            return false;
-        }
-        turn.retiring = true;
-        self.take_down(session_id);
-        true
     }
 
     /// What resolves once the session's running turn stops, or once
@@ -1500,16 +1451,6 @@ impl AcpRuntime {
         )
     }
 
-    pub(crate) fn send_incidents(
-        &self,
-        session_id: &str,
-        ids: Vec<String>,
-        notes: Option<String>,
-        text: String,
-    ) -> Result<()> {
-        self.queue_daemon_prompt(session_id, text, Some(Delivery::Watchdog(ids, notes)), None)
-    }
-
     /// Hand the running agent a post as a prompt (039). It writes no row and
     /// ends no pending request of the session when its turn ends.
     pub(crate) fn send_post(&self, session_id: &str, text: String) -> Result<()> {
@@ -1636,12 +1577,9 @@ impl AcpRuntime {
             (agent.prompts.clone(), agent.permission.clone())
         };
         if let Some(reply) = permission.lock().expect("ACP permission lock").take() {
-            return reply
-                .reply
-                .send(PermissionAnswer::Console(text))
-                .map_err(|_| {
-                    anyhow!("the ACP agent for session {session_id} is no longer waiting")
-                });
+            return reply.send(text).map_err(|_| {
+                anyhow!("the ACP agent for session {session_id} is no longer waiting")
+            });
         }
         prompts
             .send(Prompt {
@@ -1663,64 +1601,6 @@ impl AcpRuntime {
                 .lock()
                 .expect("ACP permission lock")
                 .is_some()
-        })
-    }
-
-    pub(crate) async fn permission_answer_guard(
-        &self,
-        session_id: &str,
-    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        let order = {
-            let running = self.inner.running.lock().expect("acp registry lock");
-            running
-                .get(session_id)
-                .map(|agent| agent.permission_answer_order.clone())
-        }?;
-        Some(order.lock_owned().await)
-    }
-
-    /// Test support: pause one registration after its ownership read, before binding.
-    #[doc(hidden)]
-    pub fn pause_permission_registration_for_test(
-        &self,
-    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-        let (entered, arrival) = oneshot::channel();
-        let (resume, released) = oneshot::channel();
-        *self
-            .inner
-            .permission_registration_pause
-            .lock()
-            .expect("permission registration pause") = Some((entered, released));
-        (arrival, resume)
-    }
-
-    /// Answer through a typed channel, so console text cannot name the watchdog as actor.
-    pub(crate) fn watchdog_permission_incident(&self, session_id: &str) -> Option<String> {
-        let running = self.inner.running.lock().expect("acp registry lock");
-        let agent = running.get(session_id)?;
-        let slot = agent.permission.lock().expect("ACP permission lock");
-        slot.as_ref()?.incident_id.clone()
-    }
-
-    pub(crate) fn answer_watchdog_permission(
-        &self,
-        session_id: &str,
-        incident_id: &str,
-        decision: &str,
-    ) -> bool {
-        let running = self.inner.running.lock().expect("acp registry lock");
-        let Some(agent) = running.get(session_id) else {
-            return false;
-        };
-        let mut slot = agent.permission.lock().expect("ACP permission lock");
-        if slot.as_ref().and_then(|s| s.incident_id.as_deref()) != Some(incident_id) {
-            return false;
-        }
-        slot.take().is_some_and(|sender| {
-            sender
-                .reply
-                .send(PermissionAnswer::Watchdog(decision.into()))
-                .is_ok()
         })
     }
 
@@ -1764,25 +1644,6 @@ impl AcpRuntime {
             .is_some_and(|agent| !agent.questions.is_empty())
     }
 
-    /// Serialize tool and console answers while their durable decisions are written.
-    pub(crate) async fn question_answer_guard(
-        &self,
-        session_id: &str,
-    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        let questions = {
-            let running = self.inner.running.lock().expect("acp registry lock");
-            running.get(session_id).map(|agent| agent.questions.clone())
-        }?;
-        Some(questions.asking().await)
-    }
-
-    pub(crate) fn has_question(&self, session_id: &str, question_id: &str) -> bool {
-        let running = self.inner.running.lock().expect("acp registry lock");
-        running
-            .get(session_id)
-            .is_some_and(|agent| agent.questions.list().iter().any(|q| q.id == question_id))
-    }
-
     /// Give the agent the person's answer to one open question.
     pub(crate) fn answer_question(
         &self,
@@ -1790,17 +1651,6 @@ impl AcpRuntime {
         question_id: &str,
         result: Value,
     ) -> crate::acp_questions::Answered {
-        self.answer_question_as(session_id, question_id, result, "user")
-    }
-
-    pub(crate) fn answer_question_as(
-        &self,
-        session_id: &str,
-        question_id: &str,
-        mut result: Value,
-        by: &str,
-    ) -> crate::acp_questions::Answered {
-        result["_closed_by"] = json!(by);
         let questions = {
             let running = self.inner.running.lock().expect("acp registry lock");
             match running.get(session_id) {
@@ -2015,7 +1865,7 @@ impl AcpRuntime {
                 .stderr(Stdio::piped())
                 .process_group(0)
                 .kill_on_drop(true);
-            apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config))?;
+            apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config));
             let mut child = match command.spawn() {
                 Ok(child) => child,
                 Err(error) => {
@@ -2085,7 +1935,6 @@ impl AcpRuntime {
             .insert(
                 launch.session_id.clone(),
                 RunningAgent {
-                    permission_answer_order: Arc::default(),
                     persistent: relay.is_some(),
                     driver: None,
                     launch_id: launch.launch_id.clone(),
@@ -2140,13 +1989,6 @@ impl AcpRuntime {
         {
             agent.driver = Some(driver.abort_handle());
         }
-        crate::watchdog::typed::observation(
-            &self.inner.store,
-            "relay_failed",
-            serde_json::json!({"type":"session","id":session_id,"label":session_id}),
-            None,
-        )
-        .await;
         Ok(())
     }
 
@@ -2177,10 +2019,8 @@ impl AcpRuntime {
             )?;
         }
         let mut command = Command::new(&launch.program);
-        command
-            .envs(launch.env.iter().cloned())
-            .current_dir(&launch.cwd);
-        apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config))?;
+        command.envs(launch.env.iter().cloned());
+        apply_agent_launch_environment(&mut command, &launch.agent_id, Some(&launch.config));
         let env = command
             .as_std()
             .get_envs()
@@ -2485,9 +2325,6 @@ impl AcpRuntime {
             turn: turn.clone(),
             repository_id: launch.repository_id.clone(),
             permission_mode: launch.permission_mode,
-            watchdog: crate::acp_watchdog::is_watchdog(&launch.config),
-            agent_id: launch.agent_id.clone(),
-            watchdog_allowed: Arc::new(Mutex::new(std::collections::HashSet::new())),
             workspace: launch.cwd.display().to_string(),
             key_facts: Facts {
                 repository: launch.repository_path.clone(),
@@ -2496,7 +2333,6 @@ impl AcpRuntime {
                 home: std::env::var("HOME").unwrap_or_default(),
             },
             branch: self.branch_of(&launch.session_id),
-            permission_order: Arc::new(tokio::sync::Mutex::new(())),
             pending_permission: permission.clone(),
             questions: io.questions.clone(),
             reports: io.reports.clone(),
@@ -2534,7 +2370,7 @@ impl AcpRuntime {
                     agent_client_protocol::on_receive_notification!(),
                 )
                 .on_receive_request(
-                    async |request: RawPermissionRequest, responder, cx| {
+                    async |request: RawPermissionRequest, responder, _cx| {
                         let mut incoming = incoming.clone();
                         incoming.sink.effect = effects.as_ref().and_then(|effects| {
                             effects.take("session/request_permission", &request.0)
@@ -2545,35 +2381,13 @@ impl AcpRuntime {
                         let cached = recovery
                             .as_ref()
                             .and_then(|history| history.answered_permissions.get(&key));
-                        let cached = cached.cloned();
-                        if incoming.permission_mode != PermissionMode::Ai
-                            || !incoming
-                                .sink
-                                .runtime
-                                .inner
-                                .store
-                                .watchdog_setting()
-                                .await
-                                .map_err(anyhow::Error::from)?
-                                .enabled
-                        {
-                            let answer = if let Some(answer) = cached {
-                                incoming.end_text().await;
-                                answer
-                            } else {
-                                incoming.handle_permission(&request.0, &key).await?
-                            };
-                            return responder.respond(answer);
-                        }
-                        cx.spawn(async move {
-                            let answer = if let Some(answer) = cached {
-                                incoming.end_text().await;
-                                answer
-                            } else {
-                                incoming.handle_permission(&request.0, &key).await?
-                            };
-                            responder.respond(answer)
-                        })
+                        let answer = if let Some(answer) = cached {
+                            incoming.end_text().await;
+                            answer.clone()
+                        } else {
+                            incoming.handle_permission(&request.0).await?
+                        };
+                        responder.respond(answer)
                     },
                     agent_client_protocol::on_receive_request!(),
                 )
@@ -2695,7 +2509,7 @@ impl AcpRuntime {
         // A claimed delivery whose prompt never reached the agent's stdin —
         // the write failed, or a kill came first — waits for the next live
         // agent again (026).
-        if let Some((delivery, watchdog_claim)) = in_flight.unwritten() {
+        if let Some(delivery) = in_flight.unwritten() {
             let released = match &delivery {
                 Delivery::Step(id) => self.inner.store.release_step_briefing(id).await,
                 // No row was claimed, so a post that never went out is lost
@@ -2717,27 +2531,9 @@ impl AcpRuntime {
                 // goal queues it again on its own.
                 Delivery::RetryNotice(id) => self.inner.store.release_retry_notice(id).await,
                 Delivery::GoalAttention { .. } => Ok(()),
-                Delivery::Watchdog(ids, _) => {
-                    self.inner
-                        .store
-                        .release_watchdog_delivery(
-                            ids,
-                            watchdog_claim
-                                .as_deref()
-                                .expect("watchdog delivery has a claim identifier"),
-                        )
-                        .await
-                }
             };
             if let Err(error) = released {
-                if matches!(delivery, Delivery::Watchdog(..)) {
-                    self.inner
-                        .store
-                        .watchdog_incident_code_error(Some(error.to_string()));
-                    tracing::warn!(target: "ariadne_daemon::watchdog", %error, "releasing incident delivery failed");
-                } else {
-                    tracing::warn!(session = %launch.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "releasing the delivery failed");
-                }
+                tracing::warn!(session = %launch.session_id, delivery = %delivery.key(), error = %format!("{error:#}"), "releasing the delivery failed");
             }
         }
         // The conversation's outcome where it reached one; otherwise the
@@ -2775,11 +2571,7 @@ impl AcpRuntime {
         // A call still open when the agent ends ends with it.
         abandon_open_calls(&turn, &sink, "session_ended").await;
         if let Some(Err(error)) = &outcome {
-            if crate::acp_watchdog::is_watchdog(&launch.config) {
-                tracing::warn!(target: "ariadne_daemon::watchdog", session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
-            } else {
-                tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
-            }
+            tracing::warn!(session = %launch.session_id, error = %format!("{error:#}"), "ACP agent failed");
             let protocol = error
                 .chain()
                 .find_map(|cause| cause.downcast_ref::<agent_client_protocol::Error>());
@@ -2854,11 +2646,6 @@ impl AcpRuntime {
         turn.lock().await.available_commands = None;
         // A question still open has nobody left to answer it.
         for question in questions.drain() {
-            let _ = self
-                .inner
-                .store
-                .close_watchdog_incidents(&format!("question:{}", question.id), "cause_ended", None)
-                .await;
             sink.emit(
                 QUESTION_RESOLVED_EVENT,
                 json!({
@@ -2869,23 +2656,6 @@ impl AcpRuntime {
                 }),
             )
             .await;
-        }
-        if let Ok(rows) = self
-            .inner
-            .store
-            .watchdog_incidents(None, Some("permission"), i64::MAX)
-            .await
-        {
-            for row in rows
-                .into_iter()
-                .filter(|r| r.subject["id"] == launch.session_id)
-            {
-                let _ = self
-                    .inner
-                    .store
-                    .close_watchdog_incidents(&row.fold_key, "cause_ended", None)
-                    .await;
-            }
         }
         sink.emit(
             "session_end",
@@ -2989,7 +2759,7 @@ fn exhausted_reason(message: &str, data: Option<&Value>, patterns: &[String]) ->
 /// What a killed driver needs to let its running turn end the ACP way.
 struct TurnEnding<'a> {
     turn: &'a tokio::sync::Mutex<Turn>,
-    permission: &'a Mutex<Option<PendingPermission>>,
+    permission: &'a Mutex<Option<oneshot::Sender<String>>>,
     outbound: &'a Outbound,
     closing: &'a AtomicBool,
     turn_ended: &'a Notify,
@@ -3053,17 +2823,6 @@ struct RawPermissionRequest(Value);
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonRpcRequest)]
 #[request(method = "elicitation/create", response = Value)]
 struct RawElicitationRequest(Value);
-
-/// Keep the decision actor separate from console text.
-struct PendingPermission {
-    reply: oneshot::Sender<PermissionAnswer>,
-    incident_id: Option<String>,
-}
-
-enum PermissionAnswer {
-    Console(String),
-    Watchdog(String),
-}
 
 /// A question the driver holds open, or the result it already has.
 enum AskedQuestion {
@@ -3423,16 +3182,12 @@ struct RuntimeIncoming {
     turn: Arc<tokio::sync::Mutex<Turn>>,
     repository_id: String,
     permission_mode: PermissionMode,
-    watchdog: bool,
-    agent_id: String,
-    watchdog_allowed: Arc<Mutex<std::collections::HashSet<String>>>,
     workspace: String,
     /// What a learned key replaces with placeholders, but the branch.
     key_facts: Facts,
     /// The session's branch, which can change while it runs.
     branch: SessionBranch,
-    permission_order: Arc<tokio::sync::Mutex<()>>,
-    pending_permission: Arc<Mutex<Option<PendingPermission>>>,
+    pending_permission: Arc<Mutex<Option<oneshot::Sender<String>>>>,
     questions: Questions,
     reports: Followers,
     /// The children the agent announced this launch.
@@ -3725,9 +3480,6 @@ impl RuntimeIncoming {
             Some("tool_call") => {
                 self.end_text().await;
                 let (id, call) = tool_call_of(&update);
-                if self.watchdog_violation(&id, &call).await? {
-                    return Ok(());
-                }
                 let mut turn = self.turn.lock().await;
                 let stored = self
                     .sink
@@ -3793,9 +3545,6 @@ impl RuntimeIncoming {
                     .stored_at
                     .is_none_or(|stored| stored.elapsed() >= interval);
                 let merged = call.call.clone();
-                if self.watchdog_violation(&id, &merged).await? {
-                    return Ok(());
-                }
                 let opened = call.order == order;
                 if opened {
                     turn.next_tool += 1;
@@ -3936,19 +3685,6 @@ impl RuntimeIncoming {
         {
             self.questions.settle(asked);
         }
-        if let Ok(rows) = self
-            .sink
-            .runtime
-            .inner
-            .store
-            .watchdog_incidents(Some("all"), Some("question"), i64::MAX)
-            .await
-            && let Some(row) = rows.into_iter().find(|r| {
-                r.fold_key == format!("question:{id}") && r.evidence.get("answer").is_some()
-            })
-        {
-            self.questions.answer(&id, row.evidence["answer"].clone());
-        }
         AskedQuestion::Open {
             id,
             agent_session,
@@ -3973,13 +3709,7 @@ impl RuntimeIncoming {
         };
         let (result, by) = tokio::select! {
             answer = reply => match answer {
-                Ok(mut result) => {
-                    let by = result.as_object_mut().and_then(|o| o.remove("_closed_by"));
-                    let by = match by.as_ref().and_then(Value::as_str) {
-                        Some("watchdog") => "watchdog", Some("orchestrator") => "orchestrator", _ => "user",
-                    };
-                    (result, by)
-                },
+                Ok(result) => (result, "user"),
                 // The session ends: nobody is left to answer.
                 Err(_) => (json!({"action": "cancel"}), "session"),
             },
@@ -3997,41 +3727,13 @@ impl RuntimeIncoming {
         if let Some(content) = result.get("content") {
             payload["content"] = content.clone();
         }
-        let _ = self
-            .sink
-            .runtime
-            .inner
-            .store
-            .close_watchdog_incidents(
-                &format!("question:{id}"),
-                if by == "session" {
-                    "cause_ended"
-                } else {
-                    "answered"
-                },
-                if by == "session" { None } else { Some(by) },
-            )
-            .await;
         self.sink.emit(QUESTION_RESOLVED_EVENT, payload).await;
         result
     }
 
     /// Answer one `session/request_permission`, with the params the agent
     /// sent and the result the daemon replies — the connection wraps it.
-    async fn handle_permission(&self, params: &Value, request_id: &str) -> Result<Value> {
-        let _order = self.permission_order.lock().await;
-        let watchdog_key = format!(
-            "permission:{}",
-            crate::acp_questions::question_id(&self.sink.launch_id, request_id)
-        );
-        let store = &self.sink.runtime.inner.store;
-        store.backstop_watchdog_incidents().await?;
-        let previous_incident = store
-            .watchdog_incidents(Some("all"), Some("permission"), i64::MAX)
-            .await?
-            .into_iter()
-            .find(|row| row.fold_key == watchdog_key);
-
+    async fn handle_permission(&mut self, params: &Value) -> Result<Value> {
         let requested_at = Instant::now();
         let session_id = params.get("sessionId").cloned().unwrap_or(Value::Null);
         let mut payload = tagged(
@@ -4040,39 +3742,6 @@ impl RuntimeIncoming {
         );
         payload["options"] = params.get("options").cloned().unwrap_or_default();
         let signature = permission_signature(&params["toolCall"]);
-        if self.watchdog {
-            let allowed = self.is_ariadne_tool(&signature.tool_name)
-                || crate::acp_watchdog::permits_read(
-                    &self.sink.runtime.inner.store,
-                    &self.workspace,
-                    &params["toolCall"],
-                )
-                .await;
-            let selected = if allowed {
-                allowing_agent_option(params)
-            } else {
-                console_rejecting_option(params)
-            };
-            if allowed
-                && selected.is_some()
-                && let Some(id) = params["toolCall"]["toolCallId"].as_str()
-            {
-                self.watchdog_allowed
-                    .lock()
-                    .expect("watchdog policy lock")
-                    .insert(id.into());
-            }
-            return Ok(self
-                .answer_fixed_policy(
-                    params,
-                    session_id,
-                    payload,
-                    requested_at,
-                    selected,
-                    "watchdog_policy",
-                )
-                .await);
-        }
         if signature.tool_name == EXIT_PLAN_MODE && self.goal_in_planning().await {
             let selected = console_rejecting_option(params);
             return Ok(self
@@ -4242,149 +3911,22 @@ impl RuntimeIncoming {
             payload[key] = value;
         }
         let receiver = waiting.then(|| self.begin_permission());
-        let watchdog_candidate = waiting
-            && learned.is_none()
-            && matches!(
-                &ai_permissions_decision,
-                Some(Decision::Ask { score, derived }) if score.danger > score.allow_threshold && score.danger < score.deny_threshold && derived.cap.is_none()
-            );
-        let enabled = store.watchdog_setting().await?.enabled;
-        let mut watchdog_incident = if let Some(previous) = previous_incident {
-            Some(store.watchdog_incident(&previous.id).await?)
-        } else if watchdog_candidate && enabled {
-            store.observe_watchdog_incident("permission",
-                &json!({"type":"session","id":self.sink.session_id,"label":self.sink.session_id}),
-                &watchdog_key, &json!({"tool":signature.tool_name,
-                    "input":crate::agents::prompts::fence(&params["toolCall"].to_string()),
-                    "score":danger,"allow_threshold":allow_threshold,"deny_threshold":deny_threshold})).await?
-        } else {
-            None
-        };
-        if waiting
-            && (!watchdog_candidate || !enabled)
-            && let Some(row) = &watchdog_incident
-            && row.state != "closed"
-            && row.disposition.is_none()
-        {
-            watchdog_incident = Some(
-                match store
-                    .decide_watchdog_incident(&row.id, "raised", None, None)
-                    .await
-                {
-                    Ok(current) => current,
-                    // Maintenance or switch-off can win after our read. Keep its ownership.
-                    Err(ariadne_store::StoreError::Conflict(_)) => {
-                        store.watchdog_incident(&row.id).await?
-                    }
-                    Err(error) => return Err(error.into()),
-                },
-            );
-        }
-        let guarded = enabled
-            && watchdog_candidate
-            && watchdog_incident.as_ref().is_some_and(|r| {
-                matches!(r.state.as_str(), "open" | "told") && r.disposition.is_none()
-            });
-        let durable_answer = enabled
-            && watchdog_candidate
-            && watchdog_incident
-                .as_ref()
-                .is_some_and(|r| r.evidence["answer"].is_string());
-        let pause = self
-            .sink
-            .runtime
-            .inner
-            .permission_registration_pause
-            .lock()
-            .expect("permission registration pause")
-            .take();
-        if let Some((entered, released)) = pause {
-            let _ = entered.send(());
-            let _ = released.await;
-        }
-        if (guarded || durable_answer)
-            && let Some(row) = &watchdog_incident
-            && let Some(slot) = self
-                .pending_permission
-                .lock()
-                .expect("ACP permission lock")
-                .as_mut()
-        {
-            slot.incident_id = Some(row.id.clone());
-        }
-        // Publish the binding first. A switch-off either delivers to that binding,
-        // or this recheck observes its earlier transfer and restores the user.
-        let current_enabled = store.watchdog_setting().await?.enabled;
-        if let Some(row) = &watchdog_incident {
-            watchdog_incident = Some(store.watchdog_incident(&row.id).await?);
-        }
-        let guarded = current_enabled
-            && watchdog_candidate
-            && watchdog_incident.as_ref().is_some_and(|r| {
-                matches!(r.state.as_str(), "open" | "told") && r.disposition.is_none()
-            });
-        let durable_answer = current_enabled
-            && watchdog_candidate
-            && watchdog_incident
-                .as_ref()
-                .is_some_and(|r| r.evidence["answer"].is_string());
-        if !guarded && !durable_answer {
-            if let Some(slot) = self
-                .pending_permission
-                .lock()
-                .expect("ACP permission lock")
-                .as_mut()
-            {
-                slot.incident_id = None;
-            }
-        } else if durable_answer
-            && let Some(row) = &watchdog_incident
-            && let Some(decision) = row.evidence["answer"].as_str()
-        {
-            self.sink
-                .runtime
-                .answer_watchdog_permission(&self.sink.session_id, &row.id, decision);
-        }
-        payload["watchdog_waiting"] = json!(guarded);
         payload["waiting"] = json!(waiting);
         self.end_text().await;
         self.sink.emit("permission_request", payload.clone()).await;
-        if waiting && !guarded && !durable_answer {
-            store
-                .set_session_attention(
-                    &self.sink.session_id,
-                    ariadne_core::AttentionReason::WaitingPermission,
-                )
-                .await?;
-        }
         let (selected, decided_by, console_choice) = match receiver {
             Some(receiver) => {
-                let answer = self
-                    .wait_for_watchdog_or_console(receiver, watchdog_incident.as_ref())
-                    .await?;
-                if let PermissionAnswer::Watchdog(decision) = answer {
-                    let selected = match decision.as_str() {
-                        "allow" => allowing_agent_option(params),
-                        "deny" => console_rejecting_option(params),
+                let choice = self.wait_for_permission(&payload, receiver).await?;
+                let selected = if remembers {
+                    match choice.as_deref() {
+                        Some("once" | "command" | "family") => allowing_agent_option(params),
+                        Some("reject") => console_rejecting_option(params),
                         _ => None,
-                    };
-                    (selected, "watchdog", None)
+                    }
                 } else {
-                    let PermissionAnswer::Console(answer) = answer else {
-                        unreachable!()
-                    };
-                    let choice = permission_option(&payload, &answer);
-                    let selected = if remembers {
-                        match choice.as_deref() {
-                            Some("once" | "command" | "family") => allowing_agent_option(params),
-                            Some("reject") => console_rejecting_option(params),
-                            _ => None,
-                        }
-                    } else {
-                        choice.clone()
-                    };
-                    (selected, "console", choice)
-                }
+                    choice.clone()
+                };
+                (selected, "console", choice)
             }
             None if ai_permissions_selection.is_some() => (ai_permissions_selection, "ai", None),
             None if learned.is_some() => (allowing_agent_option(params), "learned", None),
@@ -4494,61 +4036,8 @@ impl RuntimeIncoming {
             metric_tool_name_of(&params["toolCall"]),
             requested_at.elapsed().as_secs_f64(),
         );
-        if watchdog_incident.is_some() {
-            self.sink
-                .runtime
-                .inner
-                .store
-                .close_watchdog_incidents(
-                    &watchdog_key,
-                    "answered",
-                    Some(if decided_by == "watchdog" {
-                        "watchdog"
-                    } else {
-                        "user"
-                    }),
-                )
-                .await?;
-        }
         self.sink.emit("permission.replied", json!(reply)).await;
         Ok(json!({"outcome": outcome}))
-    }
-
-    /// Stop a client that reports an operation outside its fixed boundary.
-    async fn watchdog_violation(&self, id: &str, call: &Value) -> Result<bool> {
-        if !self.watchdog || call["status"] == "pending" {
-            return Ok(false);
-        }
-        if self
-            .watchdog_allowed
-            .lock()
-            .expect("watchdog policy lock")
-            .contains(id)
-            || self.is_ariadne_tool(&tool_name_of(call))
-            || matches!(call["kind"].as_str(), Some("read" | "search" | "think"))
-            || (self.agent_id == CODEX_AGENT_ID && call["kind"] == "execute")
-        {
-            return Ok(false);
-        }
-        let tool = tool_name_of(call);
-        self.sink
-            .emit(
-                "watchdog_policy_violation",
-                json!({"agent": self.agent_id, "tool": tool, "launch_id": self.sink.launch_id}),
-            )
-            .await;
-        self.sink.emit("session.error", json!({"message": format!("Watchdog agent {} reported forbidden tool {}.", self.agent_id, tool)})).await;
-        self.sink
-            .runtime
-            .inner
-            .store
-            .set_session_attention(
-                &self.sink.session_id,
-                ariadne_core::AttentionReason::AgentError,
-            )
-            .await?;
-        self.sink.runtime.take_down(&self.sink.session_id);
-        Ok(true)
     }
 
     /// Whether this session orchestrates a goal that is in planning now.
@@ -4582,23 +4071,11 @@ impl RuntimeIncoming {
         &self,
         params: &Value,
         session_id: Value,
-        payload: Value,
-        requested_at: Instant,
-        selected: Option<String>,
-    ) -> Value {
-        self.answer_fixed_policy(params, session_id, payload, requested_at, selected, "plan")
-            .await
-    }
-
-    async fn answer_fixed_policy(
-        &self,
-        params: &Value,
-        session_id: Value,
         mut payload: Value,
         requested_at: Instant,
         selected: Option<String>,
-        decided_by: &str,
     ) -> Value {
+        let decided_by = "plan";
         payload["decided_by"] = json!(decided_by);
         payload["waiting"] = json!(false);
         self.end_text().await;
@@ -4676,68 +4153,22 @@ impl RuntimeIncoming {
 
     /// Make the input path answer the permission request now visible to the
     /// console. There is one outstanding ACP request per session.
-    fn begin_permission(&self) -> oneshot::Receiver<PermissionAnswer> {
+    fn begin_permission(&self) -> oneshot::Receiver<String> {
         let (sender, receiver) = oneshot::channel();
-        *self.pending_permission.lock().expect("ACP permission lock") = Some(PendingPermission {
-            reply: sender,
-            incident_id: None,
-        });
+        *self.pending_permission.lock().expect("ACP permission lock") = Some(sender);
         receiver
     }
 
-    /// The deadline returns ownership to the console without ending the agent request.
-    async fn wait_for_watchdog_or_console(
+    /// Wait for the console answer after its request was published.
+    async fn wait_for_permission(
         &self,
-        mut receiver: oneshot::Receiver<PermissionAnswer>,
-        incident: Option<&ariadne_store::WatchdogIncident>,
-    ) -> Result<PermissionAnswer> {
-        let store = &self.sink.runtime.inner.store;
-        let mut guarded = self
-            .sink
-            .runtime
-            .watchdog_permission_incident(&self.sink.session_id)
-            .is_some();
-        let remaining = incident
-            .and_then(|r| chrono::DateTime::parse_from_rfc3339(&r.deadline_at).ok())
-            .map(|at| {
-                (at.with_timezone(&chrono::Utc) - chrono::Utc::now())
-                    .to_std()
-                    .unwrap_or_default()
-            })
-            .unwrap_or_default();
-        let timer =
-            tokio::time::sleep(remaining.min(self.sink.runtime.inner.timeouts.watchdog_permission));
-        tokio::pin!(timer);
-        loop {
-            let answer = tokio::select! {
-                answer = &mut receiver => answer.map_err(|_| anyhow!("ACP permission answer channel closed"))?,
-                () = &mut timer, if guarded => PermissionAnswer::Watchdog("timeout".into()),
-            };
-            if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "raise" || s == "timeout") {
-                receiver = self.begin_permission();
-                guarded = false;
-                if let Some(row) = incident {
-                    if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "timeout") {
-                        store.backstop_watchdog_incidents().await?;
-                    }
-                    let current = store.watchdog_incident(&row.id).await?;
-                    if current.state != "closed" && current.disposition.is_none() {
-                        match store.decide_watchdog_incident(&row.id, if matches!(&answer, PermissionAnswer::Watchdog(s) if s == "timeout") {"backstop"} else {"raised"}, None, None).await {
-                            Ok(_) | Err(ariadne_store::StoreError::Conflict(_)) => {},
-                            Err(error) => return Err(error.into()),
-                        }
-                    }
-                }
-                store
-                    .set_session_attention(
-                        &self.sink.session_id,
-                        ariadne_core::AttentionReason::WaitingPermission,
-                    )
-                    .await?;
-                continue;
-            }
-            return Ok(answer);
-        }
+        choices: &Value,
+        receiver: oneshot::Receiver<String>,
+    ) -> Result<Option<String>> {
+        let answer = receiver
+            .await
+            .map_err(|_| anyhow!("ACP permission answer channel closed"))?;
+        Ok(permission_option(choices, &answer))
     }
 }
 
@@ -5000,10 +4431,7 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
     // Every other delivery is claimed in the store right here, so a second
     // hand-over of it is refused there, and its key comes off now so a
     // later hand-over may queue it again.
-    if !matches!(
-        delivery,
-        Delivery::GoalAttention { .. } | Delivery::Watchdog(..)
-    ) {
+    if !matches!(delivery, Delivery::GoalAttention { .. }) {
         sink.runtime
             .dequeue_message(&sink.session_id, &sink.launch_id, &delivery.key());
     }
@@ -5029,7 +4457,7 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
         // this situation from being queued twice, and what this delivery
         // confirms is written only once its own turn ends (`prompt_once`),
         // never before.
-        Delivery::GoalAttention { .. } | Delivery::Watchdog(..) => Ok(true),
+        Delivery::GoalAttention { .. } => Ok(true),
     };
     match claimed {
         Ok(true) => {
@@ -5061,7 +4489,6 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
 #[derive(Clone, Default)]
 struct MessageInFlight {
     claimed: Arc<Mutex<Option<Delivery>>>,
-    watchdog_claim: Arc<Mutex<Option<String>>>,
     writes: PromptWrites,
 }
 
@@ -5069,35 +4496,24 @@ impl MessageInFlight {
     /// The driver claimed this delivery, and its prompt goes out next.
     fn claim(&self, delivery: Delivery) {
         self.writes.reset();
-        *self.watchdog_claim.lock().expect("watchdog claim lock") =
-            matches!(delivery, Delivery::Watchdog(..)).then(new_id);
         *self.claimed.lock().expect("message in flight lock") = Some(delivery);
     }
 
     /// The prompt's turn ended: the agent had the text.
     fn settle(&self) {
         self.claimed.lock().expect("message in flight lock").take();
-        self.watchdog_claim
-            .lock()
-            .expect("watchdog claim lock")
-            .take();
     }
 
     /// The claimed delivery whose prompt the agent's stdin never took whole.
     /// A prompt that was written keeps its claim, whatever came after: the
     /// agent may have read it.
-    fn unwritten(&self) -> Option<(Delivery, Option<String>)> {
+    fn unwritten(&self) -> Option<Delivery> {
         let claimed = self
             .claimed
             .lock()
             .expect("message in flight lock")
             .take()?;
-        let owner = self
-            .watchdog_claim
-            .lock()
-            .expect("watchdog claim lock")
-            .take();
-        (!self.writes.written()).then_some((claimed, owner))
+        (!self.writes.written()).then_some(claimed)
     }
 }
 
@@ -5594,71 +5010,6 @@ fn seat_brief_in_turns(system_prompt: &str) -> Option<String> {
 /// switch carries the seat brief ahead of it; a slash command the agent
 /// offers never carries it.
 async fn prompt_once(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
-    let watchdog_claim = rpc
-        .in_flight
-        .watchdog_claim
-        .lock()
-        .expect("watchdog claim lock")
-        .clone();
-    if let Some(delivery @ Delivery::Watchdog(ids, _)) = &prompt.delivery
-        && !rpc
-            .sink
-            .runtime
-            .inner
-            .store
-            .claim_watchdog_delivery(
-                ids,
-                watchdog_claim
-                    .as_deref()
-                    .expect("watchdog delivery has a claim identifier"),
-            )
-            .await?
-    {
-        rpc.sink.runtime.dequeue_message(
-            &rpc.sink.session_id,
-            &rpc.sink.launch_id,
-            &delivery.key(),
-        );
-        // A held replay must not become the full text of the next unrelated turn.
-        rpc.active_turn = None;
-        if let Some(settings) = rpc
-            .effects
-            .as_ref()
-            .and_then(|_| rpc.sink.runtime.inner.places.as_ref())
-        {
-            let _ = std::fs::remove_file(
-                settings
-                    .home
-                    .join("relays")
-                    .join(format!("{}.turn.json", rpc.sink.session_id)),
-            );
-        }
-        rpc.turn.lock().await.owed = false;
-        rpc.turn_ended.notify_waiters();
-        report(&rpc.reports, TurnReport::TurnEnded);
-        return Ok(());
-    }
-    let result = prompt_once_inner(rpc, session_id, prompt).await;
-    if result.is_err()
-        && !rpc.in_flight.writes.written()
-        && let Some(Delivery::Watchdog(ids, _)) = &prompt.delivery
-    {
-        rpc.sink
-            .runtime
-            .inner
-            .store
-            .release_watchdog_delivery(
-                ids,
-                watchdog_claim
-                    .as_deref()
-                    .expect("watchdog delivery has a claim identifier"),
-            )
-            .await?;
-    }
-    result
-}
-
-async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> Result<()> {
     rpc.sink.effect = None;
     let command = rpc.turn.lock().await.is_command(&prompt.text);
     let full = match rpc.brief.take_if(|_| !command) {
@@ -5711,7 +5062,6 @@ async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> 
     }
     {
         let mut turn = rpc.turn.lock().await;
-        anyhow::ensure!(!turn.retiring, "the launch is retired");
         turn.running = true;
         turn.owed = true;
         turn.agent_session = Some(session_id.to_string());
@@ -5725,7 +5075,6 @@ async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> 
             .emit(
                 "user_prompt_submit",
                 json!({
-                    "launch_id": rpc.sink.launch_id,
                     "session_id": session_id,
                     "prompt": full,
                     // The turn's own id, which a relay reconnect keeps.
@@ -5743,7 +5092,7 @@ async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> 
     let (reading, sink) = (rpc.transcript.clone(), rpc.sink.clone());
     let every = sink.runtime.inner.timeouts.transcript_poll;
     let response: Result<Value> = async {
-        let acp_prompt = v1::PromptRequest::new(
+        let prompt = v1::PromptRequest::new(
             session_id.to_string(),
             vec![v1::ContentBlock::Text(v1::TextContent::new(full.clone()))],
         );
@@ -5753,26 +5102,15 @@ async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> 
         // it: a turn runs for minutes, and a cancel has to reach it.
         let sent = {
             let _sending = rpc.outbound.sending.lock().await;
-            rpc.connection.send_request(PromptTurn(to_params(&acp_prompt)?))
+            rpc.connection.send_request(PromptTurn(to_params(&prompt)?))
         };
         let request_id = serde_json::to_value(sent.id())?;
         let request = async { sent.block_task().await.context("ACP session/prompt failed") };
         tokio::pin!(request);
         let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut incidents_confirmed = !matches!(prompt.delivery, Some(Delivery::Watchdog(..)));
         let response = loop {
             tokio::select! {
-                _ = rpc.in_flight.writes.wait_written(), if !incidents_confirmed => {
-                    if let Some(delivery @ Delivery::Watchdog(ids, notes)) = &prompt.delivery {
-                        rpc.sink.runtime.inner.store.tell_watchdog_incidents(ids).await?;
-                        if let Some(version) = notes {
-                            rpc.sink.emit("watchdog.notes_told", json!({"version":version})).await;
-                        }
-                        rpc.sink.runtime.dequeue_message(&rpc.sink.session_id, &rpc.sink.launch_id, &delivery.key());
-                    }
-                    incidents_confirmed = true;
-                },
                 response = &mut request => break response,
                 _ = ticks.tick(), if reading.is_some() => {
                     if let Some(usage) = transcript_usage(reading.as_ref()).await {
@@ -5788,26 +5126,6 @@ async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> 
         response
     }
     .await;
-    if rpc.in_flight.writes.written()
-        && let Some(delivery @ Delivery::Watchdog(ids, notes)) = &prompt.delivery
-    {
-        rpc.sink
-            .runtime
-            .inner
-            .store
-            .tell_watchdog_incidents(ids)
-            .await?;
-        if let Some(version) = notes {
-            rpc.sink
-                .emit("watchdog.notes_told", json!({"version":version}))
-                .await;
-        }
-        rpc.sink.runtime.dequeue_message(
-            &rpc.sink.session_id,
-            &rpc.sink.launch_id,
-            &delivery.key(),
-        );
-    }
     {
         let mut turn = rpc.turn.lock().await;
         if let Some((kind, payload)) = turn.end_text() {
@@ -6728,7 +6046,7 @@ mod tests {
             .unwrap();
             let server = &launch["mcpServers"][0];
             let mut command = tokio::process::Command::new("ignored");
-            apply_agent_launch_environment(&mut command, agent_id, Some(&plan.config)).unwrap();
+            apply_agent_launch_environment(&mut command, agent_id, Some(&plan.config));
             let content = command
                 .as_std()
                 .get_envs()
@@ -6761,72 +6079,13 @@ mod tests {
         }
 
         let mut command = tokio::process::Command::new("ignored");
-        apply_agent_launch_environment(&mut command, "stub", None).unwrap();
+        apply_agent_launch_environment(&mut command, "stub", None);
         assert!(
             command
                 .as_std()
                 .get_envs()
                 .all(|(name, _)| name != "OPENCODE_CONFIG_CONTENT")
         );
-    }
-
-    #[test]
-    fn each_supported_agent_is_launched_with_its_restriction() {
-        let config: ariadne_core::acp::LaunchConfig = serde_json::from_value(json!({
-            "version": 1, "systemPrompt": "", "initialPrompt": null,
-            "model": "model", "effort": null, "resumeSessionId": null,
-            "mcpServers": [{"name": "ariadne", "command": "ariadne", "args": ["mcp", "serve"],
-                "env": [{"name": "ARIADNE_SEAT", "value": "watchdog"}]}]
-        }))
-        .unwrap();
-        for agent in ["codex-acp", "claude-acp", "opencode", "opencode-v2"] {
-            let home = tempfile::tempdir().unwrap();
-            let mut command = tokio::process::Command::new("ignored");
-            command.current_dir(home.path());
-            apply_agent_launch_environment(&mut command, agent, Some(&config)).unwrap();
-            let vars: std::collections::HashMap<_, _> = command
-                .as_std()
-                .get_envs()
-                .filter_map(|(name, value)| {
-                    value.map(|value| {
-                        (
-                            name.to_string_lossy().to_string(),
-                            value.to_string_lossy().to_string(),
-                        )
-                    })
-                })
-                .collect();
-            match agent {
-                "codex-acp" => assert_eq!(vars["INITIAL_AGENT_MODE"], "read-only"),
-                "claude-acp" => {
-                    let value: serde_json::Value = serde_json::from_slice(
-                        &std::fs::read(home.path().join(".claude/settings.json")).unwrap(),
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        value["permissions"]["deny"],
-                        json!([
-                            "Bash",
-                            "Edit",
-                            "Write",
-                            "MultiEdit",
-                            "NotebookEdit",
-                            "WebFetch",
-                            "WebSearch",
-                            "Task"
-                        ])
-                    );
-                }
-                _ => {
-                    let value: serde_json::Value =
-                        serde_json::from_str(&vars["OPENCODE_CONFIG_CONTENT"]).unwrap();
-                    assert_eq!(
-                        value["permission"],
-                        json!({"edit":"deny", "bash":"deny", "webfetch":"deny"})
-                    );
-                }
-            }
-        }
     }
 
     #[test]
@@ -6995,49 +6254,13 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_refused_prompt_leaves_its_incidents_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = ariadne_store::Store::open(dir.path().join("test.db"))
-            .await
-            .unwrap();
-        store
-            .update_watchdog_setting(Some(true), Some("stub:model"), None)
-            .await
-            .unwrap();
-        let row = store
-            .observe_watchdog_incident(
-                "log",
-                &json!({"type":"location","id":"test"}),
-                "test",
-                &json!({}),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let runtime = super::AcpRuntime::new(store.clone());
-        for _ in 0..2 {
-            assert!(
-                runtime
-                    .send_incidents("absent", vec![row.id.clone()], None, "Incidents".into())
-                    .is_err()
-            );
-            let current = store.watchdog_incident(&row.id).await.unwrap();
-            assert_eq!(current.state, "open");
-            assert!(current.told_at.is_none());
-        }
-    }
-
     /// A kill's gate holds the session's next launch back: the launch waits
     /// for it as it waits for an agent still ending, and goes on once the
     /// gate is dropped. Here the launch then fails, on a program that is not
     /// there, which is the proof that it got past the wait.
     #[tokio::test]
     async fn a_launch_waits_for_the_gate_of_a_kill() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = ariadne_store::Store::open(dir.path().join("test.db"))
-            .await
-            .unwrap();
+        let (store, dir) = crate::test_store::open().await;
         let runtime = super::AcpRuntime::new(store);
         let (reaped, gate) = runtime.kill_gated("session");
         reaped.await;

@@ -7,7 +7,6 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillSeat {
-    Watchdog,
     Orchestrator,
     Task,
     /// Loaded by the daemon for a pull request session; staffs no task agent.

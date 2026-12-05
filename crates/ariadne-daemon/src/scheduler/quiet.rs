@@ -88,9 +88,7 @@ impl super::Scheduler {
         }
         // An agent waiting on its own question (021) is blocked on a person
         // too, inside its turn or not.
-        if self.launcher.acp.question_open(&session.id)
-            || self.launcher.acp.permission_pending(&session.id)
-        {
+        if self.launcher.acp.question_open(&session.id) {
             return Ok(());
         }
         let Some(since) = self.last_heard_from(session) else {
@@ -98,30 +96,6 @@ impl super::Scheduler {
         };
         let quiet_secs = (chrono::Utc::now() - since).num_seconds();
         if quiet_secs < QUIET_NUDGE_SECS {
-            return Ok(());
-        }
-        if session.seat() != Some(Seat::Watchdog) && self.store.watchdog_setting().await?.enabled {
-            let in_turn = !self.between_turns(session).await;
-            let threshold = if in_turn {
-                QUIET_FLAG_SECS
-            } else {
-                QUIET_NUDGE_SECS
-            };
-            if quiet_secs >= threshold && !self.quiet_incident_exempt(session).await? {
-                let column = match &session.task_id {
-                    Some(id) => self.store.get_task(id).await?.step,
-                    None => None,
-                };
-                self.store.observe_watchdog_incident(
-                    "session_quiet",
-                    &serde_json::json!({"type":"session", "id":session.id, "label":session.seat}),
-                    &format!("session_quiet:{}", session.id),
-                    &serde_json::json!({"seat":session.seat,"task_id":session.task_id,
-                        "column":column,"status":session.status,"in_turn":in_turn,"quiet_secs":quiet_secs,
-                        "attention_reason":session.attention_reason,"last_activity_at":session.last_activity_at,
-                        "launched_at":session.launched_at}),
-                ).await?;
-            }
             return Ok(());
         }
         let done = self.quiet.entry(session.id.clone()).or_default();
@@ -250,17 +224,7 @@ impl super::Scheduler {
         done.nudged = false;
         done.flagged = false;
         let spent = done.relaunches;
-        if (session.seat() == Some(Seat::Watchdog) && spent > SPAWN_RETRY_BUDGET)
-            || (session.seat() != Some(Seat::Watchdog) && spent >= SPAWN_RETRY_BUDGET)
-        {
-            if session.seat() == Some(Seat::Watchdog) {
-                self.give_up_watchdog(
-                    &session.id,
-                    "The watchdog reported nothing after three relaunches.",
-                )
-                .await?;
-                return Ok(());
-            }
+        if spent >= SPAWN_RETRY_BUDGET {
             warn!(session = %session.id, seat = ?session.seat, relaunches = spent - 1, "the agent went quiet again after every relaunch");
             // A request's own session has no task to fail even where an
             // operation's task stands behind it: the request carries the
@@ -324,7 +288,6 @@ impl super::Scheduler {
 /// has a direct, process-free regression as well as its scheduler path.
 async fn record_taskless_relaunch_give_up(store: &Store, session: &AgentSession) {
     match (session.seat(), &session.goal_id, &session.pull_request_id) {
-        (Some(Seat::Watchdog), _, _) => unreachable!("the watchdog seat records its own give-up"),
         (Some(Seat::Orchestrator), Some(goal_id), _) => {
             let _ = store.set_goal_orchestrator_given_up(goal_id, true).await;
         }
