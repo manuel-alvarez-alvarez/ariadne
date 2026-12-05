@@ -444,24 +444,10 @@ impl HarnessBuilder {
     async fn build(self) -> Harness {
         raise_open_file_limit();
         let dir = tempfile::tempdir().unwrap();
+        let template = template_db().await;
         let db_path = dir.path().join("test.db");
-        std::fs::copy(template_db().await, &db_path).unwrap();
-        let store = Store::open(&db_path).await.unwrap();
-        // The model every review test asks on is balanced, a rank the
-        // fixed `review` column allows (029).
-        store
-            .set_model_ranks(&[
-                (
-                    "stub:review-model",
-                    Some(ariadne_core::models::ModelRank::Balanced),
-                ),
-                (
-                    "stub:babysit-model",
-                    Some(ariadne_core::models::ModelRank::Balanced),
-                ),
-            ])
-            .await
-            .unwrap();
+        std::fs::copy(template.with_extension("harness.db"), &db_path).unwrap();
+        let store = Store::open_prepared(&db_path).await.unwrap();
         let agent_dir = dir.path().join("agent");
         std::fs::create_dir_all(&agent_dir).unwrap();
         let mut agent_script = default_script();
@@ -531,7 +517,9 @@ impl HarnessBuilder {
         config.ai_permissions_installer = self.ai_permissions_installer;
         config.ai_permissions_serve_command = self.ai_permissions_serve_command;
         config.ai_permissions_endpoint = self.ai_permissions_endpoint;
-        config.ai_permissions_hardware = self.ai_permissions_hardware;
+        config.ai_permissions_hardware = self
+            .ai_permissions_hardware
+            .or_else(|| self.nvidia_smi_bin.is_none().then(roomy_hardware));
         if let Some(python_bin) = self.python_bin {
             config.python_bin = Some(python_bin);
         }
@@ -572,8 +560,11 @@ impl HarnessBuilder {
             self.bus_capacity.unwrap_or(1024),
         );
         let settle = own_home && self.spawns && !self.dies;
-        let discover = self.discover_agents || settle;
-        if discover {
+        let seed_stub = settle && !self.discover_agents && self.path.is_empty();
+        let discover = self.discover_agents || (settle && !seed_stub);
+        if seed_stub {
+            agent_registry.seed_default_stub().await;
+        } else if discover {
             agent_registry.discover().await;
         }
         let ai_permissions = ariadne_daemon::ai_permissions::AiPermissions::new(
@@ -638,8 +629,10 @@ impl HarnessBuilder {
         let sched = self
             .scheduler
             .then(|| scheduler::start(store.clone(), launcher.clone(), false, self.timeouts));
+        let telemetry_path = dir.path().join("telemetry.db");
+        std::fs::copy(template.with_extension("telemetry.db"), &telemetry_path).unwrap();
         let telemetry_store =
-            ariadne_store::telemetry::TelemetryStore::open(dir.path().join("telemetry.db"))
+            ariadne_store::telemetry::TelemetryStore::open_prepared(&telemetry_path)
                 .await
                 .unwrap();
         let (telemetry, log_stream) = telemetry::init(telemetry_store.clone(), "test");
@@ -712,7 +705,7 @@ impl HarnessBuilder {
         };
         // A probe under full-suite load can run out its timeout: probe again
         // until the stub is accepted, so no test reads a timed-out snapshot.
-        if settle {
+        if settle && !seed_stub {
             let deadline = Instant::now() + TIMEOUT;
             while !h.launcher.registry.agents().await.iter().any(|agent| {
                 agent.id == STUB && agent.status == ariadne_api::agents::AcpAgentStatus::Ready
@@ -792,6 +785,47 @@ async fn template_db() -> PathBuf {
             let store = Store::open(&partial).await.unwrap();
             store.checkpoint().await.unwrap();
         }
+        // Harness store template: the same migrated database plus the balanced
+        // ranks every review and babysit test expects, built once instead of
+        // written on every harness start.
+        let harness_path = path.with_extension("harness.db");
+        let harness_partial = dir.join(format!("{key}.{}.harness.db", std::process::id()));
+        std::fs::copy(&partial, &harness_partial).unwrap();
+        {
+            let store = Store::open(&harness_partial).await.unwrap();
+            store
+                .set_model_ranks(&[
+                    (
+                        "stub:review-model",
+                        Some(ariadne_core::models::ModelRank::Balanced),
+                    ),
+                    (
+                        "stub:babysit-model",
+                        Some(ariadne_core::models::ModelRank::Balanced),
+                    ),
+                ])
+                .await
+                .unwrap();
+            store.checkpoint().await.unwrap();
+        }
+        std::fs::rename(&harness_partial, &harness_path).unwrap();
+        let _ = std::fs::remove_file(harness_partial.with_extension("db-wal"));
+        let _ = std::fs::remove_file(harness_partial.with_extension("db-shm"));
+
+        // Telemetry store template: migrated once per test binary instead of
+        // running migrations from scratch on every harness.
+        let telemetry_path = path.with_extension("telemetry.db");
+        let telemetry_partial = dir.join(format!("{key}.{}.telemetry.db", std::process::id()));
+        {
+            let telemetry = ariadne_store::telemetry::TelemetryStore::open(&telemetry_partial)
+                .await
+                .unwrap();
+            telemetry.checkpoint().await.unwrap();
+        }
+        std::fs::rename(&telemetry_partial, &telemetry_path).unwrap();
+        let _ = std::fs::remove_file(telemetry_partial.with_extension("db-wal"));
+        let _ = std::fs::remove_file(telemetry_partial.with_extension("db-shm"));
+
         // Publish the git fixture first. A harness only sees the database
         // after this rename, so a process whose build raced this one cannot
         // start copying a repository before the template is complete.

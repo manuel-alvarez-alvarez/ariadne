@@ -95,6 +95,35 @@ impl TelemetryStore {
         Ok(Self { write, read })
     }
 
+    /// Open a copied pre-migrated template telemetry database for tests.
+    ///
+    /// Production callers must use [`Self::open`]. Skipping migration checks
+    /// and synchronous fsyncs is safe only on a private copy of a template
+    /// produced by [`Self::open`] + [`Self::checkpoint`] from the same binary.
+    #[doc(hidden)]
+    pub async fn open_prepared(path: impl AsRef<Path>) -> Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path.as_ref())
+            .create_if_missing(false)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Off)
+            .busy_timeout(Duration::from_secs(5))
+            .foreign_keys(true)
+            .pragma("wal_autocheckpoint", "0")
+            .pragma("cache_size", format!("-{}", 8 * 1024));
+
+        let write = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone())
+            .await?;
+        let read = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(options.read_only(true))
+            .await?;
+
+        Ok(Self { write, read })
+    }
+
     /// Close the store: every query after this fails, on every clone.
     pub async fn close(&self) {
         self.read.close().await;
