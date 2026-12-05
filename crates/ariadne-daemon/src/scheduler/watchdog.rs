@@ -47,8 +47,10 @@ impl super::Scheduler {
                     self.store.notify_watchdog_updated();
                 }
             }
-            // The switch may be on by now, so the store reads it again.
-            for incident in self.store.close_switched_off_watchdog_incidents().await? {
+            for incident in self.store.watchdog_incidents(None, None, i64::MAX).await? {
+                self.store
+                    .close_watchdog_incidents(&incident.fold_key, "switched_off", None)
+                    .await?;
                 if incident.kind == "permission"
                     && self
                         .store

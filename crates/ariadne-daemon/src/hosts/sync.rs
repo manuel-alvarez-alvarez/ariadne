@@ -254,19 +254,6 @@ pub(super) async fn run(
         // What the files and the flags did meanwhile is in the push of
         // everything.
         while matches!(changes.try_recv(), Ok(_) | Err(TryRecvError::Lagged(_))) {}
-        // So is each change made before now, but the bus can still lack its
-        // event. Read behind the push of everything, that event would push
-        // the item again and cut the backoff of a failed push (037 rule 25).
-        // So take it now: only its deletion stays.
-        inner.events.drained().await;
-        loop {
-            match events.try_recv() {
-                Ok(event) => pushes.enqueue(&event.event),
-                Err(TryRecvError::Lagged(_)) => {}
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Closed) => return,
-            }
-        }
         let client = inner.client(&name, &endpoint);
         let mut pusher = Pusher::new(
             &inner,

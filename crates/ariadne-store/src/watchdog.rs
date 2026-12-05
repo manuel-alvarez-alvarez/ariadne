@@ -284,28 +284,6 @@ impl Store {
         Ok(changed)
     }
 
-    /// Close each row that is not closed as `switched_off`, while the switch
-    /// is still off (042 rule 37). The one statement reads the setting and
-    /// closes the rows, so a caller that read the switch earlier closes no
-    /// row of a switch the user turned on since. Answers the closed rows.
-    pub async fn close_switched_off_watchdog_incidents(&self) -> Result<Vec<WatchdogIncident>> {
-        // Nothing open takes no writer: each pass with the switch off asks.
-        let open: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM watchdog_incidents WHERE state != 'closed')",
-        )
-        .fetch_one(self.r())
-        .await?;
-        if !open {
-            return Ok(Vec::new());
-        }
-        let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='switched_off' WHERE state != 'closed' AND NOT EXISTS(SELECT 1 FROM watchdog_settings WHERE id=1 AND enabled AND model IS NOT NULL) RETURNING *")
-            .bind(crate::now()).fetch_all(self.w()).await?;
-        for row in &rows {
-            self.publish_watchdog_incident(row.clone());
-        }
-        Ok(rows)
-    }
-
     pub async fn watchdog_notes(&self) -> Result<WatchdogNotes> {
         Ok(
             sqlx::query_as("SELECT body,updated_at,updated_by FROM watchdog_notes WHERE id=1")
