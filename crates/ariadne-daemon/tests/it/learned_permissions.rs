@@ -41,6 +41,7 @@ async fn learned_permission_routes_read_and_delete_and_publish_fat_events() {
     let repo = h
         .store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/learned-api".into(),
             base_branch: "main".into(),
@@ -232,6 +233,7 @@ async fn a_pushed_row_is_recorded_whole_and_keeps_the_id_of_its_key() {
     let repo = h
         .store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/learned-push".into(),
             base_branch: "main".into(),

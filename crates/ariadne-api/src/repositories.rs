@@ -9,6 +9,9 @@ use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RepositoryDto {
+    #[schema(default = false)]
+    #[serde(default)]
+    pub auto_merge: bool,
     /// The workflow a new goal runs on where its request names none, a name
     /// of the catalog (`GET /v1/workflows`).
     #[schema(example = "develop-review-merge")]
@@ -157,6 +160,7 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<u32>>
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRepositoryRequest {
+    pub auto_merge: Option<bool>,
     /// The workflow a new goal in this repository runs on where its request
     /// names none. Omit for `develop-review-merge`.
     #[serde(default)]
@@ -204,6 +208,8 @@ pub struct CloneRepositoryRequest {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateRepositoryRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_merge: Option<bool>,
     /// Absent = unchanged.
     #[serde(default)]
     pub default_workflow: Option<String>,

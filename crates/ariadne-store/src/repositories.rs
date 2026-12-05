@@ -10,6 +10,7 @@ use crate::{Change, Repository, Result, SetForgeIntegration, Store, StoreError, 
 
 #[derive(Debug, Clone)]
 pub struct NewRepository {
+    pub auto_merge: Option<bool>,
     /// The workflow a new goal in this repository runs on where its request
     /// names none. None = `develop-review-merge`.
     pub default_workflow: Option<String>,
@@ -24,6 +25,7 @@ pub struct NewRepository {
 /// Partial update; `None` leaves a field alone.
 #[derive(Debug, Clone, Default)]
 pub struct RepositoryUpdate {
+    pub auto_merge: Option<bool>,
     pub default_workflow: Option<String>,
     pub path: Option<String>,
     pub base_branch: Option<String>,
@@ -60,8 +62,8 @@ impl Store {
         let mut tx = self.w().begin().await?;
         sqlx::query(
             "INSERT INTO repositories (id, path, base_branch, description, permission_mode,
-                                       default_workflow, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                       default_workflow, auto_merge, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&new.path)
@@ -69,6 +71,7 @@ impl Store {
         .bind(&new.description)
         .bind(new.permission_mode.unwrap_or(PermissionMode::Auto).as_str())
         .bind(&default_workflow)
+        .bind(new.auto_merge.unwrap_or(false))
         .bind(&ts)
         .bind(&ts)
         .execute(&mut *tx)
@@ -140,7 +143,7 @@ impl Store {
         sqlx::query(
             "UPDATE repositories SET path = ?, base_branch = ?, description = ?,
                                      permission_mode = ?,
-                                     default_workflow = ?, updated_at = ?
+                                     default_workflow = ?, auto_merge = ?, updated_at = ?
              WHERE id = ?",
         )
         .bind(&path)
@@ -148,6 +151,7 @@ impl Store {
         .bind(&description)
         .bind(permission_mode.as_str())
         .bind(&default_workflow)
+        .bind(update.auto_merge.unwrap_or(current.auto_merge))
         .bind(now())
         .bind(id)
         .execute(&mut *tx)
@@ -200,5 +204,19 @@ fn taken(e: sqlx::Error, path: &str, base_branch: &str) -> StoreError {
             StoreError::Conflict(format!("repository already exists: {path} [{base_branch}]"))
         }
         other => StoreError::Db(other),
+    }
+}
+
+impl Store {
+    /// Claim one auto-merge attempt durably, including across daemon restarts.
+    pub async fn claim_auto_merge(&self, pull_request_id: &str) -> Result<bool> {
+        Ok(sqlx::query(
+            "INSERT OR IGNORE INTO pull_request_auto_merge_attempts (pull_request_id) VALUES (?)",
+        )
+        .bind(pull_request_id)
+        .execute(self.w())
+        .await?
+        .rows_affected()
+            == 1)
     }
 }

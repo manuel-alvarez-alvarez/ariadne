@@ -381,6 +381,7 @@ mod tests {
         let store = Store::open(dir.path().join("test.db")).await.unwrap();
         let repo = store
             .create_repository(NewRepository {
+                auto_merge: None,
                 default_workflow: None,
                 path: dir.path().display().to_string(),
                 base_branch: "main".into(),

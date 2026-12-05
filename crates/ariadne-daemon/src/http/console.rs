@@ -655,6 +655,7 @@ mod tests {
     async fn session_in(store: &Store) -> String {
         let repository = store
             .create_repository(ariadne_store::NewRepository {
+                auto_merge: None,
                 default_workflow: None,
                 path: "/tmp/probe".into(),
                 base_branch: "main".into(),
