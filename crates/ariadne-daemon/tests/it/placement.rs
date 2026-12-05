@@ -1,0 +1,236 @@
+//! Placement of a new task that pins no host (037): the daemon picks the
+//! best eligible host.
+//!
+//! The goal's daemon of each test samples no machine, so `local` has no
+//! stats, and the harness's far daemon does only where a test says so.
+
+use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
+use ariadne_daemon::http::placement::place_task;
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+
+use crate::common::{TIMEOUT, eventually, post, post_json};
+use crate::far_tasks::{Pair, forge_repository, goal_on, host, pair, pair_limited, task_body};
+use crate::host_load::FULL;
+use ariadne_api::goals::GoalDto;
+use ariadne_api::hosts::PressureLevel;
+use ariadne_api::repositories::RepositoryDto;
+
+/// The `[host_limits]` section that warns on any machine and holds none.
+const WARN: &str = "cpu_percent = {}\nload_per_core = {}\nmemory_percent = { warn = 0 }\n\
+                    swap_used_gb = {}\ndisk_free_gb = {}\n";
+
+/// `p`, with the goal's daemon listing the models of the far one, and a
+/// goal on a repository that both hold.
+async fn both(p: &Pair) -> (RepositoryDto, GoalDto) {
+    p.local.state.agent_registry.discover().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let goal = goal_on(&p.local, &repo).await;
+    (repo, goal)
+}
+
+/// Create a task in `goal` on the model of the pair, with `extra` fields.
+async fn create(p: &Pair, goal: &GoalDto, title: &str, extra: Value) -> TaskDto {
+    p.local
+        .json(
+            post_json(
+                &format!("/v1/goals/{}/tasks", goal.id),
+                task_body(goal, title, &p.model, extra),
+            ),
+            StatusCode::CREATED,
+        )
+        .await
+}
+
+/// Equal hosts tie by name, so `far` is first, and the task it then holds
+/// makes `local` first. A task that has ended counts no more.
+#[tokio::test]
+async fn a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks() {
+    let p = pair().await;
+    let (_, goal) = both(&p).await;
+    let first = create(&p, &goal, "First", json!({})).await;
+    assert_eq!(first.host, "far");
+    let second = create(&p, &goal, "Second", json!({})).await;
+    assert_eq!(second.host, LOCAL_HOST);
+    let _: TaskDto = p
+        .local
+        .json(
+            post(&format!("/v1/tasks/{}/cancel", second.id)),
+            StatusCode::OK,
+        )
+        .await;
+    let third = create(&p, &goal, "Third", json!({})).await;
+    assert_eq!(third.host, LOCAL_HOST, "far holds one task, local none");
+}
+
+#[tokio::test]
+async fn a_named_host_pins_the_task() {
+    let p = pair().await;
+    let (_, goal) = both(&p).await;
+    let local = create(&p, &goal, "Here", json!({"host": LOCAL_HOST})).await;
+    assert_eq!(local.host, LOCAL_HOST);
+    let again = create(&p, &goal, "Here again", json!({"host": LOCAL_HOST})).await;
+    assert_eq!(again.host, LOCAL_HOST);
+    let there = create(&p, &goal, "There", json!({"host": "far"})).await;
+    assert_eq!(there.host, "far");
+}
+
+#[tokio::test]
+async fn a_host_with_no_checkout_of_the_repository_gets_no_task() {
+    let p = pair().await;
+    p.local.state.agent_registry.discover().await;
+    // A repository with no forge pairs with nothing.
+    let path = p.local.git_repo("alone");
+    let repo = p.local.repository(&path).await;
+    let repo: RepositoryDto = p.local.get(&format!("/v1/repositories/{}", repo.id)).await;
+    let goal = goal_on(&p.local, &repo).await;
+    let task = create(&p, &goal, "Alone", json!({})).await;
+    assert_eq!(task.host, LOCAL_HOST);
+}
+
+#[tokio::test]
+async fn a_host_that_turned_a_staffed_model_off_gets_no_task() {
+    let p = pair().await;
+    let (_, goal) = both(&p).await;
+    p.far
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let task = create(&p, &goal, "Off", json!({})).await;
+    assert_eq!(task.host, LOCAL_HOST);
+}
+
+#[tokio::test]
+async fn a_host_under_pressure_ranks_after_a_calm_one() {
+    let p = pair_limited(WARN).await;
+    eventually(TIMEOUT, "far under pressure", async || {
+        host(&p.local, "far")
+            .await
+            .pressure
+            .is_some_and(|pressure| pressure.level == PressureLevel::Warn)
+    })
+    .await;
+    let (_, goal) = both(&p).await;
+    let task = create(&p, &goal, "Calm", json!({})).await;
+    assert_eq!(task.host, LOCAL_HOST);
+}
+
+#[tokio::test]
+async fn a_held_host_gets_no_task() {
+    let p = pair_limited(FULL).await;
+    eventually(TIMEOUT, "far held", async || {
+        host(&p.local, "far").await.held
+    })
+    .await;
+    let (_, goal) = both(&p).await;
+    let task = create(&p, &goal, "Held", json!({})).await;
+    assert_eq!(task.host, LOCAL_HOST);
+}
+
+/// With no eligible host the create is refused, and the refusal names each
+/// host with the reason it is not one.
+#[tokio::test]
+async fn a_task_that_no_host_can_run_is_refused_with_each_reason() {
+    let p = pair().await;
+    p.local.state.agent_registry.discover().await;
+    let path = p.local.git_repo("alone");
+    let repo = p.local.repository(&path).await;
+    let repo: RepositoryDto = p.local.get(&format!("/v1/repositories/{}", repo.id)).await;
+    let goal = goal_on(&p.local, &repo).await;
+    p.local
+        .store
+        .set_model_enabled(&p.model, false)
+        .await
+        .unwrap();
+    let refused = p
+        .local
+        .error(
+            post_json(
+                &format!("/v1/goals/{}/tasks", goal.id),
+                task_body(&goal, "Nowhere", &p.model, json!({})),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await
+        .error
+        .message;
+    for reason in [
+        format!("host local has the model {} turned off", p.model),
+        "host far lacks repository alone".to_string(),
+        "host dead is".to_string(),
+    ] {
+        assert!(refused.contains(&reason), "{reason}: {refused}");
+    }
+    let tasks: Vec<TaskDto> = p.local.get(&format!("/v1/tasks?goal={}", goal.id)).await;
+    assert!(tasks.is_empty());
+}
+
+#[tokio::test]
+async fn a_task_with_no_goal_and_no_host_is_placed_too() {
+    let p = pair().await;
+    let (repo, _) = both(&p).await;
+    let task: TaskDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/tasks",
+                json!({"repo_id": repo.id, "title": "Loose", "agents": [{"model": p.model}]}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(task.host, "far");
+}
+
+/// A linked goal runs the tasks another daemon sent here, so they stay.
+#[tokio::test]
+async fn a_task_of_a_linked_goal_stays_on_this_daemon() {
+    let p = pair().await;
+    let (repo, goal) = both(&p).await;
+    let linked: GoalDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/goals",
+                json!({
+                    "title": "Linked", "description": "From elsewhere.",
+                    "repository_ids": [repo.id], "model": p.model,
+                    "workflow": goal.workflow,
+                    "linked": {"origin_goal_id": "origin"},
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let task = create(&p, &linked, "Stays", json!({})).await;
+    assert_eq!(task.host, LOCAL_HOST);
+}
+
+#[tokio::test]
+async fn placement_leaves_out_the_excluded_hosts() {
+    let p = pair().await;
+    let (repo, _) = both(&p).await;
+    let repo = p.local.store.get_repository(&repo.id).await.unwrap();
+    let models = [p.model.clone()];
+    let chosen = place_task(&p.local.state, &repo, &models, &[])
+        .await
+        .unwrap();
+    assert_eq!(chosen.unwrap(), "far");
+    let chosen = place_task(&p.local.state, &repo, &models, &["far".into()])
+        .await
+        .unwrap();
+    assert_eq!(chosen.unwrap(), LOCAL_HOST);
+    let refused = place_task(
+        &p.local.state,
+        &repo,
+        &models,
+        &["far".into(), LOCAL_HOST.into()],
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    let hosts: Vec<&str> = refused.iter().map(|r| r.host.as_str()).collect();
+    assert_eq!(hosts, ["dead"]);
+}

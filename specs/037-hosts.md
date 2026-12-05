@@ -5,6 +5,8 @@ updated: 2026-12-04
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
+  - crates/ariadne-daemon/src/http/placement.rs
+  - crates/ariadne-daemon/tests/it/placement.rs
   - crates/ariadne-cli/tests/update.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-daemon/tests/it/remote_tasks.rs
@@ -1123,24 +1125,66 @@ picker, the Hosts screen and one stream per host — is spec
 ### Discovery by the orchestrator
 
 90. The orchestrator seat has the MCP tool `list_hosts`. It takes no parameter and gives, for each host in
-    the order of `GET /v1/hosts`, its `name`, `status`, `sync.state` and `sync.missing_repositories` (013).
+    the order of `GET /v1/hosts`, the fields that spec 013 names.
     No other seat has it. The orchestrator seat's `orchestration` supplement (006 rule 21) tells the orchestrator
-    to call it once for the goal, and to run every task on this host until `create_task` takes a `host`.
+    to call it once for the goal.
 91. `GET /v1/hosts/{host}/models` answers the model catalog of that host, as `GET /v1/models` does.
     `local` answers this daemon's catalog. A `ready` host answers its own daemon's catalog.
     An unknown name answers `404`. A host that is not `ready` answers `503`, and the message names its status.
     The MCP tool `list_models` with `host` reads this route, and the `orchestration` supplement tells the
-    orchestrator to call it with no `host` and to staff a task only on a model of this host.
+    orchestrator to call it once for each ready host, to staff models that at least one ready host
+    lists, and to omit the `host` of `create_task` unless the task must run on one host.
 92. [The manual](../docs/hosts.md) tells users how a goal sends tasks to other hosts.
+
+### Placement
+
+128. The daemon places a new task that names no host: `POST /v1/goals/{id}/tasks` and
+     `POST /v1/tasks`. `local` or a host name pins the task, with the checks of rules 95
+     and 111. Placement happens at create time only. A task of a linked goal is never
+     placed: it stays on the daemon of that goal.
+129. A host is eligible only when all of these are true: its `status` is `ready`; it is not
+     `held`; it holds a checkout of the task's repository by rule 26; and it lists every
+     staffed model, turned on. `local` holds its own repositories, and lists the models of
+     its own catalog. A model written by hand that no catalog lists runs only on a pinned
+     host. A host that does not answer these reads is not eligible.
+130. The eligible hosts rank in this order: pressure `ok` before `warn`; then the fewest
+     active tasks per core; then the lowest `load_per_core`; then the name. A host with
+     no `stats` counts as one core, with a load after every measured one, and a host with
+     no `pressure` counts as `ok`.
+131. The active tasks of a host are the tasks that this daemon placed on that host, pinned
+     or not, and that have not ended: `pending`, `ready` or `in_progress`. A task that
+     another daemon sent here, as a worker draft or in a linked goal, is not one.
+132. Where no host is eligible, the create answers `409` and makes no task. The message
+     gives each host and the reason it is not eligible. A model that is not written
+     `<agent>:<model>` answers `400` first.
+133. The task of the answer gives the chosen host in `host` (001 rule 18).
+134. The daemon's `place_task` takes the repository, the staffed models and the hosts to
+     leave out. It gives the chosen host, or the reason for each host that is not
+     eligible.
 
 ## Acceptance criteria
 
 - Rule 90: `crates/ariadne-cli/src/commands/mcp/tools.rs::the_hosts_and_the_models_of_a_host_reach_the_orchestrator`
   proves the fields and the order, and `mcp.rs::every_seat_has_the_tools_its_playbook_names_and_no_others` proves the seat.
-  `crates/ariadne-store/src/skill_tests/operate.rs::the_orchestration_skill_picks_a_host_for_each_task_and_staffs_its_models` proves the supplement text.
+  `crates/ariadne-store/src/skill_tests/operate.rs::the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon` proves the supplement text.
 - Rule 91: `host_queries.rs::a_host_serves_its_models_and_an_unknown_or_unready_one_is_refused` proves the three answers.
   `tools.rs::the_hosts_and_the_models_of_a_host_reach_the_orchestrator` proves the tool reads the route.
 - Rule 92: `docs/hosts.md` is the page.
+- Rule 128: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`,
+  `::a_named_host_pins_the_task`, `::a_task_with_no_goal_and_no_host_is_placed_too`,
+  `::a_task_of_a_linked_goal_stays_on_this_daemon`.
+- Rule 129: `placement.rs::a_held_host_gets_no_task`,
+  `::a_host_with_no_checkout_of_the_repository_gets_no_task`,
+  `::a_host_that_turned_a_staffed_model_off_gets_no_task`,
+  `::a_task_that_no_host_can_run_is_refused_with_each_reason`.
+- Rule 130: `placement.rs::a_host_under_pressure_ranks_after_a_calm_one`,
+  `crates/ariadne-daemon/src/http/placement.rs::a_calm_host_ranks_before_one_that_warns`,
+  `::the_fewest_active_tasks_per_core_rank_before_the_load`,
+  `::the_lowest_load_per_core_breaks_a_tie_and_then_the_name`.
+- Rule 131: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`.
+- Rule 132: `placement.rs::a_task_that_no_host_can_run_is_refused_with_each_reason`.
+- Rule 133: `crates/ariadne-cli/src/commands/mcp/tools.rs::a_created_task_answers_its_standing_and_its_staffing`.
+- Rule 134: `placement.rs::placement_leaves_out_the_excluded_hosts`.
 
 - Rule 46: `hosts.rs::daemon_version_installs_the_recorded_release_of_a_release_daemon` proves SSH-only review and setup.
   Release builds verify their own repository and version tag before installation.

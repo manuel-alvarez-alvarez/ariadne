@@ -343,7 +343,7 @@ async fn route(
                 state,
                 &reference.host,
                 &repo,
-                assignments,
+                &super::tasks::models_of(assignments),
                 ctx.actor != ariadne_core::Actor::User,
             )
             .await?;

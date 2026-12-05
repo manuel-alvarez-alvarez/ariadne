@@ -21,7 +21,7 @@ async fn a_user_creates_a_ready_task_without_a_goal() {
             post_json(
                 "/v1/tasks",
                 json!({
-                    "title": "Independent work", "repo_id": repo.id, "workflow": "solo",
+                    "title": "Independent work", "host":"local", "repo_id": repo.id, "workflow": "solo",
                     "agents": [{"step": "develop", "model": test_pin().model}]
                 }),
             ),
@@ -61,7 +61,7 @@ async fn a_user_creates_a_ready_task_without_a_goal() {
 async fn admission_refuses_missing_context_dependencies_and_reserved_workflows() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
-    let valid = json!({"title":"Work", "repo_id":repo.id,
+    let valid = json!({"title":"Work", "host":"local", "repo_id":repo.id,
         "workflow":"develop-review-merge", "agents":[
             {"step":"develop","model":test_pin().model},
             {"step":"review","model":test_pin().model},
@@ -137,7 +137,7 @@ async fn admission_refuses_missing_context_dependencies_and_reserved_workflows()
 async fn a_refused_dependency_edit_leaves_the_rest_of_the_patch_unsaved() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;
-    let body = json!({"title":"Original", "repo_id":repo.id,
+    let body = json!({"title":"Original", "host":"local", "repo_id":repo.id,
         "workflow":"develop-review-merge", "agents":[
             {"step":"develop","model":test_pin().model},
             {"step":"review","model":test_pin().model},
@@ -318,7 +318,7 @@ async fn retry_cancel_and_saved_columns_survive_a_restart() {
         .unwrap();
     let repo = h.repository(&h.at("repo")).await;
     let task: Value = h.json(post_json("/v1/tasks", json!({"title":"Durable work",
-        "repo_id":repo.id,"workflow":"solo","agents":[{"step":"develop","model":test_pin().model}]})), StatusCode::CREATED).await;
+        "host":"local", "repo_id":repo.id,"workflow":"solo","agents":[{"step":"develop","model":test_pin().model}]})), StatusCode::CREATED).await;
     let id = task["id"].as_str().unwrap();
     h.store
         .set_workflow_document(
@@ -420,7 +420,7 @@ async fn a_task_with_no_workflow_is_finished_by_its_agents_complete_step() {
         .json(
             post_json(
                 "/v1/tasks",
-                json!({"title":"Plain work", "repo_id":repo.id, "workflow":null,
+                json!({"title":"Plain work", "host":"local", "repo_id":repo.id, "workflow":null,
                     "agents":[{"model":test_pin().model}]}),
             ),
             StatusCode::CREATED,
@@ -506,7 +506,7 @@ async fn a_failed_task_with_no_workflow_runs_again_after_a_retry() {
         .json(
             post_json(
                 "/v1/tasks",
-                json!({"title":"Hard work", "repo_id":repo.id,
+                json!({"title":"Hard work", "host":"local", "repo_id":repo.id,
                     "agents":[{"model":test_pin().model}]}),
             ),
             StatusCode::CREATED,
@@ -581,7 +581,7 @@ async fn a_running_task_with_no_workflow_takes_a_cancel() {
         .json(
             post_json(
                 "/v1/tasks",
-                json!({"title":"Stopped work", "repo_id":repo.id,
+                json!({"title":"Stopped work", "host":"local", "repo_id":repo.id,
                     "agents":[{"model":test_pin().model}]}),
             ),
             StatusCode::CREATED,
@@ -614,7 +614,7 @@ async fn the_agent_of_a_task_with_no_workflow_loads_its_supplied_skill() {
         .json(
             post_json(
                 "/v1/tasks",
-                json!({"title":"Skilled work", "repo_id":repo.id,
+                json!({"title":"Skilled work", "host":"local", "repo_id":repo.id,
                     "agents":[{"model":test_pin().model, "skills":["coding"]}]}),
             ),
             StatusCode::CREATED,
@@ -667,7 +667,7 @@ async fn a_no_workflow_task_refuses_any_staffing_but_one_agent_with_no_step() {
         let (status, bytes) = h
             .send(post_json(
                 "/v1/tasks",
-                json!({"title":"Work","repo_id":repo.id,"agents":agents}),
+                json!({"title":"Work","host":"local", "repo_id":repo.id,"agents":agents}),
             ))
             .await;
         let text = String::from_utf8_lossy(&bytes);
@@ -677,7 +677,7 @@ async fn a_no_workflow_task_refuses_any_staffing_but_one_agent_with_no_step() {
     let (status, bytes) = h
         .send(post_json(
             "/v1/tasks",
-            json!({"title":"Work","repo_id":repo.id,"workflow":"develop-review-merge",
+            json!({"title":"Work","host":"local", "repo_id":repo.id,"workflow":"develop-review-merge",
                 "agents":[{"model":model}]}),
         ))
         .await;
@@ -687,7 +687,7 @@ async fn a_no_workflow_task_refuses_any_staffing_but_one_agent_with_no_step() {
     let (status, bytes) = h
         .send(post_json(
             &format!("/v1/goals/{}/tasks", goal.id),
-            json!({"title":"Work","repo_id":repo.id,"agents":[{"model":model}]}),
+            json!({"title":"Work","host":"local", "repo_id":repo.id,"agents":[{"model":model}]}),
         ))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

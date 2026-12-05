@@ -8916,7 +8916,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host."
           },
           "repo_id": {
             "type": "string"
@@ -8963,7 +8964,7 @@
               "string",
               "null"
             ],
-            "description": "The host to run the task on, a `ready` host of `GET /v1/hosts`.\nOmitted or `local` = this daemon. New remote tasks become worker drafts\nduring planning. The source authorizes execution after finalization and dependencies.",
+            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host, and a task of a linked goal stays on this daemon.\nNew remote tasks become worker drafts during planning. The source\nauthorizes execution after finalization and dependencies.",
             "example": "worker"
           },
           "origin_task_id": {

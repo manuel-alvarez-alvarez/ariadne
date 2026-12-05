@@ -67,6 +67,16 @@ pub(super) async fn staffed(
     pin(store, registry, required(model)?, named(effort), true).await
 }
 
+/// A model refused for how it is written alone: absent, or not
+/// `<agent>:<model>`. Whether the agent or the model is known is a fact of
+/// the host that runs it.
+pub(super) fn spelled(model: &str) -> ApiResult<()> {
+    required(Some(model))?
+        .parse::<ModelRef>()
+        .map_err(ApiError::bad_request)?;
+    Ok(())
+}
+
 /// A model refused for how it is written, before anything it names is looked
 /// up in the store: that a model is missing, or that a string names no
 /// registry agent, is a fact about the request, not about anything beside

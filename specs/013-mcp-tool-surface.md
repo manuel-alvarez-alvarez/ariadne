@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-03
+updated: 2026-12-04
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -94,9 +94,10 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      efforts and the user-set `rank` the staffing ladder reads — no `rank`
      field where the user set none — and narrows to one `agent_id` on request:
      011; with a `host`, the models of that host, 037 rule 91), `list_hosts`
-     (the orchestrator's alone: each host's `name`, `status`, `sync.state`
-     and `sync.missing_repositories`, in the order of `GET /v1/hosts`, and
-     no other field; an empty `missing_repositories` stays, as `[]`, an
+     (the orchestrator's alone: each host's `name`, `status`, `sync.state`,
+     `sync.missing_repositories`, `stats`, `pressure` (its worst level),
+     `held` and `held_reason`, in the order of `GET /v1/hosts`, and no
+     other field; a `null` and an empty `missing_repositories` stay, an
      exception to rule 14), `list_skills`, `finalize_plan`, `list_tasks`, `retry_task`,
      `cancel_task`, `switch_session` (which moves a session, named by the
      `session_id` `get_task` carries beside its agent, to the model or agent
@@ -202,7 +203,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     - `complete_step`, `fail_step`, `fail_task`, `retry_task` and
       `cancel_task` answer the task's `id`, `status` and `step`.
     - `create_task` and `update_task` answer the same three, and for each
-      agent its `step`, `model`, `effort` and `skills`.
+      agent its `step`, `model`, `effort` and `skills`. `create_task` adds
+      the `host` of the task: the one it names, or the one the daemon picked.
     - `open_pull_request` answers the task's `id`, `status`, `step` and
       `pr_url`.
     - `finalize_plan` and `complete_goal` answer the goal's `id` and `status`.
@@ -240,10 +242,11 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     does not list it. The reviewer seat calls it on a thread its own review
     opened, and the daemon refuses any other comment (026 rule 15, 029
     rule 11). The user sees the thread in Needs attention (031 rule 17).
-17. `create_task` takes an optional `host`: the `name` of a `ready` host. The tool
-    sends it as `CreateTaskRequest.host` (001 rule 17). A call with no `host` sends
-    none, so the task runs on the goal's own daemon. The daemon refuses a host that
-    cannot run the task (037 rule 95), and the tool gives that refusal.
+17. `create_task` takes an optional `host`: `local` or the `name` of a `ready` host.
+    The tool sends it as `CreateTaskRequest.host` (001 rule 17). A call with no `host`
+    sends none, so the daemon places the task (037 rules 128 to 134). The daemon refuses
+    a named host that cannot run the task (037 rule 95), and a create that no host can
+    run (037 rule 132). The tool gives that refusal.
 18. For legacy mirrors, the daemon routes `update_task`, `retry_task`, `cancel_task` and
     `switch_session` for a sent far task to its host. A host that is not
     `ready` refuses the write by name and status. A task still held by its
@@ -421,9 +424,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   (`tools.rs::reading_a_task_drops_usage_and_timestamps`).
   A remote task uses `execution_context.workflow.steps` for `goal_steps` without fetching a worker goal
   (`tools.rs::reading_a_remote_task_uses_its_saved_columns_without_reading_a_goal`).
-- `list_hosts` gives `name`, `status`, `sync.state` and
-  `sync.missing_repositories` of each host in the order of `GET /v1/hosts`,
-  and nothing else; `list_models` with a `host` reads that host's models
+- `list_hosts` gives `name`, `status`, `sync.state`,
+  `sync.missing_repositories`, `stats`, `pressure`, `held` and `held_reason`
+  of each host in the order of `GET /v1/hosts`, and nothing else; `list_models` with a `host` reads that host's models
   (`tools.rs::the_hosts_and_the_models_of_a_host_reach_the_orchestrator`).
 - `list_hosts` is in the orchestrator seat alone
   (`mcp.rs::every_seat_has_the_tools_its_playbook_names_and_no_others`).
@@ -432,6 +435,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
 - Rule 17: `create_task` offers `host`, sends the host it is given, and sends none
   where it is given none
   (`tools.rs::a_created_task_passes_its_host_to_the_daemon`).
+- Rule 14: `create_task` answers the host of the task
+  (`tools.rs::a_created_task_answers_its_standing_and_its_staffing`).
 
 - Watchdog routes: `tools.rs::tests::each_watchdog_tool_calls_its_route`.
 

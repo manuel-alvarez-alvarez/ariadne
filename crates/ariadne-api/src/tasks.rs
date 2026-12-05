@@ -210,9 +210,11 @@ pub struct CreateTaskRequest {
     /// Task ids this task depends on.
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// The host to run the task on, a `ready` host of `GET /v1/hosts`.
-    /// Omitted or `local` = this daemon. New remote tasks become worker drafts
-    /// during planning. The source authorizes execution after finalization and dependencies.
+    /// The host to run the task on: `local` for this daemon, else a `ready`
+    /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
+    /// best eligible host, and a task of a linked goal stays on this daemon.
+    /// New remote tasks become worker drafts during planning. The source
+    /// authorizes execution after finalization and dependencies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(example = "worker")]
     pub host: Option<String>,
@@ -433,5 +435,8 @@ pub struct CreateStandaloneTaskRequest {
     #[serde(default)]
     pub workflow: Option<String>,
     pub agents: Vec<AgentAssignment>,
+    /// The host to run the task on: `local` for this daemon, else a `ready`
+    /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
+    /// best eligible host.
     pub host: Option<String>,
 }

@@ -685,6 +685,25 @@ impl Store {
             .await
     }
 
+    /// How many tasks this daemon placed on each host that have not ended
+    /// (037), by host name, with `local` for its own. A task that another
+    /// daemon sent here, as a worker draft or in a linked goal, is not one.
+    pub async fn active_tasks_by_host(&self) -> Result<HashMap<String, u64>> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT COALESCE(t.host, 'local'), COUNT(*) FROM task_index t \
+             WHERE t.status IN ('pending', 'ready', 'in_progress') \
+             AND t.origin_task_id IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM remote_task_contexts r WHERE r.task_id = t.id) \
+             GROUP BY 1",
+        )
+        .fetch_all(self.r())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(host, count)| (host, count.unsigned_abs()))
+            .collect())
+    }
+
     /// Edit a task that is not running: one that is pending or ready, or one
     /// that failed and waits for a retry — which is when a column the task
     /// lacks an agent on is staffed.

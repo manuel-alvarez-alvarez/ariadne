@@ -985,7 +985,12 @@ async fn a_local_task_change_reaches_only_its_host_with_no_list() {
     let local_task = create_task(
         &p.local,
         &alone,
-        task_body(&alone, "Here", &crate::common::test_pin().model, json!({})),
+        task_body(
+            &alone,
+            "Here",
+            &crate::common::test_pin().model,
+            json!({"host": "local"}),
+        ),
     )
     .await;
     activate(&p.local, &alone).await;
@@ -1019,7 +1024,7 @@ async fn a_merged_dependency_reaches_the_host_of_the_task_that_waits() {
             &goal,
             "Here first",
             &crate::common::test_pin().model,
-            json!({}),
+            json!({"host": "local"}),
         ),
     )
     .await;
@@ -1091,7 +1096,7 @@ async fn a_routed_event_sends_only_a_due_action() {
             &goal,
             "Another",
             &crate::common::test_pin().model,
-            json!({}),
+            json!({"host": "local"}),
         ),
     )
     .await;

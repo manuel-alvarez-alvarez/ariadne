@@ -1431,7 +1431,7 @@ pub(crate) mod tests {
     pub(crate) const PLAYBOOK_CALLS: [&str; 9] = [
         "Call `list_hosts` once for the goal.",
         "Call `list_skills` once for the goal.",
-        "Call `list_models` once for the goal, with no `host`.",
+        "Call `list_models` once for each ready host, with its `host`.",
         "Staff one agent on every column with `create_task`.",
         "Call `finalize_plan` to start the plan. Call it only after the user writes an explicit yes.",
         "Answer an agent with `post_to_session`.",

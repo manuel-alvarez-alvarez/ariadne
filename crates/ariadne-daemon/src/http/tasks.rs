@@ -18,6 +18,7 @@ use super::caller::{CallCtx, call_ctx, ensure_task_scope};
 use super::convert::{task_dto_of, transition_dto};
 use super::error::{ApiError, ApiResult, Json};
 use super::pins;
+use super::placement;
 
 fn check_dependencies(goal: &Goal, depends_on: &[String]) -> ApiResult<()> {
     if goal.origin_goal_id.is_some() && !depends_on.is_empty() {
@@ -28,15 +29,21 @@ fn check_dependencies(goal: &Goal, depends_on: &[String]) -> ApiResult<()> {
     Ok(())
 }
 
+/// The models an assignment list names.
+pub(super) fn models_of(agents: &[AgentAssignment]) -> Vec<String> {
+    agents.iter().map(|agent| agent.model.clone()).collect()
+}
+
 /// Refuse a far task that its host cannot run (037): a host that is unknown
-/// or not `ready`, a repository that the host lacks, or a model that the
-/// host's `GET /v1/models` does not list. Where `staffed`, the orchestrator
-/// staffs the task, and a model that the host turned off is refused too.
+/// or not `ready`, a repository that the host lacks, or a model of `wanted`
+/// that the host's `GET /v1/models` does not list. Where `staffed`, a model
+/// that the host turned off is refused too: the orchestrator staffs the
+/// task, or the daemon places it.
 pub(super) async fn check_host(
     state: &AppState,
     host: &str,
     repo: &ariadne_store::Repository,
-    agents: &[AgentAssignment],
+    wanted: &[String],
     staffed: bool,
 ) -> ApiResult<()> {
     let Some(dto) = state.hosts.list().into_iter().find(|h| h.name == host) else {
@@ -76,22 +83,20 @@ pub(super) async fn check_host(
     }
     let models: Vec<ariadne_api::models::ModelDto> =
         client.get_json("/v1/models").await.map_err(unanswered)?;
-    for agent in agents {
-        match models.iter().find(|model| model.id == agent.model) {
+    for asked in wanted {
+        match models.iter().find(|model| &model.id == asked) {
             None => {
                 return Err(ApiError::bad_request(format!(
-                    "host {host} does not list the model {}; staff the task on a model of \
-                     `GET /v1/models` on that host",
-                    agent.model
+                    "host {host} does not list the model {asked}; staff the task on a model of \
+                     `GET /v1/models` on that host"
                 )));
             }
             // A model the host turned off is the user's choice alone (011
             // rule 19): automatic staffing applies the host's switch.
             Some(model) if staffed && !model.enabled => {
                 return Err(ApiError::bad_request(format!(
-                    "host {host} has the model {} turned off; staff the task on a model that \
-                     is on there, or turn it back on first",
-                    agent.model
+                    "host {host} has the model {asked} turned off; staff the task on a model that \
+                     is on there, or turn it back on first"
                 )));
             }
             Some(_) => {}
@@ -123,6 +128,32 @@ fn far_agents(assignments: &[AgentAssignment]) -> ApiResult<Vec<NewTaskAgent>> {
             })
         })
         .collect()
+}
+
+/// The far host that the daemon places a new task on, or `None` where the
+/// task runs here (037). Refused where no host is eligible, with the reason
+/// for each one.
+async fn placed(
+    state: &AppState,
+    repo_id: &str,
+    agents: &[AgentAssignment],
+) -> ApiResult<Option<String>> {
+    // A model written wrong is refused as such, not as one that no host has.
+    for agent in agents {
+        pins::spelled(&agent.model)?;
+    }
+    let repo = state.store.get_repository(repo_id).await?;
+    match placement::place_task(state, &repo, &models_of(agents), &[]).await? {
+        Ok(host) => Ok(Some(host).filter(|host| host != ariadne_api::tasks::LOCAL_HOST)),
+        Err(refusals) => {
+            // Each reason names its host.
+            let reasons: Vec<String> = refusals.into_iter().map(|r| r.reason).collect();
+            Err(ApiError::conflict(format!(
+                "no host is eligible for this task. {}",
+                reasons.join(". ")
+            )))
+        }
+    }
 }
 
 /// Refuse a staffing whose shape does not fit the task: an agent per column
@@ -246,17 +277,27 @@ pub(super) async fn create(
         }
     };
 
-    // `local` names the goal's own daemon, as an omitted host does.
-    let host = req
-        .host
-        .clone()
-        .filter(|host| host != ariadne_api::tasks::LOCAL_HOST);
-    let agents = match &host {
+    // A linked goal runs the tasks of another daemon, so its tasks stay here.
+    let host = match req.host.as_deref() {
+        // `local` names the goal's own daemon.
+        Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
-            check_host(&state, host, &repo, &req.agents, ctx.actor != Actor::User).await?;
-            far_agents(&req.agents)?
+            check_host(
+                &state,
+                host,
+                &repo,
+                &models_of(&req.agents),
+                ctx.actor != Actor::User,
+            )
+            .await?;
+            Some(host.to_string())
         }
+        None if goal.origin_goal_id.is_some() => None,
+        None => placed(&state, &repo_id, &req.agents).await?,
+    };
+    let agents = match &host {
+        Some(_) => far_agents(&req.agents)?,
         None => resolve_agents(&state, &req.agents, ctx.actor == Actor::User).await?,
     };
 
@@ -424,7 +465,14 @@ pub(super) async fn update(
     if let (Some(host), Some(far_id)) = (&current.host, &current.far_task_id) {
         if let Some(assignments) = &req.agents {
             let repo = state.store.get_repository(&current.repo_id).await?;
-            check_host(&state, host, &repo, assignments, ctx.actor != Actor::User).await?;
+            check_host(
+                &state,
+                host,
+                &repo,
+                &models_of(assignments),
+                ctx.actor != Actor::User,
+            )
+            .await?;
         }
         let client = far_client(&state, host)?;
         let mut remote = req.clone();
@@ -790,9 +838,16 @@ pub(super) async fn create_standalone(
         ));
     }
     check_staffing_shape(&req.agents, req.workflow.is_some())?;
-    if let Some(host) = req.host.as_deref().filter(|h| *h != "local") {
-        let repo = state.store.get_repository(&req.repo_id).await?;
-        check_host(&state, host, &repo, &req.agents, false).await?;
+    let host = match req.host.as_deref() {
+        Some(ariadne_api::tasks::LOCAL_HOST) => None,
+        Some(host) => {
+            let repo = state.store.get_repository(&req.repo_id).await?;
+            check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
+            Some(host.to_string())
+        }
+        None => placed(&state, &req.repo_id, &req.agents).await?,
+    };
+    if let Some(host) = &host {
         let mut agents = far_agents(&req.agents)?;
         let steps = state
             .store
@@ -811,7 +866,7 @@ pub(super) async fn create_standalone(
             repo_id: Some(req.repo_id.clone()),
             agents: req.agents,
             depends_on: Vec::new(),
-            host: req.host.clone(),
+            host: Some(host.clone()),
             origin_task_id: None,
         };
         return super::source_tasks::create(&state, None, workflow, &req.repo_id, host, request)

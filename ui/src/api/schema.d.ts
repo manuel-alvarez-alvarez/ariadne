@@ -4370,6 +4370,11 @@ export interface components {
         CreateStandaloneTaskRequest: {
             agents: components["schemas"]["AgentAssignment"][];
             description?: string;
+            /**
+             * @description The host to run the task on: `local` for this daemon, else a `ready`
+             *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
+             *     best eligible host.
+             */
             host?: string | null;
             repo_id: string;
             title: string;
@@ -4389,9 +4394,11 @@ export interface components {
             depends_on?: string[];
             description?: string;
             /**
-             * @description The host to run the task on, a `ready` host of `GET /v1/hosts`.
-             *     Omitted or `local` = this daemon. New remote tasks become worker drafts
-             *     during planning. The source authorizes execution after finalization and dependencies.
+             * @description The host to run the task on: `local` for this daemon, else a `ready`
+             *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
+             *     best eligible host, and a task of a linked goal stays on this daemon.
+             *     New remote tasks become worker drafts during planning. The source
+             *     authorizes execution after finalization and dependencies.
              * @example worker
              */
             host?: string | null;

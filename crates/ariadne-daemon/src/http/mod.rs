@@ -22,6 +22,7 @@ mod issues;
 mod logs;
 mod permissions;
 mod pins;
+pub mod placement;
 mod posts;
 pub(crate) use posts::agent_sender;
 pub(crate) mod pull_requests;
