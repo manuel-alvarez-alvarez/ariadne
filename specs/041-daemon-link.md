@@ -1,7 +1,7 @@
 ---
 id: 041
 status: current
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [api, client, daemon, store]
 commits: []
 tests:
@@ -351,7 +351,7 @@ changes them, toward a host that has the part:
       includes its id and icon while the host has no mapping for that id.
       Once the command is available or the host has a mapping, the host
       omits it from the digest, so the next digest read pushes the agent
-      (`host_sync::installing_a_command_makes_source_sync_the_skipped_agent`,
+      (`host_sync::flaky::installing_a_command_makes_source_sync_the_skipped_agent`,
       `host_sync::a_worker_mapping_clears_a_skip_after_restart`). A status
       read excludes skipped agents that now have a live worker mapping.
       On a new connection, the source reads the configuration status even

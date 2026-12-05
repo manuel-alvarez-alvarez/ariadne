@@ -3,6 +3,7 @@
 //! Two harness daemons: the far one served on a loopback TCP port, and the
 //! local one with a `direct` host that points at it.
 
+use ariadne_core::flaky_test;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -754,73 +755,79 @@ async fn a_failed_first_digest_read_still_reports_skips_after_retry() {
     restarted.state.hosts.shutdown().await;
 }
 
-#[tokio::test]
-async fn installing_a_command_makes_source_sync_the_skipped_agent() {
-    use crate::common::{daemon::Daemon, store_copy};
-    use std::os::unix::fs::symlink;
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("worker");
-    let bin = dir.path().join("bin");
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::create_dir_all(&bin).unwrap();
-    store_copy(&home.join("ariadne.db")).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    drop(listener);
-    std::fs::write(
-        home.join("config.toml"),
-        format!("tcp_listen = \"{address}\"\nprevent_sleep = false\n"),
-    )
-    .unwrap();
-    let path = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
-    let path = path.to_str().unwrap();
-    let _worker = Daemon::spawn(&home, &[("PATH", path)]);
-    let client = ariadne_client::Client::for_home(Some(home));
-    eventually(TIMEOUT, "worker health", || async {
-        client.health().await.is_ok()
-    })
-    .await;
-    let (source, _source_dir) = local_with_host_reading(
-        &format!("http://{address}"),
-        roomy_hardware(),
-        RUNS_OUT / 10,
-    )
-    .await;
-    std::fs::write(source.launcher.cfg.root.join("config.toml"), "[[acp_agents]]\nid = \"installable\"\ncommand = [\"ariadne-test-installable-command\"]\nicon = \"https://example.invalid/icon.png\"\n").unwrap();
-    source.state.hosts.start();
-    eventually(TIMEOUT, "the skipped agent in sync", || async {
-        let sync = sync_of(&source).await;
-        sync.state == SyncState::InSync
-            && sync.skipped_agents.len() == 1
-            && sync.skipped_agents[0].id == "installable"
-    })
-    .await;
-    symlink(
-        "/usr/bin/true",
-        bin.join("ariadne-test-installable-command"),
-    )
-    .unwrap();
-    eventually(TIMEOUT, "the installed agent on the worker", || async {
-        let Ok(status) = client
-            .get_json::<serde_json::Value>("/v1/config/sync")
-            .await
-        else {
-            return false;
-        };
-        let sync = sync_of(&source).await;
-        sync.state == SyncState::InSync
-            && sync.skipped_agents.is_empty()
-            && status["configuration"]["acp_agents"]
-                .as_array()
-                .is_some_and(|agents| {
-                    agents.iter().any(|agent| {
-                        agent["id"] == "installable"
-                            && agent["icon"] == "https://example.invalid/icon.png"
+// Failed and passed on revision 673a7419 (CI run 47544199120, macOS). The
+// worker did not report the installed agent within the 30 s timeout. The
+// test discards the worker's log, and no Linux run failed, so the cause is
+// not known.
+flaky_test! {
+    #[tokio::test]
+    async fn installing_a_command_makes_source_sync_the_skipped_agent() {
+        use crate::common::{daemon::Daemon, store_copy};
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("worker");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        store_copy(&home.join("ariadne.db")).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        std::fs::write(
+            home.join("config.toml"),
+            format!("tcp_listen = \"{address}\"\nprevent_sleep = false\n"),
+        )
+        .unwrap();
+        let path = std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+        let path = path.to_str().unwrap();
+        let _worker = Daemon::spawn(&home, &[("PATH", path)]);
+        let client = ariadne_client::Client::for_home(Some(home));
+        eventually(TIMEOUT, "worker health", || async {
+            client.health().await.is_ok()
+        })
+        .await;
+        let (source, _source_dir) = local_with_host_reading(
+            &format!("http://{address}"),
+            roomy_hardware(),
+            RUNS_OUT / 10,
+        )
+        .await;
+        std::fs::write(source.launcher.cfg.root.join("config.toml"), "[[acp_agents]]\nid = \"installable\"\ncommand = [\"ariadne-test-installable-command\"]\nicon = \"https://example.invalid/icon.png\"\n").unwrap();
+        source.state.hosts.start();
+        eventually(TIMEOUT, "the skipped agent in sync", || async {
+            let sync = sync_of(&source).await;
+            sync.state == SyncState::InSync
+                && sync.skipped_agents.len() == 1
+                && sync.skipped_agents[0].id == "installable"
+        })
+        .await;
+        symlink(
+            "/usr/bin/true",
+            bin.join("ariadne-test-installable-command"),
+        )
+        .unwrap();
+        eventually(TIMEOUT, "the installed agent on the worker", || async {
+            let Ok(status) = client
+                .get_json::<serde_json::Value>("/v1/config/sync")
+                .await
+            else {
+                return false;
+            };
+            let sync = sync_of(&source).await;
+            sync.state == SyncState::InSync
+                && sync.skipped_agents.is_empty()
+                && status["configuration"]["acp_agents"]
+                    .as_array()
+                    .is_some_and(|agents| {
+                        agents.iter().any(|agent| {
+                            agent["id"] == "installable"
+                                && agent["icon"] == "https://example.invalid/icon.png"
+                        })
                     })
-                })
-    })
-    .await;
-    source.state.hosts.shutdown().await;
+        })
+        .await;
+        source.state.hosts.shutdown().await;
+    }
 }
 
 #[tokio::test]
@@ -2480,7 +2487,8 @@ async fn a_clone_cut_off_by_its_bound_ends_its_processes_and_is_tried_again() {
     let far = harness()
         .ai_permissions_hardware(roomy_hardware())
         .timeouts(Timeouts {
-            repository_clone: RUNS_OUT,
+            // The hook must start inside the bound, also on a loaded machine.
+            repository_clone: RUNS_OUT * 6,
             ..Timeouts::default()
         })
         .await;

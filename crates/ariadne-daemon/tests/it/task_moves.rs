@@ -535,7 +535,9 @@ async fn a_copy_that_started_on_its_worker_is_not_revoked_and_does_not_move() {
 async fn an_authorization_under_way_never_starts_a_revoked_copy() {
     let (p, goal) = setup().await;
     let mover = create(&p, &goal, "Racing", json!({"host": "far"})).await;
-    p.front.hold_before("authorize");
+    // The move may end the source's wait for the answer. The authorization
+    // is sent by then, so the worker gets it all the same.
+    p.front.hold_in_flight("authorize");
     activate(&p.local, &goal).await;
     eventually(TIMEOUT, "the authorization waits", async || {
         p.front.waiting() == 1

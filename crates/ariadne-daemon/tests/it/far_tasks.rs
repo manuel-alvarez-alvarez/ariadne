@@ -51,6 +51,9 @@ pub(crate) struct Front {
     /// The kinds of request that wait, headers and all, until they are no
     /// longer held: the far daemon gets them only then.
     pub(crate) held_before: Arc<watch::Sender<Vec<&'static str>>>,
+    /// The kinds of held request that are on the wire: the far daemon gets
+    /// them at the release, also where the caller hung up meanwhile.
+    pub(crate) in_flight: Arc<Mutex<Vec<&'static str>>>,
     /// The kinds of request that the far daemon answers at once, and whose
     /// answer waits until they are no longer held.
     pub(crate) held_after: Arc<watch::Sender<Vec<&'static str>>>,
@@ -133,6 +136,7 @@ impl Default for Front {
             lose: Arc::default(),
             held: Arc::new(watch::Sender::new(Vec::new())),
             held_before: Arc::new(watch::Sender::new(Vec::new())),
+            in_flight: Arc::default(),
             held_after: Arc::new(watch::Sender::new(Vec::new())),
             waiting: Arc::default(),
             seen: Arc::default(),
@@ -219,6 +223,13 @@ impl Front {
         self.held_before.send_modify(|held| held.push(kind));
     }
 
+    /// [`Self::hold_before`], for a request that is on the wire: the far
+    /// daemon gets it at the release, also where the caller hung up.
+    pub(crate) fn hold_in_flight(&self, kind: &'static str) {
+        self.in_flight.lock().unwrap().push(kind);
+        self.hold_before(kind);
+    }
+
     /// Stop holding each request of `kind`, and no other.
     pub(crate) fn release_kind(&self, kind: &'static str) {
         self.held.send_modify(|held| held.retain(|k| *k != kind));
@@ -291,6 +302,28 @@ impl Front {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
                     let mut before = front.held_before.subscribe();
+                    if before.borrow().contains(&kind)
+                        && front.in_flight.lock().unwrap().contains(&kind)
+                    {
+                        let waiting = Waiting::new(&front.waiting);
+                        let answered = front.answered.clone();
+                        // The body is read now: a caller that hangs up takes
+                        // an unread body with it.
+                        let (parts, body) = request.into_parts();
+                        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                        let request = axum::extract::Request::from_parts(parts, body.into());
+                        // A task of its own: the server drops this handler
+                        // when the caller hangs up.
+                        return tokio::spawn(async move {
+                            let _ = before.wait_for(|held| !held.contains(&kind)).await;
+                            drop(waiting);
+                            let answer = next.run(request).await;
+                            answered.lock().unwrap().push(kind);
+                            answer
+                        })
+                        .await
+                        .unwrap();
+                    }
                     if before.borrow().contains(&kind) {
                         let _waiting = Waiting::new(&front.waiting);
                         let _ = before.wait_for(|held| !held.contains(&kind)).await;

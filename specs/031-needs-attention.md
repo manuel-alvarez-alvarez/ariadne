@@ -1,7 +1,7 @@
 ---
 id: needs-attention
 status: current
-updated: 2026-12-03
+updated: 2026-12-05
 areas: [api, daemon, cli, store, ui]
 commits: []
 tests:
@@ -243,7 +243,7 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
      off, would instead have refused the retry's own attempt to queue,
      stranding the failure unconfirmed for the rest of the launch despite
      the store being free to correct it on the very next pass
-     (`scheduler_attention.rs::a_failed_confirmation_write_is_retried_once_the_write_can_land`).
+     (`scheduler_attention.rs::flaky::a_failed_confirmation_write_is_retried_once_the_write_can_land`).
      The ledger key alone — named by a goal's failed tasks, nothing else —
      was tried first and found wanting: a stall warning and an unrelated
      "every task is done" notice can both carry an empty failed-task
@@ -811,7 +811,7 @@ proves the item needs no idle orchestrator.
   succeeds, since the key's job ends with the turn and a failed write
   already leaves the store itself reading unconfirmed for the next pass
   to act on
-  (`scheduler_attention.rs::a_failed_confirmation_write_is_retried_once_the_write_can_land`).
+  (`scheduler_attention.rs::flaky::a_failed_confirmation_write_is_retried_once_the_write_can_land`).
   The wider, pre-lock gap is forced in a test, on that same
   multi-threaded runtime, by holding the confirming turn open on a gate
   and giving the pass other failed tasks to still be reading through

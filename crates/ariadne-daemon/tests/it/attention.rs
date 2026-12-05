@@ -9,6 +9,7 @@ use ariadne_api::attention::{
 use ariadne_core::{Actor, AttentionReason, Seat, SessionStatus, TaskStatus};
 use ariadne_store::{AgentPin, NewSession};
 
+use crate::common::forge::stub_forge_cli;
 use crate::common::test_pin;
 use crate::common::{Harness, RUNS_OUT, TIMEOUT, as_session, eventually, harness, with_forge};
 
@@ -2828,7 +2829,12 @@ async fn reviewer_failure_does_not_restore_a_dismissed_keeper_blocker() {
 }
 
 async fn recovery_does_not_restore_a_dismissed_pull_request_action(ready: bool) {
-    let h = harness().await;
+    // A fetch of the enabled integration that fails marks the seeded evidence
+    // as failed. This forge never answers, so no fetch ends.
+    let stub = stub_forge_cli(serde_json::json!([
+        {"args": [], "stdout": "", "wait_for": "/dev/null/never"}
+    ]));
+    let h = harness().forge_cli(&stub).await;
     let cast = h.cast().await;
     crate::common::forge::enable_integration(&h, &cast.repo.id, "ariadne-bot").await;
     let (pull, _) = h
