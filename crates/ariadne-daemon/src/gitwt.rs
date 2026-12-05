@@ -618,6 +618,37 @@ impl GitManager {
         self.view_diff(worktree, &[&range], view).await
     }
 
+    /// Merge `branch` into the branch `worktree` has checked out, with a
+    /// merge and never a rebase, so no published commit is rewritten (002).
+    /// A merge that stops on a conflict is aborted, and the paths it
+    /// conflicted on come back; an empty list is a clean merge.
+    pub(crate) async fn merge_branch(&self, worktree: &Path, branch: &str) -> Result<Vec<String>> {
+        let reference = format!("refs/heads/{branch}");
+        let merged = self
+            .git(
+                worktree,
+                &[
+                    "merge",
+                    "--no-edit",
+                    "--quiet",
+                    "--end-of-options",
+                    &reference,
+                ],
+            )
+            .await;
+        let Err(error) = merged else {
+            return Ok(Vec::new());
+        };
+        let conflicts = self
+            .git(worktree, &["diff", "--name-only", "--diff-filter=U"])
+            .await?;
+        if conflicts.is_empty() {
+            return Err(error);
+        }
+        self.git(worktree, &["merge", "--abort"]).await?;
+        Ok(conflicts.lines().map(str::to_string).collect())
+    }
+
     pub async fn delete_branch(&self, repo: &Path, branch: &str) -> Result<()> {
         self.git(repo, &["branch", "-D", "--end-of-options", branch])
             .await?;

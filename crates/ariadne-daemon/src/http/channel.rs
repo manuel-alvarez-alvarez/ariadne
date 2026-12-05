@@ -59,6 +59,23 @@ pub(super) async fn open_pull_request(
         record_opened_pull_request(&state, &task, url).await?;
         return Ok(Json(task_dto_of(&state.store, task).await?));
     }
+    // A task started on its upstream branches opens its request once every
+    // upstream request merged, so it shows only its own change (026).
+    if let Some(upstream) = state
+        .store
+        .task_dependencies_unfinished(&task.id)
+        .await?
+        .first()
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "upstream_unmerged",
+            format!(
+                "the upstream task \"{}\" has not merged; open the request after every upstream request merges",
+                upstream.title
+            ),
+        ));
+    }
 
     let repo = state.store.get_repository(&task.repo_id).await?;
     let Some(forge) = repo.forge.as_ref() else {

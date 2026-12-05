@@ -4,6 +4,7 @@
 
 use tracing::{debug, info, warn};
 
+use ariadne_core::workflow::StepGate;
 use ariadne_core::{
     Actor, AttentionReason, GoalStatus, PromptKind, Seat, SessionStatus, TaskStatus,
 };
@@ -13,6 +14,13 @@ use crate::agents::prompts;
 use crate::launcher;
 
 use super::SPAWN_RETRY_BUDGET;
+
+/// Why a task became ready before its upstreams finished (001 rule 10).
+const STACKED_START: &str = "every upstream passed review; the task starts on their branches";
+
+/// Why a request column waits (030): its request opens once every upstream
+/// request has merged.
+const UPSTREAM_WAIT: &str = "waits for every upstream request to merge";
 
 impl super::Scheduler {
     pub(super) async fn reconcile_task(&mut self, task_id: &str) -> anyhow::Result<()> {
@@ -89,12 +97,14 @@ impl super::Scheduler {
                 if let Some(pull) = self.store.pull_request_of_task(&task.id).await? {
                     self.reconcile_pull_request(&pull.id).await;
                 }
-                for dependent in self.dependents_of(&task).await? {
+                for dependent in self.dependents_of(&task, true).await? {
                     Box::pin(self.reconcile_task(&dependent)).await?;
                 }
                 return Ok(());
             }
             TaskStatus::Failed | TaskStatus::Cancelled => {
+                // A dependent started on this task's branch ends with it.
+                self.wake_dependents(&task, true).await?;
                 // Kill leftover agents; always keep worktrees and branch — a
                 // failed or cancelled task may hold uncommitted work worth
                 // salvaging, and a failed one may be retried into it. A
@@ -118,14 +128,38 @@ impl super::Scheduler {
                 if self.fail_blocked(&task).await? {
                     return Ok(());
                 }
-                if !self.store.task_dependencies_merged(&task.id).await? {
+                // A task whose upstreams all keep a request starts once each
+                // of them has passed its review, on their branches (001
+                // rule 10).
+                let reason = if self.store.task_dependencies_merged(&task.id).await? {
+                    info!(task = %task.id, "dependencies finished, task ready");
+                    None
+                } else if self.stacked_upstreams(&task).await?.is_some() {
+                    info!(task = %task.id, "every upstream passed review, task ready on their branches");
+                    Some(STACKED_START)
+                } else {
                     return Ok(());
-                }
-                info!(task = %task.id, "dependencies finished, task ready");
+                };
                 task = self
                     .store
-                    .transition_task(&task.id, TaskStatus::Ready, Actor::Daemon, None, None)
+                    .transition_task(&task.id, TaskStatus::Ready, Actor::Daemon, reason, None)
                     .await?;
+            }
+            // A task started on its upstream branches ends as a waiting one
+            // does when one of them fails or is cancelled.
+            TaskStatus::InProgress => {
+                if self.fail_blocked(&task).await? {
+                    return Ok(());
+                }
+                // A task that reaches its request column has passed its
+                // review, which can start the tasks waiting on it.
+                let steps = self.store.task_steps(&task).await?;
+                if steps.last().is_some_and(|last| {
+                    task.step.as_ref() == Some(&last.id)
+                        && last.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
+                }) {
+                    self.wake_dependents(&task, false).await?;
+                }
             }
             _ => {}
         }
@@ -167,6 +201,27 @@ impl super::Scheduler {
                     .await?;
                 return Ok(());
             }
+            // A stacked start cuts the branch from the base and merges every
+            // upstream branch into it. One that does not merge cleanly keeps
+            // the task from starting, and its failure tells the orchestrator.
+            let upstreams = self.store.task_dependencies_unfinished(&task.id).await?;
+            if !upstreams.is_empty() {
+                let branches: Vec<String> = upstreams.into_iter().map(|u| u.branch).collect();
+                if let Some(conflict) = self.launcher.merge_into_task(&task, &branches).await? {
+                    let reason = format!("the upstream branches do not merge cleanly: {conflict}");
+                    warn!(task = %task.id, %reason, "a stacked start failed");
+                    self.store
+                        .transition_task(
+                            &task.id,
+                            TaskStatus::Failed,
+                            Actor::Daemon,
+                            Some(&reason),
+                            None,
+                        )
+                        .await?;
+                    return Ok(());
+                }
+            }
             task = self.store.start_first_step(&task.id).await?;
         }
         if task.status() != TaskStatus::InProgress {
@@ -195,6 +250,12 @@ impl super::Scheduler {
             .last()
             .ok_or_else(|| anyhow::anyhow!("step has no entry transition"))?;
         if entry.to_status != "in_progress" || entry.to_step.as_ref() != Some(&step.id) {
+            return Ok(());
+        }
+        if step.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
+            && task.pr_url.is_none()
+            && Box::pin(self.hold_request(&task, &entry.id)).await?
+        {
             return Ok(());
         }
         let agents = self.store.list_task_agents(&task.id).await?;
@@ -527,7 +588,9 @@ impl super::Scheduler {
     /// `reconcile_task`'s future is already as large as a test thread's
     /// stack holds.
     async fn wait_for_dependencies(&self, task: &Task) -> anyhow::Result<bool> {
-        if self.store.task_dependencies_merged(&task.id).await? {
+        if self.store.task_dependencies_merged(&task.id).await?
+            || self.stacked_upstreams(task).await?.is_some()
+        {
             return Ok(false);
         }
         info!(task = %task.id, "retried before its dependencies finished, waiting for them");
@@ -543,12 +606,89 @@ impl super::Scheduler {
         Ok(true)
     }
 
+    /// The upstreams a task starts stacked on (001 rule 10): every
+    /// dependency that has not finished, once each of them stands in the
+    /// last column of its workflow. `None` while one has still to pass its
+    /// review, where one runs on a host, where every one finished, or where
+    /// the workflow of one does not end in a `request-merged` column: such
+    /// a task waits for every upstream to finish.
+    async fn stacked_upstreams(&self, task: &Task) -> anyhow::Result<Option<Vec<Task>>> {
+        let unfinished = self.store.task_dependencies_unfinished(&task.id).await?;
+        if unfinished.is_empty() || unfinished.iter().any(Task::is_far) {
+            return Ok(None);
+        }
+        for id in self.store.list_task_dependencies(&task.id).await? {
+            let upstream = self.store.get_task(&id).await?;
+            let steps = self.store.task_steps(&upstream).await?;
+            let Some(last) = steps.last() else {
+                return Ok(None);
+            };
+            if last.gate.as_deref() != Some(StepGate::RequestMerged.as_str()) {
+                return Ok(None);
+            }
+            if upstream.status() != TaskStatus::Finished
+                && (upstream.status() != TaskStatus::InProgress
+                    || upstream.step.as_ref() != Some(&last.id))
+            {
+                return Ok(None);
+            }
+        }
+        Ok(Some(unfinished))
+    }
+
+    /// Hold a task's request column until every upstream finishes, then
+    /// merge the base branch into a stacked task's branch before the
+    /// column's agent starts, so its request shows only its own change
+    /// (026, 030). Answers whether the task waits or failed.
+    async fn hold_request(&self, task: &Task, entry: &str) -> anyhow::Result<bool> {
+        if !self
+            .store
+            .task_dependencies_unfinished(&task.id)
+            .await?
+            .is_empty()
+        {
+            self.store
+                .set_task_wait(&task.id, Some(UPSTREAM_WAIT))
+                .await?;
+            debug!(task = %task.id, "the request column waits for its upstream requests to merge");
+            return Ok(true);
+        }
+        if self.store.step_briefed(entry).await?
+            || !self.store.task_started_stacked(&task.id).await?
+        {
+            return Ok(false);
+        }
+        let repo = self.store.get_repository(&task.repo_id).await?;
+        let Some(conflict) = self
+            .launcher
+            .merge_into_task(task, std::slice::from_ref(&repo.base_branch))
+            .await?
+        else {
+            return Ok(false);
+        };
+        let reason = format!(
+            "the base branch does not merge cleanly into the task branch: {conflict}; \
+             merge it on the first column and retry"
+        );
+        warn!(task = %task.id, %reason, "the request column cannot start");
+        self.store
+            .transition_task(
+                &task.id,
+                TaskStatus::Failed,
+                Actor::Daemon,
+                Some(&reason),
+                None,
+            )
+            .await?;
+        Ok(true)
+    }
+
     /// One pass over a far task (037). A merged one lets its dependents
     /// start. A pending one fails when a task it depends on ended unmerged.
     async fn reconcile_far(&mut self, task: Task) -> anyhow::Result<()> {
         match task.status() {
             TaskStatus::Finished | TaskStatus::Failed | TaskStatus::Cancelled => {
-                for dependent in self.dependents_of(&task).await? {
+                for dependent in self.dependents_of(&task, false).await? {
                     Box::pin(self.reconcile_task(&dependent)).await?;
                 }
             }
@@ -584,7 +724,9 @@ impl super::Scheduler {
         Ok(true)
     }
 
-    async fn dependents_of(&self, task: &Task) -> anyhow::Result<Vec<String>> {
+    /// The tasks waiting on `task`: pending ones, and with `started` also
+    /// those in progress on its branch (001 rule 10).
+    async fn dependents_of(&self, task: &Task, started: bool) -> anyhow::Result<Vec<String>> {
         let all = self
             .store
             .list_tasks(TaskFilter {
@@ -594,7 +736,12 @@ impl super::Scheduler {
             .await?;
         let mut out = Vec::new();
         for candidate in all {
-            if candidate.status() == TaskStatus::Pending
+            let waits = match candidate.status() {
+                TaskStatus::Pending => true,
+                TaskStatus::InProgress => started,
+                _ => false,
+            };
+            if waits
                 && self
                     .store
                     .list_task_dependencies(&candidate.id)
@@ -605,6 +752,17 @@ impl super::Scheduler {
             }
         }
         Ok(out)
+    }
+
+    /// Reconcile the tasks waiting on `task` ([`Self::dependents_of`]). A
+    /// dependent's own failure is its pass's to report, never this task's.
+    async fn wake_dependents(&mut self, task: &Task, started: bool) -> anyhow::Result<()> {
+        for dependent in self.dependents_of(task, started).await? {
+            if let Err(e) = Box::pin(self.reconcile_task(&dependent)).await {
+                warn!(task = %dependent, upstream = %task.id, error = %format!("{e:#}"), "reconciling a dependent failed");
+            }
+        }
+        Ok(())
     }
 
     /// Put back on the agent that came up what a human still owes its work.

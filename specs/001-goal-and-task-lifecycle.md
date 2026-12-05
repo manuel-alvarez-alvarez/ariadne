@@ -14,6 +14,7 @@ tests:
   - crates/ariadne-core/src/state_machine.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-daemon/tests/it/scheduler_dependencies.rs
+  - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/task_failure.rs
   - crates/ariadne-daemon/tests/it/goal_delete.rs
   - crates/ariadne-daemon/tests/it/workflow_steps.rs
@@ -63,7 +64,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
    allowed to make it — `orchestrator`, `agent`, `daemon`, `user`.
    The `watchdog` identity uses the bounded actions of 042 rules 46 to 55. The legal
    moves are:
-   - `pending → ready` (daemon), when every dependency has finished
+   - `pending → ready` (daemon), when every dependency has finished, or
+     when the task starts on its upstream branches (rule 10)
    - `ready → pending` (orchestrator, daemon), when dependencies are added
      back, and (daemon) when a retried task has a dependency that has not
      finished: it waits for it as any pending task does, so a task failed by
@@ -93,6 +95,19 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     dependency that failed or was cancelled fails the task waiting on it. A
     failed dependency that waits for an automatic retry (009 rule 50) does not
     fail it: the task waits until the retries are spent.
+    Where the workflow of every dependency ends in a column with the
+    `request-merged` gate (030), the task does not wait for `finished`. It
+    becomes ready when each dependency that has not finished is in that last
+    column, so it passed its review, and none failed or was cancelled. The
+    task then starts on its upstream branches: the daemon cuts its branch
+    from the base and merges each unfinished dependency branch into it
+    (002 rule 7). A merge that conflicts fails the task before it starts. The
+    failure reason names the branch and the files, and the failure tells the
+    orchestrator. A dependency on a host, or a workflow that ends in another
+    gate, keeps the wait for `finished`. A task that started on its upstream
+    branches fails as a waiting task does when a dependency fails or is
+    cancelled. Its request column waits until every dependency finished
+    (030 rule 10).
 11. A goal carries no numbers about its plan. How many tasks it takes is
     settled between the orchestrator and the user (003); how each task is
     checked is settled by the columns of the goal's workflow (030). A cap
@@ -189,6 +204,15 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 ## Acceptance criteria
 
 - Rule 10, a dependency that waits for an automatic retry: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
+- Rule 10, the start on the upstream branches: the task waits while its upstream is in review and starts once the upstream passed it
+  (`stacked_dependencies.rs::a_dependent_starts_on_its_upstream_branch_once_the_upstream_passes_review`);
+  an upstream that ends in a merge column keeps the wait for `finished`
+  (`::a_dependent_waits_for_an_upstream_that_ends_in_a_merge_column`);
+  upstream branches that conflict fail the task before it starts, naming the files
+  (`::upstream_branches_that_conflict_fail_the_dependent_before_it_starts`);
+  an upstream that fails or is cancelled fails the task at work on its branch
+  (`::a_failed_upstream_fails_the_dependent_at_work_on_its_branch`,
+  `::a_cancelled_upstream_fails_the_dependent_at_work_on_its_branch`).
 - Rule 25: `far_tasks::source_references::a_goal_less_far_task_has_no_source_goal_and_accepts_cancel_and_retry`.
   Worker columns and gates: `remote_tasks::goal_less_remote_columns_keep_their_gates_and_can_retry`.
   No workflow: `remote_tasks::a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call`.
