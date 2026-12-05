@@ -29,7 +29,8 @@ import { Skeleton } from "@/components/ui/skeleton"
  * off the link with `aria-describedby`, so what was only in a tooltip is read
  * where the card is landed on. The PR link is the one real anchor on the card
  * and sits outside the link, as a sibling laid over row 3 where the row holds its
- * slot, with no tab stop of its own.
+ * slot, with no tab stop of its own. The menu button at the end of row 1 is laid
+ * over its slot the same way, with no tab stop either.
  */
 
 import { GitPullRequestIcon } from "lucide-react"
@@ -49,6 +50,7 @@ import {
 } from "@/features/sessions/session-display"
 import { cn, formatTokens, plural } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
+import { TaskMenu } from "./move-task"
 import { useSourceHost } from "./source-host"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
@@ -242,6 +244,8 @@ export function TaskCard({
               }
             />
           ) : null}
+          {/* Holds the menu's place; the real button is laid over it below. */}
+          <span aria-hidden className="size-5 shrink-0" />
         </div>
 
         <div className="mt-1.5 flex min-w-0 items-center text-xs text-muted-foreground">
@@ -283,6 +287,15 @@ export function TaskCard({
           {hints.join(". ")}
         </p>
       )}
+
+      {/* A button cannot sit inside the card's link either. */}
+      <TaskMenu
+        host={host}
+        task={task}
+        size="icon-xs"
+        tabIndex={NOT_A_STOP}
+        className="absolute top-2.5 right-2.5 size-5 text-muted-foreground"
+      />
 
       {/* The PR link sits between the token figure and the time on row 3. A
           real anchor cannot sit inside the card's link, so it is laid over

@@ -50,7 +50,10 @@ export function PanelSheet({
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target
       if (event.key !== "Escape" || !(target instanceof Element)) return
-      if (!target.closest('[data-slot="tooltip-trigger"]')) return
+      // A menu trigger replaces the tooltip's `data-slot`, so Base UI's own
+      // attribute names it. While its menu is open, Escape is the menu's.
+      if (!target.closest('[data-slot="tooltip-trigger"], [data-base-ui-tooltip-trigger]')) return
+      if (target.closest('[aria-expanded="true"]')) return
       if (!panel.current?.contains(target)) return
       event.stopPropagation()
       close.current()
