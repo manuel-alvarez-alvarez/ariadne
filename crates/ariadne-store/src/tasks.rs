@@ -956,12 +956,9 @@ impl Store {
         Ok(())
     }
 
-    /// Why the scheduler holds `task` back, while it has not ended. A
-    /// pending task waits on its dependencies, never on the host: a caller
-    /// that read `task` before the scheduler made it ready must not pair its
-    /// stale `pending` with the host wait the scheduler set after.
+    /// Why the scheduler holds `task` back, while it has not ended.
     pub fn task_wait(&self, task: &Task) -> Option<String> {
-        if task.status().is_terminal() || task.status() == TaskStatus::Pending {
+        if task.status().is_terminal() {
             return None;
         }
         self.task_waits.lock().unwrap().get(&task.id).cloned()
