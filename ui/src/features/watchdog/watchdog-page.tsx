@@ -132,7 +132,9 @@ function WatchdogHost({
             key={value.held_wait_secs}
             secs={value.held_wait_secs}
             disabled={update.isPending}
-            onSave={(held_wait_secs) => update.mutate({ held_wait_secs })}
+            onSave={(held_wait_secs, refused) =>
+              update.mutate({ held_wait_secs }, { onError: refused })
+            }
           />
         )}
       </div>
@@ -152,7 +154,8 @@ function WatchdogHost({
 }
 
 /** The seconds a task may wait on a held host before it is an incident. A
- * save sends the field alone, and only when it changed. */
+ * save sends the field alone, and only when it changed. A refusal shows the
+ * stored value again. */
 function HeldWait({
   secs,
   disabled,
@@ -160,12 +163,14 @@ function HeldWait({
 }: {
   secs: number
   disabled: boolean
-  onSave: (secs: number) => void
+  /** Saves `secs`, and calls `refused` when the daemon refuses it. */
+  onSave: (secs: number, refused: () => void) => void
 }) {
   const [draft, setDraft] = useState(String(secs))
   const save = () => {
     const next = Number(draft)
-    if (Number.isInteger(next) && next !== secs) onSave(next)
+    // A refusal puts the stored value back (042 rule 100).
+    if (Number.isInteger(next) && next !== secs) onSave(next, () => setDraft(String(secs)))
     else setDraft(String(secs))
   }
   return (

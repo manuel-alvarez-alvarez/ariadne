@@ -677,3 +677,39 @@ it("puts the old values back and shows the daemon's message on a refusal", async
   expect(JSON.stringify(error.mock.calls[0])).toContain("Select a watchdog model first.")
   expect(toggle.getAttribute("aria-checked")).toBe("false")
 })
+
+it("puts the old held wait back and shows the daemon's message on a refusal", async () => {
+  const error = vi.spyOn(toast, "error").mockImplementation(() => "")
+  stubHosts({
+    local: {
+      "/v1/watchdog": (_url: URL, request: Request) =>
+        request.method === "PUT"
+          ? errorResponse(
+              422,
+              "watchdog_held_wait_invalid",
+              "Set the held wait from 60 to 86400 seconds.",
+            )
+          : jsonResponse({
+              enabled: false,
+              state: "off",
+              model: null,
+              held_wait_secs: 600,
+              open_incidents: 0,
+            }),
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  const input = await screen.findByRole("spinbutton", { name: "Held wait in seconds" })
+  fireEvent.change(input, { target: { value: "30" } })
+  fireEvent.keyDown(input, { key: "Enter", code: "Enter" })
+  await waitFor(() => expect(error).toHaveBeenCalled())
+  expect(JSON.stringify(error.mock.calls[0])).toContain(
+    "Set the held wait from 60 to 86400 seconds.",
+  )
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe("600"))
+})

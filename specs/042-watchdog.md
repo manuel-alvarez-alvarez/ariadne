@@ -1240,7 +1240,8 @@ Every test below exists (specs/AGENTS.md). Each group belongs to one build task.
   The rebuild of the kind check: `store.rs::the_held_wait_rebuild_keeps_every_incident_and_its_actions`.
 - Rule 91a, `host_down`: `far_tasks::watchdog::a_down_host_incident_names_the_tasks_on_the_host`.
 - Rule 91b: `mcp.rs::the_watchdog_seat_text_says_how_to_move_tasks`.
-- Rule 100, the key: `watchdog-page.test.tsx::shows the held wait and sends only its change`.
+- Rule 100, the key: `watchdog-page.test.tsx::shows the held wait and sends only its change`
+  and `::puts the old held wait back and shows the daemon's message on a refusal`.
 
 ## Known gap
 
