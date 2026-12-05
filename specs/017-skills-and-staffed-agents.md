@@ -1,7 +1,7 @@
 ---
 id: skills-and-staffed-agents
 status: current
-updated: 2026-12-03
+updated: 2026-12-05
 areas: [store, api, cli, ui, daemon, prompts]
 commits: [03f9c8b7, 29e6d84e]
 tests:
@@ -197,8 +197,9 @@ written into the system prompt (006), and the lifecycle the seats sit in
     asserts the claim. A criterion with no proof is not done on any path, structure and prose
     included: it fixes the
     criterion or reports the blocker, and never passes it as an open concern.
-    Its check step runs the tests of the files it touched whole and each
-    check the repository runs before a push.
+    Its check step runs the tests of the files it touched whole and the
+    checks the repository's rules name for what it changed, or the push
+    hook's checks where they name none.
     It runs each touched test file whole after focused checks.
     It writes the simplest code that meets the criteria in its build step.
     It refers prose-only tasks to `documentation` and checks prose changed with code.
@@ -229,8 +230,8 @@ written into the system prompt (006), and the lifecycle the seats sit in
     report's, `pr-reviewer` only checks passed in this round at the
     reviewed sha, and `code-review`
     a reported result for a check it cannot run here alone, since it
-    runs the tests of the files the diff changes and each check the
-    repository runs before a push itself
+    runs the tests of the files the diff changes and the checks the
+    repository's rules name for the changed scope itself
     (006 rule 6) — reads outside the diff only to judge a risk it can
     name, and edits no file.
 
@@ -615,8 +616,9 @@ written into the system prompt (006), and the lifecycle the seats sit in
 - `code-review` judges every criterion before the verdict, leaves one not
   judged only where its check cannot run, returns every must-fix finding of
   the round, searches the code, the tests and the documents for the pattern
-  of a finding, and runs the tests of the changed files and each check the
-  repository runs before a push
+  of a finding, and runs the tests of the changed files and the checks the
+  repository's rules name for the changed scope, or the push hook's checks
+  where they name none
   (`skill_tests/review.rs::the_review_skill_reviews_in_place_and_ends_on_a_step_call`).
 - `code-review` judges a spec change and a hot-path change by their lenses
   (`skill_tests/review.rs::the_review_skill_judges_a_spec_and_a_hot_path_by_their_lenses`),

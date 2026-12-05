@@ -50,7 +50,9 @@ For task branches, the pre-push hook runs checks without the test
 suite, for a push that touches `ui/` (outside `ui/dashboard`): `npm run
 check:audit`, `npm run lint`, `npm run typecheck` and `npm run check:unused`,
 each in `ui/` (`npm ci` first when `ui/node_modules` is missing). `npm test`
-and `npm run test:browser` run automatically for main pushes. Run them manually for task branches when the change warrants it. For a push that touches `ui/src-tauri`:
+and `npm run test:browser` run automatically for main pushes. On a task
+branch, run the test files of the change, and the browser tests for a change
+they cover, as "On a task branch" above lists. For a push that touches `ui/src-tauri`:
 `cargo fmt --all -- --check` and `cargo check`, both from inside
 `ui/src-tauri`. For a push that touches `ui/dashboard`: the same four `npm
 run` commands as `ui/`'s own, from inside `ui/dashboard` instead.

@@ -81,6 +81,15 @@ assert_commands() {
     diff <(printf '%s\n' "$@") "$TEST_ROOT/commands"
 }
 
+# pre-push runs its areas at once, so their commands reach the log in any
+# order. Fail unless the log holds exactly these commands, and the hook's
+# output names them in this order, each area's commands together.
+assert_push_commands() {
+    diff <(printf '%s\n' "$@" | sort) <(sort "$TEST_ROOT/commands")
+    diff <(printf '%s\n' "$@") \
+        <(sed -n 's/^+ //p' "$TEST_ROOT/output" | sed 's#^scripts/##')
+}
+
 case "$test_case" in
     install)
         setup_repo
@@ -178,15 +187,15 @@ case "$test_case" in
         export TEST_CANDIDATE=1
         printf 'HEAD %s refs/heads/main %s\n' "$head" "$base" |
             "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
-        assert_commands 'cargo machete .' 'cargo audit' \
+        assert_push_commands 'cargo machete .' 'npm ci' 'cargo audit' \
             'cargo build --locked --workspace --bins' \
             'cargo nextest run --workspace --profile ci' \
             'cargo test --doc --workspace' \
             'cargo clippy --workspace --all-targets -- -D warnings' \
             'cargo fmt --all -- --check' 'check-unused-rust' 'check-migrations.sh' \
             'npm ci' 'npm run check:audit' 'npm run lint' 'npm run typecheck' \
-            'npm run check:unused' 'npm test' 'npm run test:browser' 'npm ci' \
-            'npm run build' 'npm ci' \
+            'npm run check:unused' 'npm test' 'npm run test:browser' \
+            'npm run build' \
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused' 'npm test' \
             'cargo fmt --all -- --check' 'cargo check'
@@ -318,9 +327,8 @@ case "$test_case" in
         rm -f "$TEST_ROOT/commands"
         printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
-        assert_commands 'cargo machete .' 'cargo audit' \
+        assert_push_commands 'cargo machete .' 'cargo audit' \
             'cargo build --locked --workspace --bins' \
-            'cargo test --doc --workspace' \
             'cargo clippy --workspace --all-targets -- -D warnings' \
             'cargo fmt --all -- --check' 'check-unused-rust' 'check-migrations.sh'
         ;;
@@ -362,13 +370,12 @@ case "$test_case" in
         rm -f "$TEST_ROOT/commands"
         printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$unreachable_sha" \
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
-        assert_commands 'cargo machete .' 'cargo audit' \
+        assert_push_commands 'cargo machete .' 'npm ci' 'cargo audit' \
             'cargo build --locked --workspace --bins' \
-            'cargo test --doc --workspace' \
             'cargo clippy --workspace --all-targets -- -D warnings' \
             'cargo fmt --all -- --check' 'check-unused-rust' 'check-migrations.sh' \
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
-            'npm run check:unused' 'npm ci' 'npm run check:audit' \
+            'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
             'cargo fmt --all -- --check' 'cargo check'
         ;;
@@ -382,7 +389,7 @@ case "$test_case" in
         rm -f "$TEST_ROOT/commands"
         printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
-        assert_commands 'npm run check:audit' 'npm run lint' 'npm run typecheck' \
+        assert_push_commands 'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused'
         ;;
     tauri-push)
@@ -395,7 +402,7 @@ case "$test_case" in
         rm -f "$TEST_ROOT/commands"
         printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
-        assert_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
+        assert_push_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
         ;;
     unicode-push)
         setup_repo
@@ -407,20 +414,88 @@ case "$test_case" in
         rm -f "$TEST_ROOT/commands"
         printf 'refs/heads/topic %s refs/heads/topic %s\n' "$head" "$base" \
             | "$TEST_ROOT/repo/.githooks/pre-push" origin > "$TEST_ROOT/output" 2>&1
-        assert_commands 'npm run check:audit' 'npm run lint' 'npm run typecheck' \
+        assert_push_commands 'npm run check:audit' 'npm run lint' 'npm run typecheck' \
             'npm run check:unused'
         ;;
     all)
         setup_repo
         rm -f "$TEST_ROOT/commands"
         "$TEST_ROOT/repo/.githooks/pre-push" --all > "$TEST_ROOT/output" 2>&1
-        assert_commands 'cargo machete .' 'cargo audit' \
+        assert_push_commands 'cargo machete .' 'npm ci' 'cargo audit' \
             'cargo build --locked --workspace --bins' \
-            'cargo test --doc --workspace' \
             'cargo clippy --workspace --all-targets -- -D warnings' \
             'cargo fmt --all -- --check' 'check-unused-rust' 'check-migrations.sh' \
             'npm run check:audit' 'npm run lint' 'npm run typecheck' \
-            'npm run check:unused' 'npm ci' 'npm run check:audit' \
+            'npm run check:unused' 'npm run check:audit' \
+            'npm run lint' 'npm run typecheck' 'npm run check:unused' \
+            'cargo fmt --all -- --check' 'cargo check'
+        ;;
+    hand-run|hand-run-unchanged)
+        setup_repo
+        git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
+        if [ "$test_case" = hand-run ]; then
+            printf '\n// changed\n' >> "$TEST_ROOT/repo/crates/ariadne-core/src/lib.rs"
+            git -C "$TEST_ROOT/repo" commit -q -am "feat(core): change"
+            printf '\n// changed\n' >> "$TEST_ROOT/repo/ui/src/seeded.ts"
+            printf '# new\n' > "$TEST_ROOT/repo/docs/untracked.md"
+        fi
+        rm -f "$TEST_ROOT/commands"
+        "$TEST_ROOT/repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1
+        if [ "$test_case" = hand-run ]; then
+            assert_push_commands 'cargo machete .' 'cargo audit' \
+                'cargo build --locked --workspace --bins' \
+                'cargo clippy --workspace --all-targets -- -D warnings' \
+                'cargo fmt --all -- --check' 'check-unused-rust' 'check-migrations.sh' \
+                'npm run check:audit' 'npm run lint' 'npm run typecheck' \
+                'npm run check:unused'
+        else
+            [ ! -s "$TEST_ROOT/commands" ]
+            grep -F 'No checked area changed since origin/main' "$TEST_ROOT/output"
+        fi
+        ;;
+    hand-run-terminal)
+        setup_repo
+        git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
+        printf 'fn added() {}\n' > "$TEST_ROOT/repo/ui/src-tauri/added.rs"
+        rm -f "$TEST_ROOT/commands"
+        python3 - <<'PYTHON'
+import os
+import pty
+import subprocess
+
+master, slave = pty.openpty()
+try:
+    root = os.environ["TEST_ROOT"]
+    with open(root + "/output", "w") as output:
+        subprocess.run(
+            [root + "/repo/.githooks/pre-push"],
+            stdin=slave, stdout=output, stderr=subprocess.STDOUT,
+            timeout=10, check=True,
+        )
+finally:
+    os.close(slave)
+    os.close(master)
+PYTHON
+        assert_push_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
+        ;;
+    hand-run-untracked)
+        setup_repo
+        git -C "$TEST_ROOT/repo" update-ref refs/remotes/origin/main HEAD
+        printf 'fn added() {}\n' > "$TEST_ROOT/repo/ui/src-tauri/added.rs"
+        rm -f "$TEST_ROOT/commands"
+        "$TEST_ROOT/repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1
+        assert_push_commands 'cargo machete .' 'cargo fmt --all -- --check' 'cargo check'
+        ;;
+    hand-run-without-main)
+        setup_repo
+        rm -f "$TEST_ROOT/commands"
+        "$TEST_ROOT/repo/.githooks/pre-push" < /dev/null > "$TEST_ROOT/output" 2>&1
+        assert_push_commands 'cargo machete .' 'npm ci' 'cargo audit' \
+            'cargo build --locked --workspace --bins' \
+            'cargo clippy --workspace --all-targets -- -D warnings' \
+            'cargo fmt --all -- --check' 'check-unused-rust' 'check-migrations.sh' \
+            'npm run check:audit' 'npm run lint' 'npm run typecheck' \
+            'npm run check:unused' 'npm run check:audit' \
             'npm run lint' 'npm run typecheck' 'npm run check:unused' \
             'cargo fmt --all -- --check' 'cargo check'
         ;;
@@ -430,11 +505,43 @@ case "$test_case" in
         printf 'keep file\n' > "$TEST_ROOT/repo/untracked"
         "$TEST_ROOT/repo/.githooks/pre-push" --full > "$TEST_ROOT/output" 2>&1
         grep -Fx 'cargo nextest run --workspace --profile ci' "$TEST_ROOT/commands"
+        grep -Fx 'cargo test --doc --workspace' "$TEST_ROOT/commands"
         [ "$(grep -c '^npm test$' "$TEST_ROOT/commands")" = 2 ]
         grep -Fx 'npm run test:browser' "$TEST_ROOT/commands"
         grep -Fx 'npm run build' "$TEST_ROOT/commands"
         [ -f "$TEST_ROOT/repo/untracked" ]
         grep -F 'keep change' "$TEST_ROOT/repo/docs/seeded.md"
+        ;;
+    parallel)
+        setup_repo
+        # The Rust area waits for the ui area to start: run one after the
+        # other, it would wait out its 20 s and fail.
+        export TEST_AWAIT="cargo audit=$TEST_ROOT/ui-started"
+        export TEST_SIGNAL="npm run lint=$TEST_ROOT/ui-started"
+        "$TEST_ROOT/repo/.githooks/pre-push" --all > "$TEST_ROOT/output" 2>&1
+        grep -Fx '+ cargo check' "$TEST_ROOT/output"
+        ;;
+    interrupt)
+        setup_repo
+        export TEST_HOLD='cargo check'
+        "$TEST_ROOT/repo/.githooks/pre-push" --all > "$TEST_ROOT/output" 2>&1 &
+        hook=$!
+        for _ in $(seq 100); do
+            [ -s "$TEST_ROOT/held" ] && break
+            sleep 0.1
+        done
+        held="$(cat "$TEST_ROOT/held")"
+        kill -TERM "$hook"
+        if wait "$hook"; then false; fi
+        # The stopped hook stops the area it was waiting on.
+        for _ in $(seq 50); do
+            kill -0 "$held" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 "$held" 2>/dev/null; then
+            kill "$held"
+            false
+        fi
         ;;
     fail)
         setup_repo

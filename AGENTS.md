@@ -65,17 +65,43 @@ core.hooksPath`. If it does not print `.githooks`, run
 `scripts/install-githooks.sh`. The setting is the repository's, so one
 install reaches every worktree.
 
-Run a hook by hand with `.githooks/pre-push --all`. Never pass `--no-verify`
-or `-n` to `git commit` or `git push`. A hook that refuses a commit or a push
-names the fix; make it, and commit again.
+Run a hook by hand with `.githooks/pre-push`. It checks the areas the branch
+changed since `origin/main`, uncommitted and untracked files included, the
+same checks its push runs. `--all` checks every area; use it only when you
+mean to. Never pass `--no-verify` or `-n` to `git commit` or `git push`. A
+hook that refuses a commit or a push names the fix; make it, and commit
+again.
 
 Main pushes run the complete host-platform check set against the outgoing commit.
 Other branch pushes retain scoped checks and omit the slow test suites.
 Run `.githooks/pre-push --full` to run full checks manually.
 
+The pre-push areas (Rust, UI, dashboard, Tauri) run at once. The hook prints
+each area's output whole, in that order, when the area ends, fails when any
+area fails, and stops every area still running when it fails or is stopped.
+
 What each hook runs for an area is in that area's own file:
 [`crates/AGENTS.md`](crates/AGENTS.md) for Rust, and
 [`ui/AGENTS.md`](ui/AGENTS.md) for the UI and the Tauri shell.
+
+## Testing a change
+
+On a task branch, test what the change touched, and only that. The push hook
+runs the scoped checks; main pushes and CI run every suite.
+
+| What changed | What to run |
+| --- | --- |
+| Code in one crate | `cargo nextest run -p <crate>`, or for the daemon the affected `it` module with `-E 'test(/^<module>::/)'`; then `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo fmt` |
+| A `pub` item of `ariadne-core`, `ariadne-api`, `ariadne-store`, `ariadne-client` or `ariadne-console` | The row above, and the tests of each crate that uses the item, with `-p` |
+| `Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/nextest.toml` or `crates/ariadne-daemon/tests/it/common/` | `cargo nextest run --workspace`: the only changes that need the whole suite on a task branch |
+| Files under `ui/` or `ui/dashboard/` | `npx vitest run <paths>`, `npx biome check <paths>` and `npm run typecheck`, from that package ([`ui/AGENTS.md`](ui/AGENTS.md)) |
+| `.githooks/` or `scripts/` | The matching `scripts/tests/` cases and `shellcheck` ([`scripts/AGENTS.md`](scripts/AGENTS.md)) |
+| Only docs or specs | No test run; every test a spec cites exists ([`specs/AGENTS.md`](specs/AGENTS.md)) |
+
+A test the change did not touch that fails: run it alone once. If it passes,
+name it in the report with the revision and both outcomes, as
+[Intermittent tests](#intermittent-tests) asks, and carry on. Never rerun a
+suite to make it pass.
 
 ## Intermittent tests
 

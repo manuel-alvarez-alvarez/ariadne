@@ -6,8 +6,9 @@ use super::*;
 /// reflog. It pins the revision HEAD already holds, reads the column
 /// report as unverified claims before it pins the scope, and pins the
 /// scope before it decides which checks to run. It is an independent
-/// gate: it runs the tests of the changed files and each check the
-/// repository runs before a push, and a reported result stands only for a
+/// gate: it runs the tests of the changed files and the checks the
+/// repository's rules name for the changed scope, or the push hook's checks
+/// where they name none, and a reported result stands only for a
 /// check it cannot run, named with its command, revision and result. In November 2026,
 /// 114 of 213 verdicts reused the author's check lines and 37 ran a
 /// check; the one reviewer that ran the changed test file found two red
@@ -59,8 +60,9 @@ fn the_review_skill_reviews_in_place_and_ends_on_a_step_call() {
         "On a later round, read the diff since your reviewed revision for new findings.",
         "Otherwise, read the whole change against its base.",
         "Judge every criterion on the whole change.",
-        "Run each check the repository runs before a push too.",
-        "Find them in its hooks and its rules.",
+        "Run the checks the repository's rules name for the changed scope too.",
+        "Where its rules name none, run the push hook's checks.",
+        "Find them in its rules and its hooks.",
         "Reuse a reported result only for a check you cannot run here.",
         "Reuse it only where the report names its command, the reviewed revision and the result.",
         "A reported result stands for no check you ran.",
