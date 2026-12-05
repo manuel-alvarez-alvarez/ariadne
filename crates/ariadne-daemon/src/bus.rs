@@ -335,12 +335,10 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
     // on no console.
     // A task that finishes ends the stacked start of the tasks that started
     // on its branch: their `stacked_on` shrinks, so each is told (001 rule
-    // 10). Read before `change` is spent.
+    // 10). A task of another host finishes by a cache update with no
+    // transition, so the status is what counts. Read before `change` is spent.
     let finished = match &change {
-        Change::TaskUpdated {
-            task,
-            transition: Some(transition),
-        } if transition.to_status == ariadne_core::TaskStatus::Finished.as_str() => {
+        Change::TaskUpdated { task, .. } if task.status() == ariadne_core::TaskStatus::Finished => {
             Some(task.id.clone())
         }
         _ => None,

@@ -1441,3 +1441,49 @@ async fn a_task_that_moves_here_and_starts_stacked_shows_its_upstreams() {
         "{reason}"
     );
 }
+
+/// A started dependent keeps `stacked_on` when its upstream moves to another
+/// host, and learns when the upstream finishes there.
+#[tokio::test]
+async fn a_moved_upstream_stays_in_stacked_on_until_it_finishes_on_its_host() {
+    let (p, goal) = setup().await;
+    activate(&p.local, &goal).await;
+    let upstream = create(&p, &goal, "Upstream", json!({"host": LOCAL_HOST})).await;
+    let dependent = create(
+        &p,
+        &goal,
+        "Dependent",
+        json!({"host": LOCAL_HOST, "depends_on": [upstream.id]}),
+    )
+    .await;
+    let store = &p.local.store;
+    store
+        .transition_task(&dependent.id, TaskStatus::Ready, Actor::Daemon, None, None)
+        .await
+        .unwrap();
+    store.start_first_step(&dependent.id).await.unwrap();
+    assert_eq!(
+        task(&p.local, &dependent.id).await.stacked_on,
+        vec![upstream.id.clone()]
+    );
+
+    moved(&p.local, &upstream.id, Some("far")).await;
+    assert_eq!(
+        task(&p.local, &dependent.id).await.stacked_on,
+        vec![upstream.id.clone()]
+    );
+
+    eventually(TIMEOUT, "the copy gets authorization", async || {
+        task(&p.far, &upstream.id).await.status == TaskStatus::Ready
+    })
+    .await;
+    let mut events = p.local.state.events.subscribe();
+    p.far.store.start_first_step(&upstream.id).await.unwrap();
+    crate::far_tasks::merge_on_far(&p.far, &upstream.id, "abc123").await;
+    crate::common::next_event(&mut events, |e| {
+        matches!(&e.event, DomainEvent::TaskUpdated(u)
+            if u.task.id == dependent.id && u.task.stacked_on.is_empty())
+    })
+    .await;
+    assert!(task(&p.local, &dependent.id).await.stacked_on.is_empty());
+}
