@@ -909,7 +909,6 @@ pub(super) async fn escalate(
             row.origin_task_id.is_some() && session.task_id == row.origin_task_id
         }
         Some(ariadne_core::Seat::Keeper) => session.pull_request_id.as_deref() == Some(&row.id),
-        Some(ariadne_core::Seat::Watchdog) => false,
         _ => false,
     };
     let reviewer = session.seat() == Some(ariadne_core::Seat::Reviewer);

@@ -1177,10 +1177,8 @@ picker, the Hosts screen and one stream per host — is spec
      host and answers its `TaskDto`. `host` is `local` or a host name. An omitted `host`
      calls `place_task` (rule 134) with the task's current host left out. A far host that it
      gives can lack `task-moves-v1`, or be another name of the task's worker. The daemon then
-     leaves that host out too, and calls `place_task` again. The orchestrator,
-     the user and the watchdog can move a task. An orchestrator session moves only a task of its own goal.
-     The watchdog moves any task whose worker reference its daemon holds, through its own route,
-     as the actor `watchdog` (042 rules 50a and 51).
+     leaves that host out too, and calls `place_task` again. The orchestrator
+     and the user can move a task. An orchestrator session moves only a task of its own goal.
      Moves and placements run one at a time, and each move reads the task under that lock.
 136. A task moves only where it has no running agent session, and only in the status
      `pending`, `ready` or `failed`. A `ready` task that waits on a held host moves too. The
@@ -1265,7 +1263,7 @@ picker, the Hosts screen and one stream per host — is spec
      spent counts. It keeps its transitions. A copy in any other status answers `409`. On the
      new host, the task is `pending` in its goal, or `ready` with no goal, and it starts by
      spec 009 rule 51.
-142. The orchestrator seat and the watchdog seat have the MCP tool `move_task` (spec 013).
+142. The orchestrator seat has the MCP tool `move_task` (spec 013).
 
 ## Acceptance criteria
 

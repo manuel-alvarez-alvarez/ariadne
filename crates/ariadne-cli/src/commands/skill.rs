@@ -227,7 +227,6 @@ fn source_label(s: &SkillDto) -> String {
 /// be inspected, edited and reset, but its mark says it is not staffable.
 fn seat_label(s: &SkillDto) -> String {
     match s.seat {
-        SkillSeat::Watchdog => "watchdog only".into(),
         SkillSeat::Orchestrator => "orchestrator only".into(),
         SkillSeat::Task => "task agents".into(),
         SkillSeat::PullRequest => "pull request sessions only".into(),

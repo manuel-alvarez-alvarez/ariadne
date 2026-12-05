@@ -9,10 +9,6 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
-    /// A short reconnect records no host or tunnel incident (042 rule 92).
-    pub watchdog_infrastructure_wait: Duration,
-    /// Maximum watchdog ownership of a permission request (042).
-    pub watchdog_permission: Duration,
     /// How long a stopping daemon lets its open requests finish once its
     /// listeners are closed and its event streams ended (016). A connection
     /// still open then is left behind.
@@ -222,8 +218,6 @@ pub struct Timeouts {
 impl Default for Timeouts {
     fn default() -> Self {
         Self {
-            watchdog_infrastructure_wait: Duration::from_secs(60),
-            watchdog_permission: Duration::from_secs(120),
             shutdown_drain: Duration::from_secs(10),
             cancel_grace: Duration::from_secs(5),
             turn_end_grace: Duration::from_secs(30),

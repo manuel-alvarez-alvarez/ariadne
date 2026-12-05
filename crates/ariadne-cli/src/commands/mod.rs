@@ -576,5 +576,3 @@ mod tests {
         assert_eq!(path_segment("Revisor Estrícto"), "Revisor%20Estr%C3%ADcto");
     }
 }
-
-pub(crate) mod watchdog;

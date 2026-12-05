@@ -39,10 +39,8 @@ mod task_moves;
 mod tasks;
 pub mod telemetry;
 mod usage;
-mod watchdog;
 mod webhooks;
 mod workflows;
-pub use watchdog::*;
 
 pub use ai_permissions::AiPermissionSettingsUpdate;
 pub use auto_retries::{RetryNotice, ScheduledRetry};
@@ -200,10 +198,6 @@ pub struct Store {
     /// too.
     event_order: Arc<tokio::sync::Mutex<()>>,
     attention_order: Arc<tokio::sync::Mutex<()>>,
-    watchdog_enabled: Arc<std::sync::atomic::AtomicBool>,
-    watchdog_incident_error: Arc<std::sync::Mutex<Option<(String, String)>>>,
-    watchdog_setting_order: Arc<tokio::sync::Mutex<()>>,
-    watchdog_session_order: Arc<tokio::sync::Mutex<()>>,
     /// One lock per request (`repository#number`): what starts, stops and
     /// reconciles the operation goals of a request holds, so a pass never
     /// reads the half of a start the route has not finished (029). Shared by
@@ -291,17 +285,12 @@ impl Store {
             changes: Arc::default(),
             event_order: Arc::default(),
             attention_order: Arc::default(),
-            watchdog_enabled: Arc::default(),
-            watchdog_incident_error: Arc::default(),
-            watchdog_setting_order: Arc::default(),
-            watchdog_session_order: Arc::default(),
             pr_locks: Arc::default(),
             task_waits: Arc::default(),
             far_mirrors: Arc::default(),
         };
         // The facts migration 0031 added are filled for the rows before it
         // once, here, before any read leans on them (040).
-        store.watchdog_setting().await?;
         store.fill_event_facts().await?;
         store.seed_builtin_skills().await?;
         store.seed_builtin_workflows().await?;
@@ -342,15 +331,10 @@ impl Store {
             changes: Arc::default(),
             event_order: Arc::default(),
             attention_order: Arc::default(),
-            watchdog_enabled: Arc::default(),
-            watchdog_incident_error: Arc::default(),
-            watchdog_setting_order: Arc::default(),
-            watchdog_session_order: Arc::default(),
             pr_locks: Arc::default(),
             task_waits: Arc::default(),
             far_mirrors: Arc::default(),
         };
-        store.watchdog_setting().await?;
         Ok(store)
     }
 
@@ -375,10 +359,6 @@ impl Store {
             changes: Arc::default(),
             event_order: Arc::default(),
             attention_order: Arc::default(),
-            watchdog_enabled: Arc::default(),
-            watchdog_incident_error: Arc::default(),
-            watchdog_setting_order: Arc::default(),
-            watchdog_session_order: Arc::default(),
             pr_locks: Arc::default(),
             task_waits: Arc::default(),
             far_mirrors: Arc::default(),

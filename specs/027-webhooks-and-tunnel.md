@@ -1,7 +1,7 @@
 ---
 id: webhooks-and-tunnel
 status: current
-updated: 2026-12-03
+updated: 2026-12-01
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -61,8 +61,7 @@ The session task's tests prove that rule for a prompt.
    The named integration must exist, be enabled, match the route's forge, and have a secret.
    GitHub checks `X-Hub-Signature-256`, with `sha256=` and HMAC-SHA256 over the raw bytes,
    by constant-time verification.
-   Missing or incorrect credentials receive 401 and cause no delivery write or fetch.
-   Watchdog incident recording follows 042 rules 91 to 93.
+   Missing or incorrect credentials receive 401 and cause no write or fetch.
 4. An authenticated delivery records `webhook_last_delivery_at` and receives 202.
    It calls `ForgePoll::wake(repository_id)` unless `X-Github-Event` says `ping`.
    An authenticated ping records its timestamp but causes no fetch.

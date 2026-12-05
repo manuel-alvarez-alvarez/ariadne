@@ -69,7 +69,7 @@ impl From<StoreError> for ApiError {
             }
             StoreError::Invalid(_) => Self::bad_request(e.to_string()),
             StoreError::Db(inner) => {
-                tracing::error!(incident="api_internal_error", error = %inner, "database error");
+                tracing::error!(error = %inner, "database error");
                 Self::new(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal_error",

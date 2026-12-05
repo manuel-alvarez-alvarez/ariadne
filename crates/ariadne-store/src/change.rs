@@ -14,11 +14,6 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum Change {
     AttentionChanged,
-    WatchdogFold(String),
-    WatchdogUpdated,
-    WatchdogIncident(crate::WatchdogIncident),
-    WatchdogNotesUpdated,
-    WatchdogMutesUpdated,
     /// What Ariadne keeps of a repository's requests moved: a request it
     /// started or stopped working on, or a flag of one it works on. Carries
     /// the repository id; the requests themselves are the forge's.

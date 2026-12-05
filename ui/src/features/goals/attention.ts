@@ -461,8 +461,6 @@ function reasons(index: Map<string, Flagged>): Map<string, SessionAttention> {
  * and `useNavigate()` alike.
  */
 export type AttentionNavTarget = {
-  /** False until this target has a page. */
-  canOpen?: boolean
   pathname?: string
   search: string
   replace?: boolean
@@ -516,11 +514,6 @@ function recoveryTarget(
   pathname: string,
 ): AttentionNavTarget {
   switch (item.target.kind) {
-    case "watchdog":
-      return {
-        pathname: paths.watchdog(),
-        search: `?${new URLSearchParams({ incident: item.target.incident_id, host })}`,
-      }
     case "console":
       return sessionTerminalFrom(pathname, current, item.target.session_id, host)
     case "goal": {
@@ -613,7 +606,6 @@ const RECOVERY_CAUSE_TITLE: Record<AttentionCause, string> = {
 }
 
 export function recoveryHeadline(item: AttentionItemDto): string {
-  if (item.producer === "watchdog") return "Watchdog needs attention"
   if (item.producer === "pull_request") {
     return item.reason === "configuration" ? "Review needed" : "Ready to merge"
   }

@@ -63,8 +63,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
    is on is the task's `step`, not a status (030).
 5. Ordinary status changes are checked against one transition table
    (`ariadne_core::state_machine`), which names both the move and the actor
-   allowed to make it — `orchestrator`, `agent`, `daemon`, `user`.
-   The `watchdog` identity uses the bounded actions of 042 rules 46 to 55. The legal
+   allowed to make it — `orchestrator`, `agent`, `daemon`, `user`. The legal
    moves are:
    - `pending → ready` (daemon), when every dependency has finished, or
      when the task starts on its upstream branches (rule 10)
@@ -77,10 +76,10 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
    - `in_progress → finished` (agent, daemon), through `complete_step` on
      the last column, or by the daemon once a merged request's column is
      last and its agent fell quiet (030)
-   - `failed → ready` (user, orchestrator, watchdog, daemon), which is a retry;
+   - `failed → ready` (user, orchestrator, daemon), which is a retry;
      the daemon's is the automatic retry of 009 rule 50
 6. Two blanket rules sit above that table: the **user** and the
-   **orchestrator** and **watchdog** cancel a task. The **daemon**, **watchdog** or one of the
+   **orchestrator** cancel a task, and only the **daemon** or one of the
    task's own **agents** fails one. Cancellation is refused only after a task
    is finished or cancelled. The orchestrator has both because the daemon wakes it when
    a task fails, and retrying or giving up is the answer it is woken for
@@ -257,7 +256,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   `::cancelling_a_goal_cancels_its_linked_goal`); a host that returns closes it
   then (`::a_cancelled_goal_closes_its_linked_goal_when_the_host_returns`).
 
-- Every `(from, to, actor)` triple of the six statuses and five actors is
+- Every `(from, to, actor)` triple of the six statuses and four actors is
   legal or refused exactly as the table says — checked against a second
   reading of the table (`state_machine.rs::exhaustive_transition_table`),
   and a refusal names the command that was refused in status words
@@ -345,8 +344,6 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   first refuses the task (`::a_linked_goal_that_ended_takes_no_new_task_and_keeps_its_own`). An
   upgrade keeps two active linked goals of one origin goal, and a create answers the oldest
   (`crates/ariadne-store/tests/far_task_migration.rs::an_upgrade_keeps_two_active_linked_goals_of_one_origin`).
-
-- Watchdog moves: `watchdog_actions.rs::the_watchdog_fails_retries_and_cancels_a_task_as_its_own_actor`.
 
 ## Sources
 

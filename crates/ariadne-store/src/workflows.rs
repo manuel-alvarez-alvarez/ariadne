@@ -232,10 +232,7 @@ impl Store {
         }
         for step in &parsed.steps {
             for skill in &step.skills {
-                if skill == ORCHESTRATION_SKILL
-                    || skill == PR_REVIEWER_SKILL
-                    || skill == crate::defaults::WATCHDOG_SKILL
-                {
+                if skill == ORCHESTRATION_SKILL || skill == PR_REVIEWER_SKILL {
                     return Err(StoreError::Conflict(format!(
                         "skill {skill} cannot staff a workflow column"
                     )));

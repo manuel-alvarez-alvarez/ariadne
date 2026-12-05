@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-05
+updated: 2026-12-02
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -36,7 +36,6 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    enforces the scoping itself. A review session (029) or a keeper session
    (032) carries `ARIADNE_PULL_REQUEST_ID` in place of a goal and a task,
    and tools act on that request.
-   A watchdog carries its session and seat, with no goal, task or request id (042 rule 33).
 2. The server's instructions, which every session receives before its first
    prompt, open with "Ariadne tools for this {seat} session." and name no
    session, goal, task, column or pull request id. They carry the session rules
@@ -73,22 +72,10 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    rule, prompt, skill or tool description names one. The routes, tables
    and views behind them stay (018, 031).
 4. Tools are filtered by seat both in the listing and on the call, so a tool a
-   seat may not use is one it never sees. There are five seats
+   seat may not use is one it never sees. There are four seats
    (`McpSeat`): `Orchestrator`, `Agent`, `PullRequestReviewer` and
-   `PullRequestKeeper` and `Watchdog`.
-   - **watchdog**: `get_task`, `get_session`, `list_incidents`, `get_incident`,
-     `resolve_incident`, `raise_user_item`, `send_to_session`,
-     `send_to_source`, `relaunch_session`, `switch_session`, `fail_task`,
-     `retry_task` and `cancel_task`, `mute_location`, `read_notes` and `write_notes`, with the routes and fields of
-     042 rules 19, 45, 46a and 59.
-     It also lists `answer_question`, `route_question` and `answer_permission` (042 rules 70 to 84).
-     It also lists `list_hosts`, `list_models` and `move_task`. Its
-     `move_task` calls `POST /v1/watchdog/tasks/{id}/move` with the
-     `incident_id`, so the move counts on the watchdog's limit (042 rules
-     50a and 52). Its `list_hosts` and `list_models` answer as the
-     orchestrator's do.
-     Later tasks add the other tools assigned to them in 042 rule 42.
-   - **orchestrator**: `answer_question` for a question routed to this session (042 rule 75), `get_task`, `create_task` (staffing the task with
+   `PullRequestKeeper`.
+   - **orchestrator**: `get_task`, `create_task` (staffing the task with
      `agents`, one per column of the goal's workflow, each naming its
      `step`, its `skills` — the column's own where empty — its `model`, and
      an `effort` and a `brief` where it wants them; every agent names its
@@ -99,7 +86,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
      efforts and the user-set `rank` the staffing ladder reads — no `rank`
      field where the user set none — and narrows to one `agent_id` on request:
      011; with a `host`, the models of that host, 037 rule 91), `list_hosts`
-     (the orchestrator's and the watchdog's: each host's `name`, `status`, `sync.state`,
+     (the orchestrator's alone: each host's `name`, `status`, `sync.state`,
      `sync.missing_repositories`, `stats`, `pressure` (its worst level),
      `held` and `held_reason`, in the order of `GET /v1/hosts`, and no
      other field; a `null` and an empty `missing_repositories` stay, an
@@ -223,7 +210,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
 15. Every tool description says, in this order and only where the tool
     needs it: what the tool does, when to call it and when not, the field
     the agent fills by name, and what the result holds. It stays under 300
-    characters, since five seats read their listing on every session and
+    characters, since four seats read their listing on every session and
     small local models read it too. A parameter text says what the value
     is and where it comes from. So `complete_step` and `fail_step` say "in
     `reason`", `get_comment`, `reply_comment` and `resolve_thread` say "by
@@ -450,8 +437,6 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   (`tools.rs::a_created_task_passes_its_host_to_the_daemon`).
 - Rule 14: `create_task` answers the host of the task
   (`tools.rs::a_created_task_answers_its_standing_and_its_staffing`).
-
-- Watchdog routes: `tools.rs::tests::each_watchdog_tool_calls_its_route`.
 
 ## Sources
 

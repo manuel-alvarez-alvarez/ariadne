@@ -110,41 +110,6 @@ beforeEach(() => {
   for (const handler of Object.values(handlers)) handler.mockClear()
 })
 
-it("does not offer a watchdog incident without an open action", async () => {
-  stubDaemon([TASK])
-  const fallback = daemonFetch.getMockImplementation()!
-  let fetched = false
-  daemonFetch.mockImplementation((input) => {
-    const url = new URL(typeof input === "string" ? input : (input as Request).url)
-    if (url.pathname === "/v1/attention") {
-      fetched = true
-      return Promise.resolve(
-        jsonResponse({
-          complete: true,
-          items: [
-            {
-              id: "watchdog:incident",
-              occurrence: "incident",
-              producer: "watchdog",
-              reason: "unknown",
-              summary: "Forge fetch failed",
-              required_action: "Read the incident",
-              since: "2026-01-01T00:00:00Z",
-              affected: [],
-              target: { kind: "watchdog", incident_id: "incident" },
-            },
-          ],
-        }),
-      )
-    }
-    return fallback(input)
-  })
-  renderPalette()
-  await screen.findByText("Actions")
-  await waitFor(() => expect(fetched).toBe(true))
-  expect(screen.queryByRole("option", { name: /Forge fetch failed/ })).toBeNull()
-})
-
 it("leads with what is stuck, before anything has been typed", async () => {
   renderPalette()
 

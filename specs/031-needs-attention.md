@@ -102,14 +102,14 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
    never answers as if nothing were wrong (a failed producer costs the
    list its own items, not another producer's).
 2. An item (`AttentionItemDto`) carries a stable `id`, which producer
-   raised it (`producer`: `recovery`, `agent_request`, `pull_request` or
-   `watchdog` — rule 10), the shared contract's `reason` — why this
+   raised it (`producer`: `recovery`, and not yet `agent_request` or
+   `pull_request` — rule 10), the shared contract's `reason` — why this
    blocker exists (`access`, `quota`, `configuration`, `resource`, or
    `unknown`) — a one-line `summary`, the one `required_action` that
    clears it, `since` (RFC 3339, first observed), every `affected`
    subject (`goal`, `task`, `session` or `repository`, with an id and a
    label identifying it on its own), and a typed `target` (`console`,
-   `goal`, `task`, `pull_request`, `settings` or `watchdog`) a client opens the item onto.
+   `goal`, `task`, `pull_request` or `settings`) a client opens the item onto.
    Opening a target does not resolve the item — only the action it names
    does. `producer` and `reason` answer different questions: a later
    producer may share none of recovery's reasons, or raise `unknown` for
@@ -129,7 +129,6 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
 4. The recovery producer (`crate::attention::recovery`) raises its items
    from evidence the daemon already keeps for its own retry loops, never
    from a guess:
-   Spec 042 rule 64 suppresses a failed task item while its incident remains open.
    - `quota`: a session flagged `exhausted` (009), exited, whose work is
      still active (`crate::attention::work_is_active_checked`), grouped
      with every other one exhausted on the same model *and* blocked for
@@ -460,15 +459,12 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
     `recovery` (`crate::attention::<name>`) and a call to it from
     `crate::attention::collect`; nothing about the route or the DTO
     changes to add one. `agent_requests`, `goal_done` and `pull_requests`
-    are complete producers, below. The `watchdog` producer is complete
-    under 042 rules 15 to 17 and 69.
+    are complete producers, below.
 
 11. The session producer (`crate::attention::agent_requests`) raises one
     item for a live session whose work is active and whose attention reason
     is a pending human permission, input, a wait for the user or an error.
-    Spec 042 rule 64a gates the error item while its incident waits on the watchdog.
     A pending human permission is an item; an automatic decision is not.
-    A request waiting on the watchdog raises no item (042 rule 80).
     Idle turns raise none. Each item targets its session
     console. A permission the
     daemon raised on one of Ariadne's own MCP tools and *allowed* by itself —
@@ -586,8 +582,7 @@ the scrolling `<main>` in `ui/src/components/app-shell.tsx`.
 
 ## The question producer
 
-18. Questions waiting on the watchdog raise no item (042 rules 70 to 78).
-    `crate::attention::questions` raises one item for each other question an
+18. `crate::attention::questions` raises one item for each question an
     agent asks with its own tool (021 rule 21) and waits on. It reads the
     runtime's open questions, not a table. The item's id is `question:<question id>`, its
     producer `agent_request` and its reason `unknown`. Its summary is the

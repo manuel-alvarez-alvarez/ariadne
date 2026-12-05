@@ -108,20 +108,6 @@ pub(super) async fn switch(
     headers: HeaderMap,
     Json(req): Json<SwitchSessionRequest>,
 ) -> ApiResult<Json<SessionDto>> {
-    if call_ctx(&state.store, &headers).await?.actor == ariadne_core::Actor::Watchdog {
-        return Err(ApiError::forbidden(
-            "Use the bounded watchdog switch route.",
-        ));
-    }
-    switch_for_caller(State(state), Path(id), headers, Json(req)).await
-}
-
-pub(super) async fn switch_for_caller(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    Json(req): Json<SwitchSessionRequest>,
-) -> ApiResult<Json<SessionDto>> {
     if let Some(rest) = id.strip_prefix("far~")
         && let Some((task_id, session_id)) = rest.split_once('~')
     {
@@ -218,18 +204,6 @@ pub(super) async fn switch_for_caller(
         )
         .await?
     };
-    if session.seat() == Some(ariadne_core::Seat::Watchdog)
-        && !matches!(
-            ariadne_core::models::agent_of(&pin.model),
-            "claude-acp" | "codex-acp" | "opencode" | "opencode-v2"
-        )
-    {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "watchdog_agent_unsupported",
-            "The agent has no watchdog launch restriction.",
-        ));
-    }
     if session.goal_id.is_some()
         && state.store.session_goal(&session).await?.status() == ariadne_core::GoalStatus::Cancelled
     {
@@ -268,7 +242,6 @@ pub(super) async fn debug_spawn(
                 .ok_or_else(|| ApiError::bad_request("goal_id required"))?;
             state.launcher.spawn_orchestrator(&goal).await
         }
-        Seat::Watchdog => return Err(ApiError::conflict("the daemon starts the watchdog session")),
         Seat::Agent | Seat::Reviewer | Seat::Keeper => {
             return Err(ApiError::conflict(
                 "the scheduler starts the current column agent and every review or keeper session",

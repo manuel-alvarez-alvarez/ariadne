@@ -109,9 +109,3 @@ it("does nothing on ⌘K while a dialog is up", () => {
 
   expect(handlers.onOpenPalette).not.toHaveBeenCalled()
 })
-
-it("opens the Watchdog screen on G then W", async () => {
-  const user = mount()
-  await user.keyboard("gw")
-  expect(handlers.onNavigate).toHaveBeenCalledWith("/watchdog")
-})

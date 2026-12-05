@@ -561,7 +561,7 @@
           "events"
         ],
         "summary": "Subscribe to the live domain-event stream.",
-        "description": "Every state change in the daemon — from HTTP calls, from the scheduler and\nfrom agent activity alike — is published here. Each message carries a fresh\nULID `id`, the event kind as its `event` name, and the full updated DTO as\n`data`, so clients patch their state without refetching.\n\nNot every event is a database write. `task_branch_updated` is published by\nthe daemon's watch on each live task's branch ref, so a commit an agent\nmakes in its worktree — which changes nothing in the store — still says\nthat the task's diff (`GET /v1/tasks/{id}/diff`) is no longer the one you\nhold. It carries the branch and the full sha of its new head.\n\nThere is **no replay or backfill**: the `id` is informational and\n`Last-Event-ID` is ignored. On (re)connect, refetch the REST state you care\nabout and then follow the stream.\n\nBesides the domain events there is a `heartbeat` event (a `HeartbeatDto`:\nthe daemon's `version` and its `started_at`), sent as the connection opens\nand every 15 s an idle connection goes without one. It is a named event\nrather than the SSE comment other streams keep alive with, because a\nbrowser's `EventSource` never surfaces a comment: a client watches it to\ntell a live daemon from a dead one, and a changed `started_at` to tell a\nrestarted daemon from the one it was talking to.\n\nA source daemon names itself with `source`, its persistent daemon ID.\nIts stream then also carries `source_post` frames (`SourcePostDto`): the\nposts of worker agents to the orchestrator of that source (039). A post\ngoes on the newest open stream of the source alone, at once, and no stream\ngets it again.\n\nA link stream with `watchdog=v1` also carries `watchdog_post` and\n`watchdog_question` frames (042 rules 85 to 87), on the same terms.\n\nA source daemon that sends `link=v1` opens a link stream (041). It\ncarries only the task, branch and session frames of the source's tasks,\n`host_updated` and `host_deleted` of `local`, and the posts. Each such\nframe has its ring position as `id`. With `after`, a position of the\ncurrent ring, the stream sends each later frame again. A `link` frame\n(`LinkDto`) then says whether it did, and an idle stream sends a\n`heartbeat` with its `cursor` at each host check.\n\nA client that falls too far behind loses events. It is never left silently\nstale: the daemon sends a final `resync` event (`{\"missed\": n}`) and closes\nthe connection, so an `EventSource` reconnects and takes the refetch path\nabove.",
+        "description": "Every state change in the daemon — from HTTP calls, from the scheduler and\nfrom agent activity alike — is published here. Each message carries a fresh\nULID `id`, the event kind as its `event` name, and the full updated DTO as\n`data`, so clients patch their state without refetching.\n\nNot every event is a database write. `task_branch_updated` is published by\nthe daemon's watch on each live task's branch ref, so a commit an agent\nmakes in its worktree — which changes nothing in the store — still says\nthat the task's diff (`GET /v1/tasks/{id}/diff`) is no longer the one you\nhold. It carries the branch and the full sha of its new head.\n\nThere is **no replay or backfill**: the `id` is informational and\n`Last-Event-ID` is ignored. On (re)connect, refetch the REST state you care\nabout and then follow the stream.\n\nBesides the domain events there is a `heartbeat` event (a `HeartbeatDto`:\nthe daemon's `version` and its `started_at`), sent as the connection opens\nand every 15 s an idle connection goes without one. It is a named event\nrather than the SSE comment other streams keep alive with, because a\nbrowser's `EventSource` never surfaces a comment: a client watches it to\ntell a live daemon from a dead one, and a changed `started_at` to tell a\nrestarted daemon from the one it was talking to.\n\nA source daemon names itself with `source`, its persistent daemon ID.\nIts stream then also carries `source_post` frames (`SourcePostDto`): the\nposts of worker agents to the orchestrator of that source (039). A post\ngoes on the newest open stream of the source alone, at once, and no stream\ngets it again.\n\nA source daemon that sends `link=v1` opens a link stream (041). It\ncarries only the task, branch and session frames of the source's tasks,\n`host_updated` and `host_deleted` of `local`, and the posts. Each such\nframe has its ring position as `id`. With `after`, a position of the\ncurrent ring, the stream sends each later frame again. A `link` frame\n(`LinkDto`) then says whether it did, and an idle stream sends a\n`heartbeat` with its `cursor` at each host check.\n\nA client that falls too far behind loses events. It is never left silently\nstale: the daemon sends a final `resync` event (`{\"missed\": n}`) and closes\nthe connection, so an `EventSource` reconnects and takes the refetch path\nabove.",
         "operationId": "stream",
         "parameters": [
           {
@@ -604,18 +604,6 @@
             "name": "link",
             "in": "query",
             "description": "`v1` opens a link stream (041): only the frames of the source's\ntasks, each with its ring position as `id`, then a `link` frame.",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          {
-            "name": "watchdog",
-            "in": "query",
-            "description": "`v1` on a link stream says that the source takes the `watchdog_post`\nand `watchdog_question` frames (042 rule 85).",
             "required": false,
             "schema": {
               "type": [
@@ -4964,7 +4952,6 @@
           "204": {
             "description": "Permission answer or prompt accepted"
           },
-          "403": {},
           "404": {},
           "409": {}
         }
@@ -4993,7 +4980,6 @@
           "101": {
             "description": "WebSocket. Client to server: JSON text frames, one `TerminalClientMessage` each — `resize` first, then `key`, `paste` and `mouse`. Server to client: binary frames of the terminal bytes that draw the full-screen console, and JSON text frames of `TerminalServerMessage`."
           },
-          "403": {},
           "404": {}
         }
       }
@@ -6275,823 +6261,6 @@
         }
       }
     },
-    "/v1/watchdog": {
-      "get": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WatchdogDto"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "update",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateWatchdogRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WatchdogDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/incidents": {
-      "get": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "incidents",
-        "parameters": [
-          {
-            "name": "state",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          {
-            "name": "kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentsResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/watchdog/incidents/{id}": {
-      "get": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "incident",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDetailDto"
-                }
-              }
-            }
-          },
-          "404": {}
-        }
-      }
-    },
-    "/v1/watchdog/incidents/{id}/raise": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "raise",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RaiseRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/incidents/{id}/resolve": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "resolve",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/mutes": {
-      "get": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "mutes",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MutesResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "mute",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MuteRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MuteDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/mutes/{id}": {
-      "delete": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "unmute",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {},
-          "403": {},
-          "404": {}
-        }
-      }
-    },
-    "/v1/watchdog/notes": {
-      "get": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "notes",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotesDto"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "write_notes",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WriteNotesRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotesDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/permissions/{session_id}/answer": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "permission",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PermissionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {}
-        }
-      }
-    },
-    "/v1/watchdog/questions/{question_id}/answer": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "answer",
-        "parameters": [
-          {
-            "name": "question_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnswerRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {},
-          "403": {},
-          "404": {},
-          "409": {}
-        }
-      }
-    },
-    "/v1/watchdog/questions/{question_id}/route": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "route",
-        "parameters": [
-          {
-            "name": "question_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RouteRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IncidentDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {}
-        }
-      }
-    },
-    "/v1/watchdog/sessions/{id}": {
-      "get": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "get",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WatchdogSessionDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {}
-        }
-      }
-    },
-    "/v1/watchdog/sessions/{id}/relaunch": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "relaunch",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RelaunchRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionAck"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/sessions/{id}/send": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "send",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionAck"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/sessions/{id}/switch": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "switch",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SwitchRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionDto"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/source-posts": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "send_to_source",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SourcePostRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {},
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/tasks/{id}/cancel": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "cancel",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CancelRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskAck"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/tasks/{id}/fail": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "fail",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FailRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskAck"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/tasks/{id}/move": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "move_task",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MoveRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MoveAck"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {
-            "description": "a refusal with its reason, or the code `move_pending` where the move waits for the old host"
-          },
-          "422": {}
-        }
-      }
-    },
-    "/v1/watchdog/tasks/{id}/retry": {
-      "post": {
-        "tags": [
-          "watchdog"
-        ],
-        "operationId": "retry",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RetryRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TaskAck"
-                }
-              }
-            }
-          },
-          "403": {},
-          "404": {},
-          "409": {},
-          "422": {}
-        }
-      }
-    },
     "/v1/workflows": {
       "get": {
         "tags": [
@@ -7421,45 +6590,6 @@
           "no_efforts",
           "no_restart_resume"
         ]
-      },
-      "ActionDto": {
-        "type": "object",
-        "required": [
-          "id",
-          "action",
-          "subject",
-          "arguments",
-          "outcome",
-          "at"
-        ],
-        "properties": {
-          "action": {
-            "type": "string"
-          },
-          "arguments": {},
-          "at": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "outcome": {
-            "type": "string"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "subject": {}
-        }
       },
       "ActivityDto": {
         "type": "object",
@@ -7833,38 +6963,6 @@
         },
         "additionalProperties": false
       },
-      "AnswerRequest": {
-        "type": "object",
-        "required": [
-          "session_id",
-          "action"
-        ],
-        "properties": {
-          "action": {
-            "$ref": "#/components/schemas/QuestionAction"
-          },
-          "content": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "session_id": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "AskBabysitRequest": {
         "type": "object",
         "description": "Body of\n`PUT /v1/repositories/{id}/pull-requests/{number}/ariadne-babysit`:\nwhether Ariadne keeps a request by hand (032), the\nsame shape as [`AskReviewRequest`].",
@@ -8021,7 +7119,6 @@
         "type": "string",
         "description": "Which producer raised an item — distinct from [`AttentionCause`], since\na cause describes *why* a blocker exists and a later producer (an\nagent's own request, a pull request's next step) may share none of\nrecovery's causes, or raise `unknown` for a reason a client still needs\nto tell apart from recovery's.",
         "enum": [
-          "watchdog",
           "recovery",
           "agent_request",
           "pull_request"
@@ -8074,24 +7171,6 @@
       },
       "AttentionTarget": {
         "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "incident_id",
-              "kind"
-            ],
-            "properties": {
-              "incident_id": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "watchdog"
-                ]
-              }
-            }
-          },
           {
             "type": "object",
             "description": "The console of the named session.",
@@ -8379,24 +7458,6 @@
           }
         ],
         "description": "Binaries on the daemon machine, or assets from an explicitly selected release."
-      },
-      "CancelRequest": {
-        "type": "object",
-        "required": [
-          "reason"
-        ],
-        "properties": {
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
       },
       "CloneRepositoryRequest": {
         "type": "object",
@@ -9507,78 +8568,6 @@
               "event"
             ],
             "properties": {
-              "data": {
-                "$ref": "#/components/schemas/WatchdogDto"
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "watchdog_updated"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/IncidentDto"
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "watchdog_incident"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/NotesDto"
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "watchdog_notes_updated"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
-              "data": {
-                "$ref": "#/components/schemas/MutesResponse"
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "watchdog_mutes_updated"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "data",
-              "event"
-            ],
-            "properties": {
               "data": {},
               "event": {
                 "type": "string",
@@ -10282,24 +9271,6 @@
           "revision": {
             "type": "integer",
             "format": "int64"
-          }
-        },
-        "additionalProperties": false
-      },
-      "FailRequest": {
-        "type": "object",
-        "required": [
-          "reason"
-        ],
-        "properties": {
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "reason": {
-            "type": "string"
           }
         },
         "additionalProperties": false
@@ -11430,133 +10401,6 @@
           }
         }
       },
-      "IncidentDetailDto": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/IncidentDto"
-          },
-          {
-            "type": "object",
-            "required": [
-              "actions"
-            ],
-            "properties": {
-              "actions": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ActionDto"
-                }
-              }
-            }
-          }
-        ]
-      },
-      "IncidentDto": {
-        "type": "object",
-        "required": [
-          "id",
-          "kind",
-          "subject",
-          "fold_key",
-          "count",
-          "first_seen_at",
-          "last_seen_at",
-          "evidence",
-          "state",
-          "deadline_at"
-        ],
-        "properties": {
-          "answered_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "close_reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "closed_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "count": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "deadline_at": {
-            "type": "string"
-          },
-          "disposition": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "evidence": {},
-          "first_seen_at": {
-            "type": "string"
-          },
-          "fold_key": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "last_seen_at": {
-            "type": "string"
-          },
-          "required_action": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string"
-          },
-          "subject": {},
-          "summary": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "told_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "with_user_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "IncidentsResponse": {
-        "type": "object",
-        "required": [
-          "incidents"
-        ],
-        "properties": {
-          "incidents": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/IncidentDto"
-            }
-          }
-        }
-      },
       "InspectRequest": {
         "type": "object",
         "description": "Read-only inspection needs only an account with noninteractive SSH access.",
@@ -12222,50 +11066,6 @@
           "local"
         ]
       },
-      "MoveAck": {
-        "type": "object",
-        "required": [
-          "id",
-          "host",
-          "status"
-        ],
-        "properties": {
-          "host": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/TaskStatus"
-          },
-          "step": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "MoveRequest": {
-        "type": "object",
-        "properties": {
-          "host": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "A host name, or `local`. Omit it to place the task on the best other\nhost."
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
       "MoveTaskRequest": {
         "type": "object",
         "description": "Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent\nmoves to (037).",
@@ -12280,65 +11080,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "MuteDto": {
-        "type": "object",
-        "required": [
-          "id",
-          "location",
-          "reason",
-          "created_at"
-        ],
-        "properties": {
-          "created_at": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "location": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          }
-        }
-      },
-      "MuteRequest": {
-        "type": "object",
-        "required": [
-          "location",
-          "reason"
-        ],
-        "properties": {
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "location": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "MutesResponse": {
-        "type": "object",
-        "required": [
-          "mutes"
-        ],
-        "properties": {
-          "mutes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MuteDto"
-            }
-          }
-        }
       },
       "NoteSeverity": {
         "type": "string",
@@ -12389,25 +11130,6 @@
             "type": "string"
           },
           "turn_id": {
-            "type": "string"
-          }
-        }
-      },
-      "NotesDto": {
-        "type": "object",
-        "required": [
-          "body",
-          "updated_at",
-          "updated_by"
-        ],
-        "properties": {
-          "body": {
-            "type": "string"
-          },
-          "updated_at": {
-            "type": "string"
-          },
-          "updated_by": {
             "type": "string"
           }
         }
@@ -12669,24 +11391,6 @@
           },
           "session_id": {}
         }
-      },
-      "PermissionRequest": {
-        "type": "object",
-        "required": [
-          "decision"
-        ],
-        "properties": {
-          "decision": {
-            "type": "string"
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
       },
       "PermissionState": {
         "type": "string",
@@ -13683,28 +12387,6 @@
           }
         }
       },
-      "RaiseRequest": {
-        "type": "object",
-        "required": [
-          "summary",
-          "required_action"
-        ],
-        "properties": {
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "required_action": {
-            "type": "string"
-          },
-          "summary": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "RawToolDto": {
         "type": "object",
         "description": "A call's raw input and raw output, as the agent sent them.",
@@ -13828,49 +12510,6 @@
           },
           "tool_call": {},
           "tool_name": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "RelaunchRequest": {
-        "type": "object",
-        "properties": {
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
-      "RemoteAnswerRequest": {
-        "type": "object",
-        "description": "The body of `POST /v1/remote-tasks/{id}/questions/{question_id}/answer`\n(042 rule 88): the answer of the source orchestrator to a routed question.",
-        "required": [
-          "source_daemon_id",
-          "session_id",
-          "action"
-        ],
-        "properties": {
-          "action": {
-            "$ref": "#/components/schemas/QuestionAction"
-          },
-          "content": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "session_id": {
-            "type": "string"
-          },
-          "source_daemon_id": {
             "type": "string"
           }
         },
@@ -14036,28 +12675,6 @@
           }
         }
       },
-      "ResolveRequest": {
-        "type": "object",
-        "required": [
-          "disposition",
-          "note"
-        ],
-        "properties": {
-          "disposition": {
-            "type": "string"
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "note": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "ResyncDto": {
         "type": "object",
         "description": "Payload of the `resync` control event.\n\nSent as the last message of a connection that fell too far behind: the\ndaemon dropped `missed` events for it and closes the stream. The client\nmust refetch its REST state before following the stream again (an\n`EventSource` reconnects on its own).",
@@ -14087,18 +12704,6 @@
           "revision": {
             "type": "integer",
             "format": "int64"
-          }
-        },
-        "additionalProperties": false
-      },
-      "RetryRequest": {
-        "type": "object",
-        "properties": {
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "additionalProperties": false
@@ -14197,28 +12802,6 @@
             "description": "The daemon ID of the worker that answered."
           }
         }
-      },
-      "RouteRequest": {
-        "type": "object",
-        "required": [
-          "session_id",
-          "to"
-        ],
-        "properties": {
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "session_id": {
-            "type": "string"
-          },
-          "to": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
       },
       "RunSegmentDto": {
         "type": "object",
@@ -14325,44 +12908,8 @@
           "orchestrator",
           "agent",
           "reviewer",
-          "keeper",
-          "watchdog"
+          "keeper"
         ]
-      },
-      "SendRequest": {
-        "type": "object",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string"
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
-      "SessionAck": {
-        "type": "object",
-        "required": [
-          "session_id"
-        ],
-        "properties": {
-          "launch_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "session_id": {
-            "type": "string"
-          }
-        }
       },
       "SessionDto": {
         "type": "object",
@@ -15247,7 +13794,6 @@
         "type": "string",
         "description": "Where a skill is used: by the orchestrator, or to staff a task agent.",
         "enum": [
-          "watchdog",
           "orchestrator",
           "task",
           "pull_request"
@@ -15318,28 +13864,6 @@
             "type": "string"
           }
         }
-      },
-      "SourcePostRequest": {
-        "type": "object",
-        "required": [
-          "task_id",
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string"
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "task_id": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
       },
       "StepDto": {
         "oneOf": [
@@ -15670,30 +14194,6 @@
         },
         "additionalProperties": false
       },
-      "SwitchRequest": {
-        "type": "object",
-        "required": [
-          "model"
-        ],
-        "properties": {
-          "effort": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "incident_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "model": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "SwitchSessionRequest": {
         "type": "object",
         "description": "Switch a session to another model or agent: the old session ends, and a\nnew one starts on the same seat, on this pin, in a new conversation.",
@@ -15803,27 +14303,6 @@
           "failed",
           "pending_restart"
         ]
-      },
-      "TaskAck": {
-        "type": "object",
-        "required": [
-          "id",
-          "status"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/TaskStatus"
-          },
-          "step": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
       },
       "TaskAgentDto": {
         "type": "object",
@@ -17750,38 +16229,6 @@
         },
         "additionalProperties": false
       },
-      "UpdateWatchdogRequest": {
-        "type": "object",
-        "properties": {
-          "effort": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Omit to keep the effort; null selects the model's automatic effort."
-          },
-          "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "held_wait_secs": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Seconds a task may wait on a held host, from 60 to 86400."
-          },
-          "model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
       "UpdateWorkflowRequest": {
         "type": "object",
         "description": "Partial update; absent fields stay unchanged.",
@@ -17858,134 +16305,6 @@
           "version": {
             "type": "string",
             "example": "0.1.0"
-          }
-        }
-      },
-      "WatchdogDto": {
-        "type": "object",
-        "required": [
-          "enabled",
-          "state",
-          "open_incidents"
-        ],
-        "properties": {
-          "effort": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "held_wait_secs": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Seconds a task may wait on a held host before the daemon records\n`task_held_wait`. A daemon older than the key sends none, and reads\nas the default."
-          },
-          "model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "open_incidents": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "session_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string"
-          }
-        }
-      },
-      "WatchdogSessionDto": {
-        "type": "object",
-        "description": "The session evidence available to the watchdog, without the full transcript.",
-        "required": [
-          "id",
-          "status",
-          "model",
-          "last_turn"
-        ],
-        "properties": {
-          "attention_reason": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/AttentionReason"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "context_size": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "minimum": 0
-          },
-          "context_used": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "minimum": 0
-          },
-          "goal_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "last_activity_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_turn": {
-            "type": "string",
-            "description": "At most 2,000 characters, enclosed in an untrusted data fence."
-          },
-          "model": {
-            "type": "string"
-          },
-          "seat": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Seat"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "status": {
-            "$ref": "#/components/schemas/SessionStatus"
-          },
-          "step": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "task_id": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       },
@@ -18117,17 +16436,6 @@
             "type": "string",
             "description": "The display title.",
             "example": "Develop"
-          }
-        }
-      },
-      "WriteNotesRequest": {
-        "type": "object",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string"
           }
         }
       }

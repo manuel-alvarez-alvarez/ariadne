@@ -464,17 +464,6 @@ fn first_argument_value(value: &serde_json::Value) -> Option<&str> {
 fn domain_line(event: &DomainEvent) -> Line {
     let kind = event.kind().to_string();
     match event {
-        DomainEvent::WatchdogUpdated(_)
-        | DomainEvent::WatchdogIncident(_)
-        | DomainEvent::WatchdogNotesUpdated(_)
-        | DomainEvent::WatchdogMutesUpdated(_) => Line {
-            at: String::new(),
-            kind,
-            subject: String::new(),
-            detail: event.payload().to_string(),
-            session: None,
-            status: None,
-        },
         DomainEvent::AttentionChanged(_) => Line {
             at: String::new(),
             kind,

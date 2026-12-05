@@ -1,17 +1,3 @@
-# Build the CLI before the test that invokes its real MCP seat.
-nextest-version = "0.9.98"
-experimental = ["setup-scripts"]
-
-[scripts.setup.watchdog-cli]
-command = ["python3", "scripts/build-watchdog-test-cli.py"]
-slow-timeout = { period = "600s", terminate-after = 1 }
-capture-stdout = true
-capture-stderr = true
-
-[[profile.default.scripts]]
-filter = 'package(ariadne-daemon) & test(the_watchdog_mcp_mute_and_user_clear_restore_generic_capture)'
-setup = "watchdog-cli"
-
 # CI turns every test result into a JUnit file the report step (ci.yml)
 # reads, so a failed test's name shows up in the run summary instead of
 # buried in the log. One profile: the whole suite, relay and git tests
@@ -33,10 +19,6 @@ slow-timeout = { period = "10s", terminate-after = 6 }
 # flaky_test! puts only confirmed intermittent tests in this module.
 filter = 'test(/(^|::)flaky::/)'
 retries = 2
-
-[[profile.ci.scripts]]
-filter = 'package(ariadne-daemon) & test(the_watchdog_mcp_mute_and_user_clear_restore_generic_capture)'
-setup = "watchdog-cli"
 
 [profile.ci]
 # A run that stops at the first failure hides every other failure behind it,

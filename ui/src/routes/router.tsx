@@ -32,7 +32,6 @@ import { PullRequestsPage } from "@/features/pull-requests/pull-requests-page"
 import { RepositoriesPage } from "@/features/repositories/repositories-page"
 import { SessionsPage } from "@/features/sessions/sessions-page"
 import { SkillsPage } from "@/features/skills/skills-page"
-import { WatchdogPage } from "@/features/watchdog/watchdog-page"
 import { WorkflowsPage } from "@/features/workflows/workflows-page"
 import { DashboardsPage } from "@/routes/dashboards"
 import { RouteErrorPage } from "@/routes/error-page"
@@ -82,7 +81,6 @@ const routes: RouteObject[] = [
     handle: { title: "Permissions" } satisfies PageHandle,
   },
   { path: "repositories", element: <RepositoriesPage />, handle: { title: "Repositories" } },
-  { path: "watchdog", element: <WatchdogPage />, handle: { title: "Watchdog" } },
   {
     path: "dashboards",
     element: <DashboardsPage />,

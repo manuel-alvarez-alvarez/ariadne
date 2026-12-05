@@ -275,11 +275,7 @@ pub fn start_with_capacity(store: Store, capacity: usize) -> EventBus {
     let bus = EventBus::behind_pump(capacity, drains);
     match store.watch_changes() {
         Some(rx) => {
-            tokio::spawn(crate::watchdog::typed::guard(
-                store.clone(),
-                "event_bus",
-                pump(store, rx, requests, bus.clone()),
-            ));
+            tokio::spawn(pump(store, rx, requests, bus.clone()));
         }
         None => warn!("store change hook already installed; no domain events will be published"),
     }
@@ -337,29 +333,12 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
     // so it is counted under the session it belongs to, for that session's
     // consoles to read ([`EventBus::dropped`]). An event of no session is
     // on no console.
-    if let Change::WatchdogFold(kind) = &change {
-        crate::metrics::record_watchdog_fold(kind);
-        return;
-    }
-    if let Change::WatchdogIncident(row) = &change {
-        crate::metrics::record_watchdog_incident(row);
-    }
     let of_session = match &change {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
     };
-    let watchdog_change = matches!(
-        &change,
-        Change::WatchdogUpdated
-            | Change::WatchdogIncident(_)
-            | Change::WatchdogNotesUpdated
-            | Change::WatchdogMutesUpdated
-    );
     match fatten(store, change).await {
         Ok(event) => {
-            if !watchdog_change {
-                crate::watchdog::typed::background(store, "event_bus", None).await;
-            }
             debug!(kind = event.event.kind(), "publishing domain event");
             bus.publish(event);
         }
@@ -367,12 +346,7 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
             if let Some(session) = of_session {
                 bus.count_dropped(&session);
             }
-            warn!(incident="background_loop_failed", error = %e, "dropping domain event: loading its payload failed");
-            if watchdog_change {
-                store.watchdog_incident_code_error(Some(e.to_string()));
-            } else {
-                crate::watchdog::typed::background(store, "event_bus", Some(e.to_string())).await;
-            }
+            warn!(error = %e, "dropping domain event: loading its payload failed");
         }
     }
 }
@@ -453,26 +427,6 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
         Change::DashboardDeleted(dashboard) => {
             unscoped(DomainEvent::DashboardDeleted(dashboard_dto(dashboard)))
         }
-        Change::WatchdogFold(_) => unreachable!("folds publish no event"),
-        Change::WatchdogUpdated => unscoped(DomainEvent::WatchdogUpdated(
-            crate::watchdog::setting(store).await?,
-        )),
-        Change::WatchdogIncident(row) => {
-            unscoped(DomainEvent::WatchdogIncident(crate::watchdog::dto(row)))
-        }
-        Change::WatchdogNotesUpdated => unscoped(DomainEvent::WatchdogNotesUpdated(
-            crate::watchdog::dto(store.watchdog_notes().await?),
-        )),
-        Change::WatchdogMutesUpdated => unscoped(DomainEvent::WatchdogMutesUpdated(
-            ariadne_api::watchdog::MutesResponse {
-                mutes: store
-                    .watchdog_mutes()
-                    .await?
-                    .into_iter()
-                    .map(crate::watchdog::dto)
-                    .collect(),
-            },
-        )),
         Change::AttentionChanged => unscoped(DomainEvent::AttentionChanged(serde_json::json!({}))),
         Change::PullRequestsChanged(repository_id) => unscoped(DomainEvent::PullRequestsChanged(
             ariadne_api::stream::PullRequestsChangedDto { repository_id },

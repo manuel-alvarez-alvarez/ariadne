@@ -39,7 +39,7 @@ fn schema() -> Value {
 }
 
 /// The first turn asks the question; the turn after it says nothing.
-pub(super) fn asking(turn: Value) -> Value {
+fn asking(turn: Value) -> Value {
     let mut scripted = common::acp::script();
     let mut first = json!({
         "elicitation": {"message": "Codex needs your input to continue.",
@@ -56,18 +56,18 @@ pub(super) fn asking(turn: Value) -> Value {
 }
 
 /// A task in a real repository, whose agent the test starts itself.
-pub(super) async fn cast(h: &Harness) -> Cast {
+async fn cast(h: &Harness) -> Cast {
     h.git_repo("repo");
     h.cast().await
 }
 
-pub(super) async fn asked(h: &Harness, cast: &Cast) -> (AgentSession, QuestionDto) {
+async fn asked(h: &Harness, cast: &Cast) -> (AgentSession, QuestionDto) {
     let session = h.start_agent(&cast.task, "develop").await;
     let question = open_question(h, &session).await;
     (session, question)
 }
 
-pub(super) async fn open_question(h: &Harness, session: &AgentSession) -> QuestionDto {
+async fn open_question(h: &Harness, session: &AgentSession) -> QuestionDto {
     let uri = format!("/v1/sessions/{}/questions", session.id);
     eventually(TIMEOUT, "the question to be open", || async {
         !h.get::<Vec<QuestionDto>>(&uri).await.is_empty()

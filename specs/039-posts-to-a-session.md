@@ -1,13 +1,12 @@
 ---
 id: posts-to-a-session
 status: current
-updated: 2026-12-04
+updated: 2026-11-25
 areas: [api, daemon, mcp]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/posts.rs
   - crates/ariadne-daemon/tests/it/far_tasks/posts.rs
-  - crates/ariadne-daemon/tests/it/far_tasks/watchdog.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
   - crates/ariadne-cli/src/commands/mcp.rs
@@ -105,13 +104,6 @@ the user across hosts, and the session rules, prompts and skills.
     reconnect or a `resync` makes no second one. A post that reaches the
     orchestrator makes none.
 
-21. A text of the watchdog of a worker is not a post. It crosses to the
-    source as a `watchdog_post` frame on the stream of rule 15, only where the
-    source opened that stream with `watchdog=v1` (041 rule 2), and the worker
-    refuses it otherwise (042 rules 85 to 90). Rules 16 and 18 do not govern
-    it: it is no address of a post, it is never told as dropped (rule 20 does
-    not apply), and no reply reaches the watchdog.
-
 ## Acceptance criteria
 
 - A post reaches the live session as a prompt that names the sender, fences
@@ -156,9 +148,6 @@ the user across hosts, and the session rules, prompts and skills.
   (`::the_source_refuses_a_post_to_a_legacy_mirror_task`), and the host of a
   legacy mirror task refuses a post of its agent to `orchestrator`
   (`posts.rs::a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused`).
-
-- Rule 21: `far_tasks::watchdog::a_worker_watchdog_text_reaches_the_source_orchestrator`
-  and `::an_older_source_takes_no_watchdog_text`.
 
 - Rule 20: a dropped post makes one notice in the session of the sender, and
   a post that reaches the orchestrator makes none

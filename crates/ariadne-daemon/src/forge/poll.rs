@@ -264,9 +264,7 @@ pub fn start(
     };
     let mut urls = webhook_url.subscribe();
     let mut events = events.subscribe();
-    let loop_store = store.clone();
     tokio::spawn(async move {
-        crate::watchdog::typed::guard(loop_store, "forge_reconcile", async move {
         let mut workers = HashMap::new();
         let mut public_url = urls.borrow_and_update().clone();
         reconcile(&store, &cfg, timeouts, &mut workers, &public_url, &handoff).await;
@@ -314,7 +312,6 @@ pub fn start(
                 }
             }
         }
-        }).await;
     });
     ForgePoll {
         commands,
@@ -334,18 +331,13 @@ async fn reconcile(
 ) {
     match store.list_repositories().await {
         Ok(repositories) => {
-            crate::watchdog::typed::background(store, "forge_reconcile", None).await;
             let ids: HashSet<_> = repositories.iter().map(|r| r.id.clone()).collect();
             workers.retain(|id, _| ids.contains(id));
             for repo in repositories {
                 sync(store, cfg, timeouts, workers, &repo.id, public_url, handoff).await;
             }
         }
-        Err(error) => {
-            warn!(incident="background_loop_failed", %error, "cannot reconcile forge fetches");
-            crate::watchdog::typed::background(store, "forge_reconcile", Some(error.to_string()))
-                .await;
-        }
+        Err(error) => warn!(%error, "cannot reconcile forge fetches"),
     }
 }
 
@@ -385,7 +377,7 @@ async fn sync(
                 && let Err(error) =
                     super::hooks::reconcile(store, cfg, row, &Public::default()).await
             {
-                warn!(incident="hook_reconcile_error", %error, repository = id, "cannot remove forge hook");
+                warn!(%error, repository = id, "cannot remove forge hook");
             }
         }
         // With the integration off nothing reads the forge for its
@@ -461,7 +453,7 @@ async fn sync(
         match super::hooks::reconcile(store, cfg, fresh, public_url).await {
             Ok(current) => row = current,
             Err(error) => {
-                warn!(incident="hook_reconcile_error", %error, repository = id, "cannot reconcile forge hook");
+                warn!(%error, repository = id, "cannot reconcile forge hook");
                 return;
             }
         }
@@ -542,9 +534,7 @@ async fn retry_hook(store: &Store, cfg: &Arc<Config>, handoff: &Handoff, id: &st
             }
         }
         Ok(_) => {}
-        Err(error) => {
-            warn!(incident="hook_reconcile_error", %error, repository = id, "cannot retry forge hook")
-        }
+        Err(error) => warn!(%error, repository = id, "cannot retry forge hook"),
     }
 }
 
@@ -604,28 +594,6 @@ async fn worker(
             Err(error) if Refusal::of(error.clone()).is_rate_limited() => "rate_limited",
             Err(_) => "failed",
         };
-        if outcome != "rate_limited"
-            && let Err(error) = crate::watchdog::forge_observation(
-                &store,
-                &id,
-                fetched.as_ref().err().map(String::as_str),
-            )
-            .await
-        {
-            warn!(target:"ariadne_daemon::watchdog", %error,repository=id,"cannot record watchdog incident");
-            store.watchdog_incident_code_error(Some(error.to_string()));
-        }
-        if let Err(error) = crate::watchdog::forge_rate_limit_observation(
-            &store,
-            &id,
-            outcome,
-            fetched.as_ref().err().map(String::as_str),
-        )
-        .await
-        {
-            warn!(target: "ariadne_daemon::watchdog", %error, repository = id, "cannot record watchdog rate limit incident");
-            store.watchdog_incident_code_error(Some(error.to_string()));
-        }
         crate::metrics::record_forge_poll(
             &crate::metrics::repo_name(&store, &id).await,
             outcome,
@@ -634,7 +602,7 @@ async fn worker(
         if let Err(error) = &fetched
             && Refusal::of(error.clone()).is_rate_limited()
         {
-            warn!(incident = "forge_rate_limited", %error, repository = id, "cannot fetch pull requests: rate limited");
+            warn!(%error, repository = id, "cannot fetch pull requests: rate limited");
             let until = rate_limit_pause(&store, &cfg, &id, &timeouts).await;
             let message = format!(
                 "{FORGE_RATE_LIMITED} {}",
@@ -658,7 +626,7 @@ async fn worker(
         }
         let timer_mode = *mode.borrow() == Mode::Timer;
         if let Err(error) = &fetched {
-            warn!(incident="forge_fetch_failed", %error, repository = id, "cannot fetch pull requests");
+            warn!(%error, repository = id, "cannot fetch pull requests");
         }
         backoff = next_backoff(
             backoff,

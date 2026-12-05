@@ -58,46 +58,6 @@ fn messages(lines: &[LogLineDto]) -> Vec<&str> {
     lines.iter().map(|l| l.message.as_str()).collect()
 }
 
-#[tokio::test]
-async fn tracing_fields_keep_their_types_through_log_export() {
-    let h = harness().await;
-    {
-        let _guard = capture(&h);
-        let error = std::io::Error::other("broken");
-        let error: &dyn std::error::Error = &error;
-        let bytes: &[u8] = &[1, 2];
-        tracing::error!(
-            error,
-            bytes,
-            small_unsigned = 42u128,
-            small_signed = -42i128,
-            large_unsigned = u128::MAX,
-            large_signed = i128::MIN,
-            "typed fields"
-        );
-    }
-    flush_until_stored(&h, 1).await;
-    let rows = h
-        .telemetry_store
-        .read_logs(ariadne_store::telemetry::LogFilter::default())
-        .await
-        .unwrap();
-    let attrs = &rows[0].attributes;
-    assert_eq!(attrs["exception.message"], "broken");
-    assert_eq!(attrs["bytes"], "0102");
-    assert_eq!(attrs["small_unsigned"], 42);
-    assert_eq!(attrs["small_signed"], -42);
-    assert_eq!(attrs["large_unsigned"], u128::MAX.to_string());
-    assert_eq!(attrs["large_signed"], i128::MIN.to_string());
-    let snapshot: LogSnapshotResponse = h.get("/v1/logs").await;
-    assert!(
-        snapshot.lines[0]
-            .message
-            .contains("exception.message=broken")
-    );
-    assert!(snapshot.lines[0].message.contains("bytes=0102"));
-}
-
 /// The default snapshot without an explicit `tail` is bounded (200 lines):
 /// the store keeps every record, but `GET /v1/logs` is a recent-activity
 /// read, not a full-history dump.

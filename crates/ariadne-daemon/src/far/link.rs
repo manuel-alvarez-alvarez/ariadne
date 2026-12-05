@@ -87,7 +87,7 @@ impl Follower<'_> {
                 return Lost::Stream;
             }
         };
-        let mut path = format!("/v1/events/stream?source={daemon_id}&link=v1&watchdog=v1");
+        let mut path = format!("/v1/events/stream?source={daemon_id}&link=v1");
         if let Some(cursor) = self.cursor() {
             path.push_str(&format!("&after={cursor}"));
         }
@@ -297,14 +297,6 @@ impl Follower<'_> {
             }
             "source_post" => match serde_json::from_str(&frame.data) {
                 Ok(post) => self.on_post(post).await,
-                Err(error) => Err(error.into()),
-            },
-            "watchdog_post" => match serde_json::from_str(&frame.data) {
-                Ok(post) => self.on_watchdog_post(post).await,
-                Err(error) => Err(error.into()),
-            },
-            "watchdog_question" => match serde_json::from_str(&frame.data) {
-                Ok(question) => self.on_watchdog_question(question).await,
                 Err(error) => Err(error.into()),
             },
             // The stream lost frames and closes: open it again from the
