@@ -458,9 +458,24 @@ async fn a_chain_never_revisits_a_model_and_stops_at_the_budget() {
                 .any(|candidate| candidate.switched_from.as_deref() == Some(session.id.as_str()))
         })
         .unwrap();
-    eventually(TIMEOUT, "the last exhausted flag", || async {
-        world.h.attention(last).await == Some(AttentionReason::Exhausted)
-    })
+    // The budget is spent, so the task fails with a retry scheduled and no
+    // session keeps the exhausted flag.
+    let task_id = world.agent.task_id.as_deref().unwrap();
+    eventually(
+        TIMEOUT,
+        "the task failed with a retry scheduled",
+        || async {
+            world.h.status(task_id).await == ariadne_core::TaskStatus::Failed
+                && world
+                    .h
+                    .store
+                    .auto_retry_due_at(task_id)
+                    .await
+                    .unwrap()
+                    .is_some()
+                && world.h.attention(last).await.is_none()
+        },
+    )
     .await;
     for earlier in agents.iter().filter(|session| session.id != last.id) {
         assert_eq!(world.h.attention(earlier).await, None);
@@ -513,12 +528,17 @@ async fn an_in_place_switch_does_not_return_to_the_exhausted_model() {
         count_errors(&world.h, &world.agent).await > errors_so_far
     })
     .await;
-    wake(&world).await;
-    scheduler::flush_for_test(&world.scheduler).await;
+    // The task fails with no switch left, and its flag is cleared with it.
+    let task_id = world.agent.task_id.as_deref().unwrap();
+    eventually(TIMEOUT, "the task failed and its flag cleared", || async {
+        wake(&world).await;
+        scheduler::flush_for_test(&world.scheduler).await;
+        world.h.status(task_id).await == ariadne_core::TaskStatus::Failed
+            && world.h.attention(&world.agent).await.is_none()
+    })
+    .await;
     let session = world.h.store.get_session(&world.agent.id).await.unwrap();
     assert_eq!(session.model, "codex:same");
-    // The task failed with no switch left, so the flag is cleared with it.
-    assert_eq!(session.attention_reason(), None);
     let switches = world
         .h
         .store
