@@ -62,9 +62,11 @@ pub struct Timeouts {
     /// The wait between two health checks of a `ready` host, and of a
     /// `direct` host that is `down` (037).
     pub host_check: Duration,
-    /// How long a host may give no good health answer before it is `down`:
-    /// a `ready` host since its last good answer, and a `connecting` host
-    /// since it started to connect (037).
+    /// How long a `connecting` host may take to give its first good health
+    /// answer before it is `down` (037).
+    pub host_connect: Duration,
+    /// How long a `ready` host may give no good health answer, since its
+    /// last one, before it is `down` (037).
     pub host_unanswered: Duration,
     /// How long a host metric at `hold` must stay below its hold level
     /// before it leaves `hold` (037).
@@ -251,6 +253,7 @@ impl Default for Timeouts {
             worker_runtime_install: Duration::from_secs(600),
             ssh_probe_interval: Duration::from_millis(200),
             host_check: Duration::from_secs(5),
+            host_connect: Duration::from_secs(15),
             host_unanswered: Duration::from_secs(15),
             host_hold_settle: Duration::from_secs(60),
             host_sync_retry: Duration::from_secs(1),
