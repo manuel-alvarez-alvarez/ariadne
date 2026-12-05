@@ -1,5 +1,5 @@
 //! Watchdog session lifecycle (042).
-use super::common::{Harness, TIMEOUT, eventually, harness};
+use super::common::{Harness, QUIET, TIMEOUT, eventually, harness};
 use ariadne_core::{Seat, SessionStatus};
 use ariadne_daemon::scheduler::{self, SchedEvent};
 use ariadne_store::{AgentPin, AgentSession, SessionFilter};
@@ -154,6 +154,53 @@ async fn a_new_session_gets_the_notes_and_open_incidents() {
     assert!(prompt.contains(&incident.id));
     assert_eq!(prompt.matches(&incident.id).count(), 1);
     assert!(prompt.contains("<<<untrusted>>>"));
+}
+
+/// A pass that read the switch as off can still run when the user enables
+/// the watchdog. It closes no incident of the new setting, so the first
+/// prompt of the new session carries it.
+#[tokio::test]
+async fn a_stale_switch_off_pass_keeps_a_new_incident_for_the_first_prompt() {
+    let h = harness().scheduler().await;
+    let mut script = super::common::acp::script();
+    script["prompts"] = json!([{"updates":[]}]);
+    h.agent.reprogram(script);
+    reconcile(&h).await;
+    // The pass reads the switch, then waits for this lock before it acts.
+    let held = h.store.lock_watchdog_setting().await;
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(SchedEvent::FullReconcile)
+        .unwrap();
+    let mut passed = std::pin::pin!(h.flush_scheduler());
+    assert!(tokio::time::timeout(QUIET, &mut passed).await.is_err());
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:test-model"), None)
+        .await
+        .unwrap();
+    let incident = h
+        .store
+        .observe_watchdog_incident(
+            "forge_fetch_failed",
+            &json!({"type":"repository","id":"repo","label":"Repository"}),
+            "repo",
+            &json!({"error":"offline"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    drop(held);
+    passed.await;
+    let row = h.store.watchdog_incident(&incident.id).await.unwrap();
+    assert_eq!(row.close_reason, None);
+    reconcile(&h).await;
+    let session = current(&h).await;
+    eventually(TIMEOUT, "the first prompt", async || {
+        !h.agent.prompts_for(&session.id).is_empty()
+    })
+    .await;
+    assert!(h.agent.prompts_for(&session.id)[0].contains(&incident.id));
 }
 
 #[tokio::test]
