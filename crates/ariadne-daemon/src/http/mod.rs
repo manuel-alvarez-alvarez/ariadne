@@ -172,7 +172,7 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
-        watchdog_actions::mute,watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
+        watchdog_actions::mute,watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,watchdog_actions::move_task,
         watchdog_sessions::get,
         watchdog_questions::answer, watchdog_questions::route, watchdog_questions::permission,
         watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
@@ -480,6 +480,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/watchdog/tasks/{id}/cancel",
             post(watchdog_actions::cancel),
+        )
+        .route(
+            "/v1/watchdog/tasks/{id}/move",
+            post(watchdog_actions::move_task),
         )
         .route(
             "/v1/watchdog/permissions/{session_id}/answer",

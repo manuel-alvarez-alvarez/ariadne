@@ -30,7 +30,7 @@ use ariadne_store::{
 };
 
 use super::AppState;
-use super::caller::{call_ctx, ensure_task_scope};
+use super::caller::{CallCtx, call_ctx, ensure_task_scope};
 use super::convert::task_dto_of;
 use super::error::{ApiError, ApiResult, Json};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
@@ -72,11 +72,45 @@ async fn run(
         ));
     }
     ensure_task_scope(&ctx, &id)?;
+    run_as(state, ctx, id, req, None).await
+}
+
+/// Move a task as the live watchdog of this daemon (042): the watchdog route
+/// checked the caller and the subject, and counts the call on its limit.
+/// `action` names the call's audit row: a move that answers `move_pending`
+/// keeps its slot, and [`finish_watchdog_move`] ends the row.
+pub(super) async fn move_for_watchdog(
+    state: AppState,
+    session: Option<ariadne_store::AgentSession>,
+    action: String,
+    id: String,
+    req: MoveTaskRequest,
+) -> ApiResult<Json<TaskDto>> {
+    let ctx = CallCtx {
+        actor: Actor::Watchdog,
+        session,
+    };
+    // As the route above: a caller that hangs up does not stop the move.
+    tokio::spawn(run_as(state, ctx, id, req, Some(action)))
+        .await
+        .map_err(|error| ariadne_store::StoreError::Invalid(error.to_string()))?
+}
+
+async fn run_as(
+    state: AppState,
+    ctx: CallCtx,
+    id: String,
+    req: MoveTaskRequest,
+    watchdog_action: Option<String>,
+) -> ApiResult<Json<TaskDto>> {
     // One move or placement at a time: each reads the owner it moves from
     // under the lock, and the next one sees the task on its new host.
     let _placing = state.placement.clone().lock_owned().await;
     let task = state.store.get_task(&id).await?;
-    if let Some(session) = &ctx.session
+    // The watchdog acts on every task of its daemon; an orchestrator only
+    // on the tasks of its own goal.
+    if ctx.actor == Actor::Orchestrator
+        && let Some(session) = &ctx.session
         && session.goal_id != task.goal_id
     {
         return Err(ApiError::forbidden("task belongs to another goal"));
@@ -180,6 +214,7 @@ async fn run(
             let plan = Plan {
                 target,
                 start_step: start.step.clone(),
+                watchdog_action,
             };
             let marked = match state
                 .store
@@ -583,6 +618,9 @@ pub(crate) struct Plan {
     target: PlanTarget,
     /// The column the task starts on.
     start_step: Option<String>,
+    /// The audit row of the watchdog call that made the move (042).
+    #[serde(default)]
+    watchdog_action: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -723,6 +761,28 @@ pub(crate) async fn settle(
     };
     end(store, reference, &move_id, &plan).await?;
     Ok(Settled::Ended(ended))
+}
+
+/// End the watchdog call of a move that waited, where the watchdog made the
+/// move: `done` where it moved the task, else `refused` with the reason, which
+/// frees its slot (042).
+pub(crate) async fn finish_watchdog_move(
+    store: &ariadne_store::Store,
+    reference: &SourceTaskReference,
+    refusal: Option<&str>,
+) -> ApiResult<()> {
+    let plan: Option<Plan> = reference
+        .move_plan
+        .as_deref()
+        .and_then(|plan| serde_json::from_str(plan).ok());
+    if let Some(action) = plan.and_then(|plan| plan.watchdog_action) {
+        store.finish_watchdog_action(&action, refusal).await?;
+        crate::metrics::record_watchdog_action(
+            "move_task",
+            if refusal.is_some() { "refused" } else { "done" },
+        );
+    }
+    Ok(())
 }
 
 /// End move `move_id` of `reference`: the mark goes, and its draft is due

@@ -65,6 +65,45 @@ async fn a_named_host_gets_the_setting_write_and_only_its_given_flags() {
     assert!(!output.status.success());
     assert_eq!(recorded.lock().unwrap().len(), 1);
 }
+/// `set --held-wait-secs` sends the key alone, and `show` prints it.
+#[tokio::test]
+async fn the_held_wait_limit_is_set_alone_and_shown() {
+    let recorded: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let writes = recorded.clone();
+    let mut answer = setting();
+    answer["held_wait_secs"] = json!(900);
+    let shown = answer.clone();
+    let daemon = server(Router::new().route(
+        "/v1/watchdog",
+        get(move || async move { Json(shown) }).put(move |Json(body): Json<Value>| async move {
+            writes.lock().unwrap().push(body);
+            Json(answer)
+        }),
+    ))
+    .await;
+    let output = run(
+        &daemon.endpoint,
+        &["watchdog", "set", "--held-wait-secs", "900"],
+    )
+    .await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        vec![json!({"held_wait_secs":900})]
+    );
+    let output = run(&daemon.endpoint, &["watchdog", "show"]).await;
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.lines().any(|line| line == "held_wait_secs: 900"),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn notes_set_reads_the_file() {
     let recorded: Arc<Mutex<Vec<Value>>> = Arc::default();

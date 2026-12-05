@@ -115,3 +115,4 @@ mod watchdog_recovery;
 mod watchdog_session;
 
 mod watchdog_incidents;
+mod watchdog_moves;

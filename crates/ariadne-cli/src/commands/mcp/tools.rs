@@ -112,6 +112,8 @@ pub(super) struct MoveTaskReq {
     /// A host `name` from `list_hosts`, or `local`. Omit it to let the
     /// daemon pick the best other host.
     pub host: Option<String>,
+    /// The watchdog's incident that the move acts on.
+    pub incident_id: Option<String>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -899,10 +901,17 @@ impl AriadneMcp {
         &self,
         Parameters(req): Parameters<MoveTaskReq>,
     ) -> Result<CallToolResult, McpError> {
-        let path = format!("/v1/tasks/{}/move", path_segment(&req.task_id));
-        let task = self
-            .post(&path, &MoveTaskRequest { host: req.host })
-            .await?;
+        let task = if self.seat == super::McpSeat::Watchdog {
+            self.post(
+                &format!("/v1/watchdog/tasks/{}/move", path_segment(&req.task_id)),
+                &serde_json::json!({"host": req.host, "incident_id": req.incident_id}),
+            )
+            .await?
+        } else {
+            let path = format!("/v1/tasks/{}/move", path_segment(&req.task_id));
+            self.post(&path, &MoveTaskRequest { host: req.host })
+                .await?
+        };
         json_result(serde_json::json!({
             "id": task["id"],
             "host": task["host"],
@@ -2782,6 +2791,7 @@ mod tests {
             .move_task(Parameters(MoveTaskReq {
                 task_id: "t1".into(),
                 host: Some("far".into()),
+                incident_id: None,
             }))
             .await
             .expect("move the task");
@@ -2790,6 +2800,40 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
             serde_json::json!({"host": "far"})
+        );
+        let ContentBlock::Text(text) = &answered.content[0] else {
+            panic!("the move came back as something other than text");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text.text).expect("json"),
+            serde_json::json!({"id": "t1", "host": "far", "status": "pending"})
+        );
+    }
+
+    /// The watchdog's `move_task` posts to its own route with the incident,
+    /// and no host lets the daemon place the task (042).
+    #[tokio::test]
+    async fn a_watchdog_move_posts_its_own_route_with_the_incident() {
+        let (endpoint, seen) = recording_daemon_answering(
+            r#"{"id": "t1", "host": "far", "status": "pending", "step": null}"#,
+        )
+        .await;
+        let answered = server_at(
+            McpSeat::Watchdog,
+            Client::resolve(Some(&endpoint), None).with_session("watchdog"),
+        )
+        .move_task(Parameters(MoveTaskReq {
+            task_id: "t1".into(),
+            host: None,
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .expect("move the task");
+        let seen = seen.lock().expect("lock");
+        assert_eq!(seen[0].path, "/v1/watchdog/tasks/t1/move");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
+            serde_json::json!({"host": null, "incident_id": "incident"})
         );
         let ContentBlock::Text(text) = &answered.content[0] else {
             panic!("the move came back as something other than text");

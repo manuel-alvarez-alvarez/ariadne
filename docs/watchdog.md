@@ -30,6 +30,7 @@ The first command lists the models you can pick. A model is written
 | `--on` / `--off` | off | You want the watchdog to watch this daemon. |
 | `--model AGENT:MODEL` | none | Required before `--on`. Pick a model that you trust with small decisions. |
 | `--effort EFFORT` | the automatic effort of the model | The model lists the effort. A change of model or effort moves the live session between turns. |
+| `--held-wait-secs SECS` | 600 | A task may wait this long on a held host before the watchdog hears of it (`task_held_wait`). From 60 to 86400. |
 
 `ariadne watchdog set` sends only the flags you give. A setting that you
 leave out stays as it is.
@@ -43,6 +44,7 @@ The daemon refuses a setting and writes nothing in these cases:
 | `watchdog_model_disabled` | The model is off in the catalog. |
 | `watchdog_agent_unsupported` | The agent has no launch restriction. Use `claude-acp`, `codex-acp`, `opencode` or `opencode-v2`. |
 | `watchdog_effort_invalid` | The model does not list the effort. |
+| `watchdog_held_wait_invalid` | The held wait is below 60 or above 86400 seconds. |
 
 The watchdog runs in `<home>/watchdog`, with no repository. The daemon starts
 its one session when you turn it on and when the daemon starts. The `state` in
@@ -58,8 +60,8 @@ its one session when you turn it on and when the daemon starts. The `state` in
 
 Turn the watchdog on for another host with `--host NAME`:
 `ariadne watchdog set --host builder --on`. `--host all` is refused for a
-write. The Watchdog page of the desktop app has the same switch, model and
-effort, with a host picker.
+write. The Watchdog page of the desktop app has the same switch, model,
+effort and held wait, with a host picker.
 
 ## Talk to the watchdog
 
@@ -109,7 +111,8 @@ The kinds are task failures and launch failures, quiet, exhausted, errored or
 disconnected sessions, questions, permission requests, failed forge fetches,
 and the typed kinds: `host_down`, `host_sync_failed`, `far_host_unreachable`,
 `forge_rate_limited`, `webhook_refused`, `hook_reconcile_error`, `tunnel_down`,
-`api_internal_error`, `background_loop_failed` and `relay_failed`. A `log` row
+`api_internal_error`, `background_loop_failed`, `relay_failed` and
+`task_held_wait`. A `log` row
 stands for a `warn` or `error` line of the daemon log that no typed kind
 covers. It names the code location of the line. The daemon tells the watchdog
 of one location once in one hour at most.
@@ -149,6 +152,7 @@ For each incident, the watchdog can:
   a running turn;
 - relaunch a session, or switch it to another model;
 - fail, retry or cancel a task;
+- move a task to another host (see [Tasks on held and down hosts](#tasks-on-held-and-down-hosts));
 - answer a question of an agent when the task, the goal, the rules of the
   repository or an earlier answer of yours settle it, and route each other
   question to the orchestrator or to you;
@@ -162,6 +166,29 @@ For each incident, the watchdog can:
 It acts only on its own daemon. A task or a session on another host is refused,
 and the refusal names the host whose watchdog can act on it.
 
+### Tasks on held and down hosts
+
+A host over its load limits is held: it starts no new task (see
+[Hosts](hosts.md)). A task that waits on a held host for longer than the held
+wait (600 seconds by default) is a `task_held_wait` incident. The incident
+closes when the task starts, moves or ends. A `host_down` incident lists the
+tasks of the down host in its evidence.
+
+The watchdog moves each such task with `move_task` and no host, so the daemon
+places it on the best other host. It moves only a `pending`, `ready` or
+`failed` task with no running agent.
+
+- When the move waits for the old host to answer (`move_pending`), the
+  incident stays open. The move ends by itself when the host answers. It
+  uses up the `move_task` count while it waits, and frees it only if it
+  ends without moving the task.
+- When the daemon refuses the move, the task stays, and the watchdog gives
+  you the incident with the reason. For example, no other host is eligible,
+  or a copy that can start sits on a host that does not answer.
+
+Only the daemon that sent a task to a worker moves it. The watchdog of a
+worker does not move a task of another daemon.
+
 ### Hard limits
 
 The daemon counts the calls that finished (`done`) and refuses a call that the
@@ -172,7 +199,7 @@ makes progress (the agent is heard from, or another actor moves the task).
 | Action | Limit |
 | --- | --- |
 | `send_to_session`, `relaunch_session`, `switch_session` | 3 for each session since its last progress |
-| `fail_task`, `retry_task`, `cancel_task` | 1 each for each task since its last progress |
+| `fail_task`, `retry_task`, `cancel_task`, `move_task` | 1 each for each task since its last progress |
 | `raise_user_item` | 1 for each subject |
 | `resolve_incident`, `answer_question`, `answer_permission` | 1 each for each incident, and never counted again |
 | `route_question` | 2 for each incident |

@@ -7004,6 +7004,51 @@
         }
       }
     },
+    "/v1/watchdog/tasks/{id}/move": {
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "move_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveAck"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "a refusal with its reason, or the code `move_pending` where the move waits for the old host"
+          },
+          "422": {}
+        }
+      }
+    },
     "/v1/watchdog/tasks/{id}/retry": {
       "post": {
         "tags": [
@@ -12176,6 +12221,50 @@
           "fast",
           "local"
         ]
+      },
+      "MoveAck": {
+        "type": "object",
+        "required": [
+          "id",
+          "host",
+          "status"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TaskStatus"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "MoveRequest": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A host name, or `local`. Omit it to place the task on the best other\nhost."
+          },
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "MoveTaskRequest": {
         "type": "object",
@@ -17677,6 +17766,14 @@
               "null"
             ]
           },
+          "held_wait_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds a task may wait on a held host, from 60 to 86400."
+          },
           "model": {
             "type": [
               "string",
@@ -17780,6 +17877,11 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "held_wait_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a task may wait on a held host before the daemon records\n`task_held_wait`. A daemon older than the key sends none, and reads\nas the default."
           },
           "model": {
             "type": [

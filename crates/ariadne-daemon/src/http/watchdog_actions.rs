@@ -24,6 +24,9 @@ pub(super) struct ActionRequest {
     pub note: Option<String>,
     pub summary: Option<String>,
     pub required_action: Option<String>,
+    /// Only a move names a host, so no other action row carries the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 pub(super) async fn watchdog(state: &AppState, headers: &HeaderMap) -> ApiResult<CallCtx> {
@@ -72,6 +75,25 @@ pub(super) async fn local_task(state: &AppState, id: &str) -> ApiResult<ariadne_
         return Err(far(id, host));
     }
     Ok(task)
+}
+/// A task whose worker reference this daemon holds: its own, or a far task
+/// of its goals (037 rule 135). A worker's copy of another daemon's task is
+/// that daemon's to move (042 rule 51).
+async fn movable_task(state: &AppState, id: &str) -> ApiResult<()> {
+    if let Some(context) = state.store.remote_task_context(id).await? {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "far_subject",
+            format!(
+                "Subject {id} belongs to source daemon {}. Its watchdog moves the task.",
+                context.source_daemon_id
+            ),
+        ));
+    }
+    if state.store.source_task_reference(id).await?.is_some() {
+        return Ok(());
+    }
+    local_task(state, id).await.map(|_| ())
 }
 fn far(id: &str, host: &str) -> ApiError {
     ApiError::new(
@@ -158,6 +180,9 @@ async fn action_inner(
     } else if session_action {
         local_session(state, id).await?;
         json!({"type":"session","id":id})
+    } else if action == "move_task" {
+        movable_task(state, id).await?;
+        json!({"type":"task","id":id})
     } else {
         local_task(state, id).await?;
         json!({"type":"task","id":id})
@@ -218,7 +243,14 @@ async fn action_inner(
             reason,
         ));
     }
-    let result = execute(state, ctx, id, action, req, headers.clone()).await;
+    let result = execute(state, ctx, &row.id, id, action, req, headers.clone()).await;
+    // A move that waits for the old host has not ended: its slot stays taken,
+    // and the host's follower ends the row (042 rule 52).
+    if let Err(error) = &result
+        && error.body.error.code == super::moves::MOVE_PENDING
+    {
+        return result;
+    }
     let reason = result.as_ref().err().map(|e| e.body.error.message.clone());
     state
         .store
@@ -234,6 +266,7 @@ async fn action_inner(
 async fn execute(
     state: &AppState,
     ctx: &CallCtx,
+    action_id: &str,
     id: &str,
     action: &str,
     req: &ActionRequest,
@@ -386,6 +419,19 @@ async fn execute(
             )
             .await?;
             Ok(serde_json::to_value(dto).expect("session serializes"))
+        }
+        "move_task" => {
+            let Json(task) = super::moves::move_for_watchdog(
+                state.clone(),
+                ctx.session.clone(),
+                action_id.to_string(),
+                id.to_string(),
+                ariadne_api::tasks::MoveTaskRequest {
+                    host: req.host.clone(),
+                },
+            )
+            .await?;
+            Ok(json!({"id":task.id,"host":task.host,"status":task.status,"step":task.step}))
         }
         _ => {
             let (to, reason) = match action {
@@ -542,6 +588,7 @@ pub(super) async fn send_to_source(
         note: None,
         summary: None,
         required_action: None,
+        host: None,
     };
     Ok((
         StatusCode::ACCEPTED,
@@ -655,6 +702,38 @@ pub(super) async fn cancel(
     Ok((
         StatusCode::from_u16(200).expect("valid status"),
         Json(action(state, headers, id, "cancel_task", req).await?),
+    ))
+}
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MoveRequest {
+    incident_id: Option<String>,
+    /// A host name, or `local`. Omit it to place the task on the best other
+    /// host.
+    host: Option<String>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct MoveAck {
+    id: String,
+    host: String,
+    status: TaskStatus,
+    step: Option<String>,
+}
+
+#[utoipa::path(post,path="/v1/watchdog/tasks/{id}/move",tag="watchdog",params(("id"=String,Path)),request_body=MoveRequest,responses((status=200,body=MoveAck),(status=403),(status=404),(status=409,description="a refusal with its reason, or the code `move_pending` where the move waits for the old host"),(status=422)))]
+pub(super) async fn move_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<MoveRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let req = serde_json::from_value(serde_json::to_value(req).expect("request serializes"))
+        .expect("action request fields agree");
+    Ok((
+        StatusCode::OK,
+        Json(action(state, headers, id, "move_task", req).await?),
     ))
 }
 

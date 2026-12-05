@@ -7,6 +7,8 @@ pub struct WatchdogSetting {
     pub enabled: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// How long a task may wait on a held host before it is an incident.
+    pub held_wait_secs: i64,
 }
 
 impl Store {
@@ -80,10 +82,11 @@ impl Store {
     }
 
     pub async fn watchdog_setting(&self) -> Result<WatchdogSetting> {
-        let setting: WatchdogSetting =
-            sqlx::query_as("SELECT enabled, model, effort FROM watchdog_settings WHERE id = 1")
-                .fetch_one(self.r())
-                .await?;
+        let setting: WatchdogSetting = sqlx::query_as(
+            "SELECT enabled, model, effort, held_wait_secs FROM watchdog_settings WHERE id = 1",
+        )
+        .fetch_one(self.r())
+        .await?;
         self.watchdog_enabled
             .store(setting.enabled, std::sync::atomic::Ordering::Release);
         Ok(setting)
@@ -101,6 +104,16 @@ impl Store {
         if enabled == Some(false) {
             self.watchdog_incident_code_error(None);
         }
+        self.publish(crate::Change::WatchdogUpdated);
+        self.watchdog_setting().await
+    }
+
+    /// Change the time a task may wait on a held host, and nothing else.
+    pub async fn set_watchdog_held_wait(&self, secs: i64) -> Result<WatchdogSetting> {
+        sqlx::query("UPDATE watchdog_settings SET held_wait_secs = ? WHERE id = 1")
+            .bind(secs)
+            .execute(self.w())
+            .await?;
         self.publish(crate::Change::WatchdogUpdated);
         self.watchdog_setting().await
     }

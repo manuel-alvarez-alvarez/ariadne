@@ -1021,14 +1021,17 @@ pub(crate) mod tests {
     /// seat still pays less than the 1,750 its text once carried with the
     /// playbook in it. The total is 5,850, the eight caps with a sentence of
     /// room: it rose from 3,750 by those 1,800, 50 for the reviewer's retry rule and 100 for
-    /// the diff filters.
+    /// the diff filters. The watchdog seat's `supervision` supplement is
+    /// 1,150: the tools, the answer rules, and the moves off held and down
+    /// hosts with the answer to each `move_task` outcome. It rose from 1,000
+    /// by those moves, and the total by their 500 characters to 6,350.
     /// A new pair needs a cap of its own here, argued the same way, and the
     /// total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 5_850;
+        const TOTAL: usize = 6_350;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
-            (WATCHDOG_SKILL, Seat::Watchdog) => 1000,
+            (WATCHDOG_SKILL, Seat::Watchdog) => 1_150,
             (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_800,
             ("code-review", Seat::Agent) => 300,
             ("code-review", Seat::Reviewer) => 200,

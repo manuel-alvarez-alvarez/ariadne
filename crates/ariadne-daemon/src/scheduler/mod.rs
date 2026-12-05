@@ -191,6 +191,10 @@ pub(crate) struct Scheduler {
     /// What the quiet-clock watchdog has done about each session it has had
     /// to act on, by session id (in memory like the map above).
     quiet: HashMap<String, Quiet>,
+    /// Each task that waits on a held host, with that host and the moment
+    /// the sweep first saw the wait (042 `task_held_wait`). In memory: a
+    /// restart starts each wait again.
+    held_waits: HashMap<String, (String, Instant)>,
     watchdog_state: Option<(String, Option<String>)>,
     /// What each goal's orchestrator was last told its tasks needed, by goal
     /// id, so a situation that has not changed is not sent to it every tick.
@@ -260,6 +264,7 @@ pub fn start(
         dead_launch: HashMap::new(),
         refunded_launch: HashMap::new(),
         quiet: HashMap::new(),
+        held_waits: HashMap::new(),
         watchdog_state: None,
         goal_told: HashMap::new(),
         goal_held: HashMap::new(),
@@ -553,6 +558,9 @@ impl Scheduler {
         }
         if let Err(error) = self.watchdog_failure_sweep().await {
             tracing::warn!(%error, "cannot sweep watchdog failures");
+        }
+        if let Err(error) = self.held_wait_sweep(now).await {
+            tracing::warn!(%error, "cannot sweep held waits");
         }
         self.exhausted_sweep().await;
         self.auto_retry_sweep().await;
