@@ -8871,6 +8871,12 @@
                 "type": "null"
               }
             ]
+          },
+          "auto_merge": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -13629,6 +13635,10 @@
           },
           "updated_at": {
             "type": "string"
+          },
+          "auto_merge": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -17157,6 +17167,12 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "auto_merge": {
+            "type": [
+              "boolean",
+              "null"
             ]
           }
         },

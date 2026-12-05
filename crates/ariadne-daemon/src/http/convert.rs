@@ -84,7 +84,7 @@ dto! {
         permission_mode: r.permission_mode(),
 
         forge: r.forge.map(forge_dto),
-        .. id, path, base_branch, description, default_workflow, created_at, updated_at
+        .. id, path, base_branch, description, default_workflow, auto_merge, created_at, updated_at
     }
 
     fn forge_dto(f: store::ForgeIntegration) -> ForgeDto {

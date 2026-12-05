@@ -2,11 +2,29 @@
 
 Ariadne works with a repository's forge — GitHub, through `gh` — once you
 enable it. Enabled, a request a
-task's `pr` column opens is kept by that column's agent until a human
+task's `pr` column opens is kept by that column's agent until a human or GitHub
 merges it, a request asking for your review is yours to start Ariadne's
 review of, by hand, whenever you choose, and a request of your own that no
 task opened is yours to ask Ariadne to keep by hand too; no agent runs a
 forge command itself, and none approves on the forge or merges anything.
+
+## GitHub auto-merge
+
+Enable **Allow auto-merge** in the GitHub repository settings.
+Add required status checks to the base branch ruleset.
+Without required checks, GitHub can merge before CI ends.
+
+Enable auto-merge in the Desktop repository settings, or run:
+
+```sh
+ariadne repo update <repo-id> --auto-merge true
+```
+
+The setting starts off for all repositories. Use `--auto-merge false` to disable it.
+The daemon asks GitHub once for each task request in a column with a `request-merged` gate.
+GitHub uses squash and the request title as the commit subject.
+A refusal appears in the task events. A human can still merge the request.
+The keeping agent continues its review, CI, and branch upkeep duties.
 
 ## Enabling it
 
@@ -64,7 +82,7 @@ only through the tools its session lists — never a shell.
 
 A task whose workflow gates its last column on `request-merged` —
 `develop-review-pr`'s `pr` column — does not finish when its request opens.
-That column's agent keeps the request until a human merges or closes it,
+That column's agent keeps the request until a human or GitHub merges it, or a human closes it,
 with the `pr-babysit` skill the column stages. Opening it needs the
 integration on: with it off, `open_pull_request` is refused with 409
 `forge_disabled`, since nothing would read the request for the agent.

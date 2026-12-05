@@ -57,6 +57,11 @@ fn script(state: &str, head: &str, comments: &[Value], failed: &[Value]) -> Valu
         ),
         answer(&["api", "repos/acme/widgets/issues/1/comments"], 0, "[]"),
         answer(&["api", "repos/acme/widgets/pulls/1/reviews"], 0, "[]"),
+        answer(
+            &["api", "repos/acme/widgets/pulls/1"],
+            0,
+            r#"{"node_id":"PR_1"}"#
+        ),
         answer(&["api", "graphql"], 0, &threads.to_string()),
         answer(
             &["api", "repos/acme/widgets/commits/abc/check-runs"],
@@ -709,4 +714,226 @@ async fn completing_the_request_column_by_hand_carries_its_merge_commit_onward()
         .await;
     assert_eq!(finished["status"], "finished");
     assert_eq!(finished["merge_commit"], merge);
+}
+
+/// An opt-in request asks GitHub once and keeps the task open on refusal.
+#[tokio::test]
+async fn auto_merge_refusal_is_visible_and_does_not_repeat() {
+    let RequestColumn {
+        h, forge, task, id, ..
+    } = request_column(false, false).await;
+    h.flush_scheduler().await;
+    assert!(
+        !h.store
+            .get_repository(&task.repo_id)
+            .await
+            .unwrap()
+            .auto_merge
+    );
+    assert!(!forge.invocations().iter().any(|c| {
+        c.args
+            .iter()
+            .any(|a| a.contains("enablePullRequestAutoMerge"))
+    }));
+    let integration = h
+        .store
+        .forge_integration(&task.repo_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let response: Value = h
+        .json(
+            crate::common::put_json(
+                &format!("/v1/repositories/{}", task.repo_id),
+                json!({"auto_merge": true}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(response["auto_merge"], true);
+    // The local Git remote has no forge. HTTP edits detect it again, so restore
+    // the test integration before the next request read from the GitHub double.
+    h.store
+        .set_forge_integration(ariadne_store::SetForgeIntegration {
+            repository_id: task.repo_id.clone(),
+            kind: ariadne_core::ForgeKind::Github,
+            host: integration.host,
+            owner: integration.owner,
+            name: integration.name,
+            remote: integration.remote,
+            enabled: true,
+            login: integration.login,
+            webhook_enabled: integration.webhook_enabled,
+            poll_interval_minutes: integration.poll_interval_minutes,
+        })
+        .await
+        .unwrap();
+    forge.reprogram(script("OPEN", &task.branch, &[], &[json!({"name":"lint", "html_url":"https://ci.example/1", "conclusion":"failure", "status":"completed"})]));
+    h.state.forge_poll.wake(&task.repo_id);
+    eventually(TIMEOUT, "a visible auto-merge refusal", async || {
+        h.store
+            .list_events(ariadne_store::EventFilter {
+                task_id: Some(task.id.clone()),
+                limit: 100,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .iter()
+            .any(|e| e.payload.contains("GitHub auto-merge failed"))
+    })
+    .await;
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(ariadne_daemon::scheduler::SchedEvent::PullRequestChanged(
+            id.clone(),
+        ))
+        .unwrap();
+    h.flush_scheduler().await;
+    let mutations: Vec<_> = forge
+        .invocations()
+        .into_iter()
+        .filter(|c| {
+            c.args
+                .iter()
+                .any(|a| a.contains("enablePullRequestAutoMerge"))
+        })
+        .collect();
+    assert_eq!(mutations.len(), 1);
+    assert!(
+        mutations[0]
+            .args
+            .iter()
+            .any(|a| a.contains("mergeMethod: SQUASH"))
+    );
+    assert!(
+        mutations[0]
+            .args
+            .iter()
+            .any(|a| a == "headline=feat: ship it")
+    );
+    assert!(h.store.get_task(&task.id).await.unwrap().status() != TaskStatus::Finished);
+    assert!(!h.store.claim_auto_merge(&id).await.unwrap());
+}
+
+#[tokio::test]
+async fn github_accepts_auto_merge_only_with_a_confirmed_mutation() {
+    let forge = stub_forge_cli(json!([
+        answer(
+            &["api", "repos/acme/widgets/pulls/1"],
+            0,
+            r#"{"node_id":"PR_1"}"#
+        ),
+        answer(
+            &["api", "graphql"],
+            0,
+            r#"{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"id":"PR_1"}}}}"#
+        ),
+    ]));
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = ariadne_daemon::config::Config::load(Some(dir.path().into())).unwrap();
+    cfg.gh_bin = Some(forge.gh.clone());
+    let ariadne_daemon::forge::ForgeClient::Github(github) =
+        ariadne_daemon::forge::ForgeClient::new(&cfg, ariadne_core::ForgeKind::Github);
+    assert_eq!(
+        github
+            .enable_auto_merge("github.com/acme/widgets", 1, "feat: ship it")
+            .await,
+        Ok(())
+    );
+}
+
+/// The open read is sufficient even when no check or comment evidence exists.
+#[tokio::test]
+async fn auto_merge_uses_the_open_request_without_waiting_for_checks() {
+    let RequestColumn {
+        h, forge, task, id, ..
+    } = request_column(false, false).await;
+    let mut answers = script("OPEN", &task.branch, &[], &[]);
+    for answer in answers.as_array_mut().unwrap() {
+        if answer["args"][0] == "api" && answer["args"][1] == "graphql" {
+            let mut body: Value = serde_json::from_str(answer["stdout"].as_str().unwrap()).unwrap();
+            body["data"]["enablePullRequestAutoMerge"] = json!({"pullRequest":{"id":"PR_1"}});
+            answer["stdout"] = json!(body.to_string());
+        }
+    }
+    forge.reprogram(answers);
+    h.store
+        .update_repository(
+            &task.repo_id,
+            ariadne_store::RepositoryUpdate {
+                auto_merge: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(ariadne_daemon::scheduler::SchedEvent::PullRequestChanged(
+            id,
+        ))
+        .unwrap();
+    eventually(TIMEOUT, "the auto-merge mutation", async || {
+        forge.invocations().iter().any(|c| {
+            c.args
+                .iter()
+                .any(|arg| arg.contains("enablePullRequestAutoMerge"))
+        })
+    })
+    .await;
+    h.flush_scheduler().await;
+    let events = h
+        .store
+        .list_events(ariadne_store::EventFilter {
+            task_id: Some(task.id.clone()),
+            limit: 200,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.payload.contains("GitHub auto-merge failed"))
+    );
+    assert_eq!(
+        h.store.get_task(&task.id).await.unwrap().step.as_deref(),
+        Some("pr")
+    );
+}
+
+#[tokio::test]
+async fn repository_auto_merge_http_round_trip() {
+    let h = harness().await;
+    let path = h.git_repo("widgets");
+    let created: Value = h
+        .json(
+            crate::common::post_json(
+                "/v1/repositories",
+                json!({
+                    "path": path, "auto_merge": true,
+                }),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(created["auto_merge"], true);
+    let url = format!("/v1/repositories/{}", created["id"].as_str().unwrap());
+    let read: Value = h.get(&url).await;
+    assert_eq!(read["auto_merge"], true);
+    let updated: Value = h
+        .json(
+            crate::common::put_json(&url, json!({"auto_merge": false})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(updated["auto_merge"], false);
+    let doc: Value = h.get("/api-docs/openapi.json").await;
+    assert_eq!(
+        doc["components"]["schemas"]["RepositoryDto"]["properties"]["auto_merge"],
+        json!({"type":"boolean", "default":false})
+    );
 }

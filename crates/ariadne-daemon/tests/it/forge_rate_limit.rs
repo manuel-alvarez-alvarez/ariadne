@@ -90,6 +90,7 @@ async fn wake_only_poll(h: &crate::common::Harness) -> (Store, EventBus, ForgePo
     let repository = store
         .create_repository_with_forge(
             NewRepository {
+                auto_merge: None,
                 default_workflow: None,
                 path: "/test/widgets".into(),
                 base_branch: "main".into(),

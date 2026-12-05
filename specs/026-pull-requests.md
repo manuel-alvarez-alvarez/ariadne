@@ -1,7 +1,7 @@
 ---
 id: pull-requests
 status: current
-updated: 2026-12-02
+updated: 2026-12-05
 areas: [store, api, daemon, cli, ui]
 commits: []
 tests:
@@ -58,7 +58,7 @@ Ariadne reads pull requests off the forge and stores none of what the forge hold
 A repository's open list is held from its last fetch; a request Ariadne works on keeps its own read and details the same way.
 Nothing here keeps either in SQLite, and every one of them is empty until the first fetch lands.
 It keeps a row only for a request it works on — the request a task opened, one that asks for the user's review, and one of the user's they asked Ariadne to review (029) — and lets go of it once the request merged or closed.
-The agent of the task's `pr` column keeps its request until a human merges or closes it (030). The daemon sends news to that session.
+The agent of the task's `pr` column keeps its request until a human or GitHub merges it, or a human closes it (030). The daemon sends news to that session.
 
 ## Scope
 
@@ -221,6 +221,14 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     No body the daemon posts on a request's behalf — this reply, `open_pull_request`'s own body, and a review's summary and findings (029) — carries a trailer an agent's skill appends: a `Generated with` footer, a `Co-Authored-By`, or a tool's `Signed-off-by`, and the blank line before it, are stripped before the post.
 17. No session reports readiness. The daemon decides from forge evidence (031 rule 15).
     Comments and replies accept only the request's own sessions. Other sessions receive 403.
+17a. A repository's `auto_merge` setting defaults to false, including existing repositories.
+     HTTP repository create, read and update, CLI `--auto-merge`, and Desktop expose it.
+     For an open GitHub task request in a `request-merged` column, an enabled setting
+     makes the daemon request `enablePullRequestAutoMerge` once with `SQUASH` and the request title as `commitHeadline`.
+     A durable claim prevents repeated attempts, including after a restart.
+     A refusal records a task error event and leaves the human merge path unchanged.
+     A disabled setting or another forge makes no request. Rules 18–19 still finish merged tasks.
+
 18. `complete_step` on the `pr` column is accepted once the forge, read at the call, says its request merged (030 rule 5). A close is told to the agent, which fails the task.
 
 ## Cleanup
@@ -366,6 +374,13 @@ A session with a `pull_request_id` shows the request's title and a link to its U
     The forge restarts checks on the mark. The readiness item waits for fresh evidence.
     No seat has a draft-mark tool or route.
 ## Acceptance criteria
+
+- Auto-merge defaults and updates: `store.rs::repository_auto_merge_defaults_off_and_round_trips`.
+- GitHub mutation confirmation: `workflow_pull_request::github_accepts_auto_merge_only_with_a_confirmed_mutation`.
+- No check evidence is required: `workflow_pull_request::auto_merge_uses_the_open_request_without_waiting_for_checks`.
+- Attempt persistence and cleanup: `store.rs::auto_merge_attempts_survive_reopen_and_end_with_the_request`.
+- Opt-in, squash, title, refusal and one attempt: `workflow_pull_request::auto_merge_refusal_is_visible_and_does_not_repeat`.
+
 
 - Green checks, review decisions and `behind_base` are no news:
   `news.rs::tests::green_checks_reviews_and_behind_base_are_not_keeper_news`.

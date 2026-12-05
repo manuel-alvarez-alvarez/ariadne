@@ -45,6 +45,7 @@ async fn learned_permissions_keep_one_row_per_repository_tool_level_and_key() {
     let (store, _dir) = test_store().await;
     let repo = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/learned-repo".into(),
             base_branch: "main".into(),
@@ -194,6 +195,7 @@ async fn a_repository_row_wins_over_an_all_row_of_another_repository() {
     let (store, _dir) = test_store().await;
     let repo_a = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/learned-repo-a".into(),
             base_branch: "main".into(),
@@ -204,6 +206,7 @@ async fn a_repository_row_wins_over_an_all_row_of_another_repository() {
         .unwrap();
     let repo_b = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/learned-repo-b".into(),
             base_branch: "main".into(),
@@ -214,6 +217,7 @@ async fn a_repository_row_wins_over_an_all_row_of_another_repository() {
         .unwrap();
     let repo_c = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/learned-repo-c".into(),
             base_branch: "main".into(),
@@ -488,6 +492,7 @@ fn default_pin() -> AgentPin {
 async fn seed_repository(store: &Store) -> Repository {
     store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: format!("/tmp/repo-{}", ariadne_core::id::new_id()),
             base_branch: "main".into(),
@@ -760,6 +765,7 @@ async fn repository_crud_and_unique_path_branch() {
     let (store, _dir) = test_store().await;
     let repo = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/repo".into(),
             base_branch: "main".into(),
@@ -778,6 +784,7 @@ async fn repository_crud_and_unique_path_branch() {
     // The same checkout on another branch is a different repository.
     let other = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: Some(PULL_REQUEST_WORKFLOW.into()),
             path: "/tmp/repo".into(),
             base_branch: "next".into(),
@@ -796,6 +803,7 @@ async fn repository_crud_and_unique_path_branch() {
     assert!(matches!(
         store
             .create_repository(NewRepository {
+                auto_merge: None,
                 default_workflow: Some("no-such-workflow".into()),
                 path: "/tmp/elsewhere".into(),
                 base_branch: "main".into(),
@@ -813,6 +821,7 @@ async fn repository_crud_and_unique_path_branch() {
             .update_repository(
                 &repo.id,
                 RepositoryUpdate {
+                    auto_merge: None,
                     default_workflow: Some("no-such-workflow".into()),
                     ..Default::default()
                 },
@@ -827,6 +836,7 @@ async fn repository_crud_and_unique_path_branch() {
     // (path, base_branch) is unique.
     let dup = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/repo".into(),
             base_branch: "main".into(),
@@ -908,6 +918,7 @@ async fn a_goal_created_with_no_workflow_takes_its_first_repositorys_default() {
     async fn register(store: &Store, path: String, default_workflow: Option<&str>) -> Repository {
         store
             .create_repository(NewRepository {
+                auto_merge: None,
                 default_workflow: default_workflow.map(str::to_string),
                 path,
                 base_branch: "main".into(),
@@ -4903,6 +4914,7 @@ async fn a_checkpoint_folds_the_write_ahead_log_back_in() {
     for n in 0..200 {
         store
             .create_repository(ariadne_store::NewRepository {
+                auto_merge: None,
                 default_workflow: None,
                 path: dir.path().join(format!("repo-{n}")).display().to_string(),
                 base_branch: "main".into(),
@@ -5082,6 +5094,7 @@ async fn a_repository_takes_the_ai_permission_mode() {
     let (store, _dir) = test_store().await;
     let repo = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/ai-repo".into(),
             base_branch: "main".into(),
@@ -5096,6 +5109,7 @@ async fn a_repository_takes_the_ai_permission_mode() {
         .update_repository(
             &repo.id,
             RepositoryUpdate {
+                auto_merge: None,
                 permission_mode: Some(PermissionMode::Learn),
                 ..Default::default()
             },
@@ -5584,6 +5598,7 @@ async fn store_with_my_pull_request() -> (Store, tempfile::TempDir, PullRequestR
     let (store, dir) = test_store().await;
     let repo = store
         .create_repository(NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: "/tmp/pull-request-comments".into(),
             base_branch: "main".into(),
@@ -6345,6 +6360,7 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
         .update_repository(
             &repo.id,
             RepositoryUpdate {
+                auto_merge: None,
                 default_workflow: Some("custom".into()),
                 ..Default::default()
             },
@@ -6376,6 +6392,7 @@ async fn workflow_snapshots_keep_their_columns_and_references_prevent_deletion()
         .update_repository(
             &repo.id,
             RepositoryUpdate {
+                auto_merge: None,
                 default_workflow: Some(DEFAULT_WORKFLOW.into()),
                 ..Default::default()
             },
@@ -6828,6 +6845,7 @@ async fn pull_request_operations_run_on_no_workflow_of_the_catalog() {
             .update_repository(
                 &repo.id,
                 RepositoryUpdate {
+                    auto_merge: None,
                     default_workflow: Some(name.into()),
                     ..Default::default()
                 },
@@ -7740,4 +7758,79 @@ async fn ending_a_cause_with_no_open_incident_takes_no_writer() {
         .await
         .unwrap();
     sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
+}
+
+#[tokio::test]
+async fn repository_auto_merge_defaults_off_and_round_trips() {
+    let (store, dir) = test_store().await;
+    let repo = store
+        .create_repository(NewRepository {
+            auto_merge: None,
+            default_workflow: None,
+            path: "/widgets".into(),
+            base_branch: "main".into(),
+            description: None,
+            permission_mode: None,
+        })
+        .await
+        .unwrap();
+    assert!(!repo.auto_merge);
+    let repo = store
+        .update_repository(
+            &repo.id,
+            RepositoryUpdate {
+                auto_merge: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(repo.auto_merge);
+    drop(store);
+    let store = Store::open(dir.path().join("test.db")).await.unwrap();
+    assert!(store.get_repository(&repo.id).await.unwrap().auto_merge);
+    assert!(
+        !store
+            .update_repository(
+                &repo.id,
+                RepositoryUpdate {
+                    auto_merge: Some(false),
+                    ..Default::default()
+                }
+            )
+            .await
+            .unwrap()
+            .auto_merge
+    );
+}
+
+#[tokio::test]
+async fn auto_merge_attempts_survive_reopen_and_end_with_the_request() {
+    let (store, dir) = test_store().await;
+    let repo = store
+        .create_repository(NewRepository {
+            auto_merge: None,
+            default_workflow: None,
+            path: "/widgets".into(),
+            base_branch: "main".into(),
+            description: None,
+            permission_mode: None,
+        })
+        .await
+        .unwrap();
+    let new = NewPullRequest {
+        repository_id: repo.id,
+        number: 1,
+        url: "https://github.com/acme/widgets/pull/1".into(),
+        role: "author".into(),
+        origin_task_id: None,
+    };
+    let (pull, _) = store.upsert_pull_request(new.clone()).await.unwrap();
+    assert!(store.claim_auto_merge(&pull.id).await.unwrap());
+    drop(store);
+    let store = Store::open(dir.path().join("test.db")).await.unwrap();
+    assert!(!store.claim_auto_merge(&pull.id).await.unwrap());
+    store.delete_pull_request(&pull.id).await.unwrap();
+    let (pull, _) = store.upsert_pull_request(new).await.unwrap();
+    assert!(store.claim_auto_merge(&pull.id).await.unwrap());
 }

@@ -1408,6 +1408,7 @@ impl Pusher<'_> {
             .then_some(update)
         });
         UpdateRepositoryRequest {
+            auto_merge: Some(local.auto_merge),
             default_workflow: Some(local.default_workflow.clone()),
             path: None,
             // Sent only where it moves: a sent branch is checked against
@@ -2067,6 +2068,7 @@ mod tests {
 
     fn repository(id: &str, branch: &str, forge: Option<(&str, &str)>) -> RepositoryDto {
         RepositoryDto {
+            auto_merge: false,
             default_workflow: "develop-review-merge".into(),
             id: id.into(),
             path: format!("/src/{id}"),

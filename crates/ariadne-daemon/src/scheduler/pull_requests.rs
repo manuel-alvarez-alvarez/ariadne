@@ -151,6 +151,7 @@ impl super::Scheduler {
             }
             return Ok(());
         }
+        self.enable_task_auto_merge(&row).await?;
         // Read off the forge by the fetch, which reads every request Ariadne
         // works on at once: until it has, there is nothing to act on.
         let Some(pull) = crate::forge::live::of_row(&self.store, &self.launcher.live, row).await?
@@ -249,6 +250,60 @@ impl super::Scheduler {
             return self.stop_working(&pull.id, (&pull).into()).await;
         }
         self.keep_pass(&pull, tick_now).await
+    }
+
+    /// Only the request's own open read is needed, independently of check evidence.
+    async fn enable_task_auto_merge(
+        &self,
+        row: &ariadne_store::PullRequestRow,
+    ) -> anyhow::Result<()> {
+        let Some(task_id) = &row.origin_task_id else {
+            return Ok(());
+        };
+        let Some(read) = self.launcher.live.get(&row.id) else {
+            return Ok(());
+        };
+        if read.pull.state != "open" {
+            return Ok(());
+        }
+        let task = self.store.get_task(task_id).await?;
+        if task.status() != TaskStatus::InProgress {
+            return Ok(());
+        }
+        let repository = self.store.get_repository(&row.repository_id).await?;
+        let Some(integration) = repository.forge.filter(|forge| forge.enabled) else {
+            return Ok(());
+        };
+        if !repository.auto_merge || integration.kind() != ariadne_core::ForgeKind::Github {
+            return Ok(());
+        }
+        let columns = self.store.task_steps(&task).await?;
+        if !columns.iter().any(|column| {
+            Some(&column.id) == task.step.as_ref()
+                && column.gate.as_deref() == Some(StepGate::RequestMerged.as_str())
+        }) || !self.store.claim_auto_merge(&row.id).await?
+        {
+            return Ok(());
+        }
+        let client = crate::forge::ForgeClient::for_repository(&self.launcher.cfg, &integration);
+        let crate::forge::ForgeClient::Github(github) = client;
+        let slug = format!(
+            "{}/{}/{}",
+            integration.host, integration.owner, integration.name
+        );
+        if let Err(error) = github
+            .enable_auto_merge(&slug, row.number, &read.pull.title)
+            .await
+        {
+            let keeper = self.keeper_of(&task).await?;
+            self.store.create_event(ariadne_store::NewAgentEvent {
+                session_id: keeper.map(|session| session.id),
+                task_id: Some(task.id),
+                kind: "session.error".into(),
+                payload: serde_json::json!({"message": format!("GitHub auto-merge failed: {error}. Merge the request manually.")}),
+            }).await?;
+        }
+        Ok(())
     }
 
     /// The task of an operation on a request, held to the request (029,

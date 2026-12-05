@@ -67,6 +67,7 @@ mod tests {
         for n in 0..200 {
             store
                 .create_repository(NewRepository {
+                    auto_merge: None,
                     default_workflow: None,
                     path: format!("/tmp/repo-{n}"),
                     base_branch: "main".to_string(),
