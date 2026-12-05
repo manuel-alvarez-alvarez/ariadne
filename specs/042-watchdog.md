@@ -1,7 +1,7 @@
 ---
 id: watchdog
 status: draft
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [api, cli, core, daemon, mcp, store, ui]
 commits: []
 tests:
@@ -78,7 +78,7 @@ spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 | 8 | worker watchdog to source orchestrator | 85 to 90 |
 | 9a | Typed incidents | 91 to 93; incident-code failures of 69 |
 | 9b | Log capture and hourly delivery limit | 94 to 96; shared hourly store guard and delivery integration |
-| 9c | Mute tool | 97 and 98; `mute_location` |
+| 9c | Mute tool, atomic incident closure, and durable reasons | 97 and 98; `mute_location`; capture suppression belongs to 9b |
 | 10 | desktop page | 99 to 104 |
 | 11 | `doctor` check, manual and `status: current` | 105 |
 
@@ -1009,8 +1009,8 @@ Each test that is not built is marked `(unbuilt)`
   `::a_sent_text_names_the_watchdog_and_says_no_reply_is_possible`,
   `::a_relaunch_resumes_the_session_on_its_conversation`
   and `::a_switch_moves_the_session_and_refuses_default`.
-- Rule 46a: `watchdog_actions.rs::each_tool_route_answers_its_contract_and_its_refusals`
-  and `tools.rs::tests::each_watchdog_tool_calls_its_route`.
+- Rule 46a: `watchdog_actions.rs::each_tool_route_answers_its_contract_and_its_refusals`,
+  `watchdog_actions.rs::mute_limit_counts_ten_successful_calls_per_daemon_hour`, and `tools.rs::tests::each_watchdog_tool_calls_its_route`.
 - Rule 50: `watchdog_actions.rs::the_watchdog_fails_retries_and_cancels_a_task_as_its_own_actor`.
 - Rule 51: `watchdog_actions.rs::a_far_task_is_refused_with_its_host` covers tasks and sessions.
 - Rules 52 to 54: `watchdog_actions.rs::a_call_past_the_limit_is_refused_and_names_it`,
@@ -1149,8 +1149,13 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 9c: Mute tool
 
-- Rules 97 and 98: `watchdog_incidents.rs::a_muted_location_records_nothing_until_the_user_clears_it` (unbuilt)
-  and `::a_mute_closes_the_open_row_as_muted_and_keeps_its_disposition` (unbuilt).
+- Rules 42, 97 and 98: `watchdog_actions.rs::the_watchdog_mcp_mute_and_user_clear_restore_generic_capture`
+  builds the current CLI through Nextest setup, invokes its watchdog MCP seat
+  against one daemon, checks suppression,
+  clears through its user route, and checks restored generic capture.
+
+- Rules 97 and 98: `watchdog_actions.rs::a_log_mute_closes_without_changing_disposition_and_clear_restores_capture`, `watchdog_actions.rs::mute_refuses_other_callers_unknown_and_typed_locations_and_duplicates`, `watchdog_actions.rs::mute_limit_counts_ten_successful_calls_per_daemon_hour`,
+  and `tools.rs::tests::each_watchdog_tool_calls_its_route`.
 
 ### Task 10
 

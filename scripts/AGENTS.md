@@ -176,6 +176,11 @@ in the root [`AGENTS.md`](../AGENTS.md).
   derive, serde, utoipa, or a public signature) goes in its `IGNORED`, with
   the reason, rather than being left to fail the check.
 
+The Nextest setup `build-watchdog-test-cli.py` builds the current CLI before the
+watchdog MCP integration test. It exports Cargo's executable path through
+`NEXTEST_ENV`. Run `python3 scripts/tests/build-watchdog-test-cli.py` to check
+repeated builds, executable selection, and build failure propagation.
+
 ## Checks
 
 ```sh

@@ -435,6 +435,12 @@ struct SendSession {
     incident_id: Option<String>,
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
+struct MuteLocation {
+    location: String,
+    reason: String,
+    incident_id: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 struct SendSource {
     task_id: String,
     body: String,
@@ -610,6 +616,15 @@ impl AriadneMcp {
             )
             .await?,
         )
+    }
+    #[tool(
+        description = "Mute a log incident location until the user clears it. Supply the location and a reason."
+    )]
+    async fn mute_location(
+        &self,
+        Parameters(req): Parameters<MuteLocation>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(self.post("/v1/watchdog/mutes", &serde_json::json!({"location":req.location,"reason":req.reason,"incident_id":req.incident_id})).await?)
     }
     #[tool(description = "Relaunch a local session on its conversation. Its work must be active.")]
     async fn relaunch_session(
@@ -3176,6 +3191,13 @@ mod tests {
         }))
         .await
         .unwrap();
+        mcp.mute_location(Parameters(MuteLocation {
+            location: "source.rs:7".into(),
+            reason: "noise".into(),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
         let seen = seen.lock().unwrap();
         let paths: Vec<_> = seen.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(
@@ -3194,7 +3216,8 @@ mod tests {
                 "/v1/watchdog/tasks/task/cancel",
                 "/v1/watchdog/questions/question/answer",
                 "/v1/watchdog/questions/question/route",
-                "/v1/watchdog/permissions/session/answer"
+                "/v1/watchdog/permissions/session/answer",
+                "/v1/watchdog/mutes"
             ]
         );
         assert_eq!(

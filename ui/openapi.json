@@ -6418,6 +6418,37 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "watchdog"
+        ],
+        "operationId": "mute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MuteDto"
+                }
+              }
+            }
+          },
+          "403": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
       }
     },
     "/v1/watchdog/mutes/{id}": {
@@ -12050,6 +12081,28 @@
             "type": "string"
           }
         }
+      },
+      "MuteRequest": {
+        "type": "object",
+        "required": [
+          "location",
+          "reason"
+        ],
+        "properties": {
+          "incident_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "MutesResponse": {
         "type": "object",
