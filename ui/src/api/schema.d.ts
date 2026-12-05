@@ -287,6 +287,9 @@ export interface paths {
          *     goes on the newest open stream of the source alone, at once, and no stream
          *     gets it again.
          *
+         *     A link stream with `watchdog=v1` also carries `watchdog_post` and
+         *     `watchdog_question` frames (042 rules 85 to 87), on the same terms.
+         *
          *     A source daemon that sends `link=v1` opens a link stream (041). It
          *     carries only the task, branch and session frames of the source's tasks,
          *     `host_updated` and `host_deleted` of `local`, and the posts. Each such
@@ -3337,7 +3340,7 @@ export interface paths {
         };
         get: operations["watchdog_mutes"];
         put?: never;
-        post?: never;
+        post: operations["watchdog_mute"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3482,6 +3485,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["watchdog_switch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/watchdog/source-posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["watchdog_send_to_source"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5534,6 +5553,11 @@ export interface components {
             location: string;
             reason: string;
         };
+        MuteRequest: {
+            incident_id?: string | null;
+            location: string;
+            reason: string;
+        };
         MutesResponse: {
             mutes: components["schemas"]["MuteDto"][];
         };
@@ -6065,6 +6089,18 @@ export interface components {
             incident_id?: string | null;
         };
         /**
+         * @description The body of `POST /v1/remote-tasks/{id}/questions/{question_id}/answer`
+         *     (042 rule 88): the answer of the source orchestrator to a routed question.
+         */
+        RemoteAnswerRequest: {
+            action: components["schemas"]["QuestionAction"];
+            content?: {
+                [key: string]: unknown;
+            } | null;
+            session_id: string;
+            source_daemon_id: string;
+        };
+        /**
          * @description Body of `POST /v1/remote-tasks/{id}/posts`: a post of the source
          *     orchestrator to a column of a worker-protocol task on this worker.
          */
@@ -6545,6 +6581,11 @@ export interface components {
             /** @description The column of the sender. */
             column: string;
             id: string;
+            task_id: string;
+        };
+        SourcePostRequest: {
+            body: string;
+            incident_id?: string | null;
             task_id: string;
         };
         /** @description One step of a turn, tagged by `type`. */
@@ -7948,6 +7989,11 @@ export interface operations {
                  *     tasks, each with its ring position as `id`, then a `link` frame.
                  */
                 link?: string | null;
+                /**
+                 * @description `v1` on a link stream says that the source takes the `watchdog_post`
+                 *     and `watchdog_question` frames (042 rule 85).
+                 */
+                watchdog?: string | null;
                 /**
                  * @description On a link stream, the position of the last frame the source applied.
                  *     The host sends each later frame again where its ring still holds it.
@@ -9802,6 +9848,13 @@ export interface operations {
             query?: {
                 /** @description Read the diff from this sha to the head, not from the base. */
                 since?: string | null;
+                /**
+                 * @description Give `git diff --stat`, the changed files and their line counts,
+                 *     not the unified diff.
+                 */
+                stat?: boolean | null;
+                /** @description Narrow the diff to this path, relative to the repository root. */
+                path?: string | null;
             };
             header?: never;
             path: {
@@ -12092,6 +12145,53 @@ export interface operations {
             };
         };
     };
+    watchdog_mute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MuteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MuteDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     watchdog_unmute: {
         parameters: {
             query?: never;
@@ -12457,6 +12557,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionDto"];
                 };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    watchdog_send_to_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourcePostRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             403: {
                 headers: {

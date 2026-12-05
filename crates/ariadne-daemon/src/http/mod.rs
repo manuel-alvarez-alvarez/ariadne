@@ -171,7 +171,7 @@ impl AppState {
         version = env!("CARGO_PKG_VERSION"),
     ),
     paths(
-        watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
+        watchdog_actions::mute,watchdog_actions::resolve,watchdog_actions::raise,watchdog_actions::send,watchdog_actions::send_to_source,watchdog_actions::relaunch,watchdog_actions::switch,watchdog_actions::fail,watchdog_actions::retry,watchdog_actions::cancel,
         watchdog_sessions::get,
         watchdog_questions::answer, watchdog_questions::route, watchdog_questions::permission,
         watchdog::get,watchdog::update,watchdog::incidents,watchdog::incident,watchdog::notes,watchdog::write_notes,watchdog::mutes,watchdog::unmute,
@@ -490,7 +490,10 @@ pub fn router(state: AppState) -> Router {
             "/v1/watchdog/notes",
             get(watchdog::notes).put(watchdog::write_notes),
         )
-        .route("/v1/watchdog/mutes", get(watchdog::mutes))
+        .route(
+            "/v1/watchdog/mutes",
+            get(watchdog::mutes).post(watchdog_actions::mute),
+        )
         .route(
             "/v1/watchdog/mutes/{id}",
             axum::routing::delete(watchdog::unmute),

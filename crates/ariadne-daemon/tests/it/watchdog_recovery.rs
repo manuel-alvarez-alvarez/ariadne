@@ -214,3 +214,48 @@ async fn a_pending_model_change_does_not_suspend_quiet_recovery() {
 async fn a_pending_effort_change_does_not_suspend_quiet_recovery() {
     pending_pin_keeps_quiet_recovery("stub:test-model", Some("high")).await;
 }
+
+#[tokio::test]
+async fn a_failed_watchdog_session_does_not_create_a_generic_incident() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let h = harness().await;
+    h.telemetry.capture_watchdog_logs(h.store.clone());
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(h.telemetry.log_layer()),
+    )
+    .unwrap();
+    let mut script = acp::script();
+    script["protocol_version"] = json!(2);
+    h.agent.reprogram(script);
+    h.store
+        .update_watchdog_setting(Some(true), Some("stub:test-model"), None)
+        .await
+        .unwrap();
+    let session = h
+        .launcher
+        .spawn_watchdog_session(AgentPin {
+            model: "stub:test-model".into(),
+            effort: None,
+        })
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "watchdog failure", async || {
+        !h.launcher.acp.is_running(&session.id)
+    })
+    .await;
+    h.flush_telemetry().await;
+    let logs: ariadne_api::logs::LogSnapshotResponse = h.get("/v1/logs?tail=1000").await;
+    assert!(
+        logs.lines
+            .iter()
+            .any(|line| line.message.contains("ACP agent failed")
+                && line.target == "ariadne_daemon::watchdog")
+    );
+    assert!(
+        h.store
+            .watchdog_incidents(None, Some("log"), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

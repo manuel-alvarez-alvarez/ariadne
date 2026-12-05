@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -79,7 +79,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    - **watchdog**: `get_task`, `get_session`, `list_incidents`, `get_incident`,
      `resolve_incident`, `raise_user_item`, `send_to_session`,
      `send_to_source`, `relaunch_session`, `switch_session`, `fail_task`,
-     `retry_task` and `cancel_task`, `read_notes` and `write_notes`, with the routes and fields of
+     `retry_task` and `cancel_task`, `mute_location`, `read_notes` and `write_notes`, with the routes and fields of
      042 rules 19, 45, 46a and 59.
      It also lists `answer_question`, `route_question` and `answer_permission` (042 rules 70 to 84).
      Later tasks add the other tools assigned to them in 042 rule 42.
@@ -145,7 +145,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    - **pull request reviewer** — a session with `ARIADNE_PULL_REQUEST_ID`
      set and seat `reviewer` (029): `get_pull_request`, `get_diff` (on a
      request it reads `/v1/pull-requests/{id}/diff`, and `since` narrows it
-     to the commits after that sha), `list_comments`, `get_comment`,
+     to the commits after that sha, `stat` gives the changed files with
+     their line counts, and `path` reads one file's diff; the query is
+     URL-encoded: `tools.rs::the_pull_request_reviewer_tools_call_the_routes_of_the_sessions_request`), `list_comments`, `get_comment`,
      `reply_comment`, `escalate_comment` (one `comment_id` of a thread it
      opened, and a `reason`; rule 16), `submit_review` (one round: an
      `event` of `request_changes` or `comment`, and the round's new inline
@@ -222,7 +224,9 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
     after `open_pull_request`, `submit_review` says to call it once every
     round and that a round with nothing new sends an empty `body` and no
     `comments`, so nothing is posted
-    (`tools.rs::submit_review_names_the_quiet_submit`), `complete_step`,
+    (`tools.rs::submit_review_names_the_quiet_submit`) and that a call
+    refused for a path or line outside the diff is corrected and called
+    again (same test), `complete_step`,
     `fail_step` and `fail_task` end on "End your turn after this call."
     (`mcp.rs::each_shared_rule_is_written_in_its_owner_alone`), every write of rule 14
     names what it returns, and `get_task`, `list_tasks`, `get_pull_request`

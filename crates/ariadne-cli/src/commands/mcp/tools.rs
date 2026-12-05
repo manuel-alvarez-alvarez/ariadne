@@ -171,6 +171,12 @@ pub(super) struct GetDiffReq {
     /// On a pull request, the sha to read the diff from. Omit it for the
     /// whole change.
     pub since: Option<String>,
+    /// On a pull request, give the changed files and their line counts
+    /// (`git diff --stat`), not the diff.
+    pub stat: Option<bool>,
+    /// On a pull request, read the diff of this one path, relative to the
+    /// repository root.
+    pub path: Option<String>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -429,6 +435,12 @@ struct SendSession {
     incident_id: Option<String>,
 }
 #[derive(serde::Deserialize, schemars::JsonSchema)]
+struct MuteLocation {
+    location: String,
+    reason: String,
+    incident_id: Option<String>,
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
 struct SendSource {
     task_id: String,
     body: String,
@@ -604,6 +616,15 @@ impl AriadneMcp {
             )
             .await?,
         )
+    }
+    #[tool(
+        description = "Mute a log incident location until the user clears it. Supply the location and a reason."
+    )]
+    async fn mute_location(
+        &self,
+        Parameters(req): Parameters<MuteLocation>,
+    ) -> Result<CallToolResult, McpError> {
+        json_result(self.post("/v1/watchdog/mutes", &serde_json::json!({"location":req.location,"reason":req.reason,"incident_id":req.incident_id})).await?)
     }
     #[tool(description = "Relaunch a local session on its conversation. Its work must be active.")]
     async fn relaunch_session(
@@ -983,7 +1004,7 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "Read the diff of the task branch against its base branch, as unified diff text. On a pull request, read the request's diff instead; `since` narrows it to the commits after that sha."
+        description = "Read the diff of the task branch against its base branch, as unified diff text. On a pull request, read the request's diff instead; `since` narrows it to the commits after that sha. For a large diff, set `stat` for the changed files. Then pass `path` to read one file."
     )]
     async fn get_diff(
         &self,
@@ -992,8 +1013,20 @@ impl AriadneMcp {
         let path = match self.pull_request_id {
             Some(_) => {
                 let mut path = self.pull_request_path("/diff").await?;
-                if let Some(since) = req.since {
-                    path.push_str(&format!("?since={since}"));
+                let query = serde_urlencoded::to_string(
+                    [
+                        ("since", req.since),
+                        ("stat", req.stat.filter(|stat| *stat).map(|s| s.to_string())),
+                        ("path", req.path),
+                    ]
+                    .into_iter()
+                    .filter_map(|(key, value)| value.map(|value| (key, value)))
+                    .collect::<Vec<_>>(),
+                )
+                .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+                if !query.is_empty() {
+                    path.push('?');
+                    path.push_str(&query);
                 }
                 path
             }
@@ -1123,7 +1156,7 @@ impl AriadneMcp {
     // ---- pull request reviewer ----
 
     #[tool(
-        description = "Post one round with its body and new inline findings. Supply result and reviewed_sha explicitly. Call once every round. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
+        description = "Post one round with its body and new inline findings. Supply result and reviewed_sha explicitly. Call once a round; after an off-diff refusal, fix it and call again. With nothing new, send an empty `body` and no `comments`: nothing is posted. Use `resolve_thread` to resolve a thread."
     )]
     async fn submit_review(
         &self,
@@ -1531,9 +1564,18 @@ mod tests {
         );
         mcp.get_diff(Parameters(GetDiffReq {
             since: Some("abc".into()),
+            stat: None,
+            path: None,
         }))
         .await
         .expect("read the diff");
+        mcp.get_diff(Parameters(GetDiffReq {
+            since: None,
+            stat: Some(true),
+            path: Some("-a b&c.rs".into()),
+        }))
+        .await
+        .expect("read the filtered diff");
         mcp.submit_review(Parameters(SubmitReviewReq {
             result: "findings".into(),
             reviewed_sha: "abc".into(),
@@ -1570,6 +1612,10 @@ mod tests {
             calls,
             [
                 ("GET".into(), "/v1/pull-requests/01PR/diff?since=abc".into()),
+                (
+                    "GET".into(),
+                    "/v1/pull-requests/01PR/diff?stat=true&path=-a+b%26c.rs".into()
+                ),
                 ("POST".into(), "/v1/pull-requests/01PR/reviews".into()),
                 (
                     "POST".into(),
@@ -1582,10 +1628,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&seen[3].body).expect("json"),
+            serde_json::from_str::<serde_json::Value>(&seen[4].body).expect("json"),
             serde_json::json!({"reason": "The author refused the finding twice."})
         );
-        let review: serde_json::Value = serde_json::from_str(&seen[1].body).expect("json");
+        let review: serde_json::Value = serde_json::from_str(&seen[2].body).expect("json");
         assert_eq!(
             review,
             serde_json::json!({"result": "findings", "reviewed_sha": "abc", "event": "request_changes", "body": "One P0.", "comments": [
@@ -1789,6 +1835,19 @@ mod tests {
             .expect("the submit_review description");
         assert!(description.contains("an empty `body` and no `comments`"));
         assert!(description.contains("nothing is posted"));
+    }
+
+    /// `submit_review` lets a round retry after an off-diff refusal (029).
+    #[test]
+    fn submit_review_allows_a_retry_after_an_off_diff_refusal() {
+        let description = AriadneMcp::tool_router()
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "submit_review")
+            .and_then(|tool| tool.description)
+            .expect("the submit_review description");
+        assert!(description.contains("after an off-diff refusal, fix it and call again"));
+        assert!(!description.contains("Call once every round"));
     }
 
     /// `complete_step` defines the column report: five fields, in order, and
@@ -3134,6 +3193,13 @@ mod tests {
         }))
         .await
         .unwrap();
+        mcp.mute_location(Parameters(MuteLocation {
+            location: "source.rs:7".into(),
+            reason: "noise".into(),
+            incident_id: Some("incident".into()),
+        }))
+        .await
+        .unwrap();
         let seen = seen.lock().unwrap();
         let paths: Vec<_> = seen.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(
@@ -3152,7 +3218,8 @@ mod tests {
                 "/v1/watchdog/tasks/task/cancel",
                 "/v1/watchdog/questions/question/answer",
                 "/v1/watchdog/questions/question/route",
-                "/v1/watchdog/permissions/session/answer"
+                "/v1/watchdog/permissions/session/answer",
+                "/v1/watchdog/mutes"
             ]
         );
         assert_eq!(

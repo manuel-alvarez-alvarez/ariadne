@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:

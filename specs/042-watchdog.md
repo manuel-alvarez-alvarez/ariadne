@@ -1,7 +1,7 @@
 ---
 id: watchdog
 status: draft
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [api, cli, core, daemon, mcp, store, ui]
 commits: []
 tests:
@@ -78,7 +78,7 @@ spec, and the rebuilds of `agent_sessions` and `task_transitions` (rule 27).
 | 8 | worker watchdog to source orchestrator | 85 to 90 |
 | 9a | Typed incidents | 91 to 93; incident-code failures of 69 |
 | 9b | Log capture and hourly delivery limit | 94 to 96; shared hourly store guard and delivery integration |
-| 9c | Mute tool | 97 and 98; `mute_location` |
+| 9c | Mute tool, atomic incident closure, and durable reasons | 97 and 98; `mute_location`; capture suppression belongs to 9b |
 | 10 | desktop page | 99 to 104 |
 | 11 | `doctor` check, manual and `status: current` | 105 |
 
@@ -567,7 +567,9 @@ the watchdog acts only on its own daemon (rule 51).
     - rules 26 and 29: the failure of a task whose launch budget is spent.
       The daemon counts the attempts and starts no more, and the task stays
       in its status;
-    - rules 36 to 40: the automatic switch of an exhausted session.
+    - rules 36 to 40: the automatic switch of an exhausted session;
+    - rule 50: the automatic retry of a failed task. A retry that is due is
+      not run; the task stands as its `task_failed` incident (rule 64).
 
     Each situation in which one of them would act records an incident of
     rule 62, 63 or 64. Every other rule of 009 acts as before: the resume,
@@ -826,7 +828,14 @@ the watchdog acts only on its own daemon (rule 51).
     folds. The daemon also keeps the last `told_at` of each location, and
     tells no row of that location before one hour after it. So two tells of
     one location are one hour apart at least, however late a tell went
-    out.
+    out. Task 9b owns the shared store guard and its delivery integration.
+    A persistent claim serializes concurrent submissions for each location.
+    An explicit refusal releases the claim immediately.
+    Cancellation before complete transmission also releases the claim.
+    A release affects only the submitting attempt's claims.
+    An uncertain submission keeps its claim across restart.
+    Recovery blocks its location for one hour from recovery detection.
+    This hold changes neither `told_at` nor the existing user-attention deadline.
 ### Mute tool (task 9c)
 
 97. `mute_location` takes a `location` of a `log` row and a `reason`. It
@@ -1000,8 +1009,8 @@ Each test that is not built is marked `(unbuilt)`
   `::a_sent_text_names_the_watchdog_and_says_no_reply_is_possible`,
   `::a_relaunch_resumes_the_session_on_its_conversation`
   and `::a_switch_moves_the_session_and_refuses_default`.
-- Rule 46a: `watchdog_actions.rs::each_tool_route_answers_its_contract_and_its_refusals`
-  and `tools.rs::tests::each_watchdog_tool_calls_its_route`.
+- Rule 46a: `watchdog_actions.rs::each_tool_route_answers_its_contract_and_its_refusals`,
+  `watchdog_actions.rs::mute_limit_counts_ten_successful_calls_per_daemon_hour`, and `tools.rs::tests::each_watchdog_tool_calls_its_route`.
 - Rule 50: `watchdog_actions.rs::the_watchdog_fails_retries_and_cancels_a_task_as_its_own_actor`.
 - Rule 51: `watchdog_actions.rs::a_far_task_is_refused_with_its_host` covers tasks and sessions.
 - Rules 52 to 54: `watchdog_actions.rs::a_call_past_the_limit_is_refused_and_names_it`,
@@ -1126,16 +1135,27 @@ Each test that is not built is marked `(unbuilt)`
 
 ### Task 9b: Log capture and hourly delivery limit
 
-- Rules 94 and 95: `watchdog_incidents.rs::a_warning_line_is_an_incident_folded_by_its_location` (unbuilt),
-  `::a_typed_or_watchdog_line_is_not_caught_again` (unbuilt)
-  and `::a_full_queue_drops_and_counts_the_line` (unbuilt).
-- Rule 96: `watchdog_incidents.rs::a_location_is_told_once_in_one_hour` (unbuilt)
-  and `::a_late_tell_starts_the_hour_at_the_tell` (unbuilt).
+- Rules 94, 95 and 98: `watchdog_incidents.rs::generic_capture_filters_folds_and_honors_mutes_and_the_switch`, `watchdog_incidents.rs::ordinary_tracing_events_keep_distinct_source_locations`, and `watchdog_recovery.rs::a_failed_watchdog_session_does_not_create_a_generic_incident`.
+- Rule 95: `watchdog_incidents.rs::a_full_generic_queue_keeps_telemetry_and_counts_dropped_records`.
+- Rules 39 and 96: `watchdog_session.rs::cancelling_an_unwritten_incident_prompt_releases_its_location_for_delivery`.
+- Rule 96, concurrent release: `ariadne-store/src/watchdog.rs::delivery_release_tests::a_refused_delivery_cannot_release_another_attempts_claim`.
+- Rules 37 and 94, enablement during cleanup: `ariadne-store/src/watchdog.rs::switch_off_cleanup_tests::stale_switch_off_cleanup_preserves_incidents_observed_after_enable`.
+  `watchdog_session.rs::a_new_session_gets_the_notes_and_open_incidents` proves startup delivery.
+- Rule 96: `watchdog_session.rs::generic_delivery_keeps_a_reopened_location_out_of_the_next_prompt`,
+  `ariadne-store/src/watchdog.rs::generic_log_tests::log_closure_uses_delivery_or_undelivered_user_raise_time`,
+  `::an_expired_location_hold_allows_a_new_claim`,
+  `watchdog_incidents.rs::delivery_claims_serialize_refusals_retry_and_restart_holds_without_a_told_mark`
+  and `::confirmed_delivery_blocks_a_new_row_at_the_same_location_after_restart`.
 
 ### Task 9c: Mute tool
 
-- Rules 97 and 98: `watchdog_incidents.rs::a_muted_location_records_nothing_until_the_user_clears_it` (unbuilt)
-  and `::a_mute_closes_the_open_row_as_muted_and_keeps_its_disposition` (unbuilt).
+- Rules 42, 97 and 98: `watchdog_actions.rs::the_watchdog_mcp_mute_and_user_clear_restore_generic_capture`
+  builds the current CLI through Nextest setup, invokes its watchdog MCP seat
+  against one daemon, checks suppression,
+  clears through its user route, and checks restored generic capture.
+
+- Rules 97 and 98: `watchdog_actions.rs::a_log_mute_closes_without_changing_disposition_and_clear_restores_capture`, `watchdog_actions.rs::mute_refuses_other_callers_unknown_and_typed_locations_and_duplicates`, `watchdog_actions.rs::mute_limit_counts_ten_successful_calls_per_daemon_hour`,
+  and `tools.rs::tests::each_watchdog_tool_calls_its_route`.
 
 ### Task 10
 

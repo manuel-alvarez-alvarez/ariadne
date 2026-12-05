@@ -1,7 +1,7 @@
 ---
 id: prompts-and-simplified-technical-english
 status: current
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [prompts, store, core, mcp, daemon]
 commits: [6b566fe6, 45c5e131, 20d998bc, 95083a17, 09b07d4b, a69b953f, 03f9c8b7, a4d7da95]
 tests:
@@ -214,7 +214,8 @@ they describe (003, 030) — what a skill is (017), and the switch itself
    the report and the return report by name, and restates no field
    of either. It reads the report as unverified claims before it
    pins the scope to the diff, then runs the tests of the files the diff
-   changes, and each check the repository runs before a push, itself. It
+   changes, and the checks the repository's rules name for the changed
+   scope, or the push hook's checks where they name none, itself. It
    runs the tests once for the verdict. It is an independent gate, not an
    audit of the report: a reported result stands only for a check it
    cannot run here, and only

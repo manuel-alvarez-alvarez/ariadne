@@ -8,6 +8,7 @@
  */
 
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query"
+import type { Client } from "openapi-fetch"
 
 import {
   api,
@@ -158,6 +159,32 @@ export function useCancelTask(host: Host, taskId: string, remote = false) {
 export function useRetryTask(host: Host, taskId: string) {
   return useTaskAction(host, taskId, () =>
     unwrap(api(host).POST("/v1/tasks/{id}/retry", { params: { path: { id: taskId } } })),
+  )
+}
+
+/** The move route by its contract: the generated schema does not list it yet. */
+type MovePaths = {
+  "/v1/tasks/{id}/move": {
+    post: {
+      parameters: { path: { id: string } }
+      requestBody: { content: { "application/json": { host?: string } } }
+      responses: { 200: { content: { "application/json": TaskDto } } }
+    }
+  }
+}
+
+/**
+ * `POST /v1/tasks/{id}/move` — "Move to host". No host asks the daemon to
+ * place the task itself. Not optimistic: the host is the daemon's answer.
+ */
+export function useMoveTask(host: Host, taskId: string) {
+  return useRowAction<TaskDto, string | null>(qk.tasks, host, taskId, (target) =>
+    unwrap(
+      (api(host) as unknown as Client<MovePaths>).POST("/v1/tasks/{id}/move", {
+        params: { path: { id: taskId } },
+        body: target === null ? {} : { host: target },
+      }),
+    ),
   )
 }
 

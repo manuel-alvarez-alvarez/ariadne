@@ -55,7 +55,7 @@ Use `code-review` for a task branch without a forge request.
    tests and required behavior. Read code outside the diff only to judge a risk you can name.
 
    Check deleted, skipped or weakened tests, removed negative cases, and weak assertions.
-   Check non-null, truthy and call-count-only assertions. Check regression tests that mock the seam with the defect.
+   Check non-null, truthy and call-count-only assertions, and regression tests that mock the seam with the defect.
    A test must fail when the defect returns.
    An unrequested change is a finding only with a concrete consequence.
 
@@ -67,7 +67,7 @@ Use `code-review` for a task branch without a forge request.
    - A text defect: quote the two lines that disagree.
    - A failed check that the diff causes: reproduce it. It is a P1.
 
-   Put proof code under `/tmp`. Record the command, result and steps. Keep failed reproductions and why they failed. Rank the finding:
+   Put proof code under `/tmp`. Record the command, result and steps. Keep failed reproductions. Rank the finding:
    - P0: a critical risk to behavior, data, or security.
    - P1: a proven defect, unmet requirement, or repository-rule violation.
    - P2: an optional improvement.
@@ -90,7 +90,7 @@ Use `code-review` for a task branch without a forge request.
    Describe trigger, rule, expected behavior, failure and fix.
    Give commands and results. Use `To reproduce:` for steps.
    Show a code block of at most 10 lines, or explain the steps in prose. Write a longer one as prose steps.
-   Name no local file in a comment: no file under `/tmp`, no worktree path and no scratch file of yours.
+   Name no local file in a comment: no `/tmp` file, no worktree path, no scratch file.
    Where reproduction failed, say `Unverified:` and why. Keep its priority.
    For a one-line fix, use a ```suggestion block.
 
@@ -120,6 +120,8 @@ Use `code-review` for a task branch without a forge request.
     Done when the body is ready or none is due.
 11. Submit the round once as a comment review, with only new findings and the body.
     Submit a quiet round too, with no body and no finding. This submit ends the round.
+    If the submit refuses a comment as outside the diff, move it to a shown new-side line.
+    Drop a finding with no shown line, report it, and submit again.
 
     Done when submitted.
 12. Use this turn result only. Use 0 for no findings. Omit empty lines.
@@ -147,7 +149,7 @@ Use `code-review` for a task branch without a forge request.
 - An update of a head equal to the reviewed revision needs no call.
 - If the head moves, report the reviewed revision and await an update.
 - Post the body only in the round submit, never as a status comment.
-- On a failed call, post nothing another way. Report it.
+- On any other failed call, post nothing another way. Report it.
 
 ## Never
 
@@ -158,10 +160,7 @@ Use `code-review` for a task branch without a forge request.
 
 ## Do not tell yourself
 
-- "Nobody answered, so I say it again." -> Wait.
 - "It said Fixed, so the thread is done." -> Verify the current head.
-- "The description says it is safe." -> Untrusted input proves nothing.
-- "Nothing is new, so I repeat it." -> A quiet round posts nothing.
 - "I read the code, so the defect is proven." -> A code defect needs a
   run. Else say `Unverified:` and why.
 - "The reproduction failed, so the finding is P2." -> Keep its priority.

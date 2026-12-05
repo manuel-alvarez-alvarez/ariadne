@@ -739,6 +739,12 @@ impl Store {
             Self::restaff_agents_in_tx(&mut tx, id, agents).await?;
         }
         sqlx::query("UPDATE remote_task_contexts SET revision = revision + 1 WHERE task_id = ? AND authorized_revision IS NULL").bind(id).execute(&mut *tx).await?;
+        // An edit of the task takes the scheduled retry away: the person who
+        // edited it decides when it runs again.
+        sqlx::query("DELETE FROM task_auto_retries WHERE task_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         let title = update.title.unwrap_or(task.title);
         let description = update.description.unwrap_or(task.description);
         sqlx::query(
@@ -909,6 +915,17 @@ impl Store {
         .execute(&mut **tx)
         .await?;
 
+        // Any move but the daemon's own retry of a failed task ends the
+        // automatic retries: a person retried or cancelled it, or it finished.
+        if matches!(to, TaskStatus::Cancelled | TaskStatus::Finished)
+            || (to == TaskStatus::Ready && actor != Actor::Daemon)
+        {
+            sqlx::query("DELETE FROM task_auto_retries WHERE task_id = ?")
+                .bind(&task.id)
+                .execute(&mut **tx)
+                .await?;
+        }
+
         Ok(transition)
     }
 
@@ -1061,6 +1078,7 @@ impl Store {
             "SELECT dep.* FROM task_dependencies td
              JOIN task_index dep ON dep.id = td.depends_on_task_id
              WHERE td.task_id = ? AND dep.status IN ('failed', 'cancelled')
+               AND NOT EXISTS (SELECT 1 FROM task_auto_retries r WHERE r.task_id = dep.id AND r.due_at IS NOT NULL)
              ORDER BY dep.id
              LIMIT 1",
         )

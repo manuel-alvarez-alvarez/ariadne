@@ -12,6 +12,7 @@
 //! reporting. What the scheduler says to an agent goes out through
 //! [`Scheduler::hand_prompt`].
 
+mod auto_retry;
 pub(crate) mod auto_switch;
 mod coalesce;
 pub(crate) mod goals;
@@ -210,6 +211,8 @@ pub(crate) struct Scheduler {
     goal_done_repeat: Duration,
     /// Exhausted switches the task's orchestrator has not received yet.
     exhausted_notices: HashMap<String, ExhaustedNotice>,
+    /// The wait before each automatic retry of a task (009 rule 50).
+    auto_retry_delays: [Duration; 3],
     pull_request_cleanup_retry: HashMap<String, std::time::Instant>,
     /// Next permitted periodic forge read of an open kept request.
     pull_request_read_retry: HashMap<String, Instant>,
@@ -263,6 +266,7 @@ pub fn start(
         goal_done: HashMap::new(),
         goal_done_repeat: timeouts.goal_done_repeat,
         exhausted_notices: HashMap::new(),
+        auto_retry_delays: timeouts.auto_retry_delays,
         pull_request_cleanup_retry: HashMap::new(),
         pull_request_read_retry: HashMap::new(),
         draft_marks: HashSet::new(),
@@ -551,6 +555,7 @@ impl Scheduler {
             tracing::warn!(%error, "cannot sweep watchdog failures");
         }
         self.exhausted_sweep().await;
+        self.auto_retry_sweep().await;
         self.reconcile_watchdog().await;
         self.tell_exhausted_notices().await;
         self.reconcile_entities().await;

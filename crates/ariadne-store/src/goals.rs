@@ -294,6 +294,13 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        // An ended goal runs no automatic retry (001 rule 3).
+        sqlx::query(
+            "DELETE FROM task_auto_retries WHERE task_id IN (SELECT id FROM tasks WHERE goal_id = ?)",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         let goal = self.get_goal(id).await?;
         self.publish(Change::GoalUpdated(goal.clone()));

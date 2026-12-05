@@ -138,6 +138,7 @@ Out: what the daemon does once running (009, 012).
    Move or remove each named directory by hand. The hook never forces deletion of nested repositories.
    It never resets tracked files.
    It refuses the push if HEAD or tracked files change during checks.
+   Manual pre-push runs with terminal input start scoped checks without waiting for input.
    Other branch pushes retain scoped checks. Require GitHub CI before GitHub squash merges.
    GitHub settings are versioned in `.github/settings/`. Only squash merging
    is on, with the PR title as the squash subject, and merged remote branches
@@ -504,3 +505,5 @@ It uses user-owned installations and reports administrator prerequisites without
 Selected repository population follows spec 037 and uses the resulting worker Git authentication.
 Acceptance: `hosts.rs::setup_reports_custom_tools_without_executing_install_commands` and
 `hosts.rs::selected_credentials_cross_ssh_without_entering_progress_and_retry_skips_the_copy`.
+
+`hand-run-terminal` proves manual scoped checks start with terminal input and need no input from the user.
