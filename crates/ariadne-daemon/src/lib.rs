@@ -51,3 +51,6 @@ pub mod place;
 pub mod relay_link;
 
 pub mod acp_recovery;
+
+#[cfg(test)]
+pub(crate) mod test_store;

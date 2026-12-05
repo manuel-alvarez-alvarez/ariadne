@@ -1153,8 +1153,7 @@ mod tests {
 
     /// A session of its own in a store of its own.
     async fn session() -> (Store, String, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("test.db")).await.unwrap();
+        let (store, dir) = crate::test_store::open().await;
         let repository = store
             .create_repository(ariadne_store::NewRepository {
                 auto_merge: None,

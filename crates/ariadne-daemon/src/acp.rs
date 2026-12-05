@@ -6260,10 +6260,7 @@ mod tests {
     /// there, which is the proof that it got past the wait.
     #[tokio::test]
     async fn a_launch_waits_for_the_gate_of_a_kill() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = ariadne_store::Store::open(dir.path().join("test.db"))
-            .await
-            .unwrap();
+        let (store, dir) = crate::test_store::open().await;
         let runtime = super::AcpRuntime::new(store);
         let (reaped, gate) = runtime.kill_gated("session");
         reaped.await;

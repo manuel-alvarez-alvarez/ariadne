@@ -5074,7 +5074,13 @@ fn a_narrow_status_row_cuts_the_tool_title_first_then_drops_the_cost_the_model_t
     )];
     let app = in_state("running", Some("t1"), turns);
     // A short screen, where row 1 holds the model, the context and the cost.
-    let at = |width: u16| bottom_row(&draw(&app, width, ALONE));
+    let cache = std::cell::RefCell::new(vec![None; 200]);
+    let at = |width: u16| -> String {
+        let mut cache = cache.borrow_mut();
+        cache[usize::from(width)]
+            .get_or_insert_with(|| bottom_row(&draw(&app, width, ALONE)))
+            .clone()
+    };
     // The widest width at which each fact is no longer whole.
     let lost =
         |whole: &dyn Fn(&str) -> bool| (12..200).rev().find(|width| !whole(&at(*width))).unwrap();
@@ -9671,7 +9677,13 @@ fn row_2_shows_only_where_the_transcript_keeps_six_rows_and_row_1_then_shows_the
 #[test]
 fn row_1_alone_drops_the_cost_the_model_and_the_context_in_the_order_of_rule_57() {
     let app = a_placed_session();
-    let at = |width: u16| bottom_row(&draw(&app, width, ALONE));
+    let cache = std::cell::RefCell::new(vec![None; 201]);
+    let at = |width: u16| -> String {
+        let mut cache = cache.borrow_mut();
+        cache[usize::from(width)]
+            .get_or_insert_with(|| bottom_row(&draw(&app, width, ALONE)))
+            .clone()
+    };
     let lost = |fact: &str| {
         (1..=200u16)
             .rev()
