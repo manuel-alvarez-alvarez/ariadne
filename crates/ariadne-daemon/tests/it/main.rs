@@ -75,6 +75,7 @@ mod subagents;
 mod switch;
 mod task_branches;
 mod task_failure;
+mod task_moves;
 mod telemetry_query;
 mod trajectory;
 mod trajectory_acp;

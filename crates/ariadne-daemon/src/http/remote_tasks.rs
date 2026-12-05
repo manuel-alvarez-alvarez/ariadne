@@ -29,6 +29,7 @@ pub(super) async fn protocol(State(state): State<AppState>) -> ApiResult<Json<Re
             ariadne_api::tasks::SOURCE_DEPENDENCY_CONTROLS.into(),
             "goal-less-tasks-v1".into(),
             ariadne_api::tasks::LINK_STREAM.into(),
+            ariadne_api::tasks::TASK_MOVES.into(),
             "sync-digest-v1".into(),
             ariadne_api::fleet::FLEET_STATE.into(),
         ],
@@ -111,7 +112,11 @@ pub(super) async fn create(
     }
     let request = serde_json::to_string(&req).map_err(|e| ApiError::bad_request(e.to_string()))?;
     // Repeat delivery remains valid after catalogs change or the task ends.
-    if let Some(prior) = state.store.remote_task_context(&id).await? {
+    // A moved task replaces the copy this worker holds of it, where the
+    // store finds that copy cancelled or never authorized (037).
+    if let Some(prior) = state.store.remote_task_context(&id).await?
+        && req.moved.is_none()
+    {
         if prior.request != request {
             return Err(ApiError::conflict(
                 "the task ID already has another creation request; edit the task instead",
@@ -166,6 +171,7 @@ pub(super) async fn create(
             steps,
             agents,
             request,
+            moved: req.moved.map(|moved| moved.step),
         })
         .await?;
     state.notify_scheduler(&task.id);

@@ -8117,3 +8117,90 @@ async fn auto_merge_attempts_survive_reopen_and_end_with_the_request() {
     let (pull, _) = store.upsert_pull_request(new).await.unwrap();
     assert!(store.claim_auto_merge(&pull.id).await.unwrap());
 }
+
+/// The source reference of task `id` on the worker `worker` of `host`, as
+/// the worker acknowledged it.
+fn reference(
+    id: &str,
+    goal: &Goal,
+    repo: &Repository,
+    host: &str,
+    worker: &str,
+) -> SourceTaskReference {
+    let cache = serde_json::json!({
+        "id": id, "goal_id": goal.id, "status": "pending", "title": "Moved",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "execution_context": {"execution_owner": worker, "revision": 1},
+    });
+    SourceTaskReference {
+        id: id.into(),
+        goal_id: goal.id.clone(),
+        repo_id: repo.id.clone(),
+        host: host.into(),
+        worker_id: worker.into(),
+        request: None,
+        cache: cache.to_string(),
+        stale: 0,
+        cancel_requested: 0,
+        retry_requested: 0,
+        dependency_failure: None,
+        failure_operation_id: None,
+        failure_revision: None,
+        authorization_revision: None,
+        progress_id: None,
+        progress_at: None,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+    }
+}
+
+/// A move records the copy on the old worker as revoked, and that copy
+/// never gets authorization: only the worker the reference names does
+/// (037).
+#[tokio::test]
+async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
+    let (store, _dir) = test_store().await;
+    let (goal, repo) = seed_goal(&store).await;
+    store
+        .set_goal_status(&goal.id, GoalStatus::Active)
+        .await
+        .unwrap();
+    let id = "movedtask";
+    store
+        .reserve_source_task(reference(id, &goal, &repo, "old", "w-old"), &[])
+        .await
+        .unwrap();
+
+    store
+        .move_source_task(
+            id,
+            "old",
+            "w-old",
+            &reference(id, &goal, &repo, "new", "w-new"),
+        )
+        .await
+        .unwrap();
+
+    let revoked = store.revoked_task_copies("old").await.unwrap();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(
+        (revoked[0].task_id.as_str(), revoked[0].worker_id.as_str()),
+        (id, "w-old")
+    );
+    assert!(
+        !store
+            .source_authorization(id, "old", "w-old", 1)
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .source_authorization(id, "new", "w-new", 1)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.get_task(id).await.unwrap().host.as_deref(),
+        Some("new")
+    );
+}

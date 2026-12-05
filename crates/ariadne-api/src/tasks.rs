@@ -225,6 +225,19 @@ pub struct CreateTaskRequest {
     pub origin_task_id: Option<String>,
 }
 
+/// Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
+/// moves to (037).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveTaskRequest {
+    /// `local` for this daemon, else a `ready` host of `GET /v1/hosts`.
+    /// Omitted = the daemon places the task on the best eligible host other
+    /// than the one it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "worker")]
+    pub host: Option<String>,
+}
+
 /// Partial update; only allowed while the task is pending, ready or failed.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -362,6 +375,21 @@ pub struct CreateRemoteTaskRequest {
     pub source_daemon_id: Option<String>,
     pub workflow: TaskWorkflowContext,
     pub agents: Vec<AgentAssignment>,
+    /// Set where the source moved the task here from another host (037).
+    /// It replaces a copy of the same task that this worker cancelled, or
+    /// that it never got authorization for. Needs `task-moves-v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<RemoteTaskMove>,
+}
+
+/// How a moved task starts on its new host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteTaskMove {
+    /// The column the task was in on its old host. It starts on this column,
+    /// not on the first one. Null = the first column.
+    #[serde(default)]
+    pub step: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -399,6 +427,9 @@ pub struct RetryRemoteDependencyRequest {
 
 /// Both fenced source dependency operations are required for new source references.
 pub const SOURCE_DEPENDENCY_CONTROLS: &str = "source-dependency-controls-v1";
+
+/// A worker takes a moved task: `CreateRemoteTaskRequest.moved` (037).
+pub const TASK_MOVES: &str = "task-moves-v1";
 
 /// The filtered, resumable event stream and the batched read (041, part A).
 pub const LINK_STREAM: &str = "link-stream-v1";

@@ -234,6 +234,38 @@ impl GitManager {
         Ok(())
     }
 
+    /// Start `branch` afresh for a task that moved here (037): at the tip
+    /// that `remote` has for it, where the remote carries the branch.
+    /// Otherwise the local branch goes, and the next worktree cuts it from
+    /// the base branch. A checkout with no such remote has nothing pushed.
+    pub(crate) async fn restart_branch(
+        &self,
+        repo: &Path,
+        branch: &str,
+        remote: &str,
+    ) -> Result<()> {
+        let has_remote = self
+            .git(repo, &["remote", "get-url", "--end-of-options", remote])
+            .await
+            .is_ok();
+        if has_remote
+            && self
+                .remote_branch_tip(repo, remote, branch)
+                .await?
+                .is_some()
+        {
+            let tip = self.fetch_task_base(repo, remote, branch).await?;
+            self.git(
+                repo,
+                &["branch", "--force", "--end-of-options", branch, &tip],
+            )
+            .await?;
+        } else if self.branch_exists(repo, branch).await? {
+            self.delete_branch(repo, branch).await?;
+        }
+        Ok(())
+    }
+
     /// Fetch `base` from `remote` into `refs/remotes/<remote>/<base>` alone,
     /// and answer its commit. A checkout with no such remote has nothing to
     /// fetch: `None`, and the caller falls back to the refs it has (029).
@@ -860,6 +892,88 @@ mod tests {
         }))
         .await;
         assert!(trees.iter().all(|(path, _)| !path.exists()));
+    }
+
+    fn git_out(dir: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    }
+
+    /// A checkout whose `origin` is a bare copy of it, and the local branch
+    /// `task` one commit past the base, as an earlier run left it.
+    fn moved_checkout() -> (tempfile::TempDir, std::path::PathBuf, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        init_repo(&repo);
+        let base = git_out(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        let bare = dir.path().join("origin.git");
+        git_out(dir.path(), &["clone", "-q", "--bare", "repo", "origin.git"]);
+        git_out(
+            &repo,
+            &["remote", "add", "origin", &bare.display().to_string()],
+        );
+        git_out(&repo, &["branch", "task"]);
+        git_out(&repo, &["checkout", "-q", "task"]);
+        git_out(
+            &repo,
+            &["commit", "--allow-empty", "-q", "-m", "earlier run"],
+        );
+        git_out(&repo, &["checkout", "-q", &base]);
+        (dir, repo, base)
+    }
+
+    /// A moved task's branch starts at what the forge holds of it, not at
+    /// what an earlier run on this host left (037).
+    #[tokio::test]
+    async fn a_moved_branch_restarts_at_its_pushed_tip() {
+        let (_dir, repo, base) = moved_checkout();
+        // The other host pushed the branch at the base plus its own commit.
+        git_out(&repo, &["branch", "pushed", &base]);
+        git_out(&repo, &["checkout", "-q", "pushed"]);
+        git_out(
+            &repo,
+            &["commit", "--allow-empty", "-q", "-m", "other host"],
+        );
+        let pushed = git_out(&repo, &["rev-parse", "HEAD"]);
+        git_out(&repo, &["push", "-q", "origin", "pushed:task"]);
+        git_out(&repo, &["checkout", "-q", &base]);
+
+        GitManager
+            .restart_branch(&repo, "task", "origin")
+            .await
+            .unwrap();
+
+        assert_eq!(git_out(&repo, &["rev-parse", "task"]), pushed);
+    }
+
+    /// A branch the forge does not hold goes, so the next worktree cuts it
+    /// from the base branch (037).
+    #[tokio::test]
+    async fn a_moved_branch_that_was_never_pushed_restarts_from_the_base() {
+        let (_dir, repo, base) = moved_checkout();
+
+        GitManager
+            .restart_branch(&repo, "task", "origin")
+            .await
+            .unwrap();
+        assert!(!GitManager.branch_exists(&repo, "task").await.unwrap());
+        let tree = repo.parent().unwrap().join("tree");
+        GitManager
+            .add_worktree(&repo, &tree, "task", &base)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            git_out(&repo, &["rev-parse", "task"]),
+            git_out(&repo, &["rev-parse", &base])
+        );
     }
 
     #[tokio::test]

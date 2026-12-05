@@ -1273,6 +1273,14 @@ impl Follower<'_> {
     /// Reconcile source references, including reservations whose create response was lost.
     async fn source_references(&self) -> Result<(), Unsent> {
         let store = &self.ctx.store;
+        match self.revoked_copies().await {
+            Ok(()) => {}
+            Err(Unsent::Left) => return Err(Unsent::Left),
+            // Tried again at the next pass; the references go on meanwhile.
+            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                warn!(host = self.host, %reason, "cannot cancel the copies of moved tasks");
+            }
+        }
         let references = store.source_task_references(self.host).await?;
         if references.is_empty() {
             return Ok(());
@@ -1282,6 +1290,14 @@ impl Follower<'_> {
             .await
             .ok_or(Unsent::Left)??;
         for reference in references {
+            // A task that moved to another host meanwhile is that host's.
+            let Some(reference) = store
+                .source_task_reference(&reference.id)
+                .await?
+                .filter(|current| current.host == self.host)
+            else {
+                continue;
+            };
             if reference.worker_id != protocol.daemon_id
                 || protocol.protocol != "remote-tasks-v1"
                 || !protocol
@@ -1410,7 +1426,10 @@ impl Follower<'_> {
                         Unsent::Refused("worker omitted execution context; upgrade Ariadne".into())
                     })?
                     .revision;
-                if !store.source_authorization(&reference.id, revision).await? {
+                if !store
+                    .source_authorization(&reference.id, self.host, &reference.worker_id, revision)
+                    .await?
+                {
                     continue;
                 }
                 far = self
@@ -1425,6 +1444,41 @@ impl Follower<'_> {
             if !reference.goal_id.is_empty() && goal.is_err() && far.status.is_terminal() {
                 store.remove_source_task_reference(&reference.id).await?;
             }
+        }
+        Ok(())
+    }
+
+    /// Cancel each copy of a moved task that the worker of this host still
+    /// holds (037). A copy that has ended there, or that the worker never
+    /// made, is forgotten too. A host that now names another worker keeps
+    /// the copies of the old one.
+    pub(crate) async fn revoked_copies(&self) -> Result<(), Unsent> {
+        let store = &self.ctx.store;
+        let copies = store.revoked_task_copies(self.host).await?;
+        if copies.is_empty() {
+            return Ok(());
+        }
+        let protocol: ariadne_api::tasks::RemoteTaskProtocol = self
+            .fenced(self.client.get_json("/v1/remote-tasks/protocol"))
+            .await
+            .ok_or(Unsent::Left)??;
+        for copy in copies {
+            if copy.worker_id != protocol.daemon_id {
+                continue;
+            }
+            let path = format!("/v1/tasks/{}/cancel", copy.task_id);
+            match self
+                .fenced(self.client.post_empty::<TaskDto>(&path))
+                .await
+                .ok_or(Unsent::Left)?
+            {
+                Ok(_) => {}
+                Err(ClientError::Api { status, .. })
+                    if status == StatusCode::CONFLICT || status == StatusCode::NOT_FOUND => {}
+                Err(error) => return Err(error.into()),
+            }
+            store.remove_revoked_task_copy(&copy).await?;
+            info!(host = self.host, task = %copy.task_id, "cancelled the copy of a moved task");
         }
         Ok(())
     }
@@ -1446,6 +1500,18 @@ impl Follower<'_> {
     ) -> Result<(), Unsent> {
         if !self.current() {
             return Err(Unsent::Left);
+        }
+        // A task that moved off this worker meanwhile takes nothing from it.
+        if !self
+            .ctx
+            .store
+            .source_task_reference(&reference.id)
+            .await?
+            .is_some_and(|current| {
+                current.host == self.host && current.worker_id == reference.worker_id
+            })
+        {
+            return Ok(());
         }
         self.ctx
             .store

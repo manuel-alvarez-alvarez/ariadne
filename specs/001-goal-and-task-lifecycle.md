@@ -5,6 +5,7 @@ updated: 2026-12-05
 areas: [core, store, daemon]
 commits: [e4816cf6, c98b83da, ad268ee0, 7bcb30a0, 94486b02, a69b953f, 29e6d84e, 1b09ac10]
 tests:
+  - crates/ariadne-daemon/tests/it/task_moves.rs
   - crates/ariadne-daemon/tests/it/placement.rs
   - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-store/tests/standalone_migration.rs
@@ -149,6 +150,9 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     own daemon. Any other name creates a far task on that host (037, rules 95 to 100).
     An omitted host leaves the choice to the daemon: it places the task at create time
     (037, rules 128 to 134). A task with an `origin_task_id` and no host stays on its daemon.
+    A task with no running agent that is `pending`, `ready` or `failed` moves to another
+    host later with `POST /v1/tasks/{id}/move` (037, rules 135 to 141). It keeps its id,
+    title, description, agents, dependencies and goal.
 18. `TaskDto.host` is `local` for a task on the goal's own daemon, else the name of its host.
     `TaskDto.host_unreachable` is true while the host of a far task is not `ready` (037 rule 99).
     It is always false for a `local` task. OpenAPI carries both fields and `CreateTaskRequest.host`.
@@ -313,6 +317,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
   is placed (`::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`), and a
   task with an `origin_task_id` stays
   (`::a_linked_goal_places_each_task_but_the_one_with_an_origin_task`).
+  A move keeps the id, ticket, agents, dependencies and goal
+  (`task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`).
 - Rule 18: a far task carries its host and clears `host_unreachable` while its host is
   `ready` (`far_tasks.rs::a_far_task_mirrors_the_state_its_host_reports`). OpenAPI carries
   both fields and the request's `host`

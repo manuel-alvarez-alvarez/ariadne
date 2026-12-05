@@ -3112,6 +3112,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tasks/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move a task that has no running agent to another host. */
+        post: operations["tasks_move_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tasks/{id}/posts": {
         parameters: {
             query?: never;
@@ -4349,6 +4366,7 @@ export interface components {
         CreateRemoteTaskRequest: {
             agents: components["schemas"]["AgentAssignment"][];
             description?: string;
+            moved?: components["schemas"]["RemoteTaskMove"] | null;
             repo_id: string;
             /** @description Source identity for goal-less work. Goal work uses source_goal.daemon_id. */
             source_daemon_id?: string | null;
@@ -4357,6 +4375,7 @@ export interface components {
             workflow: components["schemas"]["TaskWorkflowContext"];
         };
         CreateRepositoryRequest: {
+            auto_merge?: boolean | null;
             /** @description Omit for the repo's currently checked-out branch. */
             base_branch?: string | null;
             /**
@@ -4372,7 +4391,6 @@ export interface components {
              */
             path: string;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
-            auto_merge?: boolean | null;
         };
         CreateSkillRequest: {
             /**
@@ -5548,6 +5566,19 @@ export interface components {
          * @enum {string}
          */
         ModelRank: "frontier" | "balanced" | "fast" | "local";
+        /**
+         * @description Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
+         *     moves to (037).
+         */
+        MoveTaskRequest: {
+            /**
+             * @description `local` for this daemon, else a `ready` host of `GET /v1/hosts`.
+             *     Omitted = the daemon places the task on the best eligible host other
+             *     than the one it is on.
+             * @example worker
+             */
+            host?: string | null;
+        };
         MuteDto: {
             created_at: string;
             id: string;
@@ -6119,6 +6150,14 @@ export interface components {
             /** @description The column of a staffed agent of the task. */
             to: string;
         };
+        /** @description How a moved task starts on its new host. */
+        RemoteTaskMove: {
+            /**
+             * @description The column the task was in on its old host. It starts on this column,
+             *     not on the first one. Null = the first column.
+             */
+            step?: string | null;
+        };
         /** @description Explicit protocol negotiation, independent of application version. */
         RemoteTaskProtocol: {
             /** @description Negotiated optional operations. New source references require source-dependency-controls-v1. */
@@ -6131,6 +6170,8 @@ export interface components {
             body: string;
         };
         RepositoryDto: {
+            /** @default false */
+            auto_merge: boolean;
             base_branch: string;
             created_at: string;
             /**
@@ -6150,8 +6191,6 @@ export interface components {
              */
             permission_mode: components["schemas"]["PermissionMode"];
             updated_at: string;
-            /** @default false */
-            auto_merge: boolean;
         };
         ResolveRequest: {
             disposition: string;
@@ -7356,6 +7395,7 @@ export interface components {
         };
         /** @description Partial update; absent fields stay unchanged. */
         UpdateRepositoryRequest: {
+            auto_merge?: boolean | null;
             base_branch?: string | null;
             /** @description Absent = unchanged. */
             default_workflow?: string | null;
@@ -7364,7 +7404,6 @@ export interface components {
             forge?: components["schemas"]["ForgeUpdate"] | null;
             path?: string | null;
             permission_mode?: components["schemas"]["PermissionMode"] | null;
-            auto_merge?: boolean | null;
         };
         /** @description Explicit updates use the selected worker's saved SSH connection. */
         UpdateRequest: {
@@ -11654,6 +11693,65 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_move_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description task id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveTaskRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskDto"];
+                };
+            };
+            /** @description an unknown host, or a model the host does not list */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the task cannot move, or the host is not eligible */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a host did not answer */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

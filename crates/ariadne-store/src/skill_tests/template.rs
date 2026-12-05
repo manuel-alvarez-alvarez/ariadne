@@ -405,7 +405,7 @@ pub(super) const WORD_LIST: [(&str, Option<&str>); 10] = [
 ];
 
 /// Every tool the Ariadne MCP server lists, for any seat (013).
-const MCP_TOOLS: [&str; 26] = [
+const MCP_TOOLS: [&str; 27] = [
     "get_task",
     "get_session",
     "complete_step",
@@ -419,6 +419,7 @@ const MCP_TOOLS: [&str; 26] = [
     "list_tasks",
     "retry_task",
     "cancel_task",
+    "move_task",
     "switch_session",
     "complete_goal",
     "fail_task",

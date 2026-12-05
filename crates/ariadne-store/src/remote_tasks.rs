@@ -29,6 +29,8 @@ pub struct NewRemoteTask {
     pub request: String,
     pub steps: Vec<GoalStep>,
     pub agents: Vec<NewTaskAgent>,
+    /// Where the source moved the task here (037): the column it starts on.
+    pub moved: Option<Option<String>>,
 }
 
 const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, gate FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, gate FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
@@ -268,14 +270,25 @@ impl Store {
                 .fetch_optional(&mut *tx)
                 .await?;
         if let Some(prior) = prior {
-            if prior.request != new.request {
-                return Err(StoreError::Conflict(
-                    "the task ID already has another creation request; edit the task instead"
-                        .into(),
-                ));
+            let moved_back = new.moved.is_some() && prior.source_daemon_id == new.source_daemon_id;
+            let cancelled: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ? AND status = 'cancelled')",
+            )
+            .bind(&new.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            // A repeated delivery answers the copy, unless a move brings the
+            // task back to a copy that the source cancelled.
+            if prior.request == new.request && !(moved_back && cancelled) {
+                drop(tx);
+                return Ok((self.get_task(&new.id).await?, false));
             }
-            drop(tx);
-            return Ok((self.get_task(&new.id).await?, false));
+            if moved_back {
+                return self.replace_remote_task_in_tx(tx, prior, new).await;
+            }
+            return Err(StoreError::Conflict(
+                "the task ID already has another creation request; edit the task instead".into(),
+            ));
         }
         if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?)")
             .bind(&new.id)
@@ -305,9 +318,84 @@ impl Store {
                 .bind(step.skills).bind(step.ranks).bind(step.gate).execute(&mut *tx).await?;
         }
         Self::staff_agents_in_tx(&mut tx, &new.id, &new.agents).await?;
+        if let Some(step) = &new.moved {
+            Self::record_move_in_tx(&mut tx, &new.id, step.as_deref()).await?;
+        }
         tx.commit().await?;
         let task = self.get_task(&new.id).await?;
         self.publish(Change::TaskCreated(task.clone()));
+        Ok((task, true))
+    }
+
+    /// A task that moves back to this worker (037) replaces the copy the
+    /// worker holds of it: one that is cancelled, or one that never got
+    /// authorization. The copy keeps its history, and is a new draft.
+    async fn replace_remote_task_in_tx(
+        &self,
+        mut tx: Transaction<'_, Sqlite>,
+        prior: RemoteTaskContext,
+        mut new: NewRemoteTask,
+    ) -> Result<(Task, bool)> {
+        let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", &new.id).await?;
+        let replaceable = task.status() == TaskStatus::Cancelled
+            || task.status() == TaskStatus::Pending && prior.authorized_revision.is_none();
+        if !replaceable {
+            return Err(StoreError::Conflict(format!(
+                "this worker holds a {} copy of the task; the source cancels it first",
+                task.status
+            )));
+        }
+        Self::check_step_staffing(&new.steps, &mut new.agents, None)?;
+        let ts = now();
+        sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL WHERE task_id=?")
+            .bind(&new.source_goal_id).bind(&new.source_title).bind(&new.source_description)
+            .bind(&new.workflow).bind(&new.request).bind(&new.id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE tasks SET title=?, description=?, status='pending', step=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=? WHERE id=?")
+            .bind(&new.title).bind(&new.description).bind(&ts).bind(&new.id).execute(&mut *tx).await?;
+        for table in ["remote_task_steps", "task_workflows", "task_auto_retries"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE task_id = ?"
+            )))
+            .bind(&new.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if new.source_goal_id.is_empty() && !new.workflow.is_empty() {
+            sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
+                .bind(&new.id)
+                .bind(&new.workflow)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for step in &new.steps {
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                .bind(&new.id).bind(step.ordinal).bind(&step.id).bind(&step.title).bind(&step.description)
+                .bind(&step.skills).bind(&step.ranks).bind(&step.gate).execute(&mut *tx).await?;
+        }
+        Self::restaff_agents_in_tx(&mut tx, &new.id, &new.agents).await?;
+        Self::record_move_in_tx(&mut tx, &new.id, new.moved.flatten().as_deref()).await?;
+        let transition = crate::TaskTransition {
+            from_step: task.step.clone(),
+            to_step: None,
+            id: new_id(),
+            task_id: new.id.clone(),
+            from_status: task.status.clone(),
+            to_status: TaskStatus::Pending.as_str().into(),
+            actor: Actor::Daemon.as_str().into(),
+            reason: Some("the source moved the task back to this host".into()),
+            created_at: ts,
+        };
+        sqlx::query("INSERT INTO task_transitions (id, task_id, from_status, to_status, actor, reason, created_at, from_step, to_step) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(&transition.id).bind(&transition.task_id).bind(&transition.from_status)
+            .bind(&transition.to_status).bind(&transition.actor).bind(&transition.reason)
+            .bind(&transition.created_at).bind(&transition.from_step).bind(&transition.to_step)
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        let task = self.get_task(&new.id).await?;
+        self.publish(Change::TaskUpdated {
+            task: task.clone(),
+            transition: Some(transition),
+        });
         Ok((task, true))
     }
 

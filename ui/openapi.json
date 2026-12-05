@@ -5883,6 +5883,58 @@
         }
       }
     },
+    "/v1/tasks/{id}/move": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Move a task that has no running agent to another host.",
+        "operationId": "move_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an unknown host, or a model the host does not list"
+          },
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the task cannot move, or the host is not eligible"
+          },
+          "502": {
+            "description": "a host did not answer"
+          }
+        }
+      }
+    },
     "/v1/tasks/{id}/posts": {
       "post": {
         "tags": [
@@ -8881,6 +8933,17 @@
           "description": {
             "type": "string"
           },
+          "moved": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteTaskMove",
+                "description": "Set where the source moved the task here from another host (037).\nIt replaces a copy of the same task that this worker cancelled, or\nthat it never got authorization for. Needs `task-moves-v1`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "repo_id": {
             "type": "string"
           },
@@ -8917,6 +8980,12 @@
           "path"
         ],
         "properties": {
+          "auto_merge": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "base_branch": {
             "type": [
               "string",
@@ -8962,12 +9031,6 @@
               {
                 "type": "null"
               }
-            ]
-          },
-          "auto_merge": {
-            "type": [
-              "boolean",
-              "null"
             ]
           }
         },
@@ -12066,6 +12129,21 @@
           "local"
         ]
       },
+      "MoveTaskRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent\nmoves to (037).",
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`local` for this daemon, else a `ready` host of `GET /v1/hosts`.\nOmitted = the daemon places the task on the best eligible host other\nthan the one it is on.",
+            "example": "worker"
+          }
+        },
+        "additionalProperties": false
+      },
       "MuteDto": {
         "type": "object",
         "required": [
@@ -13692,6 +13770,20 @@
         },
         "additionalProperties": false
       },
+      "RemoteTaskMove": {
+        "type": "object",
+        "description": "How a moved task starts on its new host.",
+        "properties": {
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column the task was in on its old host. It starts on this column,\nnot on the first one. Null = the first column."
+          }
+        },
+        "additionalProperties": false
+      },
       "RemoteTaskProtocol": {
         "type": "object",
         "description": "Explicit protocol negotiation, independent of application version.",
@@ -13740,6 +13832,10 @@
           "updated_at"
         ],
         "properties": {
+          "auto_merge": {
+            "type": "boolean",
+            "default": false
+          },
           "base_branch": {
             "type": "string"
           },
@@ -13781,10 +13877,6 @@
           },
           "updated_at": {
             "type": "string"
-          },
-          "auto_merge": {
-            "type": "boolean",
-            "default": false
           }
         }
       },
@@ -17289,6 +17381,12 @@
         "type": "object",
         "description": "Partial update; absent fields stay unchanged.",
         "properties": {
+          "auto_merge": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "base_branch": {
             "type": [
               "string",
@@ -17335,12 +17433,6 @@
               {
                 "type": "null"
               }
-            ]
-          },
-          "auto_merge": {
-            "type": [
-              "boolean",
-              "null"
             ]
           }
         },

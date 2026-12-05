@@ -643,6 +643,14 @@ impl Follower<'_> {
                 return Ok(());
             }
         };
+        match self.revoked_copies().await {
+            Ok(()) => {}
+            Err(Unsent::Left) => return Err(Left),
+            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                warn!(host = self.host, %reason, "cannot cancel the copies of moved tasks");
+                again.push(Target::All);
+            }
+        }
         for task in tasks {
             self.act_on_far_task(&task, again).await?;
         }
@@ -1030,7 +1038,12 @@ impl Follower<'_> {
 
     async fn reference_action(&self, reference: &SourceTaskReference) -> Result<(), Unsent> {
         let store = &self.ctx.store;
-        let Some(reference) = store.source_task_reference(&reference.id).await? else {
+        // A task that moved to another host meanwhile is that host's.
+        let Some(reference) = store
+            .source_task_reference(&reference.id)
+            .await?
+            .filter(|current| current.host == self.host)
+        else {
             return Ok(());
         };
         let worker_id = self.worker_id.as_deref().unwrap_or_default();
@@ -1134,7 +1147,10 @@ impl Follower<'_> {
                     Unsent::Refused("worker omitted execution context; upgrade Ariadne".into())
                 })?
                 .revision;
-            if !store.source_authorization(id, revision).await? {
+            if !store
+                .source_authorization(id, self.host, &reference.worker_id, revision)
+                .await?
+            {
                 return Ok(());
             }
             let sent = self

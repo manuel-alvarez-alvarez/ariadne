@@ -61,6 +61,7 @@ pub(super) async fn create(
             description: goal.description.clone(),
         }),
         workflow,
+        moved: None,
     };
     let id = new_id();
     let timestamp = chrono::Utc::now().to_rfc3339();
@@ -250,8 +251,10 @@ async fn route(
         return Ok(next.run(request).await);
     };
     // A post keeps the rules of 039, and its route sends it to the worker.
+    // A move is this daemon's own (037).
     if suffix == "messages"
         || suffix == "posts"
+        || suffix == "move"
         || suffix.is_empty() && request.method() == axum::http::Method::GET
     {
         return Ok(next.run(request).await);

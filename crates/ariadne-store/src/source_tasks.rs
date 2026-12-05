@@ -243,11 +243,19 @@ impl Store {
         Ok(())
     }
 
-    /// Claim authorization after checking source controls in one write transaction.
-    pub async fn source_authorization(&self, id: &str, revision: i64) -> Result<bool> {
+    /// Claim authorization after checking source controls in one write
+    /// transaction. Only the copy on the worker `worker_id` of `host` that
+    /// the reference names can get it, and never a revoked copy (037).
+    pub async fn source_authorization(
+        &self,
+        id: &str,
+        host: &str,
+        worker_id: &str,
+        revision: i64,
+    ) -> Result<bool> {
         let mut tx = self.w().begin().await?;
-        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND (r.goal_id='' OR g.status='active') AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished'))")
-            .bind(id).fetch_one(&mut *tx).await?;
+        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND r.host=? AND r.worker_id=? AND NOT EXISTS(SELECT 1 FROM revoked_task_copies c WHERE c.task_id=r.id AND c.host=r.host AND c.worker_id=r.worker_id) AND (r.goal_id='' OR g.status='active') AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished'))")
+            .bind(id).bind(host).bind(worker_id).fetch_one(&mut *tx).await?;
         if eligible {
             sqlx::query("UPDATE source_task_references SET authorization_revision=? WHERE id=?")
                 .bind(revision)

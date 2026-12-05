@@ -20,6 +20,7 @@ mod goals;
 mod hosts;
 mod issues;
 mod logs;
+mod moves;
 mod permissions;
 mod pins;
 pub mod placement;
@@ -204,7 +205,7 @@ impl AppState {
         goals::cancel, goals::complete, goals::finalize,
         tasks::create, tasks::create_standalone, tasks::list, tasks::get, tasks::update,
         remote_tasks::protocol, remote_tasks::read, remote_tasks::create, remote_tasks::authorize, remote_tasks::dependency_failure, remote_tasks::retry_dependency,
-        tasks::transition, tasks::cancel, tasks::retry, tasks::list_transitions,
+        tasks::transition, tasks::cancel, tasks::retry, moves::move_task, tasks::list_transitions,
         posts::post_to_session, posts::post_from_source, channel::diff,
         channel::open_pull_request, steps::complete, steps::fail,
         sessions::list,
@@ -541,6 +542,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/tasks/{id}/cancel", post(tasks::cancel))
         .route("/v1/tasks/{id}/retry", post(tasks::retry))
+        .route("/v1/tasks/{id}/move", post(moves::move_task))
         .route("/v1/tasks/{id}/posts", post(posts::post_to_session))
         .route("/v1/remote-tasks/{id}/posts", post(posts::post_from_source))
         .route(

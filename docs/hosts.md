@@ -60,6 +60,42 @@ the tasks placed before it.
 One task is not placed: the task that runs a far task of another daemon, which
 names an `origin_task_id`. It stays on the daemon that gets it.
 
+## Moving a task to another host
+
+A task can move to another host after it is created. Move a task when its host
+is held, cannot be reached, or does not suit the task. The orchestrator calls
+`move_task` with the task id and an optional host. The daemon serves the same
+move at `POST /v1/tasks/{id}/move`, with the body `{ "host": "<name>" }`.
+
+These tasks can move:
+
+- A task that is `pending`.
+- A task that is `ready`, also a task that waits on a held host.
+- A task that is `failed`.
+
+The task must have no running agent. The daemon refuses any other task, and the
+message gives the reason.
+
+The new host must pass the same checks as a host that a new task names. With no
+host, the daemon places the task (see above) on a host other than the one it is
+on. A far host must run an Ariadne that takes moved tasks, so upgrade an old
+one. A refused move changes nothing.
+
+A move works from this daemon to a host, from a host to this daemon, and from
+one host to another. The task keeps its id, title, description, agents,
+dependencies and goal. The agent conversation does not move. A task that moves
+off this daemon loses its local sessions and posts.
+
+On the new host, the task waits for its dependencies again and then starts on
+the column it was in. Its branch starts from the copy on the forge if the
+branch was pushed, otherwise from the base branch. `ariadne task ls` and the
+app show the new host at once.
+
+The move cancels the task on the old host. A move off a host that cannot be
+reached succeeds too. The daemon cancels the old copy when that host answers
+again, and that copy never starts. A task can move back to a host that ran it
+before.
+
 ## Why the models are those of the host
 
 Each host finds its own agents and models. A model of this machine can be
