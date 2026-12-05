@@ -31,7 +31,9 @@ import {
   seatLabel,
   sessionAttention,
 } from "@/features/sessions/session-display"
-import { STALLED_META, TASK_STATUS_META, taskListQueryOptions } from "@/features/tasks"
+import { taskListQueryOptions } from "@/features/tasks/queries"
+import { STALLED_META } from "@/features/tasks/stalled"
+import { TASK_STATUS_META } from "@/features/tasks/status"
 import { sessionColumn } from "@/features/tasks/steps"
 import { useReachableHosts } from "@/hooks/use-host-filter"
 import { shortId } from "@/lib/format"

@@ -21,7 +21,9 @@ import { EmptyState } from "@/components/empty-state"
 import { ErrorState, RefreshWarning } from "@/components/error-state"
 import { IconButton } from "@/components/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { compareByAttention, TaskCard, taskListQueryOptions } from "@/features/tasks"
+import { taskListQueryOptions } from "@/features/tasks/queries"
+import { compareByAttention } from "@/features/tasks/status"
+import { TaskCard } from "@/features/tasks/task-card"
 
 import { NO_BOARD_ATTENTION, useBoardAttention } from "./attention"
 

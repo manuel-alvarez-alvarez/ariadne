@@ -626,7 +626,7 @@ it("uses the turn title for a running call before the steps window", () => {
 })
 
 it("links main, each running subagent and each subagent of the newest turn under the transcript, and opens one as a tab", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const older = aTurn()
   const newest = aTurn({ state: "running", ended_at: null, answer: [] })
   const stillRunning = aSubagentStep(older.id, { title: "Watch the build", state: "running" })
@@ -680,7 +680,7 @@ it("links main, each running subagent and each subagent of the newest turn under
 })
 
 it("opens a subagent row in the transcript and keeps its content during a live read", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn({ state: "running", ended_at: null, answer: [] })
   const child = aSubagentStep(turn.id)
   const laneTurn = aLaneTurn(child.subagent_id, "Child prompt")
@@ -789,7 +789,7 @@ it("reads a subagent tab again after a new snapshot, not the read from before it
 })
 
 it("keeps a separate scroll place for main and each subagent lane", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const turn = aTurn()
   const first = aSubagentStep(turn.id)
   const second = aSubagentStep(turn.id, {
@@ -1258,7 +1258,7 @@ it("marks only what a person or the AI allowed, or anything rejected, and says w
 })
 
 it("lets only the transcript scroll while the Console tab shows, and the pane body scroll on the activity tab", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   renderScreen(
     <SessionDetailView host="local" session={aSession({ id: SESSION_ID, status: "idle" })} />,
     { route: `/sessions?session=${SESSION_ID}` },

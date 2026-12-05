@@ -103,7 +103,7 @@ it("gives CPU, Memory and Disk used three different colours while each is ok", a
 })
 
 it("shows the values of a sample with at most one decimal and the full byte counts in a hover card", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const sample = {
     ...STATS,
     cpu_percent: 37.46123456789012,
@@ -188,7 +188,7 @@ it("repaints the meters and the Held badge from host_updated, with no new read",
 })
 
 it("draws one pressure dot of the worst level and the summary line of each host in the header picker", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stub([
     LOCAL,
     loaded({ pressure: { ...OK, level: "warn", memory: "warn" } }),
@@ -217,7 +217,7 @@ it("draws one pressure dot of the worst level and the summary line of each host 
 })
 
 it("keeps a held host selectable in the header picker, with the note that new work waits", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stub([
     LOCAL,
     loaded({
