@@ -1220,3 +1220,38 @@ async fn a_draft_is_revoked_when_its_first_cleanup_fails() {
     })
     .await;
 }
+
+/// of the waiting move stays as it is, and the move finishes on it.
+#[tokio::test]
+async fn a_task_that_moves_already_takes_no_second_move() {
+    let (p, goal) = setup().await;
+    let (far2, _front) = add_far2(&p).await;
+    let mover = create(&p, &goal, "Twice", json!({"host": "far"})).await;
+    p.front.lose_next_then_hold("revoke task", "revoke task");
+    let pending = p
+        .local
+        .error(move_to(&mover.id, Some("far2")), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(pending.error.code, "move_pending");
+    let draft = task(&far2, &mover.id).await.execution_context.unwrap();
+
+    let again = p
+        .local
+        .error(move_to(&mover.id, Some("far2")), StatusCode::CONFLICT)
+        .await;
+
+    assert_eq!(again.error.code, "conflict");
+    assert!(
+        again.error.message.contains("moving"),
+        "{}",
+        again.error.message
+    );
+    let copy = task(&far2, &mover.id).await;
+    assert_eq!(copy.status, TaskStatus::Pending);
+    assert_eq!(copy.execution_context.unwrap().move_id, draft.move_id);
+    p.front.release();
+    eventually(TIMEOUT, "the follower finishes the move", async || {
+        task(&p.local, &mover.id).await.host == "far2"
+    })
+    .await;
+}

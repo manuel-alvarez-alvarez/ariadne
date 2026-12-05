@@ -1183,7 +1183,8 @@ picker, the Hosts screen and one stream per host — is spec
      daemon refuses every other task with `409` and a reason. It also refuses with `409`: a
      task that another daemon owns, a legacy far task, a task with an `origin_task_id`, the
      task of a pull request operation, a task whose cancel waits for its worker, a task that
-     moves already, a move to the host the task is on or to another host name of its worker,
+     moves already (before the daemon places it or
+     sends a draft), a move to the host the task is on or to another host name of its worker,
      and a task of a goal that is not `planning` or `active`.
 137. The new host must pass the checks of a pinned create (rules 95 and 111). An unknown host
      or model answers `400`. A host that is not eligible answers `409`. A far host must also
@@ -1291,6 +1292,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 136: `task_moves.rs::a_task_in_another_status_cannot_move`,
   `::a_ready_task_that_waits_on_a_held_host_moves`,
   `::a_move_to_another_name_of_the_same_worker_is_refused`.
+  `task_moves.rs::a_task_that_moves_already_takes_no_second_move` proves the waiting move.
 - Rule 137: `task_moves.rs::a_move_the_new_host_cannot_take_is_refused_and_changes_nothing`,
   `::an_authorized_copy_does_not_move_off_a_host_that_does_not_answer` (code `conflict`) and
   `::a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization` (code `move_pending`).

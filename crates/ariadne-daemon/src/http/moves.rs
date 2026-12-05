@@ -311,6 +311,12 @@ async fn check_movable(
             "the task is being cancelled; it cannot move",
         ));
     }
+    // A second draft would replace the one that the waiting move swaps to.
+    if reference.is_some_and(|r| r.moving.is_some()) {
+        return Err(ApiError::conflict(
+            "the task is moving already; the move finishes or ends when its old host answers",
+        ));
+    }
     if !matches!(
         dto.status,
         TaskStatus::Pending | TaskStatus::Ready | TaskStatus::Failed
