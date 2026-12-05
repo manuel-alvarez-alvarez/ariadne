@@ -1,132 +1,154 @@
-/**
- * The things the *user* actor may do to a task: edit it while it waits,
- * cancel it, and retry it once it has failed.
- *
- * All are named with the thing they act on. "Cancel" alone, on a panel that
- * is itself dismissible, reads as a way out of the panel rather than the end
- * of the task — and these buttons sit in the same corner of the panel as the
- * goal's and the session's, which say what they act on for the same reason.
- *
- * Which of them is offered comes from `status.ts`, which mirrors the daemon's
- * transition table — the daemon is still the authority, and if it disagrees
- * (the task moved between the render and the click) its error envelope is
- * shown as-is rather than reworded.
- *
- * Only cancelling asks first. A confirm dialog here means "this cannot be
- * undone", and retry is the opposite of that: the task goes back to `ready`
- * with its branch and worktree kept, exactly like resuming a session, which
- * also fires on the click. So retry says what it keeps in its tooltip and
- * toasts its refusal, having no dialog to put one in — see
- * `features/sessions/session-actions.tsx` for the same pair.
- */
-
-import { BanIcon, PencilIcon, RotateCcwIcon } from "lucide-react"
-import { useState } from "react"
+import { BanIcon, EllipsisVerticalIcon, PencilIcon, RotateCcwIcon, ServerIcon } from "lucide-react"
+import { useId, useState } from "react"
 import { toast } from "sonner"
 
-import type { TaskDto } from "@/api"
-import { ConfirmDialog, isSettling } from "@/components/confirm-dialog"
+import type { Host, TaskDto } from "@/api"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { IconButton } from "@/components/icon-button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { describeError } from "@/lib/format"
-import { usePanelHost } from "@/routes/paths"
+import { MoveTaskDialog } from "./move-task"
 import { useCancelTask, useRetryTask } from "./queries"
-import { canCancel, canEdit, canRetry, TASK_STATUS_META } from "./status"
+import { canCancel, canEdit, canMove, canRetry, TASK_STATUS_META } from "./status"
 import { EditTaskDialog } from "./task-form-dialog"
 
-/**
- * What retrying does, in the one sentence it takes to say it — on the button
- * before the click and in the toast after it, because they are the only two
- * places it is ever said. The dialog that used to say it is gone: retry keeps
- * everything, so there is nothing to confirm.
- */
 const RETRY_HINT = "Retry with the same branch and worktree"
 
-export function TaskActions({ task }: { task: TaskDto }) {
-  const host = usePanelHost()
-  const cancel = useCancelTask(host, task.id, !!task.execution_context)
+export function TaskMenu({
+  host,
+  task,
+  tabIndex,
+  size,
+  variant = "ghost",
+  className,
+  waitForCancel = false,
+}: {
+  /** The daemon the task was read from, which receives the actions. */
+  host: Host
+  task: TaskDto
+  /** `-1` on a card or a row, which is one tab stop: the panel has the keyboard route. */
+  tabIndex?: number
+  size?: "icon-xs" | "icon-sm"
+  variant?: "ghost" | "outline"
+  className?: string
+  /** Keep cancellation from hiding its own dialog in lists that filter cancelled tasks. */
+  waitForCancel?: boolean
+}) {
+  const cancel = useCancelTask(host, task.id, !waitForCancel && !task.execution_context)
   const retry = useRetryTask(host, task.id)
-  const [open, setOpen] = useState<"edit" | "cancel" | null>(null)
+  const [open, setOpen] = useState<"edit" | "cancel" | "move" | null>(null)
 
+  const retryHintId = useId()
   const showEdit = canEdit(task.status)
   const showCancel = canCancel(task.status)
   const showRetry = canRetry(task.status)
-  const retryHint = RETRY_HINT
-  // Local cancellation is optimistic, so by the time the request is in flight the task
-  // is already `cancelled` and neither button applies any more. Returning null
-  // here would take the open dialog — its spinner, and the refusal it may be
-  // about to show — down with them. The edit form is kept the same way: if the
-  // task starts while it is open, the save must still get to show the 409.
-  const settling = isSettling({
-    open: open === "cancel",
-    pending: cancel.isPending,
-    error: cancel.error,
-  })
-  if (!showEdit && !showCancel && !showRetry && open !== "edit" && !settling) return null
-
   function close() {
     setOpen(null)
     cancel.reset()
   }
 
+  async function confirmCancel() {
+    // The response can remove the row before its mutation observer runs callbacks.
+    const result = await cancel.mutateAsync().catch(() => undefined)
+    if (!result) return
+    close()
+    if (result.status === "cancelled")
+      toast.success("Task cancelled", { description: "Cancellation confirmed." })
+    else if (result.status === "finished")
+      toast.success("Task finished before cancellation", { description: "The task completed." })
+    else
+      toast.success("Cancellation requested", {
+        description: `Status: ${TASK_STATUS_META[result.status].label}`,
+      })
+  }
+
   return (
-    <div className="flex items-center gap-2">
-      {showEdit && (
-        <IconButton icon={<PencilIcon />} label="Edit task" onClick={() => setOpen("edit")} />
-      )}
-      {showRetry && (
-        // The tooltip is the only explanation retry has anywhere, and it opens
-        // on focus, which a `title=` never does.
-        <IconButton
-          icon={<RotateCcwIcon />}
-          label="Retry task"
-          tooltip={
-            <>
-              Retry task
-              <span className="text-background/70">{retryHint}</span>
-            </>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          tabIndex={tabIndex}
+          render={
+            <IconButton
+              icon={<EllipsisVerticalIcon />}
+              label="More task actions"
+              size={size}
+              variant={variant}
+              tabIndex={tabIndex}
+              className={className}
+              mark={retry.isPending ? "Retrying task" : undefined}
+            />
           }
-          pending={retry.isPending}
-          onClick={() => {
-            retry.mutate(undefined, {
-              onSuccess: (result) =>
-                toast.success(result.status === "failed" ? "Retry requested" : "Task retried", {
-                  description:
-                    result.status === "failed"
-                      ? "The task remains failed until the worker acknowledges recovery."
-                      : result.status === "pending"
-                        ? "Pending: waiting for dependencies or authorization."
-                        : result.status === "ready"
-                          ? "Ready to start, with the same branch and worktree."
-                          : result.status === "in_progress"
-                            ? "In progress, with the same branch and worktree."
-                            : `Status: ${TASK_STATUS_META[result.status].label}`,
-                }),
-              onError: (error) =>
-                toast.error("Could not retry", { description: describeError(error) }),
-            })
+        />
+        <DropdownMenuContent align="end" className="w-auto min-w-40">
+          {showEdit && (
+            <DropdownMenuItem onClick={() => setOpen("edit")}>
+              <PencilIcon />
+              Edit task
+            </DropdownMenuItem>
+          )}
+          {(showRetry || retry.isPending) && (
+            <DropdownMenuItem
+              aria-label={retry.isPending ? "Retrying task" : "Retry task"}
+              aria-describedby={retryHintId}
+              disabled={retry.isPending}
+              onClick={() => {
+                retry.mutate(undefined, {
+                  onSuccess: (result) =>
+                    toast.success(result.status === "failed" ? "Retry requested" : "Task retried", {
+                      description:
+                        result.status === "failed"
+                          ? "The task remains failed until the worker acknowledges recovery."
+                          : result.status === "pending"
+                            ? "Pending: waiting for dependencies or authorization."
+                            : result.status === "ready"
+                              ? "Ready to start, with the same branch and worktree."
+                              : result.status === "in_progress"
+                                ? "In progress, with the same branch and worktree."
+                                : `Status: ${TASK_STATUS_META[result.status].label}`,
+                    }),
+                  onError: (error) =>
+                    toast.error("Could not retry", { description: describeError(error) }),
+                })
+              }}
+            >
+              <RotateCcwIcon />
+              <span>
+                {retry.isPending ? "Retrying task…" : "Retry task"}
+                <span id={retryHintId} className="block text-xs text-muted-foreground">
+                  {RETRY_HINT}
+                </span>
+              </span>
+            </DropdownMenuItem>
+          )}
+          {showCancel && (
+            <DropdownMenuItem variant="destructive" onClick={() => setOpen("cancel")}>
+              <BanIcon />
+              Cancel task
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem disabled={!canMove(task)} onClick={() => setOpen("move")}>
+            <ServerIcon />
+            Move to host
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {open === "move" && <MoveTaskDialog host={host} task={task} onClose={close} />}
+      {open === "edit" && (
+        <EditTaskDialog
+          host={host}
+          task={task}
+          open
+          onOpenChange={(next) => {
+            if (!next) close()
           }}
         />
       )}
-      {showCancel && (
-        // Only opens the confirm; the solid red is on the click inside it.
-        <IconButton
-          variant="destructive-ghost"
-          icon={<BanIcon />}
-          label="Cancel task"
-          onClick={() => setOpen("cancel")}
-        />
-      )}
-
-      {/* The form resets itself from the task each time it opens, so it never
-          shows a previous attempt; `close()` has nothing to clear for it. */}
-      <EditTaskDialog
-        host={host}
-        task={task}
-        open={open === "edit"}
-        onOpenChange={(next) => {
-          if (!next) setOpen(null)
-        }}
-      />
 
       <ConfirmDialog
         open={open === "cancel"}
@@ -144,24 +166,8 @@ export function TaskActions({ task }: { task: TaskDto }) {
         destructive
         pending={cancel.isPending}
         error={cancel.error}
-        onConfirm={() =>
-          cancel.mutate(undefined, {
-            onSuccess: (result) => {
-              close()
-              if (result.status === "cancelled")
-                toast.success("Task cancelled", { description: "Cancellation confirmed." })
-              else if (result.status === "finished")
-                toast.success("Task finished before cancellation", {
-                  description: "The task completed.",
-                })
-              else
-                toast.success("Cancellation requested", {
-                  description: `Status: ${TASK_STATUS_META[result.status].label}`,
-                })
-            },
-          })
-        }
+        onConfirm={() => void confirmCancel()}
       />
-    </div>
+    </>
   )
 }

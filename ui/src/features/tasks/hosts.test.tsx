@@ -108,7 +108,8 @@ it("retries a failed task on the host the panel is open on", async () => {
     { route: `/goals?task=${TASK.id}&host=box` },
   )
 
-  await user.click(await screen.findByRole("button", { name: /Retry/ }))
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Retry task" }))
 
   await waitFor(() => expect(onBox(seen, "POST", `/v1/tasks/${TASK.id}/retry`)).toHaveLength(1))
   expect(seen.some((request) => request.method === "POST" && request.origin !== BOX)).toBe(false)
@@ -214,7 +215,8 @@ it("edits a worker draft using its saved workflow without a goal", async () => {
     },
   })
   renderScreen(<DetailPanels />, { route: `/goals?task=${TASK.id}&host=box` })
-  await user.click(await screen.findByRole("button", { name: "Edit task" }))
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Edit task" }))
   expect(await screen.findByRole("dialog", { name: "Edit task" })).toBeTruthy()
   expect(screen.getAllByText("Saved build").length).toBeGreaterThan(0)
   expect(await screen.findByText("/worker/repo")).toBeTruthy()

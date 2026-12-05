@@ -38,7 +38,8 @@ it.each([
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
-  await user.click(screen.getByRole("button", { name: "Cancel task" }))
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Cancel task" }))
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel task" }))
   await waitFor(() =>
     expect(feedback).toHaveBeenCalledWith(message, {
@@ -62,7 +63,8 @@ it.each([
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
-  await user.click(screen.getByRole("button", { name: "Retry task" }))
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Retry task" }))
   await waitFor(() =>
     expect(feedback).toHaveBeenCalledWith("Task retried", {
       description: expect.stringContaining(label),
@@ -81,7 +83,8 @@ it("reports a retry request awaiting worker acknowledgment", async () => {
   renderScreen(<TaskPanel host="local" taskId={task.id} onClose={() => {}} />, {
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
-  await user.click(screen.getByRole("button", { name: "Retry task" }))
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Retry task" }))
   await waitFor(() =>
     expect(feedback).toHaveBeenCalledWith("Retry requested", {
       description: "The task remains failed until the worker acknowledges recovery.",
@@ -89,7 +92,7 @@ it("reports a retry request awaiting worker acknowledgment", async () => {
   )
 })
 
-it("draws Retry task as an icon whose tooltip says what a retry keeps", async () => {
+it("explains what Retry task keeps in the menu", async () => {
   const user = userEvent.setup({ delay: null })
   const task = remote("failed")
   daemonFetch.mockImplementation(async () => jsonResponse([]))
@@ -97,8 +100,8 @@ it("draws Retry task as an icon whose tooltip says what a retry keeps", async ()
     seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
   })
 
-  const retry = screen.getByRole("button", { name: "Retry task" })
-  expect(retry.textContent).toBe("")
-  await user.hover(retry)
-  expect(await screen.findByText("Retry with the same branch and worktree")).not.toBeNull()
+  await user.click(screen.getByRole("button", { name: "More task actions" }))
+  expect((await screen.findByRole("menuitem", { name: "Retry task" })).textContent).toContain(
+    "Retry with the same branch and worktree",
+  )
 })

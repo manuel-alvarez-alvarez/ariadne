@@ -273,24 +273,20 @@ export function GoalBoard({
                 const { row } = group
                 const own = attention(row.host)
                 const blocks = own.blocksByTask.get(row.id)
-                const taskRow = (
-                  <TaskRow
-                    host={row.host}
-                    task={{ ...row, host: row.executionHost }}
-                    steps={row.steps ?? []}
-                    attention={own.byTask.get(row.id)}
-                    lastActivityAt={own.lastActivity.get(row.id)}
-                    showHost={showHost}
-                  />
-                )
-                // A task with no goal is a group of one: its blocks stay with its row.
-                return blocks ? (
+                // Keep the row mounted when attention blocks appear or disappear.
+                return (
                   <div key={group.key} className={BOARD_LINE}>
-                    {taskRow}
+                    <TaskRow
+                      host={row.host}
+                      task={{ ...row, host: row.executionHost }}
+                      steps={row.steps ?? []}
+                      attention={own.byTask.get(row.id)}
+                      lastActivityAt={own.lastActivity.get(row.id)}
+                      showHost={showHost}
+                      activeOnly={activeOnly}
+                    />
                     <AttentionBlocks items={blocks} />
                   </div>
-                ) : (
-                  <Fragment key={group.key}>{taskRow}</Fragment>
                 )
               }
               const { goal } = group
@@ -304,6 +300,7 @@ export function GoalBoard({
                   showHost={showHost}
                   unread={unread.has(goal.host)}
                   visible={visible}
+                  activeOnly={activeOnly}
                   attention={attention(goal.host)}
                   collapsed={collapsed}
                   refocus={refocus}
@@ -330,6 +327,7 @@ function GoalGroup({
   unread,
   attention,
   visible,
+  activeOnly,
   collapsed,
   refocus,
   onToggle,
@@ -342,6 +340,7 @@ function GoalGroup({
   /** The whole host's index; the goal takes its own rows out of it. */
   attention: BoardAttention
   visible: (task: TaskDto) => boolean
+  activeOnly: boolean
   collapsed: boolean
   refocus: RefObject<string | null>
   onToggle: () => void
@@ -391,6 +390,7 @@ function GoalGroup({
               attention={attention.byTask.get(task.id)}
               lastActivityAt={attention.lastActivity.get(task.id)}
               showHost={showHost}
+              activeOnly={activeOnly}
             />
             <AttentionBlocks items={attention.blocksByTask.get(task.id)} />
           </Fragment>

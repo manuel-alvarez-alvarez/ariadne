@@ -32,12 +32,12 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
-import { TaskMenu } from "./move-task"
 import { useSourceHost } from "./source-host"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack, stepDotsWidth } from "./step-track"
 import { findStep, stepTitle } from "./steps"
+import { TaskMenu } from "./task-actions"
 import { cardBorder, cardHints, cardState, repeatsCard, waitReason } from "./task-card"
 
 /** Nothing inside the row's link takes a tab stop of its own. */
@@ -95,6 +95,7 @@ export function TaskRow({
   attention,
   lastActivityAt,
   showHost = false,
+  activeOnly = false,
 }: {
   /** The host the task runs on, which its panel link carries. */
   host: Host
@@ -110,6 +111,7 @@ export function TaskRow({
    * board that shows more than one host.
    */
   showHost?: boolean
+  activeOnly?: boolean
 }) {
   const { host: executionHost, isPending: executionPending } = useSourceHost(
     task.execution_context?.execution_owner,
@@ -258,6 +260,7 @@ export function TaskRow({
         <TaskMenu
           host={host}
           task={task}
+          waitForCancel={activeOnly}
           size="icon-xs"
           tabIndex={NOT_A_STOP}
           className="size-5 text-muted-foreground"

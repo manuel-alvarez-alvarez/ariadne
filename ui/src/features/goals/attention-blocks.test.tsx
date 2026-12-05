@@ -5,10 +5,11 @@
  * drawn below the task row or the goal line it names (spec 015 rule 39a).
  */
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
-import type { AttentionItemDto, GoalDto, SessionDto, TaskDto } from "@/api"
+import { type AttentionItemDto, type GoalDto, qk, type SessionDto, type TaskDto } from "@/api"
 import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
@@ -310,4 +311,28 @@ it("links a form of another shape to the console and draws no buttons", async ()
       .getAttribute("href"),
   ).toContain("session=S1")
   expect(screen.queryByRole("region", { name: "Agent question" })).toBeNull()
+})
+
+it("keeps a standalone row's task dialog open when an attention block appears", async () => {
+  const task = aTask({ goal_id: null, status: "pending" })
+  const block = item("late-block", [{ kind: "task", id: task.id, label: task.title }])
+  stubHosts({
+    local: {
+      "/v1/tasks": [task],
+      "/v1/sessions": aSessionPage([]),
+      "/v1/attention": { items: [], complete: true },
+    },
+  })
+  const { queryClient } = renderScreen(<GoalBoard hosts={["local"]} goals={[]} />)
+
+  const user = userEvent.setup({ delay: null })
+  await user.click(await screen.findByRole("button", { name: "More task actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Cancel task" }))
+  const dialog = await screen.findByRole("dialog", { name: "Cancel this task?" })
+
+  act(() =>
+    queryClient.setQueryData(qk.attention.list("local"), { items: [block], complete: true }),
+  )
+  expect(await screen.findByText(block.summary)).toBeTruthy()
+  expect(screen.getByRole("dialog", { name: "Cancel this task?" })).toBe(dialog)
 })
