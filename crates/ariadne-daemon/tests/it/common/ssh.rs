@@ -109,7 +109,7 @@ fn fast_env(script: &Value) -> Option<String> {
     if script.get("hold_reaping").is_some() {
         return None;
     }
-    const KNOWN: [&str; 17] = [
+    const KNOWN: [&str; 19] = [
         "home",
         "path",
         "os",
@@ -123,6 +123,8 @@ fn fast_env(script: &Value) -> Option<String> {
         "fail_service",
         "inherited_path",
         "maintenance_fixture",
+        "replacement_maintenance",
+        "worker_maintenance",
         "repository_fixture",
         "runtime_bash",
         "runtime_disconnect",
@@ -165,6 +167,19 @@ fn fast_env(script: &Value) -> Option<String> {
     set("ARIADNE_SETUP_OS", &text("os", "Linux")?);
     set("ARIADNE_SETUP_ARCH", &text("arch", "x86_64")?);
     set("ARIADNE_SETUP_SERVICE_FAIL", &text("fail_service", "")?);
+    let flag_default_true = |key: &str| match setup.get(key) {
+        Some(Value::Bool(false)) => "0",
+        _ => "1",
+    };
+    set("maintenance_fixture", flag("maintenance_fixture"));
+    set(
+        "replacement_maintenance",
+        flag_default_true("replacement_maintenance"),
+    );
+    set(
+        "worker_maintenance",
+        flag_default_true("worker_maintenance"),
+    );
     // Only repository list and registration need the Python fixture.
     let fixture = setup.contains_key("repository_fixture");
     set("repo_fixture", if fixture { "1" } else { "0" });
@@ -234,7 +249,7 @@ if [ -f "$dir/ssh-fast.env" ]; then
         . "$dir/ssh-fast.env"
         slow=0
         case $last in
-            *--maintenance-protocol*|*"daemon maintenance"*|*"-o comm="*) slow=1;;
+            *"-o comm="*) slow=1;;
             *" repo ls"*|*" repo add"*) slow=$repo_fixture;;
         esac
         case $last in
@@ -248,9 +263,38 @@ if [ -f "$dir/ssh-fast.env" ]; then
         done
         if [ $slow = 0 ]; then
             # Publish only complete records. Concurrent writers use separate files.
-            pending=$(mktemp "$dir/ssh-runs/pending.XXXXXXXX")
-            printf '%s' "$record" > "$pending"
-            mv "$pending" "$pending.record"
+            seq=0
+            while [ -e "$dir/ssh-runs/pending.$$.$seq.record" ] || ! (set -C; printf '%s' "$record" > "$dir/ssh-runs/pending.$$.$seq") 2>/dev/null; do
+                seq=$((seq + 1))
+            done
+            mv "$dir/ssh-runs/pending.$$.$seq" "$dir/ssh-runs/pending.$$.$seq.record"
+            if [ "$maintenance_fixture" = 1 ]; then
+                case $last in
+                    *--maintenance-protocol*)
+                        [ "$replacement_maintenance" = 1 ] || exit 2
+                        echo 1
+                        exit 0;;
+                    *"daemon maintenance"*)
+                        [ "$worker_maintenance" = 1 ] || exit 2
+                        case $last in
+                            *"--active true"*|*"--active 'true'"*)
+                                : > "$home/maintenance-held"
+                                if [ -e "$home/idle" ]; then
+                                    echo '{"active":true,"ready":true}'
+                                else
+                                    echo '{"active":true,"ready":false}'
+                                fi
+                                exit 0;;
+                            *"--active "*)
+                                : > "$home/maintenance-resumed"
+                                echo '{"active":false,"ready":true}'
+                                exit 0;;
+                            *)
+                                echo '{"active":false,"ready":false}'
+                                exit 0;;
+                        esac;;
+                esac
+            fi
             case $last in
                 *MainPID*|*"pid = "*) echo "$service_pid"; exit 0;;
                 *"daemon status"*) printf '{"status": "ok", "pid": %s}\n' "$service_pid"; exit 0;;
