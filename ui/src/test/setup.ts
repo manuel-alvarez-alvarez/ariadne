@@ -94,11 +94,22 @@ if (typeof document !== "undefined") {
 // no pseudo-element is queried, resolve directly from inline styles and
 // standard initial values, falling back to jsdom's own implementation whenever
 // a test adds its own stylesheet.
+const sonnerStyle = Symbol.for("ariadne.test.sonnerStyle")
+type SonnerStyleNode = Element & { [sonnerStyle]?: string }
+function isInjectedSonnerStyle(owner: Element | ProcessingInstruction | null): boolean {
+  if (owner?.nodeName !== "STYLE") return false
+  const injected = (owner as SonnerStyleNode)[sonnerStyle]
+  return (
+    typeof injected === "string" &&
+    owner.childNodes.length === 1 &&
+    owner.firstChild?.nodeValue === injected
+  )
+}
 function hasCustomStylesheets(): boolean {
+  if (document.adoptedStyleSheets && document.adoptedStyleSheets.length > 0) return true
   const sheets = document.styleSheets
   for (let index = 0; index < sheets.length; index += 1) {
-    const owner = sheets[index]?.ownerNode
-    if (!owner?.textContent?.includes("[data-sonner-toaster]")) return true
+    if (!isInjectedSonnerStyle(sheets[index]?.ownerNode ?? null)) return true
   }
   return false
 }
@@ -209,16 +220,30 @@ const STYLE_DEFAULTS: Record<string, string> = {
   borderLeftWidth: "0px",
   "border-left-width": "0px",
 }
-function inheritedVisibility(element: Element): string {
+const CSS_WIDE_KEYWORDS = new Set(["inherit", "initial", "unset", "revert", "revert-layer"])
+function isCssWideKeyword(value: string): boolean {
+  return CSS_WIDE_KEYWORDS.has(value.trim().toLowerCase())
+}
+function inheritedVisibility(element: Element, fallback: () => string): string {
   for (let cur: Element | null = element; cur; cur = cur.parentElement) {
     const value = (cur as HTMLElement).style?.visibility
-    if (value) return value
+    if (!value) continue
+    const normalized = value.trim().toLowerCase()
+    if (normalized === "inherit" || normalized === "unset") continue
+    if (normalized === "initial") return "visible"
+    if (CSS_WIDE_KEYWORDS.has(normalized)) return fallback()
+    return value
   }
   return "visible"
 }
 if (typeof window !== "undefined" && !(fastComputedStyle in window)) {
   ;(window as FastStyleWindow)[fastComputedStyle] = true
   const nativeGetComputedStyle = window.getComputedStyle.bind(window)
+  const readOnlyStyleTarget = Object.create(
+    window.CSSStyleDeclaration.prototype,
+  ) as CSSStyleDeclaration
+  const readOnlyError = (target: string) =>
+    new window.DOMException(`${target} can not be modified.`, "NoModificationAllowedError")
   const fastGetComputedStyle = (
     element: Element,
     pseudoElt?: string | null,
@@ -232,29 +257,88 @@ if (typeof window !== "undefined" && !(fastComputedStyle in window)) {
       return nativeGetComputedStyle(element, pseudoElt)
     }
     const style = (element as HTMLElement).style
+    let nativeStyle: CSSStyleDeclaration | undefined
+    const getNative = () => {
+      nativeStyle ??= nativeGetComputedStyle(element)
+      return nativeStyle
+    }
     const resolveProp = (prop: string): string => {
-      if (prop === "display") return style.display || defaultDisplayOf(element)
-      if (prop === "visibility") return inheritedVisibility(element)
+      if (prop === "display") {
+        const inlineDisplay = style.display
+        if (inlineDisplay) {
+          return isCssWideKeyword(inlineDisplay) ? getNative().display : inlineDisplay
+        }
+        return defaultDisplayOf(element)
+      }
+      if (prop === "visibility") {
+        return inheritedVisibility(element, () => getNative().visibility)
+      }
       const direct = style.getPropertyValue(prop)
-      if (direct) return direct
+      if (direct) {
+        return isCssWideKeyword(direct) ? getNative().getPropertyValue(prop) : direct
+      }
       const camel = (style as unknown as Record<string, unknown>)[prop]
-      if (typeof camel === "string" && camel !== "") return camel
+      if (typeof camel === "string" && camel !== "") {
+        if (isCssWideKeyword(camel)) {
+          const resolved = (getNative() as unknown as Record<string, unknown>)[prop]
+          return typeof resolved === "string" ? resolved : ""
+        }
+        return camel
+      }
       return STYLE_DEFAULTS[prop] ?? ""
     }
-    return new Proxy(style, {
+    let overrides: Record<PropertyKey, unknown> | undefined
+    return new Proxy(readOnlyStyleTarget, {
       get(target, prop) {
+        if (overrides && prop in overrides) return overrides[prop]
         if (prop === "getPropertyValue") return (name: string) => resolveProp(name)
+        if (prop === "getPropertyPriority") return () => ""
+        if (prop === "setProperty") {
+          return (name: string) => {
+            throw readOnlyError(`Property ${name}`)
+          }
+        }
+        if (prop === "removeProperty") {
+          return (name: string) => {
+            throw readOnlyError(`Property ${name}`)
+          }
+        }
+        if (prop === "item") return (index: number) => style.item(index)
+        if (prop === "cssText") return ""
+        if (prop === "parentRule") return null
+        if (prop === "length") return style.length
+        if (prop === Symbol.iterator) {
+          return function* () {
+            for (let index = 0; index < style.length; index += 1) {
+              yield style.item(index)
+            }
+          }
+        }
         if (typeof prop === "string") {
           if (prop === "display" || prop === "visibility" || prop in STYLE_DEFAULTS) {
             return resolveProp(prop)
           }
-          const val = Reflect.get(target, prop, target)
-          return typeof val === "function" ? val.bind(target) : val
+          if (prop in Object.prototype) return Reflect.get(target, prop, target)
+          if (/^\d+$/.test(prop)) return style.item(Number(prop))
+          if (prop in style) return resolveProp(prop)
+          return undefined
         }
         return Reflect.get(target, prop, target)
       },
-      set(target, prop, value) {
-        return Reflect.set(target, prop, value, target)
+      set(_target, prop, value) {
+        if (prop === "cssText") throw readOnlyError("cssText")
+        overrides ??= Object.create(null) as Record<PropertyKey, unknown>
+        overrides[prop] = value
+        return true
+      },
+      defineProperty() {
+        return false
+      },
+      deleteProperty() {
+        return false
+      },
+      setPrototypeOf() {
+        return false
       },
     })
   }

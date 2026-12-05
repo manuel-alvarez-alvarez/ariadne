@@ -20,10 +20,27 @@ function browserConditions(): Plugin {
   }
 }
 
+// `sonner` injects its stylesheet via a top-level `__insertCSS` helper on each
+// module reload. Tag only that `<style>` element with its initial CSS text so
+// `setup.ts` can exempt Sonner's sheet from jsdom's CSS cascade without
+// exempting custom test stylesheets that happen to mention `[data-sonner-toaster]`.
+function tagSonnerStylesheet(): Plugin {
+  return {
+    name: "ariadne:tag-sonner-stylesheet",
+    transform(code, id) {
+      if (!process.env.VITEST || !/[\\/]sonner[\\/]dist[\\/]index\.m?js(?:$|\?)/.test(id)) return
+      const marker = "function __insertCSS(code) {"
+      const anchor = "style.type = 'text/css'"
+      if (!code.includes(marker) || !code.includes(anchor)) return
+      return code.replace(anchor, `${anchor}; style[Symbol.for("ariadne.test.sonnerStyle")] = code`)
+    },
+  }
+}
+
 // The dev server is what `tauri dev` points its webview at, so the port is
 // fixed and failing to get it must be an error rather than a silent fallback.
 export default defineConfig({
-  plugins: [react(), tailwindcss(), browserConditions()],
+  plugins: [react(), tailwindcss(), browserConditions(), tagSonnerStylesheet()],
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
