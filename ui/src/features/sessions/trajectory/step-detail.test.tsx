@@ -599,7 +599,7 @@ it("shows the new progress of a subagent's running call in its tab", async () =>
 })
 
 it("draws output that parses whole as JSON indented and coloured, and the rest as Markdown", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let json = {} as ToolStep
   let prose = {} as ToolStep
   let fetched = {} as ToolStep
@@ -630,7 +630,7 @@ it("draws output that parses whole as JSON indented and coloured, and the rest a
 })
 
 it("keeps command output and search results plain and exact", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let command = {} as ToolStep
   let search = {} as ToolStep
   renderTurn((turnId) => {
@@ -653,7 +653,7 @@ it("keeps command output and search results plain and exact", async () => {
 })
 
 it("shows the input of an open generic call as JSON above its output, and Raw still shows the source", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId, { kind: "other", title: "Json call" })
@@ -679,7 +679,7 @@ it("shows the input of an open generic call as JSON above its output, and Raw st
 })
 
 it("draws an error as Markdown, and keeps the untrusted highlight", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let failure = {} as StepDto
   renderTurn((turnId) => {
     failure = anErrorStep(turnId, { text: "Take **care** <<<untrusted>>>bad<<<end untrusted>>>" })
@@ -692,7 +692,7 @@ it("draws an error as Markdown, and keeps the untrusted highlight", async () => 
 })
 
 it("draws a JSON scalar as JSON, and a call with an input and no content as its input", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let scalar = {} as ToolStep
   let empty = {} as ToolStep
   renderTurn((turnId) => {
@@ -715,7 +715,7 @@ it("draws a JSON scalar as JSON, and a call with an input and no content as its 
 })
 
 it("keeps the untrusted highlight in the input of a generic call, with the markers hidden", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId, { kind: "other", title: "Json call" })
@@ -736,7 +736,7 @@ const lines = (count: number, word = "line") =>
   Array.from({ length: count }, (_, index) => `${word} ${index + 1}`).join("\n")
 
 it("folds a long output to its last 12 lines and shows the whole of it in place", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -758,7 +758,7 @@ it("folds a long output to its last 12 lines and shows the whole of it in place"
 })
 
 it("folds a long file to its first 24 lines, shows the rest in place, and keeps Copy whole", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -779,7 +779,7 @@ it("folds a long file to its first 24 lines, shows the rest in place, and keeps 
 })
 
 it("keeps Copy whole on a fenced block that a folded result cuts", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
@@ -801,7 +801,7 @@ it("keeps Copy whole on a fenced block that a folded result cuts", async () => {
 })
 
 it("keeps Copy whole on a fenced block in a blockquote that a folded result cuts", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
@@ -827,7 +827,7 @@ it("keeps Copy whole on a fenced block in a blockquote that a folded result cuts
 })
 
 it("copies the selected block and preserves redirection in a folded result", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId, { kind: "fetch", title: "Fetch the docs" })
@@ -849,7 +849,7 @@ it("copies the selected block and preserves redirection in a folded result", asy
 })
 
 it("folds a long permission question to its first 24 lines and shows the rest in place", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let step = {} as StepDto
   renderTurn((turnId) => {
     step = aPermissionStep(turnId, { question: lines(30, "ask"), state: "answered" })
@@ -865,7 +865,7 @@ it("folds a long permission question to its first 24 lines and shows the rest in
 })
 
 it("puts Raw before the content", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -885,7 +885,7 @@ it("puts Raw before the content", async () => {
 })
 
 it("wraps a long line of a Markdown fallback block", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)
@@ -905,7 +905,7 @@ it("wraps a long line of a Markdown fallback block", async () => {
 })
 
 it("closes nothing on a click in an open body, and closes on a click of the head row", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   let tool = {} as ToolStep
   renderTurn((turnId) => {
     tool = aToolStep(turnId)

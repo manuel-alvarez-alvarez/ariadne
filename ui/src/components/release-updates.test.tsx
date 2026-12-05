@@ -59,7 +59,8 @@ it("notifies at startup and installs a tagged release only after a click", async
   expect(await screen.findByText("Ariadne v1.3.0 is available")).toBeTruthy()
   expect(invoke.mock.calls.every(([, args]) => !args.tag)).toBe(true)
 
-  await userEvent.click(install)
+  const user = userEvent.setup({ delay: null })
+  await user.click(install)
   expect(await screen.findByText("Quit and reopen Ariadne Desktop.")).toBeTruthy()
   expect(invoke).toHaveBeenLastCalledWith(
     "release_update",
@@ -73,8 +74,9 @@ it("checks a named SSH host through the connected daemon", async () => {
   )
   renderScreen(<ReleaseUpdates />)
   await screen.findByRole("option", { name: "lab (SSH)" })
-  await userEvent.selectOptions(screen.getByLabelText("Update target"), "host:lab")
-  await userEvent.click(screen.getByRole("button", { name: "Check for updates" }))
+  const user = userEvent.setup({ delay: null })
+  await user.selectOptions(screen.getByLabelText("Update target"), "host:lab")
+  await user.click(screen.getByRole("button", { name: "Check for updates" }))
 
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Install v1.3.0 on lab" })).toBeTruthy(),

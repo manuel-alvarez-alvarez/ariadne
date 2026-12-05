@@ -324,7 +324,7 @@ it("keeps Create task disabled while the hosts list loads, with the form filled"
 })
 
 it("shows the dot and summary line of each host in the host select, and a held host stays selectable with its note", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   stubDaemon([LOCAL, heldBox()])
   renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
 

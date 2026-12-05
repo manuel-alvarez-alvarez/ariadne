@@ -287,7 +287,7 @@ function reads(seen: ReturnType<typeof stubHosts>, host: "local" | "box"): strin
 }
 
 it("shows each host of the goal dialog's host column with its dot and summary line, and keeps a held host selectable", async () => {
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   const answers = { "/v1/repositories": [], "/v1/models": [aModel()], "/v1/workflows": [] }
   stubHosts({ local: answers, box: answers }, [LOCAL, heldBox()])
   renderScreen(<CreateGoalDialog open onOpenChange={vi.fn()} />)

@@ -1061,8 +1061,8 @@ function TrajectoryPane({
         ? now
         : [...now, { ...subagent, type: "subagent" } as SubagentStep],
     )
+    laneOpen.current = asked ?? null
     showTab(lane, () => {
-      laneOpen.current = asked ?? null
       if (call && laneReveal.current) {
         laneReveal.current(call.id, false)
         laneOpen.current = null

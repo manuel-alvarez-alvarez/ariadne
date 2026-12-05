@@ -44,7 +44,7 @@ class CliSetup(unittest.TestCase):
             self.assertEqual((self.root / "environment").read_text().splitlines()[-1],
                              f"ARIADNE_TEST_CLI={binary}")
         self.assertEqual(json.loads((self.root / "args").read_text()),
-                         ["build", "--locked", "-p", "ariadne-cli", "--bin", "ariadne",
+                         ["build", "--locked", "--workspace", "--bin", "ariadne",
                           "--message-format=json"])
 
     def test_a_failed_build_does_not_export_an_old_executable(self):
