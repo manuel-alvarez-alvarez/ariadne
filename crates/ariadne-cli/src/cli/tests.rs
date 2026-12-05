@@ -258,6 +258,7 @@ const LEAVES: &[(&str, bool)] = &[
     ("task inspect", true),
     ("task logs", true),
     ("task ls", true),
+    ("task move", true),
     ("task retry", true),
     ("task update", true),
     ("update check", true),

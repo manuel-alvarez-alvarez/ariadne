@@ -36,6 +36,9 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
+import { taskListQueryOptions } from "@/features/tasks/queries"
+import { useDaemonIdentities, withoutWorkerCopies } from "@/features/tasks/source-host"
+import { stepTitle } from "@/features/tasks/steps"
 import {
   BOARD_COLUMNS,
   BOARD_CONTAINER,
@@ -43,10 +46,7 @@ import {
   boardDotsWidth,
   TaskRow,
   TOKEN_CELL,
-  taskListQueryOptions,
-} from "@/features/tasks"
-import { useDaemonIdentities, withoutWorkerCopies } from "@/features/tasks/source-host"
-import { stepTitle } from "@/features/tasks/steps"
+} from "@/features/tasks/task-row"
 import { cn, formatAbsolute } from "@/lib/format"
 import { paths } from "@/routes/paths"
 import {

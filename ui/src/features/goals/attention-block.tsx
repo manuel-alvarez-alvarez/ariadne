@@ -35,7 +35,8 @@ import {
   emptyTrajectory,
   pendingPermissions,
 } from "@/features/sessions/trajectory/store"
-import { StalledBadge, TASK_STATUS_META } from "@/features/tasks"
+import { StalledBadge } from "@/features/tasks/stalled"
+import { TASK_STATUS_META } from "@/features/tasks/status"
 import { useHasNamedHosts } from "@/hooks/use-host-filter"
 import { describeError, shortId } from "@/lib/format"
 

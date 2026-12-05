@@ -27,7 +27,7 @@ import { InspectorLayoutContext } from "@/components/inspector-layout-context"
 import { GoalPanel } from "@/features/goals/goal-panel"
 import { PullRequestPanel } from "@/features/pull-requests/pull-request-panel"
 import { SessionPanel } from "@/features/sessions/session-panel"
-import { TaskPanel } from "@/features/tasks"
+import { TaskPanel } from "@/features/tasks/task-panel"
 import { closePanel, type Panel, useCloseOutright } from "@/routes/panel-history"
 import { hostOf, paths, shownPanel } from "@/routes/paths"
 

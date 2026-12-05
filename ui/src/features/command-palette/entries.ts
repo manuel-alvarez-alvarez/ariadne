@@ -31,7 +31,8 @@ import {
   attentionTarget,
 } from "@/features/goals/attention"
 import { SESSION_ATTENTION_META, seatLabel } from "@/features/sessions/session-display"
-import { STALLED_META, TASK_STATUS_META } from "@/features/tasks"
+import { STALLED_META } from "@/features/tasks/stalled"
+import { TASK_STATUS_META } from "@/features/tasks/status"
 import { sessionColumn } from "@/features/tasks/steps"
 import { folderName, shortId } from "@/lib/format"
 import { paths, taskPanelFrom, taskSessionPanelFrom } from "@/routes/paths"
