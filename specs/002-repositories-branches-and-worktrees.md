@@ -1,7 +1,7 @@
 ---
 id: repositories-branches-and-worktrees
 status: current
-updated: 2026-12-04
+updated: 2026-12-05
 areas: [store, api, daemon, cli, ui]
 commits: [b6c6b9d2, 2bca45a6, 305ee064, 481a405d, a69b953f, 87fa62cf, a4d7da95]
 tests:
@@ -12,6 +12,7 @@ tests:
   - crates/ariadne-daemon/tests/it/goal_repositories.rs
   - crates/ariadne-daemon/tests/it/managers.rs
   - crates/ariadne-daemon/tests/it/task_branches.rs
+  - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-store/tests/store.rs
   - crates/ariadne-cli/src/commands/repo.rs
   - ui/src/features/repositories/repository-form-dialog.test.tsx
@@ -70,6 +71,13 @@ and the integration with it (025).
    Within a daemon, worktree metadata operations serialize on the repository's
    canonical Git common directory. Concurrent registration cannot expose a
    half-written `commondir` entry to another worktree operation.
+   A task that starts on its upstream branches (001 rule 10) has its branch
+   cut from the repository base. Then the daemon merges each unfinished
+   upstream task branch into it, in the task's worktree. Before the request
+   opens, it merges the base branch into it (030 rule 10). The daemon joins
+   branches only with a merge, and never rebases a commit. A merge that
+   conflicts is aborted. A branch that the same start cut goes with its
+   worktree, so a later start cuts it again.
 8. A review session on a pull request (029) gets a **detached, read-only**
    worktree pinned at the request's head, and it is refreshed to the new tip
    on every push. The refresh discards whatever the session left in the
@@ -178,6 +186,11 @@ and the integration with it (025).
 
 - Rule 7: `gitwt.rs::tests::concurrent_worktree_registrations_share_the_repository_lock`
   proves concurrent creation and removal through separate managers.
+- Rule 7: a task on its upstream branches is cut from the base with the upstream branch merged in
+  (`stacked_dependencies.rs::a_dependent_starts_on_its_upstream_branch_once_the_upstream_passes_review`),
+  a conflict leaves no branch behind
+  (`::upstream_branches_that_conflict_fail_the_dependent_before_it_starts`), and the base is merged in
+  before the request opens (`::the_request_column_waits_for_every_upstream_and_then_takes_the_base_in`).
 
 ## Sources
 

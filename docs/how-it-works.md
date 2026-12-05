@@ -130,6 +130,17 @@ daemon, and later retried: a retry puts it back on its first column.
 `ariadne task inspect <task-id>` shows the task, its workflow, each column's
 agent, and the reason it carries, whichever way it ended.
 
+On a workflow that ends in a pull request column, such as
+`develop-review-pr`, a task does not wait for its dependencies in the same
+repository to merge. It starts once every dependency has passed its review. Its branch is cut from
+the base branch, and each dependency branch is merged into it. Its develop
+and review columns run while the dependency pull requests are still open.
+Its own pull request column waits until every dependency has merged. Then
+the base branch is merged into its branch, and its pull request shows only
+its own change. If the dependency branches conflict, or a dependency fails
+or is cancelled, the task fails with the reason. See
+[spec 001](../specs/001-goal-and-task-lifecycle.md), rule 10.
+
 Any column's agent can fail the task with a reason instead of moving it.
 Ariadne keeps that reason with the task so the orchestrator and user can
 decide whether to retry, change the task, or cancel it.

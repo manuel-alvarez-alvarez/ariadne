@@ -870,6 +870,46 @@ impl Launcher {
         Ok(worktree)
     }
 
+    /// Merge each of `branches` into the task's branch, in order, in its
+    /// worktree, which is created first where it is not on disk: the
+    /// upstream branches a dependent starts on, and the base branch before
+    /// its request opens (001 rule 10). A merge that conflicts is aborted
+    /// and named in the answer. A branch this call cut goes again with its
+    /// worktree then, so a later start cuts it afresh.
+    pub async fn merge_into_task(
+        &self,
+        task: &Task,
+        branches: &[String],
+    ) -> Result<Option<String>> {
+        let repo = self.store.get_repository(&task.repo_id).await?;
+        let repo_path = Path::new(&repo.path);
+        let cut = !self.git.branch_exists(repo_path, &task.branch).await?;
+        let worktree = self
+            .task_worktree(
+                task,
+                &repo,
+                task.worktree_path.as_deref().map(PathBuf::from),
+            )
+            .await?;
+        for branch in branches {
+            let conflicts = self.git.merge_branch(&worktree, branch).await?;
+            if conflicts.is_empty() {
+                continue;
+            }
+            if cut {
+                self.branches.unwatch(&task.id);
+                self.git.remove_worktree(repo_path, &worktree).await?;
+                self.git.delete_branch(repo_path, &task.branch).await?;
+                self.store.set_task_worktree(&task.id, None).await?;
+            }
+            return Ok(Some(format!(
+                "{branch} conflicts on {}",
+                conflicts.join(", ")
+            )));
+        }
+        Ok(None)
+    }
+
     /// Revive an ended session in a fresh agent process, continuing the same
     /// agent conversation via its stored internal id. The session itself is
     /// revived — same row, same id — so the caller gets back what it asked

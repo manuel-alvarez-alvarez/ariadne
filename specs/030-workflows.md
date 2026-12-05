@@ -19,6 +19,7 @@ tests:
   - crates/ariadne-daemon/tests/it/workflows.rs
   - crates/ariadne-daemon/tests/it/workflow_steps.rs
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
+  - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/prompts.rs
   - crates/ariadne-daemon/tests/it/plan_finalize.rs
   - crates/ariadne-daemon/tests/it/repositories.rs
@@ -405,6 +406,15 @@ every other kebab-case word in it; the wire spells the same gate
     later column runs when one follows. Cleanup stops every agent,
     removes the worktree and branch, and removes the request row and its
     marks.
+    A `request-merged` column of a task with no request waits while a
+    dependency of the task has not finished. The daemon starts no agent for
+    it, and the task's wait reads `waits for every upstream request to
+    merge`. The develop and review columns before it run as usual. Once every
+    dependency finished, the daemon merges the base branch into the branch
+    of a task that started on its upstream branches (001 rule 10), before
+    the column's agent gets its briefing. The request then shows only the
+    task's own change. A base merge that conflicts fails the task, names the
+    files, and asks for the merge on the first column at the retry.
 
 11. A pull request operation runs on no workflow of the catalog. Ariadne
     fixes the one column of each operation in code
@@ -615,6 +625,10 @@ every other kebab-case word in it; the wire spells the same gate
 - A merged request column advances to a later column after its agent falls
   quiet, and keeps the task, worktree and request until later work finishes
   (`workflow_pull_request.rs::a_quiet_pr_agent_advances_to_the_column_after_the_merge`).
+- A task on its upstream branches walks develop and review while the upstream request is open. Its request
+  column starts no agent until the upstream finishes, then takes the base branch in, and the request diff holds
+  only its own change
+  (`stacked_dependencies.rs::the_request_column_waits_for_every_upstream_and_then_takes_the_base_in`).
 - Any column can fail the task, and usage and facts name its column
   (`workflow_steps.rs::any_column_can_fail_the_task_and_usage_and_facts_name_the_column`,
   `store.rs::a_tasks_usage_groups_every_session_of_an_agent_together`).
