@@ -96,6 +96,8 @@ pub(super) async fn create(
                 move_id: String::new(),
                 start_step: None,
                 moving: None,
+                move_plan: None,
+                move_waits: 0,
             },
             &dependencies,
         )
@@ -188,15 +190,25 @@ pub(crate) async fn project(store: &Store, task: &Task) -> Result<TaskDto, Store
         .source_task_reference(&task.id)
         .await?
         .ok_or_else(|| StoreError::Invalid("missing source reference".into()))?;
+    project_reference(store, &task.id, reference).await
+}
+
+/// [`project`] from a reference already read: a move that swaps the record
+/// meanwhile does not make the read fail.
+pub(crate) async fn project_reference(
+    store: &Store,
+    id: &str,
+    reference: SourceTaskReference,
+) -> Result<TaskDto, StoreError> {
     let mut dto: TaskDto =
         serde_json::from_str(&reference.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
     dto.host = reference.host;
     dto.repo_id = reference.repo_id;
     dto.host_unreachable = reference.stale != 0;
-    dto.depends_on = store.list_task_dependencies(&task.id).await?;
+    dto.depends_on = store.list_task_dependencies(id).await?;
     for agent in &mut dto.agents {
         if let Some(session) = &mut agent.session_id {
-            *session = format!("far~{}~{session}", task.id);
+            *session = format!("far~{id}~{session}");
         }
     }
     Ok(dto)

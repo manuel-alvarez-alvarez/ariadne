@@ -90,10 +90,17 @@ pub(super) async fn move_task(
         }
         None => placed(&state, &repo, &models, goal.is_none(), &dto.host).await?,
     };
+    // A create that its worker has not acknowledged has no branch in the
+    // cache yet: the worker names it as every create does.
+    let branch = if dto.branch.is_empty() {
+        ariadne_store::branch_name(&dto.title, &id)
+    } else {
+        dto.branch.clone()
+    };
     let start = Start {
         move_id: new_id(),
         step: start_step(&state, &dto, reference.as_ref()).await?,
-        branch: dto.branch.clone(),
+        branch,
     };
     let moved = match &reference {
         None => {
@@ -121,80 +128,89 @@ pub(super) async fn move_task(
                 }
             }
         }
-        Some(reference) if to == LOCAL_HOST => {
-            let agents = resolve_agents(&state, &assignments, ctx.actor == Actor::User).await?;
-            let revoked = hand_off(&state, reference, &dto, &start.move_id).await?;
-            let here = MoveHere {
-                title: dto.title.clone(),
-                description: dto.description.clone(),
-                branch: start.branch.clone(),
-                agents,
-                workflow: dto.workflow.clone(),
-                steps: goal_steps(&dto.steps),
-                step: start.step.clone(),
+        Some(reference) => {
+            let (target, draft) = if to == LOCAL_HOST {
+                let agents = resolve_agents(&state, &assignments, ctx.actor == Actor::User).await?;
+                let target = PlanTarget::Local {
+                    title: dto.title.clone(),
+                    description: dto.description.clone(),
+                    branch: start.branch.clone(),
+                    agents: agents.iter().map(PlanAgent::of).collect(),
+                    workflow: dto.workflow.clone(),
+                    steps: dto.steps.clone(),
+                };
+                (target, None)
+            } else {
+                let request =
+                    remote_request(&state, &dto, goal.as_ref(), assignments, &start).await?;
+                let draft = send(
+                    &state,
+                    &id,
+                    &to,
+                    &repo,
+                    request,
+                    Some(&reference.worker_id),
+                    &start,
+                )
+                .await?;
+                let target = PlanTarget::Remote {
+                    host: to.clone(),
+                    worker_id: draft.copy.worker_id.clone(),
+                    cache: draft.cache.clone(),
+                };
+                (target, Some(draft))
             };
-            let swapped = state
+            let plan = Plan {
+                target,
+                start_step: start.step.clone(),
+            };
+            let marked = match state
                 .store
-                .move_source_task_here(
+                .begin_source_move(
                     &id,
                     &reference.host,
                     &reference.worker_id,
+                    &reference.cache,
                     &start.move_id,
-                    here,
-                    revoked,
+                    &serde_json::to_string(&plan).expect("a plan serializes"),
                 )
-                .await;
-            if swapped.is_err() {
-                state.store.end_source_move(&id, &start.move_id).await?;
-            } else if !revoked {
-                spawn_revoke(&state, old_copy(reference));
-            }
-            swapped?
-        }
-        Some(reference) => {
-            let request = remote_request(&state, &dto, goal.as_ref(), assignments, &start).await?;
-            let draft = send(
-                &state,
-                &id,
-                &to,
-                &repo,
-                request,
-                Some(&reference.worker_id),
-                &start,
-            )
-            .await?;
-            let revoked = match hand_off(&state, reference, &dto, &start.move_id).await {
-                Ok(revoked) => revoked,
-                Err(error) => {
-                    abandon(&state, &draft.copy).await;
-                    return Err(error);
-                }
-            };
-            let target = SourceTaskReference {
-                host: to.clone(),
-                worker_id: draft.copy.worker_id.clone(),
-                request: None,
-                cache: draft.cache.clone(),
-                move_id: start.move_id.clone(),
-                start_step: start.step.clone(),
-                moving: None,
-                ..reference.clone()
-            };
-            match state
-                .store
-                .move_source_task(&id, &reference.host, &reference.worker_id, &target, revoked)
                 .await
             {
-                Ok(task) => {
-                    if !revoked {
-                        spawn_revoke(&state, old_copy(reference));
-                    }
-                    task
-                }
+                Ok(marked) => marked,
                 Err(error) => {
-                    state.store.end_source_move(&id, &start.move_id).await?;
-                    abandon(&state, &draft.copy).await;
+                    if let Some(draft) = &draft {
+                        abandon(&state, &draft.copy).await;
+                    }
                     return Err(error.into());
+                }
+            };
+            let revoke = revoke_old(&state, &marked).await;
+            match settle(&state.store, &marked, revoke).await? {
+                Settled::Moved { task, revoked } => {
+                    if !revoked {
+                        spawn_revoke(&state, old_copy(&marked));
+                    }
+                    *task
+                }
+                Settled::Ended(reason) => {
+                    if let Some(draft) = &draft {
+                        spawn_revoke(&state, draft.copy.clone());
+                    }
+                    return Err(ApiError::conflict(reason));
+                }
+                Settled::Pending => {
+                    // The follower of the old host finishes or ends the move
+                    // when the host answers.
+                    state.store.leave_move_to_host(&id, &start.move_id).await?;
+                    return Err(ApiError::new(
+                        axum::http::StatusCode::BAD_GATEWAY,
+                        "host_unreachable",
+                        format!(
+                            "host {} did not answer the revoke of its copy; the move finishes \
+                             or ends when the host answers",
+                            reference.host
+                        ),
+                    ));
                 }
             }
         }
@@ -473,89 +489,294 @@ async fn send(
     }
 }
 
-/// Hand reference `reference` off its worker for move `move_id`: mark it as
-/// moving, then revoke its copy. Answers whether the worker revoked the copy;
-/// false where the worker does not answer and the copy, with no
-/// authorization, cannot start. Refused, with the mark gone, where the copy
-/// started or finished, or may hold authorization and its worker does not
-/// answer.
-async fn hand_off(
-    state: &AppState,
-    reference: &SourceTaskReference,
-    dto: &TaskDto,
-    move_id: &str,
-) -> ApiResult<bool> {
-    state
-        .store
-        .begin_source_move(
-            &reference.id,
-            &reference.host,
-            &reference.worker_id,
-            &reference.cache,
-            move_id,
-        )
-        .await?;
-    let revoked = revoke_old(state, reference, dto).await;
-    if revoked.is_err() {
-        state.store.end_source_move(&reference.id, move_id).await?;
-    }
-    revoked
+/// The plan of a move of a source reference, kept on the reference while
+/// the move runs: what the swap writes once the old copy is revoked.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Plan {
+    target: PlanTarget,
+    /// The column the task starts on.
+    start_step: Option<String>,
 }
 
-async fn revoke_old(
-    state: &AppState,
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PlanTarget {
+    /// The task becomes a task of this daemon.
+    Local {
+        title: String,
+        description: String,
+        branch: String,
+        agents: Vec<PlanAgent>,
+        workflow: Option<String>,
+        steps: Vec<WorkflowStepDto>,
+    },
+    /// The draft that the move sent to the worker of `host`.
+    Remote {
+        host: String,
+        worker_id: String,
+        cache: String,
+    },
+}
+
+/// An agent of a task that moves here, as the move resolved it.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct PlanAgent {
+    step: String,
+    skills: Vec<String>,
+    model: String,
+    effort: Option<String>,
+    brief: Option<String>,
+}
+
+impl PlanAgent {
+    fn of(agent: &ariadne_store::NewTaskAgent) -> Self {
+        Self {
+            step: agent.step.clone(),
+            skills: agent.skills.clone(),
+            model: agent.pin.model.clone(),
+            effort: agent.pin.effort.clone(),
+            brief: agent.brief.clone(),
+        }
+    }
+
+    fn agent(&self) -> ariadne_store::NewTaskAgent {
+        ariadne_store::NewTaskAgent {
+            step: self.step.clone(),
+            skills: self.skills.clone(),
+            pin: ariadne_store::AgentPin {
+                model: self.model.clone(),
+                effort: self.effort.clone(),
+            },
+            brief: self.brief.clone(),
+        }
+    }
+}
+
+/// What a revoke of the old copy came to.
+pub(crate) enum Revoke {
+    /// The revoke never went out: the host is not ready, or names another
+    /// worker now.
+    Unsent,
+    /// The worker answered.
+    Answered(RevokeOutcome),
+    /// The revoke went out and no answer came back: the worker may have
+    /// revoked the copy.
+    Unknown,
+    /// The worker refused the revoke.
+    Refused(String),
+}
+
+/// How a move of a source reference ended.
+pub(crate) enum Settled {
+    /// The new owner is recorded. `revoked` is false where the old copy is
+    /// recorded as revoked, for the follower of its host.
+    Moved { task: Box<Task>, revoked: bool },
+    /// The move did not happen; the task stays with its worker.
+    Ended(String),
+    /// The old copy may have been revoked: the move waits for its host.
+    Pending,
+}
+
+/// Finish or end the move that marks `reference`, by what the revoke of its
+/// old copy came to (037). The authorization state is the reference's as the
+/// mark found it, and no claim crosses the mark.
+pub(crate) async fn settle(
+    store: &ariadne_store::Store,
     reference: &SourceTaskReference,
-    dto: &TaskDto,
-) -> ApiResult<bool> {
+    revoke: Revoke,
+) -> ApiResult<Settled> {
+    let Some(move_id) = reference.moving.clone() else {
+        return Ok(Settled::Ended("the move no longer holds the task".into()));
+    };
+    let plan: Plan = serde_json::from_str(reference.move_plan.as_deref().unwrap_or("null"))
+        .map_err(|e| ariadne_store::StoreError::Invalid(e.to_string()))?;
     let host = &reference.host;
+    let cached: Option<TaskDto> = serde_json::from_str(&reference.cache).ok();
     let authorized = reference.authorization_revision.is_some()
-        || dto.execution_context.as_ref().is_some_and(|c| c.authorized);
-    let unanswered = || {
-        if authorized {
-            Err(ApiError::conflict(format!(
-                "host {host} does not answer, and its copy of the task can start; move the \
-                 task when the host answers"
-            )))
-        } else {
-            Ok(false)
+        || cached
+            .as_ref()
+            .and_then(|task| task.execution_context.as_ref())
+            .is_some_and(|c| c.authorized);
+    let ended = match revoke {
+        Revoke::Answered(
+            RevokeOutcome::Revoked | RevokeOutcome::Newer | RevokeOutcome::Missing,
+        ) => {
+            return finish(store, reference, &move_id, plan, true).await;
+        }
+        Revoke::Unsent | Revoke::Unknown if !authorized => {
+            return finish(store, reference, &move_id, plan, false).await;
+        }
+        Revoke::Unknown => return Ok(Settled::Pending),
+        Revoke::Unsent => format!(
+            "host {host} does not answer, and its copy of the task can start; move the task \
+             when the host answers"
+        ),
+        Revoke::Answered(RevokeOutcome::Ended) => {
+            format!("the task was cancelled on host {host}; read it again")
+        }
+        Revoke::Answered(RevokeOutcome::Finished) => {
+            format!("the task finished on host {host}; read it again")
+        }
+        Revoke::Answered(RevokeOutcome::Running) => {
+            format!("the task started on host {host}; a task with a running agent cannot move")
+        }
+        Revoke::Answered(RevokeOutcome::Changed) => {
+            format!("the task changed on host {host} during the move; read it again")
+        }
+        Revoke::Refused(reason) => reason,
+    };
+    store.end_source_move(&reference.id, &move_id).await?;
+    if let PlanTarget::Remote {
+        host, worker_id, ..
+    } = &plan.target
+    {
+        store
+            .abandon_move_draft(&RevokedTaskCopy::new(
+                &reference.id,
+                host,
+                worker_id,
+                &move_id,
+            ))
+            .await?;
+    }
+    Ok(Settled::Ended(ended))
+}
+
+async fn finish(
+    store: &ariadne_store::Store,
+    reference: &SourceTaskReference,
+    move_id: &str,
+    plan: Plan,
+    revoked: bool,
+) -> ApiResult<Settled> {
+    let task = match plan.target {
+        PlanTarget::Local {
+            title,
+            description,
+            branch,
+            agents,
+            workflow,
+            steps,
+        } => {
+            let here = MoveHere {
+                title,
+                description,
+                branch,
+                agents: agents.iter().map(PlanAgent::agent).collect(),
+                workflow,
+                steps: goal_steps(&steps),
+                step: plan.start_step,
+            };
+            store
+                .move_source_task_here(
+                    &reference.id,
+                    &reference.host,
+                    &reference.worker_id,
+                    move_id,
+                    here,
+                    revoked,
+                )
+                .await?
+        }
+        PlanTarget::Remote {
+            host,
+            worker_id,
+            cache,
+        } => {
+            let target = SourceTaskReference {
+                host,
+                worker_id,
+                request: None,
+                cache,
+                move_id: move_id.into(),
+                start_step: plan.start_step,
+                moving: None,
+                move_plan: None,
+                move_waits: 0,
+                ..reference.clone()
+            };
+            store
+                .move_source_task(
+                    &reference.id,
+                    &reference.host,
+                    &reference.worker_id,
+                    &target,
+                    revoked,
+                )
+                .await?
         }
     };
-    let Ok(client) = far_client(state, host) else {
-        return unanswered();
+    Ok(Settled::Moved {
+        task: Box::new(task),
+        revoked,
+    })
+}
+
+/// Revoke the old copy that marked `reference` names, through the daemon of
+/// its host.
+async fn revoke_old(state: &AppState, reference: &SourceTaskReference) -> Revoke {
+    let Ok(client) = far_client(state, &reference.host) else {
+        return Revoke::Unsent;
     };
-    let protocol: ariadne_api::tasks::RemoteTaskProtocol =
-        match client.get_json("/v1/remote-tasks/protocol").await {
-            Ok(protocol) => protocol,
-            Err(_) => return unanswered(),
-        };
-    // The host names another worker now: the old one does not answer.
+    let Ok(protocol) = client
+        .get_json::<ariadne_api::tasks::RemoteTaskProtocol>("/v1/remote-tasks/protocol")
+        .await
+    else {
+        return Revoke::Unsent;
+    };
     if protocol.daemon_id != reference.worker_id {
-        return unanswered();
+        return Revoke::Unsent;
     }
-    let moves = takes_moves(&protocol);
+    revoke_for_move(&client, &protocol, reference).await
+}
+
+/// Revoke the old copy that marked `reference` names, through `client` to
+/// its worker, which `protocol` describes. The revoke names the move, so the
+/// same revoke after a lost answer answers the same.
+pub(crate) async fn revoke_for_move(
+    client: &Client,
+    protocol: &ariadne_api::tasks::RemoteTaskProtocol,
+    reference: &SourceTaskReference,
+) -> Revoke {
+    let cached: Option<TaskDto> = serde_json::from_str(&reference.cache).ok();
+    let authorized = reference.authorization_revision.is_some()
+        || cached
+            .as_ref()
+            .and_then(|task| task.execution_context.as_ref())
+            .is_some_and(|c| c.authorized);
+    let moves = takes_moves(protocol);
     if authorized && !moves {
-        return Err(ApiError::conflict(format!(
-            "upgrade Ariadne on host {host}: {} is required to move a task that can start there",
+        return Revoke::Refused(format!(
+            "upgrade Ariadne on host {}: {} is required to move a task that can start there",
+            reference.host,
             ariadne_api::tasks::TASK_MOVES
-        )));
+        ));
     }
-    match revoke_copy(&client, moves, &old_copy(reference), false).await {
-        Ok(RevokeOutcome::Revoked | RevokeOutcome::Newer | RevokeOutcome::Missing) => Ok(true),
-        Ok(RevokeOutcome::Ended) => Err(ApiError::conflict(format!(
-            "the task was cancelled on host {host}; read it again"
-        ))),
-        Ok(RevokeOutcome::Finished) => Err(ApiError::conflict(format!(
-            "the task finished on host {host}; read it again"
-        ))),
-        Ok(RevokeOutcome::Running) => Err(ApiError::conflict(format!(
-            "the task started on host {host}; a task with a running agent cannot move"
-        ))),
+    let answer = if moves {
+        client
+            .post_json::<ariadne_api::tasks::RevokeRemoteTaskResponse, _>(
+                &format!("/v1/remote-tasks/{}/revoke", reference.id),
+                &ariadne_api::tasks::RevokeRemoteTaskRequest {
+                    move_id: reference.move_id.clone(),
+                    by: reference.moving.clone().unwrap_or_default(),
+                    updated_at: cached.map(|task| task.updated_at),
+                    force: false,
+                },
+            )
+            .await
+            .map(|answer| answer.outcome)
+    } else {
+        revoke_copy(client, false, &old_copy(reference), false).await
+    };
+    match answer {
+        Ok(outcome) => Revoke::Answered(outcome),
         Err(ariadne_client::ClientError::Api {
             status, message, ..
-        }) if status.is_client_error() => Err(ApiError::conflict(format!(
-            "host {host} refused to revoke its copy: {message}"
-        ))),
-        Err(_) => unanswered(),
+        }) if status.is_client_error() => Revoke::Refused(format!(
+            "host {} refused to revoke its copy: {message}",
+            reference.host
+        )),
+        Err(_) => Revoke::Unknown,
     }
 }
 
@@ -594,6 +815,8 @@ fn new_reference(task: &Task, draft: &Draft, start: &Start) -> SourceTaskReferen
         move_id: start.move_id.clone(),
         start_step: start.step.clone(),
         moving: None,
+        move_plan: None,
+        move_waits: 0,
     }
 }
 

@@ -703,3 +703,209 @@ async fn a_move_to_another_name_of_the_same_worker_is_refused() {
     assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Pending);
     assert_eq!(task(&p.local, &mover.id).await.host, "far");
 }
+
+/// An authorization that the source claimed before the move marked the task
+/// counts: the copy can start, so it does not move off a host that does not
+/// answer.
+#[tokio::test]
+async fn a_claimed_authorization_keeps_the_copy_on_a_host_that_does_not_answer() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Claimed", json!({"host": "far"})).await;
+    p.front.hold_before("authorize");
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the authorization waits", async || {
+        p.front.waiting() == 1
+    })
+    .await;
+    go_away(&p).await;
+
+    let reason = refused(&p.local, &mover.id, Some(LOCAL_HOST), StatusCode::CONFLICT).await;
+
+    assert!(reason.contains("does not answer"), "{reason}");
+    assert_eq!(task(&p.local, &mover.id).await.host, "far");
+    p.front.release();
+}
+
+/// A revoke whose answer is lost leaves the move waiting: the task keeps its
+/// mark, and the follower of the old host asks again. The worker answers the
+/// same revoke the same, so the follower finishes the move.
+#[tokio::test]
+async fn a_lost_revoke_answer_leaves_the_move_to_the_follower_of_the_host() {
+    let (p, goal) = setup().await;
+    let mover = authorized_copy(&p, &goal, "Lost answer").await;
+    p.front.lose_next("revoke task");
+
+    let (status, _) = p.local.send(move_to(&mover.id, Some(LOCAL_HOST))).await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Cancelled);
+    eventually(TIMEOUT, "the follower finishes the move", async || {
+        task(&p.local, &mover.id).await.host == LOCAL_HOST
+    })
+    .await;
+    assert_eq!(task(&p.local, &mover.id).await.status, TaskStatus::Pending);
+}
+
+/// A change of the copy on its worker during the move, such as an edit that
+/// passed before the mark, makes the revoke leave the copy and the move
+/// refuse.
+#[tokio::test]
+async fn a_change_on_the_worker_during_the_move_refuses_it() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Before", json!({"host": "far"})).await;
+    p.front.hold_before("revoke task");
+    let edit = async {
+        eventually(TIMEOUT, "the revoke waits", async || p.front.waiting() == 1).await;
+        let _: TaskDto = p
+            .far
+            .json(
+                patch_json(
+                    &format!("/v1/tasks/{}", mover.id),
+                    json!({"title": "Edited there"}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        p.front.release();
+    };
+
+    let ((status, body), ()) =
+        tokio::join!(p.local.send(move_to(&mover.id, Some(LOCAL_HOST))), edit);
+
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(String::from_utf8_lossy(&body).contains("changed on host far"));
+    let copy = task(&p.far, &mover.id).await;
+    assert_eq!(
+        (copy.status, copy.title.as_str()),
+        (TaskStatus::Pending, "Edited there")
+    );
+    assert_eq!(task(&p.local, &mover.id).await.host, "far");
+}
+
+/// The worker records each copy that the source revoked. A create of that
+/// copy that arrives late makes no copy, before or after a later copy of the
+/// task was made.
+#[tokio::test]
+async fn a_late_create_of_a_revoked_copy_makes_no_copy() {
+    let (p, goal) = setup().await;
+    let created = create(&p, &goal, "Generations", json!({"host": "far"})).await;
+    let request: Value = serde_json::from_str(
+        &p.far
+            .store
+            .remote_task_context(&created.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .request,
+    )
+    .unwrap();
+    let put = |id: &str, move_id: &str| {
+        let mut body = request.clone();
+        body["moved"] = json!({"id": move_id, "step": null, "branch": created.branch});
+        axum::http::Request::builder()
+            .method("PUT")
+            .uri(format!("/v1/remote-tasks/{id}"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    };
+    // The cleanup of a draft arrives before the draft.
+    assert_eq!(
+        revoke(&p.far, "neverseen", "m1", true).await,
+        RevokeOutcome::Missing
+    );
+    let (status, _) = p.far.send(put("neverseen", "m1")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // The create of an abandoned move arrives after a later move's draft.
+    let (status, _) = p.far.send(put(&created.id, "m2")).await;
+    assert!(status.is_success(), "{status}");
+    assert_eq!(
+        revoke(&p.far, &created.id, "m2", true).await,
+        RevokeOutcome::Revoked
+    );
+    let (status, _) = p.far.send(put(&created.id, "m3")).await;
+    assert!(status.is_success(), "{status}");
+
+    let (status, _) = p.far.send(put(&created.id, "m2")).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    let copy = task(&p.far, &created.id).await;
+    assert_eq!(copy.execution_context.unwrap().move_id, "m3");
+    assert_eq!(copy.status, TaskStatus::Pending);
+}
+
+/// A create that its worker has not acknowledged moves with the branch the
+/// worker names every create with.
+#[tokio::test]
+async fn an_unacknowledged_create_moves_with_its_branch() {
+    let (p, goal) = setup().await;
+    let id = "unacknowledgedtask";
+    let title = "Not acknowledged";
+    let agents: Vec<Value> = goal
+        .steps
+        .iter()
+        .map(|step| json!({"step": step.id, "model": p.model}))
+        .collect();
+    let at = "2026-01-01T00:00:00Z";
+    // The reservation as a create writes it before its first send.
+    let cache = json!({"id": id, "goal_id": goal.id, "repo_id": goal.repos[0].id,
+        "title": title, "description": "", "workflow": null, "steps": [],
+        "status": "pending", "step": null, "branch": "", "agents": [], "depends_on": [],
+        "worktree_path": null, "stalled": false, "merge_commit": null, "pr_url": null,
+        "reason": null, "usage": {"total": {"input_tokens": 0, "cached_input_tokens": 0,
+        "output_tokens": 0}, "agents": []}, "created_at": at, "updated_at": at});
+    p.local
+        .store
+        .reserve_source_task(
+            ariadne_store::SourceTaskReference {
+                id: id.into(),
+                goal_id: goal.id.clone(),
+                repo_id: goal.repos[0].id.clone(),
+                host: "far".into(),
+                worker_id: p.far.store.daemon_id().await.unwrap(),
+                request: Some(
+                    json!({
+                        "repo_id": "worker-repository", "title": title, "description": "",
+                        "source_goal": {"daemon_id": p.local.store.daemon_id().await.unwrap(),
+                            "goal_id": goal.id, "title": goal.title, "description": ""},
+                        "workflow": {"name": goal.workflow, "steps": goal.steps},
+                        "agents": agents,
+                    })
+                    .to_string(),
+                ),
+                cache: cache.to_string(),
+                stale: 1,
+                cancel_requested: 0,
+                retry_requested: 0,
+                dependency_failure: None,
+                failure_operation_id: None,
+                failure_revision: None,
+                authorization_revision: None,
+                progress_id: None,
+                progress_at: None,
+                created_at: at.into(),
+                updated_at: at.into(),
+                move_id: String::new(),
+                start_step: None,
+                moving: None,
+                move_plan: None,
+                move_waits: 0,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(task(&p.local, id).await.branch.is_empty());
+
+    let answer = moved(&p.local, id, Some(LOCAL_HOST)).await;
+
+    assert_eq!(answer.host, LOCAL_HOST);
+    assert_eq!(answer.branch, ariadne_store::branch_name(title, id));
+    assert!(!answer.branch.is_empty());
+    assert_eq!(answer.agents.len(), goal.steps.len());
+}

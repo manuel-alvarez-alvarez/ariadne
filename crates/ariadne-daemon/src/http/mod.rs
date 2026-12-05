@@ -20,7 +20,7 @@ mod goals;
 mod hosts;
 mod issues;
 mod logs;
-mod moves;
+pub(crate) mod moves;
 mod permissions;
 mod pins;
 pub mod placement;

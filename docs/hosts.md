@@ -94,10 +94,15 @@ app show the new host at once.
 The move hands the task off in this order, so two copies never run:
 
 1. The new host gets a copy that cannot start yet.
-2. The old host cancels its copy. If that copy started meanwhile, the move is
-   refused, and the task stays where it is.
+2. The old host cancels its copy. If that copy started or changed meanwhile,
+   the move is refused, and the task stays where it is.
 3. The daemon records the new host as the owner. An edit of the task during
    the move makes the move refuse. Read the task again, and move it again.
+
+If the old host cancels its copy but its answer is lost, the move answers
+`502` and waits. The task cannot be changed meanwhile. The daemon asks the old
+host again when it answers, and then finishes the move, or ends it and keeps
+the task where it was. A daemon restart during a move waits the same way.
 
 If the old host cannot be reached, the move succeeds only for a copy that
 cannot start by itself: a copy that has not had permission to start. The

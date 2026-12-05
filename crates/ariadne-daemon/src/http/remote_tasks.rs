@@ -217,7 +217,13 @@ pub(super) async fn revoke(
     source_only(&headers)?;
     let outcome = state
         .store
-        .revoke_remote_task(&id, &req.move_id, req.force)
+        .revoke_remote_task(
+            &id,
+            &req.move_id,
+            &req.by,
+            req.updated_at.as_deref(),
+            req.force,
+        )
         .await?;
     if outcome == Store::Revoked {
         state.notify_scheduler(&id);
@@ -230,6 +236,7 @@ pub(super) async fn revoke(
             Store::Newer => Api::Newer,
             Store::Missing => Api::Missing,
             Store::Running => Api::Running,
+            Store::Changed => Api::Changed,
         },
     }))
 }
@@ -244,7 +251,10 @@ pub(super) async fn authorize(
     Json(req): Json<AuthorizeRemoteTaskRequest>,
 ) -> ApiResult<Json<TaskDto>> {
     source_only(&headers)?;
-    let task = state.store.authorize_remote_task(&id, req.revision).await?;
+    let task = state
+        .store
+        .authorize_remote_task(&id, req.revision, req.move_id.as_deref())
+        .await?;
     state.notify_scheduler(&task.id);
     Ok(Json(task_dto_of(&state.store, task).await?))
 }

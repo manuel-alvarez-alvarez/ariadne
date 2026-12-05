@@ -8151,6 +8151,13 @@
           "revision"
         ],
         "properties": {
+          "move_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The move that made the copy the source authorizes (037). A worker\nrefuses the authorization of another copy."
+          },
           "revision": {
             "type": "integer",
             "format": "int64"
@@ -14042,13 +14049,18 @@
           "finished",
           "newer",
           "missing",
-          "running"
+          "running",
+          "changed"
         ]
       },
       "RevokeRemoteTaskRequest": {
         "type": "object",
         "description": "Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns\nthe copy that move `move_id` made (037).",
         "properties": {
+          "by": {
+            "type": "string",
+            "description": "The move that revokes the copy. The same revoke again answers\n`revoked`, so a source that lost the answer can ask again."
+          },
           "force": {
             "type": "boolean",
             "description": "Cancel the copy also where it started. Without it, a copy that\nstarted or has a running agent is left as it is."
@@ -14056,6 +14068,13 @@
           "move_id": {
             "type": "string",
             "description": "The move that made the copy, empty for a copy that no move made."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The copy's `updated_at` as the source last read it. A copy that\nchanged since, by an edit or a new status, is left as it is."
           }
         },
         "additionalProperties": false
@@ -15958,6 +15977,10 @@
           "execution_owner": {
             "type": "string",
             "description": "Persistent daemon ID of the worker that owns execution."
+          },
+          "move_id": {
+            "type": "string",
+            "description": "The move that made this copy, empty where no move made it (037)."
           },
           "revision": {
             "type": "integer",

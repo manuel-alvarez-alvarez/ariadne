@@ -607,6 +607,8 @@ async fn a_far_task_is_refused_with_its_host() {
                 move_id: String::new(),
                 start_step: None,
                 moving: None,
+                move_plan: None,
+                move_waits: 0,
             },
             &[],
         )

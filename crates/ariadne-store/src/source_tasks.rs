@@ -34,6 +34,13 @@ pub struct SourceTaskReference {
     /// crosses.
     #[sqlx(default)]
     pub moving: Option<String>,
+    /// The plan of the move under way, which its daemon reads to finish or
+    /// end it.
+    #[sqlx(default)]
+    pub move_plan: Option<String>,
+    /// 1 once the move under way waits for the old host's follower.
+    #[sqlx(default)]
+    pub move_waits: i64,
 }
 
 impl Store {
@@ -116,7 +123,13 @@ impl Store {
                 .ok_or_else(|| crate::not_found("source task reference", id))?;
         // A move under way decides the owner; the old worker's answer waits
         // for it (037).
-        if reference.moving.is_some() {
+        // An answer about another copy of the task is not this one's.
+        if reference.moving.is_some()
+            || cache["execution_context"]["move_id"]
+                .as_str()
+                .unwrap_or_default()
+                != reference.move_id
+        {
             return Ok(());
         }
         if reference.worker_id != worker_id

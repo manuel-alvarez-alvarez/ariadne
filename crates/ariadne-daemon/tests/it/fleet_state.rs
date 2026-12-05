@@ -939,6 +939,8 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
                 move_id: String::new(),
                 start_step: None,
                 moving: None,
+                move_plan: None,
+                move_waits: 0,
             },
             &[],
         )

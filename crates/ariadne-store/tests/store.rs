@@ -8154,6 +8154,8 @@ fn reference(
         move_id: String::new(),
         start_step: None,
         moving: None,
+        move_plan: None,
+        move_waits: 0,
     }
 }
 
@@ -8173,7 +8175,7 @@ async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
     store.reserve_source_task(old.clone(), &[]).await.unwrap();
 
     store
-        .begin_source_move(id, "old", "w-old", &old.cache, "m1")
+        .begin_source_move(id, "old", "w-old", &old.cache, "m1", "{}")
         .await
         .unwrap();
     // While the move runs, the old worker gets no authorization, and its
@@ -8228,11 +8230,12 @@ async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
     );
 }
 
-/// The draft of a move is not cancelled while the move runs. A move that a
-/// daemon stop ended never finishes: its mark goes, and its draft is due for
-/// cancel (037).
+/// The draft of a move is not cancelled while the move runs. After a daemon
+/// stop, a move of a source reference keeps its mark, its plan and its
+/// draft, and waits for the follower of its old host. The draft of a local
+/// move, which no mark holds, is due for cancel (037).
 #[tokio::test]
-async fn a_move_that_a_stop_ended_gives_up_its_draft_and_its_mark() {
+async fn a_move_that_a_stop_ended_waits_for_its_host_or_gives_up_its_draft() {
     let (store, _dir) = test_store().await;
     let (goal, repo) = seed_goal(&store).await;
     let id = "stoppedmove";
@@ -8241,17 +8244,21 @@ async fn a_move_that_a_stop_ended_gives_up_its_draft_and_its_mark() {
     let draft = RevokedTaskCopy::new(id, "new", "w-new", "m1");
     store.record_move_draft(&draft).await.unwrap();
     store
-        .begin_source_move(id, "old", "w-old", &old.cache, "m1")
+        .begin_source_move(id, "old", "w-old", &old.cache, "m1", "{}")
         .await
         .unwrap();
+    let local_draft = RevokedTaskCopy::new("localtask", "new", "w-new", "m2");
+    store.record_move_draft(&local_draft).await.unwrap();
     assert!(store.revoked_task_copies("new").await.unwrap().is_empty());
+    assert!(store.waiting_source_moves("old").await.unwrap().is_empty());
 
     store.end_unfinished_moves().await.unwrap();
 
     let due = store.revoked_task_copies("new").await.unwrap();
     assert_eq!(due.len(), 1);
-    assert_eq!(due[0].move_id, "m1");
-    let reference = store.source_task_reference(id).await.unwrap().unwrap();
-    assert!(reference.moving.is_none());
-    assert_eq!(reference.host, "old");
+    assert_eq!(due[0].move_id, "m2");
+    let waiting = store.waiting_source_moves("old").await.unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].moving.as_deref(), Some("m1"));
+    assert_eq!(waiting[0].move_plan.as_deref(), Some("{}"));
 }

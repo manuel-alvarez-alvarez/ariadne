@@ -6,6 +6,8 @@
 //! authorization is claimed for it. The daemon revokes the old copy on its
 //! worker. Then one swap write records the new owner and ends the mark, or
 //! [`Store::end_source_move`] ends the mark of a move that did not finish.
+//! The mark holds the move's plan, so the follower of the old host finishes
+//! or ends a move whose revoke answer was lost, also after a daemon stop.
 //! A move records the draft it sends before it sends it
 //! ([`Store::record_move_draft`]), so a draft that no swap takes is
 //! cancelled, also after a daemon stop.
@@ -145,10 +147,12 @@ impl Store {
         self.publish_move(id).await
     }
 
-    /// Mark source reference `id` as moving by `move_id`. Refused where it no
-    /// longer names the worker `from_worker` of `from_host`, where it cannot
-    /// move, or where it changed since `cache` was read. While marked, no
-    /// worker answer is cached on it and no authorization is claimed for it.
+    /// Mark source reference `id` as moving by `move_id`, with the move's
+    /// `plan`. Refused where it no longer names the worker `from_worker` of
+    /// `from_host`, where it cannot move, or where it changed since `cache`
+    /// was read. While marked, no worker answer is cached on it and no
+    /// authorization is claimed for it. Answers the reference as the mark
+    /// found it: its authorization claim is the one the move must respect.
     pub async fn begin_source_move(
         &self,
         id: &str,
@@ -156,9 +160,11 @@ impl Store {
         from_worker: &str,
         cache: &str,
         move_id: &str,
-    ) -> Result<()> {
+        plan: &str,
+    ) -> Result<SourceTaskReference> {
         let mut tx = self.w().begin().await?;
-        let reference = Self::moving_reference_in_tx(&mut tx, id, from_host, from_worker).await?;
+        let mut reference =
+            Self::moving_reference_in_tx(&mut tx, id, from_host, from_worker).await?;
         if reference.moving.is_some() {
             return Err(StoreError::Conflict(
                 "the task is moving already; read it again".into(),
@@ -167,34 +173,75 @@ impl Store {
         if reference.cache != cache {
             return Err(changed());
         }
-        sqlx::query("UPDATE source_task_references SET moving = ? WHERE id = ?")
+        sqlx::query("UPDATE source_task_references SET moving = ?, move_plan = ? WHERE id = ?")
             .bind(move_id)
+            .bind(plan)
             .bind(id)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(())
+        reference.moving = Some(move_id.into());
+        reference.move_plan = Some(plan.into());
+        Ok(reference)
     }
 
     /// End the mark of move `move_id` on reference `id`, which did not
     /// finish. The reference stays with its worker.
     pub async fn end_source_move(&self, id: &str, move_id: &str) -> Result<()> {
-        sqlx::query("UPDATE source_task_references SET moving = NULL WHERE id = ? AND moving = ?")
+        let n = sqlx::query(
+            "UPDATE source_task_references SET moving = NULL, move_plan = NULL, move_waits = 0 WHERE id = ? AND moving = ?",
+        )
+        .bind(id)
+        .bind(move_id)
+        .execute(self.w())
+        .await?
+        .rows_affected();
+        if n != 0 {
+            self.publish(Change::TaskUpdated {
+                task: self.get_task(id).await?,
+                transition: None,
+            });
+        }
+        Ok(())
+    }
+
+    /// The references of `host` whose move waits for the host: their
+    /// follower finishes or ends each move, by its plan.
+    pub async fn waiting_source_moves(&self, host: &str) -> Result<Vec<SourceTaskReference>> {
+        Ok(sqlx::query_as(
+            "SELECT * FROM source_task_references WHERE host = ? AND moving IS NOT NULL AND move_waits <> 0 ORDER BY id",
+        )
+        .bind(host)
+        .fetch_all(self.r())
+        .await?)
+    }
+
+    /// Leave move `move_id` of reference `id` to the follower of the old
+    /// host, which finishes or ends it when the host answers, and announce
+    /// the task so the follower acts.
+    pub async fn leave_move_to_host(&self, id: &str, move_id: &str) -> Result<()> {
+        sqlx::query("UPDATE source_task_references SET move_waits = 1 WHERE id = ? AND moving = ?")
             .bind(id)
             .bind(move_id)
             .execute(self.w())
             .await?;
+        self.publish(Change::TaskUpdated {
+            task: self.get_task(id).await?,
+            transition: None,
+        });
         Ok(())
     }
 
-    /// End every move that a daemon stop ended: such a move never finishes.
-    /// Its mark goes, and its draft is due for cancel.
+    /// End the moves that a daemon stop ended. The draft of a local move is
+    /// given up: such a move never finishes. A move of a source reference
+    /// keeps its mark and its draft, and waits for the follower of its old
+    /// host, which finishes or ends it by its plan.
     pub async fn end_unfinished_moves(&self) -> Result<()> {
         let mut tx = self.w().begin().await?;
-        sqlx::query("UPDATE source_task_references SET moving = NULL WHERE moving IS NOT NULL")
+        sqlx::query("UPDATE source_task_references SET move_waits = 1 WHERE moving IS NOT NULL")
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE revoked_task_copies SET deciding = 0 WHERE deciding <> 0")
+        sqlx::query("UPDATE revoked_task_copies SET deciding = 0 WHERE deciding <> 0 AND NOT EXISTS (SELECT 1 FROM source_task_references r WHERE r.id = revoked_task_copies.task_id AND r.moving = revoked_task_copies.move_id)")
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -217,7 +264,7 @@ impl Store {
         let reference =
             Self::marked_reference_in_tx(&mut tx, id, from_host, from_worker, &to.move_id).await?;
         let ts = now();
-        sqlx::query("UPDATE source_task_references SET host=?, worker_id=?, request=?, cache=?, stale=0, cancel_requested=0, retry_requested=0, dependency_failure=NULL, failure_operation_id=NULL, failure_revision=NULL, authorization_revision=NULL, progress_id=?, progress_at=?, updated_at=?, move_id=?, start_step=?, moving=NULL WHERE id=?")
+        sqlx::query("UPDATE source_task_references SET host=?, worker_id=?, request=?, cache=?, stale=0, cancel_requested=0, retry_requested=0, dependency_failure=NULL, failure_operation_id=NULL, failure_revision=NULL, authorization_revision=NULL, progress_id=?, progress_at=?, updated_at=?, move_id=?, start_step=?, moving=NULL, move_plan=NULL, move_waits=0 WHERE id=?")
             .bind(&to.host).bind(&to.worker_id).bind(&to.request).bind(&to.cache)
             .bind(new_id()).bind(&ts).bind(&ts).bind(&to.move_id).bind(&to.start_step)
             .bind(id).execute(&mut *tx).await?;

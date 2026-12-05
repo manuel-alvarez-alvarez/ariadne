@@ -358,6 +358,9 @@ pub struct TaskExecutionContext {
     pub authorized: bool,
     /// The source-authorized revision. It remains stable through task retries.
     pub authorized_revision: Option<i64>,
+    /// The move that made this copy, empty where no move made it (037).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub move_id: String,
 }
 
 /// Repeatable creation of a blocked worker draft. Use PATCH /v1/tasks/{id} to edit it.
@@ -406,6 +409,14 @@ pub struct RevokeRemoteTaskRequest {
     /// The move that made the copy, empty for a copy that no move made.
     #[serde(default)]
     pub move_id: String,
+    /// The move that revokes the copy. The same revoke again answers
+    /// `revoked`, so a source that lost the answer can ask again.
+    #[serde(default)]
+    pub by: String,
+    /// The copy's `updated_at` as the source last read it. A copy that
+    /// changed since, by an edit or a new status, is left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
     /// Cancel the copy also where it started. Without it, a copy that
     /// started or has a running agent is left as it is.
     #[serde(default)]
@@ -428,6 +439,8 @@ pub enum RevokeOutcome {
     Missing,
     /// The copy started, or its agent runs. It is left as it is.
     Running,
+    /// The copy changed since the source read it. It is left as it is.
+    Changed,
 }
 
 /// Answer of `POST /v1/remote-tasks/{id}/revoke`.
@@ -440,6 +453,10 @@ pub struct RevokeRemoteTaskResponse {
 #[serde(deny_unknown_fields)]
 pub struct AuthorizeRemoteTaskRequest {
     pub revision: i64,
+    /// The move that made the copy the source authorizes (037). A worker
+    /// refuses the authorization of another copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_id: Option<String>,
 }
 
 /// Explicit protocol negotiation, independent of application version.

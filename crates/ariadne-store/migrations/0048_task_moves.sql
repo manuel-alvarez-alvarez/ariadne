@@ -20,11 +20,25 @@ CREATE TABLE revoked_task_copies (
  deciding INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY (task_id, host, worker_id, move_id)
 );
--- The move that made a worker copy, '' where no move made it.
+-- The move that made a worker copy, '' where no move made it, and the move
+-- whose revoke cancelled it.
 ALTER TABLE remote_task_contexts ADD COLUMN move_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE remote_task_contexts ADD COLUMN revoked_by TEXT;
+-- Each copy that a source revoked on this worker, by the move that made it:
+-- a create of that copy that arrives late makes no copy.
+CREATE TABLE remote_task_revocations (
+ task_id TEXT NOT NULL,
+ move_id TEXT NOT NULL,
+ PRIMARY KEY (task_id, move_id)
+);
 -- On a source reference: the move that made its worker copy, the column a
--- moved copy starts on until it starts, and the move under way, which no
--- worker answer and no authorization may cross.
+-- moved copy starts on until it starts, the move under way, which no worker
+-- answer and no authorization may cross, and that move's plan, which lets
+-- the host's follower finish or end the move after a lost answer or a stop.
+-- `move_waits` is 1 once the move waits for the host: only then does the
+-- follower act on it, never while the move's own request runs.
 ALTER TABLE source_task_references ADD COLUMN move_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE source_task_references ADD COLUMN start_step TEXT;
 ALTER TABLE source_task_references ADD COLUMN moving TEXT;
+ALTER TABLE source_task_references ADD COLUMN move_plan TEXT;
+ALTER TABLE source_task_references ADD COLUMN move_waits INTEGER NOT NULL DEFAULT 0;

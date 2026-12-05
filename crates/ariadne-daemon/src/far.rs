@@ -1273,6 +1273,14 @@ impl Follower<'_> {
     /// Reconcile source references, including reservations whose create response was lost.
     async fn source_references(&self) -> Result<(), Unsent> {
         let store = &self.ctx.store;
+        let waits = match self.settle_moves(None).await {
+            Ok(waits) => waits,
+            Err(Unsent::Left) => return Err(Unsent::Left),
+            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                warn!(host = self.host, %reason, "cannot settle the moves that wait for the host");
+                true
+            }
+        };
         match self.revoked_copies().await {
             Ok(()) => {}
             Err(Unsent::Left) => return Err(Unsent::Left),
@@ -1281,9 +1289,17 @@ impl Follower<'_> {
                 warn!(host = self.host, %reason, "cannot cancel the copies of moved tasks");
             }
         }
+        // A move that still waits is tried again at the next pass.
+        let waits = || {
+            if waits {
+                Err(Unsent::Unanswered("a move waits for the host".into()))
+            } else {
+                Ok(())
+            }
+        };
         let references = store.source_task_references(self.host).await?;
         if references.is_empty() {
-            return Ok(());
+            return waits();
         }
         let protocol: ariadne_api::tasks::RemoteTaskProtocol = self
             .fenced(self.client.get_json("/v1/remote-tasks/protocol"))
@@ -1436,7 +1452,11 @@ impl Follower<'_> {
                 far = self
                     .fenced(self.client.post_json(
                         &format!("/v1/remote-tasks/{}/authorize", reference.id),
-                        &ariadne_api::tasks::AuthorizeRemoteTaskRequest { revision },
+                        &ariadne_api::tasks::AuthorizeRemoteTaskRequest {
+                            revision,
+                            move_id:
+                                (!reference.move_id.is_empty()).then(|| reference.move_id.clone()),
+                        },
                     ))
                     .await
                     .ok_or(Unsent::Left)??;
@@ -1446,13 +1466,63 @@ impl Follower<'_> {
                 store.remove_source_task_reference(&reference.id).await?;
             }
         }
-        Ok(())
+        waits()
     }
 
     /// Cancel each copy of a moved task that the worker of this host still
     /// holds (037). A copy that has ended there, or that the worker never
     /// made, is forgotten too. A host that now names another worker keeps
     /// the copies of the old one.
+    /// Finish or end each move that waits for this host (037): ask the old
+    /// worker again to revoke its copy, by the move, and settle the move by
+    /// the answer. `only` narrows it to one task. Answers whether a move still
+    /// waits.
+    pub(crate) async fn settle_moves(&self, only: Option<&str>) -> Result<bool, Unsent> {
+        use crate::http::moves::{Settled, revoke_for_move, settle};
+        let store = &self.ctx.store;
+        let moves: Vec<_> = store
+            .waiting_source_moves(self.host)
+            .await?
+            .into_iter()
+            .filter(|reference| only.is_none_or(|id| reference.id == id))
+            .collect();
+        if moves.is_empty() {
+            return Ok(false);
+        }
+        let protocol: ariadne_api::tasks::RemoteTaskProtocol = self
+            .fenced(self.client.get_json("/v1/remote-tasks/protocol"))
+            .await
+            .ok_or(Unsent::Left)??;
+        let mut waits = false;
+        for reference in moves {
+            // Another worker at this host cannot answer for the copy.
+            if reference.worker_id != protocol.daemon_id {
+                waits = true;
+                continue;
+            }
+            let revoke = self
+                .fenced(revoke_for_move(&self.client, &protocol, &reference))
+                .await
+                .ok_or(Unsent::Left)?;
+            match settle(store, &reference, revoke).await {
+                Ok(Settled::Moved { task, .. }) => {
+                    info!(host = self.host, task = %task.id, "finished a move that waited for the host");
+                    self.ctx.wake(&task.id);
+                }
+                Ok(Settled::Ended(reason)) => {
+                    info!(host = self.host, task = %reference.id, %reason, "ended a move that waited for the host");
+                    self.ctx.wake(&reference.id);
+                }
+                Ok(Settled::Pending) => waits = true,
+                Err(error) => {
+                    warn!(host = self.host, task = %reference.id, error = %error.body.error.message, "cannot settle a move");
+                    waits = true;
+                }
+            }
+        }
+        Ok(waits)
+    }
+
     pub(crate) async fn revoked_copies(&self) -> Result<(), Unsent> {
         let store = &self.ctx.store;
         let copies = store.revoked_task_copies(self.host).await?;
@@ -1561,6 +1631,8 @@ pub(crate) async fn revoke_copy(
                 &format!("/v1/remote-tasks/{}/revoke", copy.task_id),
                 &RevokeRemoteTaskRequest {
                     move_id: copy.move_id.clone(),
+                    by: String::new(),
+                    updated_at: None,
                     force,
                 },
             )

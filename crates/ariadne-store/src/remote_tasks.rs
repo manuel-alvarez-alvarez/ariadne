@@ -17,6 +17,9 @@ pub struct RemoteTaskContext {
     /// The move that made this copy, empty where no move made it (037).
     #[sqlx(default)]
     pub move_id: String,
+    /// The move whose revoke cancelled this copy.
+    #[sqlx(default)]
+    pub revoked_by: Option<String>,
 }
 
 pub struct NewRemoteTask {
@@ -55,6 +58,7 @@ pub enum RevokeOutcome {
     Newer,
     Missing,
     Running,
+    Changed,
 }
 
 const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, gate FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, gate FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
@@ -215,6 +219,7 @@ impl Store {
                 revision: 1,
                 authorized_revision: Some(1),
                 move_id: String::new(),
+                revoked_by: None,
             },
         };
         Ok(Goal {
@@ -289,6 +294,25 @@ impl Store {
     pub async fn create_remote_task(&self, mut new: NewRemoteTask) -> Result<(Task, bool)> {
         self.get_repository(&new.repo_id).await?;
         let mut tx = self.w().begin().await?;
+        // A copy that the source revoked before its create arrived is never
+        // made (037).
+        let generation = new
+            .moved
+            .as_ref()
+            .map(|m| m.id.as_str())
+            .unwrap_or_default();
+        if sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM remote_task_revocations WHERE task_id = ? AND move_id = ?)",
+        )
+        .bind(&new.id)
+        .bind(generation)
+        .fetch_one(&mut *tx)
+        .await?
+        {
+            return Err(StoreError::Conflict(
+                "the source revoked this copy of the task; it is not made".into(),
+            ));
+        }
         let prior: Option<RemoteTaskContext> =
             sqlx::query_as("SELECT * FROM remote_task_contexts WHERE task_id = ?")
                 .bind(&new.id)
@@ -436,14 +460,20 @@ impl Store {
         Ok((task, true))
     }
 
-    /// Revoke the copy of task `id` that move `move_id` made (037): the
-    /// source owns it no more. In one write the copy is cancelled, so it
-    /// never starts after this. A later copy of the task is left as it is,
-    /// and so, unless `force`, is a copy that started or has a running agent.
+    /// Revoke the copy of task `id` that move `move_id` made, for the move
+    /// `by` (037): the source owns it no more. In one write the copy is
+    /// cancelled, so it never starts after this. The same revoke again
+    /// answers `Revoked`. A copy of another move is left as it is, and so,
+    /// unless `force`, is a copy that started, has a running agent, or
+    /// changed since `updated_at`. Except for such a live copy, the copy of
+    /// `move_id` is recorded as revoked, also where it is not here, so a
+    /// create of it that arrives late makes no copy.
     pub async fn revoke_remote_task(
         &self,
         id: &str,
         move_id: &str,
+        by: &str,
+        updated_at: Option<&str>,
         force: bool,
     ) -> Result<RevokeOutcome> {
         let mut tx = self.w().begin().await?;
@@ -452,26 +482,44 @@ impl Store {
                 .bind(id)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let Some(ctx) = ctx else {
-            return Ok(RevokeOutcome::Missing);
+        let outcome = match &ctx {
+            None => Some(RevokeOutcome::Missing),
+            Some(ctx) if ctx.move_id != move_id => Some(RevokeOutcome::Newer),
+            Some(_) => None,
         };
-        if ctx.move_id != move_id {
-            return Ok(RevokeOutcome::Newer);
+        if let Some(outcome) = outcome {
+            Self::record_revocation_in_tx(&mut tx, id, move_id).await?;
+            tx.commit().await?;
+            return Ok(outcome);
         }
+        let ctx = ctx.expect("the copy is here");
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", id).await?;
-        match task.status() {
-            TaskStatus::Cancelled => return Ok(RevokeOutcome::Ended),
-            TaskStatus::Finished => return Ok(RevokeOutcome::Finished),
-            _ => {}
+        let ended = match task.status() {
+            TaskStatus::Cancelled if !by.is_empty() && ctx.revoked_by.as_deref() == Some(by) => {
+                Some(RevokeOutcome::Revoked)
+            }
+            TaskStatus::Cancelled => Some(RevokeOutcome::Ended),
+            TaskStatus::Finished => Some(RevokeOutcome::Finished),
+            _ => None,
+        };
+        if let Some(outcome) = ended {
+            Self::record_revocation_in_tx(&mut tx, id, move_id).await?;
+            tx.commit().await?;
+            return Ok(outcome);
         }
-        let live: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE task_id = ? AND status IN ('starting', 'running', 'idle'))",
-        )
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !force && (live || task.status() == TaskStatus::InProgress) {
-            return Ok(RevokeOutcome::Running);
+        if !force {
+            let live: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE task_id = ? AND status IN ('starting', 'running', 'idle'))",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if live || task.status() == TaskStatus::InProgress {
+                return Ok(RevokeOutcome::Running);
+            }
+            if updated_at.is_some_and(|at| at != task.updated_at) {
+                return Ok(RevokeOutcome::Changed);
+            }
         }
         let transition = Self::transition_in_tx(
             &mut tx,
@@ -482,6 +530,12 @@ impl Store {
             None,
         )
         .await?;
+        sqlx::query("UPDATE remote_task_contexts SET revoked_by = ? WHERE task_id = ?")
+            .bind((!by.is_empty()).then_some(by))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        Self::record_revocation_in_tx(&mut tx, id, move_id).await?;
         tx.commit().await?;
         self.publish(Change::TaskUpdated {
             task: self.get_task(id).await?,
@@ -490,7 +544,31 @@ impl Store {
         Ok(RevokeOutcome::Revoked)
     }
 
-    pub async fn authorize_remote_task(&self, id: &str, revision: i64) -> Result<Task> {
+    /// Record that the source revoked the copy of task `id` that move
+    /// `move_id` made: a create of that copy makes no copy after this.
+    async fn record_revocation_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        id: &str,
+        move_id: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO remote_task_revocations (task_id, move_id) VALUES (?, ?)",
+        )
+        .bind(id)
+        .bind(move_id)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Authorize revision `revision` of the copy of task `id`. Where the
+    /// source names `move_id`, only the copy that move made gets it (037).
+    pub async fn authorize_remote_task(
+        &self,
+        id: &str,
+        revision: i64,
+        move_id: Option<&str>,
+    ) -> Result<Task> {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", id).await?;
         let ctx: RemoteTaskContext =
@@ -502,6 +580,11 @@ impl Store {
         if task.status() == TaskStatus::Cancelled {
             return Err(StoreError::Conflict(
                 "a cancelled task cannot receive authorization".into(),
+            ));
+        }
+        if move_id.is_some_and(|move_id| move_id != ctx.move_id) {
+            return Err(StoreError::Conflict(
+                "the authorization names another copy of the task".into(),
             ));
         }
         if ctx.authorized_revision == Some(revision) {

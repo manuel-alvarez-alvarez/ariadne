@@ -4094,6 +4094,11 @@ export interface components {
             section: string;
         };
         AuthorizeRemoteTaskRequest: {
+            /**
+             * @description The move that made the copy the source authorizes (037). A worker
+             *     refuses the authorization of another copy.
+             */
+            move_id?: string | null;
             /** Format: int64 */
             revision: number;
         };
@@ -6272,12 +6277,17 @@ export interface components {
          * @description What a revoke did to the copy.
          * @enum {string}
          */
-        RevokeOutcome: "revoked" | "ended" | "finished" | "newer" | "missing" | "running";
+        RevokeOutcome: "revoked" | "ended" | "finished" | "newer" | "missing" | "running" | "changed";
         /**
          * @description Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns
          *     the copy that move `move_id` made (037).
          */
         RevokeRemoteTaskRequest: {
+            /**
+             * @description The move that revokes the copy. The same revoke again answers
+             *     `revoked`, so a source that lost the answer can ask again.
+             */
+            by?: string;
             /**
              * @description Cancel the copy also where it started. Without it, a copy that
              *     started or has a running agent is left as it is.
@@ -6285,6 +6295,11 @@ export interface components {
             force?: boolean;
             /** @description The move that made the copy, empty for a copy that no move made. */
             move_id?: string;
+            /**
+             * @description The copy's `updated_at` as the source last read it. A copy that
+             *     changed since, by an edit or a new status, is left as it is.
+             */
+            updated_at?: string | null;
         };
         /** @description Answer of `POST /v1/remote-tasks/{id}/revoke`. */
         RevokeRemoteTaskResponse: {
@@ -6957,6 +6972,8 @@ export interface components {
             authorized_revision?: number | null;
             /** @description Persistent daemon ID of the worker that owns execution. */
             execution_owner: string;
+            /** @description The move that made this copy, empty where no move made it (037). */
+            move_id?: string;
             /**
              * Format: int64
              * @description Draft edits advance this revision. Authorization must name this revision.

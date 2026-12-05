@@ -643,6 +643,15 @@ impl Follower<'_> {
                 return Ok(());
             }
         };
+        match self.settle_moves(None).await {
+            Ok(false) => {}
+            Ok(true) => again.push(Target::All),
+            Err(Unsent::Left) => return Err(Left),
+            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                warn!(host = self.host, %reason, "cannot settle the moves that wait for the host");
+                again.push(Target::All);
+            }
+        }
         match self.revoked_copies().await {
             Ok(()) => {}
             Err(Unsent::Left) => return Err(Left),
@@ -701,6 +710,18 @@ impl Follower<'_> {
         let store = &self.ctx.store;
         let retry = |again: &mut Again| again.push(Target::Only(id.to_string()));
         match store.source_task_reference(id).await {
+            // A move that waits for this host is settled first (037).
+            Ok(Some(reference)) if reference.host == self.host && reference.move_waits != 0 => {
+                match self.settle_moves(Some(id)).await {
+                    Ok(false) => {}
+                    Ok(true) => retry(again),
+                    Err(Unsent::Left) => return Err(Left),
+                    Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                        warn!(host = self.host, task = id, %reason, "cannot settle a move");
+                        retry(again);
+                    }
+                }
+            }
             Ok(Some(reference)) if reference.host == self.host => {
                 self.act_on_reference(&reference, again).await?;
             }
@@ -1157,7 +1178,10 @@ impl Follower<'_> {
             let sent = self
                 .fenced(self.client.post_json(
                     &path("authorize"),
-                    &ariadne_api::tasks::AuthorizeRemoteTaskRequest { revision },
+                    &ariadne_api::tasks::AuthorizeRemoteTaskRequest {
+                        revision,
+                        move_id: (!reference.move_id.is_empty()).then(|| reference.move_id.clone()),
+                    },
                 ))
                 .await;
             Some(self.answer_of(id, sent).await?)
