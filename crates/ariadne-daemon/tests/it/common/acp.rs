@@ -282,7 +282,7 @@ impl StubAcpAgent {
 /// A pnpm global shim script whose comment names `package_path` and whose
 /// body execs the compiled `acp-stub` binary directly.
 fn pnpm_launcher(package_path: &str) -> String {
-    let stub_bin = env!("CARGO_BIN_EXE_acp-stub");
+    let stub_bin = env!("CARGO_BIN_EXE_acp-stub").replace('\'', "'\"'\"'");
     format!(
         "#!/bin/sh\n\
          # .pnpm/{package_path}\n\
