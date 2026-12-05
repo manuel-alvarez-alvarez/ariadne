@@ -215,6 +215,14 @@ pub(super) async fn revoke(
     use ariadne_api::tasks::RevokeOutcome as Api;
     use ariadne_store::RevokeOutcome as Store;
     source_only(&headers)?;
+    let worker_id = state.store.daemon_id().await?;
+    if let Some(expected) = &req.worker_id
+        && *expected != worker_id
+    {
+        return Err(ApiError::conflict(format!(
+            "this is worker {worker_id}, not worker {expected}; its copy is not here"
+        )));
+    }
     let outcome = state
         .store
         .revoke_remote_task(
@@ -238,6 +246,7 @@ pub(super) async fn revoke(
             Store::Running => Api::Running,
             Store::Changed => Api::Changed,
         },
+        worker_id,
     }))
 }
 

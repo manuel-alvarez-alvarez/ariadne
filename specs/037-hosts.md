@@ -1202,8 +1202,10 @@ picker, the Hosts screen and one stream per host — is spec
      reference as moving, with the move's plan, and reads its authorization state as the
      mark finds it. While marked, no worker answer is cached on it, no authorization is
      claimed for it, and its controls answer `409`. Then the old worker revokes its copy with
-     `POST /v1/remote-tasks/{id}/revoke`. The revoke names the move id of the copy, the move
-     that revokes it, and the copy's `updated_at` as the source read it. In one write the
+     `POST /v1/remote-tasks/{id}/revoke`. The revoke names the worker's daemon ID, the move
+     id of the copy, the move that revokes it, and the copy's `updated_at` as the source read
+     it. Another worker behind the endpoint answers `409`, and the source takes an answer
+     only from the worker it named. In one write the
      worker cancels the copy, so the copy never starts after this, and the same revoke again
      answers the same. The worker leaves the copy as it is, and the move is refused, where the
      copy started, has a running agent, ended, or changed since that `updated_at`.
@@ -1214,8 +1216,10 @@ picker, the Hosts screen and one stream per host — is spec
      - A copy with none cannot start, so a move off a worker that does not answer records the
        copy as revoked. The host's follower revokes it when the host is `ready` again (rule
        100), where the host still names that worker, and ends it also where it started. A
-       worker without `task-moves-v1` that answers `404` keeps the record, and each pass of
-       the follower cancels again.
+       worker without `task-moves-v1` that answers `404` keeps the record.
+     - Each record of a copy to revoke wakes the followers of the hosts when it is due. A
+       follower whose revoke fails, or whose record stays, tries again after `far_retry`, on
+       a link that stays open too.
      - A revoke that went out and got no answer leaves the move waiting, whatever the copy's
        authorization: the move answers `502`, and the task keeps its mark. The follower of the old host asks again when the
        host answers, and finishes or ends the move by the answer. A move of a source reference
@@ -1294,6 +1298,8 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_lost_revoke_answer_waits_also_for_a_copy_with_no_authorization`,
   `::a_lost_changed_answer_ends_the_move_and_keeps_the_change`,
   `::an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold`,
+  `::a_revoke_for_another_worker_is_refused`,
+  `::a_draft_is_revoked_when_its_first_cleanup_fails`,
   `crates/ariadne-store/tests/store.rs::a_revoked_copy_of_a_moved_task_never_gets_authorization`.
 - Rule 140: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
   `::a_far_task_moves_to_another_far_host`, `::an_edit_during_the_move_refuses_the_move`,

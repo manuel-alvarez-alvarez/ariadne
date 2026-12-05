@@ -652,14 +652,7 @@ impl Follower<'_> {
                 again.push(Target::All);
             }
         }
-        match self.revoked_copies().await {
-            Ok(()) => {}
-            Err(Unsent::Left) => return Err(Left),
-            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
-                warn!(host = self.host, %reason, "cannot cancel the copies of moved tasks");
-                again.push(Target::All);
-            }
-        }
+        self.revoke_copies(again).await?;
         for task in tasks {
             self.act_on_far_task(&task, again).await?;
         }
@@ -676,8 +669,26 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// Act on each source reference of this host that still has a request.
+    /// Revoke the copies that the source does not own on this host (037).
+    /// A record that stays is tried again after `far_retry`.
+    async fn revoke_copies(&self, again: &mut Again) -> Result<(), Left> {
+        match self.revoked_copies().await {
+            Ok(false) => {}
+            Ok(true) => again.push(Target::Reserved),
+            Err(Unsent::Left) => return Err(Left),
+            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                warn!(host = self.host, %reason, "cannot cancel the copies of moved tasks");
+                again.push(Target::Reserved);
+            }
+        }
+        Ok(())
+    }
+
+    /// Act on each source reference of this host that still has a request,
+    /// and revoke the copies that the source does not own here: a recorded
+    /// copy wakes this act (037).
     async fn act_on_reserved(&self, again: &mut Again) -> Result<(), Left> {
+        self.revoke_copies(again).await?;
         let Ok(references) = self.ctx.store.source_task_references(self.host).await else {
             again.push(Target::Reserved);
             return Ok(());

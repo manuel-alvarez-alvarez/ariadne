@@ -1038,6 +1038,19 @@ async fn an_older_worker_keeps_the_record_of_a_copy_it_does_not_hold() {
     let kept = p.local.store.revoked_task_copies("far").await.unwrap();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].task_id, mover.id);
+    // The copy turns up later, as a create that arrives late makes it: a
+    // later pass cancels it, on a link that stays open.
+    p.front.absent.lock().unwrap().clear();
+    until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
+    eventually(TIMEOUT, "the record goes", async || {
+        p.local
+            .store
+            .revoked_task_copies("far")
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
 }
 
 /// A copy that an abandoned move left on a worker is revoked before the next
@@ -1107,4 +1120,56 @@ async fn an_abandoned_draft_is_revoked_before_a_draft_under_another_name() {
             .move_id,
         current
     );
+}
+
+/// A revoke names the worker it is for: another worker behind the endpoint
+/// refuses it and keeps its copies.
+#[tokio::test]
+async fn a_revoke_for_another_worker_is_refused() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Named worker", json!({"host": "far"})).await;
+
+    let error = p
+        .far
+        .error(
+            post_json(
+                &format!("/v1/remote-tasks/{}/revoke", mover.id),
+                json!({"move_id": "", "force": true, "worker_id": "another-worker"}),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await;
+
+    assert!(
+        error.error.message.contains("not worker another-worker"),
+        "{}",
+        error.error.message
+    );
+    assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Pending);
+}
+
+/// A draft whose answer is lost, and whose first cleanup fails, is revoked
+/// later on a link that stays open: the record wakes the follower, and the
+/// follower tries again.
+#[tokio::test]
+async fn a_draft_is_revoked_when_its_first_cleanup_fails() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Cleanup", json!({"host": LOCAL_HOST})).await;
+    p.front.lose_next("create remote task");
+    p.front.refuse.lock().unwrap().push("revoke task");
+
+    let (status, _) = p.local.send(move_to(&mover.id, Some("far"))).await;
+
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(task(&p.local, &mover.id).await.host, LOCAL_HOST);
+    until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
+    eventually(TIMEOUT, "the draft record goes", async || {
+        p.local
+            .store
+            .revoked_task_copies("far")
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
 }

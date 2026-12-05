@@ -34,7 +34,7 @@ use super::caller::{call_ctx, ensure_task_scope};
 use super::convert::task_dto_of;
 use super::error::{ApiError, ApiResult, Json};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
-use crate::far::{revoke_copy, takes_moves};
+use crate::far::{CopyRevoke, revoke_copy, takes_moves};
 
 /// Move a task that has no running agent to another host.
 #[utoipa::path(post, path = "/v1/tasks/{id}/move", tag = "tasks",
@@ -482,10 +482,17 @@ async fn send(
     // then makes no copy, and cannot displace the new draft.
     for copy in state.store.revoked_copies_of_task(id).await? {
         if copy.worker_id == protocol.daemon_id {
-            revoke_copy(&client, true, &copy, true)
+            match revoke_copy(&client, true, &copy, true)
                 .await
-                .map_err(|e| far_error(host, e))?;
-            state.store.remove_revoked_task_copy(&copy).await?;
+                .map_err(|e| far_error(host, e))?
+            {
+                CopyRevoke::Done(_) => state.store.remove_revoked_task_copy(&copy).await?,
+                CopyRevoke::Keep => {
+                    return Err(ApiError::conflict(format!(
+                        "host {host} did not revoke an earlier copy of the task; try again"
+                    )));
+                }
+            }
         }
     }
     let copy = RevokedTaskCopy::new(id, host, &protocol.daemon_id, &start.move_id);
@@ -822,12 +829,18 @@ pub(crate) async fn revoke_for_move(
                 by: reference.moving.clone().unwrap_or_default(),
                 updated_at: cached.map(|task| task.updated_at),
                 force: false,
+                worker_id: Some(reference.worker_id.clone()),
             },
         )
-        .await
-        .map(|answer| answer.outcome);
+        .await;
     match answer {
-        Ok(outcome) => Revoke::Answered(outcome),
+        // Only the worker that holds the copy answers for it.
+        Ok(answer) if answer.worker_id == reference.worker_id => Revoke::Answered(answer.outcome),
+        Ok(answer) => Revoke::Refused(format!(
+            "host {} answered as worker {}, not as the worker of the task; move the task when \
+             its worker answers",
+            reference.host, answer.worker_id
+        )),
         Err(ariadne_client::ClientError::Api {
             status, message, ..
         }) if status.is_client_error() => Revoke::Refused(format!(
@@ -918,8 +931,9 @@ async fn revoke_now(
     moves: bool,
     copy: &RevokedTaskCopy,
 ) -> anyhow::Result<()> {
-    revoke_copy(client, moves, copy, true).await?;
-    state.store.remove_revoked_task_copy(copy).await?;
+    if let CopyRevoke::Done(_) = revoke_copy(client, moves, copy, true).await? {
+        state.store.remove_revoked_task_copy(copy).await?;
+    }
     Ok(())
 }
 

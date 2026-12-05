@@ -6300,10 +6300,17 @@ export interface components {
              *     changed since, by an edit or a new status, is left as it is.
              */
             updated_at?: string | null;
+            /**
+             * @description The daemon ID of the worker the source revokes the copy on. Another
+             *     worker behind the same endpoint refuses the revoke with `409`.
+             */
+            worker_id?: string | null;
         };
         /** @description Answer of `POST /v1/remote-tasks/{id}/revoke`. */
         RevokeRemoteTaskResponse: {
             outcome: components["schemas"]["RevokeOutcome"];
+            /** @description The daemon ID of the worker that answered. */
+            worker_id?: string;
         };
         RouteRequest: {
             incident_id?: string | null;

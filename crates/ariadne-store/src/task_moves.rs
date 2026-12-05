@@ -273,6 +273,7 @@ impl Store {
         }
         Self::forget_copy_in_tx(&mut tx, id, &to.host, &to.worker_id, &to.move_id).await?;
         tx.commit().await?;
+        self.publish_revoked(revoked);
         self.publish_move(id).await
     }
 
@@ -329,7 +330,16 @@ impl Store {
         }
         Self::restore_dependency_links_in_tx(&mut tx, &links).await?;
         tx.commit().await?;
+        self.publish_revoked(revoked);
         self.publish_move(id).await
+    }
+
+    /// Wake the followers of the hosts where a swap recorded the old copy as
+    /// revoked: the follower of its host revokes it.
+    fn publish_revoked(&self, revoked: bool) {
+        if !revoked {
+            self.publish(Change::AttentionChanged);
+        }
     }
 
     /// Record the draft that a move sends, before it sends it. It is not
@@ -342,11 +352,13 @@ impl Store {
         Ok(())
     }
 
-    /// The move that sent `copy` did not finish: the draft is due for cancel.
+    /// The move that sent `copy` did not finish: the draft is due for cancel,
+    /// and the followers of the hosts are woken to revoke it.
     pub async fn abandon_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
         sqlx::query("UPDATE revoked_task_copies SET deciding = 0 WHERE task_id = ? AND host = ? AND worker_id = ? AND move_id = ?")
             .bind(&copy.task_id).bind(&copy.host).bind(&copy.worker_id).bind(&copy.move_id)
             .execute(self.w()).await?;
+        self.publish(Change::AttentionChanged);
         Ok(())
     }
 

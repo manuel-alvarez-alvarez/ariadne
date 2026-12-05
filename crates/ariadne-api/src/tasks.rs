@@ -421,6 +421,10 @@ pub struct RevokeRemoteTaskRequest {
     /// started or has a running agent is left as it is.
     #[serde(default)]
     pub force: bool,
+    /// The daemon ID of the worker the source revokes the copy on. Another
+    /// worker behind the same endpoint refuses the revoke with `409`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
 }
 
 /// What a revoke did to the copy.
@@ -447,6 +451,9 @@ pub enum RevokeOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RevokeRemoteTaskResponse {
     pub outcome: RevokeOutcome,
+    /// The daemon ID of the worker that answered.
+    #[serde(default)]
+    pub worker_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

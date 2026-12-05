@@ -1281,18 +1281,22 @@ impl Follower<'_> {
                 true
             }
         };
-        match self.revoked_copies().await {
-            Ok(()) => {}
+        let kept = match self.revoked_copies().await {
+            Ok(kept) => kept,
             Err(Unsent::Left) => return Err(Unsent::Left),
             // Tried again at the next pass; the references go on meanwhile.
             Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
                 warn!(host = self.host, %reason, "cannot cancel the copies of moved tasks");
+                true
             }
-        }
-        // A move that still waits is tried again at the next pass.
+        };
+        // A move that still waits, or a copy still to revoke, is tried again
+        // at the next pass.
         let waits = || {
-            if waits {
-                Err(Unsent::Unanswered("a move waits for the host".into()))
+            if waits || kept {
+                Err(Unsent::Unanswered(
+                    "a move or a revoke waits for the host".into(),
+                ))
             } else {
                 Ok(())
             }
@@ -1523,40 +1527,41 @@ impl Follower<'_> {
         Ok(waits)
     }
 
-    pub(crate) async fn revoked_copies(&self) -> Result<(), Unsent> {
+    /// Revoke each copy that the source does not own and that the worker of
+    /// this host still holds (037). Answers whether a record stays, for the
+    /// next pass to try again.
+    pub(crate) async fn revoked_copies(&self) -> Result<bool, Unsent> {
         let store = &self.ctx.store;
         let copies = store.revoked_task_copies(self.host).await?;
         if copies.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let protocol: ariadne_api::tasks::RemoteTaskProtocol = self
             .fenced(self.client.get_json("/v1/remote-tasks/protocol"))
             .await
             .ok_or(Unsent::Left)??;
         let moves = takes_moves(&protocol);
+        let mut kept = false;
         for copy in copies {
             if copy.worker_id != protocol.daemon_id {
+                kept = true;
                 continue;
             }
             // The source owns the copy no more: it is cancelled even where
             // it started.
-            let outcome = self
+            match self
                 .fenced(revoke_copy(&self.client, moves, &copy, true))
                 .await
-                .ok_or(Unsent::Left)??;
-            // An older worker records no revoke of a copy it does not hold:
-            // a create that arrives late could still make it. The record
-            // stays, and each pass cancels again.
-            if !moves
-                && copy.move_id.is_empty()
-                && outcome == ariadne_api::tasks::RevokeOutcome::Missing
+                .ok_or(Unsent::Left)??
             {
-                continue;
+                CopyRevoke::Done(outcome) => {
+                    store.remove_revoked_task_copy(&copy).await?;
+                    info!(host = self.host, task = %copy.task_id, ?outcome, "revoked the copy of a moved task");
+                }
+                CopyRevoke::Keep => kept = true,
             }
-            store.remove_revoked_task_copy(&copy).await?;
-            info!(host = self.host, task = %copy.task_id, ?outcome, "revoked the copy of a moved task");
         }
-        Ok(())
+        Ok(kept)
     }
 
     async fn cache_reference(
@@ -1623,19 +1628,29 @@ pub(crate) fn takes_moves(protocol: &ariadne_api::tasks::RemoteTaskProtocol) -> 
         .any(|c| c == ariadne_api::tasks::TASK_MOVES)
 }
 
-/// Revoke `copy` on its worker through `client` (037). A worker that `moves`
-/// revokes the copy that the copy's move made, and no later one. An older
-/// worker never got a moved copy, so its cancel can reach only the copy of
-/// the create: it gets the plain cancel, which ends a started copy too.
+/// What a revoke of a recorded copy came to.
+pub(crate) enum CopyRevoke {
+    /// The worker of the copy answered: the record can go.
+    Done(ariadne_api::tasks::RevokeOutcome),
+    /// The record stays: another worker answered at the endpoint, or an
+    /// older worker holds no copy now but could still get the create of it.
+    Keep,
+}
+
+/// Revoke `copy` on its worker through `client` (037). The revoke names the
+/// worker, and a worker that `moves` revokes only the copy that the copy's
+/// move made, and records the revoke. An older worker never got a moved
+/// copy, so its cancel can reach only the copy of the create: it gets the
+/// plain cancel, which ends a started copy too.
 pub(crate) async fn revoke_copy(
     client: &Client,
     moves: bool,
     copy: &ariadne_store::RevokedTaskCopy,
     force: bool,
-) -> Result<ariadne_api::tasks::RevokeOutcome, ClientError> {
+) -> Result<CopyRevoke, ClientError> {
     use ariadne_api::tasks::{RevokeOutcome, RevokeRemoteTaskRequest, RevokeRemoteTaskResponse};
     if moves {
-        let answer: RevokeRemoteTaskResponse = client
+        let answer: Result<RevokeRemoteTaskResponse, _> = client
             .post_json(
                 &format!("/v1/remote-tasks/{}/revoke", copy.task_id),
                 &RevokeRemoteTaskRequest {
@@ -1643,24 +1658,36 @@ pub(crate) async fn revoke_copy(
                     by: String::new(),
                     updated_at: None,
                     force,
+                    worker_id: Some(copy.worker_id.clone()),
                 },
             )
-            .await?;
-        return Ok(answer.outcome);
+            .await;
+        return match answer {
+            Ok(answer) if answer.worker_id == copy.worker_id => {
+                Ok(CopyRevoke::Done(answer.outcome))
+            }
+            Ok(_) => Ok(CopyRevoke::Keep),
+            Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
+                Ok(CopyRevoke::Keep)
+            }
+            Err(error) => Err(error),
+        };
     }
     if !copy.move_id.is_empty() {
-        return Ok(RevokeOutcome::Missing);
+        return Ok(CopyRevoke::Done(RevokeOutcome::Missing));
     }
     match client
         .post_empty::<TaskDto>(&format!("/v1/tasks/{}/cancel", copy.task_id))
         .await
     {
-        Ok(_) => Ok(RevokeOutcome::Revoked),
+        Ok(_) => Ok(CopyRevoke::Done(RevokeOutcome::Revoked)),
         Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
-            Ok(RevokeOutcome::Ended)
+            Ok(CopyRevoke::Done(RevokeOutcome::Ended))
         }
+        // An older worker records no revoke of a copy it does not hold: a
+        // create that arrives late could still make it.
         Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {
-            Ok(RevokeOutcome::Missing)
+            Ok(CopyRevoke::Keep)
         }
         Err(error) => Err(error),
     }

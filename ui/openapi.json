@@ -14075,6 +14075,13 @@
               "null"
             ],
             "description": "The copy's `updated_at` as the source last read it. A copy that\nchanged since, by an edit or a new status, is left as it is."
+          },
+          "worker_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The daemon ID of the worker the source revokes the copy on. Another\nworker behind the same endpoint refuses the revoke with `409`."
           }
         },
         "additionalProperties": false
@@ -14088,6 +14095,10 @@
         "properties": {
           "outcome": {
             "$ref": "#/components/schemas/RevokeOutcome"
+          },
+          "worker_id": {
+            "type": "string",
+            "description": "The daemon ID of the worker that answered."
           }
         }
       },
