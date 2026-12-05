@@ -262,9 +262,9 @@ the watchdog acts only on its own daemon (rule 51).
       `watchdog` with the incident id.
 
     Each change that adds or removes this item publishes `attention_changed`.
-    Before task 10 builds the Watchdog page, the desktop shows the summary,
-    the required action and Dismiss for a watchdog target. It shows no
-    navigation link or Open action for that target.
+    The desktop shows the summary, the required action and Dismiss for a
+    watchdog target. Its link opens the Watchdog page on the host of the
+    item, with the incident open (rule 104).
 
     The item goes when the row closes. The producer also raises the items
     of rules 66, 67, 68 and 69.
@@ -955,8 +955,8 @@ Every test below exists (specs/AGENTS.md). Each group belongs to one build task.
 - Rules 15 to 17: `watchdog.rs::an_incident_past_its_deadline_becomes_a_watchdog_item`,
   `::with_no_watchdog_session_each_incident_becomes_an_item_at_its_limit`
   and `::the_item_targets_the_subject_or_the_watchdog_page`.
-- Rule 17, the desktop fallback: `attention-watchdog.test.tsx::keeps a watchdog row readable and dismissible without an Open action (expanded=%s)`.
-  `attention-alerts.test.tsx::announces a watchdog item without an Open action` also proves that the toast has no Open action.
+- Rule 17, the desktop item: `attention-watchdog.test.tsx::opens a watchdog incident and keeps it dismissible (expanded=%s)`.
+  `attention-alerts.test.tsx::opens a watchdog item from its alert` proves that the alert opens the Watchdog page.
 - Rule 18: `watchdog.rs::a_failed_forge_fetch_records_an_incident_that_a_good_fetch_ends`.
 - Rules 19 and 20: `watchdog.rs::the_notes_take_the_user_and_refuse_another_session`,
   `::notes_over_the_size_limit_are_refused` and `::the_user_reads_and_clears_the_mutes`.
