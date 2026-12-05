@@ -9,13 +9,14 @@ use serde_json::json;
 use ariadne_api::goals::GoalDto;
 use ariadne_api::stream::EventStreamQuery;
 use ariadne_api::tasks::{
-    AgentAssignment, CreateStandaloneTaskRequest, CreateTaskRequest, LOCAL_HOST, TaskDto,
-    TaskListQuery, TaskTransitionDto,
+    AgentAssignment, CreateStandaloneTaskRequest, CreateTaskRequest, LOCAL_HOST, MoveTaskRequest,
+    TaskDto, TaskListQuery, TaskTransitionDto,
 };
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_api::workflows::WorkflowStepDto;
-use ariadne_client::{Client, SseEvent};
+use ariadne_client::{Client, ClientError, SseEvent};
 use ariadne_core::TaskStatus;
+use http::StatusCode;
 
 use super::follow;
 use super::resolve::{self, Kind};
@@ -248,6 +249,20 @@ pub(crate) enum TaskCommand {
         #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::retryable_task_ids))]
         id: String,
     },
+    /// Move a task with no running agent to another host
+    ///
+    /// The task keeps its id, branch, agents and dependencies; its column
+    /// starts afresh on the new host. With `--to`, the task goes to that host
+    /// (`local` or a ready host of `ariadne host ls`); left out, the daemon
+    /// picks the best eligible host. Prints the task id and its new host.
+    Move {
+        /// Task id
+        #[arg(add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        id: String,
+        /// Host to move the task to; left out, the daemon picks one
+        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::target_host_names))]
+        to: Option<String>,
+    },
     /// Show the diff of the task branch against its base
     Diff {
         /// Task id
@@ -449,6 +464,27 @@ pub(crate) async fn run(
             let t: TaskDto = client.post_empty(&format!("/v1/tasks/{id}/retry")).await?;
             print_status(&t, format)?;
         }
+        TaskCommand::Move { id, to } => {
+            let id = resolve::id(client, Kind::Task, &id).await?;
+            let t: TaskDto = client
+                .post_json(
+                    &format!("/v1/tasks/{id}/move"),
+                    &MoveTaskRequest { host: to },
+                )
+                .await
+                .map_err(move_refusal)?;
+            print(format, &t, || {
+                if view().quiet {
+                    outln!("{}", t.id)
+                } else {
+                    outln!(
+                        "{} {}",
+                        ok_id_line(view().color, view().quiet, "moved", &t.id),
+                        t.host
+                    )
+                }
+            })?;
+        }
         TaskCommand::Diff { id } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
             let diff = client.get_text(&format!("/v1/tasks/{id}/diff")).await?;
@@ -555,6 +591,29 @@ fn standalone_request(
         agents,
         host: host.filter(|h| *h != "local").map(str::to_owned),
     })
+}
+
+/// The refusal of a move, as the daemon sent it. A `move_pending` answer
+/// says the move finishes by itself, so the line says so before the reason.
+/// The exit code and the JSON envelope stay the daemon's own.
+fn move_refusal(error: ClientError) -> anyhow::Error {
+    match error {
+        ClientError::Api {
+            status: StatusCode::CONFLICT,
+            code,
+            message,
+            details,
+        } if code == "move_pending" => ClientError::Api {
+            status: StatusCode::CONFLICT,
+            code,
+            message: format!(
+                "the move is pending; it finishes by itself when the old host answers: {message}"
+            ),
+            details,
+        }
+        .into(),
+        other => other.into(),
+    }
 }
 
 fn task_path(id: &str) -> String {

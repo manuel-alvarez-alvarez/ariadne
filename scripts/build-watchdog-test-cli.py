@@ -8,7 +8,7 @@ import sys
 
 def main():
     result = subprocess.run(
-        [os.environ.get("CARGO", "cargo"), "build", "--locked", "-p", "ariadne-cli",
+        [os.environ.get("CARGO", "cargo"), "build", "--locked", "--workspace",
          "--bin", "ariadne", "--message-format=json"],
         capture_output=True, text=True, timeout=600,
     )
