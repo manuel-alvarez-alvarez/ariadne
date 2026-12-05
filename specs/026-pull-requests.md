@@ -223,10 +223,11 @@ request ([006](006-prompts-and-simplified-technical-english.md) rule 5).
     Comments and replies accept only the request's own sessions. Other sessions receive 403.
 17a. A repository's `auto_merge` setting defaults to false, including existing repositories.
      HTTP repository create, read and update, CLI `--auto-merge`, and Desktop expose it.
-     For an open GitHub task request in a `request-merged` column whose head checks have all passed,
+     For an open GitHub task request in a `request-merged` column whose head has no failed check,
      an enabled setting makes the daemon request `enablePullRequestAutoMerge` once with `SQUASH` and the request title as `commitHeadline`.
      A durable claim prevents repeated attempts, including after a restart.
      A request title outside the commit conventions (root `AGENTS.md`) is refused before GitHub is asked.
+     The call carries `expectedHeadOid`, the head read: GitHub holds the merge for the base branch's required checks.
      A refusal records a task error event and leaves the human merge path unchanged.
      A disabled setting or another forge makes no request. Rules 18–19 still finish merged tasks.
 
@@ -378,7 +379,7 @@ A session with a `pull_request_id` shows the request's title and a link to its U
 
 - Auto-merge defaults and updates: `store.rs::repository_auto_merge_defaults_off_and_round_trips`.
 - GitHub mutation confirmation and the title rule: `workflow_pull_request::github_accepts_auto_merge_only_with_a_confirmed_mutation`.
-- Armed once every check of the head passed: `workflow_pull_request::auto_merge_arms_a_head_whose_checks_all_passed`.
+- Armed once, on its head, with no failed check: `workflow_pull_request::auto_merge_arms_a_head_with_no_failed_check`.
 - Attempt persistence and cleanup: `store.rs::auto_merge_attempts_survive_reopen_and_end_with_the_request`.
 - Opt-in, squash, title, refusal and one attempt: `workflow_pull_request::auto_merge_refusal_is_visible_and_does_not_repeat`.
 

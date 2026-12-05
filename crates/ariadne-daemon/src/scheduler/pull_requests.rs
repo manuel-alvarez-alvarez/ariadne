@@ -252,7 +252,7 @@ impl super::Scheduler {
         self.keep_pass(&pull, tick_now).await
     }
 
-    /// Arm GitHub auto-merge once on an open request whose checks all passed.
+    /// Arm GitHub auto-merge once on an open request with no failed check.
     async fn enable_task_auto_merge(
         &self,
         row: &ariadne_store::PullRequestRow,
@@ -263,10 +263,10 @@ impl super::Scheduler {
         let Some(read) = self.launcher.live.get(&row.id) else {
             return Ok(());
         };
-        // GitHub waits only for the checks the base branch requires: arm it
-        // once every check of the head has passed, so none can be pending or
-        // failing when it merges.
-        if read.pull.state != "open" || read.pull.checks != "success" {
+        // A failed head is not armed. Any other head is: GitHub then waits
+        // for the checks the base branch requires, and the head it was
+        // armed on is the one that passed them (`expectedHeadOid`).
+        if read.pull.state != "open" || read.pull.checks == "failure" {
             return Ok(());
         }
         let task = self.store.get_task(task_id).await?;

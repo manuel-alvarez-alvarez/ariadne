@@ -866,9 +866,9 @@ async fn github_accepts_auto_merge_only_with_a_confirmed_mutation() {
     );
 }
 
-/// A head whose checks have not all passed is not armed; a passing head is.
+/// A head with no failed check is armed, once, on its own head.
 #[tokio::test]
-async fn auto_merge_arms_a_head_whose_checks_all_passed() {
+async fn auto_merge_arms_a_head_with_no_failed_check() {
     let RequestColumn {
         h, forge, task, id, ..
     } = request_column(false, false).await;
