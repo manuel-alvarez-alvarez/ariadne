@@ -193,6 +193,19 @@ impl Store {
         if !enabled {
             return Ok(None);
         }
+        let mut closed = Vec::<WatchdogIncident>::new();
+        if kind == "log" {
+            let muted: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM watchdog_mutes WHERE location=?)")
+                    .bind(subject["id"].as_str().unwrap_or_default())
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if muted {
+                return Ok(None);
+            }
+            closed = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='cause_ended' WHERE kind='log' AND state != 'closed' AND julianday(COALESCE(told_at,with_user_at),'+1 hour') <= julianday(?) RETURNING *")
+                .bind(crate::now()).bind(crate::now()).fetch_all(&mut *tx).await?;
+        }
         let at = crate::now();
         let id = ariadne_core::id::new_id();
         let minutes = if kind == "permission" { 2 } else { 10 };
@@ -201,6 +214,9 @@ impl Store {
         let row: WatchdogIncident = sqlx::query_as("INSERT INTO watchdog_incidents(id,kind,subject,fold_key,first_seen_at,last_seen_at,evidence,deadline_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(fold_key) WHERE state != 'closed' DO UPDATE SET count=count+1,last_seen_at=excluded.last_seen_at,evidence=excluded.evidence RETURNING *")
             .bind(id).bind(kind).bind(subject.to_string()).bind(fold_key).bind(&at).bind(&at).bind(evidence.to_string()).bind(deadline).fetch_one(&mut *tx).await?;
         tx.commit().await?;
+        for row in closed {
+            self.publish_watchdog_incident(row);
+        }
         if row.count == 1 {
             self.publish_watchdog_incident(row.clone());
         } else {
@@ -259,8 +275,8 @@ impl Store {
         if !open {
             return Ok(false);
         }
-        let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason=?,answered_by=? WHERE fold_key=? AND state != 'closed' RETURNING *")
-            .bind(crate::now()).bind(reason).bind(answered_by).bind(fold_key).fetch_all(self.w()).await?;
+        let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason=?,answered_by=? WHERE fold_key=? AND state != 'closed' AND (? != 'switched_off' OR NOT EXISTS(SELECT 1 FROM watchdog_settings WHERE id=1 AND enabled=1)) RETURNING *")
+            .bind(crate::now()).bind(reason).bind(answered_by).bind(fold_key).bind(reason).fetch_all(self.w()).await?;
         let changed = !rows.is_empty();
         for row in rows {
             self.publish_watchdog_incident(row);
@@ -380,13 +396,27 @@ impl Store {
         Ok(())
     }
 
+    /// Find a recorded location, preferring its generic log incident.
+    pub async fn watchdog_location_kind(&self, location: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar("SELECT kind FROM watchdog_incidents WHERE json_extract(subject,'$.id')=? ORDER BY kind='log' DESC LIMIT 1")
+            .bind(location).fetch_optional(self.r()).await?)
+    }
+
     pub async fn mute_watchdog_location(
         &self,
         location: &str,
         reason: &str,
     ) -> Result<WatchdogMute> {
-        let row=sqlx::query_as("INSERT INTO watchdog_mutes(id,location,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(location) DO UPDATE SET reason=excluded.reason RETURNING *")
-            .bind(ariadne_core::id::new_id()).bind(location).bind(reason).bind(crate::now()).fetch_one(self.w()).await?;
+        let mut tx = self.w().begin().await?;
+        let row=sqlx::query_as("INSERT INTO watchdog_mutes(id,location,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(location) DO NOTHING RETURNING *")
+            .bind(ariadne_core::id::new_id()).bind(location).bind(reason).bind(crate::now()).fetch_optional(&mut *tx).await?
+            .ok_or_else(|| crate::StoreError::Conflict("The location is already muted.".into()))?;
+        let closed: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='muted' WHERE kind='log' AND json_extract(subject,'$.id')=? AND state != 'closed' RETURNING *")
+            .bind(crate::now()).bind(location).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        for incident in closed {
+            self.publish_watchdog_incident(incident);
+        }
         self.publish(crate::Change::WatchdogMutesUpdated);
         Ok(row)
     }
@@ -401,12 +431,13 @@ impl Store {
             .await?;
         let cutoff = (chrono::Utc::now() - chrono::Duration::hours(1))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let rows: Vec<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='cause_ended' WHERE state != 'closed' AND kind IN ('webhook_refused','api_internal_error','log') AND last_seen_at <= ? RETURNING *")
+        let rows: Vec<WatchdogIncident>=sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='cause_ended' WHERE state != 'closed' AND kind IN ('webhook_refused','api_internal_error') AND last_seen_at <= ? RETURNING *")
             .bind(crate::now()).bind(cutoff).fetch_all(self.w()).await?;
         for row in rows {
             self.publish_watchdog_incident(row);
         }
         self.backstop_watchdog_incidents().await?;
+        self.close_expired_watchdog_logs().await?;
         Ok(())
     }
 }
@@ -480,8 +511,14 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let mut rows = Vec::new();
         for id in ids {
-            let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='told',told_at=? WHERE id=? AND state='open' RETURNING *")
+            let row: Option<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state=CASE WHEN state='open' THEN 'told' ELSE state END,told_at=? WHERE id=? AND told_at IS NULL AND (state='open' OR kind='log') RETURNING *")
                 .bind(crate::now()).bind(id).fetch_optional(&mut *tx).await?;
+            if let Some(row) = &row
+                && row.kind == "log"
+            {
+                sqlx::query("INSERT INTO watchdog_log_delivery(location,incident_id,pending,blocked_until) VALUES(?,?,0,strftime('%Y-%m-%dT%H:%M:%fZ',?,'+1 hour')) ON CONFLICT(location) DO UPDATE SET incident_id=excluded.incident_id,claim_id=NULL,pending=0,blocked_until=excluded.blocked_until")
+                    .bind(row.subject["id"].as_str().unwrap_or_default()).bind(id).bind(&row.told_at).execute(&mut *tx).await?;
+            }
             rows.extend(row);
         }
         tx.commit().await?;
@@ -551,5 +588,271 @@ impl Store {
         })?;
         self.publish_watchdog_incident(row);
         Ok(())
+    }
+}
+
+impl Store {
+    /// Reserve all locations under an attempt identifier created before awaiting this call.
+    /// A refusal reserves nothing. Cancellation releases only this attempt's claims.
+    pub async fn claim_watchdog_delivery(&self, ids: &[String], claim_id: &str) -> Result<bool> {
+        let mut tx = self.w().begin().await?;
+        // Take SQLite's writer lock before reading, including across pool handles.
+        sqlx::query("UPDATE watchdog_settings SET enabled=enabled WHERE id=1")
+            .execute(&mut *tx)
+            .await?;
+        for id in ids {
+            let row: Option<WatchdogIncident> =
+                sqlx::query_as("SELECT * FROM watchdog_incidents WHERE id=?")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            if row.kind != "log" {
+                continue;
+            }
+            if row.state != "open" {
+                return Ok(false);
+            }
+            let location = row.subject["id"].as_str().unwrap_or_default();
+            let claimed = sqlx::query("INSERT INTO watchdog_log_delivery(location,incident_id,claim_id,pending,blocked_until) VALUES(?,?,?,1,strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 hour')) ON CONFLICT(location) DO UPDATE SET incident_id=excluded.incident_id,claim_id=excluded.claim_id,pending=1,blocked_until=excluded.blocked_until WHERE pending=0 AND blocked_until <= strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+                .bind(location).bind(id).bind(claim_id).execute(&mut *tx).await?.rows_affected();
+            if claimed == 0 {
+                return Ok(false);
+            }
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Free this attempt's claims when its prompt did not complete transmission.
+    pub async fn release_watchdog_delivery(&self, ids: &[String], claim_id: &str) -> Result<()> {
+        for id in ids {
+            sqlx::query("DELETE FROM watchdog_log_delivery WHERE incident_id=? AND pending=1 AND claim_id=?")
+                .bind(id)
+                .bind(claim_id)
+                .execute(self.w())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Start an hour hold for submissions whose outcome the previous process lost.
+    pub async fn recover_watchdog_delivery(&self) -> Result<()> {
+        sqlx::query("UPDATE watchdog_log_delivery SET pending=0,claim_id=NULL,blocked_until=strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 hour') WHERE pending=1")
+            .execute(self.w()).await?;
+        Ok(())
+    }
+
+    /// Hide held locations before constructing a delivery batch.
+    pub async fn watchdog_delivery_ready(&self, id: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM watchdog_log_delivery d JOIN watchdog_incidents i ON json_extract(i.subject,'$.id')=d.location WHERE i.id=? AND i.kind='log' AND (d.pending=1 OR d.blocked_until > strftime('%Y-%m-%dT%H:%M:%fZ','now')))")
+            .bind(id).fetch_one(self.r()).await?)
+    }
+
+    /// End expired generic rows, including rows raised without delivery.
+    pub async fn close_expired_watchdog_logs(&self) -> Result<()> {
+        let rows: Vec<WatchdogIncident> = sqlx::query_as("UPDATE watchdog_incidents SET state='closed',closed_at=?,close_reason='cause_ended' WHERE kind='log' AND state != 'closed' AND julianday(COALESCE(told_at,with_user_at),'+1 hour') <= julianday(?) RETURNING *")
+            .bind(crate::now()).bind(crate::now()).fetch_all(self.w()).await?;
+        for row in rows {
+            self.publish_watchdog_incident(row);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod generic_log_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn log_closure_uses_delivery_or_undelivered_user_raise_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("expiry.db")).await.unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        for (location, told, raised, expected) in [
+            (
+                "late",
+                Some("2999-01-01T00:00:00.000Z"),
+                Some("2000-01-01T00:00:00.000Z"),
+                "told",
+            ),
+            (
+                "delivered",
+                Some("2000-01-01T00:00:00.000Z"),
+                None,
+                "closed",
+            ),
+            ("raised", None, Some("2000-01-01T00:00:00.000Z"), "closed"),
+        ] {
+            let row = store
+                .observe_watchdog_incident(
+                    "log",
+                    &json!({"type":"location","id":location}),
+                    location,
+                    &json!({}),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            sqlx::query(
+                "UPDATE watchdog_incidents SET state=?,told_at=?,with_user_at=?,last_seen_at='2000-01-01T00:00:00.000Z' WHERE id=?",
+            )
+            .bind(if told.is_some() { "told" } else { "with_user" })
+            .bind(told)
+            .bind(raised)
+            .bind(&row.id)
+            .execute(store.w())
+            .await
+            .unwrap();
+            store.maintain_watchdog_incidents().await.unwrap();
+            assert_eq!(
+                store.watchdog_incident(&row.id).await.unwrap().state,
+                expected
+            );
+            let repeat = store
+                .observe_watchdog_incident("log", &row.subject, location, &json!({}))
+                .await
+                .unwrap()
+                .unwrap();
+            if expected == "closed" {
+                assert_ne!(repeat.id, row.id);
+            } else {
+                assert_eq!(repeat.id, row.id);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_expired_location_hold_allows_a_new_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("hold.db")).await.unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let row = store
+            .observe_watchdog_incident(
+                "log",
+                &json!({"type":"location","id":"hold"}),
+                "hold",
+                &json!({}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let ids = vec![row.id];
+        assert!(
+            store
+                .claim_watchdog_delivery(&ids, "attempt")
+                .await
+                .unwrap()
+        );
+        store.recover_watchdog_delivery().await.unwrap();
+        assert!(
+            !store
+                .claim_watchdog_delivery(&ids, "attempt")
+                .await
+                .unwrap()
+        );
+        sqlx::query("UPDATE watchdog_log_delivery SET blocked_until='2000-01-01T00:00:00.000Z'")
+            .execute(store.w())
+            .await
+            .unwrap();
+        assert!(
+            store
+                .claim_watchdog_delivery(&ids, "attempt")
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod switch_off_cleanup_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stale_switch_off_cleanup_preserves_incidents_observed_after_enable() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("switch.db")).await.unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let row = store
+            .observe_watchdog_incident(
+                "log",
+                &serde_json::json!({"type":"location","id":"new"}),
+                "log:new",
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .close_watchdog_incidents(&row.fold_key, "switched_off", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.watchdog_incident(&row.id).await.unwrap().state,
+            "open"
+        );
+        store
+            .update_watchdog_setting(Some(false), None, None)
+            .await
+            .unwrap();
+        store
+            .close_watchdog_incidents(&row.fold_key, "switched_off", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .watchdog_incident(&row.id)
+                .await
+                .unwrap()
+                .close_reason
+                .as_deref(),
+            Some("switched_off")
+        );
+    }
+}
+
+#[cfg(test)]
+mod delivery_release_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_refused_delivery_cannot_release_another_attempts_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("owners.db")).await.unwrap();
+        store
+            .update_watchdog_setting(Some(true), Some("stub:model"), None)
+            .await
+            .unwrap();
+        let row = store
+            .observe_watchdog_incident(
+                "log",
+                &serde_json::json!({"type":"location","id":"shared"}),
+                "log:shared",
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let ids = vec![row.id.clone()];
+        assert!(store.claim_watchdog_delivery(&ids, "winner").await.unwrap());
+        assert!(!store.claim_watchdog_delivery(&ids, "loser").await.unwrap());
+        // The losing driver is cancelled while returning its claim result.
+        store
+            .release_watchdog_delivery(&ids, "loser")
+            .await
+            .unwrap();
+        assert!(!store.watchdog_delivery_ready(&row.id).await.unwrap());
     }
 }

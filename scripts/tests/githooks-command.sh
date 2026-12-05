@@ -29,6 +29,26 @@ if [ "${TEST_CANDIDATE:-}" = 1 ]; then
     [ -f "$(git rev-parse --show-toplevel)/docs/candidate.md" ]
 fi
 
+# TEST_SIGNAL=LINE=FILE: running LINE creates FILE.
+# TEST_AWAIT=LINE=FILE: running LINE waits up to 20 s for FILE, and fails
+# without it.
+if [ -n "${TEST_SIGNAL:-}" ] && [ "${TEST_SIGNAL%%=*}" = "$line" ]; then
+    : > "${TEST_SIGNAL#*=}"
+fi
+if [ -n "${TEST_AWAIT:-}" ] && [ "${TEST_AWAIT%%=*}" = "$line" ]; then
+    for _ in $(seq 200); do
+        [ -e "${TEST_AWAIT#*=}" ] && break
+        sleep 0.1
+    done
+    [ -e "${TEST_AWAIT#*=}" ]
+fi
+# TEST_HOLD=LINE: running LINE writes its pid to $TEST_ROOT/held and holds
+# for at most 30 s, so a case can stop the hook while it runs.
+if [ "${TEST_HOLD:-}" = "$line" ]; then
+    printf '%s\n' "$$" > "$TEST_ROOT/held"
+    exec sleep 30
+fi
+
 if [ "$line" = 'cargo machete .' ]; then
     case "${TEST_MUTATE:-}" in
         main-moved) git update-ref HEAD HEAD^ ;;

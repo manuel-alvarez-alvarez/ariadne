@@ -85,7 +85,9 @@ async fn watchdog(h: &super::common::Harness) -> ariadne_store::AgentSession {
         .unwrap()
 }
 fn all_fields(path: &str) -> Value {
-    if path.ends_with("/send") {
+    if path.ends_with("/mutes") {
+        json!({"location":"missing","reason":"noise"})
+    } else if path.ends_with("/send") {
         json!({"body":"Continue"})
     } else if path.ends_with("/switch") {
         json!({"model":"stub:old-model"})
@@ -112,6 +114,7 @@ async fn an_action_route_refuses_every_caller_but_the_watchdog() {
     let cast = h.active_cast().await;
     let agent = h.agent_session(&cast, "develop").await;
     for path in [
+        "mutes",
         "incidents/missing/resolve",
         "incidents/missing/raise",
         "sessions/missing/send",
@@ -740,4 +743,264 @@ async fn a_refused_incident_action_keeps_the_incident_subject() {
         serde_json::from_str::<Value>(&subject).unwrap(),
         json!({"type":"incident","id":"absent"})
     );
+}
+
+#[tokio::test]
+async fn a_log_mute_closes_without_changing_disposition_and_clear_restores_capture() {
+    let h = harness().await;
+    let session = watchdog(&h).await;
+    let subject = json!({"type":"location","id":"mute.rs:7"});
+    let row = h
+        .store
+        .observe_watchdog_incident("log", &subject, "log:mute.rs:7", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    h.store
+        .decide_watchdog_incident(&row.id, "dismissed", Some("noise"), None)
+        .await
+        .unwrap();
+    let mut events = h.bus.subscribe();
+    let mut request = post_json(
+        "/v1/watchdog/mutes",
+        json!({"location":"mute.rs:7","reason":"Known noise","incident_id":row.id}),
+    );
+    request
+        .headers_mut()
+        .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+    let mute: Value = h.json(request, StatusCode::CREATED).await;
+    assert_eq!(mute["reason"], "Known noise");
+    super::common::next_event(&mut events, |e| matches!(&e.event, ariadne_api::stream::DomainEvent::WatchdogIncident(r) if r.id == row.id && r.state == "closed" && r.close_reason.as_deref() == Some("muted"))).await;
+    super::common::next_event(&mut events, |e| matches!(&e.event, ariadne_api::stream::DomainEvent::WatchdogMutesUpdated(r) if r.mutes.iter().any(|m| m.reason == "Known noise"))).await;
+    let actions = h.store.watchdog_actions(&row.id).await.unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].action, "mute_location");
+    assert_eq!(actions[0].outcome, "done");
+    assert_eq!(actions[0].arguments["reason"], "Known noise");
+
+    let closed = h.store.watchdog_incident(&row.id).await.unwrap();
+    assert_eq!(closed.state, "closed");
+    assert_eq!(closed.close_reason.as_deref(), Some("muted"));
+    assert_eq!(closed.disposition.as_deref(), Some("dismissed"));
+    assert!(
+        h.store
+            .observe_watchdog_incident("log", &subject, "log:mute.rs:7", &json!({}))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let mutes: Value = h.get("/v1/watchdog/mutes").await;
+    assert_eq!(mutes["mutes"][0]["reason"], "Known noise");
+    assert_eq!(
+        h.send(super::common::delete(&format!(
+            "/v1/watchdog/mutes/{}",
+            mute["id"].as_str().unwrap()
+        )))
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let next = h
+        .store
+        .observe_watchdog_incident("log", &subject, "log:mute.rs:7", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(next.id, row.id);
+}
+
+#[tokio::test]
+async fn mute_refuses_other_callers_unknown_and_typed_locations_and_duplicates() {
+    let h = harness().await;
+    let session = watchdog(&h).await;
+    let body = json!({"location":"typed","reason":"noise"});
+    let error = h
+        .error(
+            post_json("/v1/watchdog/mutes", body.clone()),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    assert_eq!(error.error.code, "watchdog_only");
+    for (location, kind, expected, code) in [
+        ("unknown", None, StatusCode::NOT_FOUND, "not_found"),
+        (
+            "typed",
+            Some("task_failed"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_a_log_location",
+        ),
+        ("log", Some("log"), StatusCode::CREATED, ""),
+        ("log", None, StatusCode::CONFLICT, "already_muted"),
+    ] {
+        if let Some(kind) = kind {
+            h.store
+                .observe_watchdog_incident(
+                    kind,
+                    &json!({"type":"location","id":location}),
+                    location,
+                    &json!({}),
+                )
+                .await
+                .unwrap();
+        }
+        let mut request = post_json(
+            "/v1/watchdog/mutes",
+            json!({"location":location,"reason":"noise"}),
+        );
+        request
+            .headers_mut()
+            .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+        if expected == StatusCode::CREATED {
+            let _: Value = h.json(request, expected).await;
+        } else {
+            let error = h.error(request, expected).await;
+            assert_eq!(error.error.code, code);
+        }
+    }
+}
+
+#[tokio::test]
+async fn mute_limit_counts_ten_successful_calls_per_daemon_hour() {
+    let h = harness().await;
+    let session = watchdog(&h).await;
+    for i in 0..11 {
+        let location = format!("limit.rs:{i}");
+        h.store
+            .observe_watchdog_incident(
+                "log",
+                &json!({"type":"location","id":location}),
+                &location,
+                &json!({}),
+            )
+            .await
+            .unwrap();
+        let mut req = post_json(
+            "/v1/watchdog/mutes",
+            json!({"location":location,"reason":"noise"}),
+        );
+        req.headers_mut()
+            .insert(ariadne_api::SESSION_HEADER, session.id.parse().unwrap());
+        if i < 10 {
+            let _: Value = h.json(req, StatusCode::CREATED).await;
+        } else {
+            assert_eq!(
+                h.error(req, StatusCode::CONFLICT).await.error.code,
+                "watchdog_limit"
+            );
+        }
+    }
+}
+
+/// Nextest builds the current CLI and supplies its path before this test.
+#[tokio::test]
+async fn the_watchdog_mcp_mute_and_user_clear_restore_generic_capture() {
+    use super::common::{TIMEOUT, eventually};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    struct Server(tokio::task::JoinHandle<()>);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let h = harness().await;
+    let session = watchdog(&h).await;
+    h.telemetry.capture_watchdog_logs(h.store.clone());
+    let emit = || {
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry().with(h.telemetry.log_layer()),
+        );
+        tracing::warn!(target: "mute_tool_test", {code.filepath="mute-tool.rs", code.lineno=7}, "known noise");
+        tracing::warn!(target: "mute_tool_barrier", {code.filepath="mute-barrier.rs", code.lineno=1}, "writer barrier");
+    };
+    emit();
+    h.flush_telemetry().await;
+    eventually(TIMEOUT, "the first captured log", async || {
+        h.store
+            .watchdog_incidents(None, Some("log"), 100)
+            .await
+            .unwrap()
+            .len()
+            == 2
+    })
+    .await;
+    let original = h
+        .store
+        .watchdog_incidents(None, Some("log"), 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.subject["id"] == "mute-tool.rs:7")
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let router = h.router.clone();
+    let _server = Server(tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    }));
+    let binary = std::env::var_os("ARIADNE_TEST_CLI")
+        .expect("Run this test with cargo nextest run; its setup builds the current CLI");
+    let mut child = tokio::process::Command::new(binary)
+        .args(["mcp", "serve"])
+        .env("ARIADNE_ENDPOINT", &endpoint)
+        .env("ARIADNE_HOME", h.dir.path())
+        .env("ARIADNE_SESSION_ID", &session.id)
+        .env("ARIADNE_SEAT", "watchdog")
+        .env("ARIADNE_TELEMETRY", "off")
+        .env_remove("ARIADNE_PULL_REQUEST_ID")
+        .env_remove("ARIADNE_TASK_ID")
+        .env_remove("ARIADNE_GOAL_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    tokio::time::timeout(TIMEOUT, async {
+        async fn exchange(input: &mut tokio::process::ChildStdin, output: &mut BufReader<tokio::process::ChildStdout>, request: Value) -> Value {
+            input.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+            loop {
+                let mut line = String::new();
+                assert!(output.read_line(&mut line).await.unwrap() > 0, "The MCP server closed its output");
+                let response: Value = serde_json::from_str(&line).unwrap();
+                if response["id"] == request["id"] { return response; }
+            }
+        }
+        let initialized = exchange(&mut input, &mut output, json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"mute-test","version":"1"}}})).await;
+        assert!(initialized.get("error").is_none(), "{initialized}");
+        input.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
+        let tools = exchange(&mut input, &mut output, json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})).await;
+        assert!(tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "mute_location"));
+        let response = exchange(&mut input, &mut output, json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mute_location","arguments":{"location":"mute-tool.rs:7","reason":"Known noise","incident_id":original.id}}})).await;
+        assert!(response.get("error").is_none(), "{response}");
+        assert_ne!(response["result"]["isError"], true, "{response}");
+        let mute: Value = serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(mute["reason"], "Known noise");
+        let closed = h.store.watchdog_incident(&original.id).await.unwrap();
+        assert_eq!(closed.state, "closed");
+        assert_eq!(closed.close_reason.as_deref(), Some("muted"));
+        emit();
+        h.flush_telemetry().await;
+        eventually(TIMEOUT, "the writer after the muted observation", async || {
+            h.store.watchdog_incidents(None, Some("log"), 100).await.unwrap().iter().any(|r| r.subject["id"] == "mute-barrier.rs:1" && r.count == 2)
+        }).await;
+        let rows = h.store.watchdog_incidents(Some("all"), Some("log"), 100).await.unwrap();
+        assert_eq!(rows.iter().filter(|r| r.subject["id"] == "mute-tool.rs:7").count(), 1);
+        assert_eq!(h.store.watchdog_incident(&original.id).await.unwrap().count, 1);
+        let user = reqwest::Client::new();
+        let mutes: Value = serde_json::from_slice(&user.get(format!("{endpoint}/v1/watchdog/mutes")).send().await.unwrap().error_for_status().unwrap().bytes().await.unwrap()).unwrap();
+        assert_eq!(mutes["mutes"][0]["reason"], "Known noise");
+        let cleared = user.delete(format!("{endpoint}/v1/watchdog/mutes/{}", mute["id"].as_str().unwrap())).send().await.unwrap();
+        assert_eq!(cleared.status(), StatusCode::NO_CONTENT);
+        emit();
+        h.flush_telemetry().await;
+        eventually(TIMEOUT, "capture after the user cleared the mute", async || {
+            h.store.watchdog_incidents(None, Some("log"), 100).await.unwrap().iter().any(|r| r.subject["id"] == "mute-tool.rs:7" && r.id != original.id && r.count == 1)
+        }).await;
+    }).await.expect("The MCP mute and user clear complete");
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
 }

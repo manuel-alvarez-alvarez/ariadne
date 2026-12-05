@@ -657,3 +657,100 @@ pub(super) async fn cancel(
         Json(action(state, headers, id, "cancel_task", req).await?),
     ))
 }
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MuteRequest {
+    location: String,
+    reason: String,
+    incident_id: Option<String>,
+}
+
+#[utoipa::path(post,path="/v1/watchdog/mutes",tag="watchdog",request_body=MuteRequest,responses((status=201,body=ariadne_api::watchdog::MuteDto),(status=403),(status=404),(status=409),(status=422)))]
+pub(super) async fn mute(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<MuteRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    watchdog(&state, &headers).await?;
+    let now = chrono::Utc::now();
+    let row = WatchdogAction {
+        id: ariadne_core::id::new_id(),
+        incident_id: match &req.incident_id {
+            Some(id) if state.store.watchdog_incident(id).await.is_ok() => Some(id.clone()),
+            _ => None,
+        },
+        action: "mute_location".into(),
+        subject: json!({"type":"location","id":req.location}),
+        arguments: serde_json::to_value(&req).expect("request serializes"),
+        outcome: "refused".into(),
+        reason: None,
+        at: now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    };
+    let since =
+        (now - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    if let Some(reason) = state
+        .store
+        .reserve_watchdog_action(&row, "daemon:watchdog", 10, Some(&since))
+        .await?
+    {
+        crate::metrics::record_watchdog_action("mute_location", "refused");
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "watchdog_limit",
+            reason,
+        ));
+    }
+    let result: ApiResult<Value> = async {
+        if req.location.trim().is_empty() || req.reason.trim().is_empty() {
+            return Err(invalid("Supply a nonempty location and reason."));
+        }
+        if let Some(id) = &req.incident_id {
+            state.store.watchdog_incident(id).await?;
+        }
+        match state
+            .store
+            .watchdog_location_kind(&req.location)
+            .await?
+            .as_deref()
+        {
+            Some("log") => (),
+            Some(_) => {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "not_a_log_location",
+                    "Select a log incident location.",
+                ));
+            }
+            None => {
+                return Err(ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    "The location has no incident.",
+                ));
+            }
+        }
+        let mute = state
+            .store
+            .mute_watchdog_location(&req.location, &req.reason)
+            .await
+            .map_err(|e| match e {
+                ariadne_store::StoreError::Conflict(message) => {
+                    ApiError::new(StatusCode::CONFLICT, "already_muted", message)
+                }
+                e => e.into(),
+            })?;
+        Ok(serde_json::to_value(crate::watchdog::mute_dto(mute)).expect("mute serializes"))
+    }
+    .await;
+    let reason = result.as_ref().err().map(|e| e.body.error.message.clone());
+    state
+        .store
+        .finish_watchdog_action(&row.id, reason.as_deref())
+        .await?;
+    crate::metrics::record_watchdog_action(
+        "mute_location",
+        if reason.is_some() { "refused" } else { "done" },
+    );
+    Ok((StatusCode::CREATED, Json(result?)))
+}

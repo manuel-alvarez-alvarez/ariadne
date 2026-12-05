@@ -50,7 +50,9 @@ For task branches, the pre-push hook runs checks without the test
 suite, for a push that touches `ui/` (outside `ui/dashboard`): `npm run
 check:audit`, `npm run lint`, `npm run typecheck` and `npm run check:unused`,
 each in `ui/` (`npm ci` first when `ui/node_modules` is missing). `npm test`
-and `npm run test:browser` run automatically for main pushes. Run them manually for task branches when the change warrants it. For a push that touches `ui/src-tauri`:
+and `npm run test:browser` run automatically for main pushes. On a task
+branch, run the test files of the change, and the browser tests for a change
+they cover, as "On a task branch" above lists. For a push that touches `ui/src-tauri`:
 `cargo fmt --all -- --check` and `cargo check`, both from inside
 `ui/src-tauri`. For a push that touches `ui/dashboard`: the same four `npm
 run` commands as `ui/`'s own, from inside `ui/dashboard` instead.
@@ -366,7 +368,7 @@ the host first; below, the host is left out of each key for brevity:
 ["sessions",     "detail", id, "permission-answer"]  (a mutation key)
 ["sessions",     "detail", id, "trajectory-item", itemId, { rev, raw }]
 ["sessions",     "detail", id, "trajectory-steps", turnId, { subagentId, steps }]
-["hosts",        "list", {}]         (always under "local")
+["hosts",        "list", {}]         (the app's hosts under "local")
 ["skills",       "list", filters]   ["skills",   "detail", name]
 ["workflows",    "list", {}]        ["workflows", "detail", name]
 ["workflows",    "parse", document]
@@ -387,7 +389,9 @@ the host first; below, the host is left out of each key for brevity:
 Every `qk` helper takes the host first: `qk.goals.lists(host)` invalidates
 one host's goal lists and no other's, and `qk.host(host)` is one host's whole
 cache. Ids are a daemon's own, so two hosts never share an entry.
-`qk.hosts.list()` takes no host: the hosts are the settings daemon's.
+`qk.hosts.list()` takes no host for the app's hosts, which are the settings
+daemon's. `qk.hosts.list(host)` is what a named host's daemon lists
+(`useDaemonHosts`), for a request that names one of its hosts.
 
 `workflows.parse` and `pullRequests.search` are the two keys outside the
 `list`/`detail` convention: each caches one derived read — a parsed document,
@@ -515,8 +519,8 @@ event's row into each cached list it belongs in, newest activity first.
 | `learned_permission_deleted` | remove `learnedPermissions.detail`, invalidate `learnedPermissions.lists` |
 | `dashboard_created`, `dashboard_updated` | patch `dashboards.detail`, invalidate `dashboards.lists` |
 | `dashboard_deleted` | remove `dashboards.detail`, invalidate `dashboards.lists` |
-| `host_updated` | from `local`'s stream only: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved |
-| `host_deleted` | from `local`'s stream only: remove the row from `hosts.list()`, close its stream through the host provider, and drop `qk.host(name)` |
+| `host_updated` | from `local`'s stream: add or replace the row in `hosts.list()`, point `api(host)` at the new address, and invalidate `qk.host(name)` when the host came up or moved. From a named host's stream: add or replace the row in a cached `hosts.list(host)`, and leave `api(host)` as it is |
+| `host_deleted` | from `local`'s stream: remove the row from `hosts.list()`, close its stream through the host provider, and drop `qk.host(name)`. From a named host's stream: remove the row from a cached `hosts.list(host)` only |
 
 `dashboard_deleted` is the one `*_deleted` event that is fat like its own
 `*_created`/`*_updated`, carrying the whole `DashboardDto` rather than the

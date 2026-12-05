@@ -39,7 +39,7 @@ pub enum TaskStatus {
     /// Cancelled by the user or the orchestrator. Terminal.
     Cancelled,
     /// Failed by an agent or by the daemon. Retryable by the user or the
-    /// orchestrator, which starts it again at the first column.
+    /// orchestrator (the daemon retries some itself), which starts it again at the first column.
     Failed,
 }
 
@@ -185,8 +185,9 @@ pub fn check_transition(
         (S::InProgress, S::Finished) => &[A::Agent, A::Daemon],
         // Retrying is the same judgement as cancelling, made the other way:
         // the user's, and the orchestrator's, which the daemon wakes when a
-        // task fails.
-        (S::Failed, S::Ready) => &[A::User, A::Orchestrator, A::Watchdog],
+        // task fails. The daemon's own automatic retry (009 rule 50) is the
+        // same move.
+        (S::Failed, S::Ready) => &[A::User, A::Orchestrator, A::Watchdog, A::Daemon],
         _ => return Err(TransitionError::IllegalTransition { from, to }),
     };
 
@@ -224,6 +225,7 @@ mod tests {
         (S::Failed, S::Ready, A::User),
         (S::Failed, S::Ready, A::Orchestrator),
         (S::Failed, S::Ready, A::Watchdog),
+        (S::Failed, S::Ready, A::Daemon),
     ];
 
     fn is_legal(from: S, to: S, actor: A) -> bool {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check main candidates completely. Keep scoped checks for other branches.
-# Run by hand: .githooks/pre-push --all
+# Run by hand: .githooks/pre-push checks what the branch changed since main;
+# --all checks every area, and --full runs the main-push set.
 set -euo pipefail
 
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -39,6 +40,35 @@ mark_area() {
     esac
 }
 
+diff_paths_file=""
+log_dir=""
+area_pids=()
+
+# Stop a process and every process under it.
+stop_tree() {
+    local child
+    for child in $(pgrep -P "$1" 2>/dev/null); do
+        stop_tree "$child"
+    done
+    kill "$1" 2>/dev/null || true
+}
+
+# On any exit, stop the areas still running, so a failed or interrupted hook
+# leaves no cargo or npm behind, and remove the temporary files.
+cleanup() {
+    local pid
+    for pid in "${area_pids[@]+"${area_pids[@]}"}"; do
+        if kill -0 "$pid" 2>/dev/null; then
+            stop_tree "$pid"
+        fi
+    done
+    [ -n "$diff_paths_file" ] && rm -f "$diff_paths_file"
+    [ -n "$log_dir" ] && rm -rf "$log_dir"
+    return 0
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
 if [ "$all" = 1 ]; then
     run_rust=1
     run_ui=1
@@ -46,14 +76,10 @@ if [ "$all" = 1 ]; then
     run_tauri=1
 else
     diff_paths_file="$(mktemp)"
-    cleanup() {
-        rm -f "$diff_paths_file"
-    }
-    trap cleanup EXIT
 
     had_line=0
     run_all=0
-    while read -r _ local_sha remote_ref remote_sha; do
+    while [ ! -t 0 ] && read -r _ local_sha remote_ref remote_sha; do
         [ -z "${local_sha:-}" ] && continue
         had_line=1
         if [ "$local_sha" = "$ZERO_SHA" ]; then
@@ -124,7 +150,25 @@ else
         done < "$diff_paths_file"
     done
 
-    if [ "$had_line" = 0 ] || [ "$run_all" = 1 ]; then
+    # Run by hand, git names no push: check the areas the branch changed since
+    # it left main, uncommitted and untracked files included, as its push would.
+    if [ "$had_line" = 0 ]; then
+        if start="$(git merge-base HEAD "$remote_name/main" 2>/dev/null)" &&
+            git diff --name-only -z "$start" > "$diff_paths_file" 2>/dev/null &&
+            git ls-files --others --exclude-standard -z >> "$diff_paths_file"; then
+            while IFS= read -r -d '' path; do
+                [ -z "$path" ] && continue
+                mark_area "$(githooks_area_for "$path")"
+            done < "$diff_paths_file"
+            if [ "$run_rust$run_ui$run_dashboard$run_tauri" = 0000 ]; then
+                printf 'No checked area changed since %s/main.\n' "$remote_name"
+            fi
+        else
+            run_all=1
+        fi
+    fi
+
+    if [ "$run_all" = 1 ]; then
         run_rust=1
         run_ui=1
         run_dashboard=1
@@ -132,24 +176,20 @@ else
     fi
 fi
 
-if [ "$run_rust" = 1 ] || [ "$run_tauri" = 1 ]; then
-    githooks_run cargo machete .
-fi
-
-if [ "$run_rust" = 1 ]; then
+check_rust() {
     githooks_run cargo audit
     githooks_run cargo build --locked --workspace --bins
     if [ "$full" = 1 ]; then
         githooks_run cargo nextest run --workspace --profile ci
+        githooks_run cargo test --doc --workspace
     fi
-    githooks_run cargo test --doc --workspace
     githooks_run cargo clippy --workspace --all-targets -- -D warnings
     githooks_run cargo fmt --all -- --check
     githooks_run scripts/check-unused-rust
     githooks_run scripts/check-migrations.sh
-fi
+}
 
-if [ "$run_ui" = 1 ]; then
+check_ui() {
     if [ ! -d ui/node_modules ]; then
         (cd ui && githooks_run npm ci)
     fi
@@ -160,18 +200,13 @@ if [ "$run_ui" = 1 ]; then
     if [ "$full" = 1 ]; then
         (cd ui && githooks_run npm test)
         (cd ui && githooks_run npm run test:browser)
-        # The ui build also builds the dashboard, so install its dependencies first.
-        if [ ! -d ui/dashboard/node_modules ]; then
-            (cd ui/dashboard && githooks_run npm ci)
-        fi
+        # The ui build also builds the dashboard, whose dependencies are
+        # installed before any area starts.
         (cd ui && githooks_run npm run build)
     fi
-fi
+}
 
-if [ "$run_dashboard" = 1 ]; then
-    if [ ! -d ui/dashboard/node_modules ]; then
-        (cd ui/dashboard && githooks_run npm ci)
-    fi
+check_dashboard() {
     (cd ui/dashboard && githooks_run npm run check:audit)
     (cd ui/dashboard && githooks_run npm run lint)
     (cd ui/dashboard && githooks_run npm run typecheck)
@@ -179,11 +214,52 @@ if [ "$run_dashboard" = 1 ]; then
     if [ "$full" = 1 ]; then
         (cd ui/dashboard && githooks_run npm test)
     fi
-fi
+}
 
-if [ "$run_tauri" = 1 ]; then
+check_tauri() {
     (cd ui/src-tauri && githooks_run cargo fmt --all -- --check)
     (cd ui/src-tauri && githooks_run cargo check)
+}
+
+# What more than one area needs runs once, before the areas start.
+if [ "$run_rust" = 1 ] || [ "$run_tauri" = 1 ]; then
+    githooks_run cargo machete .
+fi
+# Both the dashboard checks and the ui build need the dashboard's
+# dependencies; two concurrent installs in one directory would collide.
+if { [ "$run_dashboard" = 1 ] || { [ "$run_ui" = 1 ] && [ "$full" = 1 ]; }; } &&
+    [ ! -d ui/dashboard/node_modules ]; then
+    (cd ui/dashboard && githooks_run npm ci)
+fi
+
+# The areas are independent, so they run at once, each into its own log.
+# Each log is printed whole, in this order, when its area ends, so the
+# output reads as if they ran one after another.
+log_dir="$(mktemp -d)"
+areas=()
+for area in rust ui dashboard tauri; do
+    case "$area" in
+        rust) selected="$run_rust" ;;
+        ui) selected="$run_ui" ;;
+        dashboard) selected="$run_dashboard" ;;
+        tauri) selected="$run_tauri" ;;
+    esac
+    [ "$selected" = 1 ] || continue
+    ("check_$area") > "$log_dir/$area" 2>&1 &
+    area_pids+=("$!")
+    areas+=("$area")
+done
+failed=0
+index=0
+for area in "${areas[@]+"${areas[@]}"}"; do
+    if ! wait "${area_pids[$index]}"; then
+        failed=1
+    fi
+    cat "$log_dir/$area"
+    index=$((index + 1))
+done
+if [ "$failed" = 1 ]; then
+    exit 1
 fi
 
 if [ -n "$main_head" ]; then

@@ -30,8 +30,9 @@ Use `pr-reviewer` when the diff is an open forge request.
 
    Done when the diff is not empty.
 4. Run the tests of the files the diff changes, once for this verdict.
-   Run each check the repository runs before a push too. Find them in its
-   hooks and its rules. Reuse a reported result only for a check you
+   Run the checks the repository's rules name for the changed scope too.
+   Where its rules name none, run the push hook's checks. Find them in its
+   rules and its hooks. Reuse a reported result only for a check you
    cannot run here. Reuse it only where the report names its command, the
    reviewed revision and the result. A reported result stands for no check
    you ran.

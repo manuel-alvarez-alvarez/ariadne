@@ -377,6 +377,10 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
         if failed_incidents.iter().any(|i| i.subject["id"] == task.id) {
             continue;
         }
+        // A retry is scheduled: the daemon is still trying (009 rule 50).
+        if store.auto_retry_due_at(&task.id).await?.is_some() {
+            continue;
+        }
 
         // The transition's own `created_at`, not `Task::updated_at`: an
         // edit to a still-failed task's description or staffing moves the

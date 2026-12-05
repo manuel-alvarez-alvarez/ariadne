@@ -10,6 +10,7 @@
 //! one small runtime of their own ([`export`]), so flushing from the
 //! daemon's Tokio thread cannot wait on work that needs that same thread.
 
+mod bridge;
 mod convert;
 mod logs_exporter;
 mod metrics_exporter;
@@ -20,9 +21,8 @@ use std::sync::OnceLock;
 
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
-use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::logs::{SdkLogger, SdkLoggerProvider};
+use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 
 use ariadne_store::telemetry::TelemetryStore;
@@ -43,6 +43,9 @@ const SERVICE_NAME: &str = "ariadned";
 pub struct Telemetry {
     logger_provider: SdkLoggerProvider,
     meter_provider: SdkMeterProvider,
+    incidents: std::sync::Arc<
+        std::sync::Mutex<Option<tokio::sync::mpsc::Sender<ariadne_store::telemetry::NewLogRecord>>>,
+    >,
 }
 
 /// Build the pipeline. Returns the [`Telemetry`] handle — [`Telemetry::log_layer`]
@@ -61,6 +64,7 @@ pub fn init(store: TelemetryStore, service_version: &str) -> (Telemetry, LogStre
 
     let log_stream = LogStream::new();
     let log_exporter = StoreLogExporter::new(store.clone(), log_stream.clone());
+    let incidents = log_exporter.incidents.clone();
     let logger_provider = SdkLoggerProvider::builder()
         .with_resource(resource.clone())
         .with_batch_exporter(log_exporter)
@@ -79,19 +83,77 @@ pub fn init(store: TelemetryStore, service_version: &str) -> (Telemetry, LogStre
         Telemetry {
             logger_provider,
             meter_provider,
+            incidents,
         },
         log_stream,
     )
 }
 
 impl Telemetry {
+    /// Drain generic records on the daemon runtime, independently of telemetry export.
+    pub fn capture_watchdog_logs(&self, store: ariadne_store::Store) {
+        let (sender, mut receiver) =
+            tokio::sync::mpsc::channel::<ariadne_store::telemetry::NewLogRecord>(1024);
+        *self.incidents.lock().unwrap_or_else(|e| e.into_inner()) = Some(sender);
+        let failures = store.clone();
+        let writer = async move {
+            while let Some(mut record) = receiver.recv().await {
+                if !store.watchdog_enabled() {
+                    continue;
+                }
+                let file = record
+                    .attributes
+                    .get("code.file.path")
+                    .or_else(|| record.attributes.get("code.filepath"))
+                    .or_else(|| record.attributes.get("ariadne.internal.file"));
+                let line = record
+                    .attributes
+                    .get("code.line.number")
+                    .or_else(|| record.attributes.get("code.lineno"))
+                    .or_else(|| record.attributes.get("ariadne.internal.line"));
+                let location = match (file.and_then(|v| v.as_str()), line) {
+                    (Some(file), Some(line)) => format!("{file}:{line}"),
+                    _ => record.target.clone().unwrap_or_default(),
+                };
+                if let Some(attrs) = record.attributes.as_object_mut() {
+                    attrs.remove("ariadne.internal.file");
+                    attrs.remove("ariadne.internal.line");
+                }
+                let evidence = serde_json::json!({"level":record.severity_text,"target":record.target,
+                    "message":ariadne_api::logs::render_message(record.body.as_deref(), &record.attributes)});
+                if let Err(error) = store
+                    .observe_watchdog_incident(
+                        "log",
+                        &serde_json::json!({"type":"location","id":location,"label":location}),
+                        &format!("log:{location}"),
+                        &evidence,
+                    )
+                    .await
+                {
+                    store.watchdog_incident_code_error(Some(error.to_string()));
+                }
+            }
+        };
+        tokio::spawn(async move {
+            use futures_util::FutureExt;
+            if std::panic::AssertUnwindSafe(writer)
+                .catch_unwind()
+                .await
+                .is_err()
+            {
+                failures
+                    .watchdog_incident_code_error(Some("Generic incident writer stopped.".into()));
+            }
+        });
+    }
+
     /// A fresh bridge layer over the same logger provider. A
     /// `tracing_subscriber::registry()` takes a layer by value, so this is
     /// callable more than once: the daemon makes one at startup, and a test
     /// harness that installs a thread-local subscriber per test
     /// (`tracing::subscriber::set_default`) makes a fresh one each time.
-    pub fn log_layer(&self) -> OpenTelemetryTracingBridge<SdkLoggerProvider, SdkLogger> {
-        OpenTelemetryTracingBridge::new(&self.logger_provider)
+    pub fn log_layer<S: tracing::Subscriber>(&self) -> impl tracing_subscriber::Layer<S> {
+        bridge::LogBridge::new(&self.logger_provider)
     }
 
     /// Export whatever is queued right now, without waiting for the batch

@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-03
+updated: 2026-12-05
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -79,7 +79,7 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    - **watchdog**: `get_task`, `get_session`, `list_incidents`, `get_incident`,
      `resolve_incident`, `raise_user_item`, `send_to_session`,
      `send_to_source`, `relaunch_session`, `switch_session`, `fail_task`,
-     `retry_task` and `cancel_task`, `read_notes` and `write_notes`, with the routes and fields of
+     `retry_task` and `cancel_task`, `mute_location`, `read_notes` and `write_notes`, with the routes and fields of
      042 rules 19, 45, 46a and 59.
      It also lists `answer_question`, `route_question` and `answer_permission` (042 rules 70 to 84).
      Later tasks add the other tools assigned to them in 042 rule 42.

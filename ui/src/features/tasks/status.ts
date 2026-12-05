@@ -6,7 +6,8 @@
  * `canCancel` / `canRetry` mirror the transition table in
  * `crates/ariadne-core/src/state_machine.rs` for `Actor::User`: cancel from any
  * non-terminal status, retry only from `failed`. `canEdit` mirrors the store's
- * `update_task` / `set_task_dependencies` guards the same way. Offering a
+ * `update_task` / `set_task_dependencies` guards the same way, and `canMove`
+ * the move route's refusals. Offering a
  * button the daemon answers with `illegal_transition` (or a `409`) is worse
  * than not offering it at all.
  */
@@ -144,6 +145,15 @@ export function canCancel(status: TaskStatus): boolean {
 /** Retry is the one transition the user actor owns besides cancel: failed -> ready. */
 export function canRetry(status: TaskStatus): boolean {
   return status === "failed"
+}
+
+/**
+ * A task moves to another host only while nothing runs it: pending, ready or
+ * failed, with no agent that has a live session.
+ */
+export function canMove(task: TaskDto): boolean {
+  const waits = task.status === "pending" || task.status === "ready" || task.status === "failed"
+  return waits && task.agents.every((agent) => !agent.session_id)
 }
 
 /** Editing is available before workflow work begins. */

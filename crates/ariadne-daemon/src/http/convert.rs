@@ -282,7 +282,19 @@ pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<Task
         .await?;
     let depends_on = store.list_task_dependencies(&task.id).await?;
     let usage = task_usage(store, &task.id, &agents).await?;
-    let reason = match store.task_wait(&task) {
+    // A host wait is set after the scheduler made the task ready. A task
+    // read before that is stale: read it again, and look the wait up again
+    // only then, so the status and the wait come from one moment. A wait
+    // seen once is never paired with the first, older status.
+    let mut wait = store.task_wait(&task);
+    let task = if wait.is_some() && task.status() == ariadne_core::TaskStatus::Pending {
+        let fresh = store.get_task(&task.id).await?;
+        wait = store.task_wait(&fresh);
+        fresh
+    } else {
+        task
+    };
+    let reason = match wait {
         Some(wait) => Some(wait),
         None => store.ended_reason(&task).await?,
     };

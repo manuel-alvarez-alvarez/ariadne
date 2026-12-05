@@ -430,7 +430,15 @@ impl super::Scheduler {
         if self.store.watchdog_setting().await?.enabled && !every_task_done(tasks) {
             return Ok(());
         }
-        let Some(situation) = goal_attention(tasks) else {
+        // A failed task that waits for an automatic retry is not news: the
+        // orchestrator has its notice (009 rule 50).
+        let mut waiting = std::collections::HashSet::new();
+        for task in tasks.iter().filter(|t| t.status() == TaskStatus::Failed) {
+            if self.store.auto_retry_due_at(&task.id).await?.is_some() {
+                waiting.insert(task.id.clone());
+            }
+        }
+        let Some(situation) = goal_attention_except(tasks, &waiting) else {
             self.goal_told.remove(&goal.id);
             self.goal_held.remove(&goal.id);
             return Ok(());
@@ -441,7 +449,10 @@ impl super::Scheduler {
         // allowed on a `failed` task) does not move, unlike
         // `Task::updated_at`.
         let mut failed_tasks: Vec<(String, String)> = Vec::new();
-        for task in tasks.iter().filter(|t| t.status() == TaskStatus::Failed) {
+        for task in tasks
+            .iter()
+            .filter(|t| t.status() == TaskStatus::Failed && !waiting.contains(&t.id))
+        {
             if let Some(transition_id) = self
                 .store
                 .latest_transition_to(&task.id, TaskStatus::Failed)
@@ -604,11 +615,22 @@ fn alarm_row(orchestrators: &[AgentSession]) -> Option<&AgentSession> {
 ///
 /// Work in progress is not in here. The orchestrator delegated it, and a
 /// running task is the delegation working.
+#[cfg(test)]
 fn goal_attention(tasks: &[Task]) -> Option<String> {
+    goal_attention_except(tasks, &std::collections::HashSet::new())
+}
+
+/// [`goal_attention`] without the failed tasks in `waiting`, which wait for
+/// an automatic retry.
+fn goal_attention_except(
+    tasks: &[Task],
+    waiting: &std::collections::HashSet<String>,
+) -> Option<String> {
     let mut lines: Vec<String> = Vec::new();
     for task in tasks {
         let title = &task.title;
         match task.status() {
+            TaskStatus::Failed if waiting.contains(&task.id) => {}
             TaskStatus::Failed => lines.push(format!("- {title} ({}) failed", task.id)),
             _ if task.is_stalled() => {
                 lines.push(format!("- {title} ({}) has gone quiet", task.id));

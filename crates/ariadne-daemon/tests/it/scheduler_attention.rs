@@ -2481,6 +2481,167 @@ async fn an_agent_that_wedges_after_every_relaunch_fails_its_task() {
     w.wedge_until_failed(&sched, &session).await;
 }
 
+/// A task whose agent wedged after every relaunch waits for an automatic
+/// retry 15 minutes out, and tells its orchestrator once. What depends on it
+/// waits too, and the retry, once due, puts the task back on its way.
+#[tokio::test]
+async fn a_task_failed_for_a_quiet_agent_is_retried_after_the_backoff() {
+    let w = World::active().await;
+    let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    w.make_resumable(&w.task, &session).await;
+    std::fs::create_dir_all(w.dir.path().join("repo")).unwrap();
+    let orchestrator = w.orchestrator_session(&w.goal).await;
+    w.agent_runs(&orchestrator).await;
+    w.set_status(&orchestrator, SessionStatus::Idle).await;
+    let dependent = w.extra_task("dependent").await;
+    w.store
+        .set_task_dependencies(&dependent.id, std::slice::from_ref(&w.task.id))
+        .await
+        .unwrap();
+
+    let sched = w.scheduler();
+    w.wedge_until_failed(&sched, &session).await;
+
+    assert!(
+        w.store
+            .auto_retry_due_at(&w.task.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    eventually(TIMEOUT, "the orchestrator to be told", async || {
+        w.prompted(&orchestrator).contains("Retry 1 of 3 is due at")
+    })
+    .await;
+    assert!(
+        w.prompted(&orchestrator)
+            .contains("reported nothing after every relaunch")
+    );
+
+    // A full pass leaves the dependent waiting, and tells nothing twice.
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    sched.flush().await;
+    assert_eq!(w.status(&dependent.id).await, TaskStatus::Pending);
+    assert_eq!(w.status(&w.task.id).await, TaskStatus::Failed);
+    assert_eq!(w.prompted(&orchestrator).matches("Retry 1 of 3").count(), 1);
+
+    // The time comes: the retry runs and the orchestrator hears of it.
+    w.make_retry_due(&w.task).await;
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    eventually(TIMEOUT, "the retry to run", async || {
+        w.status(&w.task.id).await != TaskStatus::Failed
+    })
+    .await;
+    eventually(
+        TIMEOUT,
+        "the orchestrator to hear of the retry",
+        async || {
+            let told = w.prompted(&orchestrator);
+            told.contains("started retry 1 of 3") && told.contains("the next retry is due at")
+        },
+    )
+    .await;
+    eventually(TIMEOUT, "every notice to be told", async || {
+        w.store.pending_retry_notices().await.unwrap().is_empty()
+    })
+    .await;
+}
+
+/// A retry that is due waits while the watchdog is on, and runs once it is off.
+#[tokio::test]
+async fn a_due_retry_waits_for_the_watchdog_to_go_off() {
+    let w = World::active().await;
+    let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    w.make_resumable(&w.task, &session).await;
+    let sched = w.scheduler();
+    w.wedge_until_failed(&sched, &session).await;
+    w.make_retry_due(&w.task).await;
+    w.store
+        .update_watchdog_setting(Some(true), Some(&test_pin().model), None)
+        .await
+        .unwrap();
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    sched.flush().await;
+    assert_eq!(w.status(&w.task.id).await, TaskStatus::Failed);
+
+    w.store
+        .update_watchdog_setting(Some(false), None, None)
+        .await
+        .unwrap();
+    sched.0.send(SchedEvent::FullReconcile).unwrap();
+    eventually(TIMEOUT, "the retry to run", async || {
+        w.status(&w.task.id).await != TaskStatus::Failed
+    })
+    .await;
+}
+
+/// A cancel or a manual retry of a task that waits removes the automatic
+/// retry, and a dependent of a cancelled task fails as it always did.
+#[tokio::test]
+async fn a_cancel_or_a_manual_retry_removes_the_scheduled_retry() {
+    for action in ["cancel", "retry"] {
+        let w = World::active().await;
+        let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
+        w.make_resumable(&w.task, &session).await;
+        let dependent = w.extra_task("dependent").await;
+        w.store
+            .set_task_dependencies(&dependent.id, std::slice::from_ref(&w.task.id))
+            .await
+            .unwrap();
+        let sched = w.scheduler();
+        w.wedge_until_failed(&sched, &session).await;
+        assert!(
+            w.store
+                .auto_retry_due_at(&w.task.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let _: serde_json::Value = w
+            .json(
+                common::post_json(
+                    &format!("/v1/tasks/{}/{action}", w.task.id),
+                    serde_json::json!({}),
+                ),
+                axum::http::StatusCode::OK,
+            )
+            .await;
+        assert_eq!(
+            w.store.auto_retry_due_at(&w.task.id).await.unwrap(),
+            None,
+            "{action}"
+        );
+        if action == "cancel" {
+            sched.0.send(SchedEvent::FullReconcile).unwrap();
+            eventually(TIMEOUT, "the dependent to fail", async || {
+                w.status(&dependent.id).await == TaskStatus::Failed
+            })
+            .await;
+        }
+    }
+}
+
+/// With the watchdog on the daemon neither fails the task nor schedules a retry.
+#[tokio::test]
+async fn the_watchdog_on_means_no_automatic_retry_is_scheduled() {
+    let w = World::active().await;
+    let session = w.agent_on(&w.task, TaskStatus::InProgress).await;
+    w.make_resumable(&w.task, &session).await;
+    w.store
+        .update_watchdog_setting(Some(true), Some(&test_pin().model), None)
+        .await
+        .unwrap();
+    // Silent past every relaunch the budget allows: with the watchdog on
+    // (042 rule 61) the daemon does not even fail the task.
+    w.launched_ago(&session, RELAUNCH_SECS + 60).await;
+    let sched = w.scheduler();
+    sched.task(&w.task);
+    sched.flush().await;
+    assert_eq!(w.status(&w.task.id).await, TaskStatus::InProgress);
+    assert_eq!(w.store.auto_retry_due_at(&w.task.id).await.unwrap(), None);
+}
+
 /// A retry is a fresh start for the agent as well as the task. The watchdog
 /// that failed it gives its relaunches back, as a spawn budget is given back,
 /// so the retried task's agent is put back on its feet at its next silence
