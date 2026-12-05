@@ -208,18 +208,12 @@ async fn pull_request_given_up_items(store: &Store) -> Result<Vec<AttentionItemD
             let label = match seat {
                 Seat::Reviewer => "reviewer",
                 Seat::Keeper => "keeper",
-                Seat::Watchdog => unreachable!("the watchdog producer owns watchdog recovery"),
-                Seat::Orchestrator | Seat::Agent => {
-                    unreachable!("only reviewer and keeper marks reach recovery")
-                }
+                _ => unreachable!("only reviewer and keeper marks reach recovery"),
             };
             let id = match seat {
                 Seat::Reviewer => format!("recovery:unknown:pull_request:{}", pull.id),
                 Seat::Keeper => format!("recovery:unknown:pull_request:keeper:{}", pull.id),
-                Seat::Watchdog => unreachable!("the watchdog producer owns watchdog recovery"),
-                Seat::Orchestrator | Seat::Agent => {
-                    unreachable!("only reviewer and keeper marks reach recovery")
-                }
+                _ => unreachable!("only reviewer and keeper marks reach recovery"),
             };
             items.push(AttentionItemDto {
                 occurrence: String::new(),
@@ -264,9 +258,6 @@ async fn quota_items(store: &Store, launcher: &Launcher) -> Result<Vec<Attention
         .await?;
     let mut groups: BTreeMap<(String, &'static str), QuotaGroup> = BTreeMap::new();
     for session in sessions {
-        if session.seat() == Some(Seat::Watchdog) {
-            continue;
-        }
         if session.attention_reason() != Some(AttentionReason::Exhausted)
             || session.status() != SessionStatus::Exited
             || !work_is_active_checked(store, &session).await?
@@ -281,9 +272,6 @@ async fn quota_items(store: &Store, launcher: &Launcher) -> Result<Vec<Attention
             .clone()
             .unwrap_or_else(|| session.created_at.clone());
         let label = match (&session.task_id, session.seat()) {
-            (_, Some(Seat::Watchdog)) => {
-                unreachable!("the watchdog producer owns watchdog recovery")
-            }
             (Some(task_id), _) => format!("{task_id} ({} switch(es))", block.switches),
             (None, Some(Seat::Reviewer)) => format!("reviewer ({} switch(es))", block.switches),
             (None, Some(Seat::Keeper)) => format!("keeper ({} switch(es))", block.switches),
@@ -370,13 +358,7 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
     let mut descriptor_since: Option<String> = None;
     let mut descriptor_affected = Vec::new();
     let mut unknown = Vec::new();
-    let failed_incidents = store
-        .watchdog_incidents(None, Some("task_failed"), i64::MAX)
-        .await?;
     for task in tasks {
-        if failed_incidents.iter().any(|i| i.subject["id"] == task.id) {
-            continue;
-        }
         // A retry is scheduled: the daemon is still trying (009 rule 50).
         if store.auto_retry_due_at(&task.id).await?.is_some() {
             continue;

@@ -26,7 +26,7 @@ test that proves it. Conventions for writing and changing one are in
 | 012 | [HTTP API, event stream and usage](012-http-api-events-and-usage.md) | transports, the envelope, SSE, token accounting, and remote task contracts |
 | 013 | [MCP tool surface](013-mcp-tool-surface.md) | the tools each seat sees, remote task context, and writes to far tasks |
 | 014 | [Command-line interface](014-command-line-interface.md) | the command tree, flags, failures, completions, `doctor` |
-| 015 | [Desktop app](015-desktop-app.md) | Ariadne Desktop, workload and watchdog views, its ordered message and tool transcript, remote task inspection and host identity |
+| 015 | [Desktop app](015-desktop-app.md) | Ariadne Desktop, reusable workload views, its complete ordered message and tool transcript, and CLI parity, remote task inspection and host identity |
 | 016 | [Install, service and release](016-install-service-and-release.md) | the installer, the service, how the daemon starts and stops, release-please, Dependabot, CI build caches, the migration policy |
 | 017 | [Skills and staffed agents](017-skills-and-staffed-agents.md) | the one agent type, the skill catalog, and the agent of each column; eleven skills and one document template |
 | 018 | [Agent messages](018-agent-messages.md) | superseded by 039: agents post to each other's live sessions, and no message is stored |
@@ -51,4 +51,3 @@ test that proves it. Conventions for writing and changing one are in
 | 039 | [Posts to a session](039-posts-to-a-session.md) | `post_to_session`: text put straight into the live session of the orchestrator or of the current column's agent, on one host or across hosts, with no stored row |
 | 040 | [Trajectory](040-trajectory.md) | a session folded into typed turns, their segments and steps: the snapshot, its update stream, the pages of older turns and of a turn's steps, subagent lanes, attention, and the bounded read |
 | 041 | [Daemon link](041-daemon-link.md) | The filtered, resumable link stream from each host with its load, targeted dispatch, pushes of only the changed setting, compression, a digest that repairs drift, and the read-only fleet state of hosts, open goals and their tasks on each host |
-| 042 | [Watchdog](042-watchdog.md) | the switch, model and effort of each daemon, one `watchdog` session, the incident record and its backstop, the actions and their limits, questions and permissions that go to the watchdog first, typed incidents and the catch-all of log lines, the notes, the moves of tasks off held and down hosts, and the surface |

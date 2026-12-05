@@ -14,16 +14,12 @@
 
 mod agents;
 mod checks;
-mod watchdog;
 
 use std::process::ExitCode;
 
 use anyhow::Result;
 use serde::Serialize;
 
-use ariadne_api::attention::AttentionListDto;
-use ariadne_api::models::ModelDto;
-use ariadne_api::watchdog::WatchdogDto;
 use ariadne_client::{Client, endpoint};
 
 use crate::output::{
@@ -209,31 +205,20 @@ async fn examine(client: &Client) -> Report {
     let health = client.health().await;
     let reachable = health.is_ok();
     // Everything here only exists for a daemon that answered at all.
-    let (version, daemon, ai_permissions, watchdog) = match reachable {
+    let (version, daemon, ai_permissions) = match reachable {
         true => {
-            let (version, daemon, ai_permissions, setting, catalog, attention) = tokio::join!(
+            let (version, daemon, ai_permissions) = tokio::join!(
                 client.version(),
                 client.daemon_report(),
                 client.ai_permissions_status(),
-                client.get_json::<WatchdogDto>("/v1/watchdog"),
-                client.get_json::<Vec<ModelDto>>("/v1/models"),
-                client.get_json::<AttentionListDto>("/v1/attention"),
             );
-            let watchdog = Some(match (setting, catalog) {
-                (Ok(setting), Ok(catalog)) => {
-                    let items = attention.map(|list| list.items).unwrap_or_default();
-                    watchdog::watchdog(&setting, &catalog, &items)
-                }
-                (Err(error), _) | (_, Err(error)) => watchdog::unreadable(&error.to_string()),
-            });
             (
                 version.ok().map(|v| v.version),
                 daemon.ok(),
                 ai_permissions.ok(),
-                watchdog,
             )
         }
-        false => (None, None, None, None),
+        false => (None, None, None),
     };
 
     Report::new(
@@ -257,7 +242,6 @@ async fn examine(client: &Client) -> Report {
                 "daemon environment",
                 agents::daemon_environment(daemon.as_ref(), ai_permissions.as_ref()),
             ),
-            Section::new("watchdog", watchdog.into_iter().collect()),
         ],
     )
 }

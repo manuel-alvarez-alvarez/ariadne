@@ -95,11 +95,6 @@ impl super::Scheduler {
     }
 
     pub(super) async fn auto_switch_exhausted(&mut self, session: &AgentSession) {
-        if session.seat() != Some(Seat::Watchdog)
-            && self.store.watchdog_setting().await.is_ok_and(|s| s.enabled)
-        {
-            return;
-        }
         if session.status() != SessionStatus::Exited {
             return;
         }
@@ -155,27 +150,6 @@ impl super::Scheduler {
                         })
                         .await;
                     let _ = self.store.clear_session_attention(&session.id).await;
-                }
-                if session.seat() == Some(Seat::Watchdog) {
-                    let setting = self.store.watchdog_setting().await.ok();
-                    if let Some(setting) = setting
-                        && let Some(model) = setting.model
-                    {
-                        let _ = self
-                            .watchdog_pin(
-                                &next.id,
-                                &ariadne_store::AgentPin {
-                                    model,
-                                    effort: setting.effort,
-                                },
-                            )
-                            .await;
-                    }
-                    let _ = self.store.create_event(NewAgentEvent {
-                        session_id: Some(next.id.clone()), task_id: None, kind: "watchdog.switched".into(),
-                        payload: serde_json::json!({"old_model":session.model,"new_model":model}),
-                    }).await;
-                    self.store.notify_watchdog_updated();
                 }
                 info!(session = %session.id, to = %next.id, model, "switched an exhausted session");
                 if let (Some(goal_id), Some(task_id), Some(Seat::Agent)) =
@@ -312,15 +286,7 @@ async fn switch_target(
 ) -> Result<Option<String>> {
     let ranks = store.model_ranks().await?;
     let disabled = store.disabled_models().await?;
-    let mut models = launcher.registry.models().await;
-    if session.seat() == Some(Seat::Watchdog) {
-        models.retain(|model| {
-            matches!(
-                model.agent_id.as_str(),
-                "claude-acp" | "codex-acp" | "opencode" | "opencode-v2"
-            )
-        });
-    }
+    let models = launcher.registry.models().await;
     Ok(ranked_target(
         &session.model,
         &ranks,

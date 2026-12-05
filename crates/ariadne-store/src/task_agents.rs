@@ -220,11 +220,6 @@ impl Store {
             // fact of the name, so the refusal reads it the same way the
             // launcher does, and no schema has to know it.
             match SkillSeat::of(name) {
-                SkillSeat::Watchdog => {
-                    return Err(StoreError::Conflict(format!(
-                        "skill {name} is the watchdog skill and cannot staff a task agent"
-                    )));
-                }
                 SkillSeat::Orchestrator => {
                     return Err(StoreError::Conflict(format!(
                         "skill {name} is the orchestrator's; a task agent cannot load it"

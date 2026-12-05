@@ -81,7 +81,7 @@ pub(crate) async fn push_limits(h: &Harness, limits: Value) {
 }
 
 /// A task of an active goal on the develop-review-merge workflow.
-pub(crate) async fn stepped(h: &Harness) -> Task {
+async fn stepped(h: &Harness) -> Task {
     let path = h.git_repo("load-repo");
     let repo = h.repository(&path).await;
     let goal = h
@@ -158,7 +158,7 @@ async fn briefed_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
 }
 
 /// The task's `reason`, as `GET /v1/tasks/{id}` gives it.
-pub(crate) async fn reason(h: &Harness, task: &Task) -> Option<String> {
+async fn reason(h: &Harness, task: &Task) -> Option<String> {
     let dto: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
     dto.reason
 }

@@ -434,7 +434,6 @@ async fn a_running_retention_job_uses_the_new_cutoff() {
         h.telemetry_store.clone(),
         RUNS_OUT / 10,
         h.launcher.cfg.clone(),
-        h.store.clone(),
     );
     let old = (chrono::Utc::now() - chrono::Duration::days(3)).to_rfc3339();
     h.telemetry_store

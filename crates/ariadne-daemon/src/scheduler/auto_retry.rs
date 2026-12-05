@@ -7,14 +7,11 @@ use tracing::{info, warn};
 
 impl super::Scheduler {
     /// Fail a task for a reason a later try may cure, and schedule its next
-    /// automatic retry, in one store transaction. With the watchdog on
-    /// (042 rule 61) the daemon only fails the task and schedules nothing.
+    /// automatic retry, in one store transaction.
     pub(super) async fn fail_for_retry(&mut self, task_id: &str, reason: &str) {
-        let watchdog = self.store.watchdog_setting().await.is_ok_and(|s| s.enabled);
-        let delays = (!watchdog).then_some(&self.auto_retry_delays[..]);
         match self
             .store
-            .fail_task_for_retry(task_id, reason, delays, chrono::Utc::now())
+            .fail_task_for_retry(task_id, reason, &self.auto_retry_delays, chrono::Utc::now())
             .await
         {
             Ok((_, Some(retry))) => {
@@ -29,17 +26,7 @@ impl super::Scheduler {
     /// Run each retry that is due, and tell the orchestrators.
     pub(super) async fn auto_retry_sweep(&mut self) {
         let now = chrono::Utc::now();
-        // With the watchdog on, a due retry is detected and not run (042
-        // rule 61): the failed task already stands as its `task_failed`
-        // incident (042 rule 64).
-        let watchdog = self.store.watchdog_setting().await.is_ok_and(|s| s.enabled);
-        if let Some(due) = self
-            .store
-            .due_auto_retries(now)
-            .await
-            .ok()
-            .filter(|_| !watchdog)
-        {
+        if let Ok(due) = self.store.due_auto_retries(now).await {
             for task_id in due {
                 match self
                     .store

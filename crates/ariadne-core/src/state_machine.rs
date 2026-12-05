@@ -48,7 +48,6 @@ pub enum TaskStatus {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Actor {
-    Watchdog,
     Orchestrator,
     Agent,
     Daemon,
@@ -123,7 +122,6 @@ wire_enum! { TaskStatus, "task status", [
 ]}
 
 wire_enum! { Actor, "actor", [
-    Watchdog = "watchdog",
     Orchestrator = "orchestrator",
     Agent = "agent",
     Daemon = "daemon",
@@ -154,7 +152,7 @@ pub fn check_transition(
         // the plan the task belongs to, and a task that the plan has moved
         // past is one it is the only agent able to see.
         S::Cancelled if !from.is_terminal() && from != S::Cancelled => {
-            return if matches!(actor, A::User | A::Orchestrator | A::Watchdog) {
+            return if matches!(actor, A::User | A::Orchestrator) {
                 Ok(())
             } else {
                 Err(TransitionError::Forbidden { from, to, actor })
@@ -165,7 +163,7 @@ pub fn check_transition(
         // written is that agent's own finding, and `fail_task` is where it
         // says so.
         S::Failed if !from.is_terminal() && from != S::Failed => {
-            return if matches!(actor, A::Daemon | A::Agent | A::Watchdog) {
+            return if matches!(actor, A::Daemon | A::Agent) {
                 Ok(())
             } else {
                 Err(TransitionError::Forbidden { from, to, actor })
@@ -187,7 +185,7 @@ pub fn check_transition(
         // the user's, and the orchestrator's, which the daemon wakes when a
         // task fails. The daemon's own automatic retry (009 rule 50) is the
         // same move.
-        (S::Failed, S::Ready) => &[A::User, A::Orchestrator, A::Watchdog, A::Daemon],
+        (S::Failed, S::Ready) => &[A::User, A::Orchestrator, A::Daemon],
         _ => return Err(TransitionError::IllegalTransition { from, to }),
     };
 
@@ -224,7 +222,6 @@ mod tests {
         (S::InProgress, S::Finished, A::Daemon),
         (S::Failed, S::Ready, A::User),
         (S::Failed, S::Ready, A::Orchestrator),
-        (S::Failed, S::Ready, A::Watchdog),
         (S::Failed, S::Ready, A::Daemon),
     ];
 
@@ -234,22 +231,22 @@ mod tests {
         }
         // Blanket cancel / fail rules.
         (to == S::Cancelled
-            && matches!(actor, A::User | A::Orchestrator | A::Watchdog)
+            && matches!(actor, A::User | A::Orchestrator)
             && !from.is_terminal()
             && from != S::Cancelled)
             || (to == S::Failed
-                && matches!(actor, A::Daemon | A::Agent | A::Watchdog)
+                && matches!(actor, A::Daemon | A::Agent)
                 && !from.is_terminal()
                 && from != S::Failed)
     }
 
     /// Exhaustively check every (from, to, actor) combination of the six
-    /// statuses and the five actors against the reference predicate: nothing
+    /// statuses and the four actors against the reference predicate: nothing
     /// extra is allowed, nothing legal rejected.
     #[test]
     fn exhaustive_transition_table() {
         assert_eq!(S::ALL.len(), 6);
-        assert_eq!(A::ALL.len(), 5);
+        assert_eq!(A::ALL.len(), 4);
         for from in S::ALL {
             for to in S::ALL {
                 for actor in A::ALL {

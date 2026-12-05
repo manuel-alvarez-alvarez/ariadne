@@ -1740,7 +1740,7 @@ async fn a_cancelled_goal_keeps_no_automatic_retry() {
     let store = &w.store;
     walk_to(store, &w.task.id, TaskStatus::InProgress).await;
     store
-        .fail_task_for_retry(&w.task.id, "quiet", Some(&retry_delays()), retry_clock())
+        .fail_task_for_retry(&w.task.id, "quiet", &retry_delays(), retry_clock())
         .await
         .unwrap();
     store
@@ -1778,7 +1778,7 @@ async fn a_dependency_that_waits_for_an_automatic_retry_blocks_nothing() {
     walk_to(store, &dep.id, TaskStatus::InProgress).await;
 
     let (failed, retry) = store
-        .fail_task_for_retry(&dep.id, "quiet", Some(&retry_delays()), retry_clock())
+        .fail_task_for_retry(&dep.id, "quiet", &retry_delays(), retry_clock())
         .await
         .unwrap();
     assert_eq!(failed.status(), TaskStatus::Failed);
@@ -1815,7 +1815,7 @@ async fn an_automatic_retry_runs_three_times_and_then_stays_failed() {
     for (n, due) in dues.iter().enumerate() {
         let attempt = n as u32 + 1;
         let (_, retry) = store
-            .fail_task_for_retry(&task.id, "quiet", Some(&delays), now)
+            .fail_task_for_retry(&task.id, "quiet", &delays, now)
             .await
             .unwrap();
         let retry = retry.unwrap();
@@ -1859,7 +1859,7 @@ async fn an_automatic_retry_runs_three_times_and_then_stays_failed() {
         walk_to(store, &task.id, TaskStatus::InProgress).await;
     }
     let (failed, retry) = store
-        .fail_task_for_retry(&task.id, "quiet", Some(&delays), now)
+        .fail_task_for_retry(&task.id, "quiet", &delays, now)
         .await
         .unwrap();
     assert!(retry.is_none(), "a fourth retry is never scheduled");
@@ -1877,7 +1877,7 @@ async fn a_retry_notice_stays_until_it_is_told() {
     let delays = retry_delays();
     walk_to(store, &task.id, TaskStatus::InProgress).await;
     store
-        .fail_task_for_retry(&task.id, "quiet", Some(&delays), retry_clock())
+        .fail_task_for_retry(&task.id, "quiet", &delays, retry_clock())
         .await
         .unwrap();
     let notices = store.pending_retry_notices().await.unwrap();
@@ -1930,7 +1930,7 @@ async fn a_notice_of_the_same_attempt_after_a_manual_retry_is_a_new_notice() {
     let delays = retry_delays();
     walk_to(store, &task.id, TaskStatus::InProgress).await;
     store
-        .fail_task_for_retry(&task.id, "quiet", Some(&delays), retry_clock())
+        .fail_task_for_retry(&task.id, "quiet", &delays, retry_clock())
         .await
         .unwrap();
     store
@@ -1939,7 +1939,7 @@ async fn a_notice_of_the_same_attempt_after_a_manual_retry_is_a_new_notice() {
         .unwrap();
     walk_to(store, &task.id, TaskStatus::InProgress).await;
     store
-        .fail_task_for_retry(&task.id, "quiet again", Some(&delays), retry_clock())
+        .fail_task_for_retry(&task.id, "quiet again", &delays, retry_clock())
         .await
         .unwrap();
     let notices = store.pending_retry_notices().await.unwrap();
@@ -1961,7 +1961,7 @@ async fn a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry() {
         let (store, task) = (&w.store, &w.task);
         walk_to(store, &task.id, TaskStatus::InProgress).await;
         store
-            .fail_task_for_retry(&task.id, "quiet", Some(&delays), retry_clock())
+            .fail_task_for_retry(&task.id, "quiet", &delays, retry_clock())
             .await
             .unwrap();
         assert!(store.auto_retry_due_at(&task.id).await.unwrap().is_some());
@@ -6642,33 +6642,6 @@ async fn a_workflow_save_refuses_an_unknown_skill_naming_it() {
     assert!(message.contains("telepathy"), "{message}");
 }
 
-#[tokio::test]
-async fn a_task_agent_cannot_load_the_watchdogs_skill() {
-    let (store, _dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
-    let refused = store
-        .create_task(NewTask {
-            goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
-            title: "Watch".into(),
-            description: "Observe work".into(),
-            agents: vec![NewTaskAgent::new("develop", ["supervision"], default_pin())],
-            depends_on: vec![],
-        })
-        .await;
-    let message = format!("{:?}", refused.expect_err("watchdog skill"));
-    assert!(message.contains("supervision"), "{message}");
-    assert!(message.contains("watchdog"), "{message}");
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
-    let agent = agent_of(&store, &task, "review").await;
-    assert!(
-        store
-            .set_agent_skills(&agent.id, &["supervision".into()])
-            .await
-            .is_err()
-    );
-}
-
 /// A workflow column cannot staff the orchestrator's skill or the one a
 /// reviewer pull request session loads; `pr-babysit` is allowed, since the
 /// shipped `develop-review-pr` workflow stages it on its last column.
@@ -6676,7 +6649,7 @@ async fn a_task_agent_cannot_load_the_watchdogs_skill() {
 async fn a_workflow_save_refuses_the_orchestrators_skill_and_the_reviewer_sessions_skill() {
     let (store, _dir) = test_store().await;
 
-    for forbidden in ["orchestration", "pr-reviewer", "supervision"] {
+    for forbidden in ["orchestration", "pr-reviewer"] {
         let refused = store
             .create_workflow(NewWorkflow {
                 name: "api-design".into(),
@@ -7858,27 +7831,6 @@ async fn a_sessions_display_state_survives_a_reopened_store() {
 /// starts from an empty state, and a report from the replaced launch changes
 /// nothing (021 rule 24).
 #[tokio::test]
-async fn a_new_launch_has_no_context_window_until_it_reports_one() {
-    let (store, _dir) = test_store().await;
-    let session = loose_session(&store).await;
-    store
-        .set_session_launch(&session.id, "first")
-        .await
-        .unwrap();
-    store
-        .set_session_context_window(&session.id, "first", 70, 100)
-        .await
-        .unwrap();
-    store
-        .set_session_launch(&session.id, "second")
-        .await
-        .unwrap();
-    let next = store.get_session(&session.id).await.unwrap();
-    assert_eq!(next.context_used, None);
-    assert_eq!(next.context_size, None);
-}
-
-#[tokio::test]
 async fn a_new_launch_replaces_the_display_state_of_the_earlier_launch() {
     let (store, _dir) = test_store().await;
     let session = loose_session(&store).await;
@@ -8008,347 +7960,6 @@ async fn a_review_result_is_explicit_and_bound_to_its_commit() {
         None
     );
 }
-
-#[tokio::test]
-async fn the_watchdog_setting_is_one_row_that_starts_off() {
-    let (store, _dir) = test_store().await;
-    let setting = store.watchdog_setting().await.unwrap();
-    assert!(!setting.enabled);
-    assert_eq!(setting.model, None);
-    assert_eq!(setting.effort, None);
-    let changed = store
-        .update_watchdog_setting(Some(false), Some("codex-acp:model"), None)
-        .await
-        .unwrap();
-    assert_eq!(changed.model.as_deref(), Some("codex-acp:model"));
-    assert_eq!(store.watchdog_setting().await.unwrap().model, changed.model);
-}
-
-#[tokio::test]
-async fn the_held_wait_limit_starts_at_ten_minutes_and_changes_alone() {
-    let (store, _dir) = test_store().await;
-    assert_eq!(store.watchdog_setting().await.unwrap().held_wait_secs, 600);
-    let changed = store.set_watchdog_held_wait(90).await.unwrap();
-    assert_eq!(changed.held_wait_secs, 90);
-    assert!(!changed.enabled);
-    assert_eq!(store.watchdog_setting().await.unwrap().held_wait_secs, 90);
-}
-
-#[tokio::test]
-async fn watchdog_observations_fold_until_the_cause_ends() {
-    let (store, _dir) = test_store().await;
-    let subject = serde_json::json!({"type":"repository","id":"repo","label":"Repository"});
-    assert!(
-        store
-            .observe_watchdog_incident(
-                "forge_fetch_failed",
-                &subject,
-                "forge:repo",
-                &serde_json::json!({"error":"offline"})
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
-    store
-        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
-        .await
-        .unwrap();
-    let first = store
-        .observe_watchdog_incident(
-            "forge_fetch_failed",
-            &subject,
-            "forge:repo",
-            &serde_json::json!({"error":"offline"}),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let repeat = store
-        .observe_watchdog_incident(
-            "forge_fetch_failed",
-            &subject,
-            "forge:repo",
-            &serde_json::json!({"error":"again"}),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(repeat.id, first.id);
-    assert_eq!(repeat.count, 2);
-    assert_eq!(repeat.deadline_at, first.deadline_at);
-    store
-        .close_watchdog_incidents("forge:repo", "cause_ended", None)
-        .await
-        .unwrap();
-    assert_eq!(
-        store.watchdog_incident(&first.id).await.unwrap().state,
-        "closed"
-    );
-    let next = store
-        .observe_watchdog_incident(
-            "forge_fetch_failed",
-            &subject,
-            "forge:repo",
-            &serde_json::json!({}),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_ne!(next.id, first.id);
-}
-
-#[tokio::test]
-async fn an_action_row_names_its_incident_and_goes_with_it() {
-    let (store, dir) = test_store().await;
-    store
-        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
-        .await
-        .unwrap();
-    let row = store
-        .observe_watchdog_incident(
-            "forge_fetch_failed",
-            &serde_json::json!({"type":"repository","id":"repo","label":"Repository"}),
-            "repo",
-            &serde_json::json!({}),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    store
-        .record_watchdog_action(WatchdogAction {
-            id: "action".into(),
-            incident_id: Some(row.id.clone()),
-            action: "read_task".into(),
-            subject: serde_json::json!({"id":"task"}),
-            arguments: serde_json::json!({}),
-            outcome: "done".into(),
-            reason: None,
-            at: "2000-01-01T00:00:00.000Z".into(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        store.watchdog_actions(&row.id).await.unwrap()[0]
-            .incident_id
-            .as_deref(),
-        Some(row.id.as_str())
-    );
-    store
-        .close_watchdog_incidents("repo", "cause_ended", None)
-        .await
-        .unwrap();
-    let pool = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}",
-        dir.path().join("test.db").display()
-    ))
-    .await
-    .unwrap();
-    sqlx::query("UPDATE watchdog_incidents SET closed_at='2000-01-01T00:00:00.000Z'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    store.maintain_watchdog_incidents().await.unwrap();
-    assert!(store.watchdog_incident(&row.id).await.is_err());
-    assert!(store.watchdog_actions(&row.id).await.unwrap().is_empty());
-    pool.close().await;
-}
-
-/// The rebuild that adds `task_held_wait` keeps each incident and its
-/// actions, and the database then takes the new kind.
-#[tokio::test]
-async fn the_held_wait_rebuild_keeps_every_incident_and_its_actions() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("test.db");
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&path)
-                .create_if_missing(true),
-        )
-        .await
-        .unwrap();
-    let all = sqlx::migrate::Migrator::new(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations"),
-    )
-    .await
-    .unwrap();
-    let old = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.migrations
-                .iter()
-                .filter(|m| m.version < 49)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    old.run(&pool).await.unwrap();
-    sqlx::query("INSERT INTO watchdog_incidents(id,kind,subject,fold_key,first_seen_at,last_seen_at,evidence,deadline_at) VALUES('old','host_down','{\"type\":\"host\",\"id\":\"far\"}','host_down:far','2000','2000','{}','2001')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO watchdog_actions(id,incident_id,action,subject,arguments,outcome,at) VALUES('act','old','resolve_incident','{}','{}','done','2000')").execute(&pool).await.unwrap();
-    pool.close().await;
-    let store = Store::open(&path).await.unwrap();
-    assert_eq!(
-        store.watchdog_incident("old").await.unwrap().kind,
-        "host_down"
-    );
-    assert_eq!(store.watchdog_actions("old").await.unwrap().len(), 1);
-    assert_eq!(store.watchdog_setting().await.unwrap().held_wait_secs, 600);
-    store
-        .update_watchdog_setting(Some(true), Some("codex-acp:model"), None)
-        .await
-        .unwrap();
-    let row = store
-        .observe_watchdog_incident(
-            "task_held_wait",
-            &serde_json::json!({"type":"task","id":"task","label":"Task"}),
-            "task_held_wait:task",
-            &serde_json::json!({"host":"far"}),
-        )
-        .await
-        .unwrap()
-        .expect("a new row");
-    assert_eq!(row.kind, "task_held_wait");
-}
-
-#[tokio::test]
-async fn the_seat_rebuild_keeps_every_session_row() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("test.db");
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&path)
-                .create_if_missing(true),
-        )
-        .await
-        .unwrap();
-    let all = sqlx::migrate::Migrator::new(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations"),
-    )
-    .await
-    .unwrap();
-    let old = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.migrations
-                .iter()
-                .filter(|m| m.version < 42)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    old.run(&pool).await.unwrap();
-    sqlx::query("INSERT INTO agent_sessions(id,seat,model,created_at,display_launch_id,display_state) VALUES('session','keeper','stub:model','2000-01-01','launch','{}')").execute(&pool).await.unwrap();
-    let indexes:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_sessions' ORDER BY name").fetch_all(&pool).await.unwrap();
-    let triggers:Vec<(String,String)>=sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name='agent_sessions' OR sql LIKE '%agent_sessions%') ORDER BY name").fetch_all(&pool).await.unwrap();
-    sqlx::query("INSERT INTO repositories(id,path,base_branch,created_at,updated_at) VALUES('upgrade-repo','/upgrade','main','2000','2000')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO tasks(id,repo_id,title,description,branch,created_at,updated_at) VALUES('upgrade-task','upgrade-repo','Task','','branch','2000','2000')").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO task_transitions(id,task_id,from_status,to_status,actor,reason,created_at,from_step,to_step,step_briefed_at) VALUES('old-transition','upgrade-task','ready','in_progress','agent','Start','2000','plan','build','2001')").execute(&pool).await.unwrap();
-    let transition_schema: Vec<(String,String)> = sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE tbl_name='task_transitions' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name").fetch_all(&pool).await.unwrap();
-    pool.close().await;
-    let store = Store::open(&path).await.unwrap();
-    let session = store.get_session("session").await.unwrap();
-    assert_eq!(session.model, "stub:model");
-    let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
-        .await
-        .unwrap();
-    let transition: (
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-    ) = sqlx::query_as("SELECT * FROM task_transitions WHERE id='old-transition'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        transition,
-        (
-            "old-transition".into(),
-            "upgrade-task".into(),
-            "ready".into(),
-            "in_progress".into(),
-            "agent".into(),
-            "Start".into(),
-            "2000".into(),
-            "plan".into(),
-            "build".into(),
-            "2001".into()
-        )
-    );
-    let after_transition_schema: Vec<(String,String)> = sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE tbl_name='task_transitions' AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name").fetch_all(&pool).await.unwrap();
-    assert!(
-        transition_schema
-            .iter()
-            .all(|item| after_transition_schema.contains(item))
-    );
-    let preserved:Vec<String>=sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_sessions' ORDER BY name").fetch_all(&pool).await.unwrap();
-    assert_eq!(indexes, preserved);
-    let after:Vec<(String,String)>=sqlx::query_as("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name='agent_sessions' OR sql LIKE '%agent_sessions%') ORDER BY name").fetch_all(&pool).await.unwrap();
-    assert!(triggers.iter().all(|item| after.contains(item)));
-    let display: (String, String) = sqlx::query_as(
-        "SELECT display_launch_id,display_state FROM agent_sessions WHERE id='session'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(display, ("launch".into(), "{}".into()));
-    sqlx::query("INSERT INTO agent_sessions(id,seat,model,created_at) VALUES('watchdog','watchdog','stub:model','2000-01-01')").execute(&pool).await.unwrap();
-    pool.close().await;
-}
-
-#[tokio::test]
-async fn the_watchdog_actor_can_record_a_task_transition() {
-    let (store, dir) = test_store().await;
-    let (goal, repo) = seed_goal(&store).await;
-    let task = seed_task(&store, &goal, &repo, vec![]).await;
-    let pool = sqlx::SqlitePool::connect(&format!(
-        "sqlite://{}",
-        dir.path().join("test.db").display()
-    ))
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO task_transitions(id,task_id,from_status,to_status,actor,created_at) VALUES('watchdog-transition',?,'in_progress','failed','watchdog','2000-01-01')").bind(&task.id).execute(&pool).await.unwrap();
-    let actor: String =
-        sqlx::query_scalar("SELECT actor FROM task_transitions WHERE id='watchdog-transition'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(actor, "watchdog");
-    pool.close().await;
-}
-
-/// A cause that ends with no open incident takes no writer, so a held write
-/// lock never delays the success paths that close on every pass (042 rule 91).
-#[tokio::test]
-async fn ending_a_cause_with_no_open_incident_takes_no_writer() {
-    use sqlx::Connection;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("test.db");
-    let store = Store::open(&path).await.unwrap();
-    let mut writer = sqlx::SqliteConnection::connect(&format!("sqlite://{}", path.display()))
-        .await
-        .unwrap();
-    sqlx::query("BEGIN IMMEDIATE")
-        .execute(&mut writer)
-        .await
-        .unwrap();
-    store
-        .close_watchdog_incidents("background_loop_failed:event_bus", "cause_ended", None)
-        .await
-        .unwrap();
-    sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
-}
-
 #[tokio::test]
 async fn repository_auto_merge_defaults_off_and_round_trips() {
     let (store, dir) = test_store().await;

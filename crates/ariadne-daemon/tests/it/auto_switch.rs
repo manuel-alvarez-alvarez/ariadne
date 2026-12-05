@@ -28,7 +28,6 @@ struct World {
     h: Harness,
     agent: AgentSession,
     orchestrator: AgentSession,
-    scheduler: tokio::sync::mpsc::UnboundedSender<SchedEvent>,
     control: StubAcpAgent,
     target: StubAcpAgent,
     _root: tempfile::TempDir,
@@ -140,22 +139,16 @@ async fn world_with_prompt(prompt: Value, auto_switch: bool, agents: &[&str]) ->
         h.session_status(&agent).await == SessionStatus::Exited
     })
     .await;
-    let scheduler = scheduler::start(h.store.clone(), h.launcher.clone(), false, h.timeouts);
     World {
         h,
         agent,
         orchestrator,
-        scheduler,
         control,
         target: healthy,
         _root: root,
     }
 }
 
-/// One write, not several: the scheduler is already running and can wake on
-/// its own — an agent's own trailing events reach it independent of a test's
-/// `wake` — so a rank set one row at a time would let that wake land between
-/// two of the writes and switch on a table only partly ranked.
 async fn rank(h: &Harness, entries: &[(&str, ModelRank)]) {
     let entries: Vec<_> = entries
         .iter()
@@ -164,11 +157,15 @@ async fn rank(h: &Harness, entries: &[(&str, ModelRank)]) {
     h.store.set_model_ranks(&entries).await.unwrap();
 }
 
-async fn wake(world: &World) {
-    world
-        .scheduler
+/// Start after the test has set its ranks and configured the stub. The first
+/// scheduler tick can reconcile the exhausted session before the manual wake.
+fn start_scheduler(world: &World) -> tokio::sync::mpsc::UnboundedSender<SchedEvent> {
+    let h = &world.h;
+    let scheduler = scheduler::start(h.store.clone(), h.launcher.clone(), false, h.timeouts);
+    scheduler
         .send(SchedEvent::SessionEvent(world.agent.id.clone()))
         .unwrap();
+    scheduler
 }
 
 /// How many `session.error` events a session carries so far.
@@ -229,7 +226,7 @@ async fn a_codex_exhaustion_switches_to_another_agent_at_the_same_rank() {
         ],
     )
     .await;
-    wake(&world).await;
+    let _scheduler = start_scheduler(&world);
     let next = successor(&world.h, &world.agent).await;
     assert_eq!(next.model, "other:old-model");
     assert_eq!(next.effort, None);
@@ -277,7 +274,7 @@ async fn a_prompt_response_with_limit_metadata_switches_to_another_agent() {
         ],
     )
     .await;
-    wake(&response).await;
+    let _scheduler = start_scheduler(&response);
     assert_eq!(
         successor(&response.h, &response.agent).await.model,
         "other:old-model"
@@ -300,8 +297,8 @@ async fn a_plain_error_does_not_switch() {
         ],
     )
     .await;
-    wake(&plain).await;
-    scheduler::flush_for_test(&plain.scheduler).await;
+    let scheduler = start_scheduler(&plain);
+    scheduler::flush_for_test(&scheduler).await;
     assert!(
         plain
             .h
@@ -339,8 +336,8 @@ async fn disabled_auto_switch_stays_exhausted() {
         ],
     )
     .await;
-    wake(&world).await;
-    scheduler::flush_for_test(&world.scheduler).await;
+    let scheduler = start_scheduler(&world);
+    scheduler::flush_for_test(&scheduler).await;
     assert!(
         world
             .h
@@ -370,7 +367,7 @@ async fn disabled_auto_switch_stays_exhausted() {
 #[tokio::test]
 async fn an_exhausted_task_with_no_switch_left_fails_and_is_retried_later() {
     let world = world(codex_error(), true, &["other"]).await;
-    wake(&world).await;
+    let _scheduler = start_scheduler(&world);
     let task_id = world.agent.task_id.clone().unwrap();
     eventually(TIMEOUT, "the task to fail for the exhaustion", || async {
         world.h.status(&task_id).await == ariadne_core::TaskStatus::Failed
@@ -413,7 +410,7 @@ async fn a_chain_never_revisits_a_model_and_stops_at_the_budget() {
         ],
     )
     .await;
-    wake(&world).await;
+    let _scheduler = start_scheduler(&world);
     eventually(
         TIMEOUT,
         "the automatic switch budget to be spent",
@@ -492,7 +489,7 @@ async fn a_chain_never_revisits_a_model_and_stops_at_the_budget() {
 #[tokio::test]
 async fn an_in_place_switch_does_not_return_to_the_exhausted_model() {
     let world = world(codex_error(), true, &[]).await;
-    // Before the first `wake`: the switch, the resume on the new pin and its
+    // Before starting the scheduler: the switch, the resume on the new pin and its
     // own exhaustion can all run inside that one wake's reconcile, with
     // nothing here scheduled in between to catch them apart. Counted from
     // here, the one `session.error` of the first exhaustion (raised while
@@ -508,7 +505,7 @@ async fn an_in_place_switch_does_not_return_to_the_exhausted_model() {
         ],
     )
     .await;
-    wake(&world).await;
+    let scheduler = start_scheduler(&world);
     assert_eq!(successor(&world.h, &world.agent).await.model, "codex:same");
     // The retried prompt fails the same way on the model that took over
     // (`prompt_script`'s second turn), so the session is exhausted again
@@ -531,8 +528,10 @@ async fn an_in_place_switch_does_not_return_to_the_exhausted_model() {
     // The task fails with no switch left, and its flag is cleared with it.
     let task_id = world.agent.task_id.as_deref().unwrap();
     eventually(TIMEOUT, "the task failed and its flag cleared", || async {
-        wake(&world).await;
-        scheduler::flush_for_test(&world.scheduler).await;
+        scheduler
+            .send(SchedEvent::SessionEvent(world.agent.id.clone()))
+            .unwrap();
+        scheduler::flush_for_test(&scheduler).await;
         world.h.status(task_id).await == ariadne_core::TaskStatus::Failed
             && world.h.attention(&world.agent).await.is_none()
     })

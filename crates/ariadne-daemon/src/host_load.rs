@@ -121,12 +121,6 @@ pub(crate) fn waiting_reason(held: &str) -> String {
     format!("Waiting: host {} is over capacity ({held})", machine_name())
 }
 
-/// Whether `reason`, the wait of a task on any daemon, is the wait on a held
-/// host of [`waiting_reason`].
-pub(crate) fn is_waiting_reason(reason: &str) -> bool {
-    reason.starts_with("Waiting: host ") && reason.contains(" is over capacity (")
-}
-
 /// The short name of this machine, as `hostname -s` gives it.
 fn machine_name() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();

@@ -254,8 +254,7 @@ Out: the same routes on another host or on all hosts (037), recording metrics (t
 - A record's attributes render into its Loki line the same ` key=value`
   pairs `/v1/logs` renders, so a diagnostic field survives into a line
   filter and a reader's eyes alike
-  (`telemetry_query.rs::loki_lines_carry_attributes_as_key_value_pairs`,
-  `telemetry_query.rs::loki_filters_explicit_source_fields`).
+  (`telemetry_query.rs::loki_lines_carry_attributes_as_key_value_pairs`).
 - LogQL selectors take the four matchers, anchored
   (`logql.rs::tests::selectors_take_the_four_matchers`); line and label
   filters narrow the lines

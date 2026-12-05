@@ -1,11 +1,10 @@
 ---
 id: telemetry
 status: current
-updated: 2026-12-04
+updated: 2026-10-21
 areas: [store, daemon, cli, ui, scripts]
 commits: []
 tests:
-  - crates/ariadne-daemon/tests/it/watchdog_incidents.rs
   - crates/ariadne-store/src/telemetry/labels.rs
   - crates/ariadne-store/src/telemetry/logs.rs
   - crates/ariadne-store/src/telemetry/metrics.rs
@@ -34,10 +33,8 @@ the OpenTelemetry SDK pipeline that feeds it from the daemon's own
 
 Out: OTLP ingest implementation (a separate task writes through the API
 here); PromQL evaluation and a `/api/v1/*` or `/loki/api/v1/*` query surface
-(a later task reads through the API here); the metric catalog (035); any change to the `ariadne.db` schema.
-
-The exporter forwards generic warnings and errors through the bounded queue of 042 rules 94 and 95.
-The daemon runtime writes incidents independently of the exporter runtime.
+(a later task reads through the API here); any metric instrument beyond
+`ariadne.telemetry.records`; any change to the `ariadne.db` schema.
 
 ## Behavior
 
@@ -154,8 +151,7 @@ The daemon runtime writes incidents independently of the exporter runtime.
    `LogLineDto` carries `service` beside `ts`, `level`, `target` and
    `message`; its `message` is the record's body with every attribute
    appended as ` key=value` (`ariadne_api::logs::render_message`), the same
-   shape the daemon's old in-process capture layer rendered live. Typed tracing fields retain their
-   values through export (`logs.rs::tracing_fields_keep_their_types_through_log_export`).
+   shape the daemon's old in-process capture layer rendered live.
 8. `ariadne daemon logs` gains `--service` and `--level`, each forwarded as
    the matching query parameter to both the snapshot and the stream route.
 9. The desktop logs drawer gains a service filter (all, `ariadned`,
@@ -171,8 +167,6 @@ The daemon runtime writes incidents independently of the exporter runtime.
     outside telemetry.
 
 ## Acceptance criteria
-
-- Generic queue delivery preserves telemetry and counts overflow: `watchdog_incidents.rs::a_full_generic_queue_keeps_telemetry_and_counts_dropped_records`.
 
 - Label matchers (`=`, `!=`, `=~`, `!~`), including against the reserved
   `__name__` label, and an unreadable regex refused rather than panicking:

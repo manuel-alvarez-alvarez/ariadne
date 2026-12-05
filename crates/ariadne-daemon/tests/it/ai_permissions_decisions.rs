@@ -25,10 +25,6 @@ use crate::common::{
 enum Answer {
     Value(Value),
     Hang,
-    ReplayGate {
-        entered: Arc<tokio::sync::Notify>,
-        release: Arc<tokio::sync::Notify>,
-    },
 }
 
 #[derive(Clone)]
@@ -37,30 +33,15 @@ struct ServerState {
     requests: Arc<Mutex<Vec<Value>>>,
 }
 
-pub(super) struct ModelServer {
-    pub(super) endpoint: String,
+struct ModelServer {
+    endpoint: String,
     requests: Arc<Mutex<Vec<Value>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl ModelServer {
-    pub(super) async fn replay_gate() -> (Self, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)
-    {
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let release = Arc::new(tokio::sync::Notify::new());
-        (
-            Self::start(Answer::ReplayGate {
-                entered: entered.clone(),
-                release: release.clone(),
-            })
-            .await,
-            entered,
-            release,
-        )
-    }
-
     /// An answer shaped as the winning `score` question returns it.
-    pub(super) async fn answer(danger: f64) -> Self {
+    async fn answer(danger: f64) -> Self {
         let score = danger * 2.0;
         let probabilities = if score <= 1.0 {
             json!({"0": 1.0 - score, "1": score, "2": 0.0})
@@ -79,7 +60,7 @@ impl ModelServer {
         Self::start(Answer::Hang).await
     }
 
-    pub(super) async fn malformed() -> Self {
+    async fn malformed() -> Self {
         Self::start(Answer::Value(json!({}))).await
     }
 
@@ -129,18 +110,6 @@ async fn decision(
     state.requests.lock().unwrap().push(request);
     match state.answer {
         Answer::Value(answer) => axum::Json(answer),
-        Answer::ReplayGate { entered, release } => {
-            let replay = state.requests.lock().unwrap().len() > 1;
-            if replay {
-                entered.notify_one();
-                release.notified().await;
-                axum::Json(json!({}))
-            } else {
-                axum::Json(response(
-                    json!({"type":"score","score":1.0,"probabilities":{"0":0.0,"1":1.0,"2":0.0}}),
-                ))
-            }
-        }
         Answer::Hang => {
             std::future::pending::<()>().await;
             unreachable!()
@@ -148,7 +117,7 @@ async fn decision(
     }
 }
 
-pub(super) fn permission_script() -> Value {
+fn permission_script() -> Value {
     let mut scripted = script();
     scripted["prompts"] = json!([{
         "permission": {
@@ -424,7 +393,7 @@ async fn ai_permissions_harness(
     ai_permissions_harness_with(server, allow_threshold, timeouts, permission_script()).await
 }
 
-pub(super) async fn ai_permissions_harness_with(
+async fn ai_permissions_harness_with(
     server: &ModelServer,
     allow_threshold: f64,
     timeouts: Timeouts,
@@ -443,7 +412,7 @@ pub(super) async fn ai_permissions_harness_with(
 
 /// A harness whose model is reached however `ai_permissions` says: a pinned endpoint, or
 /// a server the daemon starts.
-pub(super) async fn ai_permissions_harness_on(
+async fn ai_permissions_harness_on(
     ai_permissions: impl FnOnce(HarnessBuilder) -> HarnessBuilder,
     _server: &ModelServer,
     allow_threshold: f64,

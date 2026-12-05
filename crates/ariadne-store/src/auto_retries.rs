@@ -50,13 +50,13 @@ fn stamp(at: DateTime<Utc>) -> String {
 impl Store {
     /// Fail a task the daemon gives up on, and schedule its next automatic
     /// retry in the same transaction: `delays[n]` after `at` for the retry
-    /// numbered `n + 1`. With no `delays`, or once every delay is spent, no
-    /// retry is scheduled and the task stays failed.
+    /// numbered `n + 1`. Once every delay is spent, no retry is scheduled
+    /// and the task stays failed.
     pub async fn fail_task_for_retry(
         &self,
         task_id: &str,
         reason: &str,
-        delays: Option<&[Duration]>,
+        delays: &[Duration],
         at: DateTime<Utc>,
     ) -> Result<(Task, Option<ScheduledRetry>)> {
         if self.source_task_reference(task_id).await?.is_some() {
@@ -76,42 +76,40 @@ impl Store {
         )
         .await?;
         let mut scheduled = None;
-        if let Some(delays) = delays {
-            let spent: Option<i64> =
-                sqlx::query_scalar("SELECT attempts FROM task_auto_retries WHERE task_id = ?")
-                    .bind(task_id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            let spent = spent.unwrap_or(0) as usize;
-            if let Some(delay) = delays.get(spent) {
-                let retry = ScheduledRetry {
-                    attempt: spent as u32 + 1,
-                    of: delays.len() as u32,
-                    due_at: stamp(at + *delay),
-                };
-                sqlx::query(
-                    "INSERT INTO task_auto_retries (task_id, attempts, due_at) VALUES (?, ?, ?)
-                     ON CONFLICT(task_id) DO UPDATE SET attempts = excluded.attempts, due_at = excluded.due_at",
-                )
+        let spent: Option<i64> =
+            sqlx::query_scalar("SELECT attempts FROM task_auto_retries WHERE task_id = ?")
                 .bind(task_id)
-                .bind(retry.attempt)
-                .bind(&retry.due_at)
-                .execute(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await?;
-                sqlx::query(
-                    "INSERT INTO task_auto_retry_notices (id, task_id, attempt, kind, of_total, due_at, reason)
-                     VALUES (?, ?, ?, 'scheduled', ?, ?, ?)",
-                )
-                .bind(new_id())
-                .bind(task_id)
-                .bind(retry.attempt)
-                .bind(retry.of)
-                .bind(&retry.due_at)
-                .bind(reason)
-                .execute(&mut *tx)
-                .await?;
-                scheduled = Some(retry);
-            }
+        let spent = spent.unwrap_or(0) as usize;
+        if let Some(delay) = delays.get(spent) {
+            let retry = ScheduledRetry {
+                attempt: spent as u32 + 1,
+                of: delays.len() as u32,
+                due_at: stamp(at + *delay),
+            };
+            sqlx::query(
+                "INSERT INTO task_auto_retries (task_id, attempts, due_at) VALUES (?, ?, ?)
+                 ON CONFLICT(task_id) DO UPDATE SET attempts = excluded.attempts, due_at = excluded.due_at",
+            )
+            .bind(task_id)
+            .bind(retry.attempt)
+            .bind(&retry.due_at)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO task_auto_retry_notices (id, task_id, attempt, kind, of_total, due_at, reason)
+                 VALUES (?, ?, ?, 'scheduled', ?, ?, ?)",
+            )
+            .bind(new_id())
+            .bind(task_id)
+            .bind(retry.attempt)
+            .bind(retry.of)
+            .bind(&retry.due_at)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await?;
+            scheduled = Some(retry);
         }
         tx.commit().await?;
         let task = self.get_task(task_id).await?;

@@ -10,7 +10,6 @@ mod acp_schema;
 pub mod acp_sessions;
 pub(crate) mod acp_subagents;
 mod acp_transport;
-mod acp_watchdog;
 pub mod agents;
 pub mod ai_permissions;
 pub mod attention;
@@ -52,8 +51,6 @@ pub mod place;
 pub mod relay_link;
 
 pub mod acp_recovery;
-
-pub mod watchdog;
 
 #[cfg(test)]
 pub(crate) mod test_store;

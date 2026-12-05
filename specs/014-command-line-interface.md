@@ -22,7 +22,6 @@ tests:
   - crates/ariadne-cli/src/commands/doctor.rs
   - crates/ariadne-cli/src/commands/doctor/checks.rs
   - crates/ariadne-cli/src/commands/doctor/agents.rs
-  - crates/ariadne-cli/src/commands/doctor/watchdog.rs
   - crates/ariadne-cli/src/commands/events.rs
   - crates/ariadne-cli/src/commands/console/terminal.rs
   - crates/ariadne-cli/src/output/table.rs
@@ -60,9 +59,7 @@ same binary also serves (013).
 ## Behavior
 
 1. Every user-facing action exists both here and in the desktop app.
-2. The tree includes `watchdog`: `show`, `set`, `incidents`, `incident`,
-   `notes`, `notes set`, `mutes`, `unmute` and `attach` (042 rules 21 to 25).
-   The tree is one verb per action, grouped by entity — `version`, `doctor`,
+2. The tree is one verb per action, grouped by entity — `version`, `doctor`,
    `completions`, `daemon`, `agent`, `models`, `query`, `skill`, `workflow`
    (030), `pr` (026), `repo`, `forge` (027), `issue` (028), `permissions`,
    `goal`, `task`, `session`, `events`, `attention`, `attach`, plus the one
@@ -161,9 +158,7 @@ same binary also serves (013).
     reason when the agent cannot satisfy the required contract. One ready
     agent is enough; a registry with none is a failure, since no session can
     be spawned. Beside the agents it checks `git` and `gh`, on this
-    PATH and on the daemon's. It also reports the watchdog (042 rule 105):
-    a warning, never a failure, for a watchdog that is on with no usable
-    model or whose session cannot start.
+    PATH and on the daemon's.
 20. Each `doctor` section is a shared output table: its check, verdict and
     detail columns fit the terminal, and `--no-trunc` prints their cells whole.
 21. `task ls`, `goal ls`, `session ls` and `attention` take `--watch`: the
@@ -426,8 +421,7 @@ same binary also serves (013).
     access fails, a local-only command still refuses a named host with its
     usage message. Each status in a message or a warning is lowercase, as
     the registry spells it.
-45. Each command path declares one kind, in `hosts.rs` `KINDS`.
-    Watchdog commands use the kinds of 042 rule 25. The kind never
+45. Each command path declares one kind, in `hosts.rs` `KINDS`. The kind never
     comes from the last word of the path. The kinds are: a list; a read of
     one ID; a read that every host answers (`version`, `doctor`,
     `completions`, `forge tunnel` with no argument, `workflow check`,

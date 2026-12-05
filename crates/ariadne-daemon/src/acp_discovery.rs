@@ -774,8 +774,7 @@ async fn probe(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    apply_agent_launch_environment(&mut command, &entry.id, None)
-        .expect("a discovery launch has no filesystem policy");
+    apply_agent_launch_environment(&mut command, &entry.id, None);
     let child = command.spawn();
     let mut child = match child {
         Ok(child) => child,
@@ -1011,8 +1010,7 @@ async fn delete_opencode_catalog_session(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    apply_agent_launch_environment(&mut command, &entry.id, None)
-        .expect("a discovery launch has no filesystem policy");
+    apply_agent_launch_environment(&mut command, &entry.id, None);
     match tokio::time::timeout(timeout, command.status()).await {
         Ok(Ok(status)) if status.success() => {}
         Ok(Ok(status)) => {

@@ -148,11 +148,7 @@ impl Ring {
         // no capacity, so the ring loses no event and keeps its boot for as
         // long as the daemon runs.
         let rx = events.tap();
-        tokio::spawn(crate::watchdog::typed::guard(
-            store.clone(),
-            "link_ring",
-            pump(ring.clone(), store, rx),
-        ));
+        tokio::spawn(pump(ring.clone(), store, rx));
         ring
     }
 
@@ -223,7 +219,6 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
             _ => None,
         };
         ring.push(event.event, scope);
-        let mut failure = None;
         // Rule 6: the task as the store holds it now, after its session.
         if let Some((id, source)) = follow {
             let task = match store.get_task(&id).await {
@@ -238,13 +233,9 @@ async fn pump(ring: Ring, store: Store, mut rx: mpsc::UnboundedReceiver<BusEvent
                     }),
                     Scope::Task(source),
                 ),
-                Err(error) => {
-                    warn!(incident="background_loop_failed", task = %id, %error, "cannot read the task of a session frame");
-                    failure = Some(error.to_string());
-                }
+                Err(error) => warn!(task = %id, %error, "cannot read the task of a session frame"),
             }
         }
-        crate::watchdog::typed::background(&store, "link_ring", failure).await;
     }
 }
 
