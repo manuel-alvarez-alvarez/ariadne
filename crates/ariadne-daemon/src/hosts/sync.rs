@@ -407,9 +407,12 @@ pub(super) async fn run(
         // the next push of everything. The problems stay until a push repairs
         // them.
         pushes.next_retry_at = None;
+        // A cut retry round published nothing: its repairs go out here.
+        let problems = pushes.failures();
         inner.set_sync(index, |sync| {
             sync.state = SyncState::Pending;
             sync.error = None;
+            sync.problems = problems;
             sync.next_retry_at = None;
         });
         if let Some(done) = requested {
@@ -724,6 +727,20 @@ impl Pushes {
         }
     }
 
+    /// Each failed push that no push has repaired yet, as a problem.
+    fn failures(&self) -> Vec<SyncProblemDto> {
+        self.problems
+            .iter()
+            .map(|problem| SyncProblemDto {
+                kind: SyncProblemKind::Failure,
+                item: problem.item.clone(),
+                message: problem.message.clone(),
+                at: problem.at.clone(),
+                attempts: problem.attempts,
+            })
+            .collect()
+    }
+
     /// Publish where the sync stands: `failed` while any push has failed,
     /// else `pending` while one waits, else `in_sync`. Each unrepaired
     /// failure is a problem, and so is each skill warning of a host whose
@@ -778,17 +795,7 @@ impl Pushes {
             }
             None => (SyncState::Pending, None),
         };
-        let mut problems: Vec<SyncProblemDto> = self
-            .problems
-            .iter()
-            .map(|problem| SyncProblemDto {
-                kind: SyncProblemKind::Failure,
-                item: problem.item.clone(),
-                message: problem.message.clone(),
-                at: problem.at.clone(),
-                attempts: problem.attempts,
-            })
-            .collect();
+        let mut problems = self.failures();
         problems.extend(warned);
         let next_retry_at = (state == SyncState::Failed)
             .then(|| self.next_retry_at.clone())

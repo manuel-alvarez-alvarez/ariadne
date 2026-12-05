@@ -1283,7 +1283,8 @@ picker, the Hosts screen and one stream per host — is spec
      - `attempts` counts the failed pushes of the item since it last landed.
      A push of the item that lands removes its problem, and so does a push of
      the repositories for each repository it covers. The next `host_updated`
-     carries the shorter list. When the host is `in_sync`, no failure is left.
+     carries the shorter list, also where a sync request or a lost `ready`
+     cuts the retry round of the repair. When the host is `in_sync`, no failure is left.
      The problems stay when the host leaves `ready` (rule 25), until a push
      repairs them. While the host is `in_sync` or `pending_restart`, each
      skill warning of rule 44 is a problem too: `kind` `warning`, `item`
@@ -1313,6 +1314,8 @@ picker, the Hosts screen and one stream per host — is spec
   (`host_sync.rs::the_problems_of_a_host_that_leaves_ready_stay_until_a_push_repairs_them`).
 - Rule 143, a skill warning as a problem
   (`host_sync.rs::external_markdown_links_warn_without_copying_external_files`).
+- Rule 143, a repair in a retry round that a sync request cuts
+  (`host_sync.rs::a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired`).
 - Rule 144, the push at once
   (`host_sync.rs::a_sync_request_pushes_everything_at_once`).
 - Rule 144, the backoff reset

@@ -4775,3 +4775,74 @@ async fn openapi_carries_the_sync_route_and_the_problems() {
         assert!(problem.contains(field), "{problem}");
     }
 }
+
+#[tokio::test]
+async fn a_sync_request_during_a_retry_drops_the_problem_the_retry_repaired() {
+    let far = harness().ai_permissions_hardware(roomy_hardware()).await;
+    let gate = Gate::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    serve_gated(&far, listener, &gate);
+    let (local, _dir) = local_with_host(&format!("http://{address}")).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    // `first` fails first, so each retry round tries it before `second`.
+    refused_skill(&far, &local, "first").await;
+    eventually(TIMEOUT, "the first failure listed", || async {
+        problem(&sync_of(&local).await, "skill first").is_some()
+    })
+    .await;
+    refused_skill(&far, &local, "second").await;
+    eventually(TIMEOUT, "both failures listed", || async {
+        let sync = sync_of(&local).await;
+        problem(&sync, "skill first").is_some() && problem(&sync, "skill second").is_some()
+    })
+    .await;
+
+    let mut held = gate.held_events.subscribe();
+    gate.hold_only(&["DELETE /v1/skills/second"]);
+    allow_deletion_of(&far, "first").await;
+    let mark = gate.answered.lock().unwrap().len();
+    // Hold the retry of `second` in a round whose retry of `first` came after
+    // the repair, and so landed.
+    loop {
+        let what = tokio::time::timeout(TIMEOUT, held.recv())
+            .await
+            .expect("a held retry")
+            .unwrap();
+        assert_eq!(what, "DELETE /v1/skills/second");
+        let repaired = gate.answered.lock().unwrap()[mark..]
+            .iter()
+            .any(|answer| answer == "DELETE /v1/skills/first");
+        if repaired {
+            break;
+        }
+        gate.permits.add_permits(1);
+    }
+    let mut rx = local.bus.subscribe();
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
+        .await;
+    // The event of the cancelled retry already leaves the repaired problem out.
+    let event = next_event(
+        &mut rx,
+        |event| matches!(&event.event, DomainEvent::HostUpdated(host) if host.name == "far"),
+    )
+    .await;
+    let DomainEvent::HostUpdated(host) = event.event else {
+        unreachable!()
+    };
+    assert_eq!(host.sync.state, SyncState::Pending);
+    assert_eq!(host.sync.error, None);
+    assert!(
+        problem(&host.sync, "skill first").is_none(),
+        "{:?}",
+        host.sync
+    );
+    assert!(
+        problem(&host.sync, "skill second").is_some(),
+        "{:?}",
+        host.sync
+    );
+    gate.release();
+}
