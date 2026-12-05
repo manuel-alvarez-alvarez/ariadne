@@ -76,8 +76,37 @@ pub(super) async fn open_pull_request(
             ),
         ));
     }
-
     let repo = state.store.get_repository(&task.repo_id).await?;
+    let repo_path = std::path::PathBuf::from(&repo.path);
+    // Its branch holds the upstream commits unsquashed: the request waits
+    // until the base merge brought in each upstream's merge commit.
+    if state.store.task_started_stacked(&task.id).await? {
+        for id in state.store.list_task_dependencies(&task.id).await? {
+            let upstream = state.store.get_task(&id).await?;
+            let Some(merge_commit) = upstream.merge_commit.as_deref() else {
+                continue;
+            };
+            if upstream.repo_id != task.repo_id
+                || state
+                    .launcher
+                    .git
+                    .is_ancestor(&repo_path, merge_commit, &task.branch)
+                    .await
+                    .map_err(unresolved)?
+            {
+                continue;
+            }
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "base_unmerged",
+                format!(
+                    "merge {} into {} first: the upstream task \"{}\" merged into it",
+                    repo.base_branch, task.branch, upstream.title
+                ),
+            ));
+        }
+    }
+
     let Some(forge) = repo.forge.as_ref() else {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -106,7 +135,6 @@ pub(super) async fn open_pull_request(
         |message: String| ApiError::new(StatusCode::CONFLICT, "forge_unauthenticated", message);
     client.auth_status(&forge.host).await.map_err(refused)?;
 
-    let repo_path = std::path::PathBuf::from(&repo.path);
     let pushed = state
         .launcher
         .git

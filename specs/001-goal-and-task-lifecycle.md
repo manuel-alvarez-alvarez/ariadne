@@ -103,8 +103,9 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     from the base and merges each unfinished dependency branch into it
     (002 rule 7). A merge that conflicts fails the task before it starts. The
     failure reason names the branch and the files, and the failure tells the
-    orchestrator. A dependency on a host, or a workflow that ends in another
-    gate, keeps the wait for `finished`. A task that started on its upstream
+    orchestrator. A dependency on a host or in another repository of the
+    goal, or a workflow that ends in another gate, keeps the wait for
+    `finished`: its branch is not in the task's repository. A task that started on its upstream
     branches fails as a waiting task does when a dependency fails or is
     cancelled. Its request column waits until every dependency finished
     (030 rule 10).
@@ -207,7 +208,8 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
 - Rule 10, the start on the upstream branches: the task waits while its upstream is in review and starts once the upstream passed it
   (`stacked_dependencies.rs::a_dependent_starts_on_its_upstream_branch_once_the_upstream_passes_review`);
   an upstream that ends in a merge column keeps the wait for `finished`
-  (`::a_dependent_waits_for_an_upstream_that_ends_in_a_merge_column`);
+  (`::a_dependent_waits_for_an_upstream_that_ends_in_a_merge_column`), and so does an upstream in another repository
+  (`::a_dependent_in_another_repository_waits_for_its_upstream_to_finish`);
   upstream branches that conflict fail the task before it starts, naming the files
   (`::upstream_branches_that_conflict_fail_the_dependent_before_it_starts`);
   an upstream that fails or is cancelled fails the task at work on its branch

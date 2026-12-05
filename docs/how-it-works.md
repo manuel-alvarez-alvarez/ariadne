@@ -131,8 +131,8 @@ daemon, and later retried: a retry puts it back on its first column.
 agent, and the reason it carries, whichever way it ended.
 
 On a workflow that ends in a pull request column, such as
-`develop-review-pr`, a task does not wait for its dependencies to merge. It
-starts once every dependency has passed its review. Its branch is cut from
+`develop-review-pr`, a task does not wait for its dependencies in the same
+repository to merge. It starts once every dependency has passed its review. Its branch is cut from
 the base branch, and each dependency branch is merged into it. Its develop
 and review columns run while the dependency pull requests are still open.
 Its own pull request column waits until every dependency has merged. Then

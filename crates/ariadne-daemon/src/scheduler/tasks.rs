@@ -609,12 +609,17 @@ impl super::Scheduler {
     /// The upstreams a task starts stacked on (001 rule 10): every
     /// dependency that has not finished, once each of them stands in the
     /// last column of its workflow. `None` while one has still to pass its
-    /// review, where one runs on a host, where every one finished, or where
-    /// the workflow of one does not end in a `request-merged` column: such
-    /// a task waits for every upstream to finish.
+    /// review, where one runs on a host or in another repository, whose
+    /// branch is not in this task's repository, where every one finished,
+    /// or where the workflow of one does not end in a `request-merged`
+    /// column: such a task waits for every upstream to finish.
     async fn stacked_upstreams(&self, task: &Task) -> anyhow::Result<Option<Vec<Task>>> {
         let unfinished = self.store.task_dependencies_unfinished(&task.id).await?;
-        if unfinished.is_empty() || unfinished.iter().any(Task::is_far) {
+        if unfinished.is_empty()
+            || unfinished
+                .iter()
+                .any(|upstream| upstream.is_far() || upstream.repo_id != task.repo_id)
+        {
             return Ok(None);
         }
         for id in self.store.list_task_dependencies(&task.id).await? {

@@ -9,7 +9,7 @@ use crate::common;
 use std::path::{Path, PathBuf};
 
 use ariadne_core::{Actor, TaskStatus};
-use ariadne_store::{AgentSession, NewTask, NewTaskAgent, SessionFilter, Task};
+use ariadne_store::{AgentSession, NewGoal, NewTask, NewTaskAgent, SessionFilter, Task};
 use serde_json::json;
 
 use common::{Harness, TIMEOUT, as_session, eventually, harness, sh, test_pin};
@@ -24,6 +24,12 @@ struct Stack {
 }
 
 async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
+    stack_in(workflow, upstreams, false).await
+}
+
+/// [`stack`], with the dependent in a second repository of the goal where
+/// `apart`.
+async fn stack_in(workflow: &str, upstreams: &[&str], apart: bool) -> Stack {
     let h = harness().scheduler().await;
     let path = h.git_repo("widgets");
     sh(
@@ -31,7 +37,32 @@ async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
         "git config user.name Test && git config user.email test@test",
     );
     let repo = h.repository(&path).await;
-    let goal = h.goal_running(&repo, test_pin(), Some(workflow)).await;
+    let own = if apart {
+        let other = h.git_repo("gadgets");
+        sh(
+            &other,
+            "git config user.name Test && git config user.email test@test",
+        );
+        h.repository(&other).await
+    } else {
+        repo.clone()
+    };
+    let mut repository_ids = vec![repo.id.clone()];
+    if apart {
+        repository_ids.push(own.id.clone());
+    }
+    let goal = h
+        .store
+        .create_goal(NewGoal {
+            workflow: Some(workflow.into()),
+            issue_url: None,
+            title: "Ship the UI".into(),
+            description: "desc".into(),
+            repository_ids,
+            pin: test_pin(),
+        })
+        .await
+        .unwrap();
     let mut tasks = Vec::new();
     for title in upstreams {
         tasks.push(h.task_on(&goal, &repo, title, test_pin()).await);
@@ -48,7 +79,7 @@ async fn stack(workflow: &str, upstreams: &[&str]) -> Stack {
         .store
         .create_task(NewTask {
             goal_id: goal.id.clone(),
-            repo_id: repo.id.clone(),
+            repo_id: own.id.clone(),
             title: "Drive what the upstreams built".into(),
             description: "do things".into(),
             agents,
@@ -258,7 +289,7 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
     sh(
         &s.path,
         &format!(
-            "git merge -q --squash refs/heads/{} && git commit -qm 'feat: engine'",
+            "git merge -q --squash refs/heads/{} && git commit -qm 'feat: build the engine (#1)'",
             upstream.branch
         ),
     );
@@ -278,6 +309,70 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
     let tree = worktree(&opens);
     sh(tree, "git merge-base --is-ancestor main HEAD");
     assert_eq!(sh(tree, "git diff --name-only main...HEAD"), "driver");
+}
+
+/// An upstream in another repository of the goal has no branch in the
+/// dependent's repository: the dependent waits for it to finish.
+#[tokio::test]
+async fn a_dependent_in_another_repository_waits_for_its_upstream_to_finish() {
+    let s = stack_in("develop-review-pr", &["Build the engine"], true).await;
+    let h = &s.h;
+    pass_review(h, &s.upstreams[0], "engine", "v1").await;
+    agent_session(h, &s.upstreams[0], "pr").await;
+    h.notify(&s.dependent.id);
+    h.flush_scheduler().await;
+    assert_eq!(h.status(&s.dependent.id).await, TaskStatus::Pending);
+}
+
+/// An upstream that finishes while the dependent is still in develop leaves
+/// the upstream commits unsquashed on the dependent's branch. The request
+/// is refused until the branch holds the upstream's merge commit.
+#[tokio::test]
+async fn a_request_before_the_base_merge_is_refused() {
+    let s = stack("develop-review-pr", &["Build the engine"]).await;
+    let h = &s.h;
+    let upstream = &s.upstreams[0];
+    pass_review(h, upstream, "engine", "v1").await;
+    let develop = agent_session(h, &s.dependent, "develop").await;
+    let tree = worktree(&develop);
+    commit(tree, "driver", "v1");
+    sh(
+        &s.path,
+        &format!(
+            "git merge -q --squash refs/heads/{} && git commit -qm 'feat: build the engine (#1)'",
+            upstream.branch
+        ),
+    );
+    let merged = sh(&s.path, "git rev-parse HEAD");
+    h.store
+        .transition_task(
+            &upstream.id,
+            TaskStatus::Finished,
+            Actor::Daemon,
+            Some("merged"),
+            Some(&merged),
+        )
+        .await
+        .unwrap();
+    let open = || {
+        as_session(
+            &format!("/v1/tasks/{}/pull-request", s.dependent.id),
+            &develop.id,
+            json!({"title": "feat: drive it", "body": "Drive it."}),
+        )
+    };
+    let (status, body) = h.send(open()).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("base_unmerged"), "{body}");
+
+    // With the base merged in, the request passes this check and reaches
+    // the forge check: this repository has no forge.
+    sh(tree, "git merge -q --no-edit main");
+    let (status, body) = h.send(open()).await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("forge_unavailable"), "{body}");
 }
 
 /// A dependent at work on its upstream's branch fails, naming the upstream,
