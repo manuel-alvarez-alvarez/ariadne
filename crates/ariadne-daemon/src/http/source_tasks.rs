@@ -19,6 +19,7 @@ pub(super) async fn create(
     repo_id: &str,
     host: &str,
     request: ariadne_api::tasks::CreateTaskRequest,
+    placing: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     let ariadne_api::tasks::CreateTaskRequest {
         title,
@@ -29,45 +30,7 @@ pub(super) async fn create(
     } = request;
     let mut connection = Connection::new(state, host);
     let client = super::tasks::far_client(state, host)?;
-    let protocol: ariadne_api::tasks::RemoteTaskProtocol = client
-        .get_json("/v1/remote-tasks/protocol")
-        .await
-        .map_err(|error| match &error {
-            ariadne_client::ClientError::Api { status, .. }
-                if *status == StatusCode::NOT_FOUND
-                    || *status == StatusCode::METHOD_NOT_ALLOWED =>
-            {
-                ApiError::conflict(format!(
-                    "upgrade Ariadne on host {host}: remote-tasks-v1 is required"
-                ))
-            }
-            ariadne_client::ClientError::Decode(_) => ApiError::conflict(format!(
-                "upgrade Ariadne on host {host}: remote-tasks-v1 is required"
-            )),
-            _ => super::tasks::far_error(host, error),
-        })?;
-    if !protocol
-        .capabilities
-        .iter()
-        .any(|c| c == ariadne_api::tasks::SOURCE_DEPENDENCY_CONTROLS)
-        || protocol.protocol != "remote-tasks-v1"
-        || protocol.daemon_id.is_empty()
-        || protocol.daemon_id == state.store.daemon_id().await?
-    {
-        return Err(ApiError::conflict(format!(
-            "upgrade or correct host {host}: a distinct remote-tasks-v1 worker with source-dependency-controls-v1 is required"
-        )));
-    }
-    if goal.is_none()
-        && !protocol
-            .capabilities
-            .iter()
-            .any(|c| c == "goal-less-tasks-v1")
-    {
-        return Err(ApiError::conflict(format!(
-            "upgrade Ariadne on host {host}: goal-less-tasks-v1 is required"
-        )));
-    }
+    let protocol = worker_protocol(state, host, &client, goal.is_none()).await?;
     let local = state
         .store
         .list_repositories()
@@ -133,6 +96,8 @@ pub(super) async fn create(
             &dependencies,
         )
         .await?;
+    // The reservation counts for the next placement, and the host can be slow.
+    drop(placing);
     // A lost response leaves the reservation for the host follower to replay.
     let response: Result<TaskDto, _> = client
         .put_json(&format!("/v1/remote-tasks/{id}"), &request)
@@ -161,6 +126,57 @@ pub(super) async fn create(
         StatusCode::CREATED,
         Json(project(&state.store, &state.store.get_task(&id).await?).await?),
     ))
+}
+
+/// What the daemon of `host` says it runs far tasks by. Refused where it
+/// cannot take a new one from this daemon, or, where `goal_less`, one with no
+/// goal.
+pub(super) async fn worker_protocol(
+    state: &AppState,
+    host: &str,
+    client: &ariadne_client::Client,
+    goal_less: bool,
+) -> ApiResult<ariadne_api::tasks::RemoteTaskProtocol> {
+    let protocol: ariadne_api::tasks::RemoteTaskProtocol = client
+        .get_json("/v1/remote-tasks/protocol")
+        .await
+        .map_err(|error| match &error {
+            ariadne_client::ClientError::Api { status, .. }
+                if *status == StatusCode::NOT_FOUND
+                    || *status == StatusCode::METHOD_NOT_ALLOWED =>
+            {
+                ApiError::conflict(format!(
+                    "upgrade Ariadne on host {host}: remote-tasks-v1 is required"
+                ))
+            }
+            ariadne_client::ClientError::Decode(_) => ApiError::conflict(format!(
+                "upgrade Ariadne on host {host}: remote-tasks-v1 is required"
+            )),
+            _ => super::tasks::far_error(host, error),
+        })?;
+    if !protocol
+        .capabilities
+        .iter()
+        .any(|c| c == ariadne_api::tasks::SOURCE_DEPENDENCY_CONTROLS)
+        || protocol.protocol != "remote-tasks-v1"
+        || protocol.daemon_id.is_empty()
+        || protocol.daemon_id == state.store.daemon_id().await?
+    {
+        return Err(ApiError::conflict(format!(
+            "upgrade or correct host {host}: a distinct remote-tasks-v1 worker with source-dependency-controls-v1 is required"
+        )));
+    }
+    if goal_less
+        && !protocol
+            .capabilities
+            .iter()
+            .any(|c| c == "goal-less-tasks-v1")
+    {
+        return Err(ApiError::conflict(format!(
+            "upgrade Ariadne on host {host}: goal-less-tasks-v1 is required"
+        )));
+    }
+    Ok(protocol)
 }
 
 pub(crate) async fn project(store: &Store, task: &Task) -> Result<TaskDto, StoreError> {
@@ -343,7 +359,7 @@ async fn route(
                 state,
                 &reference.host,
                 &repo,
-                assignments,
+                &super::tasks::models_of(assignments),
                 ctx.actor != ariadne_core::Actor::User,
             )
             .await?;

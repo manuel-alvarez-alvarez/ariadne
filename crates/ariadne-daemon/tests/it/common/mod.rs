@@ -681,6 +681,7 @@ impl HarnessBuilder {
             agent_registry,
             ai_permissions,
             reply_locks: Default::default(),
+            placement: Default::default(),
             source_posts: Default::default(),
             link: ariadne_daemon::link::Ring::start(store.clone(), &bus),
             closing: Default::default(),

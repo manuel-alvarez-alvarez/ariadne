@@ -607,7 +607,7 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
         .error(
             post_json(
                 &format!("/v1/goals/{}/tasks", goal.id),
-                json!({"title": "Another", "description": "", "agents": [
+                json!({"title": "Another", "description": "", "host": "local", "agents": [
                     {"step": "review", "model": "stub:test-model"}
                 ]}),
             ),

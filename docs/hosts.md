@@ -22,17 +22,50 @@ While it plans, the orchestrator does these steps:
 1. It calls `list_hosts`. Each host has a `name`, a `status`, a `sync.state`
    and the `sync.missing_repositories` of the host. Each host also has its
    `stats`, its worst `pressure` level, `held` and `held_reason`.
-2. It calls `list_models` with no `host`. It staffs each task only on models
-   of this machine.
+2. It calls `list_models` once for each ready host. It staffs only models that
+   at least one ready host lists.
+3. It calls `create_task` with no `host`, unless the task must run on one host.
+   The daemon then picks the host. The answer gives the chosen host.
 
-The `create_task` tool has no `host` parameter yet. Every task runs on this
-machine, so the orchestrator picks no host for a task.
+## How the daemon places a task
+
+The daemon picks the host of a new task that names no host. This applies to a
+task of a goal and to a task with no goal. It happens only when the task is
+created.
+
+A host is eligible only when all of these are true:
+
+- Its status is `ready`.
+- It is not held.
+- It has a checkout of the repository of the task.
+- It lists every model of the task, and each model is on there.
+- Its daemon can take a task from this daemon. An old daemon cannot, so
+  upgrade it.
+
+The daemon ranks the eligible hosts in this order:
+
+1. A host with pressure `ok` comes before a host with pressure `warn`.
+2. Fewer active tasks per core is better. An active task is a task that this
+   daemon placed on the host and that has not ended.
+3. A lower load per core is better.
+4. The host name decides a tie.
+
+When no host is eligible, the daemon refuses the task. The message gives each
+host and the reason. To run a model that no host lists, name the host, for
+example `local`.
+
+Tasks that arrive together are placed one after another. Each placement counts
+the tasks placed before it.
+
+One task is not placed: the task that runs a far task of another daemon, which
+names an `origin_task_id`. It stays on the daemon that gets it.
 
 ## Why the models are those of the host
 
 Each host finds its own agents and models. A model of this machine can be
 missing on a far host. For this reason, the orchestrator reads the models of
-the host that runs the task.
+each ready host, and the daemon places a task only on a host that lists its
+models.
 
 You can read the same list yourself. The daemon serves it at
 `GET /v1/hosts/{host}/models`:

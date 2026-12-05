@@ -925,7 +925,8 @@ Leaving the `:SKILLS` half out stages the column's own skills. `task update
 
 A task needs no goal. Leave the goal out and give `--repo`, a repository id or
 registered path. `--workflow NAME` is optional; `--host NAME` names a ready
-host, and the task runs on this machine without it. `--depends-on` is refused,
+host. Without it, the daemon [picks the host](hosts.md#how-the-daemon-places-a-task).
+`--host local` also leaves the choice to the daemon. `--depends-on` is refused,
 since no other task is there to wait for. With a workflow, `--agent` staffs each
 column as above. Without one, give exactly one `--agent` with no column:
 

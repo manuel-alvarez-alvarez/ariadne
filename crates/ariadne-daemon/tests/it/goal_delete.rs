@@ -46,7 +46,7 @@ async fn task_in(h: &Harness, goal: &GoalDto) -> TaskDto {
     h.json(
         post_json(
             &format!("/v1/goals/{}/tasks", goal.id),
-            serde_json::json!({"title": "Do the thing", "agents": [
+            serde_json::json!({"title": "Do the thing", "host": "local", "agents": [
                 {"step": "develop", "skills": ["coding"],
                  "model": "stub:test-model"},
                 {"step": "review", "skills": ["code-review"],

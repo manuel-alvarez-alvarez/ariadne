@@ -525,7 +525,7 @@ they describe (003, 030) — what a skill is (017), and the switch itself
   step in order
   (`defaults.rs::the_orchestration_supplement_holds_each_steps_call_in_order`),
   the host, rank and ACP agent rules
-  (`skill_tests/operate.rs::the_orchestration_skill_picks_a_host_for_each_task_and_staffs_its_models`,
+  (`skill_tests/operate.rs::the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon`,
   `::the_orchestrator_staffs_each_column_on_its_rank`,
   `::the_orchestration_skill_requires_independent_providers_for_coding_and_review`),
   and reaches an orchestrator session between its seat text and its index

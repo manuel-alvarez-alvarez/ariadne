@@ -56,7 +56,8 @@ async fn task_on(
     h.json(
         post_json(
             &format!("/v1/goals/{}/tasks", goal.id),
-            serde_json::json!({ "title": "Do the thing", "agents": staffing(develop, review) }),
+            serde_json::json!({ "title": "Do the thing", "host": "local",
+                "agents": staffing(develop, review) }),
         ),
         StatusCode::CREATED,
     )
@@ -533,7 +534,7 @@ async fn a_model_that_is_turned_off_is_manual_only() {
             .json(
                 post_json(
                     &format!("/v1/goals/{}/tasks", goal.id),
-                    serde_json::json!({ "title": "A task", "agents": agents }),
+                    serde_json::json!({ "title": "A task", "host": "local", "agents": agents }),
                 ),
                 StatusCode::CREATED,
             )

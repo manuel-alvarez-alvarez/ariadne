@@ -71,8 +71,8 @@ pub(super) struct CreateTaskReq {
     pub depends_on: Option<Vec<String>>,
     /// Repository id. Pass it only where the goal works in several.
     pub repo_id: Option<String>,
-    /// The `name` of a `ready` host to run the task on. Omit it, or pass
-    /// `local`, to run the task on this machine.
+    /// Omit it to let the daemon pick the host. Pass `local` or the `name`
+    /// of a `ready` host only where the task must run there.
     pub host: Option<String>,
 }
 
@@ -706,7 +706,7 @@ impl AriadneMcp {
     // ---- orchestrator ----
 
     #[tool(
-        description = "Create one task in the goal, staffed with one agent per column. Write `title` and `description` as the ticket your skill lays out. Returns the task's `id`, `status`, `step` and each agent's staffing."
+        description = "Create one task in the goal, staffed with one agent per column. Write `title` and `description` as the ticket your skill lays out. Returns the task's `id`, `status`, `step`, `host` and each agent's staffing."
     )]
     async fn create_task(
         &self,
@@ -728,7 +728,9 @@ impl AriadneMcp {
                 },
             )
             .await?;
-        json_result(task_staffing_ack(&task))
+        let mut ack = task_staffing_ack(&task);
+        ack["host"] = task["host"].clone();
+        json_result(ack)
     }
 
     #[tool(
@@ -2375,8 +2377,8 @@ mod tests {
     }
 
     /// A host named on `create_task` is the host the daemon is asked for,
-    /// and a task that names none sends no host, so it runs on the goal's
-    /// own daemon (037).
+    /// and a task that names none sends no host, so the daemon places it
+    /// (037).
     #[tokio::test]
     async fn a_created_task_passes_its_host_to_the_daemon() {
         assert!(
@@ -2956,11 +2958,11 @@ mod tests {
         );
     }
 
-    /// `create_task` answers the task's standing and what each agent was
-    /// staffed with.
+    /// `create_task` answers the task's standing, the host it was placed on
+    /// and what each agent was staffed with.
     #[tokio::test]
     async fn a_created_task_answers_its_standing_and_its_staffing() {
-        const TASK: &str = r#"{"id":"01TASK","status":"pending","step":null,"title":"T",
+        const TASK: &str = r#"{"id":"01TASK","status":"pending","step":null,"title":"T","host":"far",
             "agents":[{"id":"01A","step":"develop","model":"codex-acp:m","effort":null,
             "brief":null,"skills":["coding"]}]}"#;
         let (endpoint, _) = recording_daemon_answering(TASK).await;
@@ -2983,7 +2985,7 @@ mod tests {
             .expect("create");
         assert_compact_json(
             &text_of(created).await,
-            r#"{"agents":[{"model":"codex-acp:m","skills":["coding"],"step":"develop"}],"id":"01TASK","status":"pending"}"#,
+            r#"{"agents":[{"model":"codex-acp:m","skills":["coding"],"step":"develop"}],"host":"far","id":"01TASK","status":"pending"}"#,
         );
     }
 

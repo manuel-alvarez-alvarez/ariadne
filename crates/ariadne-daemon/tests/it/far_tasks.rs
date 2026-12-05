@@ -65,6 +65,9 @@ pub(crate) struct Front {
     /// The kinds of request that the front answers `404`, as a far daemon
     /// without the route does.
     pub(crate) absent: Arc<Mutex<Vec<&'static str>>>,
+    /// The kinds of request that the front answers `500` itself, in the
+    /// error envelope of a daemon, with a message that names no host.
+    pub(crate) broken: Arc<Mutex<Vec<&'static str>>>,
     /// The kinds of request whose next one the front answers `409` itself.
     pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
@@ -142,6 +145,7 @@ impl Default for Front {
             answered: Arc::default(),
             stream_queries: Arc::default(),
             refuse: Arc::default(),
+            broken: Arc::default(),
             conflict: Arc::default(),
             absent: Arc::default(),
             cut_at_link: Arc::default(),
@@ -263,6 +267,11 @@ impl Front {
                     }
                     if front.absent.lock().unwrap().contains(&kind) {
                         return StatusCode::NOT_FOUND.into_response();
+                    }
+                    if front.broken.lock().unwrap().contains(&kind) {
+                        let body = json!({"error": {"code": "internal_error", "message": "internal database error"}});
+                        return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(body))
+                            .into_response();
                     }
                     {
                         let mut conflict = front.conflict.lock().unwrap();
@@ -469,6 +478,26 @@ pub(crate) async fn pair_timed(scheduler: bool, far: Option<Timeouts>, local: Ti
         Some(timeouts) => harness().timeouts(timeouts).await,
         None => harness().await,
     };
+    pair_around(scheduler, far, "", local).await
+}
+
+/// A [`pair`] whose far daemon samples its machine against the
+/// `[host_limits]` section `limits`. The goal's daemon holds the same
+/// section, which its sync pushes to the far one, and samples nothing.
+pub(crate) async fn pair_limited(limits: &str) -> Pair {
+    let far = harness()
+        .timeouts(crate::host_load::timeouts())
+        .host_load(limits)
+        .await;
+    let section = format!("[host_limits]\n{limits}");
+    let pair = pair_around(false, far, &section, pair_timeouts()).await;
+    ariadne_daemon::far::start(&pair.local.state, pair.local.timeouts);
+    pair
+}
+
+/// A pair around `far`, the goal's daemon with `config` added to its
+/// `config.toml`.
+async fn pair_around(scheduler: bool, far: Harness, config: &str, local: Timeouts) -> Pair {
     let front = Front::default();
     let address = front.serve(&far).await;
     let models: Vec<ModelDto> = far.get("/v1/models").await;
@@ -482,6 +511,8 @@ pub(crate) async fn pair_timed(scheduler: bool, far: Option<Timeouts>, local: Ti
     let stub_dir = tempfile::tempdir().unwrap();
     let stub = stub_acp_agent(stub_dir.path(), script());
     let home = registry_home(&stub);
+    let registry = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    std::fs::write(home.join("config.toml"), format!("{registry}{config}")).unwrap();
     std::fs::write(
         home.join("host-fixture.toml"),
         format!(
@@ -963,7 +994,7 @@ async fn a_dependency_held_far_task_can_be_cancelled_while_its_host_is_down() {
     let dependency = create_task(
         &p.local,
         &goal,
-        task_body(&goal, "First", &test_pin().model, json!({})),
+        task_body(&goal, "First", &test_pin().model, json!({"host": "local"})),
     )
     .await;
     let held = create_task(
@@ -1106,7 +1137,7 @@ pub(crate) async fn merge_on_far(far: &Harness, id: &str, commit: &str) -> TaskD
 }
 
 #[tokio::test]
-async fn a_task_without_a_host_runs_on_the_goals_own_daemon() {
+async fn a_task_with_no_other_host_runs_on_the_goals_own_daemon() {
     let h = harness().await;
     let repo = h.repository(&h.git_repo("repo")).await;
     let goal: GoalDto = h
@@ -1118,7 +1149,8 @@ async fn a_task_without_a_host_runs_on_the_goals_own_daemon() {
             StatusCode::CREATED,
         )
         .await;
-    let model = test_pin().model;
+    let models: Vec<ModelDto> = h.get("/v1/models").await;
+    let model = models[0].id.clone();
     for extra in [json!({}), json!({"host": "local"})] {
         let created = create_task(&h, &goal, task_body(&goal, "Here", &model, extra)).await;
         assert_eq!(created.host, "local");
@@ -1252,7 +1284,12 @@ async fn a_far_task_waits_until_its_dependencies_merge_on_any_host() {
     let here = create_task(
         &p.local,
         &goal,
-        task_body(&goal, "Here first", &test_pin().model, json!({})),
+        task_body(
+            &goal,
+            "Here first",
+            &test_pin().model,
+            json!({"host": "local"}),
+        ),
     )
     .await;
     let after = create_task(
@@ -1740,7 +1777,12 @@ async fn a_far_task_fails_when_a_dependency_ends_unmerged() {
     let first = create_task(
         &p.local,
         &goal,
-        task_body(&goal, "Fails first", &test_pin().model, json!({})),
+        task_body(
+            &goal,
+            "Fails first",
+            &test_pin().model,
+            json!({"host": "local"}),
+        ),
     )
     .await;
     let after = create_task(

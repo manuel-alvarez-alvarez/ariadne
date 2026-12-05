@@ -42,7 +42,7 @@ fn task_body(goal: &Value) -> Value {
         .iter()
         .map(|step| json!({"step": step["id"], "model": test_pin().model}))
         .collect();
-    json!({"title": "Implement it", "agents": agents})
+    json!({"title": "Implement it", "host": "local", "agents": agents})
 }
 
 async fn post_task(h: &Harness, goal: &Value) -> TaskDto {
