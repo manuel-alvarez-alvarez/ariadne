@@ -21,7 +21,8 @@ ariadne repo update <repo-id> --auto-merge true
 ```
 
 The setting starts off for all repositories. Use `--auto-merge false` to disable it.
-The daemon asks GitHub once for each task request in a column with a `request-merged` gate.
+The daemon asks GitHub once for each task request in a column with a `request-merged` gate, after every check of the head has passed.
+The request title must be a Conventional Commit subject, or the daemon does not ask.
 GitHub uses squash and the request title as the commit subject.
 A refusal appears in the task events. A human can still merge the request.
 The keeping agent continues its review, CI, and branch upkeep duties.

@@ -20,6 +20,17 @@ const URL: &str = "https://github.com/acme/widgets/pull/1";
 const HOST: &str = "github.com";
 
 fn script(state: &str, head: &str, comments: &[Value], failed: &[Value]) -> Value {
+    script_rollup(state, head, comments, failed, false)
+}
+
+/// `script`, with the combined check state of the head `SUCCESS` when `passing`.
+fn script_rollup(
+    state: &str,
+    head: &str,
+    comments: &[Value],
+    failed: &[Value],
+    passing: bool,
+) -> Value {
     let mut pull = opened_pull(URL, head);
     pull["state"] = json!(state);
     if !comments.is_empty() {
@@ -30,7 +41,9 @@ fn script(state: &str, head: &str, comments: &[Value], failed: &[Value]) -> Valu
     // what an empty `statusCheckRollup` always read before (026): GitHub's
     // own combined enum, read apart from `pull` through its own
     // `check_states` answer below.
-    let pairs: Vec<(i64, &str)> = if failed.is_empty() {
+    let pairs: Vec<(i64, &str)> = if passing {
+        vec![(1, "SUCCESS")]
+    } else if failed.is_empty() {
         vec![]
     } else {
         vec![(1, "FAILURE")]
@@ -768,7 +781,7 @@ async fn auto_merge_refusal_is_visible_and_does_not_repeat() {
         })
         .await
         .unwrap();
-    forge.reprogram(script("OPEN", &task.branch, &[], &[json!({"name":"lint", "html_url":"https://ci.example/1", "conclusion":"failure", "status":"completed"})]));
+    forge.reprogram(script_rollup("OPEN", &task.branch, &[], &[], true));
     h.state.forge_poll.wake(&task.repo_id);
     eventually(TIMEOUT, "a visible auto-merge refusal", async || {
         h.store
@@ -842,15 +855,22 @@ async fn github_accepts_auto_merge_only_with_a_confirmed_mutation() {
             .await,
         Ok(())
     );
+    // A title outside the commit conventions never reaches GitHub.
+    assert!(
+        github
+            .enable_auto_merge("github.com/acme/widgets", 1, "Update widgets")
+            .await
+            .is_err()
+    );
 }
 
-/// The open read is sufficient even when no check or comment evidence exists.
+/// A head whose checks have not all passed is not armed; a passing head is.
 #[tokio::test]
-async fn auto_merge_uses_the_open_request_without_waiting_for_checks() {
+async fn auto_merge_arms_a_head_whose_checks_all_passed() {
     let RequestColumn {
         h, forge, task, id, ..
     } = request_column(false, false).await;
-    let mut answers = script("OPEN", &task.branch, &[], &[]);
+    let mut answers = script_rollup("OPEN", &task.branch, &[], &[], true);
     for answer in answers.as_array_mut().unwrap() {
         if answer["args"][0] == "api" && answer["args"][1] == "graphql" {
             let mut body: Value = serde_json::from_str(answer["stdout"].as_str().unwrap()).unwrap();
@@ -869,6 +889,7 @@ async fn auto_merge_uses_the_open_request_without_waiting_for_checks() {
         )
         .await
         .unwrap();
+    h.state.forge_poll.wake(&task.repo_id);
     h.sched
         .as_ref()
         .unwrap()

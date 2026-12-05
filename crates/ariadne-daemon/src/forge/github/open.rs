@@ -34,6 +34,11 @@ impl Github {
         number: i64,
         title: &str,
     ) -> Result<(), String> {
+        if !is_conventional_subject(title) {
+            return Err(format!(
+                "the request title is not a Conventional Commit subject: {title}"
+            ));
+        }
         let (host, owner, name) = crate::forge::pulls::split_slug(repo)?;
         let output = self
             .cli
@@ -57,4 +62,18 @@ impl Github {
         }
         Ok(())
     }
+}
+
+/// The subject rule of `scripts/check-commit-subject.sh`: GitHub squashes with
+/// the request title, so a title outside the commit conventions never goes.
+fn is_conventional_subject(subject: &str) -> bool {
+    static PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"^(?:(?:feat|fix|perf|revert|docs|refactor|test|chore|style|build|ci)",
+            r"(?:\((?:api|bench|cli|client|codex|console|core|daemon|docs|doctor|forge|install|mcp|opencode|prompts|scripts|specs|stats|store|ui|workflows)\))?",
+            r"|chore\(deps\))!?: .+"
+        ))
+        .expect("the subject pattern is valid")
+    });
+    !subject.contains('\n') && PATTERN.is_match(subject)
 }
