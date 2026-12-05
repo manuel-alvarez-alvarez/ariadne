@@ -22,6 +22,27 @@ impl<R: LogRecord> Visit for Fields<'_, R> {
             self.0.add_attribute(field.name(), value);
         }
     }
+    fn record_error(&mut self, _: &Field, value: &(dyn std::error::Error + 'static)) {
+        self.0.add_attribute("exception.message", value.to_string());
+    }
+    fn record_bytes(&mut self, field: &Field, value: &[u8]) {
+        self.0
+            .add_attribute(field.name(), opentelemetry::logs::AnyValue::from(value));
+    }
+    fn record_i128(&mut self, field: &Field, value: i128) {
+        if let Ok(value) = i64::try_from(value) {
+            self.0.add_attribute(field.name(), value);
+        } else {
+            self.0.add_attribute(field.name(), value.to_string());
+        }
+    }
+    fn record_u128(&mut self, field: &Field, value: u128) {
+        if let Ok(value) = i64::try_from(value) {
+            self.0.add_attribute(field.name(), value);
+        } else {
+            self.0.add_attribute(field.name(), value.to_string());
+        }
+    }
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "message" {
             self.0.set_body(value.to_owned().into());

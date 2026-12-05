@@ -154,7 +154,8 @@ The daemon runtime writes incidents independently of the exporter runtime.
    `LogLineDto` carries `service` beside `ts`, `level`, `target` and
    `message`; its `message` is the record's body with every attribute
    appended as ` key=value` (`ariadne_api::logs::render_message`), the same
-   shape the daemon's old in-process capture layer rendered live.
+   shape the daemon's old in-process capture layer rendered live. Typed tracing fields retain their
+   values through export (`logs.rs::tracing_fields_keep_their_types_through_log_export`).
 8. `ariadne daemon logs` gains `--service` and `--level`, each forwarded as
    the matching query parameter to both the snapshot and the stream route.
 9. The desktop logs drawer gains a service filter (all, `ariadned`,
