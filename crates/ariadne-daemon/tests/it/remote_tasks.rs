@@ -221,7 +221,7 @@ async fn an_incomplete_draft_can_be_staffed_and_authorized_after_restart() {
     let reopened = ariadne_store::Store::open(h.at("test.db")).await.unwrap();
     assert_eq!(
         reopened
-            .authorize_remote_task(TASK, 2)
+            .authorize_remote_task(TASK, 2, None)
             .await
             .unwrap()
             .status,

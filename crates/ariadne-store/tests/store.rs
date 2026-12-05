@@ -8117,3 +8117,148 @@ async fn auto_merge_attempts_survive_reopen_and_end_with_the_request() {
     let (pull, _) = store.upsert_pull_request(new).await.unwrap();
     assert!(store.claim_auto_merge(&pull.id).await.unwrap());
 }
+
+/// The source reference of task `id` on the worker `worker` of `host`, as
+/// the worker acknowledged it.
+fn reference(
+    id: &str,
+    goal: &Goal,
+    repo: &Repository,
+    host: &str,
+    worker: &str,
+) -> SourceTaskReference {
+    let cache = serde_json::json!({
+        "id": id, "goal_id": goal.id, "status": "pending", "title": "Moved",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "execution_context": {"execution_owner": worker, "revision": 1},
+    });
+    SourceTaskReference {
+        id: id.into(),
+        goal_id: goal.id.clone(),
+        repo_id: repo.id.clone(),
+        host: host.into(),
+        worker_id: worker.into(),
+        request: None,
+        cache: cache.to_string(),
+        stale: 0,
+        cancel_requested: 0,
+        retry_requested: 0,
+        dependency_failure: None,
+        failure_operation_id: None,
+        failure_revision: None,
+        authorization_revision: None,
+        progress_id: None,
+        progress_at: None,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        move_id: String::new(),
+        start_step: None,
+        moving: None,
+        move_plan: None,
+        move_waits: 0,
+    }
+}
+
+/// A move records the copy on the old worker as revoked, and that copy
+/// never gets authorization: not while the move runs, and not after it.
+/// Only the worker the reference names gets it (037).
+#[tokio::test]
+async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
+    let (store, _dir) = test_store().await;
+    let (goal, repo) = seed_goal(&store).await;
+    store
+        .set_goal_status(&goal.id, GoalStatus::Active)
+        .await
+        .unwrap();
+    let id = "movedtask";
+    let old = reference(id, &goal, &repo, "old", "w-old");
+    store.reserve_source_task(old.clone(), &[]).await.unwrap();
+
+    store
+        .begin_source_move(id, "old", "w-old", &old.cache, "m1", "{}")
+        .await
+        .unwrap();
+    // While the move runs, the old worker gets no authorization, and its
+    // answer is not cached.
+    assert!(
+        !store
+            .source_authorization(id, "old", "w-old", 1)
+            .await
+            .unwrap()
+    );
+    let mut started: serde_json::Value = serde_json::from_str(&old.cache).unwrap();
+    started["status"] = "in_progress".into();
+    started["updated_at"] = "2026-01-02T00:00:00Z".into();
+    store
+        .cache_source_task(id, "w-old", &started, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(id).await.unwrap().status(),
+        TaskStatus::Pending
+    );
+    let to = SourceTaskReference {
+        move_id: "m1".into(),
+        ..reference(id, &goal, &repo, "new", "w-new")
+    };
+    store
+        .move_source_task(id, "old", "w-old", &to, false)
+        .await
+        .unwrap();
+
+    let revoked = store.revoked_task_copies("old").await.unwrap();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(
+        (revoked[0].task_id.as_str(), revoked[0].worker_id.as_str()),
+        (id, "w-old")
+    );
+    assert!(
+        !store
+            .source_authorization(id, "old", "w-old", 1)
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .source_authorization(id, "new", "w-new", 1)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.get_task(id).await.unwrap().host.as_deref(),
+        Some("new")
+    );
+}
+
+/// The draft of a move is not cancelled while the move runs. After a daemon
+/// stop, a move of a source reference keeps its mark, its plan and its
+/// draft, and waits for the follower of its old host. The draft of a local
+/// move, which no mark holds, is due for cancel (037).
+#[tokio::test]
+async fn a_move_that_a_stop_ended_waits_for_its_host_or_gives_up_its_draft() {
+    let (store, _dir) = test_store().await;
+    let (goal, repo) = seed_goal(&store).await;
+    let id = "stoppedmove";
+    let old = reference(id, &goal, &repo, "old", "w-old");
+    store.reserve_source_task(old.clone(), &[]).await.unwrap();
+    let draft = RevokedTaskCopy::new(id, "new", "w-new", "m1");
+    store.record_move_draft(&draft).await.unwrap();
+    store
+        .begin_source_move(id, "old", "w-old", &old.cache, "m1", "{}")
+        .await
+        .unwrap();
+    let local_draft = RevokedTaskCopy::new("localtask", "new", "w-new", "m2");
+    store.record_move_draft(&local_draft).await.unwrap();
+    assert!(store.revoked_task_copies("new").await.unwrap().is_empty());
+    assert!(store.waiting_source_moves("old").await.unwrap().is_empty());
+
+    store.end_unfinished_moves().await.unwrap();
+
+    let due = store.revoked_task_copies("new").await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].move_id, "m2");
+    let waiting = store.waiting_source_moves("old").await.unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].moving.as_deref(), Some("m1"));
+    assert_eq!(waiting[0].move_plan.as_deref(), Some("{}"));
+}

@@ -225,6 +225,19 @@ pub struct CreateTaskRequest {
     pub origin_task_id: Option<String>,
 }
 
+/// Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent
+/// moves to (037).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveTaskRequest {
+    /// `local` for this daemon, else a `ready` host of `GET /v1/hosts`.
+    /// Omitted = the daemon places the task on the best eligible host other
+    /// than the one it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(example = "worker")]
+    pub host: Option<String>,
+}
+
 /// Partial update; only allowed while the task is pending, ready or failed.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -345,6 +358,9 @@ pub struct TaskExecutionContext {
     pub authorized: bool,
     /// The source-authorized revision. It remains stable through task retries.
     pub authorized_revision: Option<i64>,
+    /// The move that made this copy, empty where no move made it (037).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub move_id: String,
 }
 
 /// Repeatable creation of a blocked worker draft. Use PATCH /v1/tasks/{id} to edit it.
@@ -362,12 +378,96 @@ pub struct CreateRemoteTaskRequest {
     pub source_daemon_id: Option<String>,
     pub workflow: TaskWorkflowContext,
     pub agents: Vec<AgentAssignment>,
+    /// Set where the source moved the task here from another host (037).
+    /// It replaces a copy of the same task that this worker cancelled, or
+    /// that it never got authorization for. Needs `task-moves-v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<RemoteTaskMove>,
+}
+
+/// How a moved task starts on its new host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteTaskMove {
+    /// The move, unique for each one. A revoke names it, so it reaches only
+    /// the copy this move made.
+    pub id: String,
+    /// The column the task was in on its old host. It starts on this column,
+    /// not on the first one. Null = the first column.
+    #[serde(default)]
+    pub step: Option<String>,
+    /// The branch the task works on. It keeps it on every host, also after a
+    /// rename.
+    pub branch: String,
+    /// The daemon ID of the worker the source sends the draft to. Another
+    /// worker behind the endpoint refuses it with `409` and makes no copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
+}
+
+/// Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns
+/// the copy that move `move_id` made (037).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevokeRemoteTaskRequest {
+    /// The move that made the copy, empty for a copy that no move made.
+    #[serde(default)]
+    pub move_id: String,
+    /// The move that revokes the copy. The same revoke again answers
+    /// `revoked`, so a source that lost the answer can ask again.
+    #[serde(default)]
+    pub by: String,
+    /// The copy's `updated_at` as the source last read it. A copy that
+    /// changed since, by an edit or a new status, is left as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Cancel the copy also where it started. Without it, a copy that
+    /// started or has a running agent is left as it is.
+    #[serde(default)]
+    pub force: bool,
+    /// The daemon ID of the worker the source revokes the copy on. Another
+    /// worker behind the same endpoint refuses the revoke with `409`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
+}
+
+/// What a revoke did to the copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RevokeOutcome {
+    /// The copy is cancelled now, and cannot start.
+    Revoked,
+    /// The copy was cancelled before.
+    Ended,
+    /// The copy finished.
+    Finished,
+    /// The worker holds a later copy, which the revoke leaves as it is.
+    Newer,
+    /// The worker holds no copy of the task.
+    Missing,
+    /// The copy started, or its agent runs. It is left as it is.
+    Running,
+    /// The copy changed since the source read it. It is left as it is.
+    Changed,
+}
+
+/// Answer of `POST /v1/remote-tasks/{id}/revoke`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RevokeRemoteTaskResponse {
+    pub outcome: RevokeOutcome,
+    /// The daemon ID of the worker that answered.
+    #[serde(default)]
+    pub worker_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuthorizeRemoteTaskRequest {
     pub revision: i64,
+    /// The move that made the copy the source authorizes (037). A worker
+    /// refuses the authorization of another copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_id: Option<String>,
 }
 
 /// Explicit protocol negotiation, independent of application version.
@@ -399,6 +499,10 @@ pub struct RetryRemoteDependencyRequest {
 
 /// Both fenced source dependency operations are required for new source references.
 pub const SOURCE_DEPENDENCY_CONTROLS: &str = "source-dependency-controls-v1";
+
+/// A worker takes a moved task, `CreateRemoteTaskRequest.moved`, and revokes
+/// a copy with `POST /v1/remote-tasks/{id}/revoke` (037).
+pub const TASK_MOVES: &str = "task-moves-v1";
 
 /// The filtered, resumable event stream and the batched read (041, part A).
 pub const LINK_STREAM: &str = "link-stream-v1";

@@ -4071,6 +4071,47 @@
         }
       }
     },
+    "/v1/remote-tasks/{id}/revoke": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Revoke the copy of a task that a move made (037): the source moved the\ntask to another host. A copy that has not started is cancelled in one\nwrite, so it never starts. A later copy is left as it is, and so,\nwithout `force`, is a copy that started or has a running agent.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRemoteTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeRemoteTaskResponse"
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      }
+    },
     "/v1/repositories": {
       "get": {
         "tags": [
@@ -5880,6 +5921,58 @@
           },
           "404": {},
           "409": {}
+        }
+      }
+    },
+    "/v1/tasks/{id}/move": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Move a task that has no running agent to another host.",
+        "operationId": "move_task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "task id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "an unknown host, or a model the host does not list"
+          },
+          "403": {},
+          "404": {},
+          "409": {
+            "description": "the task cannot move, or the host is not eligible; code `move_pending` instead where the move waits for the old host's answer"
+          },
+          "502": {
+            "description": "a host did not answer"
+          }
         }
       }
     },
@@ -8058,6 +8151,13 @@
           "revision"
         ],
         "properties": {
+          "move_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The move that made the copy the source authorizes (037). A worker\nrefuses the authorization of another copy."
+          },
           "revision": {
             "type": "integer",
             "format": "int64"
@@ -8881,6 +8981,17 @@
           "description": {
             "type": "string"
           },
+          "moved": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteTaskMove",
+                "description": "Set where the source moved the task here from another host (037).\nIt replaces a copy of the same task that this worker cancelled, or\nthat it never got authorization for. Needs `task-moves-v1`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "repo_id": {
             "type": "string"
           },
@@ -8917,6 +9028,12 @@
           "path"
         ],
         "properties": {
+          "auto_merge": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "base_branch": {
             "type": [
               "string",
@@ -8962,12 +9079,6 @@
               {
                 "type": "null"
               }
-            ]
-          },
-          "auto_merge": {
-            "type": [
-              "boolean",
-              "null"
             ]
           }
         },
@@ -12066,6 +12177,21 @@
           "local"
         ]
       },
+      "MoveTaskRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/tasks/{id}/move`: the host a task with no running agent\nmoves to (037).",
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`local` for this daemon, else a `ready` host of `GET /v1/hosts`.\nOmitted = the daemon places the task on the best eligible host other\nthan the one it is on.",
+            "example": "worker"
+          }
+        },
+        "additionalProperties": false
+      },
       "MuteDto": {
         "type": "object",
         "required": [
@@ -13692,6 +13818,39 @@
         },
         "additionalProperties": false
       },
+      "RemoteTaskMove": {
+        "type": "object",
+        "description": "How a moved task starts on its new host.",
+        "required": [
+          "id",
+          "branch"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "The branch the task works on. It keeps it on every host, also after a\nrename."
+          },
+          "id": {
+            "type": "string",
+            "description": "The move, unique for each one. A revoke names it, so it reaches only\nthe copy this move made."
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column the task was in on its old host. It starts on this column,\nnot on the first one. Null = the first column."
+          },
+          "worker_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The daemon ID of the worker the source sends the draft to. Another\nworker behind the endpoint refuses it with `409` and makes no copy."
+          }
+        },
+        "additionalProperties": false
+      },
       "RemoteTaskProtocol": {
         "type": "object",
         "description": "Explicit protocol negotiation, independent of application version.",
@@ -13740,6 +13899,10 @@
           "updated_at"
         ],
         "properties": {
+          "auto_merge": {
+            "type": "boolean",
+            "default": false
+          },
           "base_branch": {
             "type": "string"
           },
@@ -13781,10 +13944,6 @@
           },
           "updated_at": {
             "type": "string"
-          },
-          "auto_merge": {
-            "type": "boolean",
-            "default": false
           }
         }
       },
@@ -13887,6 +14046,68 @@
           }
         },
         "additionalProperties": false
+      },
+      "RevokeOutcome": {
+        "type": "string",
+        "description": "What a revoke did to the copy.",
+        "enum": [
+          "revoked",
+          "ended",
+          "finished",
+          "newer",
+          "missing",
+          "running",
+          "changed"
+        ]
+      },
+      "RevokeRemoteTaskRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns\nthe copy that move `move_id` made (037).",
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "The move that revokes the copy. The same revoke again answers\n`revoked`, so a source that lost the answer can ask again."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Cancel the copy also where it started. Without it, a copy that\nstarted or has a running agent is left as it is."
+          },
+          "move_id": {
+            "type": "string",
+            "description": "The move that made the copy, empty for a copy that no move made."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The copy's `updated_at` as the source last read it. A copy that\nchanged since, by an edit or a new status, is left as it is."
+          },
+          "worker_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The daemon ID of the worker the source revokes the copy on. Another\nworker behind the same endpoint refuses the revoke with `409`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevokeRemoteTaskResponse": {
+        "type": "object",
+        "description": "Answer of `POST /v1/remote-tasks/{id}/revoke`.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/RevokeOutcome"
+          },
+          "worker_id": {
+            "type": "string",
+            "description": "The daemon ID of the worker that answered."
+          }
+        }
       },
       "RouteRequest": {
         "type": "object",
@@ -15775,6 +15996,10 @@
             "type": "string",
             "description": "Persistent daemon ID of the worker that owns execution."
           },
+          "move_id": {
+            "type": "string",
+            "description": "The move that made this copy, empty where no move made it (037)."
+          },
           "revision": {
             "type": "integer",
             "format": "int64",
@@ -17289,6 +17514,12 @@
         "type": "object",
         "description": "Partial update; absent fields stay unchanged.",
         "properties": {
+          "auto_merge": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "base_branch": {
             "type": [
               "string",
@@ -17335,12 +17566,6 @@
               {
                 "type": "null"
               }
-            ]
-          },
-          "auto_merge": {
-            "type": [
-              "boolean",
-              "null"
             ]
           }
         },

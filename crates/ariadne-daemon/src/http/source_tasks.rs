@@ -61,6 +61,7 @@ pub(super) async fn create(
             description: goal.description.clone(),
         }),
         workflow,
+        moved: None,
     };
     let id = new_id();
     let timestamp = chrono::Utc::now().to_rfc3339();
@@ -92,6 +93,11 @@ pub(super) async fn create(
                 progress_at: None,
                 created_at: timestamp.clone(),
                 updated_at: timestamp,
+                move_id: String::new(),
+                start_step: None,
+                moving: None,
+                move_plan: None,
+                move_waits: 0,
             },
             &dependencies,
         )
@@ -104,14 +110,17 @@ pub(super) async fn create(
         .await;
     if let Err(ariadne_client::ClientError::Api { status, .. }) = &response
         && status.is_client_error()
+        // A task that moved meanwhile stays: the refusal is of its old copy.
+        && state
+            .store
+            .remove_source_reservation(&id, host, &protocol.daemon_id)
+            .await?
     {
-        state.store.remove_source_task_reference(&id).await?;
         return Err(super::tasks::far_error(host, response.unwrap_err()));
     }
     if let Ok(task) = response
         && connection.current(state)
-    {
-        state
+        && let Err(error) = state
             .store
             .cache_source_task(
                 &id,
@@ -119,12 +128,16 @@ pub(super) async fn create(
                 &serde_json::to_value(task).unwrap(),
                 true,
             )
-            .await?;
+            .await
+        // A task that moved to this daemon meanwhile has no reference.
+        && state.store.source_task_reference(&id).await?.is_some()
+    {
+        return Err(error.into());
     }
     state.notify_scheduler(&id);
     Ok((
         StatusCode::CREATED,
-        Json(project(&state.store, &state.store.get_task(&id).await?).await?),
+        Json(super::convert::task_dto_of(&state.store, state.store.get_task(&id).await?).await?),
     ))
 }
 
@@ -184,15 +197,25 @@ pub(crate) async fn project(store: &Store, task: &Task) -> Result<TaskDto, Store
         .source_task_reference(&task.id)
         .await?
         .ok_or_else(|| StoreError::Invalid("missing source reference".into()))?;
+    project_reference(store, &task.id, reference).await
+}
+
+/// [`project`] from a reference already read: a move that swaps the record
+/// meanwhile does not make the read fail.
+pub(crate) async fn project_reference(
+    store: &Store,
+    id: &str,
+    reference: SourceTaskReference,
+) -> Result<TaskDto, StoreError> {
     let mut dto: TaskDto =
         serde_json::from_str(&reference.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
     dto.host = reference.host;
     dto.repo_id = reference.repo_id;
     dto.host_unreachable = reference.stale != 0;
-    dto.depends_on = store.list_task_dependencies(&task.id).await?;
+    dto.depends_on = store.list_task_dependencies(id).await?;
     for agent in &mut dto.agents {
         if let Some(session) = &mut agent.session_id {
-            *session = format!("far~{}~{session}", task.id);
+            *session = format!("far~{id}~{session}");
         }
     }
     Ok(dto)
@@ -250,11 +273,20 @@ async fn route(
         return Ok(next.run(request).await);
     };
     // A post keeps the rules of 039, and its route sends it to the worker.
+    // A move is this daemon's own (037).
     if suffix == "messages"
         || suffix == "posts"
+        || suffix == "move"
         || suffix.is_empty() && request.method() == axum::http::Method::GET
     {
         return Ok(next.run(request).await);
+    }
+    // A move decides the owner first: a control of the old copy would be
+    // lost with it (037).
+    if reference.moving.is_some() && request.method() != axum::http::Method::GET {
+        return Err(ApiError::conflict(
+            "the task is moving to another host; read it again after the move",
+        ));
     }
     let ctx = super::caller::call_ctx(&state.store, request.headers()).await?;
     super::caller::ensure_task_scope(&ctx, id)?;

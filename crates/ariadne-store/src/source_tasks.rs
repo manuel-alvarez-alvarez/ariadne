@@ -24,6 +24,23 @@ pub struct SourceTaskReference {
     pub progress_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The move that made the worker copy, empty where no move made it (037).
+    #[sqlx(default)]
+    pub move_id: String,
+    /// The column a moved copy starts on, until the worker starts it.
+    #[sqlx(default)]
+    pub start_step: Option<String>,
+    /// The move under way, which no worker answer and no authorization
+    /// crosses.
+    #[sqlx(default)]
+    pub moving: Option<String>,
+    /// The plan of the move under way, which its daemon reads to finish or
+    /// end it.
+    #[sqlx(default)]
+    pub move_plan: Option<String>,
+    /// 1 once the move under way waits for the old host's follower.
+    #[sqlx(default)]
+    pub move_waits: i64,
 }
 
 impl Store {
@@ -104,6 +121,17 @@ impl Store {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(|| crate::not_found("source task reference", id))?;
+        // A move under way decides the owner; the old worker's answer waits
+        // for it (037).
+        // An answer about another copy of the task is not this one's.
+        if reference.moving.is_some()
+            || cache["execution_context"]["move_id"]
+                .as_str()
+                .unwrap_or_default()
+                != reference.move_id
+        {
+            return Ok(());
+        }
         if reference.worker_id != worker_id
             || cache["id"].as_str() != Some(id)
             || cache["goal_id"].as_str()
@@ -172,10 +200,12 @@ impl Store {
         } else {
             reference.failure_revision
         };
-        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=CASE WHEN ? THEN 0 ELSE stale END,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=? WHERE id=?")
+        // A moved copy that started has left its start column behind.
+        let started = status == Some("in_progress");
+        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=CASE WHEN ? THEN 0 ELSE stale END,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=?,start_step=CASE WHEN ? THEN NULL ELSE start_step END WHERE id=?")
             .bind(cache.to_string()).bind(fresh).bind(now()).bind(progress_id).bind(progress_at)
             .bind(if status == Some("failed") { reference.retry_requested } else { 0 })
-            .bind(failure).bind(operation).bind(failure_revision).bind(id).execute(&mut *tx).await?;
+            .bind(failure).bind(operation).bind(failure_revision).bind(started).bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         let task = self.get_task(id).await?;
         if reference.request.is_some() {
@@ -243,11 +273,19 @@ impl Store {
         Ok(())
     }
 
-    /// Claim authorization after checking source controls in one write transaction.
-    pub async fn source_authorization(&self, id: &str, revision: i64) -> Result<bool> {
+    /// Claim authorization after checking source controls in one write
+    /// transaction. Only the copy on the worker `worker_id` of `host` that
+    /// the reference names can get it, and none while a move runs (037).
+    pub async fn source_authorization(
+        &self,
+        id: &str,
+        host: &str,
+        worker_id: &str,
+        revision: i64,
+    ) -> Result<bool> {
         let mut tx = self.w().begin().await?;
-        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND (r.goal_id='' OR g.status='active') AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished'))")
-            .bind(id).fetch_one(&mut *tx).await?;
+        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND r.moving IS NULL AND r.host=? AND r.worker_id=? AND (r.goal_id='' OR g.status='active') AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished'))")
+            .bind(id).bind(host).bind(worker_id).fetch_one(&mut *tx).await?;
         if eligible {
             sqlx::query("UPDATE source_task_references SET authorization_revision=? WHERE id=?")
                 .bind(revision)
@@ -282,6 +320,28 @@ impl Store {
         Ok(())
     }
 
+    /// Remove reservation `id`, which the worker `worker_id` of `host`
+    /// refused to make. Answers false, and keeps the task, where it is no
+    /// longer that unacknowledged reservation: a move took it meanwhile.
+    pub async fn remove_source_reservation(
+        &self,
+        id: &str,
+        host: &str,
+        worker_id: &str,
+    ) -> Result<bool> {
+        let goal_id: Option<String> = sqlx::query_scalar(
+            "DELETE FROM source_task_references WHERE id = ? AND host = ? AND worker_id = ? AND move_id = '' AND request IS NOT NULL AND moving IS NULL RETURNING goal_id",
+        )
+        .bind(id)
+        .bind(host)
+        .bind(worker_id)
+        .fetch_optional(self.w())
+        .await?;
+        let removed = goal_id.is_some();
+        self.publish_removed_reference(goal_id).await?;
+        Ok(removed)
+    }
+
     pub async fn remove_source_task_reference(&self, id: &str) -> Result<()> {
         let goal_id: Option<String> =
             sqlx::query_scalar("SELECT goal_id FROM source_task_references WHERE id = ?")
@@ -292,8 +352,13 @@ impl Store {
             .bind(id)
             .execute(self.w())
             .await?;
-        // The task is gone, so nothing refetches it: a client that holds it
-        // reads its goal again, or the attention list for a task of no goal.
+        self.publish_removed_reference(goal_id).await
+    }
+
+    /// The task of a removed reference is gone, so nothing refetches it: a
+    /// client that holds it reads its goal again, or the attention list for a
+    /// task of no goal.
+    async fn publish_removed_reference(&self, goal_id: Option<String>) -> Result<()> {
         match goal_id {
             Some(goal) if !goal.is_empty() => {
                 if self.get_goal(&goal).await.is_ok() {

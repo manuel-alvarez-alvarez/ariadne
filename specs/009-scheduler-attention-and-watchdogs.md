@@ -5,6 +5,8 @@ updated: 2026-12-05
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
+  - crates/ariadne-daemon/tests/it/task_moves.rs
+  - crates/ariadne-daemon/src/gitwt.rs
   - crates/ariadne-store/src/defaults.rs
   - crates/ariadne-daemon/tests/it/scheduler_attention.rs
   - crates/ariadne-daemon/src/scheduler/coalesce.rs
@@ -343,6 +345,14 @@ the ACP runtime that takes a prompt (021).
     prompt and not in a recovery item of Needs Attention. A goal that
     ends keeps no retry, and a retry never runs for an ended goal.
     The exhausted flag of the failed session is cleared with the failure.
+51. A task that moved here (037 rule 135) starts once, at its next
+    `ready → in_progress` move, on its start column: the column it was in on
+    its old host, or the start column it still waited on there. A column its
+    workflow does not hold starts the first column. Its first worktree here
+    starts its branch afresh: the tree and the branch of an earlier run on
+    this host go, and the branch starts at the forge's copy of it where the
+    branch was pushed, else at the base branch. A later start or retry keeps
+    the rules above.
 
 ## Acceptance criteria
 
@@ -358,6 +368,11 @@ the ACP runtime that takes a prompt (021).
   Rule 50, the wait of a dependent: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
   Rule 50, a cancel, a manual retry or an edit: `store::a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry` and `scheduler_attention::a_cancel_or_a_manual_retry_removes_the_scheduled_retry`.
   Rule 50, the watchdog on: `scheduler_attention::the_watchdog_on_means_no_automatic_retry_is_scheduled` and `scheduler_attention::a_due_retry_waits_for_the_watchdog_to_go_off`.
+- Rule 51, the column: `task_moves::a_failed_task_starts_on_its_current_column_on_the_new_host`,
+  `::a_failed_local_task_starts_on_its_current_column_on_its_worker` and
+  `::a_task_moved_twice_before_it_starts_keeps_its_start_column`. Rule 51,
+  the branch: `crates/ariadne-daemon/src/gitwt.rs::a_moved_branch_restarts_at_its_pushed_tip`
+  and `::a_moved_branch_that_was_never_pushed_restarts_from_the_base`.
 - Rules 46, 47 and 49, a new task: `host_load::a_held_host_starts_no_new_task_until_the_hold_lifts`.
   Rules 46 to 49, a next column, with the quiet agent of the column before
   past its relaunch time and more passes than the launch budget:

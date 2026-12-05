@@ -60,6 +60,63 @@ the tasks placed before it.
 One task is not placed: the task that runs a far task of another daemon, which
 names an `origin_task_id`. It stays on the daemon that gets it.
 
+## Moving a task to another host
+
+A task can move to another host after it is created. Move a task when its host
+is held, cannot be reached, or does not suit the task. The orchestrator calls
+`move_task` with the task id and an optional host. The daemon serves the same
+move at `POST /v1/tasks/{id}/move`, with the body `{ "host": "<name>" }`.
+
+These tasks can move:
+
+- A task that is `pending`.
+- A task that is `ready`, also a task that waits on a held host.
+- A task that is `failed`.
+
+The task must have no running agent. The daemon refuses any other task, and the
+message gives the reason.
+
+The new host must pass the same checks as a host that a new task names. With no
+host, the daemon places the task (see above) on a host other than the one it is
+on. A far host must run an Ariadne that takes moved tasks, so upgrade an old
+one. A refused move changes nothing.
+
+A move works from this daemon to a host, from a host to this daemon, and from
+one host to another. The task keeps its id, title, description, branch, agents,
+dependencies and goal. The agent conversation does not move. A task that moves
+off this daemon loses its local sessions and posts.
+
+On the new host, the task waits for its dependencies again and then starts on
+the column it was in. Its branch starts from the copy on the forge if the
+branch was pushed, otherwise from the base branch. `ariadne task ls` and the
+app show the new host at once.
+
+The move hands the task off in this order, so two copies never run:
+
+1. The new host gets a copy that cannot start yet.
+2. The old host cancels its copy. If that copy started or changed meanwhile,
+   the move is refused, and the task stays where it is.
+3. The daemon records the new host as the owner. An edit of the task during
+   the move makes the move refuse. Read the task again, and move it again.
+
+If the old host cancels its copy but its answer is lost, the move answers
+`409` with the error code `move_pending` and waits. Every refused move has
+another code, and leaves the task as it was. The task cannot be changed meanwhile. The daemon asks the old
+host again when it answers, and then finishes the move, or ends it and keeps
+the task where it was. A daemon restart during a move waits the same way.
+
+If the old host cannot be reached, the move succeeds only for a copy that
+cannot start by itself: a copy that has not had permission to start. The
+daemon cancels that copy when the host answers again. A copy that can start,
+for example a `ready` copy on a held host or a failed copy that the host can
+retry, moves only while its host answers. A task can move back to a host that
+ran it before. It then starts there with new agent sessions.
+
+A task moves off a host that answers only if that host runs an Ariadne that
+takes moved tasks. Upgrade an older host first. A copy left on an older host
+that did not answer cannot start. An older host cannot check which worker a
+cancel is for, so the daemon cancels that copy only after you upgrade the host.
+
 ## Why the models are those of the host
 
 Each host finds its own agents and models. A model of this machine can be

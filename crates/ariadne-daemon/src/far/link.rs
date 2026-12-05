@@ -643,6 +643,16 @@ impl Follower<'_> {
                 return Ok(());
             }
         };
+        match self.settle_moves(None).await {
+            Ok(false) => {}
+            Ok(true) => again.push(Target::All),
+            Err(Unsent::Left) => return Err(Left),
+            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                warn!(host = self.host, %reason, "cannot settle the moves that wait for the host");
+                again.push(Target::All);
+            }
+        }
+        self.revoke_copies(again).await?;
         for task in tasks {
             self.act_on_far_task(&task, again).await?;
         }
@@ -659,8 +669,26 @@ impl Follower<'_> {
         Ok(())
     }
 
-    /// Act on each source reference of this host that still has a request.
+    /// Revoke the copies that the source does not own on this host (037).
+    /// A record that stays is tried again after `far_retry`.
+    async fn revoke_copies(&self, again: &mut Again) -> Result<(), Left> {
+        match self.revoked_copies().await {
+            Ok(false) => {}
+            Ok(true) => again.push(Target::Reserved),
+            Err(Unsent::Left) => return Err(Left),
+            Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                warn!(host = self.host, %reason, "cannot cancel the copies of moved tasks");
+                again.push(Target::Reserved);
+            }
+        }
+        Ok(())
+    }
+
+    /// Act on each source reference of this host that still has a request,
+    /// and revoke the copies that the source does not own here: a recorded
+    /// copy wakes this act (037).
     async fn act_on_reserved(&self, again: &mut Again) -> Result<(), Left> {
+        self.revoke_copies(again).await?;
         let Ok(references) = self.ctx.store.source_task_references(self.host).await else {
             again.push(Target::Reserved);
             return Ok(());
@@ -693,6 +721,18 @@ impl Follower<'_> {
         let store = &self.ctx.store;
         let retry = |again: &mut Again| again.push(Target::Only(id.to_string()));
         match store.source_task_reference(id).await {
+            // A move that waits for this host is settled first (037).
+            Ok(Some(reference)) if reference.host == self.host && reference.move_waits != 0 => {
+                match self.settle_moves(Some(id)).await {
+                    Ok(false) => {}
+                    Ok(true) => retry(again),
+                    Err(Unsent::Left) => return Err(Left),
+                    Err(Unsent::Refused(reason) | Unsent::Unanswered(reason)) => {
+                        warn!(host = self.host, task = id, %reason, "cannot settle a move");
+                        retry(again);
+                    }
+                }
+            }
             Ok(Some(reference)) if reference.host == self.host => {
                 self.act_on_reference(&reference, again).await?;
             }
@@ -1030,7 +1070,13 @@ impl Follower<'_> {
 
     async fn reference_action(&self, reference: &SourceTaskReference) -> Result<(), Unsent> {
         let store = &self.ctx.store;
-        let Some(reference) = store.source_task_reference(&reference.id).await? else {
+        // A task that moved to another host meanwhile is that host's, and a
+        // move under way decides first.
+        let Some(reference) = store
+            .source_task_reference(&reference.id)
+            .await?
+            .filter(|current| current.host == self.host && current.moving.is_none())
+        else {
             return Ok(());
         };
         let worker_id = self.worker_id.as_deref().unwrap_or_default();
@@ -1134,13 +1180,19 @@ impl Follower<'_> {
                     Unsent::Refused("worker omitted execution context; upgrade Ariadne".into())
                 })?
                 .revision;
-            if !store.source_authorization(id, revision).await? {
+            if !store
+                .source_authorization(id, self.host, &reference.worker_id, revision)
+                .await?
+            {
                 return Ok(());
             }
             let sent = self
                 .fenced(self.client.post_json(
                     &path("authorize"),
-                    &ariadne_api::tasks::AuthorizeRemoteTaskRequest { revision },
+                    &ariadne_api::tasks::AuthorizeRemoteTaskRequest {
+                        revision,
+                        move_id: (!reference.move_id.is_empty()).then(|| reference.move_id.clone()),
+                    },
                 ))
                 .await;
             Some(self.answer_of(id, sent).await?)
