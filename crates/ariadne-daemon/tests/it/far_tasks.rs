@@ -245,8 +245,14 @@ impl Front {
 
     /// `far`'s router behind this front, on a loopback TCP port.
     pub(crate) async fn serve(&self, far: &Harness) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        self.serve_on(far, listener)
+    }
+
+    /// Wrap `far`'s router behind this front without binding a socket yet.
+    fn wrap(&self, far: &Harness) -> axum::Router {
         let front = self.clone();
-        let router = far.router.clone().layer(axum::middleware::from_fn(
+        far.router.clone().layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
                 let front = front.clone();
                 async move {
@@ -396,8 +402,12 @@ impl Front {
                     answer
                 }
             },
-        ));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        ))
+    }
+
+    /// Serve `far` behind this front on an already-bound `listener`.
+    pub(crate) fn serve_on(&self, far: &Harness, listener: tokio::net::TcpListener) -> String {
+        let router = self.wrap(far);
         let address = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         address
@@ -475,38 +485,36 @@ pub(crate) fn pair_timeouts() -> Timeouts {
 /// [`pair_setup`] with the timeouts of the far daemon, where not the
 /// harness's own, and of the goal's daemon.
 pub(crate) async fn pair_timed(scheduler: bool, far: Option<Timeouts>, local: Timeouts) -> Pair {
-    let far = match far {
-        Some(timeouts) => harness().timeouts(timeouts).await,
-        None => harness().await,
+    let far_builder = match far {
+        Some(timeouts) => harness().timeouts(timeouts),
+        None => harness(),
     };
-    pair_around(scheduler, far, "", local).await
+    pair_concurrent(scheduler, far_builder, "", local).await
 }
 
 /// A [`pair`] whose far daemon samples its machine against the
 /// `[host_limits]` section `limits`. The goal's daemon holds the same
 /// section, which its sync pushes to the far one, and samples nothing.
 pub(crate) async fn pair_limited(limits: &str) -> Pair {
-    let far = harness()
+    let far_builder = harness()
         .timeouts(crate::host_load::timeouts())
-        .host_load(limits)
-        .await;
+        .host_load(limits);
     let section = format!("[host_limits]\n{limits}");
-    let pair = pair_around(false, far, &section, pair_timeouts()).await;
+    let pair = pair_concurrent(false, far_builder, &section, pair_timeouts()).await;
     ariadne_daemon::far::start(&pair.local.state, pair.local.timeouts);
     pair
 }
 
-/// A pair around `far`, the goal's daemon with `config` added to its
-/// `config.toml`.
-async fn pair_around(scheduler: bool, far: Harness, config: &str, local: Timeouts) -> Pair {
-    let front = Front::default();
-    let address = front.serve(&far).await;
-    let models: Vec<ModelDto> = far.get("/v1/models").await;
-    let model = models
-        .first()
-        .expect("the far daemon lists a model")
-        .id
-        .clone();
+/// Build `far` and `local` side by side on a pre-bound loopback listener so a
+/// pair pays one harness build instead of two back to back.
+async fn pair_concurrent(
+    scheduler: bool,
+    far_builder: crate::common::HarnessBuilder,
+    config: &str,
+    local: Timeouts,
+) -> Pair {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
 
     // The local daemon knows the stub agent, so its goals can name a model.
     let stub_dir = tempfile::tempdir().unwrap();
@@ -523,8 +531,22 @@ async fn pair_around(scheduler: bool, far: Harness, config: &str, local: Timeout
     )
     .unwrap();
     // A send that the host did not answer is tried again soon.
-    let local = harness().home(home).timeouts(local);
-    let local = if scheduler { local.scheduler() } else { local }.await;
+    let local_builder = harness().home(home).timeouts(local);
+    let local_builder = if scheduler {
+        local_builder.scheduler()
+    } else {
+        local_builder
+    };
+    let (far, local) = tokio::join!(far_builder, local_builder);
+
+    let front = Front::default();
+    front.serve_on(&far, listener);
+    let models: Vec<ModelDto> = far.get("/v1/models").await;
+    let model = models
+        .first()
+        .expect("the far daemon lists a model")
+        .id
+        .clone();
     local.state.hosts.start();
     until_far_is(&local, HostStatus::Ready).await;
     Pair {

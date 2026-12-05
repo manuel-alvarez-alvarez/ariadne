@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::common::forge::{StubForgeCli, answer, request_harness, stub_forge_cli};
 use crate::common::{
     Harness, RUNS_OUT, TIMEOUT, as_session, assert_quiet, eventually, harness, post_json, put_json,
-    sh, with_forge,
+    sh,
 };
 use ariadne_core::{Seat, SessionStatus};
 use ariadne_daemon::forge::poll::Mode;
@@ -115,13 +115,9 @@ fn script(shown: &Shown) -> Value {
 /// A checkout of `acme/widgets` whose branch `fix` holds one commit on top
 /// of `main`.
 fn checkout(h: &Harness) -> (PathBuf, String) {
-    let path = h.git_repo("widgets");
-    // Every harness gets the template's private `next` commit as well as
-    // its main branch. Give that already-real one-commit head the test's
-    // name rather than checking out, writing and committing the same shape
-    // before every babysitting case.
-    sh(&path, "git branch fix next");
-    let head = sh(&path, "git rev-parse fix");
+    let (repo_tpl, _, head) = crate::common::babysit_git_template();
+    let path = h.at("widgets");
+    crate::common::copy_tree(&repo_tpl, &path);
     (path, head)
 }
 
@@ -133,16 +129,38 @@ fn checkout(h: &Harness) -> (PathBuf, String) {
 /// request rather than off `origin` (032).
 async fn repository(h: &Harness, path: &Path) -> String {
     let repo = h.repository(path).await;
-    with_forge(h, &repo).await;
+    let (_, bare_tpl, _) = crate::common::babysit_git_template();
     let remote = h.at("remote.git");
-    sh(
-        path,
-        &format!(
-            "git config 'url.{remote}.insteadOf' https://github.com/acme/widgets.git && \
-             git push -q origin fix",
+    crate::common::copy_tree(&bare_tpl, &remote);
+    let mut cfg = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path.join(".git/config"))
+        .unwrap();
+    std::io::Write::write_all(
+        &mut cfg,
+        format!(
+            "\n[remote \"origin\"]\n\turl = {remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\
+             [url \"{remote}\"]\n\tinsteadOf = https://github.com/acme/widgets.git\n",
             remote = remote.display(),
-        ),
-    );
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    h.store
+        .set_forge_integration(ariadne_store::SetForgeIntegration {
+            repository_id: repo.id.clone(),
+            kind: ariadne_core::ForgeKind::Github,
+            host: "github.com".into(),
+            owner: "acme".into(),
+            name: "widgets".into(),
+            remote: "origin".into(),
+            enabled: true,
+            login: Some("me".into()),
+            webhook_enabled: true,
+            poll_interval_minutes: None,
+        })
+        .await
+        .unwrap();
     repo.id
 }
 

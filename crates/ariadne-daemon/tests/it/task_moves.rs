@@ -26,7 +26,7 @@ async fn setup() -> (Pair, GoalDto) {
 }
 
 async fn on(p: Pair) -> (Pair, GoalDto) {
-    p.local.state.agent_registry.discover().await;
+    p.local.state.agent_registry.seed_default_stub().await;
     let repo = forge_repository(&p.local, "source", "owner/moves").await;
     forge_repository(&p.far, "worker", "owner/moves").await;
     let goal = goal_on(&p.local, &repo).await;
