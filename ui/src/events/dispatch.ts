@@ -20,8 +20,9 @@
  * `setQueryData`.
  *
  * Every host has its own stream, and an event patches the keys of the host it
- * came from (`[host, entity, …]`). `host_updated` is the settings daemon's
- * alone: it patches the row in `qk.hosts.list()`.
+ * came from (`[host, entity, …]`). `host_updated` of the settings daemon
+ * patches the app's hosts in `qk.hosts.list()`; that of another daemon patches
+ * only the list read from it, `qk.hosts.list(host)`.
  *
  * Anything that arrives while a stream is down is lost — the daemon has no
  * replay. `invalidateEverything` is the recovery path and runs on every
@@ -40,6 +41,13 @@ import {
   rememberHosts,
   type SessionDto,
 } from "@/api"
+
+/** The host list with `host` in place of its row, or added to it. */
+function upsertHost(rows: HostDto[], host: HostDto): HostDto[] {
+  return rows.some((row) => row.name === host.name)
+    ? rows.map((row) => (row.name === host.name ? host : row))
+    : [...rows, host]
+}
 
 /**
  * Apply one domain event to the query cache, under the keys of the host whose
@@ -242,7 +250,12 @@ export function dispatchDomainEvent(
       break
     }
     case "host_deleted": {
-      if (host !== LOCAL_HOST) break
+      if (host !== LOCAL_HOST) {
+        queryClient.setQueryData<HostDto[]>(qk.hosts.list(host), (rows) =>
+          rows?.filter((row) => row.name !== event.data.name),
+        )
+        break
+      }
       const rows = queryClient.setQueryData<HostDto[]>(qk.hosts.list(), (rows) =>
         rows?.filter((row) => row.name !== event.data.name),
       )
@@ -251,14 +264,19 @@ export function dispatchDomainEvent(
       break
     }
     case "host_updated": {
-      // The hosts are the settings daemon's configuration; another host's
-      // own hosts are none of this app's business.
-      if (host !== LOCAL_HOST) break
+      // The app's hosts are the settings daemon's configuration. Another
+      // daemon's own hosts only patch the list read from it, where one was,
+      // and never move where `api(host)` points.
+      if (host !== LOCAL_HOST) {
+        queryClient.setQueryData<HostDto[]>(
+          qk.hosts.list(host),
+          (rows) => rows && upsertHost(rows, event.data),
+        )
+        break
+      }
       const before = hostBaseUrl(event.data.name)
       const rows = queryClient.setQueryData<HostDto[]>(qk.hosts.list(), (rows) =>
-        rows?.some((row) => row.name === event.data.name)
-          ? rows.map((row) => (row.name === event.data.name ? event.data : row))
-          : [...(rows ?? []), event.data],
+        upsertHost(rows ?? [], event.data),
       )
       if (rows) rememberHosts(rows)
       // A host that came up, or moved, answers every read it failed before.
