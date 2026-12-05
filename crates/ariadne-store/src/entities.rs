@@ -337,6 +337,7 @@ pub struct LearnedPermission {
 /// A git repository registered once, globally, and named by id from there on.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Repository {
+    pub auto_merge: bool,
     /// The workflow a new goal runs on where its request names none
     /// (030): a name of the catalog.
     pub default_workflow: String,

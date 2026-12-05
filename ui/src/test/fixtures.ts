@@ -221,6 +221,7 @@ export function aDashboard(overrides: Partial<DashboardDto> = {}): DashboardDto 
 
 export function aRepository(overrides: Partial<RepositoryDto> = {}): RepositoryDto {
   return {
+    auto_merge: false,
     id: REPO_ID,
     path: "/home/me/dev/ariadne",
     base_branch: "main",

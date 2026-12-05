@@ -60,6 +60,7 @@ async fn register(
         .store
         .create_repository_with_forge(
             NewRepository {
+                auto_merge: req.auto_merge,
                 default_workflow: req.default_workflow,
                 path: req.path,
                 base_branch,
@@ -155,6 +156,7 @@ pub(super) async fn clone(
     register(
         state,
         CreateRepositoryRequest {
+            auto_merge: None,
             default_workflow: None,
             path,
             base_branch: Some(req.base_branch),
@@ -234,6 +236,7 @@ pub(super) async fn update(
         .update_repository_with_forge(
             &id,
             RepositoryUpdate {
+                auto_merge: req.auto_merge,
                 default_workflow: req.default_workflow,
                 path: req.path,
                 base_branch,

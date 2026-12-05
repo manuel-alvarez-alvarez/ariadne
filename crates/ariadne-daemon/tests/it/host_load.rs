@@ -455,6 +455,7 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
     std::fs::create_dir_all(&path).unwrap();
     let repo = store
         .create_repository(ariadne_store::NewRepository {
+            auto_merge: None,
             default_workflow: None,
             path: path.display().to_string(),
             base_branch: "main".into(),

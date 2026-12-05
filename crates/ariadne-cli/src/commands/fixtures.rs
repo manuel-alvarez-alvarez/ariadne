@@ -153,6 +153,7 @@ pub(crate) fn workflow(name: &str) -> WorkflowDto {
 
 pub(crate) fn repository(id: &str, path: &str, base_branch: &str) -> RepositoryDto {
     RepositoryDto {
+        auto_merge: false,
         default_workflow: WORKFLOW.into(),
         id: id.into(),
         path: path.into(),

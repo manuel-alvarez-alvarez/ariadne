@@ -351,3 +351,21 @@ it("shows no webhook fields for a disabled integration", async () => {
   await screen.findByRole("switch", { name: "GitHub integration" })
   expect(screen.queryByRole("switch", { name: "Webhook" })).toBeNull()
 })
+
+it("reads and changes repository auto-merge", async () => {
+  const user = userEvent.setup({ delay: null })
+  let sentBody: unknown
+  stubDaemon(null, async (pathname, request) => {
+    if (pathname.startsWith("/v1/repositories/") && request.method === "PUT") {
+      sentBody = await request.json()
+      return jsonResponse(aRepository({ auto_merge: true }))
+    }
+    return undefined
+  })
+  renderScreen(<RepositoryFormDialog open onOpenChange={vi.fn()} repository={aRepository()} />)
+  const toggle = await screen.findByRole("switch", { name: "GitHub auto-merge" })
+  expect(toggle.getAttribute("aria-checked")).toBe("false")
+  await user.click(toggle)
+  await user.click(screen.getByRole("button", { name: /save/i }))
+  await waitFor(() => expect(sentBody).toMatchObject({ auto_merge: true }))
+})

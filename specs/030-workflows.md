@@ -1,7 +1,7 @@
 ---
 id: workflows
 status: current
-updated: 2026-11-26
+updated: 2026-12-05
 areas: [core, store, api, daemon, prompts, cli]
 commits: []
 tests:
@@ -175,7 +175,8 @@ every other kebab-case word in it; the wire spells the same gate
    touch, or a fast-forward that fails — and the agent starts again from
    the fetch. It never
    force-pushes any branch or remote, including with `--force-with-lease`.
-   No skill merges a request: a human does. It obeys the STE rules and
+   No skill merges a request. A human merges it, or GitHub does when auto-merge is on (026 rule 17a).
+   It obeys the STE rules and
    size caps of 006 and the shipped-skill tests of `skill_tests/`, the
    same as every other skill in the catalog.
 5. The daemon exposes the catalog at `/v1/workflows`, mirroring the skill
