@@ -1146,9 +1146,11 @@ picker, the Hosts screen and one stream per host — is spec
      its task is saved, so creates that arrive together count each other.
 129. A host is eligible only when all of these are true: its `status` is `ready`; it is not
      `held`; it holds a checkout of the task's repository by rule 26; and it lists every
-     staffed model, turned on. `local` holds its own repositories, and lists the models of
-     its own catalog. A model written by hand that no catalog lists runs only on a pinned
-     host. A host that does not answer these reads is not eligible.
+     staffed model, turned on. A far host also speaks the protocol of rule 101: it is a
+     distinct `remote-tasks-v1` worker with `source-dependency-controls-v1`, and, for a
+     task with no goal, `goal-less-tasks-v1`. `local` holds its own repositories, and
+     lists the models of its own catalog. A model written by hand that no catalog lists
+     runs only on a pinned host. A host that does not answer these reads is not eligible.
 130. The eligible hosts rank in this order: pressure `ok` before `warn`; then the fewest
      active tasks per core; then the lowest `load_per_core`; then the name. A host with
      no `stats` counts as one core, with a load after every measured one, and a host with
@@ -1160,9 +1162,9 @@ picker, the Hosts screen and one stream per host — is spec
      gives each host and the reason it is not eligible. A model that is not written
      `<agent>:<model>` answers `400` first.
 133. The task of the answer gives the chosen host in `host` (001 rule 18).
-134. The daemon's `place_task` takes the repository, the staffed models and the hosts to
-     leave out. It gives the chosen host, or the reason for each host that is not
-     eligible.
+134. The daemon's `place_task` takes the repository, the staffed models, whether the task
+     has no goal, and the hosts to leave out. It gives the chosen host, or the reason for
+     each host that is not eligible.
 
 ## Acceptance criteria
 
@@ -1179,7 +1181,9 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 129: `placement.rs::a_held_host_gets_no_task`,
   `::a_host_with_no_checkout_of_the_repository_gets_no_task`,
   `::a_host_that_turned_a_staffed_model_off_gets_no_task`,
-  `::a_task_that_no_host_can_run_is_refused_with_each_reason`.
+  `::a_task_that_no_host_can_run_is_refused_with_each_reason`,
+  `::a_host_without_the_remote_task_protocol_gets_no_task`,
+  `::a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal`.
 - Rule 130: `placement.rs::a_host_under_pressure_ranks_after_a_calm_one`,
   `crates/ariadne-daemon/src/http/placement.rs::a_calm_host_ranks_before_one_that_warns`,
   `::the_fewest_active_tasks_per_core_rank_before_the_load`,

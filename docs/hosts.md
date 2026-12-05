@@ -39,6 +39,8 @@ A host is eligible only when all of these are true:
 - It is not held.
 - It has a checkout of the repository of the task.
 - It lists every model of the task, and each model is on there.
+- Its daemon can take a task from this daemon. An old daemon cannot, so
+  upgrade it.
 
 The daemon ranks the eligible hosts in this order:
 

@@ -10,7 +10,9 @@ use ariadne_store::{Repository, StoreError};
 use futures_util::future::join_all;
 
 use super::AppState;
-use super::tasks::check_host;
+use super::error::ApiError;
+use super::source_tasks::worker_protocol;
+use super::tasks::{check_host, far_client};
 
 /// A host that cannot take a task, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,8 +22,8 @@ pub struct Refusal {
     pub reason: String,
 }
 
-/// The host for a new task of `repo` that staffs `models`, among the hosts
-/// that `exclude` does not name: `local` or a host name. Where no host is
+/// The host for a new task of `repo` that staffs `models`, with no goal
+/// where `goal_less`, among the hosts that `exclude` does not name: `local` or a host name. Where no host is
 /// eligible, the reason for each one.
 ///
 /// A caller that saves the task on the host holds [`AppState::placement`]
@@ -30,6 +32,7 @@ pub async fn place_task(
     state: &AppState,
     repo: &Repository,
     models: &[String],
+    goal_less: bool,
     exclude: &[String],
 ) -> Result<Result<String, Vec<Refusal>>, StoreError> {
     let mut hosts = state.hosts.list();
@@ -38,7 +41,7 @@ pub async fn place_task(
     let verdicts = join_all(
         hosts
             .iter()
-            .map(|host| eligible(state, host, repo, models, &local)),
+            .map(|host| eligible(state, host, repo, models, goal_less, &local)),
     )
     .await;
     let active = state.store.active_tasks_by_host().await?;
@@ -75,12 +78,14 @@ async fn local_catalog(state: &AppState) -> Result<HashMap<String, bool>, StoreE
 }
 
 /// Whether `host` can take the task: it is `ready`, it is not held, it holds
-/// a checkout of the repository, and it lists each model, turned on.
+/// a checkout of the repository, it lists each model, turned on, and a far
+/// one speaks the protocol of far tasks.
 async fn eligible(
     state: &AppState,
     host: &HostDto,
     repo: &Repository,
     models: &[String],
+    goal_less: bool,
     local: &HashMap<String, bool>,
 ) -> Result<(), String> {
     let name = &host.name;
@@ -89,9 +94,12 @@ async fn eligible(
         return Err(format!("host {name} is held: {why}"));
     }
     if host.kind != HostKind::Local {
-        return check_host(state, name, repo, models, true)
-            .await
-            .map_err(|error| error.body.error.message);
+        let far = async {
+            check_host(state, name, repo, models, true).await?;
+            worker_protocol(state, name, &far_client(state, name)?, goal_less).await?;
+            Ok::<_, ApiError>(())
+        };
+        return far.await.map_err(|error| error.body.error.message);
     }
     // This daemon holds its own repositories, so its catalog is what is left.
     for model in models {

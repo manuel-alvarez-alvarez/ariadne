@@ -137,13 +137,14 @@ async fn placed(
     state: &AppState,
     repo_id: &str,
     agents: &[AgentAssignment],
+    goal_less: bool,
 ) -> ApiResult<Option<String>> {
     // A model written wrong is refused as such, not as one that no host has.
     for agent in agents {
         pins::spelled(&agent.model)?;
     }
     let repo = state.store.get_repository(repo_id).await?;
-    match placement::place_task(state, &repo, &models_of(agents), &[]).await? {
+    match placement::place_task(state, &repo, &models_of(agents), goal_less, &[]).await? {
         Ok(host) => Ok(Some(host).filter(|host| host != ariadne_api::tasks::LOCAL_HOST)),
         Err(refusals) => {
             // Each reason names its host.
@@ -298,7 +299,7 @@ pub(super) async fn create(
         None if req.origin_task_id.is_some() => None,
         None => {
             placing = Some(state.placement.clone().lock_owned().await);
-            placed(&state, &repo_id, &req.agents).await?
+            placed(&state, &repo_id, &req.agents, false).await?
         }
     };
     let agents = match &host {
@@ -862,7 +863,7 @@ pub(super) async fn create_standalone(
         }
         None => {
             placing = Some(state.placement.clone().lock_owned().await);
-            placed(&state, &req.repo_id, &req.agents).await?
+            placed(&state, &req.repo_id, &req.agents, true).await?
         }
     };
     if let Some(host) = &host {
