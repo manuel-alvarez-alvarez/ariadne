@@ -276,7 +276,6 @@ dependencies = [
  "memory-stats",
  "notify",
  "opentelemetry",
- "opentelemetry-appender-tracing",
  "opentelemetry_sdk",
  "promql-parser",
  "pulldown-cmark",
@@ -2922,7 +2921,6 @@ dependencies = [
  "opentelemetry",
  "tracing",
  "tracing-core",
- "tracing-log",
  "tracing-subscriber",
 ]
 

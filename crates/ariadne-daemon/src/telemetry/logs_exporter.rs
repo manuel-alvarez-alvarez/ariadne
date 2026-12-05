@@ -137,6 +137,12 @@ impl LogExporter for StoreLogExporter {
                 }
             }
         }
+        for record in &mut records {
+            if let Some(attrs) = record.attributes.as_object_mut() {
+                attrs.remove("ariadne.internal.file");
+                attrs.remove("ariadne.internal.line");
+            }
+        }
         let store = self.store.clone();
         let written = super::export(store.write_logs(&records))?;
 

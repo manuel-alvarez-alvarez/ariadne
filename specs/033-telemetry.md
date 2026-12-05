@@ -152,7 +152,8 @@ The daemon runtime writes incidents independently of the exporter runtime.
    writes each batch; there is still no replay, so a follower that falls
    behind reconnects and starts over from a fresh snapshot.
    `LogLineDto` carries `service` beside `ts`, `level`, `target` and
-   `message`; its `message` is the record's body with attributes appended as ` key=value`, except source metadata (`ariadne_api::logs::render_message`), the same
+   `message`; its `message` is the record's body with every attribute
+   appended as ` key=value` (`ariadne_api::logs::render_message`), the same
    shape the daemon's old in-process capture layer rendered live.
 8. `ariadne daemon logs` gains `--service` and `--level`, each forwarded as
    the matching query parameter to both the snapshot and the stream route.
