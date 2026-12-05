@@ -721,7 +721,7 @@ fn the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_ques
     let supplement = orchestration_supplement();
     for phrase in [
         "Call `list_skills` once for the goal. Give an agent only skills it lists.",
-        "Call `list_models` once for the goal",
+        "Call `list_models` once for each ready host.",
         "Staff one agent on every column with `create_task`.",
         "Write each brief as `brief`.",
     ] {
@@ -860,7 +860,7 @@ fn the_orchestration_skill_leaves_the_host_of_a_task_to_the_daemon() {
     let prompt = orchestration_supplement();
     for sentence in [
         "Call `list_hosts` once for the goal.",
-        "Call `list_models` once for each ready host, with its `host`.",
+        "Call `list_models` once for each ready host.",
         "Staff models that at least one ready host lists.",
         "Omit `host` unless the task must run on one host.",
     ] {
