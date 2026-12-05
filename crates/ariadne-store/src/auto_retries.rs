@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use ariadne_core::id::new_id;
 use ariadne_core::{Actor, TaskStatus};
 use chrono::{DateTime, SecondsFormat, Utc};
 
@@ -26,6 +27,8 @@ pub struct ScheduledRetry {
 /// What the orchestrator of a task's goal is owed about one retry.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct RetryNotice {
+    /// The identity of this notice, unique for each one written.
+    pub id: String,
     pub task_id: String,
     pub goal_id: String,
     pub title: String,
@@ -96,9 +99,10 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
                 sqlx::query(
-                    "INSERT OR REPLACE INTO task_auto_retry_notices (task_id, attempt, kind, of_total, due_at, reason)
-                     VALUES (?, ?, 'scheduled', ?, ?, ?)",
+                    "INSERT INTO task_auto_retry_notices (id, task_id, attempt, kind, of_total, due_at, reason)
+                     VALUES (?, ?, ?, 'scheduled', ?, ?, ?)",
                 )
+                .bind(new_id())
                 .bind(task_id)
                 .bind(retry.attempt)
                 .bind(retry.of)
@@ -210,9 +214,10 @@ impl Store {
         .await?;
         let next = delays.get(attempt as usize).map(|delay| stamp(at + *delay));
         sqlx::query(
-            "INSERT OR REPLACE INTO task_auto_retry_notices (task_id, attempt, kind, of_total, due_at, reason)
-             VALUES (?, ?, 'started', ?, ?, ?)",
+            "INSERT INTO task_auto_retry_notices (id, task_id, attempt, kind, of_total, due_at, reason)
+             VALUES (?, ?, ?, 'started', ?, ?, ?)",
         )
+        .bind(new_id())
         .bind(task_id)
         .bind(attempt)
         .bind(delays.len() as i64)
@@ -229,27 +234,45 @@ impl Store {
         Ok(Some((task, attempt as u32)))
     }
 
-    /// The retry notices the orchestrators have not been told yet.
+    /// The retry notices not yet handed to an orchestrator.
     pub async fn pending_retry_notices(&self) -> Result<Vec<RetryNotice>> {
         Ok(sqlx::query_as::<_, RetryNotice>(
-            "SELECT n.task_id, t.goal_id, t.title, n.attempt, n.kind, n.of_total, n.due_at, n.reason
+            "SELECT n.id, n.task_id, t.goal_id, t.title, n.attempt, n.kind, n.of_total, n.due_at, n.reason
              FROM task_auto_retry_notices n JOIN tasks t ON t.id = n.task_id
-             WHERE t.goal_id IS NOT NULL ORDER BY n.rowid",
+             WHERE t.goal_id IS NOT NULL AND n.claimed = 0 ORDER BY n.rowid",
         )
         .fetch_all(self.r())
         .await?)
     }
 
-    /// The orchestrator was told: forget the notice.
-    pub async fn retry_notice_told(&self, task_id: &str, attempt: u32, kind: &str) -> Result<()> {
-        sqlx::query(
-            "DELETE FROM task_auto_retry_notices WHERE task_id = ? AND attempt = ? AND kind = ?",
+    /// Claim a notice as its prompt goes out. Answers false where another
+    /// hand-over claimed it first, or it is told: a notice goes out once.
+    pub async fn claim_retry_notice(&self, id: &str) -> Result<bool> {
+        Ok(sqlx::query(
+            "UPDATE task_auto_retry_notices SET claimed = 1 WHERE id = ? AND claimed = 0",
         )
-        .bind(task_id)
-        .bind(attempt)
-        .bind(kind)
+        .bind(id)
         .execute(self.w())
-        .await?;
+        .await?
+        .rows_affected()
+            == 1)
+    }
+
+    /// A prompt that never went out gives its claim back.
+    pub async fn release_retry_notice(&self, id: &str) -> Result<()> {
+        sqlx::query("UPDATE task_auto_retry_notices SET claimed = 0 WHERE id = ?")
+            .bind(id)
+            .execute(self.w())
+            .await?;
+        Ok(())
+    }
+
+    /// The orchestrator's turn on the notice ended: forget the notice.
+    pub async fn retry_notice_told(&self, id: &str) -> Result<()> {
+        sqlx::query("DELETE FROM task_auto_retry_notices WHERE id = ?")
+            .bind(id)
+            .execute(self.w())
+            .await?;
         Ok(())
     }
 }

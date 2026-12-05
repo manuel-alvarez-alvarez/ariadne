@@ -324,7 +324,9 @@ the ACP runtime that takes a prompt (021).
     reason and the time of the retry. The one for a retry that runs gives the
     reason and the earliest time of the next retry. The notice stays in the
     store until the turn of its prompt ends, and a cancel or a retry of the
-    task keeps it, so a restart or a busy orchestrator loses none. The retry puts the task
+    task keeps it, so a restart or a busy orchestrator loses none. Each
+    notice has an id of its own, and it is claimed as its prompt goes out,
+    so one notice goes out once. The retry puts the task
     back on its first column as the daemon's own `failed → ready` move
     (001 rule 6). The failure and the schedule are one store write, and so
     are the claim and the move back to `ready`. The retry is kept in the
@@ -343,7 +345,8 @@ the ACP runtime that takes a prompt (021).
   Rule 39, disabled switching: `auto_switch::disabled_auto_switch_stays_exhausted`.
   Rule 50, the 15, 30 and 60 minutes of the daemon: `timeouts::tests::a_daemon_retries_after_15_30_and_60_minutes`.
   Rule 50, each of the three delays and the cap of 3, on a fixed clock: `store::an_automatic_retry_runs_three_times_and_then_stays_failed`.
-  Rule 50, a notice kept until told: `store::a_retry_notice_stays_until_it_is_told`.
+  Rule 50, a notice kept until told, claimed once: `store::a_retry_notice_stays_until_it_is_told`.
+  Rule 50, a notice of its own after a manual retry: `store::a_notice_of_the_same_attempt_after_a_manual_retry_is_a_new_notice`.
   Rule 50, the wait of a dependent: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
   Rule 50, a cancel, a manual retry or an edit: `store::a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry` and `scheduler_attention::a_cancel_or_a_manual_retry_removes_the_scheduled_retry`.
   Rule 50, the watchdog on: `scheduler_attention::the_watchdog_on_means_no_automatic_retry_is_scheduled` and `scheduler_attention::a_due_retry_waits_for_the_watchdog_to_go_off`.

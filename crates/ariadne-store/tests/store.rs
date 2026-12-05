@@ -1618,10 +1618,15 @@ async fn a_retry_notice_stays_until_it_is_told() {
         .await
         .unwrap()
         .unwrap();
-    store
-        .retry_notice_told(&task.id, 1, "scheduled")
-        .await
-        .unwrap();
+    // A notice goes out once: a second claim is refused, a claim given back
+    // is made again, and a told one is gone.
+    let first = notices[0].id.clone();
+    assert!(store.claim_retry_notice(&first).await.unwrap());
+    assert!(!store.claim_retry_notice(&first).await.unwrap());
+    assert_eq!(store.pending_retry_notices().await.unwrap().len(), 1);
+    store.release_retry_notice(&first).await.unwrap();
+    assert!(store.claim_retry_notice(&first).await.unwrap());
+    store.retry_notice_told(&first).await.unwrap();
     let notices = store.pending_retry_notices().await.unwrap();
     assert_eq!(notices.len(), 1);
     assert_eq!(
@@ -1632,11 +1637,39 @@ async fn a_retry_notice_stays_until_it_is_told() {
         ),
         ("started", Some("2030-01-01T00:45:00.000Z"), "quiet")
     );
+    assert_ne!(notices[0].id, first);
+    store.retry_notice_told(&notices[0].id).await.unwrap();
+    assert!(store.pending_retry_notices().await.unwrap().is_empty());
+}
+
+/// A retry after a manual retry starts its count again, and its notice is a
+/// new one: the old notice, told late, cannot take the new one with it.
+#[tokio::test]
+async fn a_notice_of_the_same_attempt_after_a_manual_retry_is_a_new_notice() {
+    let w = World::new().await;
+    let (store, task) = (&w.store, &w.task);
+    let delays = retry_delays();
+    walk_to(store, &task.id, TaskStatus::InProgress).await;
     store
-        .retry_notice_told(&task.id, 1, "started")
+        .fail_task_for_retry(&task.id, "quiet", Some(&delays), retry_clock())
         .await
         .unwrap();
-    assert!(store.pending_retry_notices().await.unwrap().is_empty());
+    store
+        .transition_task(&task.id, TaskStatus::Ready, Actor::User, None, None)
+        .await
+        .unwrap();
+    walk_to(store, &task.id, TaskStatus::InProgress).await;
+    store
+        .fail_task_for_retry(&task.id, "quiet again", Some(&delays), retry_clock())
+        .await
+        .unwrap();
+    let notices = store.pending_retry_notices().await.unwrap();
+    assert_eq!(notices.len(), 2);
+    assert_eq!((notices[0].attempt, notices[1].attempt), (1, 1));
+    store.retry_notice_told(&notices[0].id).await.unwrap();
+    let left = store.pending_retry_notices().await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].reason, "quiet again");
 }
 
 /// Where a retry waits, a person's retry, cancel or edit of the task takes it

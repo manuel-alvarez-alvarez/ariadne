@@ -76,13 +76,11 @@ impl super::Scheduler {
             let Some(orchestrator) = orchestrators.first() else {
                 continue;
             };
-            // The store forgets the notice when the turn of this prompt ends
-            // (`Delivery::RetryNotice`), not when the prompt is queued.
+            // The store claims the notice as the prompt goes out and forgets
+            // it when the turn of the prompt ends (`Delivery::RetryNotice`).
             let sent = self.launcher.acp.send_retry_notice(
                 &orchestrator.id,
-                notice.task_id.clone(),
-                notice.attempt,
-                notice.kind.clone(),
+                notice.id.clone(),
                 notice_text(&notice),
             );
             self.handed(orchestrator, sent);
