@@ -8151,12 +8151,15 @@ fn reference(
         progress_at: None,
         created_at: "2026-01-01T00:00:00Z".into(),
         updated_at: "2026-01-01T00:00:00Z".into(),
+        move_id: String::new(),
+        start_step: None,
+        moving: None,
     }
 }
 
 /// A move records the copy on the old worker as revoked, and that copy
-/// never gets authorization: only the worker the reference names does
-/// (037).
+/// never gets authorization: not while the move runs, and not after it.
+/// Only the worker the reference names gets it (037).
 #[tokio::test]
 async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
     let (store, _dir) = test_store().await;
@@ -8166,18 +8169,38 @@ async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
         .await
         .unwrap();
     let id = "movedtask";
-    store
-        .reserve_source_task(reference(id, &goal, &repo, "old", "w-old"), &[])
-        .await
-        .unwrap();
+    let old = reference(id, &goal, &repo, "old", "w-old");
+    store.reserve_source_task(old.clone(), &[]).await.unwrap();
 
     store
-        .move_source_task(
-            id,
-            "old",
-            "w-old",
-            &reference(id, &goal, &repo, "new", "w-new"),
-        )
+        .begin_source_move(id, "old", "w-old", &old.cache, "m1")
+        .await
+        .unwrap();
+    // While the move runs, the old worker gets no authorization, and its
+    // answer is not cached.
+    assert!(
+        !store
+            .source_authorization(id, "old", "w-old", 1)
+            .await
+            .unwrap()
+    );
+    let mut started: serde_json::Value = serde_json::from_str(&old.cache).unwrap();
+    started["status"] = "in_progress".into();
+    started["updated_at"] = "2026-01-02T00:00:00Z".into();
+    store
+        .cache_source_task(id, "w-old", &started, true)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_task(id).await.unwrap().status(),
+        TaskStatus::Pending
+    );
+    let to = SourceTaskReference {
+        move_id: "m1".into(),
+        ..reference(id, &goal, &repo, "new", "w-new")
+    };
+    store
+        .move_source_task(id, "old", "w-old", &to, false)
         .await
         .unwrap();
 
@@ -8203,4 +8226,32 @@ async fn a_revoked_copy_of_a_moved_task_never_gets_authorization() {
         store.get_task(id).await.unwrap().host.as_deref(),
         Some("new")
     );
+}
+
+/// The draft of a move is not cancelled while the move runs. A move that a
+/// daemon stop ended never finishes: its mark goes, and its draft is due for
+/// cancel (037).
+#[tokio::test]
+async fn a_move_that_a_stop_ended_gives_up_its_draft_and_its_mark() {
+    let (store, _dir) = test_store().await;
+    let (goal, repo) = seed_goal(&store).await;
+    let id = "stoppedmove";
+    let old = reference(id, &goal, &repo, "old", "w-old");
+    store.reserve_source_task(old.clone(), &[]).await.unwrap();
+    let draft = RevokedTaskCopy::new(id, "new", "w-new", "m1");
+    store.record_move_draft(&draft).await.unwrap();
+    store
+        .begin_source_move(id, "old", "w-old", &old.cache, "m1")
+        .await
+        .unwrap();
+    assert!(store.revoked_task_copies("new").await.unwrap().is_empty());
+
+    store.end_unfinished_moves().await.unwrap();
+
+    let due = store.revoked_task_copies("new").await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].move_id, "m1");
+    let reference = store.source_task_reference(id).await.unwrap().unwrap();
+    assert!(reference.moving.is_none());
+    assert_eq!(reference.host, "old");
 }

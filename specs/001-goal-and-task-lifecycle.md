@@ -150,9 +150,7 @@ Out: how each state is *worked* — planning (003), the columns of the workflow
     own daemon. Any other name creates a far task on that host (037, rules 95 to 100).
     An omitted host leaves the choice to the daemon: it places the task at create time
     (037, rules 128 to 134). A task with an `origin_task_id` and no host stays on its daemon.
-    A task with no running agent that is `pending`, `ready` or `failed` moves to another
-    host later with `POST /v1/tasks/{id}/move` (037, rules 135 to 141). It keeps its id,
-    title, description, agents, dependencies and goal.
+    A move changes the host of a task later (037, rules 135 to 142).
 18. `TaskDto.host` is `local` for a task on the goal's own daemon, else the name of its host.
     `TaskDto.host_unreachable` is true while the host of a far task is not `ready` (037 rule 99).
     It is always false for a `local` task. OpenAPI carries both fields and `CreateTaskRequest.host`.

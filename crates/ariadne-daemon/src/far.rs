@@ -1290,11 +1290,12 @@ impl Follower<'_> {
             .await
             .ok_or(Unsent::Left)??;
         for reference in references {
-            // A task that moved to another host meanwhile is that host's.
+            // A task that moved to another host meanwhile is that host's,
+            // and a move under way decides first.
             let Some(reference) = store
                 .source_task_reference(&reference.id)
                 .await?
-                .filter(|current| current.host == self.host)
+                .filter(|current| current.host == self.host && current.moving.is_none())
             else {
                 continue;
             };
@@ -1462,23 +1463,19 @@ impl Follower<'_> {
             .fenced(self.client.get_json("/v1/remote-tasks/protocol"))
             .await
             .ok_or(Unsent::Left)??;
+        let moves = takes_moves(&protocol);
         for copy in copies {
             if copy.worker_id != protocol.daemon_id {
                 continue;
             }
-            let path = format!("/v1/tasks/{}/cancel", copy.task_id);
-            match self
-                .fenced(self.client.post_empty::<TaskDto>(&path))
+            // The source owns the copy no more: it is cancelled even where
+            // it started.
+            let outcome = self
+                .fenced(revoke_copy(&self.client, moves, &copy, true))
                 .await
-                .ok_or(Unsent::Left)?
-            {
-                Ok(_) => {}
-                Err(ClientError::Api { status, .. })
-                    if status == StatusCode::CONFLICT || status == StatusCode::NOT_FOUND => {}
-                Err(error) => return Err(error.into()),
-            }
+                .ok_or(Unsent::Left)??;
             store.remove_revoked_task_copy(&copy).await?;
-            info!(host = self.host, task = %copy.task_id, "cancelled the copy of a moved task");
+            info!(host = self.host, task = %copy.task_id, ?outcome, "revoked the copy of a moved task");
         }
         Ok(())
     }
@@ -1535,6 +1532,56 @@ impl Follower<'_> {
             let _ = sched.send(SchedEvent::GoalChanged(reference.goal_id.clone()));
         }
         Ok(())
+    }
+}
+
+/// Whether the worker that `protocol` describes takes moved tasks and
+/// revokes their copies (037).
+pub(crate) fn takes_moves(protocol: &ariadne_api::tasks::RemoteTaskProtocol) -> bool {
+    protocol
+        .capabilities
+        .iter()
+        .any(|c| c == ariadne_api::tasks::TASK_MOVES)
+}
+
+/// Revoke `copy` on its worker through `client` (037). A worker that `moves`
+/// revokes the copy that the copy's move made, and no later one. An older
+/// worker never got a moved copy, so its cancel can reach only the copy of
+/// the create: it gets the plain cancel, which ends a started copy too.
+pub(crate) async fn revoke_copy(
+    client: &Client,
+    moves: bool,
+    copy: &ariadne_store::RevokedTaskCopy,
+    force: bool,
+) -> Result<ariadne_api::tasks::RevokeOutcome, ClientError> {
+    use ariadne_api::tasks::{RevokeOutcome, RevokeRemoteTaskRequest, RevokeRemoteTaskResponse};
+    if moves {
+        let answer: RevokeRemoteTaskResponse = client
+            .post_json(
+                &format!("/v1/remote-tasks/{}/revoke", copy.task_id),
+                &RevokeRemoteTaskRequest {
+                    move_id: copy.move_id.clone(),
+                    force,
+                },
+            )
+            .await?;
+        return Ok(answer.outcome);
+    }
+    if !copy.move_id.is_empty() {
+        return Ok(RevokeOutcome::Missing);
+    }
+    match client
+        .post_empty::<TaskDto>(&format!("/v1/tasks/{}/cancel", copy.task_id))
+        .await
+    {
+        Ok(_) => Ok(RevokeOutcome::Revoked),
+        Err(ClientError::Api { status, .. }) if status == StatusCode::CONFLICT => {
+            Ok(RevokeOutcome::Ended)
+        }
+        Err(ClientError::Api { status, .. }) if status == StatusCode::NOT_FOUND => {
+            Ok(RevokeOutcome::Missing)
+        }
+        Err(error) => Err(error),
     }
 }
 

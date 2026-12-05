@@ -126,6 +126,9 @@ async fn a_far_session_is_refused_with_its_host() {
                 progress_at: None,
                 created_at: "2026-12-03T00:00:00Z".into(),
                 updated_at: "2026-12-03T00:00:00Z".into(),
+                move_id: String::new(),
+                start_step: None,
+                moving: None,
             },
             &[],
         )

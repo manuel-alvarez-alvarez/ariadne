@@ -319,6 +319,9 @@ async fn main() -> Result<()> {
         fleet: std::sync::Arc::new(ariadne_daemon::fleet::FleetStates::open(&config.root)),
         trajectories: Default::default(),
     };
+    // A task move that the last stop ended never finishes: its mark goes,
+    // and the draft it sent is cancelled (037).
+    state.store.end_unfinished_moves().await?;
     // Far tasks follow the hosts' status from the event bus (037).
     let far = ariadne_daemon::far::start(&state, ariadne_daemon::timeouts::Timeouts::default());
     let acp_shutdown = state.launcher.acp.clone();

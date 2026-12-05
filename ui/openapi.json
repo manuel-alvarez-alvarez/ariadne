@@ -4071,6 +4071,47 @@
         }
       }
     },
+    "/v1/remote-tasks/{id}/revoke": {
+      "post": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Revoke the copy of a task that a move made (037): the source moved the\ntask to another host. A copy that has not started is cancelled in one\nwrite, so it never starts. A later copy is left as it is, and so,\nwithout `force`, is a copy that started or has a running agent.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRemoteTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeRemoteTaskResponse"
+                }
+              }
+            }
+          },
+          "403": {}
+        }
+      }
+    },
     "/v1/repositories": {
       "get": {
         "tags": [
@@ -13773,7 +13814,19 @@
       "RemoteTaskMove": {
         "type": "object",
         "description": "How a moved task starts on its new host.",
+        "required": [
+          "id",
+          "branch"
+        ],
         "properties": {
+          "branch": {
+            "type": "string",
+            "description": "The branch the task works on. It keeps it on every host, also after a\nrename."
+          },
+          "id": {
+            "type": "string",
+            "description": "The move, unique for each one. A revoke names it, so it reaches only\nthe copy this move made."
+          },
           "step": {
             "type": [
               "string",
@@ -13979,6 +14032,45 @@
           }
         },
         "additionalProperties": false
+      },
+      "RevokeOutcome": {
+        "type": "string",
+        "description": "What a revoke did to the copy.",
+        "enum": [
+          "revoked",
+          "ended",
+          "finished",
+          "newer",
+          "missing",
+          "running"
+        ]
+      },
+      "RevokeRemoteTaskRequest": {
+        "type": "object",
+        "description": "Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns\nthe copy that move `move_id` made (037).",
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "description": "Cancel the copy also where it started. Without it, a copy that\nstarted or has a running agent is left as it is."
+          },
+          "move_id": {
+            "type": "string",
+            "description": "The move that made the copy, empty for a copy that no move made."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevokeRemoteTaskResponse": {
+        "type": "object",
+        "description": "Answer of `POST /v1/remote-tasks/{id}/revoke`.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/RevokeOutcome"
+          }
+        }
       },
       "RouteRequest": {
         "type": "object",

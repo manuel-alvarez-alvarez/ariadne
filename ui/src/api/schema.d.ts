@@ -2391,6 +2391,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/remote-tasks/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the copy of a task that a move made (037): the source moved the
+         *     task to another host. A copy that has not started is cancelled in one
+         *     write, so it never starts. A later copy is left as it is, and so,
+         *     without `force`, is a copy that started or has a running agent.
+         */
+        post: operations["tasks_revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/repositories": {
         parameters: {
             query?: never;
@@ -6153,6 +6175,16 @@ export interface components {
         /** @description How a moved task starts on its new host. */
         RemoteTaskMove: {
             /**
+             * @description The branch the task works on. It keeps it on every host, also after a
+             *     rename.
+             */
+            branch: string;
+            /**
+             * @description The move, unique for each one. A revoke names it, so it reaches only
+             *     the copy this move made.
+             */
+            id: string;
+            /**
              * @description The column the task was in on its old host. It starts on this column,
              *     not on the first one. Null = the first column.
              */
@@ -6235,6 +6267,28 @@ export interface components {
             priority: string;
             /** @description A short title of the defect; the comment opens on `[P0] Title`. */
             title?: string;
+        };
+        /**
+         * @description What a revoke did to the copy.
+         * @enum {string}
+         */
+        RevokeOutcome: "revoked" | "ended" | "finished" | "newer" | "missing" | "running";
+        /**
+         * @description Body of `POST /v1/remote-tasks/{id}/revoke`: the source no longer owns
+         *     the copy that move `move_id` made (037).
+         */
+        RevokeRemoteTaskRequest: {
+            /**
+             * @description Cancel the copy also where it started. Without it, a copy that
+             *     started or has a running agent is left as it is.
+             */
+            force?: boolean;
+            /** @description The move that made the copy, empty for a copy that no move made. */
+            move_id?: string;
+        };
+        /** @description Answer of `POST /v1/remote-tasks/{id}/revoke`. */
+        RevokeRemoteTaskResponse: {
+            outcome: components["schemas"]["RevokeOutcome"];
         };
         RouteRequest: {
             incident_id?: string | null;
@@ -10247,6 +10301,37 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    tasks_revoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeRemoteTaskRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeRemoteTaskResponse"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

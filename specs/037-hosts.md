@@ -1177,38 +1177,52 @@ picker, the Hosts screen and one stream per host — is spec
      host and answers its `TaskDto`. `host` is `local` or a host name. An omitted `host`
      calls `place_task` (rule 134) with the task's current host left out. The orchestrator
      and the user can move a task. An orchestrator session moves only a task of its own goal.
+     Moves and placements run one at a time, and each move reads the task under that lock.
 136. A task moves only where it has no running agent session, and only in the status
      `pending`, `ready` or `failed`. A `ready` task that waits on a held host moves too. The
      daemon refuses every other task with `409` and a reason. It also refuses with `409`: a
      task that another daemon owns, a legacy far task, a task with an `origin_task_id`, the
-     task of a pull request operation, a task whose cancel waits for its worker, a move to the
-     host the task is on, and a task of a goal that is not `planning` or `active`.
+     task of a pull request operation, a task whose cancel waits for its worker, a task that
+     moves already, a move to the host the task is on or to another host name of its worker,
+     and a task of a goal that is not `planning` or `active`.
 137. The new host must pass the checks of a pinned create (rules 95 and 111). An unknown host
      or model answers `400`. A host that is not eligible answers `409`. A far host must also
      list `task-moves-v1` in its protocol (rule 101), else `409` names the upgrade. A refused
      move changes nothing: the task stays on its old host, and no copy on the new host can start.
-138. A move to a far host sends the worker draft first, with `moved` in
-     `CreateRemoteTaskRequest`. Then one store write records the new owner:
+138. A move to a far host sends a worker draft with `moved` in `CreateRemoteTaskRequest`: a
+     new move id, the start column (009 rule 51) and the task's stored branch. The draft has
+     no authorization, so it cannot start. The source records it before it sends it. A move
+     that does not finish leaves the record, and the host's follower revokes the draft.
+     The daemon gives up the draft of each move that a daemon stop ended, at its next start.
+139. A move off a worker hands the old copy off first. The source marks the reference as
+     moving: no worker answer is cached on it, no authorization is claimed for it, and its
+     controls answer `409`. Then the old worker revokes its copy with
+     `POST /v1/remote-tasks/{id}/revoke`, which names the move id of the copy. In one write
+     the worker cancels the copy, so the copy never starts after this. A copy that started or
+     has a running agent is left as it is, and the move is refused. A copy that ended is
+     refused too. A copy that has authorization, or whose authorization the source claimed,
+     moves only where its worker answers the revoke. A copy with none cannot start, so a move
+     off a worker that does not answer records the copy as revoked. The host's follower
+     revokes it when the host is `ready` again (rule 100), where the host still names that
+     worker, and ends it also where it started. A revoke that names an older move id leaves a
+     later copy as it is.
+140. Then one store write records the new owner and ends the mark. It refuses a task that
+     changed since the move read it: an edit, a status or a worker answer.
      - Local to remote: a source reference replaces the local task record. The sessions,
        transitions and posts of the local record go.
      - Remote to local: a local task with the same id replaces the reference.
-     - Remote to remote: the reference names the new host and its worker.
-     The task keeps its id, title, description, agents, dependencies and goal. A task of no
-     goal keeps its workflow. The write publishes `task_updated` with the new `host`, so
-     `task ls` and the app show it.
-139. The move cancels the old copy. A local record goes with the write. The store records a
-     worker copy as revoked, and the daemon sends `POST /v1/tasks/{id}/cancel` to its worker.
-     An answer, `404` or `409` ends the record. A move off a host that does not answer
-     succeeds. The follower of that host cancels each revoked copy when the host is `ready`
-     again (rule 100), where the host still names the same worker. A revoked copy never gets
-     source authorization (rule 103).
-140. A move back to a worker that held the task before cancels its revoked copy there first.
+     - Remote to remote: the reference names the new host, its worker and the move id.
+     The task keeps its id, title, description, branch, agents, dependencies and goal. A task
+     of no goal keeps its workflow. The write publishes `task_updated` with the new `host`, so
+     `task ls` and the app show it. A move that does not finish ends the mark, and the task
+     stays with its old worker.
+141. A move back to a worker that held the task before revokes the old copy there first.
      `PUT /v1/remote-tasks/{id}` with `moved` replaces a copy from the same source that is
      `cancelled`, or `pending` with no authorization. The copy becomes a new draft with a new
-     revision, and it keeps its history. A copy in any other status answers `409`.
-141. On the new host the task is `pending` in its goal, or `ready` with no goal. It starts by
-     spec 009 rule 51: on the column it was in on the old host, on a branch that starts
-     afresh from the forge's copy where the branch was pushed, else from the base branch.
+     revision and new agent rows, so no session of the old copy resumes and no launch it
+     spent counts. It keeps its transitions. A copy in any other status answers `409`. On the
+     new host, the task is `pending` in its goal, or `ready` with no goal, and it starts by
+     spec 009 rule 51.
 142. The orchestrator seat has the MCP tool `move_task` (spec 013).
 
 ## Acceptance criteria
@@ -1241,16 +1255,23 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 135: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
   `::an_omitted_host_places_the_task_on_another_host`.
 - Rule 136: `task_moves.rs::a_task_in_another_status_cannot_move`,
-  `::a_ready_task_that_waits_on_a_held_host_moves`.
+  `::a_ready_task_that_waits_on_a_held_host_moves`,
+  `::a_move_to_another_name_of_the_same_worker_is_refused`.
 - Rule 137: `task_moves.rs::a_move_the_new_host_cannot_take_is_refused_and_changes_nothing`.
-- Rule 138: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
-  `::a_far_task_moves_to_this_daemon_and_its_copy_on_the_host_is_cancelled`,
-  `::a_far_task_moves_to_another_far_host`.
-- Rule 139: `task_moves.rs::a_move_off_an_unreachable_host_revokes_its_copy_until_the_host_answers`,
+- Rule 138: `task_moves.rs::a_draft_whose_answer_is_lost_is_revoked`,
+  `::a_renamed_task_keeps_its_branch_on_every_host`,
+  `crates/ariadne-store/tests/store.rs::a_move_that_a_stop_ended_gives_up_its_draft_and_its_mark`.
+- Rule 139: `task_moves.rs::a_far_task_moves_to_this_daemon_and_its_copy_on_the_host_is_cancelled`,
+  `::a_move_off_an_unreachable_host_revokes_its_copy_until_the_host_answers`,
+  `::an_authorized_copy_does_not_move_off_a_host_that_does_not_answer`,
+  `::a_copy_that_started_on_its_worker_is_not_revoked_and_does_not_move`,
+  `::an_authorization_under_way_never_starts_a_revoked_copy`,
   `crates/ariadne-store/tests/store.rs::a_revoked_copy_of_a_moved_task_never_gets_authorization`.
-- Rule 140: `task_moves.rs::a_task_moves_back_to_a_host_that_ran_it_before`.
-- Rule 141: `task_moves.rs::a_failed_task_starts_on_its_current_column_on_the_new_host`,
-  `::a_failed_local_task_starts_on_its_current_column_on_its_worker`.
+- Rule 140: `task_moves.rs::a_local_task_moves_to_a_far_host_with_its_id_ticket_agents_and_dependencies`,
+  `::a_far_task_moves_to_another_far_host`, `::an_edit_during_the_move_refuses_the_move`.
+- Rule 141: `task_moves.rs::a_task_moves_back_to_a_host_that_ran_it_before`,
+  `::a_late_revoke_of_an_earlier_copy_leaves_the_copy_of_a_return_alone`,
+  `::a_task_moved_twice_before_it_starts_keeps_its_start_column`.
 - Rule 142: `crates/ariadne-cli/src/commands/mcp/tools.rs::a_moved_task_answers_its_new_host`,
   `mcp.rs::every_seat_has_the_tools_its_playbook_names_and_no_others`.
 

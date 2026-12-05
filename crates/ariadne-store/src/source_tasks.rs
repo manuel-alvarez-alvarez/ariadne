@@ -24,6 +24,16 @@ pub struct SourceTaskReference {
     pub progress_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// The move that made the worker copy, empty where no move made it (037).
+    #[sqlx(default)]
+    pub move_id: String,
+    /// The column a moved copy starts on, until the worker starts it.
+    #[sqlx(default)]
+    pub start_step: Option<String>,
+    /// The move under way, which no worker answer and no authorization
+    /// crosses.
+    #[sqlx(default)]
+    pub moving: Option<String>,
 }
 
 impl Store {
@@ -104,6 +114,11 @@ impl Store {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(|| crate::not_found("source task reference", id))?;
+        // A move under way decides the owner; the old worker's answer waits
+        // for it (037).
+        if reference.moving.is_some() {
+            return Ok(());
+        }
         if reference.worker_id != worker_id
             || cache["id"].as_str() != Some(id)
             || cache["goal_id"].as_str()
@@ -172,10 +187,12 @@ impl Store {
         } else {
             reference.failure_revision
         };
-        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=CASE WHEN ? THEN 0 ELSE stale END,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=? WHERE id=?")
+        // A moved copy that started has left its start column behind.
+        let started = status == Some("in_progress");
+        sqlx::query("UPDATE source_task_references SET cache=?,request=NULL,stale=CASE WHEN ? THEN 0 ELSE stale END,updated_at=?,progress_id=?,progress_at=?,retry_requested=?,dependency_failure=?,failure_operation_id=?,failure_revision=?,start_step=CASE WHEN ? THEN NULL ELSE start_step END WHERE id=?")
             .bind(cache.to_string()).bind(fresh).bind(now()).bind(progress_id).bind(progress_at)
             .bind(if status == Some("failed") { reference.retry_requested } else { 0 })
-            .bind(failure).bind(operation).bind(failure_revision).bind(id).execute(&mut *tx).await?;
+            .bind(failure).bind(operation).bind(failure_revision).bind(started).bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         let task = self.get_task(id).await?;
         if reference.request.is_some() {
@@ -245,7 +262,7 @@ impl Store {
 
     /// Claim authorization after checking source controls in one write
     /// transaction. Only the copy on the worker `worker_id` of `host` that
-    /// the reference names can get it, and never a revoked copy (037).
+    /// the reference names can get it, and none while a move runs (037).
     pub async fn source_authorization(
         &self,
         id: &str,
@@ -254,7 +271,7 @@ impl Store {
         revision: i64,
     ) -> Result<bool> {
         let mut tx = self.w().begin().await?;
-        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND r.host=? AND r.worker_id=? AND NOT EXISTS(SELECT 1 FROM revoked_task_copies c WHERE c.task_id=r.id AND c.host=r.host AND c.worker_id=r.worker_id) AND (r.goal_id='' OR g.status='active') AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished'))")
+        let eligible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r LEFT JOIN goals g ON g.id=r.goal_id WHERE r.id=? AND r.cancel_requested=0 AND r.dependency_failure IS NULL AND r.request IS NULL AND r.moving IS NULL AND r.host=? AND r.worker_id=? AND (r.goal_id='' OR g.status='active') AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_index t ON t.id=d.depends_on_task_id WHERE d.task_id=r.id AND t.status<>'finished'))")
             .bind(id).bind(host).bind(worker_id).fetch_one(&mut *tx).await?;
         if eligible {
             sqlx::query("UPDATE source_task_references SET authorization_revision=? WHERE id=?")

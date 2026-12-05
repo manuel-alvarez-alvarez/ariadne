@@ -93,6 +93,9 @@ pub(super) async fn create(
                 progress_at: None,
                 created_at: timestamp.clone(),
                 updated_at: timestamp,
+                move_id: String::new(),
+                start_step: None,
+                moving: None,
             },
             &dependencies,
         )
@@ -258,6 +261,13 @@ async fn route(
         || suffix.is_empty() && request.method() == axum::http::Method::GET
     {
         return Ok(next.run(request).await);
+    }
+    // A move decides the owner first: a control of the old copy would be
+    // lost with it (037).
+    if reference.moving.is_some() && request.method() != axum::http::Method::GET {
+        return Err(ApiError::conflict(
+            "the task is moving to another host; read it again after the move",
+        ));
     }
     let ctx = super::caller::call_ctx(&state.store, request.headers()).await?;
     super::caller::ensure_task_scope(&ctx, id)?;

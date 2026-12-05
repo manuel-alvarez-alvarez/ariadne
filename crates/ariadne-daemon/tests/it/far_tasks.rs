@@ -101,6 +101,7 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
             "end goal"
         }
         ("POST", path) if path.ends_with("/authorize") => "authorize",
+        ("POST", path) if path.ends_with("/revoke") => "revoke task",
         ("POST", path) if path.starts_with("/v1/tasks/") && path.ends_with("/retry") => {
             "retry task"
         }

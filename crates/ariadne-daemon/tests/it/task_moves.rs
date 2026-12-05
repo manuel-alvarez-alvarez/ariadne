@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use ariadne_api::goals::GoalDto;
 use ariadne_api::hosts::{HostDto, HostStatus};
 use ariadne_api::stream::DomainEvent;
-use ariadne_api::tasks::{LOCAL_HOST, TaskDto};
+use ariadne_api::tasks::{LOCAL_HOST, RevokeOutcome, RevokeRemoteTaskResponse, TaskDto};
 use ariadne_core::{Actor, TaskStatus};
 
-use crate::common::{Harness, TIMEOUT, eventually, harness, post, post_json};
+use crate::common::{Harness, TIMEOUT, eventually, harness, patch_json, post, post_json};
 use crate::far_tasks::{
     Front, Pair, activate, back, forge_repository, go_away, goal_on, host, pair, pair_limited,
     task, task_body,
@@ -136,7 +136,8 @@ async fn a_far_task_moves_to_this_daemon_and_its_copy_on_the_host_is_cancelled()
     assert_eq!(answer.status, TaskStatus::Pending);
     assert_eq!(answer.title, "Home");
     assert_eq!(staffing(&answer), staffing(&mover));
-    until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
+    // The old worker revoked its copy before the move answered.
+    assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Cancelled);
     assert!(
         p.local
             .store
@@ -191,7 +192,7 @@ async fn a_task_moves_back_to_a_host_that_ran_it_before() {
     let (p, goal) = setup().await;
     let mover = create(&p, &goal, "Round trip", json!({"host": "far"})).await;
     moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
-    until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
+    assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Cancelled);
 
     let answer = moved(&p.local, &mover.id, Some("far")).await;
 
@@ -308,7 +309,9 @@ async fn a_ready_task_that_waits_on_a_held_host_moves() {
     let answer = moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
 
     assert_eq!(answer.host, LOCAL_HOST);
-    until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
+    // The held worker revoked its copy before the move answered, so the
+    // copy cannot start when the hold lifts.
+    assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Cancelled);
 }
 
 #[tokio::test]
@@ -421,4 +424,282 @@ async fn a_far_task_moves_to_another_far_host() {
     })
     .await;
     assert_eq!(task(&p.local, &mover.id).await.host, "far2");
+}
+
+/// A worker answers a revoke of its copy.
+async fn revoke(far: &Harness, id: &str, move_id: &str, force: bool) -> RevokeOutcome {
+    let answer: RevokeRemoteTaskResponse = far
+        .json(
+            post_json(
+                &format!("/v1/remote-tasks/{id}/revoke"),
+                json!({"move_id": move_id, "force": force}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    answer.outcome
+}
+
+/// A far copy of `goal` that the source authorized, as its worker made it
+/// ready.
+async fn authorized_copy(p: &Pair, goal: &GoalDto, title: &str) -> TaskDto {
+    activate(&p.local, goal).await;
+    let mover = create(p, goal, title, json!({"host": "far"})).await;
+    until_copy_is(&p.far, &mover.id, TaskStatus::Ready).await;
+    eventually(TIMEOUT, "this daemon reads the copy ready", async || {
+        task(&p.local, &mover.id).await.status == TaskStatus::Ready
+    })
+    .await;
+    mover
+}
+
+/// Fail the far copy of `id` on `column`, as its agent would, and wait for
+/// this daemon to read it.
+async fn fail_on_far(p: &Pair, id: &str, column: &str) {
+    let store = &p.far.store;
+    store.start_first_step(id).await.unwrap();
+    if task(&p.far, id).await.step.as_deref() != Some(column) {
+        store
+            .move_step(id, column, Actor::Agent, "done", None)
+            .await
+            .unwrap();
+    }
+    store
+        .transition_task(id, TaskStatus::Failed, Actor::Agent, Some("broke"), None)
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the failure reaches this daemon", async || {
+        task(&p.local, id).await.status == TaskStatus::Failed
+    })
+    .await;
+}
+
+/// A copy that can start does not move off a host that does not answer:
+/// nothing could stop it there.
+#[tokio::test]
+async fn an_authorized_copy_does_not_move_off_a_host_that_does_not_answer() {
+    let (p, goal) = setup().await;
+    let mover = authorized_copy(&p, &goal, "Can start").await;
+    go_away(&p).await;
+
+    let reason = refused(&p.local, &mover.id, Some(LOCAL_HOST), StatusCode::CONFLICT).await;
+
+    assert!(reason.contains("does not answer"), "{reason}");
+    assert_eq!(task(&p.local, &mover.id).await.host, "far");
+    assert!(
+        p.local
+            .store
+            .revoked_task_copies("far")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// The worker revokes a copy in one write that a start cannot cross: a copy
+/// that started is left as it is, and the move is refused.
+#[tokio::test]
+async fn a_copy_that_started_on_its_worker_is_not_revoked_and_does_not_move() {
+    let (p, goal) = setup().await;
+    let mover = authorized_copy(&p, &goal, "Started there").await;
+    p.far.store.start_first_step(&mover.id).await.unwrap();
+
+    assert_eq!(
+        revoke(&p.far, &mover.id, "", false).await,
+        RevokeOutcome::Running
+    );
+    let reason = refused(&p.local, &mover.id, Some(LOCAL_HOST), StatusCode::CONFLICT).await;
+
+    assert!(
+        reason.contains("started on host far") || reason.contains("in_progress task"),
+        "{reason}"
+    );
+    assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::InProgress);
+    assert_eq!(task(&p.local, &mover.id).await.host, "far");
+}
+
+/// An authorization under way when the move starts reaches a copy that the
+/// worker revoked already, so the copy never starts.
+#[tokio::test]
+async fn an_authorization_under_way_never_starts_a_revoked_copy() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Racing", json!({"host": "far"})).await;
+    p.front.hold_before("authorize");
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "the authorization waits", async || {
+        p.front.waiting() == 1
+    })
+    .await;
+
+    let answer = moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+    p.front.release();
+
+    assert_eq!(answer.host, LOCAL_HOST);
+    eventually(TIMEOUT, "the authorization is over", async || {
+        p.front.answers("authorize") == 1
+    })
+    .await;
+    let copy = task(&p.far, &mover.id).await;
+    assert_eq!(copy.status, TaskStatus::Cancelled);
+    assert!(!copy.execution_context.unwrap().authorized);
+}
+
+/// A revoke names the move that made the copy: a revoke that arrives late,
+/// after the task came back to the worker, leaves the new copy as it is. The
+/// new copy runs on new agent rows, so no session of the old run resumes.
+#[tokio::test]
+async fn a_late_revoke_of_an_earlier_copy_leaves_the_copy_of_a_return_alone() {
+    let (p, goal) = setup().await;
+    let mover = authorized_copy(&p, &goal, "Ran there").await;
+    fail_on_far(&p, &mover.id, &goal.steps[0].id).await;
+    let first: Vec<String> = task(&p.far, &mover.id)
+        .await
+        .agents
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+
+    moved(&p.local, &mover.id, Some("far")).await;
+
+    assert_eq!(
+        revoke(&p.far, &mover.id, "", true).await,
+        RevokeOutcome::Newer
+    );
+    let copy = task(&p.far, &mover.id).await;
+    assert_eq!(copy.status, TaskStatus::Pending);
+    assert!(copy.agents.iter().all(|a| !first.contains(&a.id)));
+    eventually(TIMEOUT, "the new copy gets authorization", async || {
+        task(&p.far, &mover.id)
+            .await
+            .execution_context
+            .unwrap()
+            .authorized
+    })
+    .await;
+}
+
+/// An edit while the draft is under way makes the move refuse the stale
+/// task. The task stays as edited, and the draft is revoked.
+#[tokio::test]
+async fn an_edit_during_the_move_refuses_the_move() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Before", json!({"host": LOCAL_HOST})).await;
+    p.front.hold_before("create remote task");
+    let edit = async {
+        eventually(TIMEOUT, "the draft waits", async || p.front.waiting() == 1).await;
+        let _: TaskDto = p
+            .local
+            .json(
+                patch_json(
+                    &format!("/v1/tasks/{}", mover.id),
+                    json!({"title": "After"}),
+                ),
+                StatusCode::OK,
+            )
+            .await;
+        p.front.release();
+    };
+
+    let ((status, _), ()) = tokio::join!(p.local.send(move_to(&mover.id, Some("far"))), edit);
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    let after = task(&p.local, &mover.id).await;
+    assert_eq!(
+        (after.host.as_str(), after.title.as_str()),
+        (LOCAL_HOST, "After")
+    );
+    until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
+}
+
+/// A draft whose answer is lost is revoked: no partial copy stays.
+#[tokio::test]
+async fn a_draft_whose_answer_is_lost_is_revoked() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Lost", json!({"host": LOCAL_HOST})).await;
+    p.front.lose_next("create remote task");
+
+    let (status, _) = p.local.send(move_to(&mover.id, Some("far"))).await;
+
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(task(&p.local, &mover.id).await.host, LOCAL_HOST);
+    until_copy_is(&p.far, &mover.id, TaskStatus::Cancelled).await;
+    eventually(TIMEOUT, "the draft is forgotten", async || {
+        p.local
+            .store
+            .revoked_task_copies("far")
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+}
+
+/// A task keeps its branch on every host, also after a rename.
+#[tokio::test]
+async fn a_renamed_task_keeps_its_branch_on_every_host() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "First name", json!({"host": LOCAL_HOST})).await;
+    let _: TaskDto = p
+        .local
+        .json(
+            patch_json(
+                &format!("/v1/tasks/{}", mover.id),
+                json!({"title": "Second name"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+
+    moved(&p.local, &mover.id, Some("far")).await;
+    assert_eq!(task(&p.far, &mover.id).await.branch, mover.branch);
+    let back = moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+
+    assert_eq!(back.branch, mover.branch);
+    assert_eq!(back.title, "Second name");
+}
+
+/// A task that moves again before it starts keeps the column it waits to
+/// start on.
+#[tokio::test]
+async fn a_task_moved_twice_before_it_starts_keeps_its_start_column() {
+    let (p, goal) = setup().await;
+    let column = goal.steps[1].id.clone();
+    let mover = authorized_copy(&p, &goal, "Twice").await;
+    fail_on_far(&p, &mover.id, &column).await;
+    moved(&p.local, &mover.id, Some(LOCAL_HOST)).await;
+
+    moved(&p.local, &mover.id, Some("far")).await;
+
+    until_copy_is(&p.far, &mover.id, TaskStatus::Ready).await;
+    let started = p.far.store.start_first_step(&mover.id).await.unwrap();
+    assert_eq!(started.step.as_ref(), Some(&column));
+}
+
+/// Two host names of one worker are one host: a move between them is
+/// refused, so the move cannot revoke the copy it keeps.
+#[tokio::test]
+async fn a_move_to_another_name_of_the_same_worker_is_refused() {
+    let (p, goal) = setup().await;
+    let mover = create(&p, &goal, "Alias", json!({"host": "far"})).await;
+    let _: HostDto = p
+        .local
+        .json(
+            post_json(
+                "/v1/hosts",
+                json!({"name": "alias", "endpoint": format!("http://{}", p.address)}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    eventually(TIMEOUT, "the host alias is ready", async || {
+        host(&p.local, "alias").await.status == HostStatus::Ready
+    })
+    .await;
+
+    let reason = refused(&p.local, &mover.id, Some("alias"), StatusCode::CONFLICT).await;
+
+    assert!(reason.contains("is the worker the task is on"), "{reason}");
+    assert_eq!(task(&p.far, &mover.id).await.status, TaskStatus::Pending);
+    assert_eq!(task(&p.local, &mover.id).await.host, "far");
 }

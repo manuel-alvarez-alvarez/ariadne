@@ -831,6 +831,23 @@ impl GitManager {
     }
 }
 
+/// Whether `branch` is a plain branch name: letters, digits, `-`, `_`, `.`
+/// and `/`, with no part that starts with `-` or `.`, no `..` and no `.lock`
+/// end. A branch that a source names for a moved task is one (037).
+pub(crate) fn plain_branch_name(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 255
+        && branch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+        && !branch.contains("..")
+        && !branch.ends_with(".lock")
+        && !branch.ends_with('/')
+        && branch
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with(['-', '.']))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,6 +944,20 @@ mod tests {
         );
         git_out(&repo, &["checkout", "-q", &base]);
         (dir, repo, base)
+    }
+
+    /// A source names the branch of a moved task; the worker takes only a
+    /// plain branch name, never an option or a path out of `refs/heads`.
+    #[test]
+    fn a_moved_branch_must_be_a_plain_branch_name() {
+        for good in ["fix-it-r9jr7c", "feature/x.y", "a_b"] {
+            assert!(plain_branch_name(good), "{good}");
+        }
+        for bad in [
+            "", "-x", "a/../b", "a/.b", "a b", "x.lock", "a/", "a//b", "a:b",
+        ] {
+            assert!(!plain_branch_name(bad), "{bad:?}");
+        }
     }
 
     /// A moved task's branch starts at what the forge holds of it, not at

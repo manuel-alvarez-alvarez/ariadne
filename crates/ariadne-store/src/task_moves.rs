@@ -1,5 +1,14 @@
 //! A task that moves to another host (037): the swap of its record, the
-//! copies it leaves on its old workers, and how it starts on its new host.
+//! copies the source no longer owns, and how it starts on its new host.
+//!
+//! A move of a source reference runs in three writes. [`Store::begin_source_move`]
+//! marks the reference: from then on no worker answer is cached on it and no
+//! authorization is claimed for it. The daemon revokes the old copy on its
+//! worker. Then one swap write records the new owner and ends the mark, or
+//! [`Store::end_source_move`] ends the mark of a move that did not finish.
+//! A move records the draft it sends before it sends it
+//! ([`Store::record_move_draft`]), so a draft that no swap takes is
+//! cancelled, also after a daemon stop.
 use ariadne_core::{TaskStatus, id::new_id};
 use sqlx::{Sqlite, Transaction};
 
@@ -19,26 +28,53 @@ pub struct TaskMove {
     pub fresh_branch: i64,
 }
 
-/// The copy that a moved task left on its old worker (037).
+/// A copy of a task that the source no longer owns (037): the copy a move
+/// left on its old worker, or the draft of a move that did not finish.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct RevokedTaskCopy {
     pub task_id: String,
     pub host: String,
     pub worker_id: String,
+    /// The move that made the copy, empty for a copy that no move made.
+    pub move_id: String,
     pub created_at: String,
+    /// 1 while the move that sent this draft runs.
+    pub deciding: i64,
+}
+
+impl RevokedTaskCopy {
+    pub fn new(task_id: &str, host: &str, worker_id: &str, move_id: &str) -> Self {
+        Self {
+            task_id: task_id.into(),
+            host: host.into(),
+            worker_id: worker_id.into(),
+            move_id: move_id.into(),
+            created_at: now(),
+            deciding: 0,
+        }
+    }
 }
 
 /// A task that moves from a worker to this daemon.
 pub struct MoveHere {
     pub title: String,
     pub description: String,
+    /// The branch the task works on, kept on every host.
+    pub branch: String,
     pub agents: Vec<NewTaskAgent>,
     /// The workflow of a task of no goal. A goal task takes its goal's.
     pub workflow: Option<String>,
     /// The columns of a task of no goal.
     pub steps: Vec<GoalStep>,
-    /// The column the task was in on its old host.
+    /// The column the task starts on.
     pub step: Option<String>,
+}
+
+/// The state of a task that a move read before it sent anything. The swap
+/// refuses a task that changed since: an edit, a start, a new status.
+pub struct MoveSnapshot {
+    pub status: String,
+    pub updated_at: String,
 }
 
 /// The statuses that a task can move in.
@@ -53,18 +89,28 @@ fn movable(status: &str) -> Result<()> {
     )))
 }
 
+fn changed() -> StoreError {
+    StoreError::Conflict("the task changed during the move; read it again".into())
+}
+
 impl Store {
     /// Move local task `id` to a worker, as `reference`, in one write. The
     /// task keeps its id, goal and dependencies. Its local record, with its
-    /// sessions and transitions, goes.
+    /// sessions and transitions, goes. Refused where the task changed since
+    /// `snapshot`, or has a running agent. The draft of the move is the
+    /// worker's copy now, so its revoked record goes.
     pub async fn move_local_task_to_source(
         &self,
         id: &str,
+        snapshot: &MoveSnapshot,
         reference: SourceTaskReference,
     ) -> Result<Task> {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", id).await?;
         movable(&task.status)?;
+        if task.status != snapshot.status || task.updated_at != snapshot.updated_at {
+            return Err(changed());
+        }
         let live: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE task_id = ? AND status IN ('starting', 'running', 'idle'))",
         )
@@ -81,60 +127,125 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, stale, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)")
+        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, stale, move_id, start_step, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
             .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
+            .bind(&reference.move_id).bind(&reference.start_step)
             .bind(&task.created_at).bind(now()).execute(&mut *tx).await?;
+        Self::forget_copy_in_tx(
+            &mut tx,
+            id,
+            &reference.host,
+            &reference.worker_id,
+            &reference.move_id,
+        )
+        .await?;
         Self::restore_dependency_links_in_tx(&mut tx, &links).await?;
         tx.commit().await?;
         self.publish_move(id).await
     }
 
-    /// Move source reference `id` from the worker `from_worker` of
-    /// `from_host` to the worker that `to` names, in one write. The old copy
-    /// is recorded as revoked until its worker cancels it. A copy of the
-    /// task revoked before on the new worker is no longer due: the caller
-    /// cancelled it first.
+    /// Mark source reference `id` as moving by `move_id`. Refused where it no
+    /// longer names the worker `from_worker` of `from_host`, where it cannot
+    /// move, or where it changed since `cache` was read. While marked, no
+    /// worker answer is cached on it and no authorization is claimed for it.
+    pub async fn begin_source_move(
+        &self,
+        id: &str,
+        from_host: &str,
+        from_worker: &str,
+        cache: &str,
+        move_id: &str,
+    ) -> Result<()> {
+        let mut tx = self.w().begin().await?;
+        let reference = Self::moving_reference_in_tx(&mut tx, id, from_host, from_worker).await?;
+        if reference.moving.is_some() {
+            return Err(StoreError::Conflict(
+                "the task is moving already; read it again".into(),
+            ));
+        }
+        if reference.cache != cache {
+            return Err(changed());
+        }
+        sqlx::query("UPDATE source_task_references SET moving = ? WHERE id = ?")
+            .bind(move_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// End the mark of move `move_id` on reference `id`, which did not
+    /// finish. The reference stays with its worker.
+    pub async fn end_source_move(&self, id: &str, move_id: &str) -> Result<()> {
+        sqlx::query("UPDATE source_task_references SET moving = NULL WHERE id = ? AND moving = ?")
+            .bind(id)
+            .bind(move_id)
+            .execute(self.w())
+            .await?;
+        Ok(())
+    }
+
+    /// End every move that a daemon stop ended: such a move never finishes.
+    /// Its mark goes, and its draft is due for cancel.
+    pub async fn end_unfinished_moves(&self) -> Result<()> {
+        let mut tx = self.w().begin().await?;
+        sqlx::query("UPDATE source_task_references SET moving = NULL WHERE moving IS NOT NULL")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE revoked_task_copies SET deciding = 0 WHERE deciding <> 0")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Move source reference `id`, marked by move `to.move_id`, to the
+    /// worker that `to` names, in one write. The old copy is recorded as
+    /// revoked, unless its worker `revoked` it already. The draft of the move
+    /// is the worker's copy now, so its revoked record goes.
     pub async fn move_source_task(
         &self,
         id: &str,
         from_host: &str,
         from_worker: &str,
         to: &SourceTaskReference,
+        revoked: bool,
     ) -> Result<Task> {
         let mut tx = self.w().begin().await?;
-        Self::moving_reference_in_tx(&mut tx, id, from_host, from_worker).await?;
+        let reference =
+            Self::marked_reference_in_tx(&mut tx, id, from_host, from_worker, &to.move_id).await?;
         let ts = now();
-        sqlx::query("UPDATE source_task_references SET host=?, worker_id=?, request=?, cache=?, stale=0, cancel_requested=0, retry_requested=0, dependency_failure=NULL, failure_operation_id=NULL, failure_revision=NULL, authorization_revision=NULL, progress_id=?, progress_at=?, updated_at=? WHERE id=?")
+        sqlx::query("UPDATE source_task_references SET host=?, worker_id=?, request=?, cache=?, stale=0, cancel_requested=0, retry_requested=0, dependency_failure=NULL, failure_operation_id=NULL, failure_revision=NULL, authorization_revision=NULL, progress_id=?, progress_at=?, updated_at=?, move_id=?, start_step=?, moving=NULL WHERE id=?")
             .bind(&to.host).bind(&to.worker_id).bind(&to.request).bind(&to.cache)
-            .bind(new_id()).bind(&ts).bind(&ts).bind(id).execute(&mut *tx).await?;
-        Self::revoke_in_tx(&mut tx, id, from_host, from_worker).await?;
-        sqlx::query(
-            "DELETE FROM revoked_task_copies WHERE task_id = ? AND host = ? AND worker_id = ?",
-        )
-        .bind(id)
-        .bind(&to.host)
-        .bind(&to.worker_id)
-        .execute(&mut *tx)
-        .await?;
+            .bind(new_id()).bind(&ts).bind(&ts).bind(&to.move_id).bind(&to.start_step)
+            .bind(id).execute(&mut *tx).await?;
+        if !revoked {
+            Self::revoke_in_tx(&mut tx, &reference).await?;
+        }
+        Self::forget_copy_in_tx(&mut tx, id, &to.host, &to.worker_id, &to.move_id).await?;
         tx.commit().await?;
         self.publish_move(id).await
     }
 
-    /// Move source reference `id` from the worker `from_worker` of
-    /// `from_host` to this daemon, in one write. The task is `pending` in
-    /// its goal, or `ready` where it has none, and its next start enters the
-    /// column it was in. The old copy is recorded as revoked until its
-    /// worker cancels it.
+    /// Move source reference `id`, marked by move `move_id`, from the worker
+    /// `from_worker` of `from_host` to this daemon, in one write. The task is
+    /// `pending` in its goal, or `ready` where it has none, and its next
+    /// start enters `here.step`. The old copy is recorded as revoked, unless
+    /// its worker `revoked` it already.
     pub async fn move_source_task_here(
         &self,
         id: &str,
         from_host: &str,
         from_worker: &str,
+        move_id: &str,
         here: MoveHere,
+        revoked: bool,
     ) -> Result<Task> {
         let mut tx = self.w().begin().await?;
-        let reference = Self::moving_reference_in_tx(&mut tx, id, from_host, from_worker).await?;
+        let reference =
+            Self::marked_reference_in_tx(&mut tx, id, from_host, from_worker, move_id).await?;
         let links = Self::dependency_links_in_tx(&mut tx, id).await?;
         sqlx::query("DELETE FROM source_task_references WHERE id = ?")
             .bind(id)
@@ -148,8 +259,7 @@ impl Store {
         };
         sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&here.title)
-            .bind(&here.description).bind(status.as_str())
-            .bind(crate::tasks::branch_name(&here.title, id))
+            .bind(&here.description).bind(status.as_str()).bind(&here.branch)
             .bind(&reference.created_at).bind(now()).execute(&mut *tx).await?;
         if goal_less {
             if let Some(workflow) = &here.workflow {
@@ -167,32 +277,57 @@ impl Store {
         }
         Self::staff_agents_in_tx(&mut tx, id, &here.agents).await?;
         Self::record_move_in_tx(&mut tx, id, here.step.as_deref()).await?;
-        Self::revoke_in_tx(&mut tx, id, from_host, from_worker).await?;
+        if !revoked {
+            Self::revoke_in_tx(&mut tx, &reference).await?;
+        }
         Self::restore_dependency_links_in_tx(&mut tx, &links).await?;
         tx.commit().await?;
         self.publish_move(id).await
     }
 
-    /// The copies of moved tasks that the worker of `host` still holds.
+    /// Record the draft that a move sends, before it sends it. It is not
+    /// cancelled while the move runs: the swap forgets it, and a move that
+    /// does not finish gives it up with [`Self::abandon_move_draft`].
+    pub async fn record_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
+        sqlx::query("INSERT INTO revoked_task_copies (task_id, host, worker_id, move_id, created_at, deciding) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET deciding = 1")
+            .bind(&copy.task_id).bind(&copy.host).bind(&copy.worker_id).bind(&copy.move_id)
+            .bind(&copy.created_at).execute(self.w()).await?;
+        Ok(())
+    }
+
+    /// The move that sent `copy` did not finish: the draft is due for cancel.
+    pub async fn abandon_move_draft(&self, copy: &RevokedTaskCopy) -> Result<()> {
+        sqlx::query("UPDATE revoked_task_copies SET deciding = 0 WHERE task_id = ? AND host = ? AND worker_id = ? AND move_id = ?")
+            .bind(&copy.task_id).bind(&copy.host).bind(&copy.worker_id).bind(&copy.move_id)
+            .execute(self.w()).await?;
+        Ok(())
+    }
+
+    /// The copies that the source does not own and that the worker of
+    /// `host` still holds. A copy that the current reference names is the
+    /// source's own again, and is not one.
     pub async fn revoked_task_copies(&self, host: &str) -> Result<Vec<RevokedTaskCopy>> {
         Ok(sqlx::query_as(
-            "SELECT * FROM revoked_task_copies WHERE host = ? ORDER BY created_at, task_id",
+            "SELECT c.* FROM revoked_task_copies c WHERE c.host = ? AND c.deciding = 0 AND NOT EXISTS (SELECT 1 FROM source_task_references r WHERE r.id = c.task_id AND r.host = c.host AND r.worker_id = c.worker_id AND r.move_id = c.move_id) ORDER BY c.created_at, c.task_id",
         )
         .bind(host)
         .fetch_all(self.r())
         .await?)
     }
 
-    /// Forget a revoked copy: its worker cancelled it, or holds no such task.
+    /// Forget a revoked copy: its worker cancelled it, holds a later copy,
+    /// or holds no such task.
     pub async fn remove_revoked_task_copy(&self, copy: &RevokedTaskCopy) -> Result<()> {
-        sqlx::query(
-            "DELETE FROM revoked_task_copies WHERE task_id = ? AND host = ? AND worker_id = ?",
+        let mut tx = self.w().begin().await?;
+        Self::forget_copy_in_tx(
+            &mut tx,
+            &copy.task_id,
+            &copy.host,
+            &copy.worker_id,
+            &copy.move_id,
         )
-        .bind(&copy.task_id)
-        .bind(&copy.host)
-        .bind(&copy.worker_id)
-        .execute(self.w())
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -259,14 +394,44 @@ impl Store {
         Ok(reference)
     }
 
+    /// [`Self::moving_reference_in_tx`], also refused where move `move_id`
+    /// no longer marks the reference.
+    async fn marked_reference_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        id: &str,
+        from_host: &str,
+        from_worker: &str,
+        move_id: &str,
+    ) -> Result<SourceTaskReference> {
+        let reference = Self::moving_reference_in_tx(tx, id, from_host, from_worker).await?;
+        if reference.moving.as_deref() != Some(move_id) {
+            return Err(StoreError::Conflict(
+                "the move no longer holds the task; read it again".into(),
+            ));
+        }
+        Ok(reference)
+    }
+
+    /// Record the copy that `reference` names as revoked.
     async fn revoke_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        reference: &SourceTaskReference,
+    ) -> Result<()> {
+        sqlx::query("INSERT OR IGNORE INTO revoked_task_copies (task_id, host, worker_id, move_id, created_at) VALUES (?, ?, ?, ?, ?)")
+            .bind(&reference.id).bind(&reference.host).bind(&reference.worker_id)
+            .bind(&reference.move_id).bind(now()).execute(&mut **tx).await?;
+        Ok(())
+    }
+
+    async fn forget_copy_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
         host: &str,
         worker_id: &str,
+        move_id: &str,
     ) -> Result<()> {
-        sqlx::query("INSERT OR IGNORE INTO revoked_task_copies (task_id, host, worker_id, created_at) VALUES (?, ?, ?, ?)")
-            .bind(id).bind(host).bind(worker_id).bind(now()).execute(&mut **tx).await?;
+        sqlx::query("DELETE FROM revoked_task_copies WHERE task_id = ? AND host = ? AND worker_id = ? AND move_id = ?")
+            .bind(id).bind(host).bind(worker_id).bind(move_id).execute(&mut **tx).await?;
         Ok(())
     }
 

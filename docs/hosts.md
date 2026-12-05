@@ -82,7 +82,7 @@ on. A far host must run an Ariadne that takes moved tasks, so upgrade an old
 one. A refused move changes nothing.
 
 A move works from this daemon to a host, from a host to this daemon, and from
-one host to another. The task keeps its id, title, description, agents,
+one host to another. The task keeps its id, title, description, branch, agents,
 dependencies and goal. The agent conversation does not move. A task that moves
 off this daemon loses its local sessions and posts.
 
@@ -91,10 +91,20 @@ the column it was in. Its branch starts from the copy on the forge if the
 branch was pushed, otherwise from the base branch. `ariadne task ls` and the
 app show the new host at once.
 
-The move cancels the task on the old host. A move off a host that cannot be
-reached succeeds too. The daemon cancels the old copy when that host answers
-again, and that copy never starts. A task can move back to a host that ran it
-before.
+The move hands the task off in this order, so two copies never run:
+
+1. The new host gets a copy that cannot start yet.
+2. The old host cancels its copy. If that copy started meanwhile, the move is
+   refused, and the task stays where it is.
+3. The daemon records the new host as the owner. An edit of the task during
+   the move makes the move refuse. Read the task again, and move it again.
+
+If the old host cannot be reached, the move succeeds only for a copy that
+cannot start by itself: a copy that has not had permission to start. The
+daemon cancels that copy when the host answers again. A copy that can start,
+for example a `ready` copy on a held host or a failed copy that the host can
+retry, moves only while its host answers. A task can move back to a host that
+ran it before. It then starts there with new agent sessions.
 
 ## Why the models are those of the host
 

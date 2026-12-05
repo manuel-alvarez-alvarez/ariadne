@@ -1038,11 +1038,12 @@ impl Follower<'_> {
 
     async fn reference_action(&self, reference: &SourceTaskReference) -> Result<(), Unsent> {
         let store = &self.ctx.store;
-        // A task that moved to another host meanwhile is that host's.
+        // A task that moved to another host meanwhile is that host's, and a
+        // move under way decides first.
         let Some(reference) = store
             .source_task_reference(&reference.id)
             .await?
-            .filter(|current| current.host == self.host)
+            .filter(|current| current.host == self.host && current.moving.is_none())
         else {
             return Ok(());
         };
