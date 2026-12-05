@@ -63,14 +63,15 @@ export const qk = {
   /** Every key of one host: what a gap in that host's stream invalidates. */
   host: (host: Host) => [host] as const,
   /**
-   * The hosts the settings daemon is configured with (`GET /v1/hosts`). Read
-   * from the settings daemon alone, so the key is always under `local`.
+   * The hosts a daemon is configured with (`GET /v1/hosts`). The app's own
+   * hosts are the settings daemon's, so every key but `list` of a named host,
+   * which "Move to host" reads for that daemon's tasks, is under `local`.
    */
   hosts: {
     update: (name: string) => [LOCAL_HOST, "hosts", "detail", name, "update"] as const,
     setup: (name: string) => [LOCAL_HOST, "hosts", "detail", name, "setup"] as const,
     lists: () => [LOCAL_HOST, "hosts", "list"] as const,
-    list: () => [LOCAL_HOST, "hosts", "list", {}] as const,
+    list: (host: Host = LOCAL_HOST) => [host, "hosts", "list", {}] as const,
     /** `GET /v1/host-setups`: every saved setup and update. */
     setups: () => [LOCAL_HOST, "host-setups", "list", {}] as const,
   },
