@@ -81,7 +81,9 @@ impl GitManager {
             if path.is_some_and(|path| !files.contains(&path)) {
                 continue;
             }
-            paths.extend(files.iter().filter(|file| Some(**file) != path));
+            if path.is_some() {
+                paths.extend(files.iter().filter(|file| Some(**file) != path));
+            }
             if status.starts_with('R') {
                 renames.push(format!("{} => {}", files[0], files[1]));
             }
