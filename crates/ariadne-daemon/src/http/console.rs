@@ -579,9 +579,7 @@ mod tests {
     /// A store of its own for one test: the console reads its page of stored
     /// events out of it, and the ids of a session's events come from it.
     async fn test_store() -> (Store, tempfile::TempDir) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("test.db")).await.unwrap();
-        (store, dir)
+        crate::test_store::open().await
     }
 
     fn stored(id: &str, kind: &str) -> BusEvent {
