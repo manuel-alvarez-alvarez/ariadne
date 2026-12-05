@@ -20,16 +20,17 @@ const URL: &str = "https://github.com/acme/widgets/pull/1";
 const HOST: &str = "github.com";
 
 fn script(state: &str, head: &str, comments: &[Value], failed: &[Value]) -> Value {
-    script_rollup(state, head, comments, failed, false)
+    script_rollup(state, head, comments, failed, None)
 }
 
-/// `script`, with the combined check state of the head `SUCCESS` when `passing`.
+/// `script`, with `rollup` as the combined check state of the head, GitHub's
+/// own enum, when given.
 fn script_rollup(
     state: &str,
     head: &str,
     comments: &[Value],
     failed: &[Value],
-    passing: bool,
+    rollup: Option<&str>,
 ) -> Value {
     let mut pull = opened_pull(URL, head);
     pull["state"] = json!(state);
@@ -41,8 +42,8 @@ fn script_rollup(
     // what an empty `statusCheckRollup` always read before (026): GitHub's
     // own combined enum, read apart from `pull` through its own
     // `check_states` answer below.
-    let pairs: Vec<(i64, &str)> = if passing {
-        vec![(1, "SUCCESS")]
+    let pairs: Vec<(i64, &str)> = if let Some(state) = rollup {
+        vec![(1, state)]
     } else if failed.is_empty() {
         vec![]
     } else {
@@ -781,7 +782,13 @@ async fn auto_merge_refusal_is_visible_and_does_not_repeat() {
         })
         .await
         .unwrap();
-    forge.reprogram(script_rollup("OPEN", &task.branch, &[], &[], true));
+    forge.reprogram(script_rollup(
+        "OPEN",
+        &task.branch,
+        &[],
+        &[],
+        Some("SUCCESS"),
+    ));
     h.state.forge_poll.wake(&task.repo_id);
     eventually(TIMEOUT, "a visible auto-merge refusal", async || {
         h.store
@@ -866,13 +873,21 @@ async fn github_accepts_auto_merge_only_with_a_confirmed_mutation() {
     );
 }
 
-/// A head with no failed check is armed, once, on its own head.
-#[tokio::test]
-async fn auto_merge_arms_a_head_with_no_failed_check() {
+/// Opt the repository in, let the forge read the head with `rollup`, and
+/// return the auto-merge mutations asked of GitHub once the scheduler is idle.
+async fn auto_merge_mutations(rollup: &str, expect_one: bool) -> (usize, Vec<String>) {
     let RequestColumn {
         h, forge, task, id, ..
     } = request_column(false, false).await;
-    let mut answers = script_rollup("OPEN", &task.branch, &[], &[], true);
+    // A failed check names itself in the check runs, as the forge reports it.
+    let failed: Vec<Value> = if rollup == "FAILURE" {
+        vec![
+            json!({"name":"lint", "html_url":"https://ci.example/1", "conclusion":"failure", "status":"completed"}),
+        ]
+    } else {
+        vec![]
+    };
+    let mut answers = script_rollup("OPEN", &task.branch, &[], &failed, Some(rollup));
     for answer in answers.as_array_mut().unwrap() {
         if answer["args"][0] == "api" && answer["args"][1] == "graphql" {
             let mut body: Value = serde_json::from_str(answer["stdout"].as_str().unwrap()).unwrap();
@@ -880,7 +895,11 @@ async fn auto_merge_arms_a_head_with_no_failed_check() {
             answer["stdout"] = json!(body.to_string());
         }
     }
+    // The head is read first, so the opt-in is judged on its checks.
     forge.reprogram(answers);
+    let fetched = forge.fetches();
+    h.state.forge_poll.wake(&task.repo_id);
+    eventually(TIMEOUT, "the head read", async || forge.fetches() > fetched).await;
     h.store
         .update_repository(
             &task.repo_id,
@@ -891,7 +910,6 @@ async fn auto_merge_arms_a_head_with_no_failed_check() {
         )
         .await
         .unwrap();
-    h.state.forge_poll.wake(&task.repo_id);
     h.sched
         .as_ref()
         .unwrap()
@@ -899,14 +917,20 @@ async fn auto_merge_arms_a_head_with_no_failed_check() {
             id,
         ))
         .unwrap();
-    eventually(TIMEOUT, "the auto-merge mutation", async || {
-        forge.invocations().iter().any(|c| {
-            c.args
-                .iter()
-                .any(|arg| arg.contains("enablePullRequestAutoMerge"))
-        })
-    })
-    .await;
+    let mutations = || {
+        forge
+            .invocations()
+            .iter()
+            .filter(|c| {
+                c.args
+                    .iter()
+                    .any(|arg| arg.contains("enablePullRequestAutoMerge"))
+            })
+            .count()
+    };
+    if expect_one {
+        eventually(TIMEOUT, "the auto-merge mutation", async || mutations() > 0).await;
+    }
     h.flush_scheduler().await;
     let events = h
         .store
@@ -917,15 +941,32 @@ async fn auto_merge_arms_a_head_with_no_failed_check() {
         })
         .await
         .unwrap();
-    assert!(
-        !events
-            .iter()
-            .any(|event| event.payload.contains("GitHub auto-merge failed"))
-    );
+    let failures = events
+        .iter()
+        .filter(|event| event.payload.contains("GitHub auto-merge failed"))
+        .map(|event| event.payload.clone())
+        .collect();
     assert_eq!(
         h.store.get_task(&task.id).await.unwrap().step.as_deref(),
         Some("pr")
     );
+    (mutations(), failures)
+}
+
+/// CI still running: the request is armed once, without waiting for green.
+#[tokio::test]
+async fn auto_merge_arms_a_pending_head_once() {
+    let (mutations, failures) = auto_merge_mutations("PENDING", true).await;
+    assert_eq!(mutations, 1);
+    assert!(failures.is_empty());
+}
+
+/// A head with a failed check is not armed.
+#[tokio::test]
+async fn auto_merge_does_not_arm_a_failed_head() {
+    let (mutations, failures) = auto_merge_mutations("FAILURE", false).await;
+    assert_eq!(mutations, 0);
+    assert!(failures.is_empty());
 }
 
 #[tokio::test]
