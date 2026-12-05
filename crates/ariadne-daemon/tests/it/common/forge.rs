@@ -30,6 +30,8 @@ pub(crate) struct StubForgeCli {
     calls: PathBuf,
     /// One record per call, in the order the calls finished.
     finished: PathBuf,
+    /// One record per call that waits for its entry's gate.
+    held: PathBuf,
     pid_file: PathBuf,
     fetches: Fetches,
     _dir: tempfile::TempDir,
@@ -108,6 +110,14 @@ impl StubForgeCli {
             .collect()
     }
 
+    /// Every call that took an answer with a `wait_for` gate. Its answer is
+    /// fixed by then: a later reprogram does not change it. An invocation
+    /// alone does not say this, since the stub records it before it reads
+    /// the script.
+    pub(crate) fn held(&self) -> Vec<Invocation> {
+        completions(&self.held)
+    }
+
     /// Number of calls the stub has finished: answered from the script, or
     /// refused for want of an entry. A refused call ends the same way an
     /// answered one does, so a count of calls still running is exact
@@ -129,19 +139,7 @@ impl StubForgeCli {
     /// stranded start into a permanent undercount; reading what finished,
     /// whichever call it was, does not.
     fn finished(&self) -> Vec<Invocation> {
-        records(&self.finished)
-            .into_iter()
-            .map(|fields| {
-                let [_refused, program, args @ ..] = &fields[..] else {
-                    panic!("a finish record holds its program: {fields:?}");
-                };
-                Invocation {
-                    program: program.clone(),
-                    args: args.to_vec(),
-                    input: None,
-                }
-            })
-            .collect()
+        completions(&self.finished)
     }
 
     /// Repository fetches that reached their open pull-request listing.
@@ -213,6 +211,23 @@ impl StubForgeCli {
     }
 }
 
+/// The calls of a log that holds no input: the finished one and the held one.
+fn completions(dir: &Path) -> Vec<Invocation> {
+    records(dir)
+        .into_iter()
+        .map(|fields| {
+            let [_refused, program, args @ ..] = &fields[..] else {
+                panic!("a record holds its program: {fields:?}");
+            };
+            Invocation {
+                program: program.clone(),
+                args: args.to_vec(),
+                input: None,
+            }
+        })
+        .collect()
+}
+
 /// One entry of the script: what `args` starts with, and the answer.
 pub(crate) fn answer(args: &[&str], exit: i32, stdout: &str) -> Value {
     json!({"args": args, "exit": exit, "stdout": stdout})
@@ -263,8 +278,10 @@ pub(crate) fn stub_forge_cli(script: Value) -> StubForgeCli {
     .unwrap();
     let calls = dir.path().join("forge-calls");
     let finished = dir.path().join("forge-finished");
+    let held = dir.path().join("forge-held");
     std::fs::create_dir(&calls).unwrap();
     std::fs::create_dir(&finished).unwrap();
+    std::fs::create_dir(&held).unwrap();
     let launcher = super::shared_script(STUB);
     let link = |name: &str| {
         let bin = dir.path().join(name);
@@ -275,6 +292,7 @@ pub(crate) fn stub_forge_cli(script: Value) -> StubForgeCli {
         gh: link("gh"),
         calls,
         finished,
+        held,
         pid_file: dir.path().join("forge-pid"),
         fetches: Fetches::Repository,
         script_file,
@@ -373,7 +391,8 @@ fn records(dir: &Path) -> Vec<Vec<String>> {
 /// not the shared file, so the directory of `$0` holds the test's files.
 ///
 /// It records the call, then answers from `forge-script.sh` read at that
-/// moment, then records the finish. A held call polls its gate every 20 ms
+/// moment, then records the finish. A call whose answer has a gate records
+/// that it is held before it waits. A held call polls its gate every 20 ms
 /// and ends once the process it names as its parent has ended. A read of
 /// `--input -` runs in the background beside a watch that does the same
 /// check, so a call whose input stays open still ends with its parent.
@@ -443,6 +462,7 @@ fi
 record "$dir/forge-calls" "$has_input" "$input" "$program" "$@"
 . "$dir/forge-script.sh"
 if answer "$@"; then
+    [ -z "$wait_for" ] || record "$dir/forge-held" 0 "$program" "$@"
     polls=0
     while [ -n "$wait_for" ] && [ ! -e "$wait_for" ]; do
         polls=$((polls + 1))

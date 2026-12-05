@@ -10,7 +10,8 @@ use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 
 use crate::common::forge::{
-    StubForgeCli, answer, check_states, request_harness, settle_request_fetches, stub_forge_cli,
+    Invocation, StubForgeCli, answer, check_states, request_harness, settle_request_fetches,
+    stub_forge_cli,
 };
 use crate::common::{
     Harness, QUIET, TIMEOUT, as_session, assert_quiet, eventually, harness, next_event, post_json,
@@ -1262,11 +1263,13 @@ async fn two_replies_racing_for_one_comment_post_it_once() {
 fn conversation_reads(stub: &StubForgeCli) -> usize {
     stub.invocations()
         .iter()
-        .filter(|i| {
-            i.args.get(1).map(String::as_str) == Some("repos/acme/widgets/issues/1/comments")
-                && !i.args.contains(&"POST".to_string())
-        })
+        .filter(|i| is_conversation_read(i))
         .count()
+}
+
+fn is_conversation_read(call: &Invocation) -> bool {
+    call.args.get(1).map(String::as_str) == Some("repos/acme/widgets/issues/1/comments")
+        && !call.args.contains(&"POST".to_string())
 }
 
 /// A poll's detail read that began before a reply posted, and so reads
@@ -1338,13 +1341,13 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
 
     // The poll's own detail read reaches, and is held on, its
     // conversation read before the reply below posts: its own snapshot
-    // of "since" is taken before the reply exists.
-    let before = conversation_reads(&stub);
+    // of "since" is taken before the reply exists. The wait is for the held
+    // answer, so the reprogram below cannot change it.
     h.state.forge_poll.wake(&repo);
     eventually(
         TIMEOUT,
-        "the poll's conversation read to reach the forge",
-        async || conversation_reads(&stub) > before,
+        "the poll's conversation read to be held",
+        async || stub.held().iter().any(is_conversation_read),
     )
     .await;
 
@@ -1359,7 +1362,7 @@ async fn a_poll_that_began_before_a_reply_does_not_erase_it() {
     }
     let release_when_posted = async {
         eventually(TIMEOUT, "the reply to reach the forge", async || {
-            stub.invocations().iter().any(|i| {
+            stub.held().iter().any(|i| {
                 i.args.first().map(String::as_str) == Some("pr")
                     && i.args.get(1).map(String::as_str) == Some("comment")
             })
