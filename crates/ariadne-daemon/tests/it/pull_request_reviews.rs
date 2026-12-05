@@ -156,23 +156,24 @@ fn script(shown: &Shown) -> Value {
 /// fetches the base from it. Answers the
 /// checkout and that commit.
 fn checkout(h: &Harness) -> (PathBuf, String) {
-    let path = h.git_repo("widgets");
+    let (repo_tpl, bare_tpl, head) = crate::common::review_git_template();
+    let path = h.at("widgets");
     let bare = h.at("widgets-origin.git");
-    sh(
-        &path,
-        &format!(
-            "printf 'x\\n' > gone.txt && printf 'r\\n' > old.txt && git add gone.txt old.txt && \
-             git -c user.email=t@t -c user.name=t commit -qm gone && \
-             git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git rm -q gone.txt && git mv old.txt moved.txt && \
-             printf '\\0\\1' > img.bin && git add a.txt img.bin && \
-             git -c user.email=t@t -c user.name=t commit -qm a && git checkout -q main && \
-             git clone -q --bare . {b} && \
-             git remote add origin https://github.com/acme/widgets.git && \
-             git config url.{b}.insteadOf https://github.com/acme/widgets.git",
-            b = bare.display()
-        ),
-    );
-    let head = sh(&path, "git rev-parse fix");
+    crate::common::copy_tree(&repo_tpl, &path);
+    crate::common::copy_tree(&bare_tpl, &bare);
+    let mut cfg = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path.join(".git/config"))
+        .unwrap();
+    std::io::Write::write_all(
+        &mut cfg,
+        format!(
+            "\n[url \"{}\"]\n\tinsteadOf = https://github.com/acme/widgets.git\n",
+            bare.display()
+        )
+        .as_bytes(),
+    )
+    .unwrap();
     (path, head)
 }
 

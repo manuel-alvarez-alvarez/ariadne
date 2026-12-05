@@ -508,9 +508,13 @@ impl HarnessBuilder {
             ),
         )
         .unwrap();
-        ariadne_daemon::agents::sync_skills(&store, &config.skills_dir, &config.native_home)
-            .await
-            .unwrap();
+        if !config.skills_dir.exists() {
+            install_skills_template(&template, &config.skills_dir, &config.native_home);
+        } else {
+            ariadne_daemon::agents::sync_skills(&store, &config.skills_dir, &config.native_home)
+                .await
+                .unwrap();
+        }
         // The model seams are the daemon's own settings rather than keys of
         // `config.toml`, so the harness writes them onto the config the way
         // the daemon would have read them.
@@ -826,6 +830,26 @@ async fn template_db() -> PathBuf {
         let _ = std::fs::remove_file(telemetry_partial.with_extension("db-wal"));
         let _ = std::fs::remove_file(telemetry_partial.with_extension("db-shm"));
 
+        let skills_path = path.with_extension("skills");
+        if !skills_path.exists() {
+            let skills_partial = dir.join(format!("{key}.{}.skills", std::process::id()));
+            let native_partial = dir.join(format!("{key}.{}.native", std::process::id()));
+            let _ = std::fs::remove_dir_all(&skills_partial);
+            let _ = std::fs::remove_dir_all(&native_partial);
+            let store = Store::open_prepared(&harness_path).await.unwrap();
+            ariadne_daemon::agents::sync_skills(&store, &skills_partial, &native_partial)
+                .await
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&native_partial);
+            match std::fs::rename(&skills_partial, &skills_path) {
+                Ok(()) => {}
+                Err(_) if skills_path.exists() => {
+                    let _ = std::fs::remove_dir_all(&skills_partial);
+                }
+                Err(e) => panic!("publishing the skills test template: {e}"),
+            }
+        }
+
         // Publish the git fixture first. A harness only sees the database
         // after this rename, so a process whose build raced this one cannot
         // start copying a repository before the template is complete.
@@ -938,8 +962,108 @@ fn prepare_git_remote_template(dir: &Path, key: &str, repo: &Path) -> PathBuf {
     }
 }
 
+/// Copy the pre-synced built-in skills template into `skills_dir` and link
+/// each skill directory into `native_home/.claude/skills` and `.agents/skills`.
+fn install_skills_template(template_db_path: &Path, skills_dir: &Path, native_home: &Path) {
+    let template_skills = template_db_path.with_extension("skills");
+    copy_tree(&template_skills, skills_dir);
+    let canonical = std::fs::canonicalize(skills_dir).unwrap();
+    let claude = native_home.join(".claude/skills");
+    let agents = native_home.join(".agents/skills");
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::create_dir_all(&agents).unwrap();
+    for entry in std::fs::read_dir(&canonical).unwrap() {
+        let entry = entry.unwrap();
+        if !entry.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let target = canonical.join(&name);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, claude.join(&name)).unwrap();
+            std::os::unix::fs::symlink(&target, agents.join(&name)).unwrap();
+        }
+    }
+}
+
+/// The template key shared by all per-binary test fixtures.
+fn template_dir_and_key() -> (PathBuf, String) {
+    use std::hash::{Hash, Hasher};
+
+    let exe = std::env::current_exe().unwrap();
+    let exe_meta = std::fs::metadata(&exe).unwrap();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    exe.hash(&mut hasher);
+    exe_meta.len().hash(&mut hasher);
+    exe_meta.modified().unwrap().hash(&mut hasher);
+    let dir = std::env::temp_dir().join("ariadne-test-store-template");
+    let key = format!("{:016x}", hasher.finish());
+    (dir, key)
+}
+
+/// Publish the working tree, bare origin and head together so every reader
+/// uses the same build, even when several nextest processes start at once.
+fn pr_git_template(name: &str, build: impl FnOnce(&Path, &Path)) -> (PathBuf, PathBuf, String) {
+    let (dir, key) = template_dir_and_key();
+    let template = dir.join(format!("{key}.{name}"));
+    if !template.is_dir() {
+        std::fs::create_dir_all(&dir).unwrap();
+        let partial = tempfile::tempdir_in(&dir).unwrap();
+        let repo = partial.path().join("repo");
+        let bare = partial.path().join("origin.git");
+        copy_tree(&git_repo_template(), &repo);
+        build(&repo, &bare);
+        let head = sh(&repo, "git rev-parse fix");
+        std::fs::write(partial.path().join("head"), head).unwrap();
+        match std::fs::rename(partial.path(), &template) {
+            Ok(()) => {}
+            Err(_) if template.is_dir() => {}
+            Err(e) => panic!("publishing the {name} git test template: {e}"),
+        }
+    }
+    let head = std::fs::read_to_string(template.join("head")).unwrap();
+    (
+        template.join("repo"),
+        template.join("origin.git"),
+        head.trim().to_string(),
+    )
+}
+
+/// Pre-built `(working_tree, bare_origin, fix_head)` for `pull_request_reviews`.
+pub(crate) fn review_git_template() -> (PathBuf, PathBuf, String) {
+    pr_git_template("review", |repo, bare| {
+        sh(
+            repo,
+            &format!(
+                "printf 'x\\n' > gone.txt && printf 'r\\n' > old.txt && git add gone.txt old.txt && \
+                 git -c user.email=t@t -c user.name=t commit -qm gone && \
+                 git checkout -q -b fix && printf 'a\\nb\\n' > a.txt && git rm -q gone.txt && git mv old.txt moved.txt && \
+                 printf '\\0\\1' > img.bin && git add a.txt img.bin && \
+                 git -c user.email=t@t -c user.name=t commit -qm a && git checkout -q main && \
+                 git clone -q --bare . '{}' && \
+                 git remote add origin https://github.com/acme/widgets.git",
+                bare.display()
+            ),
+        );
+    })
+}
+
+/// Pre-built `(working_tree, bare_origin, fix_head)` for `pull_request_babysit`.
+pub(crate) fn babysit_git_template() -> (PathBuf, PathBuf, String) {
+    pr_git_template("babysit", |repo, bare| {
+        sh(
+            repo,
+            &format!(
+                "git branch fix next && git clone -q --bare . '{}'",
+                bare.display()
+            ),
+        );
+    })
+}
+
 /// Copy the template's whole repository, including its `.git` directory.
-fn copy_tree(from: &Path, to: &Path) {
+pub(crate) fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -2674,13 +2798,16 @@ pub(crate) async fn eventually(
     mut check: impl AsyncFnMut() -> bool,
 ) {
     let deadline = Instant::now() + patience;
+    let mut delay = Duration::from_millis(1);
     loop {
         if check().await {
             return;
         }
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        // The poll interval: the check, not the clock, ends the wait.
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        // The poll interval: starts short so fast transitions return right
+        // away, and caps at 10 ms so longer waits stay quiet.
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_millis(10));
     }
 }
 
@@ -2707,13 +2834,16 @@ where
     Fut: Future<Output = Option<T>> + Send,
 {
     let deadline = Instant::now() + patience;
+    let mut delay = Duration::from_millis(1);
     loop {
         if let Some(value) = check().await {
             return value;
         }
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        // The poll interval: the check, not the clock, ends the wait.
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        // The poll interval: starts short so fast transitions return right
+        // away, and caps at 10 ms so longer waits stay quiet.
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_millis(10));
     }
 }
 
