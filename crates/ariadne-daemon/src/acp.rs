@@ -435,6 +435,10 @@ pub(crate) enum Delivery {
         goal_id: String,
         failed_tasks: Vec<(String, String)>,
     },
+    /// The news of an automatic retry (009 rule 50), by the unique id of
+    /// its stored notice. It is claimed as the prompt goes out and forgotten
+    /// when the prompt's own turn ends.
+    RetryNotice(String),
 }
 
 /// One pull request's news, as its prompt delivers it: the comments it
@@ -465,6 +469,7 @@ impl Delivery {
                 goal_id,
                 failed_tasks,
             } => format!("goal_attention:{goal_id}:{failed_tasks:?}"),
+            Delivery::RetryNotice(id) => format!("retry_notice:{id}"),
         }
     }
 }
@@ -1464,6 +1469,17 @@ impl AcpRuntime {
             }),
             None,
         )
+    }
+
+    /// Hand the running orchestrator the news of an automatic retry, by the
+    /// id of its stored notice.
+    pub(crate) fn send_retry_notice(
+        &self,
+        session_id: &str,
+        id: String,
+        text: String,
+    ) -> Result<()> {
+        self.queue_daemon_prompt(session_id, text, Some(Delivery::RetryNotice(id)), None)
     }
 
     /// Hand the running agent a pull request's news as a prompt (026). The
@@ -2699,6 +2715,7 @@ impl AcpRuntime {
                 // Nothing was claimed ahead of the write (`claim_message`),
                 // so there is nothing to release: the next pass over the
                 // goal queues it again on its own.
+                Delivery::RetryNotice(id) => self.inner.store.release_retry_notice(id).await,
                 Delivery::GoalAttention { .. } => Ok(()),
                 Delivery::Watchdog(ids, _) => {
                     self.inner
@@ -5005,6 +5022,9 @@ async fn claim_message(rpc: &Rpc, prompt: &Prompt) -> bool {
                 )
                 .await
         }
+        // A retry notice is claimed in the store as its prompt goes out, so
+        // a stale read of it queues a prompt that is skipped here.
+        Delivery::RetryNotice(id) => store.claim_retry_notice(id).await,
         // Nothing to claim ahead of the send: the queue's ledger above keeps
         // this situation from being queued twice, and what this delivery
         // confirms is written only once its own turn ends (`prompt_once`),
@@ -5896,6 +5916,10 @@ async fn prompt_once_inner(rpc: &mut Rpc, session_id: &str, prompt: &Prompt) -> 
             &rpc.sink.launch_id,
             &delivery.key(),
         );
+    }
+    // A retry notice is forgotten once its own turn has ended.
+    if let Some(Delivery::RetryNotice(id)) = &prompt.delivery {
+        let _ = rpc.sink.runtime.inner.store.retry_notice_told(id).await;
     }
     rpc.sink.emit("stop", stop).await;
     if let (Some(effects), Some(effect)) = (&rpc.effects, &rpc.sink.effect) {
