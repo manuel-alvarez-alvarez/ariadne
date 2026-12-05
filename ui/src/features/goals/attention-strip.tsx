@@ -14,7 +14,8 @@ import {
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SESSION_ATTENTION_META } from "@/features/sessions/session-display"
-import { STALLED_META, TASK_STATUS_META } from "@/features/tasks"
+import { STALLED_META } from "@/features/tasks/stalled"
+import { TASK_STATUS_META } from "@/features/tasks/status"
 import { describeError, shortId } from "@/lib/format"
 
 import { type AttentionItem, recoveryHeadline, useAttention } from "./attention"
