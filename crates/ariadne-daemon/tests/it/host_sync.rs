@@ -3674,7 +3674,7 @@ async fn a_pending_restart_stays_until_the_host_reports_in_sync() {
 
 #[tokio::test]
 async fn a_failed_restart_is_retried_after_a_digest_read() {
-    let (far, spy, local, _dir) = spied_retrying(Digest::Real, RUNS_OUT / 10, RUNS_OUT * 8).await;
+    let (far, spy, local, _dir) = spied_retrying(Digest::Real, RUNS_OUT / 10, RUNS_OUT * 2).await;
     local.state.hosts.start();
     until_in_sync(&local).await;
     let source = local.launcher.cfg.root.join("config.toml");
