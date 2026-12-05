@@ -50,12 +50,12 @@ import {
 } from "@/features/sessions/session-display"
 import { cn, formatTokens, plural } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
-import { TaskMenu } from "./move-task"
 import { useSourceHost } from "./source-host"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack } from "./step-track"
 import { findStep, stepTitle } from "./steps"
+import { TaskMenu } from "./task-actions"
 
 /**
  * The card is one tab stop, so nothing drawn on it takes one of its own.

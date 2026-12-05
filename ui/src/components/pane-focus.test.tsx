@@ -78,7 +78,16 @@ it.each([
 ] as const)("keeps focus in the pane after confirming %s", async (label, route) => {
   mount(route, "in_progress")
   const user = userEvent.setup({ delay: null })
-  await user.click(screen.getByRole("button", { name: label }))
+  if (label === "Cancel task") {
+    await user.click(
+      within(screen.getByRole("region", { name: task.title })).getByRole("button", {
+        name: "More task actions",
+      }),
+    )
+    await user.click(await screen.findByRole("menuitem", { name: label }))
+  } else {
+    await user.click(screen.getByRole("button", { name: label }))
+  }
   const dialog = await screen.findByRole("dialog")
   await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
   await user.click(within(dialog).getByRole("button", { name: label }))
@@ -86,11 +95,16 @@ it.each([
   await expectPaneFocus()
 })
 
-it("keeps focus in the pane after Retry task removes its button", async () => {
+it("keeps focus in the pane after selecting Retry task", async () => {
   mount("/goals?task=t1", "failed")
   const user = userEvent.setup({ delay: null })
-  await user.click(screen.getByRole("button", { name: "Retry task" }))
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry task" })).toBeNull())
+  await user.click(
+    within(screen.getByRole("region", { name: task.title })).getByRole("button", {
+      name: "More task actions",
+    }),
+  )
+  await user.click(await screen.findByRole("menuitem", { name: "Retry task" }))
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
   await expectPaneFocus()
 })
 
