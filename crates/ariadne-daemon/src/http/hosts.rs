@@ -2,6 +2,7 @@
 use super::AppState;
 use super::error::{ApiError, ApiResult, Json};
 use crate::hosts::{DiscardError, ReconnectError, SkipError, SyncRequestError};
+use ariadne_api::error::ErrorBody;
 use ariadne_api::hosts::HostDto;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -101,9 +102,9 @@ pub(super) async fn reconnect(
     params(("name" = String, Path, description = "host name; not `local`")),
     responses(
         (status = 202, body = HostDto),
-        (status = 400, description = "the name is `local`"),
-        (status = 404, description = "no configured host has the name"),
-        (status = 409, description = "the host is not ready; the message names its status"),
+        (status = 400, body = ErrorBody, description = "the name is `local`"),
+        (status = 404, body = ErrorBody, description = "no configured host has the name"),
+        (status = 409, body = ErrorBody, description = "the host is not ready; the message names its status"),
     ))]
 pub(super) async fn sync(
     State(s): State<AppState>,

@@ -2335,6 +2335,30 @@ async fn other_content_at_the_destination_fails_the_push_and_holds_back_no_other
 }
 
 #[tokio::test]
+async fn each_refused_clone_has_its_own_problem() {
+    let (far, local, _dir) = far_and_local().await;
+    for name in ["gadgets", "widgets"] {
+        let destination = workspace(&far, name);
+        std::fs::create_dir_all(&destination).unwrap();
+        std::fs::write(destination.join("keep"), "far words").unwrap();
+        forge_repository(&local, name, &format!("acme/{name}"), json!({})).await;
+    }
+    local.state.hosts.start();
+    let sync = eventually_some(TIMEOUT, "the failed clone batch", || async {
+        let sync = sync_of(&local).await;
+        (sync.state == SyncState::Failed).then_some(sync)
+    })
+    .await;
+    assert_eq!(sync.problems.len(), 2, "{:?}", sync.problems);
+    for name in ["gadgets", "widgets"] {
+        let problem = problem(&sync, &format!("repository acme/{name}")).unwrap();
+        assert_eq!(problem.kind, SyncProblemKind::Failure);
+        assert!(problem.message.contains("already exists"), "{problem:?}");
+        assert_eq!(problem.attempts, 1);
+    }
+}
+
+#[tokio::test]
 async fn a_failed_clone_names_its_repository_and_is_tried_again() {
     let (far, local, _dir) = far_and_local().await;
     let mine = forge_repository(&local, "gadgets-here", "acme/gadgets", json!({})).await;
@@ -4683,6 +4707,89 @@ async fn a_sync_request_pushes_everything_at_once() {
 }
 
 #[tokio::test]
+async fn a_sync_request_keeps_warnings_for_matching_skills() {
+    let (_far, spy, local, _dir) = spied(Digest::Real, TIMEOUT).await;
+    let document = format!(
+        "{}\n[external](../external.txt)\n",
+        skill("bundle", "links")
+    );
+    let _: SkillDto = local
+        .json(
+            post_json(
+                "/v1/skills",
+                json!({"name": "bundle", "document": document}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    let before = sync_of(&local).await;
+    assert_eq!(before.problems.len(), 1);
+    assert_eq!(before.problems[0].kind, SyncProblemKind::Warning);
+    spy.forget();
+
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
+        .await;
+    until_in_sync(&local).await;
+    let after = sync_of(&local).await;
+    assert_eq!(after.problems, before.problems);
+    assert_eq!(after.error, before.error);
+    assert_eq!(spy.count("PUT /v1/skills/bundle"), 0);
+}
+
+#[tokio::test]
+async fn a_repository_batch_clears_a_repaired_problem_while_another_stays() {
+    let (far, spy, local, _dir) = spied_retrying(Digest::Real, TIMEOUT, TIMEOUT).await;
+    let first = forge_repository(
+        &local,
+        "first",
+        "acme/first",
+        json!({"description": "first"}),
+    )
+    .await;
+    let second = forge_repository(
+        &local,
+        "second",
+        "acme/second",
+        json!({"description": "second"}),
+    )
+    .await;
+    let first_far = forge_repository(&far, "first", "acme/first", json!({})).await;
+    let second_far = forge_repository(&far, "second", "acme/second", json!({})).await;
+    let first_path = format!("/v1/repositories/{}", first_far.id);
+    let second_path = format!("/v1/repositories/{}", second_far.id);
+    let first_item = format!("repository {}", first.id);
+    let second_item = format!("repository {}", second.id);
+    *spy.refuse.lock().unwrap() = Some(first_path.clone());
+    local.state.hosts.start();
+    eventually(TIMEOUT, "first settings refused", || async {
+        problem(&sync_of(&local).await, &first_item).is_some()
+    })
+    .await;
+
+    let _: RepositoryDto = far
+        .json(
+            put_json(&second_path, json!({"description": "drift"})),
+            StatusCode::OK,
+        )
+        .await;
+    *spy.refuse.lock().unwrap() = Some(second_path);
+    let _: HostDto = local
+        .json(post("/v1/hosts/far/sync"), StatusCode::ACCEPTED)
+        .await;
+    let sync = eventually_some(TIMEOUT, "second settings refused", || async {
+        let sync = sync_of(&local).await;
+        problem(&sync, &second_item).is_some().then_some(sync)
+    })
+    .await;
+    let repaired: RepositoryDto = far.get(&first_path).await;
+    assert_eq!(repaired.description.as_deref(), Some("first"));
+    assert!(problem(&sync, &first_item).is_none(), "{:?}", sync.problems);
+}
+
+#[tokio::test]
 async fn a_sync_request_resets_the_retry_backoff() {
     let (far, local, _dir) = far_and_local().await;
     local.state.hosts.start();
@@ -4764,7 +4871,11 @@ async fn openapi_carries_the_sync_route_and_the_problems() {
     let accepted = route["responses"]["202"].to_string();
     assert!(accepted.contains("HostDto"), "{accepted}");
     for status in ["400", "404", "409"] {
-        assert!(route["responses"][status].is_object(), "{route}");
+        assert_eq!(
+            route["responses"][status]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/ErrorBody",
+            "{route}"
+        );
     }
     let sync = doc["components"]["schemas"]["HostSyncDto"].to_string();
     for field in ["problems", "last_in_sync_at", "next_retry_at"] {

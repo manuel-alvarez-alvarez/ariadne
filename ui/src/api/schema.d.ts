@@ -4447,6 +4447,26 @@ export interface components {
             /** @example high */
             id: string;
         };
+        /** @description Wire envelope for every non-2xx response. */
+        ErrorBody: {
+            error: components["schemas"]["ErrorDetail"];
+        };
+        ErrorDetail: {
+            /**
+             * @description Stable machine-readable code, e.g. `task_not_found`, `illegal_transition`.
+             * @example task_not_found
+             */
+            code: string;
+            /**
+             * @description Structured detail of the refusal, where the code carries more than a
+             *     sentence — `workflow_invalid`'s `line`, for one. Boxed so the common
+             *     case, no details, costs the error envelope one pointer rather than
+             *     the size of the largest `serde_json::Value` variant.
+             */
+            details?: unknown;
+            /** @description Human-readable description. */
+            message: string;
+        };
         ErrorStepDto: {
             created_at: string;
             /** @description The advisory diagnosis of the error (024), once one arrived. */
@@ -8589,21 +8609,27 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description no configured host has the name */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description the host is not ready; the message names its status */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
