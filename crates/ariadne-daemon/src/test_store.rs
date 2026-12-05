@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use ariadne_store::Store;
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+use crate::timeouts::Timeouts;
 
 /// Open an isolated, freshly copied template store for a unit test.
 pub(crate) async fn open() -> (Store, tempfile::TempDir) {
@@ -113,17 +113,33 @@ fn template_lock_attempt(lock_path: &Path, path: &Path) -> Option<TemplateLock> 
     }
 }
 
+/// Poll for the process-wide template lock without parking a runtime thread.
+///
+/// A wait that runs out is [`TemplateLock::Unavailable`], so the caller
+/// falls back to a freshly migrated store.
 async fn wait_for_template_lock(path: &Path, lock_path: &Path) -> TemplateLock {
-    tokio::time::timeout(TIMEOUT, async {
+    eventually_some(Timeouts::default().template_store_patience, || {
+        template_lock_attempt(lock_path, path)
+    })
+    .await
+    .unwrap_or(TemplateLock::Unavailable)
+}
+
+/// The `eventually_some` poll of the daemon integration harness, for a
+/// unit test: the check, not the clock, ends the wait. A wait that runs out
+/// gives `None`, so the caller chooses its fallback rather than failing.
+async fn eventually_some<T>(patience: Duration, mut check: impl FnMut() -> Option<T>) -> Option<T> {
+    tokio::time::timeout(patience, async {
         loop {
-            if let Some(outcome) = template_lock_attempt(lock_path, path) {
-                return outcome;
+            if let Some(value) = check() {
+                return value;
             }
+            // The poll interval: the check, not the clock, ends the wait.
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .unwrap_or(TemplateLock::Unavailable)
+    .ok()
 }
 
 enum TemplateLock {
