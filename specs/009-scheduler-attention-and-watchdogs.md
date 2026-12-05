@@ -17,6 +17,8 @@ tests:
   - crates/ariadne-daemon/tests/it/acp_recovery.rs
   - crates/ariadne-daemon/tests/it/host_load.rs
   - crates/ariadne-store/tests/store.rs
+  - crates/ariadne-daemon/src/timeouts.rs
+  - crates/ariadne-daemon/src/scheduler/auto_retry.rs
   - crates/ariadne-daemon/tests/it/pull_request_babysit.rs
 ---
 
@@ -328,7 +330,7 @@ the ACP runtime that takes a prompt (021).
     Each notice has an id of its own, and it is claimed as its prompt goes
     out, so one notice goes out at most once. The retry puts the task
     back on its first column as the daemon's own `failed → ready` move
-    (001 rule 6). The failure and the schedule are one store write, and so
+    (001 rule 5). The failure and the schedule are one store write, and so
     are the claim and the move back to `ready`. The retry is kept in the
     store, so a daemon restart keeps it and its count.
     While a retry is scheduled, a task that depends on the failed one waits
@@ -337,6 +339,10 @@ the ACP runtime that takes a prompt (021).
     or an update of the task removes the scheduled retry and its count.
     While the watchdog switch is on, 042 rule 61 gates this action: the
     daemon schedules no retry and runs none that is due.
+    While a retry is scheduled, the task is not in a `GoalAttention`
+    prompt and not in a recovery item of Needs Attention. A goal that
+    ends keeps no retry, and a retry never runs for an ended goal.
+    The exhausted flag of the failed session is cleared with the failure.
 
 ## Acceptance criteria
 
@@ -347,6 +353,8 @@ the ACP runtime that takes a prompt (021).
   Rule 50, each of the three delays and the cap of 3, on a fixed clock: `store::an_automatic_retry_runs_three_times_and_then_stays_failed`.
   Rule 50, a notice kept until told, claimed once: `store::a_retry_notice_stays_until_it_is_told`.
   Rule 50, a notice of its own after a manual retry: `store::a_notice_of_the_same_attempt_after_a_manual_retry_is_a_new_notice`.
+  Rule 50, an ended goal: `store::a_cancelled_goal_keeps_no_automatic_retry`.
+  Rule 50, the notice text: `scheduler/auto_retry.rs::tests::retry_notices_are_simplified_technical_english`.
   Rule 50, the wait of a dependent: `store::a_dependency_that_waits_for_an_automatic_retry_blocks_nothing`.
   Rule 50, a cancel, a manual retry or an edit: `store::a_manual_retry_a_cancel_or_an_edit_removes_the_automatic_retry` and `scheduler_attention::a_cancel_or_a_manual_retry_removes_the_scheduled_retry`.
   Rule 50, the watchdog on: `scheduler_attention::the_watchdog_on_means_no_automatic_retry_is_scheduled` and `scheduler_attention::a_due_retry_waits_for_the_watchdog_to_go_off`.
@@ -553,8 +561,8 @@ the ACP runtime that takes a prompt (021).
   clears attention after each successful switch, and stops at the budget
   (`auto_switch.rs::a_chain_never_revisits_a_model_and_stops_at_the_budget`,
   `::an_in_place_switch_does_not_return_to_the_exhausted_model`).
-  Unranked models and disabled switching stay flagged
-  (`auto_switch.rs::an_unranked_model_and_disabled_auto_switch_stay_exhausted`).
+  Disabled switching stays flagged, and the task stays in progress
+  (`auto_switch.rs::disabled_auto_switch_stays_exhausted`).
 
 ## Known gap
 

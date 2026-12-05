@@ -1484,6 +1484,36 @@ fn retry_delays() -> [std::time::Duration; 3] {
 
 /// A failed task that waits for its automatic retry is on its way, so what
 /// depends on it waits; once the retries are spent it is as final as a failure.
+/// An ended goal keeps no automatic retry (001 rule 3).
+#[tokio::test]
+async fn a_cancelled_goal_keeps_no_automatic_retry() {
+    let w = World::new().await;
+    let store = &w.store;
+    walk_to(store, &w.task.id, TaskStatus::InProgress).await;
+    store
+        .fail_task_for_retry(&w.task.id, "quiet", Some(&retry_delays()), retry_clock())
+        .await
+        .unwrap();
+    store
+        .end_goal(&w.goal.id, ariadne_core::GoalStatus::Cancelled)
+        .await
+        .unwrap();
+    let later = retry_clock() + std::time::Duration::from_secs(3600);
+    assert_eq!(store.auto_retry_due_at(&w.task.id).await.unwrap(), None);
+    assert!(store.due_auto_retries(later).await.unwrap().is_empty());
+    assert!(
+        store
+            .run_auto_retry(&w.task.id, &retry_delays(), later)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.get_task(&w.task.id).await.unwrap().status(),
+        TaskStatus::Failed
+    );
+}
+
 #[tokio::test]
 async fn a_dependency_that_waits_for_an_automatic_retry_blocks_nothing() {
     let w = World::new().await;

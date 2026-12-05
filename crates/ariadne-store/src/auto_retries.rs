@@ -135,7 +135,10 @@ impl Store {
     /// The tasks whose automatic retry is due at `at`.
     pub async fn due_auto_retries(&self, at: DateTime<Utc>) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
-            "SELECT task_id FROM task_auto_retries WHERE due_at IS NOT NULL AND due_at <= ? ORDER BY due_at",
+            "SELECT r.task_id FROM task_auto_retries r JOIN tasks t ON t.id = r.task_id
+             LEFT JOIN goals g ON g.id = t.goal_id
+             WHERE r.due_at IS NOT NULL AND r.due_at <= ? AND (g.id IS NULL OR g.status NOT IN ('completed', 'cancelled'))
+             ORDER BY r.due_at",
         )
         .bind(stamp(at))
         .fetch_all(self.r())
@@ -165,7 +168,10 @@ impl Store {
     ) -> Result<Option<(Task, u32)>> {
         let mut tx = self.w().begin().await?;
         let attempt: Option<i64> = sqlx::query_scalar(
-            "SELECT attempts FROM task_auto_retries WHERE task_id = ? AND due_at IS NOT NULL AND due_at <= ?",
+            "SELECT r.attempts FROM task_auto_retries r JOIN tasks t ON t.id = r.task_id
+             LEFT JOIN goals g ON g.id = t.goal_id
+             WHERE r.task_id = ? AND r.due_at IS NOT NULL AND r.due_at <= ?
+               AND (g.id IS NULL OR g.status NOT IN ('completed', 'cancelled'))",
         )
         .bind(task_id)
         .bind(stamp(at))
@@ -239,7 +245,8 @@ impl Store {
         Ok(sqlx::query_as::<_, RetryNotice>(
             "SELECT n.id, n.task_id, t.goal_id, t.title, n.attempt, n.kind, n.of_total, n.due_at, n.reason
              FROM task_auto_retry_notices n JOIN tasks t ON t.id = n.task_id
-             WHERE t.goal_id IS NOT NULL AND n.claimed = 0 ORDER BY n.rowid",
+             JOIN goals g ON g.id = t.goal_id
+             WHERE g.status NOT IN ('completed', 'cancelled') AND n.claimed = 0 ORDER BY n.rowid",
         )
         .fetch_all(self.r())
         .await?)

@@ -220,6 +220,10 @@ impl super::Scheduler {
             "its session ran out of its model limit and no model is left to switch to",
         )
         .await;
+        // The failed task must not carry the flag into a manual retry.
+        if let Err(error) = self.store.clear_session_attention(&session.id).await {
+            warn!(session = %session.id, %error, "clearing the exhausted flag failed");
+        }
     }
 
     pub(super) async fn tell_exhausted_notices(&mut self) {

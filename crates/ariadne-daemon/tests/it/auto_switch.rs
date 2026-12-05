@@ -517,7 +517,8 @@ async fn an_in_place_switch_does_not_return_to_the_exhausted_model() {
     scheduler::flush_for_test(&world.scheduler).await;
     let session = world.h.store.get_session(&world.agent.id).await.unwrap();
     assert_eq!(session.model, "codex:same");
-    assert_eq!(session.attention_reason(), Some(AttentionReason::Exhausted));
+    // The task failed with no switch left, so the flag is cleared with it.
+    assert_eq!(session.attention_reason(), None);
     let switches = world
         .h
         .store

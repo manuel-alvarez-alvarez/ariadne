@@ -99,13 +99,54 @@ fn notice_text(notice: &RetryNotice) -> String {
     let due = notice.due_at.as_deref().unwrap_or_default();
     match notice.kind.as_str() {
         "scheduled" => format!(
-            "Task \"{title}\" failed: {reason}. Ariadne retries it by itself. Retry {attempt} of {of_total} is due at {due}."
+            "Task \"{title}\" failed. Reason: {reason}. Ariadne retries it by itself. Retry {attempt} of {of_total} is due at {due}."
         ),
         _ if due.is_empty() => format!(
-            "Ariadne started retry {attempt} of {of_total} of task \"{title}\". It failed before: {reason}. This is the last automatic retry."
+            "Ariadne started retry {attempt} of {of_total} of task \"{title}\". It failed before. Reason: {reason}. This is the last automatic retry."
         ),
         _ => format!(
-            "Ariadne started retry {attempt} of {of_total} of task \"{title}\". It failed before: {reason}. If it fails again, the next retry is due at {due} or later."
+            "Ariadne started retry {attempt} of {of_total} of task \"{title}\". It failed before. Reason: {reason}. If it fails again, the next retry is due at {due} or later."
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ariadne_store::RetryNotice;
+    use ariadne_store::defaults::ste;
+
+    use super::notice_text;
+
+    /// Each notice is Simplified Technical English, with each daemon reason.
+    #[test]
+    fn retry_notices_are_simplified_technical_english() {
+        let reasons = [
+            "its agent reported nothing after every relaunch",
+            "its session ran out of its model limit and no model is left to switch to",
+        ];
+        for reason in reasons {
+            for (kind, due) in [
+                ("scheduled", Some("2030-01-01T00:15:00.000Z")),
+                ("started", Some("2030-01-01T00:30:00.000Z")),
+                ("started", None),
+            ] {
+                let text = notice_text(&RetryNotice {
+                    id: "n".into(),
+                    task_id: "t".into(),
+                    goal_id: "g".into(),
+                    title: "Build the widget importer".into(),
+                    attempt: 1,
+                    kind: kind.into(),
+                    of_total: 3,
+                    due_at: due.map(Into::into),
+                    reason: reason.into(),
+                });
+                for sentence in ste::sentences(&text) {
+                    let words = sentence.split_whitespace().count();
+                    assert!(words <= ste::MAX_WORDS, "{words} words: {sentence}");
+                }
+                assert_eq!(ste::banned_word(&text), None, "{text}");
+            }
+        }
     }
 }
