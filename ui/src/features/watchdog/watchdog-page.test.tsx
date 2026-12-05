@@ -2,7 +2,8 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Link } from "react-router-dom"
-import { afterEach, expect, it } from "vitest"
+import { toast } from "sonner"
+import { afterEach, expect, it, vi } from "vitest"
 import { qk } from "@/api"
 import { DetailPanels } from "@/components/detail-panels"
 import { HostPicker } from "@/components/host-picker"
@@ -615,4 +616,27 @@ it("clears a named effort by sending null for auto", async () => {
       ),
     ).toBe(true),
   )
+})
+
+it("puts the old values back and shows the daemon's message on a refusal", async () => {
+  const error = vi.spyOn(toast, "error").mockImplementation(() => "")
+  stubHosts({
+    local: {
+      "/v1/watchdog": (_url: URL, request: Request) =>
+        request.method === "PUT"
+          ? errorResponse(422, "watchdog_model_required", "Select a watchdog model first.")
+          : jsonResponse({ enabled: false, state: "off", model: null, open_incidents: 0 }),
+      "/v1/watchdog/incidents": { incidents: [] },
+      "/v1/watchdog/notes": { body: "", updated_at: "", updated_by: "" },
+      "/v1/watchdog/mutes": { mutes: [] },
+      "/v1/models": [],
+      "/v1/acp-agents": [],
+    },
+  })
+  renderScreen(<WatchdogPage />)
+  const toggle = await screen.findByRole("switch", { name: "Enable watchdog" })
+  fireEvent.click(toggle)
+  await waitFor(() => expect(error).toHaveBeenCalled())
+  expect(JSON.stringify(error.mock.calls[0])).toContain("Select a watchdog model first.")
+  expect(toggle.getAttribute("aria-checked")).toBe("false")
 })

@@ -219,9 +219,12 @@ async fn examine(client: &Client) -> Report {
                 client.get_json::<Vec<ModelDto>>("/v1/models"),
                 client.get_json::<AttentionListDto>("/v1/attention"),
             );
-            let watchdog = setting.ok().map(|setting| {
-                let items = attention.map(|list| list.items).unwrap_or_default();
-                watchdog::watchdog(&setting, &catalog.unwrap_or_default(), &items)
+            let watchdog = Some(match (setting, catalog) {
+                (Ok(setting), Ok(catalog)) => {
+                    let items = attention.map(|list| list.items).unwrap_or_default();
+                    watchdog::watchdog(&setting, &catalog, &items)
+                }
+                (Err(error), _) | (_, Err(error)) => watchdog::unreadable(&error.to_string()),
             });
             (
                 version.ok().map(|v| v.version),

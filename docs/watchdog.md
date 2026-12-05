@@ -196,7 +196,9 @@ Other limits:
 - Each incident that the watchdog does not settle in time. The daemon is the
   backstop: when the deadline of an incident passes with no decision, it goes to
   you as an attention item. The deadline is 10 minutes, and 2 minutes for a
-  permission request. This holds whether the watchdog runs or not.
+  permission request. This holds while the switch is on, also when the
+  watchdog session is down. With the switch off, the daemon records no
+  incident, so no backstop runs.
 - A question that the watchdog raised, a permission request that it gave back,
   and each item that it raised. Read them with `ariadne attention`.
 - A watchdog that stopped. The items `watchdog:session` (the session cannot

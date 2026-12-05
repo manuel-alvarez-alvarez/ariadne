@@ -259,3 +259,95 @@ async fn a_failed_watchdog_session_does_not_create_a_generic_incident() {
             .is_empty()
     );
 }
+
+/// An exhausted watchdog on `codex-acp`, with the agents in `others` beside it.
+async fn exhausted_with_candidates(others: &[&str]) -> (Harness, String) {
+    use super::common::next_event;
+    use ariadne_api::stream::DomainEvent;
+    let root = tempfile::tempdir().unwrap();
+    let agent_dir = root.path().join("agent");
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let mut script = acp::script();
+    script["prompts"] = json!([{"updates":[],"stop_reason":"end_turn"}]);
+    let agent = acp::stub_acp_agent(&agent_dir, script);
+    let mut config = String::from("auto_switch = true\n");
+    let mut ids = vec!["codex-acp"];
+    ids.extend(others);
+    for id in &ids {
+        config += &format!(
+            "[[acp_agents]]\nid = \"{id}\"\ncommand = [{:?}]\n",
+            agent.bin
+        );
+    }
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    let h = harness().home(home).discover_agents().await;
+    let mut ranks = vec![];
+    for id in &ids {
+        acp::discovery_accepted(&h, &agent, id).await;
+        ranks.push((format!("{id}:old-model"), Some(ModelRank::Balanced)));
+    }
+    let ranks: Vec<(&str, Option<ModelRank>)> =
+        ranks.iter().map(|(m, r)| (m.as_str(), *r)).collect();
+    h.store.set_model_ranks(&ranks).await.unwrap();
+    h.store
+        .update_watchdog_setting(Some(true), Some("codex-acp:old-model"), None)
+        .await
+        .unwrap();
+    let session = h
+        .launcher
+        .spawn_watchdog_session(AgentPin {
+            model: "codex-acp:old-model".into(),
+            effort: None,
+        })
+        .await
+        .unwrap();
+    let mut events = h.bus.subscribe();
+    exhaust(&h, &session).await;
+    let tx = scheduler::start(h.store.clone(), h.launcher.clone(), false, h.timeouts);
+    pass(&tx).await;
+    next_event(
+        &mut events,
+        |e| matches!(&e.event, DomainEvent::WatchdogUpdated(dto) if dto.state == "exhausted"),
+    )
+    .await;
+    let row: Value = h.get("/v1/watchdog").await;
+    assert_eq!(row["state"], "exhausted", "{row}");
+    (h, session.id)
+}
+
+#[tokio::test]
+async fn an_exhausted_watchdog_with_only_unsupported_candidates_gives_one_item() {
+    let (h, id) = exhausted_with_candidates(&["unsupported-acp"]).await;
+    let session = h.store.get_session(&id).await.unwrap();
+    assert_eq!(session.model, "codex-acp:old-model");
+    let list: Value = h.get("/v1/attention").await;
+    let items: Vec<_> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["id"] == "watchdog:session")
+        .collect();
+    assert_eq!(items.len(), 1, "{list}");
+    assert!(
+        items[0]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("codex-acp:old-model"),
+        "{list}"
+    );
+}
+
+#[tokio::test]
+async fn an_exhausted_watchdog_with_no_candidate_gives_one_item() {
+    let (h, _) = exhausted_with_candidates(&[]).await;
+    let list: Value = h.get("/v1/attention").await;
+    let count = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["id"] == "watchdog:session")
+        .count();
+    assert_eq!(count, 1, "{list}");
+}

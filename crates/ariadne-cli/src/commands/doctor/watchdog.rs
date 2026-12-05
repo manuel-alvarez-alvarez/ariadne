@@ -15,6 +15,13 @@ const NAME: &str = "watchdog";
 const SET_HINT: &str =
     "ariadne watchdog set --model AGENT:MODEL, then read the model list with ariadne models ls";
 
+/// The line for a daemon whose setting or model catalog could not be read:
+/// the report says so, and never reads that as a watchdog that is off.
+pub(super) fn unreadable(error: &str) -> Check {
+    Check::warn(NAME, format!("could not read the watchdog: {error}"))
+        .hint("ariadne watchdog show prints the daemon's answer")
+}
+
 /// The check for one daemon, from its setting, its catalog and the id of the
 /// attention item that names a failure of the incident code, when one stands.
 pub(super) fn watchdog(
@@ -136,5 +143,12 @@ mod tests {
             assert!(check.detail.contains(text), "{}", check.detail);
             assert_ne!(check.status, Status::Fail);
         }
+        let check = unreadable("connection refused");
+        assert_eq!(check.status, Status::Warn);
+        assert!(
+            check.detail.contains("connection refused"),
+            "{}",
+            check.detail
+        );
     }
 }
