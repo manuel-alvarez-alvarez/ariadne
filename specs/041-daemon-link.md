@@ -317,7 +317,9 @@ changes them, toward a host that has the part:
     gets `304` with no body. The OpenAPI document carries the route.
 33. The item keys and what each digest covers:
     - `skill:<name>`: the document and each supporting file (path, bytes,
-      executable bit), as a skill push sends them (037 rule 43);
+      executable bit), as a skill push sends them (037 rule 43); a built-in
+      skill at its shipped default digests as default plus its files, so a host
+      copy that is not default drifts and a reset repairs it (037 rule 23);
     - `workflow:<name>`: the document;
     - `repository:<host repository id>`: `default_workflow`, `description`,
       `permission_mode`, `base_branch`, `forge.enabled`, `forge.webhook_enabled`
@@ -601,6 +603,8 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   `::a_failed_repository_push_waits_for_its_retry` and
   `::a_refused_repository_holds_back_no_repair_of_another`.
 - Rule 38: `host_sync.rs::matching_digests_are_in_sync`.
+- Rule 33, a default built-in skill digests as default, so a non-default host copy is repaired:
+  `host_sync.rs::a_default_built_in_skill_resets_the_host_document`.
 - Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
   `pending_restart`: the read of `GET /v1/config/sync` with each digest
   read is in `Pusher::drift_pushes`.

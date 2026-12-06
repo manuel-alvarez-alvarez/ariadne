@@ -1263,7 +1263,7 @@ impl Pusher<'_> {
             };
             // A bundle that cannot be read is pushed, so its failure shows.
             let mine = files
-                .map(|files| digest::skill(&dto.document, &files))
+                .map(|files| digest::skill(&dto, &files))
                 .unwrap_or_default();
             if differs(&format!("skill:{}", dto.name), &mine) {
                 pushes.push(Push::Skill(dto));
@@ -1405,15 +1405,32 @@ impl Pusher<'_> {
             crate::skill_bundle::snapshot(&self.inner.cfg.skills_dir.join(&skill.name))
                 .map_err(|e| format!("skill {}: {e}", skill.name))?
         };
+        let path = format!("/v1/skills/{}", skill.name);
+        // A shipped skill at its default resets the host's document. A host
+        // that does not ship it falls back to the document push.
+        let reset = skill.builtin
+            && skill.document_is_default
+            && match self
+                .client
+                .post_json::<SkillDto, _>(&format!("{path}/document/reset"), &serde_json::json!({}))
+                .await
+            {
+                Ok(_) => true,
+                Err(ClientError::Api { status, .. })
+                    if status == StatusCode::NOT_FOUND || status == StatusCode::CONFLICT =>
+                {
+                    false
+                }
+                Err(error) => return Err(format!("skill {}: {error}", skill.name)),
+            };
         let update = UpdateSkillRequest {
-            document: Some(skill.document.clone()),
+            document: (!reset).then(|| skill.document.clone()),
             files: Some(files.clone()),
         };
         let create = CreateSkillRequest {
             name: skill.name.clone(),
             document: skill.document.clone(),
         };
-        let path = format!("/v1/skills/{}", skill.name);
         let skill_error = |error: ClientError| {
             if matches!(&error, ClientError::Api { status, message, .. } if *status == StatusCode::UNPROCESSABLE_ENTITY && message.contains("unknown field `files`"))
             {
