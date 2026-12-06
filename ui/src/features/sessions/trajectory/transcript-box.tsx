@@ -12,6 +12,8 @@
  * the head is a control with `aria-expanded`, or the section of the control
  * that shows the folded lines of a text. `Jump to latest` shows while the
  * view does not follow, marked `New output` once the agent wrote output.
+ * The box ends with room for that button and the console's waiting row, so
+ * neither covers the last row at the end.
  */
 
 import { ArrowDownIcon } from "lucide-react"
@@ -81,7 +83,7 @@ export function TranscriptBox({
           scroll.hold(head, control.getAttribute("aria-expanded") === "true" ? "close" : "open")
         }}
       >
-        <div ref={rows} className="space-y-3">
+        <div ref={rows} className="space-y-3 pb-9">
           <ViewKeyContext.Provider value={viewKey}>{children}</ViewKeyContext.Provider>
         </div>
       </div>

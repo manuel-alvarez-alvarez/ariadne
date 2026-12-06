@@ -77,7 +77,8 @@ export function FormCard({
   }, [readonly])
   function move(index: number) {
     setAt(index)
-    if (!readonly) root.current?.focus()
+    // The focus stays inside the form: it does not scroll the transcript.
+    if (!readonly) root.current?.focus({ preventScroll: true })
   }
   async function send(action: "accept" | "decline", content: Record<string, unknown> = {}) {
     if (pending || readonly) return
@@ -116,7 +117,8 @@ export function FormCard({
   function pick(index: number) {
     const choice = choices[index]
     if (!choice || !field || pending || readonly) {
-      if (index === choices.length) root.current?.querySelector<HTMLInputElement>("input")?.focus()
+      if (index === choices.length)
+        root.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true })
       return
     }
     const old = values[field.key]
@@ -186,7 +188,7 @@ export function FormCard({
           const index = rows.indexOf(document.activeElement as HTMLElement)
           rows[
             (index + (event.key === "ArrowDown" ? 1 : rows.length - 1) + rows.length) % rows.length
-          ]?.focus()
+          ]?.focus({ preventScroll: true })
         }
         if (event.key === "Backspace" || event.key === "BrowserBack" || event.key === "Back") {
           event.preventDefault()

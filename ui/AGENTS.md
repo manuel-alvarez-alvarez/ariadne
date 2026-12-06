@@ -654,7 +654,9 @@ no switch and no URL parameter. It lives in
   anchoring, so do not rely on `overflow-anchor`. The UI takes no scroll
   library and no virtual list library.
 - The browser tests of the scroll are `trajectory/transcript-follow`,
-  `transcript-hold` and `transcript-restore` (`.browser.test.tsx`). They move
+  `transcript-hold`, `transcript-restore` and `transcript-requests`
+  (`.browser.test.tsx`); the last holds the scroll around a question and a
+  permission. They move
   the view with real input: the wheel (`turnWheel`), keys, and the mouse
   through the `pointer` command of `vitest.browser.config.ts` (`pointer`,
   `dragScrollBar` and `dragOver` in `src/test/browser-console.tsx`), and

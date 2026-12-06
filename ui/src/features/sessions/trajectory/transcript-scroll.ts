@@ -27,7 +27,13 @@ import { readViewState, updateViewState } from "../console/console-view-state"
 type Stop = "reader scroll up" | "open" | "close" | "reveal" | "select"
 
 /** The causes that start the follow again (rules 96d, 96f and 96g). */
-type Resume = "reader scroll to the end" | "jump to latest" | "end key" | "send" | "too short"
+type Resume =
+  | "reader scroll to the end"
+  | "jump to latest"
+  | "end key"
+  | "send"
+  | "answer"
+  | "too short"
 
 /** The blocks that hold a place, and the attribute that names each. */
 const KEYED_ATTRIBUTES = [
@@ -40,6 +46,12 @@ const KEYED_ATTRIBUTES = [
 ] as const
 
 const KEYED = KEYED_ATTRIBUTES.map((name) => `[${name}]`).join(",")
+
+/** A question or a permission: a card that shrinks or goes when it gets an answer. */
+const REQUEST = '[data-item^="question:"],[data-item^="permission:"]'
+
+/** The elements that use the arrow keys themselves: a key in them does not scroll the box. */
+const OWN_KEYS = "input, textarea, select, [contenteditable], [data-form-question]"
 
 /** A scroll down that ends this near the end, in CSS pixels, starts the follow (rule 96d). */
 const END_PX = 2
@@ -110,6 +122,15 @@ function firstUnder(children: HTMLCollection, line: number): Element | null {
     }
   }
   return found
+}
+
+/** The first block after `node` in the rows, or its first block with a key. */
+function blockAfter(node: Element, rows: Element): Element | null {
+  for (let at: Element | null = node; at && at !== rows; at = at.parentElement)
+    for (let next = at.nextElementSibling; next; next = next.nextElementSibling)
+      if (next.getBoundingClientRect().height > 0)
+        return next.matches(KEYED) ? next : (next.querySelector(KEYED) ?? next)
+  return null
 }
 
 export class TranscriptScroll {
@@ -310,7 +331,7 @@ export class TranscriptScroll {
   private keyDown = (event: KeyboardEvent) => {
     const up = event.key === " " ? event.shiftKey : SCROLL_KEYS[event.key]
     const target = event.target as Element
-    if (up === undefined || target.closest("input, textarea, select, [contenteditable]")) return
+    if (up === undefined || target.closest(OWN_KEYS)) return
     this.grant(up ? "up" : "down")
     if (up) this.leaveUp()
   }
@@ -547,6 +568,10 @@ export class TranscriptScroll {
       parent = child
       child = firstUnder(parent.children, line)
     }
+    // A request card at the top edge shrinks or goes on its answer: the block
+    // under it, which the reader reads on, holds the place.
+    const card = found?.closest(REQUEST)
+    if (card && rows.contains(card)) found = blockAfter(card, rows) ?? found
     this.anchor = found ? this.anchorAt(found) : null
     this.rest = box.scrollTop
   }

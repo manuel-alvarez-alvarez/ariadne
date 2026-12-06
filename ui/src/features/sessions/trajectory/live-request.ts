@@ -87,6 +87,8 @@ export interface Requests {
   select: (key: RequestKey) => void
   /** A click on an option of a pending permission (rule 48). */
   choose: (step: PermissionStep, index: number) => void
+  /** The reader sent an answer to a question: the view follows the end again. */
+  answered: () => void
 }
 
 export const RequestsContext = createContext<Requests | null>(null)
