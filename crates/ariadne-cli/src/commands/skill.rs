@@ -314,6 +314,7 @@ mod tests {
         orchestration.seat = SkillSeat::Orchestrator;
         assert_eq!(seat_label(&orchestration), "orchestrator only");
         assert_eq!(seat_label(&skill("coding", true, true)), "task agents");
+        assert_eq!(seat_label(&skill("pr-babysit", true, true)), "task agents");
     }
 
     /// Both questions name the skill: the last thing between the caller and a

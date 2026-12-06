@@ -9,8 +9,8 @@ use ariadne_core::{
 };
 
 use crate::defaults::{
-    ORCHESTRATION_SKILL, PR_BABYSIT_SKILL, PR_REVIEWER_SKILL, default_dashboard_document,
-    default_skill_document, default_workflow_document, skill_summary,
+    ORCHESTRATION_SKILL, PR_REVIEWER_SKILL, default_dashboard_document, default_skill_document,
+    default_workflow_document, skill_summary,
 };
 
 /// The typed reading of a TEXT column that holds a core enum. The accessor
@@ -107,9 +107,8 @@ impl Skill {
 
     /// The seat this skill serves, read off the name and stored nowhere:
     /// `orchestration` is the orchestrator's own playbook, `pr-reviewer` is
-    /// loaded by the daemon itself for a review session, `pr-babysit` is the
-    /// one pull request skill a workflow column stages, and every other
-    /// skill is a task agent's to be staffed on.
+    /// loaded by the daemon itself for a review session, and every other
+    /// skill is a task agent's to be staffed on, `pr-babysit` included.
     pub fn seat(&self) -> SkillSeat {
         SkillSeat::of(&self.name)
     }
@@ -127,10 +126,9 @@ pub enum SkillSeat {
     Orchestrator,
     /// Staffed on the agent of a workflow column.
     Task,
-    /// A skill of a pull request: `pr-babysit` is staged by the `pr` column
-    /// of `develop-review-pr` (030), and `pr-reviewer` is loaded by the
-    /// daemon onto the session that reviews a request (029) and staffs no
-    /// task agent.
+    /// A skill of a pull request: `pr-reviewer` is loaded by the daemon
+    /// onto the session that reviews a request (029) and staffs no task
+    /// agent but a review operation's.
     PullRequest,
 }
 
@@ -139,7 +137,7 @@ impl SkillSeat {
     pub fn of(name: &str) -> Self {
         match name {
             ORCHESTRATION_SKILL => Self::Orchestrator,
-            PR_BABYSIT_SKILL | PR_REVIEWER_SKILL => Self::PullRequest,
+            PR_REVIEWER_SKILL => Self::PullRequest,
             _ => Self::Task,
         }
     }

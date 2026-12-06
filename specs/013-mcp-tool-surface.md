@@ -179,7 +179,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    is what the agent staffed on the skill reads; an orchestrator choosing
    between skills reads the line. The orchestrator's own skill and the review
    session's stay available through the API and CLI, but are not a task
-   staffing choice. It also leaves out a skill with no document, shipped,
+   staffing choice. `pr-babysit` is a task skill, so it lists beside the
+   others. It also leaves out a skill with no document, shipped,
    written, or blank space only: a dropped skill's row stays for the old
    staffing that still names it (017 rule 7) and reads as empty, and the
    catalog never offers it as a fresh choice. A skill with a document,
@@ -389,7 +390,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   (`mcp.rs::a_refused_call_reaches_the_agent_in_the_daemons_words`), and the
   refusal naming a tool outside the seat's list is itself Simplified
   Technical English (`mcp.rs::the_seat_refusal_is_simplified_technical_english`).
-- The skill catalog excludes orchestrator-only skills, and gives a name and a
+- The skill catalog excludes orchestrator-only and review-session skills,
+  lists `pr-babysit` as a task skill, and gives a name and a
   summary per skill and nothing else
   (`tools.rs::the_skill_catalog_excludes_orchestrator_only_skills`). It also
   excludes a skill with no document, shipped or written, or one of blank

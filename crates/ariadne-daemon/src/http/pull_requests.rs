@@ -1421,7 +1421,9 @@ pub(super) async fn ask_review(
                     continue;
                 }
                 let skill = state.store.get_skill(name).await?;
-                if skill.seat() != ariadne_store::SkillSeat::Task {
+                if skill.seat() != ariadne_store::SkillSeat::Task
+                    || name == ariadne_store::defaults::PR_BABYSIT_SKILL
+                {
                     return Err(ApiError::bad_request(format!(
                         "skill {name} is no reviewer's to load"
                     )));

@@ -411,6 +411,7 @@ fn the_pr_reviewer_skill_ranks_its_findings_and_never_approves() {
         );
     }
     assert_eq!(SkillSeat::of(PR_REVIEWER_SKILL), SkillSeat::PullRequest);
+    assert_eq!(SkillSeat::of("pr-babysit"), SkillSeat::Task);
 }
 
 /// Every review skill states the shared rules in the same words, so no

@@ -165,7 +165,7 @@ Out: the rows Ariadne keeps, the fetch, the live reads and the PR session kind
     required to ask and is checked against the catalog as any pin is; a
     missing or unknown one answers 400. Each skill must be one a task agent
     is staffed on (017), else 400; `pr-reviewer` is loaded anyway and is not
-    stored. `model` must have a rank the fixed `review` column allows (030
+    stored, and `pr-babysit` is a keeper's playbook, so it answers 400 too. `model` must have a rank the fixed `review` column allows (030
     rule 11): an unranked model, or one of another rank, answers 400 naming
     the band — the band of the open task's snapshot where one is open, else
     of the fixed column. It answers the request,

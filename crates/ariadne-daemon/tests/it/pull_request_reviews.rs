@@ -1932,6 +1932,11 @@ async fn asking_needs_a_model_and_takes_a_review_request_of_anothers() {
         StatusCode::BAD_REQUEST,
     )
     .await;
+    h.error(
+        ask(json!({"asked": true, "model": PIN, "skills": ["pr-babysit"]})),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     assert!(
         h.store
             .list_pull_requests(ariadne_store::PullRequestFilter::default())

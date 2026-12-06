@@ -512,7 +512,9 @@ written into the system prompt (006), and the lifecycle the seats sit in
 - A task agent cannot be staffed on the orchestrator's skill or the review
   session's, at creation or by a later edit, and can load `pr-babysit`
   (`store.rs::a_task_agent_cannot_be_staffed_on_the_orchestrators_skill`,
-  `::a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill`).
+  `::a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill`). Only
+  `pr-reviewer` has the pull request seat; `pr-babysit` is a task skill
+  (`skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`).
 - The `pr` column's agent indexes `pr-babysit`
   (`workflow_pull_request.rs::the_pr_column_opens_the_request_once_and_keeps_it`),
   and the skill, with the agent seat's supplement, opens the request and ends on the merge or the close, and names no Ariadne word

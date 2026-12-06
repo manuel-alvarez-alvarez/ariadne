@@ -1523,6 +1523,15 @@ async fn asking_is_refused_with_no_model_an_unknown_one_an_untaskable_skill_or_t
         StatusCode::BAD_REQUEST,
     )
     .await;
+    h.error(
+        babysit(
+            &repo,
+            1,
+            json!({"asked": true, "model": PIN, "skills": ["pr-reviewer"]}),
+        ),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     assert!(
         h.store
             .list_pull_requests(ariadne_store::PullRequestFilter::default())
