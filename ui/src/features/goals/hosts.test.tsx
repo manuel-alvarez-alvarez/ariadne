@@ -125,6 +125,75 @@ it("shows under the local pick only the tasks that run on this machine", async (
   expect(screen.queryByRole("link", { name: THEIRS.title })).toBeNull()
 })
 
+const FAR_HOST = { ...BOX, name: "far", endpoint: "http://far.test:7676" }
+const FAR_ORIGIN = "http://far.test:7676"
+
+it("shows a task of a remote goal's daemon under the host that daemon runs it on", async () => {
+  // Box names the app's host `far` its own way: `worker`, at the same address.
+  const task = aTask({ ...THEIR_TASK, title: "Run on the worker", host: "worker" })
+  const answers = {
+    local: { ...EMPTY, "/v1/goals": [] },
+    box: {
+      ...EMPTY,
+      "/v1/goals": [THEIRS],
+      "/v1/tasks": [task],
+      "/v1/hosts": [{ ...FAR_HOST, name: "worker" }],
+    },
+    at: { [FAR_ORIGIN]: { ...EMPTY, "/v1/goals": [] } },
+  }
+  for (const [pick, shown] of [
+    ["far", true],
+    ["box", false],
+  ] as const) {
+    useSettingsStore.setState({ hostFilter: pick })
+    stubHosts(answers, [LOCAL, BOX, FAR_HOST])
+    renderScreen(<GoalsListPage />, { route: "/goals" })
+    if (shown) expect(await screen.findByText(task.title)).toBeTruthy()
+    else await screen.findByRole("link", { name: THEIRS.title })
+    expect(screen.queryByText(task.title) !== null).toBe(shown)
+    cleanup()
+    forgetHosts()
+  }
+})
+
+it("shows under the local pick the work a remote goal's daemon runs on this machine", async () => {
+  useSettingsStore.setState({ hostFilter: "local" })
+  const task = aTask({
+    ...THEIR_TASK,
+    title: "Run on the Mac",
+    host: "mac",
+    execution_context: {
+      source_goal: {
+        daemon_id: "box-id",
+        goal_id: THEIRS.id,
+        title: THEIRS.title,
+        description: "",
+      },
+      execution_owner: "mac-id",
+      workflow: { name: "saved", steps: [] },
+      revision: 1,
+      authorized: true,
+      authorized_revision: 1,
+    },
+  })
+  stubHosts({
+    local: {
+      ...EMPTY,
+      "/v1/goals": [],
+      "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "mac-id" },
+    },
+    box: {
+      ...EMPTY,
+      "/v1/goals": [THEIRS],
+      "/v1/tasks": [task],
+      "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "box-id" },
+    },
+  })
+  renderScreen(<GoalsListPage />, { route: "/goals" })
+
+  expect(await screen.findByText(task.title)).toBeTruthy()
+})
+
 it("shows a far task once under every pick, with no worker copy beside its source", async () => {
   const far = aTask({
     id: "01JFARLOOSE000000000000000",

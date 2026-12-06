@@ -1,17 +1,44 @@
-import { type Host, LOCAL_HOST } from "./client"
+import { type Host, LOCAL_HOST, normalizeBaseUrl } from "./client"
 
-/**
- * The host a task or session runs on, as the app names it.
- *
- * A daemon names the run host of a row it lists: `local` for itself, else the
- * name of one of its hosts. Read from `local`, that name is the app's own.
- * Read from a named host, `local` is that host. A name another daemon gives
- * is not the app's to resolve, so the row stays on the host that listed it.
- */
-export function runHostOf(readHost: Host, host: string | null | undefined): Host {
-  if (!host || host === LOCAL_HOST) return readHost
-  return readHost === LOCAL_HOST ? host : readHost
+/** What names a host of the app, besides its own name. */
+export interface RunHostContext {
+  /** The app host of each daemon id. */
+  owners: ReadonlyMap<string, Host>
+  /** The app host at each address the app calls. */
+  addresses: ReadonlyMap<string, Host>
+  /** For each named daemon, the endpoint it lists for each of its hosts. */
+  listings: ReadonlyMap<Host, ReadonlyMap<string, string | null | undefined>>
 }
 
-/** A row and the host it runs on. */
-export type RunHostRow<T> = T & { runHost: Host }
+/** The address of a host, spelled one way. */
+export function addressKey(url: string): string {
+  return normalizeBaseUrl(url).toLowerCase()
+}
+
+/**
+ * The host a task or session runs on, as the app names it: the one of the
+ * app's hosts the row is on, or null when the app cannot tell.
+ *
+ * A daemon names the run host of a row it lists in `host`: `local` is the
+ * daemon itself, any other name is one of its own hosts. Read from `local`,
+ * that name is the app's. Read from a named host, `local` is that host, and
+ * any other name is that daemon's: it is the app's host that holds the
+ * daemon id of the row's execution owner, else the one the daemon lists at
+ * the address the app calls.
+ */
+export function resolveRunHost(
+  context: RunHostContext,
+  readHost: Host,
+  name: string | null | undefined,
+  owner?: string | null,
+): Host | null {
+  if (!name || name === LOCAL_HOST) return readHost
+  if (readHost === LOCAL_HOST) return name
+  const byOwner = owner ? context.owners.get(owner) : undefined
+  if (byOwner) return byOwner
+  const endpoint = context.listings.get(readHost)?.get(name)
+  return (endpoint ? context.addresses.get(addressKey(endpoint)) : undefined) ?? null
+}
+
+/** A row and the name its daemon gives the host it runs on. */
+export type RunNamedRow<T> = T & { executionHost: string }

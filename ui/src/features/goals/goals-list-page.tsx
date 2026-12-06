@@ -263,7 +263,7 @@ export function GoalsListPage() {
 
       <GoalBoard
         hosts={hosts}
-        selected={selection.selected}
+        selected={selection.all ? undefined : selection.selected}
         pending={pending}
         goals={shown}
         activeOnly={active}

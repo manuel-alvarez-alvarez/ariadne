@@ -1,16 +1,42 @@
 import { expect, it } from "vitest"
 
-import { runHostOf } from "./run-host"
+import { type RunHostContext, resolveRunHost } from "./run-host"
+
+const CONTEXT: RunHostContext = {
+  owners: new Map([
+    ["mac-id", "local"],
+    ["far-id", "far"],
+  ]),
+  addresses: new Map([["http://far.test:7676", "far"]]),
+  listings: new Map([
+    [
+      "box",
+      new Map([
+        ["worker", "http://far.test:7676/"],
+        ["elsewhere", "http://else.test:7676"],
+      ]),
+    ],
+  ]),
+}
 
 it("names the listing host for a row that runs on its own daemon", () => {
-  expect(runHostOf("box", "local")).toBe("box")
-  expect(runHostOf("local", undefined)).toBe("local")
+  expect(resolveRunHost(CONTEXT, "box", "local")).toBe("box")
+  expect(resolveRunHost(CONTEXT, "local", undefined)).toBe("local")
 })
 
 it("names the host a row runs on when local lists it", () => {
-  expect(runHostOf("local", "malvarez")).toBe("malvarez")
+  expect(resolveRunHost(CONTEXT, "local", "malvarez")).toBe("malvarez")
 })
 
-it("keeps a row on the named host that lists it, whatever name that daemon gives", () => {
-  expect(runHostOf("box", "other")).toBe("box")
+it("resolves the host a remote daemon names by the address the app calls", () => {
+  expect(resolveRunHost(CONTEXT, "box", "worker")).toBe("far")
+})
+
+it("resolves work that a remote daemon runs on this machine by its execution owner", () => {
+  expect(resolveRunHost(CONTEXT, "box", "mac", "mac-id")).toBe("local")
+})
+
+it("gives no host for a name the app cannot resolve", () => {
+  expect(resolveRunHost(CONTEXT, "box", "elsewhere")).toBeNull()
+  expect(resolveRunHost(CONTEXT, "box", "unlisted")).toBeNull()
 })

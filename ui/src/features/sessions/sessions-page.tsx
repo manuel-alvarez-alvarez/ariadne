@@ -21,8 +21,6 @@ import {
   type GoalDto,
   type Host,
   type HostRow,
-  type RunHostRow,
-  runHostOf,
   type SessionDto,
   type TaskDto,
   useHostLists,
@@ -42,6 +40,7 @@ import { goalsQueryOptions } from "@/features/goals/queries"
 import { parseModelRef, pinLabel } from "@/features/models/model-ref"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskListQueryOptions } from "@/features/tasks/queries"
+import { useRunHostResolver } from "@/features/tasks/source-host"
 import { sessionColumn } from "@/features/tasks/steps"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
@@ -82,6 +81,9 @@ const SESSION_COLUMNS = [
   { key: "tokens", header: "Tokens", className: "text-right" },
   { key: "activity", header: "Last activity", className: "text-right" },
 ]
+/** A session row: the host that listed it, and the host it runs on. */
+type SessionRow = HostRow<SessionDto & { runHost: Host }>
+
 function movedAt(session: SessionDto): string {
   return session.last_activity_at ?? session.created_at
 }
@@ -165,21 +167,34 @@ export function SessionsPage() {
       select: (rows: SessionDto[]) =>
         (options.select ? options.select(rows) : rows).map((row) => ({
           ...row,
-          runHost: runHostOf(host, row.host),
+          executionHost: row.host ?? "local",
         })),
     }
   })
-  const sessions = useMemo(
-    () => ({ ...read, rows: read.rows.filter((row) => selection.selected.has(row.runHost)) }),
-    [read, selection.selected],
-  )
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
   const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
-  const pending = selection.isPending || sessions.pending.length > 0
+  const pending = selection.isPending || read.pending.length > 0
   const titlesPending = goals.pending.length > 0 || tasks.pending.length > 0
   const showHost = useRowsShowHost()
   const goalsById = byHostId(goals.rows)
   const tasksById = byHostId(tasks.rows)
+  // The sessions that run on a selected host, by where each runs; a session
+  // the app cannot place shows only while every host is selected.
+  const runHostOf = useRunHostResolver()
+  const sessions = {
+    ...read,
+    rows: read.rows.flatMap((row) => {
+      const task = tasksById.get(hostKey(row.host, row.task_id ?? ""))
+      const runHost = runHostOf(
+        row.host,
+        row.executionHost,
+        task?.execution_context?.execution_owner,
+      )
+      return selection.all || (runHost !== null && selection.selected.has(runHost))
+        ? [{ ...row, runHost: runHost ?? row.host }]
+        : []
+    }),
+  }
 
   const rows = useMemo(
     () =>
@@ -199,7 +214,7 @@ export function SessionsPage() {
     BROWSE_FILTER_PARAMS.some((param) => browse.values[param])
   const clearFilters = () => clearSessionFilters(BROWSE_FILTER_PARAMS)
 
-  function handleSelect(session: HostRow<RunHostRow<SessionDto>>) {
+  function handleSelect(session: SessionRow) {
     void navigate(sessionPanelFrom(paths.sessions(), search, session.id, session.host))
   }
 
@@ -334,13 +349,13 @@ function SessionsTable({
   onSelect,
   onScope,
 }: {
-  rows: HostRow<RunHostRow<SessionDto>>[]
+  rows: SessionRow[]
   pending: boolean
   titlesPending: boolean
   showHost: boolean
   goalsById: Map<string, GoalDto>
   tasksById: Map<string, TaskDto>
-  onSelect: (session: HostRow<RunHostRow<SessionDto>>) => void
+  onSelect: (session: SessionRow) => void
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
   return (
@@ -420,7 +435,7 @@ function SessionRow({
   onSelect,
   onScope,
 }: {
-  session: HostRow<RunHostRow<SessionDto>>
+  session: SessionRow
   /** Name the host the session runs on, under All. */
   showHost: boolean
   title: string

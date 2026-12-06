@@ -1,5 +1,18 @@
 import { useQueries } from "@tanstack/react-query"
-import { api, type Host, type HostRow, qk, type TaskDto, unwrap, useHosts } from "@/api"
+import {
+  addressKey,
+  api,
+  type Host,
+  type HostRow,
+  LOCAL_HOST,
+  qk,
+  type RunHostContext,
+  resolveRunHost,
+  type TaskDto,
+  unwrap,
+  useDaemonHostLists,
+  useHosts,
+} from "@/api"
 
 /** Discover identities for configured connections and retain them through outages. */
 export function useDaemonIdentities(
@@ -71,4 +84,38 @@ export function withoutWorkerCopies<T extends HostRow<TaskDto>>(
       isSourceCopy(task) ||
       !listedSources.has(`${task.execution_context.execution_owner}:${task.id}`),
   )
+}
+
+/**
+ * Where a task or session runs, as one of the app's hosts: `read` is the host
+ * that listed it, `name` the host the listing daemon names, and `owner` the
+ * daemon id of its execution owner, when it has one. A row whose host the app
+ * cannot tell is null, and shows only while every host is selected.
+ */
+export function useRunHostResolver(): (
+  read: Host,
+  name: string | null | undefined,
+  owner?: string | null,
+) => Host | null {
+  const { hosts } = useHosts()
+  const identities = useDaemonIdentities(true)
+  const named = hosts.filter((host) => host.name !== LOCAL_HOST && host.url !== null)
+  const listed = useDaemonHostLists(named.map((host) => host.name))
+  const context: RunHostContext = {
+    owners: new Map(
+      [...identities].flatMap(([host, id]) => (id === undefined ? [] : [[id, host] as const])),
+    ),
+    addresses: new Map(
+      hosts.flatMap((host) =>
+        host.url === null ? [] : [[addressKey(host.url), host.name] as const],
+      ),
+    ),
+    listings: new Map(
+      [...listed].map(([daemon, rows]) => [
+        daemon,
+        new Map(rows.map((row) => [row.name, row.endpoint] as const)),
+      ]),
+    ),
+  }
+  return (read, name, owner) => resolveRunHost(context, read, name, owner)
 }

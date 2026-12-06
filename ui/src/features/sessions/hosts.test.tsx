@@ -5,7 +5,7 @@
  * a remote session's panel and console talk to that session's host.
  */
 
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it } from "vitest"
 import type { PullRequestDto } from "@/api"
@@ -104,6 +104,38 @@ it("shows under the local pick only the sessions that run on this machine", asyn
   renderScreen(<SessionsPage />, { route: "/sessions" })
 
   expect(await screen.findByText("1 of 1 sessions")).toBeTruthy()
+})
+
+it("shows a session of a remote goal's daemon under the host that daemon runs it on", async () => {
+  const farHost = { ...BOX_HOST, name: "far", endpoint: "http://far.test:7676" }
+  const session = aSession({ ...REMOTE, host: "worker" })
+  const answers = {
+    local: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": [] },
+    box: {
+      "/v1/sessions": aSessionPage([session]),
+      "/v1/goals": [GOAL],
+      "/v1/tasks": [TASK],
+      "/v1/hosts": [{ ...farHost, name: "worker" }],
+    },
+    at: {
+      "http://far.test:7676": {
+        "/v1/sessions": aSessionPage([]),
+        "/v1/goals": [],
+        "/v1/tasks": [],
+      },
+    },
+  }
+  for (const [pick, count] of [
+    ["far", "1 of 1 sessions"],
+    ["box", "0 of 0 sessions"],
+  ] as const) {
+    useSettingsStore.setState({ hostFilter: pick })
+    stubHosts(answers, [LOCAL_HOST_ROW, BOX_HOST, farHost])
+    renderScreen(<SessionsPage />, { route: "/sessions" })
+    expect(await screen.findByText(count)).toBeTruthy()
+    cleanup()
+    forgetHosts()
+  }
 })
 
 it("names the host a far session runs on, and opens it on the goal's daemon", async () => {

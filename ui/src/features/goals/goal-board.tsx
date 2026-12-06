@@ -31,8 +31,7 @@ import {
   type GoalDto,
   type Host,
   type HostRow,
-  type RunHostRow,
-  runHostOf,
+  type RunNamedRow,
   type TaskDto,
   useHostLists,
 } from "@/api"
@@ -46,7 +45,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { taskListQueryOptions } from "@/features/tasks/queries"
-import { useDaemonIdentities, withoutWorkerCopies } from "@/features/tasks/source-host"
+import {
+  useDaemonIdentities,
+  useRunHostResolver,
+  withoutWorkerCopies,
+} from "@/features/tasks/source-host"
 import { stepTitle } from "@/features/tasks/steps"
 import {
   BOARD_COLUMNS,
@@ -108,18 +111,14 @@ const BOARD_FRAME = "relative min-h-0 flex-1"
 /** The list: the board's columns, a gap between groups, none inside one. */
 const BOARD_LIST = cn(BOARD_COLUMNS, "min-w-[33.9rem] gap-y-2 px-3 pb-3")
 
-type BoardTask = HostRow<RunHostRow<TaskDto & { executionHost: string }>>
+type BoardTask = HostRow<RunNamedRow<TaskDto>>
 
 /** Every task of the hosts the board reads, goal-less ones too. */
 function useBoardTasks(hosts: readonly Host[]) {
   return useHostLists(hosts, (host) => ({
     ...taskListQueryOptions(host, {}),
     select: (rows: TaskDto[]) =>
-      rows.map((row) => ({
-        ...row,
-        executionHost: row.host ?? "local",
-        runHost: runHostOf(host, row.host),
-      })),
+      rows.map((row) => ({ ...row, executionHost: row.host ?? "local" })),
   }))
 }
 
@@ -158,9 +157,14 @@ export function GoalBoard({
   const tasks = useBoardTasks(hosts)
   // The rows that run on a selected host; a worker copy is left out by its
   // source copy, which can run elsewhere, so that cut comes first.
+  const runHostOf = useRunHostResolver()
   const runsOnSelected = useCallback(
-    (task: BoardTask) => !selected || selected.has(task.runHost),
-    [selected],
+    (task: BoardTask) => {
+      if (!selected) return true
+      const run = runHostOf(task.host, task.executionHost, task.execution_context?.execution_owner)
+      return run !== null && selected.has(run)
+    },
+    [selected, runHostOf],
   )
   const byGoal = useMemo(
     () => groupByGoal(tasks.rows.filter(runsOnSelected), allGoals),
