@@ -1967,7 +1967,8 @@ history and the `?` overlay (rules 120 to 124).
     waiting row over the bottom of the transcript region shows `◇ permission
     waiting` or `◇ question waiting`. It checks again on each drawing, each
     scroll and each change of the rows. A click on the row opens the tab of
-    the request, brings it into view, and answers nothing. A tab that is
+    the request, brings it into view, and answers nothing. A question whose
+    message would leave its options out of view shows from its first option. A tab that is
     still to read its lane shows the request once the lane is drawn: the
     place the tab kept goes back first, and the request then shows over it. A permission is in
     view where the row of its call is whole in the transcript box. A call
@@ -1978,6 +1979,7 @@ history and the `?` overlay (rules 120 to 124).
     numbered choices. A form whose head alone shows is not in view
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
     `ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::shows the waiting button while most options of a question are out of view, also with the head of its form in view`,
+    `::shows the options of a question with a long message on a click on the waiting button`,
     `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`,
     `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`,
     `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::opens the tab of a subagent's permission from the waiting row, and shows its call once the tab has loaded`).

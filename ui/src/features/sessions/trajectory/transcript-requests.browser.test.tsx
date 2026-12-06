@@ -62,7 +62,10 @@ function listedQuestion(step: QuestionStep): QuestionDto {
  * A session with a turn that asks a question with a form, after turns that
  * fill the box, and `after` turns under it.
  */
-async function questionLast(after = 0): Promise<{
+async function questionLast(
+  after = 0,
+  message?: string,
+): Promise<{
   replies: Replies
   turn: TurnDto
   question: QuestionStep
@@ -75,6 +78,7 @@ async function questionLast(after = 0): Promise<{
   const base = aTurn({ state: "running", ended_at: null, answer: [] })
   const question = aQuestionStep(base.id, {
     options: CHOICES.map((name) => ({ id: name.toLowerCase(), label: name })),
+    ...(message ? { question: message } : {}),
   })
   replies.questions = [listedQuestion(question)]
   const turn = { ...base, attention: [question] }
@@ -337,5 +341,18 @@ it("shows the waiting button while most options of a question are out of view, a
   // With every option in view, it goes.
   await dragScrollBar(box, box.scrollHeight)
   await frames()
+  await expect.poll(waiting).toBeNull()
+})
+
+it("shows the options of a question with a long message on a click on the waiting button", async () => {
+  await questionLast(3, "Long question text. ".repeat(300))
+  const waits = await screen.findByRole("button", { name: "question waiting" })
+
+  await userEvent.click(waits)
+  await frames(2)
+  const box = transcript()
+  const first = choices()[0] as HTMLElement
+  expect(offset(first)).toBeGreaterThanOrEqual(0)
+  expect(offset(first)).toBeLessThan(box.clientHeight / 2)
   await expect.poll(waiting).toBeNull()
 })
