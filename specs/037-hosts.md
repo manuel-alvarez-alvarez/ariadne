@@ -844,6 +844,8 @@ picker, the Hosts screen and one stream per host — is spec
      `SessionDto` and the session list entry carry `host`. A session of this daemon has `local`.
      A far session read, resume, kill, switch or event names the host of its task.
      A worker that does not answer does not fail the list. The source keeps its own rows.
+     The source reads the hosts at the same time. Each host has `far_call` to send all its answers, bodies included.
+     A host that fails a read or passes that limit gives no rows.
      `unreachable_hosts` of the page names each host that did not answer.
 106. Source task controls, worker history, and diffs resolve the worker by its persistent daemon ID.
      Worker history includes authoritative dependency failure and recovery audits.
@@ -1096,6 +1098,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 105 far session host: `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
 - Rule 105 paging: `far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`.
 - Rule 105 unreachable worker: `far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`.
+- Rule 105 stalled worker: `far_tasks::source_references::a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its_host`.
 - Rule 106 endpoint changes: `far_tasks::source_references::an_endpoint_change_preserves_the_worker_identity_and_task_reference`.
 - Rule 106 ownership: `far_tasks::source_references::changing_the_host_endpoint_cannot_replace_the_recorded_execution_owner`.
 - Rule 106 explicit move: `task_moves::a_far_task_moves_to_another_far_host`.

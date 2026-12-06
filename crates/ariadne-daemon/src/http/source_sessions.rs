@@ -6,7 +6,7 @@ use ariadne_store::SourceTaskReference;
 use axum::extract::{FromRequestParts, Request};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, TryStreamExt};
 
 use super::{
     AppState,
@@ -17,8 +17,9 @@ use super::{
 const LIST_READS: usize = 8;
 
 /// The worker rows of the far tasks of `goal`, or of `task` alone, under
-/// their `far~` ids (037), and the hosts that did not answer. A host that
-/// does not answer loses its own rows and no other.
+/// their `far~` ids (037), and the hosts that did not answer. The hosts are
+/// read at once. A host that fails a read, or does not finish all its reads
+/// within `far_call`, loses its own rows and no other.
 pub(super) async fn list(
     state: &AppState,
     goal: Option<&str>,
@@ -42,39 +43,69 @@ pub(super) async fn list(
             .or_default()
             .push(reference);
     }
+    let deadline = state.hosts.timeouts().far_call;
+    let reads = hosts.into_iter().map(|(host, references)| async move {
+        let read = tokio::time::timeout(deadline, host_rows(state, &host, references)).await;
+        let rows = match read {
+            Ok(Ok(rows)) => Some(rows),
+            Ok(Err(error)) => {
+                tracing::warn!(host, %error, "cannot list the sessions of far tasks");
+                None
+            }
+            Err(_) => {
+                tracing::warn!(host, "the sessions of far tasks did not arrive in time");
+                None
+            }
+        };
+        (host, rows)
+    });
     let mut rows = Vec::new();
     let mut unreachable = BTreeSet::new();
-    for (host, references) in hosts {
-        let Ok(client) = super::tasks::far_client(state, &host) else {
-            unreachable.insert(host);
-            continue;
-        };
-        let reads = futures_util::stream::iter(references)
-            .map(|reference| {
-                let client = &client;
-                async move { (task_rows(client, &reference).await, reference) }
-            })
-            .buffer_unordered(LIST_READS)
-            .collect::<Vec<_>>()
-            .await;
-        for (read, reference) in reads {
-            match read {
-                Ok(entries) => rows.extend(entries.into_iter().map(|mut entry| {
-                    entry.id = format!("far~{}~{}", reference.id, entry.id);
-                    entry.goal_id =
-                        (!reference.goal_id.is_empty()).then(|| reference.goal_id.clone());
-                    entry.task_id = Some(reference.id.clone());
-                    entry.host = reference.host.clone();
-                    entry
-                })),
-                Err(error) => {
-                    tracing::warn!(host = reference.host, task = reference.id, %error, "cannot list the sessions of a far task");
-                    unreachable.insert(reference.host);
-                }
+    for (host, read) in futures_util::future::join_all(reads).await {
+        match read {
+            Some(read) => rows.extend(read),
+            None => {
+                unreachable.insert(host);
             }
         }
     }
     Ok((rows, unreachable.into_iter().collect()))
+}
+
+/// The rows of every far task of one host, at most [`LIST_READS`] reads at
+/// once. The first failed read ends the others.
+async fn host_rows(
+    state: &AppState,
+    host: &str,
+    references: Vec<SourceTaskReference>,
+) -> Result<Vec<SessionEntryDto>, String> {
+    let client =
+        super::tasks::far_client(state, host).map_err(|_| format!("host {host} is not ready"))?;
+    let tasks: Vec<Vec<SessionEntryDto>> = futures_util::stream::iter(references)
+        .map(|reference| {
+            let client = &client;
+            async move {
+                let entries = task_rows(client, &reference).await?;
+                Ok::<_, ariadne_client::ClientError>(
+                    entries
+                        .into_iter()
+                        .map(|mut entry| {
+                            entry.id = format!("far~{}~{}", reference.id, entry.id);
+                            entry.goal_id =
+                                (!reference.goal_id.is_empty()).then(|| reference.goal_id.clone());
+                            entry.task_id = Some(reference.id.clone());
+                            entry.host = reference.host.clone();
+                            entry
+                        })
+                        .collect(),
+                )
+            }
+        })
+        .buffer_unordered(LIST_READS)
+        .try_collect()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(tasks.into_iter().flatten().collect())
 }
 
 /// Every session of one far task on its worker, ended ones too: the

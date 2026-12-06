@@ -1433,7 +1433,14 @@ struct Listed {
 }
 
 async fn listed() -> Listed {
-    let (p, goal) = setup().await;
+    listed_on(pair().await).await
+}
+
+/// [`listed`] on the pair `p`.
+async fn listed_on(p: Pair) -> Listed {
+    let repo = forge_repository(&p.local, "source", "owner/reference").await;
+    forge_repository(&p.far, "worker", "owner/reference").await;
+    let goal = goal_on(&p.local, &repo).await;
     let far_task = draft(&p, &goal, "List worker sessions", &[]).await;
     activate(&p.local, &goal).await;
     eventually(TIMEOUT, "worker authorization", async || {
@@ -1568,4 +1575,32 @@ async fn a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host()
     assert_eq!(sorted_ids(&page), std::slice::from_ref(&l.orchestrator));
     assert_eq!(page.total, 1);
     assert_eq!(page.unreachable_hosts, ["far"]);
+}
+
+#[tokio::test]
+async fn a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its_host() {
+    // A short far call: the list waits that long for the worker, and no more.
+    let p = pair_timed(
+        false,
+        None,
+        Timeouts {
+            far_call: std::time::Duration::from_secs(2),
+            ..pair_timeouts()
+        },
+    )
+    .await;
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    let l = listed_on(p).await;
+    // The worker sends the headers of its answer, and its body never comes.
+    l.p.front.hold("list sessions");
+    let page = tokio::time::timeout(
+        TIMEOUT,
+        sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)),
+    )
+    .await
+    .expect("the list ends while the worker stalls");
+    assert_eq!(sorted_ids(&page), std::slice::from_ref(&l.orchestrator));
+    assert_eq!(page.total, 1);
+    assert_eq!(page.unreachable_hosts, ["far"]);
+    l.p.front.release();
 }

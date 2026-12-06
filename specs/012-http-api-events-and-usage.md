@@ -564,7 +564,8 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
 - Paging and `total` cover the merged rows
   (`far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`).
 - A worker that does not answer keeps the local rows and is named in `unreachable_hosts`
-  (`far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`).
+  (`far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`,
+  `::a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its_host`).
 - Every event the runtime reports is acted on, a lifecycle event moves the
   status and raises nothing, and a wait on the user is raised and never
   reads as liveness
