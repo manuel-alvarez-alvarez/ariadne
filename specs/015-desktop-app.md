@@ -1552,19 +1552,23 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `PUT /v1/permissions/ai` with `device` alone to that host. The switch,
     thresholds, flavour and test panel are `local`'s card only.
 67. The repositories table has a Hosts column. For each named host it shows one
-    host pill, in a row that wraps, with a checkout mark or a no-checkout mark,
-    from `sync.missing_repositories` alone. A host with a checkout shows at
-    full colour with a check icon. A host without one is dimmed with a muted
+    host pill, in a row that wraps, with one of three marks: checkout, no
+    checkout or not known. A host whose `sync.last_in_sync_at` is null never
+    synced. Each of its pills has the neutral mark: full colour, with a muted
+    dash icon. Its tooltip is `Not known yet`, and its accessible name is the
+    host and `Not known yet`. For each other host the mark comes from
+    `sync.missing_repositories` alone. A host with a checkout shows at full
+    colour with a check icon. A host without one is dimmed with a muted cross
     icon. A repository with no forge is always in the host's
     `missing_repositories`, since a checkout is matched by forge; its mark is
     the no-checkout one and reads "no forge to match by", not "no checkout".
-    The tooltip and the accessible name of each pill give that reason:
-    checkout, no checkout or no forge to match by. The column shows no sync
-    state, no pending style and no sync error. The list is empty until the
-    host's first repository push, so the mark is a checkout until then. With
-    only `local` listed the table has no Hosts column, and a skeleton shows
-    while the hosts load. The forge tunnel switch is `local`'s
+    The tooltip and the accessible name of these pills give the host and the
+    reason: checkout, no checkout or no forge to match by. The column does not
+    read `sync.state`. It shows no sync state, no pending style and no sync
+    error. With only `local` listed the table has no Hosts column, and a
+    skeleton shows while the hosts load. The forge tunnel switch is `local`'s
     (`ui/src/features/repositories/repositories-page.test.tsx::says which hosts hold a checkout of each repository and which lack one`,
+    `::marks each repository of a host that never synced as not known yet, with a dash`,
     `::marks a checkout of a host whose sync is pending with no pending style`,
     `::says a repository with no forge has none to match a checkout by, not that it has no checkout`,
     `::shows a held checkout at full colour with a check, and a missing one dimmed, in a row that wraps`,
@@ -4271,8 +4275,10 @@ content blocks that are not text.
   the AI tab
   shows and writes each host's device
   (`::shows each host's own device and writes a device change to that host alone`);
-  the repositories table names the hosts with and without a checkout
+  the repositories table marks each host with a checkout, with none, or not
+  known yet
   (`ui/src/features/repositories/repositories-page.test.tsx::says which hosts hold a checkout of each repository and which lack one`,
+  `::marks each repository of a host that never synced as not known yet, with a dash`,
   `::says a repository with no forge has none to match a checkout by, not that it has no checkout`).
 - The agents screen groups an agent under one tab over every selected host
   and writes to `local`

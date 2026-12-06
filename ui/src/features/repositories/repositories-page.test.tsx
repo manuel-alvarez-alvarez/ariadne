@@ -18,7 +18,7 @@
  * in the app is pure and has no business paying for a DOM.
  */
 
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
@@ -459,6 +459,9 @@ describe("removing a repository", () => {
   })
 })
 
+/** When a host that has synced was last in sync. */
+const SYNCED_AT = "2026-12-05T08:00:00Z"
+
 /** The accessible name of a host's pill in a Checkouts list: the host and why. */
 function hostPill(list: HTMLElement | undefined): string | null {
   return list?.querySelector('[role="img"]')?.getAttribute("aria-label") ?? null
@@ -466,6 +469,36 @@ function hostPill(list: HTMLElement | undefined): string | null {
 
 describe("hosts", () => {
   afterEach(() => forgetHosts())
+
+  it("marks each repository of a host that never synced as not known yet, with a dash", async () => {
+    stubDaemon([ARIADNE, { ...SANDBOX, forge: null }])
+    hosts = [
+      LOCAL,
+      {
+        ...BOX,
+        sync: {
+          state: "failed",
+          error: "connection reset",
+          missing_repositories: [{ id: SANDBOX.id, forge: null }],
+          skipped_permissions: 0,
+          last_in_sync_at: null,
+        },
+      },
+    ]
+    renderScreen(<RepositoriesPage />)
+
+    const lists = await screen.findAllByRole("list", { name: "Checkouts" })
+    expect(lists).toHaveLength(2)
+    for (const list of lists) {
+      const mark = within(list).getByRole("img", { name: "box: Not known yet" })
+      expect(mark.getAttribute("title")).toBe("Not known yet")
+      expect(within(mark).getByText("box").getAttribute("title")).toBe("Not known yet")
+      expect(mark.querySelector("svg.lucide-minus")).not.toBeNull()
+      expect(mark.querySelector("svg.lucide-check, svg.lucide-x")).toBeNull()
+      expect(mark.className).not.toContain("opacity")
+    }
+    expect(document.body.textContent).not.toContain("connection reset")
+  })
 
   it("says which hosts hold a checkout of each repository and which lack one", async () => {
     stubDaemon([ARIADNE, { ...SANDBOX, forge: aForge({ name: "sandbox" }) }])
@@ -478,6 +511,7 @@ describe("hosts", () => {
           error: "connection reset",
           missing_repositories: [{ id: SANDBOX.id, forge: null }],
           skipped_permissions: 0,
+          last_in_sync_at: SYNCED_AT,
         },
       },
     ]
@@ -499,6 +533,7 @@ describe("hosts", () => {
           error: null,
           missing_repositories: [{ id: SANDBOX.id, forge: null }],
           skipped_permissions: 0,
+          last_in_sync_at: SYNCED_AT,
         },
       },
     ]
@@ -519,7 +554,13 @@ describe("hosts", () => {
         endpoint: null,
         status: "down",
         error: "no forward",
-        sync: { state: "pending", error: null, missing_repositories: [], skipped_permissions: 0 },
+        sync: {
+          state: "pending",
+          error: null,
+          missing_repositories: [],
+          skipped_permissions: 0,
+          last_in_sync_at: SYNCED_AT,
+        },
       },
     ]
     renderScreen(<RepositoriesPage />)
@@ -542,6 +583,7 @@ describe("hosts", () => {
           error: null,
           missing_repositories: [{ id: SANDBOX.id, forge: null }],
           skipped_permissions: 0,
+          last_in_sync_at: SYNCED_AT,
         },
       },
     ]
@@ -554,7 +596,8 @@ describe("hosts", () => {
     expect(held?.querySelector("svg.lucide-check")).not.toBeNull()
     const missing = sandbox?.querySelector('[role="img"]')
     expect(missing?.className).toContain("opacity-60")
-    expect(missing?.querySelector("svg.lucide-check")).toBeNull()
+    expect(missing?.querySelector("svg.lucide-x")).not.toBeNull()
+    expect(missing?.querySelector("svg.lucide-check, svg.lucide-minus")).toBeNull()
     expect(missing?.getAttribute("title")).toBe("box: no checkout")
   })
 
