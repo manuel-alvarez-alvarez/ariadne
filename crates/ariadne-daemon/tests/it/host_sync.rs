@@ -3726,7 +3726,7 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
     let (status, headers, body) = raw(&far, "/v1/sync/digest", &[]).await;
     assert_eq!(status, StatusCode::OK);
     let digest: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(digest["format"], 1);
+    assert_eq!(digest["format"], 2);
     let whole = digest["digest"].as_str().unwrap();
     assert_eq!(whole.len(), 64);
     assert_eq!(headers["etag"], format!("\"{whole}\""));
