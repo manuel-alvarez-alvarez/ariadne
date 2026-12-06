@@ -22,11 +22,7 @@ const SKILLS = ["code-review", "research", "pr-reviewer", "pr-babysit", "orchest
   (name) => ({
     name,
     seat:
-      name === "orchestration"
-        ? "orchestrator"
-        : name === "pr-reviewer" || name === "pr-babysit"
-          ? "pull_request"
-          : "task",
+      name === "orchestration" ? "orchestrator" : name === "pr-reviewer" ? "pull_request" : "task",
     summary: `${name} summary`,
     builtin: true,
     document: "",
@@ -209,6 +205,7 @@ it("starts and stops a review of a Dependabot request without a review assignmen
     within(skills).getByRole("button", { name: "code-review" }).getAttribute("aria-pressed"),
   ).toBe("false")
   expect(within(skills).queryByRole("button", { name: "orchestration" })).toBeNull()
+  expect(within(skills).queryByRole("button", { name: "pr-babysit" })).toBeNull()
   await user.click(within(skills).getByRole("button", { name: "code-review" }))
   await user.click(within(skills).getByRole("button", { name: "research" }))
   await user.click(within(dialog).getByRole("button", { name: "Start review" }))

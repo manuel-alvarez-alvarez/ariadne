@@ -79,7 +79,7 @@ export function StartReviewDialog({
   }, [open, pull.review_model, pull.review_effort, pull.review_skills, ask.reset])
 
   const offered = (skills.data ?? []).filter(
-    (skill) => skill.seat === "task" && skill.name !== PLAYBOOK,
+    (skill) => skill.seat === "task" && skill.name !== PLAYBOOK && skill.name !== "pr-babysit",
   )
 
   function toggle(name: string) {

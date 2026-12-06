@@ -397,7 +397,7 @@ fn the_pr_babysit_skill_opens_the_request_and_ends_on_the_merge_or_the_close() {
         !doc.contains("--force ") && !doc.contains("push -f"),
         "the pr-babysit skill names a force push without a lease"
     );
-    assert_eq!(SkillSeat::of(PR_BABYSIT_SKILL), SkillSeat::PullRequest);
+    assert_eq!(SkillSeat::of(PR_BABYSIT_SKILL), SkillSeat::Task);
     assert_names_no_ariadne_word(PR_BABYSIT_SKILL, document);
 
     // The Ariadne half of the rules moved out of the skill is the supplement

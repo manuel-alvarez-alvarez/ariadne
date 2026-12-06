@@ -8,7 +8,6 @@
 use ariadne_core::id::new_id;
 use sqlx::{Sqlite, Transaction};
 
-use crate::defaults::PR_BABYSIT_SKILL;
 use crate::{AgentPin, Result, Skill, SkillSeat, Store, StoreError, TaskAgent};
 
 /// One agent to staff on a task, as the orchestrator describes it.
@@ -225,9 +224,8 @@ impl Store {
                         "skill {name} is the orchestrator's; a task agent cannot load it"
                     )));
                 }
-                // The `pr` column stages `pr-babysit` (030); `pr-reviewer`
-                // is the daemon's own, loaded onto a review session (029).
-                SkillSeat::PullRequest if name == PR_BABYSIT_SKILL => {}
+                // `pr-reviewer` is the daemon's own, loaded onto a review
+                // session (029).
                 SkillSeat::PullRequest
                     if name == crate::defaults::PR_REVIEWER_SKILL
                         && operation.as_deref() == Some("review") => {}

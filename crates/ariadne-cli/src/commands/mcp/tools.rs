@@ -1643,6 +1643,8 @@ mod tests {
         let (endpoint, seen) = recording_daemon_answering(
             r#"[
                 {"name":"orchestration","seat":"orchestrator","summary":"Plan a goal.","document":"","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
+                {"name":"pr-reviewer","seat":"pull_request","summary":"Review.","document":"Review\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
+                {"name":"pr-babysit","seat":"task","summary":"Keep a request.","document":"Babysit\n\nA document.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""},
                 {"name":"coding","seat":"task","summary":"Write code.","document":"Coding\n\nThe whole document of the skill.","document_is_default":true,"builtin":true,"created_at":"","updated_at":""}
             ]"#,
         )
@@ -1662,11 +1664,13 @@ mod tests {
         };
         let skills: Vec<serde_json::Value> =
             serde_json::from_str(&text.text).expect("the skill catalog is json");
-        assert_eq!(skills.len(), 1, "{skills:?}");
         assert_eq!(
-            skills[0],
-            serde_json::json!({"name": "coding", "summary": "Write code."}),
-            "the catalog is a name and a summary per skill, and nothing else"
+            skills,
+            vec![
+                serde_json::json!({"name": "pr-babysit", "summary": "Keep a request."}),
+                serde_json::json!({"name": "coding", "summary": "Write code."}),
+            ],
+            "the catalog is a name and a summary per task skill, and nothing else"
         );
     }
 

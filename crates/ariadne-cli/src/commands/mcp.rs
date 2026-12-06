@@ -1264,8 +1264,8 @@ pub(crate) mod tests {
     }
 
     /// Every shipped skill a seat can load: its fixed skill, and each task
-    /// skill its staffing allows. A task agent can also stage `pr-babysit`
-    /// (030). A review or keeper session takes any task skill the user picks
+    /// skill its staffing allows. `pr-babysit` is a task skill, so a
+    /// task agent stages it (030). A review or keeper session takes any task skill the user picks
     /// (029, 032), which the API checks by `SkillSeat::Task`.
     fn skills_of(seat: &McpSeat) -> Vec<&'static str> {
         use ariadne_store::SkillSeat;
@@ -1276,10 +1276,13 @@ pub(crate) mod tests {
             .filter(|name| SkillSeat::of(name) == SkillSeat::Task);
         match seat {
             McpSeat::Orchestrator => fixed_skill(seat).into_iter().collect(),
-            McpSeat::Agent => tasks.chain([PR_BABYSIT_SKILL]).collect(),
-            McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => {
-                fixed_skill(seat).into_iter().chain(tasks).collect()
-            }
+            McpSeat::Agent => tasks.collect(),
+            // The keeper's fixed skill is `pr-babysit`, a task skill too; a
+            // review session refuses it, so neither lists it twice.
+            McpSeat::PullRequestReviewer | McpSeat::PullRequestKeeper => fixed_skill(seat)
+                .into_iter()
+                .chain(tasks.filter(|name| *name != PR_BABYSIT_SKILL))
+                .collect(),
         }
     }
 
