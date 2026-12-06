@@ -1,5 +1,7 @@
 //! Route source session aliases to their worker without local session copies.
-use ariadne_api::sessions::SessionDto;
+use std::collections::{BTreeMap, BTreeSet};
+
+use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto};
 use ariadne_store::SourceTaskReference;
 use axum::extract::{FromRequestParts, Request};
 use axum::http::{Method, StatusCode};
@@ -10,6 +12,97 @@ use super::{
     AppState,
     error::{ApiError, ApiResult},
 };
+
+/// How many far tasks of one host the listing reads at once.
+const LIST_READS: usize = 8;
+
+/// The worker rows of the far tasks of `goal`, or of `task` alone, under
+/// their `far~` ids (037), and the hosts that did not answer. A host that
+/// does not answer loses its own rows and no other.
+pub(super) async fn list(
+    state: &AppState,
+    goal: Option<&str>,
+    task: Option<&str>,
+) -> ApiResult<(Vec<SessionEntryDto>, Vec<String>)> {
+    let references = match (goal, task) {
+        (_, Some(task)) => state
+            .store
+            .source_task_reference(task)
+            .await?
+            .into_iter()
+            .filter(|reference| goal.is_none_or(|goal| reference.goal_id == goal))
+            .collect(),
+        (Some(goal), None) => state.store.goal_source_task_references(goal).await?,
+        (None, None) => Vec::new(),
+    };
+    let mut hosts: BTreeMap<String, Vec<SourceTaskReference>> = BTreeMap::new();
+    for reference in references {
+        hosts
+            .entry(reference.host.clone())
+            .or_default()
+            .push(reference);
+    }
+    let mut rows = Vec::new();
+    let mut unreachable = BTreeSet::new();
+    for (host, references) in hosts {
+        let Ok(client) = super::tasks::far_client(state, &host) else {
+            unreachable.insert(host);
+            continue;
+        };
+        let reads = futures_util::stream::iter(references)
+            .map(|reference| {
+                let client = &client;
+                async move { (task_rows(client, &reference).await, reference) }
+            })
+            .buffer_unordered(LIST_READS)
+            .collect::<Vec<_>>()
+            .await;
+        for (read, reference) in reads {
+            match read {
+                Ok(entries) => rows.extend(entries.into_iter().map(|mut entry| {
+                    entry.id = format!("far~{}~{}", reference.id, entry.id);
+                    entry.goal_id =
+                        (!reference.goal_id.is_empty()).then(|| reference.goal_id.clone());
+                    entry.task_id = Some(reference.id.clone());
+                    entry.host = reference.host.clone();
+                    entry
+                })),
+                Err(error) => {
+                    tracing::warn!(host = reference.host, task = reference.id, %error, "cannot list the sessions of a far task");
+                    unreachable.insert(reference.host);
+                }
+            }
+        }
+    }
+    Ok((rows, unreachable.into_iter().collect()))
+}
+
+/// Every session of one far task on its worker, ended ones too: the
+/// listing applies its own filters to them.
+async fn task_rows(
+    client: &ariadne_client::Client,
+    reference: &SourceTaskReference,
+) -> Result<Vec<SessionEntryDto>, ariadne_client::ClientError> {
+    let mut rows = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut path = format!("/v1/sessions?task={}&all=true&limit=200", reference.id);
+        if let Some(cursor) = &cursor {
+            path.push_str("&cursor=");
+            path.push_str(cursor);
+        }
+        let page: SessionPageDto = client.get_json(&path).await?;
+        rows.extend(
+            page.sessions
+                .into_iter()
+                .filter(|entry| entry.task_id.as_deref() == Some(&reference.id)),
+        );
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(rows),
+        }
+    }
+}
 
 pub(super) async fn route(
     state: &AppState,
@@ -194,6 +287,13 @@ pub(super) async fn route(
         rewrite(&mut value, &reference.id, session_id);
         if suffix == "trajectory" {
             name_host(&mut value, &reference.host);
+        }
+        // A session read or control answers the session: it runs on the
+        // worker, which names itself `local`.
+        if matches!(suffix, "" | "resume" | "kill")
+            && let Some(object) = value.as_object_mut()
+        {
+            object.insert("host".into(), reference.host.clone().into());
         }
         if let (Some(raw), Some(object)) = (raw, value.as_object_mut()) {
             object.insert("raw".into(), raw);

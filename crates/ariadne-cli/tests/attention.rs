@@ -97,6 +97,7 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
                     total: sessions.len(),
                     sessions,
                     next_cursor: None,
+                    unreachable_hosts: Vec::new(),
                 })
             }),
         )

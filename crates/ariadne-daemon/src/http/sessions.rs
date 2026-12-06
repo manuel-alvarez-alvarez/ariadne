@@ -11,7 +11,8 @@ use super::convert::session_dto_of;
 use super::error::{ApiError, ApiResult, Json};
 use crate::acp_sessions::{Filter, QueryError};
 
-/// List Ariadne sessions, newest activity first.
+/// List Ariadne sessions, newest activity first. A goal or task filter
+/// adds the worker sessions of its far tasks, under their `far~` ids (037).
 #[utoipa::path(get, path = "/v1/sessions", tag = "sessions",
     params(SessionPageQuery),
     responses((status = 200, body = SessionPageDto), (status = 400)))]
@@ -25,7 +26,11 @@ pub(super) async fn list(
         }
         QueryError::InvalidFilter(_) => ApiError::bad_request(error.to_string()),
     })?;
-    let page = crate::acp_sessions::page(&state.store, &state.launcher.live, &filter)
+    let (far, unreachable_hosts) = match filter.far_scope() {
+        Some((goal, task)) => super::source_sessions::list(&state, goal, task).await?,
+        None => Default::default(),
+    };
+    let mut page = crate::acp_sessions::page(&state.store, &state.launcher.live, &filter, far)
         .await
         .map_err(|error| {
             ApiError::new(
@@ -34,6 +39,7 @@ pub(super) async fn list(
                 error.to_string(),
             )
         })?;
+    page.unreachable_hosts = unreachable_hosts;
     Ok(Json(page))
 }
 
@@ -183,6 +189,7 @@ pub(super) async fn switch(
             .await
             .map_err(|error| super::tasks::far_error(host, error))?;
         switched.id = format!("far~{task_id}~{}", switched.id);
+        switched.host = host.to_string();
         return Ok(Json(switched));
     }
     let session = state.store.get_session(&id).await?;

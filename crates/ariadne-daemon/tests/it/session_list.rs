@@ -205,7 +205,10 @@ async fn the_query_and_the_page_are_in_the_openapi_document() {
         .map(String::as_str)
         .collect();
     fields.sort_unstable();
-    assert_eq!(fields, ["next_cursor", "sessions", "total"]);
+    assert_eq!(
+        fields,
+        ["next_cursor", "sessions", "total", "unreachable_hosts"]
+    );
     assert!(doc["paths"]["/v1/sessions"]["post"].is_null());
     assert!(doc["paths"]["/v1/outside-sessions/resume"].is_null());
     let schemas = doc["components"]["schemas"].as_object().unwrap();
@@ -218,6 +221,12 @@ async fn the_query_and_the_page_are_in_the_openapi_document() {
         assert!(!schemas.contains_key(name));
     }
     assert!(schemas["SessionDto"]["properties"].get("title").is_none());
+    for name in ["SessionDto", "SessionEntryDto"] {
+        assert_eq!(
+            schemas[name]["properties"]["host"]["type"], "string",
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test]

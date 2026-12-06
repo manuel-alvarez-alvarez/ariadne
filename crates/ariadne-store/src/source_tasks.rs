@@ -62,6 +62,19 @@ impl Store {
         )
     }
 
+    /// The references of one goal's far tasks, whatever their host.
+    pub async fn goal_source_task_references(
+        &self,
+        goal_id: &str,
+    ) -> Result<Vec<SourceTaskReference>> {
+        Ok(
+            sqlx::query_as("SELECT * FROM source_task_references WHERE goal_id = ? ORDER BY id")
+                .bind(goal_id)
+                .fetch_all(self.r())
+                .await?,
+        )
+    }
+
     /// Persist the stable identity before the first network write.
     pub async fn reserve_source_task(
         &self,

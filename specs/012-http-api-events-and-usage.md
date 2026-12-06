@@ -1,7 +1,7 @@
 ---
 id: http-api-events-and-usage
 status: current
-updated: 2026-12-05
+updated: 2026-12-06
 areas: [api, daemon, store]
 commits: [d94042f4, 481a405d, 224370f4, a69b953f, 1b09ac10]
 tests:
@@ -10,6 +10,7 @@ tests:
   - crates/ariadne-daemon/tests/it/docs.rs
   - crates/ariadne-daemon/tests/it/events.rs
   - crates/ariadne-daemon/tests/it/session_list.rs
+  - crates/ariadne-daemon/tests/it/far_tasks/source_references.rs
   - crates/ariadne-daemon/tests/it/switch.rs
   - crates/ariadne-daemon/tests/it/unknown_fields.rs
   - crates/ariadne-daemon/tests/it/workflow_steps.rs
@@ -128,8 +129,10 @@ and the ACP runtime that reports the agent events (021).
    agent reports events to: the daemon's own ACP runtime is the one
    reporter, and it ingests in process.
    `GET /v1/sessions` lists sessions of goals, tasks and PR reviews.
-   `SessionPageDto` carries `sessions`, `next_cursor` and `total` after filters.
+   A `goal` or `task` filter also lists the worker sessions of far tasks (037 rule 105).
+   `SessionPageDto` carries `sessions`, `next_cursor`, `total` and `unreachable_hosts` after filters.
    Each entry carries its session fields and the title of its task, goal or request.
+   Each entry and each `SessionDto` carries `host`: `local`, or the host of its far task.
    `SessionPageQuery` keeps `agent`, `dir`, `since`, `until`, `q`, `status`,
    `seat`, `goal`, `task`, `pull_request`, `attention`, `all`, `limit` and `cursor`.
    `dir` requires an absolute path and matches that path and its descendants.
@@ -533,7 +536,7 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
   `::the_doctor_reports_the_interpreter_the_model_needs`), and a change of
   the status reaches the stream
   (`::turning_the_model_on_starts_the_install_and_reports_it_ready`).
-- The session query and page DTO appear in OpenAPI
+- The session query, the page DTO and the session `host` appear in OpenAPI
   (`session_list.rs::the_query_and_the_page_are_in_the_openapi_document`).
 - Removed creation routes refuse posts (`session_list.rs::removed_session_creation_routes_refuse_posts`).
 - Five sessions at limit two produce three ordered pages
@@ -556,6 +559,12 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
   once 0003 clears them
   (`crates/ariadne-store/tests/session_migration.rs::upgrade_clears_rows_an_earlier_session_removal_left_behind`).
 - Invalid cursors return `invalid_cursor` (`session_list.rs::an_unreadable_cursor_is_refused`).
+- A goal or task filter lists far task sessions, ended ones too, with their host
+  (`far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`).
+- Paging and `total` cover the merged rows
+  (`far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`).
+- A worker that does not answer keeps the local rows and is named in `unreachable_hosts`
+  (`far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`).
 - Every event the runtime reports is acted on, a lifecycle event moves the
   status and raises nothing, and a wait on the user is raised and never
   reads as liveness

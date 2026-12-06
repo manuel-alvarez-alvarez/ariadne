@@ -4,6 +4,7 @@ use ariadne_core::{AttentionReason, Seat, SessionStatus};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::tasks::local_host;
 use crate::usage::TokenUsageDto;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -52,6 +53,11 @@ pub struct SessionDto {
     /// The pull request this session watches (026); null for every other
     /// session.
     pub pull_request_id: Option<String>,
+    /// The host the session runs on: `local` for this daemon, else the name
+    /// of the host (`GET /v1/hosts`) that runs the far task of the session.
+    #[serde(default = "local_host")]
+    #[schema(example = "local")]
+    pub host: String,
 }
 
 /// Switch a session to another model or agent: the old session ends, and a
@@ -105,6 +111,11 @@ pub struct SessionEntryDto {
     pub ended_at: Option<String>,
     /// The pull request this session watches; None for every other session.
     pub pull_request_id: Option<String>,
+    /// The host the session runs on: `local` for this daemon, else the name
+    /// of the host (`GET /v1/hosts`) that runs the far task of the session.
+    #[serde(default = "local_host")]
+    #[schema(example = "local")]
+    pub host: String,
 }
 
 /// One page of `GET /v1/sessions`, newest activity first.
@@ -115,6 +126,10 @@ pub struct SessionPageDto {
     pub next_cursor: Option<String>,
     /// How many sessions the filters leave, over every page.
     pub total: usize,
+    /// The hosts that did not answer for their far tasks' sessions. The
+    /// page holds every other row; empty when each host answered.
+    #[serde(default)]
+    pub unreachable_hosts: Vec<String>,
 }
 
 /// Query of the session listing the CLI still sends. `GET /v1/sessions`

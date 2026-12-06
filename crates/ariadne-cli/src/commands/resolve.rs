@@ -387,6 +387,7 @@ mod tests {
                 created_at: Some("2026-09-12T12:00:00Z".into()),
                 ended_at: Some("2026-09-12T12:00:00Z".into()),
                 pull_request_id: None,
+                host: "local".into(),
             }
         }
 
@@ -412,11 +413,13 @@ mod tests {
                         sessions: vec![session("newer")],
                         next_cursor: Some("after-newer".into()),
                         total: 2,
+                        unreachable_hosts: Vec::new(),
                     },
                     SessionPageDto {
                         sessions: vec![session("older")],
                         next_cursor: None,
                         total: 2,
+                        unreachable_hosts: Vec::new(),
                     },
                 ]
                 .into(),

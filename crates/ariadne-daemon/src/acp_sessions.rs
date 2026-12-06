@@ -1,7 +1,7 @@
 //! Session pages for Ariadne work.
 use crate::http::convert::session_entry_of;
 use anyhow::Result;
-use ariadne_api::sessions::{SessionPageDto, SessionPageQuery};
+use ariadne_api::sessions::{SessionEntryDto, SessionPageDto, SessionPageQuery};
 use ariadne_core::Seat;
 use ariadne_core::models::agent_of;
 use ariadne_store::{AgentSession, SessionFilter, Store, TaskFilter};
@@ -126,6 +126,34 @@ impl Filter {
             .is_none_or(|q| title.is_some_and(|title| title.to_lowercase().contains(q)))
     }
 
+    /// The goal and the task whose far tasks the listing reads off their
+    /// workers: none without a goal or task filter, and none for a pull
+    /// request filter, which no far session matches.
+    pub(crate) fn far_scope(&self) -> Option<(Option<&str>, Option<&str>)> {
+        (self.pull_request.is_none() && (self.goal.is_some() || self.task.is_some()))
+            .then_some((self.goal.as_deref(), self.task.as_deref()))
+    }
+
+    /// Whether a worker's row of a far task passes the filters a local row
+    /// passes: the worker is asked for every row of the task.
+    fn keeps_far(&self, entry: &SessionEntryDto) -> bool {
+        let activity = entry
+            .last_activity_at
+            .as_deref()
+            .or(entry.created_at.as_deref())
+            .and_then(moment);
+        self.matches_agent(&entry.agent_id)
+            && self.seat.is_none_or(|seat| entry.seat == Some(seat))
+            && self
+                .status
+                .is_none_or(|status| entry.status == Some(status))
+            && (!self.live_only() || entry.status.is_some_and(|status| status.is_live()))
+            && (!self.attention || entry.attention_reason.is_some())
+            && self.matches_dir(entry.working_directory.as_deref())
+            && self.within(activity)
+            && self.matches_title(entry.title.as_deref())
+    }
+
     /// Only live sessions, which is what the listing is for. A named status
     /// is that choice made precisely, and `all` is the history asked for.
     fn live_only(&self) -> bool {
@@ -217,6 +245,8 @@ enum Row {
     /// Boxed: a session row dwarfs the reference beside it, and most of a
     /// listing is rows the page leaves behind.
     Ariadne(Box<AgentSession>, Option<String>),
+    /// A worker's row of a far task, already under its `far~` id (037).
+    Far(Box<SessionEntryDto>),
 }
 
 /// When a session was last active, for the order and the window: a row
@@ -226,6 +256,30 @@ fn activity_of(session: &AgentSession) -> String {
         .last_activity_at
         .clone()
         .unwrap_or_else(|| session.created_at.clone())
+}
+
+/// The rows of the far tasks' sessions that the filters keep.
+fn far_rows(filter: &Filter, far: Vec<SessionEntryDto>) -> Vec<(SortKey, Row)> {
+    far.into_iter()
+        .filter(|entry| filter.keeps_far(entry))
+        .map(|entry| {
+            let key = sort_key(
+                &far_activity(&entry),
+                entry.agent_id.clone(),
+                entry.id.clone(),
+            );
+            (key, Row::Far(Box::new(entry)))
+        })
+        .collect()
+}
+
+/// [`activity_of`] for a worker's row.
+fn far_activity(entry: &SessionEntryDto) -> String {
+    entry
+        .last_activity_at
+        .clone()
+        .or_else(|| entry.created_at.clone())
+        .unwrap_or_default()
 }
 
 /// The session rows: the rows the store narrows, and the filters it does not
@@ -265,7 +319,8 @@ async fn ariadne_rows(
 }
 
 /// One page of sessions, newest activity first, from just after the
-/// cursor's row.
+/// cursor's row. `far` holds the worker rows of the far tasks in the
+/// filter's scope, which sort and page with the local rows.
 ///
 /// The cursor is a keyset over the sort key, so a page cut from a newer
 /// listing continues from the same row rather than the same offset.
@@ -273,8 +328,10 @@ pub(crate) async fn page(
     store: &Store,
     live: &crate::forge::live::LivePulls,
     filter: &Filter,
+    far: Vec<SessionEntryDto>,
 ) -> Result<SessionPageDto> {
     let mut rows = ariadne_rows(store, live, filter).await?;
+    rows.extend(far_rows(filter, far));
     rows.sort_by(|left, right| left.0.cmp(&right.0));
     let total = rows.len();
     let start = match &filter.after {
@@ -292,12 +349,14 @@ pub(crate) async fn page(
             Row::Ariadne(session, title) => {
                 session_entry_of(store, (**session).clone(), title.clone()).await?
             }
+            Row::Far(entry) => (**entry).clone(),
         });
     }
     Ok(SessionPageDto {
         sessions,
         next_cursor,
         total,
+        unreachable_hosts: Vec::new(),
     })
 }
 
@@ -333,6 +392,7 @@ impl Cursor {
         Self {
             last_activity_at: match row {
                 Row::Ariadne(session, _) => activity_of(session),
+                Row::Far(entry) => far_activity(entry),
             },
             agent_id: key.1.clone(),
             id: key.2.clone(),

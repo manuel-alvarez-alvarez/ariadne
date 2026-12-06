@@ -76,7 +76,7 @@ pub struct TaskDto {
 }
 
 /// The host of a task that names none: the goal's own daemon.
-fn local_host() -> String {
+pub(crate) fn local_host() -> String {
     LOCAL_HOST.into()
 }
 

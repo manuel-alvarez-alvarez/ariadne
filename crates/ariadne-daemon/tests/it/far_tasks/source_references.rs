@@ -1419,3 +1419,153 @@ async fn far_goal_less_admission_uses_the_local_workflow_reasons() {
         }
     }
 }
+
+/// A source goal with one far task that has run on the worker: a live and an
+/// ended worker session of the task, and a live orchestrator session of the
+/// goal on the source.
+struct Listed {
+    p: Pair,
+    goal: GoalDto,
+    task: TaskDto,
+    live: String,
+    ended: String,
+    orchestrator: String,
+}
+
+async fn listed() -> Listed {
+    let (p, goal) = setup().await;
+    let far_task = draft(&p, &goal, "List worker sessions", &[]).await;
+    activate(&p.local, &goal).await;
+    eventually(TIMEOUT, "worker authorization", async || {
+        task(&p.far, &far_task.id).await.status == TaskStatus::Ready
+    })
+    .await;
+    let worker_task = p.far.store.get_task(&far_task.id).await.unwrap();
+    let worker_goal = p.far.store.task_goal(&worker_task).await.unwrap();
+    let mut worker_sessions = Vec::new();
+    for _ in 0..2 {
+        let session = p
+            .far
+            .session(
+                &worker_goal,
+                Some(&worker_task),
+                ariadne_core::Seat::Agent,
+                &far_task.agents[0].id,
+            )
+            .await;
+        worker_sessions.push(session.id);
+    }
+    p.far
+        .store
+        .set_session_status(&worker_sessions[1], ariadne_core::SessionStatus::Exited)
+        .await
+        .unwrap();
+    let source_goal = p.local.store.get_goal(&goal.id).await.unwrap();
+    let orchestrator = p.local.orchestrator_session(&source_goal).await.id;
+    let alias = |id: &str| format!("far~{}~{id}", far_task.id);
+    Listed {
+        live: alias(&worker_sessions[0]),
+        ended: alias(&worker_sessions[1]),
+        orchestrator,
+        p,
+        goal,
+        task: far_task,
+    }
+}
+
+async fn sessions(h: &Harness, query: &str) -> ariadne_api::sessions::SessionPageDto {
+    h.get(&format!("/v1/sessions?{query}")).await
+}
+
+fn sorted_ids(page: &ariadne_api::sessions::SessionPageDto) -> Vec<String> {
+    let mut ids: Vec<String> = page.sessions.iter().map(|s| s.id.clone()).collect();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks() {
+    let l = listed().await;
+    let mut expected = vec![l.live.clone(), l.ended.clone(), l.orchestrator.clone()];
+    expected.sort();
+
+    let goal = sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)).await;
+    assert_eq!(sorted_ids(&goal), expected);
+    assert_eq!(goal.total, 3);
+    assert!(goal.unreachable_hosts.is_empty());
+    for entry in &goal.sessions {
+        if entry.id == l.orchestrator {
+            assert_eq!(entry.host, "local");
+        } else {
+            assert_eq!(entry.host, "far", "{}", entry.id);
+            assert_eq!(entry.task_id.as_deref(), Some(l.task.id.as_str()));
+            assert_eq!(entry.goal_id.as_deref(), Some(l.goal.id.as_str()));
+        }
+    }
+    let ended = goal.sessions.iter().find(|s| s.id == l.ended).unwrap();
+    assert_eq!(ended.status, Some(ariadne_core::SessionStatus::Exited));
+
+    let task = sessions(&l.p.local, &format!("task={}&all=true", l.task.id)).await;
+    let mut far = vec![l.live.clone(), l.ended.clone()];
+    far.sort();
+    assert_eq!(sorted_ids(&task), far);
+    assert_eq!(task.total, 2);
+
+    // The default page keeps its live rows only, far ones included.
+    let live = sessions(&l.p.local, &format!("task={}", l.task.id)).await;
+    assert_eq!(sorted_ids(&live), std::slice::from_ref(&l.live));
+}
+
+#[tokio::test]
+async fn a_listed_far_session_opens_through_its_far_route_on_its_host() {
+    let l = listed().await;
+    let page = sessions(&l.p.local, &format!("task={}&all=true", l.task.id)).await;
+    assert_eq!(page.sessions.len(), 2);
+    for entry in &page.sessions {
+        let opened: ariadne_api::sessions::SessionDto =
+            l.p.local.get(&format!("/v1/sessions/{}", entry.id)).await;
+        assert_eq!(opened.id, entry.id);
+        assert_eq!(opened.task_id.as_deref(), Some(l.task.id.as_str()));
+        assert_eq!(opened.host, "far");
+    }
+    let own: ariadne_api::sessions::SessionDto =
+        l.p.local
+            .get(&format!("/v1/sessions/{}", l.orchestrator))
+            .await;
+    assert_eq!(own.host, "local");
+}
+
+#[tokio::test]
+async fn pages_and_total_cover_the_merged_local_and_far_rows() {
+    let l = listed().await;
+    let whole = sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)).await;
+    let mut walked = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut query = format!("goal={}&all=true&limit=1", l.goal.id);
+        if let Some(cursor) = &cursor {
+            query.push_str(&format!("&cursor={cursor}"));
+        }
+        let page = sessions(&l.p.local, &query).await;
+        assert_eq!(page.total, 3);
+        assert_eq!(page.sessions.len(), 1);
+        walked.push(page.sessions[0].id.clone());
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    let whole: Vec<String> = whole.sessions.iter().map(|s| s.id.clone()).collect();
+    assert_eq!(walked, whole);
+    assert_eq!(walked.len(), 3);
+}
+
+#[tokio::test]
+async fn a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host() {
+    let l = listed().await;
+    go_away(&l.p).await;
+    let page = sessions(&l.p.local, &format!("goal={}&all=true", l.goal.id)).await;
+    assert_eq!(sorted_ids(&page), std::slice::from_ref(&l.orchestrator));
+    assert_eq!(page.total, 1);
+    assert_eq!(page.unreachable_hosts, ["far"]);
+}

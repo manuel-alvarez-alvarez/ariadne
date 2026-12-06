@@ -179,6 +179,7 @@ dto! {
         attention_reason: s.attention_reason(),
         usage: usage,
         step: step,
+        host: ariadne_api::tasks::LOCAL_HOST.into(),
         context_used: s.context_used.and_then(|value| u64::try_from(value).ok()),
         context_size: s.context_size.and_then(|value| u64::try_from(value).ok()),
         .. id, goal_id, task_id, task_agent_id, model, effort, internal_session_id,
@@ -402,6 +403,7 @@ pub(crate) async fn session_entry_of(
         context_size: session.context_size,
         ended_at: session.ended_at,
         pull_request_id: session.pull_request_id,
+        host: ariadne_api::tasks::LOCAL_HOST.into(),
     })
 }
 
