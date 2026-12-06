@@ -194,6 +194,33 @@ it("shows under the local pick the work a remote goal's daemon runs on this mach
   expect(await screen.findByText(task.title)).toBeTruthy()
 })
 
+it("shows under the local pick the work a remote daemon runs at an address the app does not call", async () => {
+  // Box reaches this machine as `mac`, at an address no host of the app has, and names no owner.
+  const task = aTask({ ...THEIR_TASK, title: "Run on the Mac, unowned", host: "mac" })
+  const answers = {
+    local: { ...EMPTY, "/v1/goals": [] },
+    box: {
+      ...EMPTY,
+      "/v1/goals": [THEIRS],
+      "/v1/tasks": [task],
+      "/v1/hosts": [{ ...BOX, name: "mac", endpoint: "http://192.168.1.5:7676" }],
+    },
+  }
+  for (const [pick, shown] of [
+    ["local", true],
+    ["box", false],
+  ] as const) {
+    useSettingsStore.setState({ hostFilter: pick })
+    stubHosts(answers)
+    renderScreen(<GoalsListPage />, { route: "/goals" })
+    if (shown) expect(await screen.findByText(task.title)).toBeTruthy()
+    else await screen.findByRole("link", { name: THEIRS.title })
+    expect(screen.queryByText(task.title) !== null).toBe(shown)
+    cleanup()
+    forgetHosts()
+  }
+})
+
 it("shows a far task once under every pick, with no worker copy beside its source", async () => {
   const far = aTask({
     id: "01JFARLOOSE000000000000000",

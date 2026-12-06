@@ -162,7 +162,7 @@ export function GoalBoard({
     (task: BoardTask) => {
       if (!selected) return true
       const run = runHostOf(task.host, task.executionHost, task.execution_context?.execution_owner)
-      return run !== null && selected.has(run)
+      return selected.has(run)
     },
     [selected, runHostOf],
   )

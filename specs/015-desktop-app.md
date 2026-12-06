@@ -1462,8 +1462,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     the name is the app's own. Read from a named host, `local` is that host,
     and any other name is the app's host that holds the daemon id of the
     row's `execution_context.execution_owner` (a session's is its task's), else the one the listing
-    daemon lists at an address the app calls. A task or session the app
-    cannot place shows only while every host is selected.
+    daemon lists at an address the app calls. A name that neither finds is
+    taken as this machine, because a daemon reaches this machine at an
+    address the app does not call. A named host the app and a daemon reach
+    at different addresses, such as an `ssh` host, is taken the same way until
+    the daemon names its hosts by daemon id.
     - With "malvarez" picked, the board shows the tasks that run on malvarez,
       under the goal that lives on `local` too, and the sessions screen shows
       the sessions that run there.
@@ -1486,15 +1489,17 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `::shows a far task once under every pick, with no worker copy beside its source`,
     `::shows a task of a remote goal's daemon under the host that daemon runs it on`,
     `::shows under the local pick the work a remote goal's daemon runs on this machine`,
+    `::shows under the local pick the work a remote daemon runs at an address the app does not call`,
     `ui/src/api/run-host.test.ts::names the host a row runs on when local lists it`,
     `::resolves the host a remote daemon names by the address the app calls`,
     `::resolves work that a remote daemon runs on this machine by its execution owner`,
-    `::gives no host for a name the app cannot resolve`,
+    `::takes a name the app cannot resolve for this machine`,
     `ui/src/features/sessions/hosts.test.tsx::shows a session of a remote goal's daemon under the host that daemon runs it on`,
     `ui/src/features/sessions/hosts.test.tsx::shows under a pick the sessions that run on it, those of a goal on local included`,
     `::shows under the local pick only the sessions that run on this machine`,
     `::names the host a far session runs on, and opens it on the goal's daemon`,
-    `ui/src/features/tasks/hosts.test.tsx::lists the sessions of a far task, ended ones too, and opens each on the goal's daemon`.
+    `ui/src/features/tasks/hosts.test.tsx::lists the sessions of a far task, ended ones too, and opens a live one on the goal's daemon`,
+    `::opens an ended session of a far task on the goal's daemon`.
 58. The goals board merges the goals and tasks of the selected hosts by rule
     57a, and each task row names its host by rule 74. A goal of a host whose tasks did not load, or
     have not loaded yet, says "Tasks are not loaded" and never "No tasks". The board also follows rule 80. A goal's panel

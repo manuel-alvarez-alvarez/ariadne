@@ -178,8 +178,7 @@ export function SessionsPage() {
   const showHost = useRowsShowHost()
   const goalsById = byHostId(goals.rows)
   const tasksById = byHostId(tasks.rows)
-  // The sessions that run on a selected host, by where each runs; a session
-  // the app cannot place shows only while every host is selected.
+  // The sessions that run on a selected host, by where each runs.
   const runHostOf = useRunHostResolver()
   const sessions = {
     ...read,
@@ -190,9 +189,7 @@ export function SessionsPage() {
         row.executionHost,
         task?.execution_context?.execution_owner,
       )
-      return selection.all || (runHost !== null && selection.selected.has(runHost))
-        ? [{ ...row, runHost: runHost ?? row.host }]
-        : []
+      return selection.selected.has(runHost) ? [{ ...row, runHost }] : []
     }),
   }
 

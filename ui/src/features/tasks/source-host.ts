@@ -89,14 +89,13 @@ export function withoutWorkerCopies<T extends HostRow<TaskDto>>(
 /**
  * Where a task or session runs, as one of the app's hosts: `read` is the host
  * that listed it, `name` the host the listing daemon names, and `owner` the
- * daemon id of its execution owner, when it has one. A row whose host the app
- * cannot tell is null, and shows only while every host is selected.
+ * daemon id of its execution owner, when it has one.
  */
 export function useRunHostResolver(): (
   read: Host,
   name: string | null | undefined,
   owner?: string | null,
-) => Host | null {
+) => Host {
   const { hosts } = useHosts()
   const identities = useDaemonIdentities(true)
   const named = hosts.filter((host) => host.name !== LOCAL_HOST && host.url !== null)

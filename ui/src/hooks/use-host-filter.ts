@@ -23,8 +23,6 @@ interface HostSelection {
    * another host.
    */
   scope: Host[]
-  /** The selection is every host: a row whose run host the app cannot tell shows too. */
-  all: boolean
   /** The names of the listed hosts: the hosts whose tasks and sessions a screen shows. */
   selected: ReadonlySet<Host>
   /** Every listed host the selection means; a saved pick that is not listed means All. */
@@ -62,7 +60,6 @@ export function useHostSelection(): HostSelection {
     isPending,
     read,
     scope,
-    all: picked === undefined,
     selected,
     listed,
     absent: listed.filter((host) => !read.includes(host.name)),

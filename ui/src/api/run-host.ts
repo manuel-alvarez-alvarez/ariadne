@@ -16,28 +16,29 @@ export function addressKey(url: string): string {
 }
 
 /**
- * The host a task or session runs on, as the app names it: the one of the
- * app's hosts the row is on, or null when the app cannot tell.
+ * The host a task or session runs on, as the app names it.
  *
  * A daemon names the run host of a row it lists in `host`: `local` is the
  * daemon itself, any other name is one of its own hosts. Read from `local`,
  * that name is the app's. Read from a named host, `local` is that host, and
  * any other name is that daemon's: it is the app's host that holds the
  * daemon id of the row's execution owner, else the one the daemon lists at
- * the address the app calls.
+ * the address the app calls. A name that neither finds is taken as this
+ * machine: the app reaches each named host at the address a daemon lists for
+ * it, and the daemon reaches this machine at an address the app does not call.
  */
 export function resolveRunHost(
   context: RunHostContext,
   readHost: Host,
   name: string | null | undefined,
   owner?: string | null,
-): Host | null {
+): Host {
   if (!name || name === LOCAL_HOST) return readHost
   if (readHost === LOCAL_HOST) return name
   const byOwner = owner ? context.owners.get(owner) : undefined
   if (byOwner) return byOwner
   const endpoint = context.listings.get(readHost)?.get(name)
-  return (endpoint ? context.addresses.get(addressKey(endpoint)) : undefined) ?? null
+  return (endpoint ? context.addresses.get(addressKey(endpoint)) : undefined) ?? LOCAL_HOST
 }
 
 /** A row and the name its daemon gives the host it runs on. */

@@ -36,7 +36,8 @@ it("resolves work that a remote daemon runs on this machine by its execution own
   expect(resolveRunHost(CONTEXT, "box", "mac", "mac-id")).toBe("local")
 })
 
-it("gives no host for a name the app cannot resolve", () => {
-  expect(resolveRunHost(CONTEXT, "box", "elsewhere")).toBeNull()
-  expect(resolveRunHost(CONTEXT, "box", "unlisted")).toBeNull()
+it("takes a name the app cannot resolve for this machine", () => {
+  expect(resolveRunHost(CONTEXT, "box", "elsewhere")).toBe("local")
+  expect(resolveRunHost(CONTEXT, "box", "unlisted")).toBe("local")
+  expect(resolveRunHost(CONTEXT, "box", "mac", "unknown-id")).toBe("local")
 })
