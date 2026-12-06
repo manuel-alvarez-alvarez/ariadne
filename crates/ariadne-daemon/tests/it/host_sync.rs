@@ -1767,6 +1767,115 @@ async fn incompatible_skill_api_reports_upgrade_and_recovers() {
     assert!(skill_on(&far, "bundle").await.is_some());
 }
 
+/// A far daemon that records each request as `METHOD path` and answers
+/// a skill document reset with `refuse`, when given.
+async fn recording_far(refuse: Option<StatusCode>) -> (Harness, Arc<Mutex<Vec<String>>>, String) {
+    let far = harness().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let router = far.router.clone().layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let log = log.clone();
+            async move {
+                let what = format!("{} {}", request.method(), request.uri().path());
+                log.lock().unwrap().push(what.clone());
+                if let Some(status) = refuse
+                    && what == "POST /v1/skills/coding/document/reset"
+                {
+                    return status.into_response();
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (far, seen, endpoint)
+}
+
+async fn edit_coding_on_far(far: &Harness) {
+    let _: SkillDto = far
+        .json(
+            put_json(
+                "/v1/skills/coding",
+                json!({"document": "---\nname: coding\ndescription: host edit\n---\n"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+}
+
+/// A built-in skill at its default resets the host's document, so the host
+/// reports it as default again, and drift of that document is repaired.
+#[tokio::test]
+async fn a_default_built_in_skill_resets_the_host_document() {
+    let (far, seen, endpoint) = recording_far(None).await;
+    edit_coding_on_far(&far).await;
+    assert!(!skill_on(&far, "coding").await.unwrap().document_is_default);
+    let (local, _dir) = local_with_host(&endpoint).await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the default document on the host", || async {
+        skill_on(&far, "coding").await.unwrap().document_is_default
+    })
+    .await;
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|what| what == "POST /v1/skills/coding/document/reset")
+    );
+    local.state.hosts.shutdown().await;
+}
+
+/// A host that refuses the reset takes the document and files by `PUT`.
+#[tokio::test]
+async fn a_refused_skill_reset_falls_back_to_the_document_push() {
+    for refuse in [StatusCode::NOT_FOUND, StatusCode::CONFLICT] {
+        let (far, _seen, endpoint) = recording_far(Some(refuse)).await;
+        edit_coding_on_far(&far).await;
+        let (local, _dir) = local_with_host(&endpoint).await;
+        local.state.hosts.start();
+        let here = skill_on(&local, "coding").await.unwrap();
+        eventually(TIMEOUT, "the document on the host", || async {
+            skill_on(&far, "coding").await.unwrap().document == here.document
+        })
+        .await;
+        local.state.hosts.shutdown().await;
+    }
+}
+
+/// An edited built-in skill goes with its document, not as a reset.
+#[tokio::test]
+async fn an_edited_built_in_skill_pushes_its_document() {
+    let (far, seen, endpoint) = recording_far(None).await;
+    let (local, _dir) = local_with_host(&endpoint).await;
+    let _: SkillDto = local
+        .json(
+            put_json(
+                "/v1/skills/coding",
+                json!({"document": "---\nname: coding\ndescription: local edit\n---\n"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    eventually(TIMEOUT, "the edit on the host", || async {
+        skill_on(&far, "coding").await.unwrap().summary == "local edit"
+    })
+    .await;
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|what| what == "POST /v1/skills/coding/document/reset")
+    );
+    local.state.hosts.shutdown().await;
+}
+
 /// A dashboard document named `name` whose title is `title`.
 fn dashboard_document(name: &str, title: &str) -> serde_json::Value {
     json!({"kind": "Dashboard", "metadata": {"name": name}, "spec": {"title": title}})
@@ -3158,7 +3267,25 @@ async fn a_host_without_the_digest_gets_the_full_push() {
 
 #[tokio::test]
 async fn an_unknown_digest_format_falls_back_to_the_full_push() {
-    let (far, spy, local, _dir) = spied(Digest::Format(2), RUNS_OUT / 10).await;
+    let (far, spy, local, _dir) = spied(Digest::Format(3), RUNS_OUT / 10).await;
+    for h in [&far, &local] {
+        create_workflow(h, "same-flow", "same").await;
+    }
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(spy.count("PUT /v1/workflows/same-flow"), 1);
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A host of the previous revision hashes a default skill by its document, so its
+/// format 1 digest is not compared with this one.
+#[tokio::test]
+async fn a_previous_digest_format_falls_back_to_the_full_push() {
+    let (far, spy, local, _dir) = spied(Digest::Format(1), RUNS_OUT / 10).await;
     for h in [&far, &local] {
         create_workflow(h, "same-flow", "same").await;
     }
@@ -3599,7 +3726,7 @@ async fn the_digest_covers_each_synced_item_and_answers_304_unchanged() {
     let (status, headers, body) = raw(&far, "/v1/sync/digest", &[]).await;
     assert_eq!(status, StatusCode::OK);
     let digest: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(digest["format"], 1);
+    assert_eq!(digest["format"], 2);
     let whole = digest["digest"].as_str().unwrap();
     assert_eq!(whole.len(), 64);
     assert_eq!(headers["etag"], format!("\"{whole}\""));

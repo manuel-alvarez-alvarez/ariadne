@@ -19,7 +19,7 @@ use crate::http::convert::{
 };
 
 /// The format of the digests this daemon answers and knows.
-pub(crate) const FORMAT: u32 = 1;
+pub(crate) const FORMAT: u32 = 2;
 
 /// `value` as JSON with sorted object keys and no white space.
 fn canonical(value: &Value, out: &mut String) {
@@ -84,7 +84,9 @@ pub(crate) fn answer(items: BTreeMap<String, String>) -> SyncDigestDto {
     }
 }
 
-pub(crate) fn skill(document: &str, files: &[SkillFile]) -> String {
+/// A shipped skill at its default is digested as that plus its files, so a
+/// reset agrees with the host whatever version its default is.
+pub(crate) fn skill(skill: &ariadne_api::skills::SkillDto, files: &[SkillFile]) -> String {
     let mut files: Vec<Value> = files
         .iter()
         .map(|file| {
@@ -96,7 +98,11 @@ pub(crate) fn skill(document: &str, files: &[SkillFile]) -> String {
         })
         .collect();
     files.sort_by_key(|file| file["path"].as_str().unwrap_or_default().to_string());
-    of(&json!({"document": document, "files": files}))
+    if skill.builtin && skill.document_is_default {
+        of(&json!({"default": true, "files": files}))
+    } else {
+        of(&json!({"document": skill.document, "files": files}))
+    }
 }
 
 pub(crate) fn workflow(document: &str) -> String {
@@ -252,7 +258,7 @@ pub(crate) async fn host_digest(cfg: &Config, store: &Store) -> Result<SyncDiges
         };
         // A skill whose files cannot be read has no key: its source pushes it.
         if let Ok(files) = files {
-            items.insert(format!("skill:{}", dto.name), skill(&dto.document, &files));
+            items.insert(format!("skill:{}", dto.name), skill(&dto, &files));
         }
     }
     for row in store.list_workflows().await.map_err(local)? {

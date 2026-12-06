@@ -227,7 +227,10 @@ picker, the Hosts screen and one stream per host — is spec
     `in_sync` with empty lists, no skipped permission and null times. A
     configured host starts `pending`.
 23. When a host becomes `ready`, the daemon pushes, in order: every skill
-    (`PUT /v1/skills/{name}`, else `POST /v1/skills` on a 404), every workflow
+    (`PUT /v1/skills/{name}`, else `POST /v1/skills` on a 404; a built-in
+    skill at its shipped default instead takes `POST /v1/skills/{name}/document/reset`,
+    then `PUT` of its supporting files with no document, and a 404 or 409 on the
+    reset falls back to the document push), every workflow
     (the same with the workflow routes), the repositories (rule 26), every
     learned permission (rule 27), the model ranks and disabled models
     (rule 120), every dashboard (rule 121), the tunnel switch (rule 123),
@@ -1490,6 +1493,11 @@ picker, the Hosts screen and one stream per host — is spec
   `::host_edit_patches_only_the_given_fields_and_null_clears`,
   `::host_rm_deletes_the_host_and_prints_its_name`.
 - Rule 61: `ui/scripts/host-events.test.mjs::closes a deleted host stream and removes its cache only from local events`.
+- A default built-in skill resets the host document
+  (`host_sync.rs::a_default_built_in_skill_resets_the_host_document`); a refused
+  reset falls back to the document push
+  (`host_sync.rs::a_refused_skill_reset_falls_back_to_the_document_push`); an edited
+  built-in pushes its document (`host_sync.rs::an_edited_built_in_skill_pushes_its_document`).
 - An incompatible skill API reports the upgrade and recovers: `host_sync.rs::incompatible_skill_api_reports_upgrade_and_recovers`.
 
 - Hosts keep file order and an unknown key is refused by name

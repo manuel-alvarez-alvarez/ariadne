@@ -311,13 +311,15 @@ changes them, toward a host that has the part:
 
 #### Digest and drift repair
 
-32. `GET /v1/sync/digest` on the host answers `SyncDigestDto`: `format` (1),
+32. `GET /v1/sync/digest` on the host answers `SyncDigestDto`: `format` (2; a host answering another format gets the full push),
     `digest`, and `items`, a map from an item key to a digest. The answer has
     `ETag` set to `digest`. A request with `If-None-Match` equal to `digest`
     gets `304` with no body. The OpenAPI document carries the route.
 33. The item keys and what each digest covers:
     - `skill:<name>`: the document and each supporting file (path, bytes,
-      executable bit), as a skill push sends them (037 rule 43);
+      executable bit), as a skill push sends them (037 rule 43); a built-in
+      skill at its shipped default digests as default plus its files, so a host
+      copy that is not default drifts and a reset repairs it (037 rule 23);
     - `workflow:<name>`: the document;
     - `repository:<host repository id>`: `default_workflow`, `description`,
       `permission_mode`, `base_branch`, `forge.enabled`, `forge.webhook_enabled`
@@ -563,7 +565,7 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
 ### Part B
 
 - Rules 23 and 40: `host_sync.rs::a_host_without_the_digest_gets_the_full_push`,
-  `::an_unknown_digest_format_falls_back_to_the_full_push` and
+  `::an_unknown_digest_format_falls_back_to_the_full_push`, `::a_previous_digest_format_falls_back_to_the_full_push` and
   `::the_full_push_sends_the_settings_in_the_stated_order`.
 - Rule 24: `host_sync.rs::calls_to_a_host_reuse_one_connection`. Every other
   test of the file runs part B on a host with no link stream and no fleet
@@ -601,6 +603,8 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
   `::a_failed_repository_push_waits_for_its_retry` and
   `::a_refused_repository_holds_back_no_repair_of_another`.
 - Rule 38: `host_sync.rs::matching_digests_are_in_sync`.
+- Rule 33, a default built-in skill digests as default, so a non-default host copy is repaired:
+  `host_sync.rs::a_default_built_in_skill_resets_the_host_document`.
 - Rule 39: `portable_config.rs` and `host_sync.rs` keep the tests of
   `pending_restart`: the read of `GET /v1/config/sync` with each digest
   read is in `Pusher::drift_pushes`.
