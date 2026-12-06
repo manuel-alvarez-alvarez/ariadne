@@ -27,7 +27,13 @@ import { readViewState, updateViewState } from "../console/console-view-state"
 type Stop = "reader scroll up" | "open" | "close" | "reveal" | "select"
 
 /** The causes that start the follow again (rules 96d, 96f and 96g). */
-type Resume = "reader scroll to the end" | "jump to latest" | "end key" | "send" | "too short"
+type Resume =
+  | "reader scroll to the end"
+  | "jump to latest"
+  | "end key"
+  | "send"
+  | "answer"
+  | "too short"
 
 /** The blocks that hold a place, and the attribute that names each. */
 const KEYED_ATTRIBUTES = [
@@ -40,6 +46,12 @@ const KEYED_ATTRIBUTES = [
 ] as const
 
 const KEYED = KEYED_ATTRIBUTES.map((name) => `[${name}]`).join(",")
+
+/** A question or a permission: a card that shrinks or goes when it gets an answer. */
+const REQUEST = '[data-item^="question:"],[data-item^="permission:"]'
+
+/** The elements that use the arrow keys themselves: a key in them does not scroll the box. */
+const OWN_KEYS = "input, textarea, select, [contenteditable], [data-form-question]"
 
 /** A scroll down that ends this near the end, in CSS pixels, starts the follow (rule 96d). */
 const END_PX = 2
@@ -71,6 +83,16 @@ const SCROLL_KEYS: Record<string, boolean> = {
 
 /** What the pane draws: `Jump to latest` while the view does not follow, and its mark. */
 type ScrollState = { following: boolean; newOutput: boolean }
+
+/** How a reveal shows its block. */
+type Reveal = {
+  /** Show the block by the least move. */
+  near?: boolean
+  /** How far under the top of the block the part to show starts, in a box of this height. */
+  into?: (node: Element, view: number) => number
+  /** Called with the block once it is drawn. */
+  shown?: (node: Element) => void
+}
 
 type Anchor = {
   /** The block at the top edge, while it is drawn. */
@@ -112,6 +134,15 @@ function firstUnder(children: HTMLCollection, line: number): Element | null {
   return found
 }
 
+/** The first block after `node` in the rows, or its first block with a key. */
+function blockAfter(node: Element, rows: Element): Element | null {
+  for (let at: Element | null = node; at && at !== rows; at = at.parentElement)
+    for (let next = at.nextElementSibling; next; next = next.nextElementSibling)
+      if (next.getBoundingClientRect().height > 0)
+        return next.matches(KEYED) ? next : (next.querySelector(KEYED) ?? next)
+  return null
+}
+
 export class TranscriptScroll {
   private key: string
   private box: HTMLElement | null = null
@@ -131,7 +162,7 @@ export class TranscriptScroll {
   /** The hold is of a close: where the rows are too short to hold the head, the view follows. */
   private closing = false
   /** A block to show once it is drawn. */
-  private revealing: { key: string; near: boolean; shown?: (node: Element) => void } | null = null
+  private revealing: ({ key: string; near: boolean } & Pick<Reveal, "into" | "shown">) | null = null
   /** A press of the reader in the box, from its start, and whether the box moved under it. */
   private press: { x: number; y: number; scrolled: boolean } | null = null
   /**
@@ -240,14 +271,15 @@ export class TranscriptScroll {
   }
 
   /**
-   * Show a block by its key near the top of the view, or with `near` by the
-   * least move. A block not drawn yet shows once it is drawn, and `shown` is
-   * called with it. A reveal stops the follow (rule 96b).
+   * Show a block by its key near the top of the view, or the part of it that
+   * `into` names, or with `near` by the least move. A block not drawn yet
+   * shows once it is drawn, and `shown` is called with it. A reveal stops the
+   * follow (rule 96b).
    */
-  reveal(key: string, options: { near?: boolean; shown?: (node: Element) => void } = {}) {
+  reveal(key: string, options: Reveal = {}) {
     this.closing = false
     this.stop("reveal")
-    this.revealing = { key, near: options.near ?? false, shown: options.shown }
+    this.revealing = { key, near: false, ...options }
     this.measure()
   }
 
@@ -310,7 +342,7 @@ export class TranscriptScroll {
   private keyDown = (event: KeyboardEvent) => {
     const up = event.key === " " ? event.shiftKey : SCROLL_KEYS[event.key]
     const target = event.target as Element
-    if (up === undefined || target.closest("input, textarea, select, [contenteditable]")) return
+    if (up === undefined || target.closest(OWN_KEYS)) return
     this.grant(up ? "up" : "down")
     if (up) this.leaveUp()
   }
@@ -547,6 +579,10 @@ export class TranscriptScroll {
       parent = child
       child = firstUnder(parent.children, line)
     }
+    // A request card at the top edge shrinks or goes on its answer: the block
+    // under it, which the reader reads on, holds the place.
+    const card = found?.closest(REQUEST)
+    if (card && rows.contains(card)) found = blockAfter(card, rows) ?? found
     this.anchor = found ? this.anchorAt(found) : null
     this.rest = box.scrollTop
   }
@@ -570,9 +606,17 @@ export class TranscriptScroll {
     const node = find(rows, revealing.key)
     if (!node) return
     this.revealing = null
-    const offset = revealing.near ? this.nearOffset(node) : SHOWN_AT_PX
+    const into = revealing.into?.(node, this.box?.clientHeight ?? 0) ?? 0
+    const offset = revealing.near ? this.nearOffset(node) : SHOWN_AT_PX - into
     this.anchor = { node, offset, key: revealing.key, keyOffset: offset }
     revealing.shown?.(node)
+    // A part under the top of a block: move there now, and hold the block at
+    // the top edge as after a scroll of the reader, so a card that folds on
+    // its answer does not make the view jump.
+    if (into > 0 && this.box && this.box.clientHeight > 0) {
+      this.holdAnchor()
+      this.pick()
+    }
     this.keep()
   }
 

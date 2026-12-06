@@ -160,6 +160,33 @@ function inTranscript(target: Element): boolean {
   return target.matches("[aria-expanded]") && target.closest('[role="log"]') !== null
 }
 
+/** The options of a question: the rows of its form and its field, or its numbered choices. */
+const QUESTION_OPTIONS = '[data-choice], input, ol[aria-label="Choices"] > li'
+
+/** From the first option of a question to its last, or the whole of `item` with none. */
+function optionsRect(item: Element): DOMRect {
+  const options = item.querySelectorAll(QUESTION_OPTIONS)
+  const first = (options[0] ?? item).getBoundingClientRect()
+  const last = (options[options.length - 1] ?? item).getBoundingClientRect()
+  return new DOMRect(first.left, first.top, first.width, last.bottom - first.top)
+}
+
+/** True where `shown` pixels of options `height` tall put a question in a box `view` tall in view. */
+function optionsShow(shown: number, height: number, view: number): boolean {
+  return shown >= Math.min(height, view) / 2 - 1
+}
+
+/**
+ * Where a reveal of a question starts, under the top of its message: at the
+ * top, or at its first option where the top would leave the options out of view.
+ */
+function intoOptions(item: Element, view: number): number {
+  const options = optionsRect(item)
+  const start = options.top - item.getBoundingClientRect().top
+  const shown = Math.min(options.height, view - start)
+  return optionsShow(shown, options.height, view) ? 0 : start
+}
+
 const IDLE: PageLoad = { state: "idle" }
 
 const NO_PLANS: readonly Plan[] = []
@@ -957,6 +984,8 @@ function TrajectoryPane({
     // Kept with the session, so a pane mounted again holds it too.
     const owner = keyRef.current
     updateViewState(owner, { answering: { permission, option: optionId } })
+    // An answer goes back to the end, also after a reveal stopped the follow.
+    shownScroll().follow("answer")
     post(optionId).catch((error) => {
       if (readViewState(owner).answering?.permission === permission)
         updateViewState(owner, { answering: null })
@@ -969,14 +998,19 @@ function TrajectoryPane({
     return root.current?.querySelector<HTMLElement>('[role="log"][data-active]') ?? null
   }
 
-  /** Where a request is drawn in the tab that shows: the box, and its call or its message. */
+  /**
+   * Where a request is drawn in the tab that shows: the box, and the call of
+   * a permission, or the options of a question from the first to the last.
+   */
   function placeOf(request: RequestKey) {
     const box = shownBox()
     const item = box?.querySelector(`[data-item="${CSS.escape(requestItem(request))}"]`)
     if (!box || !item) return undefined
-    const target =
-      request.kind === "permission" ? (item.querySelector("[data-request-call]") ?? item) : item
-    return { item, at: target.getBoundingClientRect(), view: box.getBoundingClientRect() }
+    if (request.kind === "permission") {
+      const call = item.querySelector("[data-request-call]") ?? item
+      return { item, at: call.getBoundingClientRect(), view: box.getBoundingClientRect() }
+    }
+    return { item, at: optionsRect(item), view: box.getBoundingClientRect() }
   }
 
   /**
@@ -1018,21 +1052,26 @@ function TrajectoryPane({
   /**
    * Whether a request is in view of the tab that shows: for a permission, its
    * call, whole, or a part of it where the call is taller than the box; for a
-   * question, any part of its message.
+   * question, at least half of its options, or half of the box where they
+   * are taller than it.
    */
   function inView(request: RequestKey): boolean {
     const place = placeOf(request)
     if (!place) return false
     const { at, view } = place
-    if (request.kind === "question" || tallCall(request))
-      return at.bottom > view.top && at.top < view.bottom
+    if (request.kind === "question") {
+      const shown = Math.min(at.bottom, view.bottom) - Math.max(at.top, view.top)
+      return optionsShow(shown, at.height, view.height)
+    }
+    if (tallCall(request)) return at.bottom > view.top && at.top < view.bottom
     return at.top >= view.top - 1 && at.bottom <= view.bottom + 1
   }
 
   /**
    * Show a request in the tab of its call, near the top of the box: the call
    * of a permission, so its picked option shows under it, else the message
-   * of a question.
+   * of a question, or its options where the message would leave them out of
+   * view.
    */
   function reveal(request: RequestKey) {
     // The call of a permission is in the fold of its closed run: showing it opens the run.
@@ -1043,17 +1082,18 @@ function TrajectoryPane({
       request.kind === "permission"
         ? `data-request-call=${request.id}`
         : `data-item=${requestItem(request)}`
+    const how = request.kind === "question" ? { into: intoOptions } : {}
     const lane = laneOfRequest(request)
     if (lane === null) {
       if (call) openFoldsOf(call.id, false)
-      showMain(() => scroll.reveal(target))
+      showMain(() => scroll.reveal(target, how))
       return
     }
     const subagent =
       lanes.find((one) => one.subagent_id === lane) ??
       state.subagents.find((one) => one.subagent_id === lane)
     if (!subagent) {
-      showMain(() => scroll.reveal(target))
+      showMain(() => scroll.reveal(target, how))
       return
     }
     setLanes((now) =>
@@ -1067,7 +1107,7 @@ function TrajectoryPane({
         laneReveal.current(call.id, false)
         laneOpen.current = null
       }
-      laneScroll(lane).reveal(target)
+      laneScroll(lane).reveal(target, how)
     })
   }
 
@@ -1468,6 +1508,7 @@ function TrajectoryPane({
     questions,
     select: setChosen,
     choose,
+    answered: () => shownScroll().follow("answer"),
   }
 
   // The live request out of view of the tab that shows has a waiting row: on

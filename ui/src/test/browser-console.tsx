@@ -11,7 +11,7 @@ import { useState } from "react"
 import { MemoryRouter } from "react-router-dom"
 import { expect } from "vitest"
 import { commands, userEvent } from "vitest/browser"
-import type { StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
+import type { QuestionDto, StepDto, TrajectorySnapshotDto, TurnDto } from "@/api"
 import { DockedPane, PaneBody, PaneHeader, PaneTitle } from "@/components/ui/docked-pane"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { consoleViewKey, updateViewState } from "@/features/sessions/console/console-view-state"
@@ -57,6 +57,8 @@ export type Replies = {
   lanes: Record<string, TrajectorySnapshotDto>
   /** Each post the console made, with its path and its body. */
   posts: { path: string; body: unknown }[]
+  /** The open questions that `GET /questions` lists. */
+  questions: QuestionDto[]
 }
 
 export function stubDaemon(): Replies {
@@ -68,6 +70,7 @@ export function stubDaemon(): Replies {
     held: {},
     lanes: {},
     posts: [],
+    questions: [],
   }
   stubEventSource()
   daemonFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -106,7 +109,7 @@ export function stubDaemon(): Replies {
       const page = replies.older.shift()
       return page ? Response.json(page) : new Response(null, { status: 404 })
     }
-    if (path === "/questions") return Response.json([])
+    if (path === "/questions") return Response.json(replies.questions)
     return new Response(null, { status: 204 })
   })
   return replies

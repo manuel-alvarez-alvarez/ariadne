@@ -1967,13 +1967,19 @@ history and the `?` overlay (rules 120 to 124).
     waiting row over the bottom of the transcript region shows `◇ permission
     waiting` or `◇ question waiting`. It checks again on each drawing, each
     scroll and each change of the rows. A click on the row opens the tab of
-    the request, brings it into view, and answers nothing. A tab that is
+    the request, brings it into view, and answers nothing. A question whose
+    message would leave its options out of view shows from its first option. A tab that is
     still to read its lane shows the request once the lane is drawn: the
     place the tab kept goes back first, and the request then shows over it. A permission is in
     view where the row of its call is whole in the transcript box. A call
     taller than the box can never be whole in it: it is in view where a part
-    of it is. A question is in view where a part of its message is
+    of it is. A question is in view where at least half of its options
+    show, or half of the box where its options are taller than the box. Its
+    options are the rows of its form and its own-answer field, or its
+    numbered choices. A form whose head alone shows is not in view
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
+    `ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::shows the waiting button while most options of a question are out of view, also with the head of its form in view`,
+    `::shows the options of a question with a long message on a click on the waiting button`,
     `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`,
     `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`,
     `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::opens the tab of a subagent's permission from the waiting row, and shows its call once the tab has loaded`).
@@ -2286,15 +2292,25 @@ history and the `?` overlay (rules 120 to 124).
     either direction after they end. A plain click and a tap on the text
     grant nothing. A native touch scroll cancels the pointer of its touch
     before the box moves, so the touch itself, not its pointer, holds the
-    gesture
-    (`ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::keeps the follow when the box moves with no input of the reader`,
+    gesture. A key inside a question form is the form's: an arrow key there
+    moves the focus between its rows, and does not stop the follow. A focus
+    change inside the form does not scroll the transcript
+    (`ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::keeps the follow on an arrow key inside a question form`,
+    `::does not scroll the transcript on a focus change inside a question form`,
+    `::keeps the follow on a focus change inside a question form`,
+    `ui/src/features/sessions/trajectory/transcript-follow.browser.test.tsx::keeps the follow when the box moves with no input of the reader`,
     `::keeps the follow when the box moves up by itself just after a click on the text`,
     `::keeps the follow when a row takes the focus by itself just after a wheel turn down at the end`,
     `::keeps the follow when a row takes the focus by itself just after a tap on the text`).
 96d. Resume follow. Only these causes start the follow again: a scroll down
     by the reader that comes within 2 CSS pixels of the end, `Jump to
-    latest`, the End key (rules 120 and 121), and a send of a prompt (rule
-    96f). The end that counts is the end of the rows as the last change of
+    latest`, the End key (rules 120 and 121), a send of a prompt (rule
+    96f), and an answer of the reader to a question or a permission. An
+    answer follows also where a click on an option of a permission out of
+    view stopped the follow (rule 89e)
+    (`ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::follows the end again on an answer to a question`,
+    `::follows the end again on an answer to a permission, also after a click on its option out of view stopped the follow`).
+    The end that counts is the end of the rows as the last change of
     the rows left them: rows that grow in the same frame as the reader's
     scroll do not keep the view held, and a scroll to where the end was
     before new output is not at the end. No timer, no new output and no move
@@ -2313,8 +2329,14 @@ history and the `?` overlay (rules 120 to 124).
     shrinks, older turns that load, and a change of the view height. The
     macOS webview (WKWebView) has no CSS scroll anchoring, so the module
     holds the block in script, on each change of the rows and each resize,
-    and the box sets `overflow-anchor: none`
-    (`ui/src/features/sessions/trajectory/transcript-hold.browser.test.tsx::holds the block at the top while output arrives below and a turn above grows and shrinks`,
+    and the box sets `overflow-anchor: none`. A question or a permission
+    folds or goes when it gets an answer, so where its card crosses the top
+    edge, the block under the card holds its offset. A card under the top
+    edge that folds or goes moves no block above it
+    (`ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::holds the view when a question card above folds as it gets an answer`,
+    `::holds the view when a permission card at the top edge goes as it gets an answer`,
+    `::holds the block at the top when a card under it folds or goes as it gets an answer`,
+    `ui/src/features/sessions/trajectory/transcript-hold.browser.test.tsx::holds the block at the top while output arrives below and a turn above grows and shrinks`,
     `::holds the block at the top while a block above shrinks and one under grows by as much`,
     `::holds the block at the top when the view height changes`,
     `::loads a page of older turns once the reader's scroll comes within one view height of the top, and holds the top block as it arrives`).
@@ -2343,8 +2365,12 @@ history and the `?` overlay (rules 120 to 124).
     lane, main or a subagent's, also where it grows no row. Measured pixels
     give no mark. A late read of
     old detail gives no mark, such as a step detail, Raw or a page of older
-    turns. A click on `Jump to latest` starts the follow and clears the mark
-    (`ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`,
+    turns. A click on `Jump to latest` starts the follow and clears the mark.
+    The rows end with room for `Jump to latest` and the waiting row of rule
+    89d, so at the end neither button covers the last option of a card
+    (`ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::puts no Jump to latest button over the last option of a permission at the end`,
+    `::puts no waiting button over the last option of a permission at the end`,
+    `ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`,
     `::gives no New output mark for a late read of a step detail or a page of older turns`,
     `ui/src/features/sessions/trajectory/console-tabs.browser.test.tsx::marks New output in a held subagent tab when the agent writes in its lane, and follows again on a click`).
 96i. Selection. A pointer drag of more than 4 CSS pixels that selects text
