@@ -311,7 +311,7 @@ changes them, toward a host that has the part:
 
 #### Digest and drift repair
 
-32. `GET /v1/sync/digest` on the host answers `SyncDigestDto`: `format` (1),
+32. `GET /v1/sync/digest` on the host answers `SyncDigestDto`: `format` (2; a host answering another format gets the full push),
     `digest`, and `items`, a map from an item key to a digest. The answer has
     `ETag` set to `digest`. A request with `If-None-Match` equal to `digest`
     gets `304` with no body. The OpenAPI document carries the route.
@@ -565,7 +565,7 @@ Every test of the three parts is built. No `(unbuilt)` mark is left.
 ### Part B
 
 - Rules 23 and 40: `host_sync.rs::a_host_without_the_digest_gets_the_full_push`,
-  `::an_unknown_digest_format_falls_back_to_the_full_push` and
+  `::an_unknown_digest_format_falls_back_to_the_full_push`, `::a_previous_digest_format_falls_back_to_the_full_push` and
   `::the_full_push_sends_the_settings_in_the_stated_order`.
 - Rule 24: `host_sync.rs::calls_to_a_host_reuse_one_connection`. Every other
   test of the file runs part B on a host with no link stream and no fleet

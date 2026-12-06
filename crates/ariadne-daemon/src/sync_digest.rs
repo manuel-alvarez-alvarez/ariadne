@@ -19,7 +19,7 @@ use crate::http::convert::{
 };
 
 /// The format of the digests this daemon answers and knows.
-pub(crate) const FORMAT: u32 = 1;
+pub(crate) const FORMAT: u32 = 2;
 
 /// `value` as JSON with sorted object keys and no white space.
 fn canonical(value: &Value, out: &mut String) {

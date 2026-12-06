@@ -3267,7 +3267,25 @@ async fn a_host_without_the_digest_gets_the_full_push() {
 
 #[tokio::test]
 async fn an_unknown_digest_format_falls_back_to_the_full_push() {
-    let (far, spy, local, _dir) = spied(Digest::Format(2), RUNS_OUT / 10).await;
+    let (far, spy, local, _dir) = spied(Digest::Format(3), RUNS_OUT / 10).await;
+    for h in [&far, &local] {
+        create_workflow(h, "same-flow", "same").await;
+    }
+    local.state.hosts.start();
+    until_in_sync(&local).await;
+    assert_eq!(spy.count("PUT /v1/workflows/same-flow"), 1);
+    assert_quiet(async || {
+        assert_eq!(spy.count("GET /v1/sync/digest"), 1);
+    })
+    .await;
+    local.state.hosts.shutdown().await;
+}
+
+/// A host of the previous revision hashes a default skill by its document, so its
+/// format 1 digest is not compared with this one.
+#[tokio::test]
+async fn a_previous_digest_format_falls_back_to_the_full_push() {
+    let (far, spy, local, _dir) = spied(Digest::Format(1), RUNS_OUT / 10).await;
     for h in [&far, &local] {
         create_workflow(h, "same-flow", "same").await;
     }
