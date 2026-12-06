@@ -1231,6 +1231,7 @@ mod tests {
             created_at: None,
             ended_at: None,
             pull_request_id: None,
+            host: "local".into(),
         }
     }
 
@@ -1270,6 +1271,7 @@ mod tests {
             sessions,
             next_cursor: None,
             total,
+            unreachable_hosts: Vec::new(),
         })
         .into_response()
     }
@@ -1331,6 +1333,7 @@ mod tests {
                 sessions,
                 next_cursor: None,
                 total,
+                unreachable_hosts: Vec::new(),
             })
         }
         let app = Router::new().route("/v1/sessions", get(seated_sessions));

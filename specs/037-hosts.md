@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-05
+updated: 2026-12-06
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -836,6 +836,17 @@ picker, the Hosts screen and one stream per host — is spec
      Projections retain worker execution context, staffing IDs, usage, and acknowledged execution progress.
      They replace host aliases, repository IDs, and dependencies with source values.
      Session IDs use `far~TASK_ID~WORKER_SESSION_ID` at the source. Worker reads retain worker session IDs.
+     `GET /v1/sessions` with a `goal` or `task` filter adds the worker sessions of each far task in scope.
+     The source reads every session of the task from its worker, ended sessions included.
+     It applies its own filters to those rows, and sorts and pages them with its own rows.
+     `total` and the cursor cover the merged rows. A `pull_request` filter adds no far rows.
+     Each far row has the `far~` session ID, the source goal and task, and the host of the task.
+     `SessionDto` and the session list entry carry `host`. A session of this daemon has `local`.
+     A far session read, resume, kill, switch or event names the host of its task.
+     A worker that does not answer does not fail the list. The source keeps its own rows.
+     The source reads the hosts at the same time. Each host has `far_call` to send all its answers, bodies included.
+     A host that fails a read or passes that limit gives no rows.
+     `unreachable_hosts` of the page names each host that did not answer.
 106. Source task controls, worker history, and diffs resolve the worker by its persistent daemon ID.
      Worker history includes authoritative dependency failure and recovery audits.
      Session aliases route session controls, console reads, streams, input, and terminal connections to the worker.
@@ -1083,6 +1094,11 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 103 revisions and cycles: `far_tasks::source_references::source_draft_edits_advance_worker_revision_and_reject_dependency_cycles`.
 - Rule 104: `far_tasks::source_references::dependency_failure_and_retry_preserve_one_authoritative_worker_draft`.
 - Rules 105, 106, and 110: `far_tasks::source_references::source_sessions_history_diffs_and_usage_resolve_the_worker_identity`.
+- Rule 105 session list: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`.
+- Rule 105 far session host: `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
+- Rule 105 paging: `far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`.
+- Rule 105 unreachable worker: `far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`.
+- Rule 105 stalled worker: `far_tasks::source_references::a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its_host`.
 - Rule 106 endpoint changes: `far_tasks::source_references::an_endpoint_change_preserves_the_worker_identity_and_task_reference`.
 - Rule 106 ownership: `far_tasks::source_references::changing_the_host_endpoint_cannot_replace_the_recorded_execution_owner`.
 - Rule 106 explicit move: `task_moves::a_far_task_moves_to_another_far_host`.

@@ -2655,7 +2655,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Ariadne sessions, newest activity first. */
+        /**
+         * List Ariadne sessions, newest activity first. A goal or task filter
+         *     adds the worker sessions of its far tasks, under their `far~` ids (037).
+         */
         get: operations["sessions_list"];
         put?: never;
         post?: never;
@@ -6018,6 +6021,12 @@ export interface components {
             effort?: string | null;
             ended_at?: string | null;
             goal_id?: string | null;
+            /**
+             * @description The host the session runs on: `local` for this daemon, else the name
+             *     of the host (`GET /v1/hosts`) that runs the far task of the session.
+             * @example local
+             */
+            host?: string;
             id: string;
             /** @description The ACP agent's own session id. */
             internal_session_id?: string | null;
@@ -6075,6 +6084,12 @@ export interface components {
             effort?: string | null;
             ended_at?: string | null;
             goal_id?: string | null;
+            /**
+             * @description The host the session runs on: `local` for this daemon, else the name
+             *     of the host (`GET /v1/hosts`) that runs the far task of the session.
+             * @example local
+             */
+            host?: string;
             /** @description Ariadne's session id. */
             id: string;
             /** @description The ACP agent's own session id. */
@@ -6106,6 +6121,11 @@ export interface components {
             sessions: components["schemas"]["SessionEntryDto"][];
             /** @description How many sessions the filters leave, over every page. */
             total: number;
+            /**
+             * @description The hosts that did not answer for their far tasks' sessions. The
+             *     page holds every other row; empty when each host answered.
+             */
+            unreachable_hosts?: string[];
         };
         /** @description The state of the session a trajectory belongs to. */
         SessionStateDto: {

@@ -911,6 +911,7 @@ mod tests {
             created_at: Some("2026-09-12T12:00:00Z".into()),
             ended_at: None,
             pull_request_id: None,
+            host: "local".into(),
         }
     }
 
@@ -919,6 +920,7 @@ mod tests {
             sessions: ids.iter().map(|id| entry(id)).collect(),
             next_cursor: next_cursor.map(str::to_string),
             total,
+            unreachable_hosts: Vec::new(),
         }
     }
 
@@ -995,6 +997,7 @@ mod tests {
             ],
             next_cursor: None,
             total: 4,
+            unreachable_hosts: Vec::new(),
         };
 
         narrow_statuses(&mut page, &[SessionStatus::Idle, SessionStatus::Exited]);
@@ -1157,6 +1160,7 @@ mod tests {
             sessions: vec![pr_session, entry("other-id")],
             next_cursor: None,
             total: 2,
+            unreachable_hosts: Vec::new(),
         };
         let pull: PullRequestDto = serde_json::from_value(serde_json::json!({
             "id": "01PR", "repository_id": "01R", "number": 42,

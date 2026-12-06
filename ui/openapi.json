@@ -4708,7 +4708,7 @@
         "tags": [
           "sessions"
         ],
-        "summary": "List Ariadne sessions, newest activity first.",
+        "summary": "List Ariadne sessions, newest activity first. A goal or task filter\nadds the worker sessions of its far tasks, under their `far~` ids (037).",
         "operationId": "list",
         "parameters": [
           {
@@ -13094,6 +13094,11 @@
               "null"
             ]
           },
+          "host": {
+            "type": "string",
+            "description": "The host the session runs on: `local` for this daemon, else the name\nof the host (`GET /v1/hosts`) that runs the far task of the session.",
+            "example": "local"
+          },
           "id": {
             "type": "string"
           },
@@ -13245,6 +13250,11 @@
               "null"
             ]
           },
+          "host": {
+            "type": "string",
+            "description": "The host the session runs on: `local` for this daemon, else the name\nof the host (`GET /v1/hosts`) that runs the far task of the session.",
+            "example": "local"
+          },
           "id": {
             "type": "string",
             "description": "Ariadne's session id."
@@ -13362,6 +13372,13 @@
             "type": "integer",
             "description": "How many sessions the filters leave, over every page.",
             "minimum": 0
+          },
+          "unreachable_hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hosts that did not answer for their far tasks' sessions. The\npage holds every other row; empty when each host answered."
           }
         }
       },

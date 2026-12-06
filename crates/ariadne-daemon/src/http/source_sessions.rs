@@ -1,15 +1,139 @@
 //! Route source session aliases to their worker without local session copies.
-use ariadne_api::sessions::SessionDto;
+use std::collections::{BTreeMap, BTreeSet};
+
+use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto};
 use ariadne_store::SourceTaskReference;
 use axum::extract::{FromRequestParts, Request};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, TryStreamExt};
 
 use super::{
     AppState,
     error::{ApiError, ApiResult},
 };
+
+/// How many far tasks of one host the listing reads at once.
+const LIST_READS: usize = 8;
+
+/// The worker rows of the far tasks of `goal`, or of `task` alone, under
+/// their `far~` ids (037), and the hosts that did not answer. The hosts are
+/// read at once. A host that fails a read, or does not finish all its reads
+/// within `far_call`, loses its own rows and no other.
+pub(super) async fn list(
+    state: &AppState,
+    goal: Option<&str>,
+    task: Option<&str>,
+) -> ApiResult<(Vec<SessionEntryDto>, Vec<String>)> {
+    let references = match (goal, task) {
+        (_, Some(task)) => state
+            .store
+            .source_task_reference(task)
+            .await?
+            .into_iter()
+            .filter(|reference| goal.is_none_or(|goal| reference.goal_id == goal))
+            .collect(),
+        (Some(goal), None) => state.store.goal_source_task_references(goal).await?,
+        (None, None) => Vec::new(),
+    };
+    let mut hosts: BTreeMap<String, Vec<SourceTaskReference>> = BTreeMap::new();
+    for reference in references {
+        hosts
+            .entry(reference.host.clone())
+            .or_default()
+            .push(reference);
+    }
+    let deadline = state.hosts.timeouts().far_call;
+    let reads = hosts.into_iter().map(|(host, references)| async move {
+        let read = tokio::time::timeout(deadline, host_rows(state, &host, references)).await;
+        let rows = match read {
+            Ok(Ok(rows)) => Some(rows),
+            Ok(Err(error)) => {
+                tracing::warn!(host, %error, "cannot list the sessions of far tasks");
+                None
+            }
+            Err(_) => {
+                tracing::warn!(host, "the sessions of far tasks did not arrive in time");
+                None
+            }
+        };
+        (host, rows)
+    });
+    let mut rows = Vec::new();
+    let mut unreachable = BTreeSet::new();
+    for (host, read) in futures_util::future::join_all(reads).await {
+        match read {
+            Some(read) => rows.extend(read),
+            None => {
+                unreachable.insert(host);
+            }
+        }
+    }
+    Ok((rows, unreachable.into_iter().collect()))
+}
+
+/// The rows of every far task of one host, at most [`LIST_READS`] reads at
+/// once. The first failed read ends the others.
+async fn host_rows(
+    state: &AppState,
+    host: &str,
+    references: Vec<SourceTaskReference>,
+) -> Result<Vec<SessionEntryDto>, String> {
+    let client =
+        super::tasks::far_client(state, host).map_err(|_| format!("host {host} is not ready"))?;
+    let tasks: Vec<Vec<SessionEntryDto>> = futures_util::stream::iter(references)
+        .map(|reference| {
+            let client = &client;
+            async move {
+                let entries = task_rows(client, &reference).await?;
+                Ok::<_, ariadne_client::ClientError>(
+                    entries
+                        .into_iter()
+                        .map(|mut entry| {
+                            entry.id = format!("far~{}~{}", reference.id, entry.id);
+                            entry.goal_id =
+                                (!reference.goal_id.is_empty()).then(|| reference.goal_id.clone());
+                            entry.task_id = Some(reference.id.clone());
+                            entry.host = reference.host.clone();
+                            entry
+                        })
+                        .collect(),
+                )
+            }
+        })
+        .buffer_unordered(LIST_READS)
+        .try_collect()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(tasks.into_iter().flatten().collect())
+}
+
+/// Every session of one far task on its worker, ended ones too: the
+/// listing applies its own filters to them.
+async fn task_rows(
+    client: &ariadne_client::Client,
+    reference: &SourceTaskReference,
+) -> Result<Vec<SessionEntryDto>, ariadne_client::ClientError> {
+    let mut rows = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut path = format!("/v1/sessions?task={}&all=true&limit=200", reference.id);
+        if let Some(cursor) = &cursor {
+            path.push_str("&cursor=");
+            path.push_str(cursor);
+        }
+        let page: SessionPageDto = client.get_json(&path).await?;
+        rows.extend(
+            page.sessions
+                .into_iter()
+                .filter(|entry| entry.task_id.as_deref() == Some(&reference.id)),
+        );
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(rows),
+        }
+    }
+}
 
 pub(super) async fn route(
     state: &AppState,
@@ -194,6 +318,13 @@ pub(super) async fn route(
         rewrite(&mut value, &reference.id, session_id);
         if suffix == "trajectory" {
             name_host(&mut value, &reference.host);
+        }
+        // A session read or control answers the session: it runs on the
+        // worker, which names itself `local`.
+        if matches!(suffix, "" | "resume" | "kill")
+            && let Some(object) = value.as_object_mut()
+        {
+            object.insert("host".into(), reference.host.clone().into());
         }
         if let (Some(raw), Some(object)) = (raw, value.as_object_mut()) {
             object.insert("raw".into(), raw);

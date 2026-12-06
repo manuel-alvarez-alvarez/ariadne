@@ -413,6 +413,7 @@ impl Follower<'_> {
         session.switched_from = session
             .switched_from
             .map(|id| format!("far~{task_id}~{id}"));
+        session.host = self.host.to_string();
         let event = if frame.event == "session_created" {
             DomainEvent::SessionCreated(session)
         } else {
