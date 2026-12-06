@@ -10,9 +10,10 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it } from "vitest"
 import { DetailPanels } from "@/components/detail-panels"
 import { EventStreamProvider } from "@/events/provider"
+import { shortId } from "@/lib/format"
 import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
-import { aGoal, aRepository, aSessionPage, aTask } from "@/test/fixtures"
+import { aGoal, aRepository, aSession, aSessionPage, aTask } from "@/test/fixtures"
 import { errorResponse, renderScreen } from "@/test/harness"
 import { forgetHosts, type SeenRequest, stubHosts } from "@/test/hosts"
 import { byContent } from "@/test/text-content"
@@ -248,4 +249,46 @@ it("labels a named source task with the client's worker alias", async () => {
   renderScreen(<DetailPanels />, { route: `/goals?task=${TASK.id}&host=box` })
   expect(await screen.findByText("local")).toBeTruthy()
   expect(screen.queryByText("gpu")).toBeNull()
+})
+
+it("lists the sessions of a far task, ended ones too, and opens each on the goal's daemon", async () => {
+  const user = userEvent.setup({ delay: null })
+  const far = aTask({ id: "01JFARTASK0000000000000000", goal_id: GOAL.id, host: "box" })
+  const session = (id: string, status: "running" | "exited") =>
+    aSession({
+      id: `far~${far.id}~${id}`,
+      goal_id: GOAL.id,
+      task_id: far.id,
+      host: "box",
+      status,
+      ended_at: status === "exited" ? "2026-11-29T10:15:30Z" : null,
+    })
+  const ended = session("01JFARSESS00000000000ENDED", "exited")
+  const live = session("01JFARSESS00000000000LIVE0", "running")
+  const seen = stubHosts({
+    local: {
+      [`/v1/tasks/${far.id}`]: far,
+      [`/v1/goals/${GOAL.id}`]: GOAL,
+      "/v1/sessions": aSessionPage([ended, live]),
+      [`/v1/sessions/${ended.id}`]: ended,
+      [`/v1/tasks/${far.id}/transitions`]: [],
+    },
+  })
+  const { location } = renderScreen(<DetailPanels />, { route: `/goals?task=${far.id}` })
+
+  await user.click(await screen.findByRole("tab", { name: /Sessions/ }))
+  expect(await screen.findByText(shortId(live.id))).toBeTruthy()
+  await user.click(screen.getByText(shortId(ended.id)))
+
+  await waitFor(() =>
+    expect(new URLSearchParams(location.url.split("?")[1]).get("session")).toBe(ended.id),
+  )
+  await waitFor(() =>
+    expect(
+      seen.some(
+        (request) => request.origin !== BOX && request.url.pathname === `/v1/sessions/${ended.id}`,
+      ),
+    ).toBe(true),
+  )
+  expect(screen.queryByText("Not a session of this task")).toBeNull()
 })

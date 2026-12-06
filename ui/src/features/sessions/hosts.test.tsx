@@ -15,13 +15,7 @@ import { useSettingsStore } from "@/stores/settings"
 import { FakeEventSource, stubEventSource } from "@/test/event-source"
 import { aGoal, aSession, aSessionPage, aTask } from "@/test/fixtures"
 import { errorResponse, renderScreen } from "@/test/harness"
-import {
-  BOX as BOX_HOST,
-  forgetHosts,
-  LOCAL as LOCAL_HOST_ROW,
-  LOCAL_ORIGIN,
-  stubHosts,
-} from "@/test/hosts"
+import { BOX as BOX_HOST, forgetHosts, LOCAL as LOCAL_HOST_ROW, stubHosts } from "@/test/hosts"
 import { byContent } from "@/test/text-content"
 import { aSnapshot, aTurn, text } from "@/test/trajectory"
 import { SessionsPage } from "./sessions-page"
@@ -66,7 +60,7 @@ it("merges the sessions of every host, each row naming its host, and opens one o
 
 it("applies the picked host to the list and names no host", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
-  const seen = stubHosts({
+  stubHosts({
     local: { "/v1/sessions": aSessionPage([LOCAL]), "/v1/goals": [], "/v1/tasks": [] },
     box: {
       "/v1/sessions": aSessionPage([REMOTE]),
@@ -78,11 +72,59 @@ it("applies the picked host to the list and names no host", async () => {
 
   await screen.findByRole("row", { name: "Task on box" })
   expect(screen.queryAllByTitle("Host")).toHaveLength(0)
-  expect(
-    seen.some(
-      (request) => request.origin === LOCAL_ORIGIN && request.url.pathname === "/v1/sessions",
-    ),
-  ).toBe(false)
+  expect(screen.getByText("1 of 1 sessions")).toBeTruthy()
+})
+
+/** A far task's session as its goal's daemon lists it: `far~` id, run on box. */
+const FAR = aSession({
+  id: `far~${TASK.id}~01JBOXSESS00000000000000S3`,
+  goal_id: "g-local",
+  task_id: "t-local",
+  host: "box",
+})
+
+it("shows under a pick the sessions that run on it, those of a goal on local included", async () => {
+  useSettingsStore.setState({ hostFilter: "box" })
+  stubHosts({
+    local: { "/v1/sessions": aSessionPage([LOCAL, FAR]), "/v1/goals": [], "/v1/tasks": [] },
+    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+  })
+  renderScreen(<SessionsPage />, { route: "/sessions" })
+
+  // The far session and the box's own: not the one that runs on local.
+  expect(await screen.findByText("2 of 2 sessions")).toBeTruthy()
+})
+
+it("shows under the local pick only the sessions that run on this machine", async () => {
+  useSettingsStore.setState({ hostFilter: "local" })
+  stubHosts({
+    local: { "/v1/sessions": aSessionPage([LOCAL, FAR]), "/v1/goals": [], "/v1/tasks": [] },
+    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+  })
+  renderScreen(<SessionsPage />, { route: "/sessions" })
+
+  expect(await screen.findByText("1 of 1 sessions")).toBeTruthy()
+})
+
+it("names the host a far session runs on, and opens it on the goal's daemon", async () => {
+  const user = userEvent.setup({ delay: null })
+  stubHosts({
+    local: {
+      "/v1/sessions": aSessionPage([FAR]),
+      "/v1/goals": [],
+      "/v1/tasks": [],
+      [`/v1/sessions/${FAR.id}`]: FAR,
+    },
+    box: { "/v1/sessions": aSessionPage([]), "/v1/goals": [], "/v1/tasks": [] },
+  })
+  const { location } = renderScreen(<SessionsPage />, { route: "/sessions" })
+
+  const badge = await screen.findByTitle("Host")
+  expect(badge.textContent).toBe("box")
+  await user.click(badge.closest("tr") as HTMLElement)
+  const opened = () => new URLSearchParams(location.url.split("?")[1])
+  await waitFor(() => expect(opened().get("session")).toBe(FAR.id))
+  expect(opened().has("host")).toBe(false)
 })
 
 it("names each row's host under a saved pick the daemon no longer lists", async () => {

@@ -21,6 +21,8 @@ import {
   type GoalDto,
   type Host,
   type HostRow,
+  type RunHostRow,
+  runHostOf,
   type SessionDto,
   type TaskDto,
   useHostLists,
@@ -142,7 +144,9 @@ export function SessionsPage() {
 
   // Every host the header's picker selected: the chips and filters apply to each.
   const selection = useHostSelection()
-  const hosts = selection.read
+  // A far task's sessions are listed by its goal's daemon, so every reachable
+  // host is read, and the screen shows the sessions that run on the selected ones.
+  const hosts = selection.scope
   // A chip is one host's id: it applies only while that host is selected, and
   // the URL and the remembered pick keep it for when it is again.
   const selected = (host: Host) => selection.listed.some((listed) => listed.name === host)
@@ -154,7 +158,21 @@ export function SessionsPage() {
     goal: goalScope ?? undefined,
     task: taskScope ?? undefined,
   }
-  const sessions = useHostLists(hosts, (host) => sessionsQueryOptions(host, filters))
+  const read = useHostLists(hosts, (host) => {
+    const options = sessionsQueryOptions(host, filters)
+    return {
+      ...options,
+      select: (rows: SessionDto[]) =>
+        (options.select ? options.select(rows) : rows).map((row) => ({
+          ...row,
+          runHost: runHostOf(host, row.host),
+        })),
+    }
+  })
+  const sessions = useMemo(
+    () => ({ ...read, rows: read.rows.filter((row) => selection.selected.has(row.runHost)) }),
+    [read, selection.selected],
+  )
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
   const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
   const pending = selection.isPending || sessions.pending.length > 0
@@ -181,7 +199,7 @@ export function SessionsPage() {
     BROWSE_FILTER_PARAMS.some((param) => browse.values[param])
   const clearFilters = () => clearSessionFilters(BROWSE_FILTER_PARAMS)
 
-  function handleSelect(session: HostRow<SessionDto>) {
+  function handleSelect(session: HostRow<RunHostRow<SessionDto>>) {
     void navigate(sessionPanelFrom(paths.sessions(), search, session.id, session.host))
   }
 
@@ -227,7 +245,7 @@ export function SessionsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <AgentFilter
             value={browse.values.agent}
-            hosts={hosts}
+            hosts={selection.read}
             onSelect={(agent) => browse.filterBy("agent", agent)}
           />
           <FilterMenu
@@ -316,13 +334,13 @@ function SessionsTable({
   onSelect,
   onScope,
 }: {
-  rows: HostRow<SessionDto>[]
+  rows: HostRow<RunHostRow<SessionDto>>[]
   pending: boolean
   titlesPending: boolean
   showHost: boolean
   goalsById: Map<string, GoalDto>
   tasksById: Map<string, TaskDto>
-  onSelect: (session: HostRow<SessionDto>) => void
+  onSelect: (session: HostRow<RunHostRow<SessionDto>>) => void
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
   return (
@@ -402,7 +420,7 @@ function SessionRow({
   onSelect,
   onScope,
 }: {
-  session: HostRow<SessionDto>
+  session: HostRow<RunHostRow<SessionDto>>
   /** Name the host the session runs on, under All. */
   showHost: boolean
   title: string
@@ -437,7 +455,7 @@ function SessionRow({
           <span className="truncate" title={title}>
             {title || <Skeleton aria-label="Loading title" className="h-4 w-40" />}
           </span>
-          {showHost ? <HostLabel host={session.host} /> : null}
+          {showHost ? <HostLabel host={session.runHost} /> : null}
         </span>
         {/* Where the agent ran: a goal's or a task's worktree. It rides under
             the title rather than taking a column of its own. */}

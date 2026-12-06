@@ -17,6 +17,14 @@ interface HostSelection {
   isPending: boolean
   /** The hosts a screen reads: the selection's hosts that have a URL, or a picked host. */
   read: Host[]
+  /**
+   * The hosts a screen reads to find what runs on the selection: `read` and
+   * every reachable host, since a goal's daemon lists the tasks it runs on
+   * another host.
+   */
+  scope: Host[]
+  /** The names of the listed hosts: the hosts whose tasks and sessions a screen shows. */
+  selected: ReadonlySet<Host>
   /** Every listed host the selection means; a saved pick that is not listed means All. */
   listed: HostView[]
   /** The listed hosts a screen does not read, each with `unreachable`, its reason. */
@@ -39,9 +47,20 @@ export function useHostSelection(): HostSelection {
   const key = names.join("\n")
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is `names`, spelled stably
   const read = useMemo(() => names, [key])
+  const scopeNames = [
+    ...new Set([...names, ...hosts.filter((host) => host.url !== null).map((host) => host.name)]),
+  ]
+  const scopeKey = scopeNames.join("\n")
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `scopeKey` is `scopeNames`, spelled stably
+  const scope = useMemo(() => scopeNames, [scopeKey])
+  const selectedKey = listed.map((host) => host.name).join("\n")
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `selectedKey` is `listed`, spelled stably
+  const selected = useMemo(() => new Set(listed.map((host) => host.name)), [selectedKey])
   return {
     isPending,
     read,
+    scope,
+    selected,
     listed,
     absent: listed.filter((host) => !read.includes(host.name)),
   }

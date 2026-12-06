@@ -6,7 +6,7 @@
  * on, and the attention strip answers a remote host's question on that host.
  */
 
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { AttentionItemDto } from "@/api"
@@ -78,9 +78,106 @@ it("merges the goals of every host under All, each task row naming its host and 
   expect(screen.queryAllByTitle("Host")).toHaveLength(0)
 })
 
-it("reads only the picked host, and names no host on its goals or tasks", async () => {
+it("reads the goals of every host, and shows under a pick the tasks that run on it", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
+  const FAR_TASK = aTask({
+    id: "01JFARTASK0000000000000000",
+    goal_id: MINE.id,
+    title: "Far task of a local goal",
+    host: "box",
+  })
   const seen = stubHosts({
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, FAR_TASK] },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+  })
+  renderScreen(<GoalsListPage />, { route: "/goals" })
+
+  // The goal lives on local and the task runs on box: both are shown.
+  expect(await screen.findByText(FAR_TASK.title)).toBeTruthy()
+  expect(screen.getByRole("link", { name: MINE.title })).toBeTruthy()
+  expect(screen.getByText(THEIR_TASK.title)).toBeTruthy()
+  expect(screen.getByRole("link", { name: THEIRS.title })).toBeTruthy()
+  expect(screen.queryByText(MY_TASK.title)).toBeNull()
+  expect(
+    seen.some(
+      (request) => request.origin.includes("127.0.0.1") && request.url.pathname === "/v1/goals",
+    ),
+  ).toBe(true)
+})
+
+it("shows under the local pick only the tasks that run on this machine", async () => {
+  useSettingsStore.setState({ hostFilter: "local" })
+  const FAR_TASK = aTask({
+    id: "01JFARTASK0000000000000000",
+    goal_id: MINE.id,
+    title: "Far task of a local goal",
+    host: "box",
+  })
+  stubHosts({
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, FAR_TASK] },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
+  })
+  renderScreen(<GoalsListPage />, { route: "/goals" })
+
+  expect(await screen.findByText(MY_TASK.title)).toBeTruthy()
+  expect(screen.queryByText(FAR_TASK.title)).toBeNull()
+  expect(screen.queryByText(THEIR_TASK.title)).toBeNull()
+  expect(screen.queryByRole("link", { name: THEIRS.title })).toBeNull()
+})
+
+it("shows a far task once under every pick, with no worker copy beside its source", async () => {
+  const far = aTask({
+    id: "01JFARLOOSE000000000000000",
+    goal_id: null,
+    title: "Loose far task",
+    host: "box",
+    execution_context: {
+      source_daemon_id: "source",
+      execution_owner: "worker",
+      workflow: { name: "saved", steps: [] },
+      revision: 1,
+      authorized: true,
+      authorized_revision: 1,
+    },
+  })
+  const protocol = (daemon_id: string) => ({ protocol: "remote-tasks-v1", daemon_id })
+  const titles = () => screen.queryAllByText(far.title)
+  for (const pick of ["", "box", "local"]) {
+    useSettingsStore.setState({ hostFilter: pick })
+    stubHosts({
+      local: {
+        ...EMPTY,
+        "/v1/goals": [],
+        "/v1/tasks": [far],
+        "/v1/remote-tasks/protocol": protocol("source"),
+      },
+      box: {
+        ...EMPTY,
+        "/v1/goals": [],
+        "/v1/tasks": [{ ...far, host: "local" }],
+        "/v1/remote-tasks/protocol": protocol("worker"),
+      },
+    })
+    renderScreen(<GoalsListPage />, { route: "/goals" })
+    if (pick === "local") {
+      // It runs on box, so the local pick shows none of it.
+      await screen.findByRole("heading", { name: /^Tasks/ })
+      await waitFor(() => expect(titles()).toHaveLength(0))
+    } else {
+      await waitFor(() => expect(titles()).toHaveLength(1))
+      // The row is the source's: its panel opens on the goal's daemon, local.
+      expect(screen.getByRole("link", { name: new RegExp(far.title) }).getAttribute("href")).toBe(
+        `/goals?task=${far.id}`,
+      )
+    }
+    cleanup()
+    forgetHosts()
+  }
+})
+
+it("shows only the picked host's goals and tasks, and names no host on them", async () => {
+  useSettingsStore.setState({ hostFilter: "box" })
+  stubHosts({
     local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
     box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
@@ -89,13 +186,9 @@ it("reads only the picked host, and names no host on its goals or tasks", async 
   expect(await screen.findByRole("link", { name: THEIRS.title })).toBeTruthy()
   await screen.findByText(THEIR_TASK.title)
   expect(screen.queryByText(MINE.title)).toBeNull()
+  expect(screen.queryByText(MY_TASK.title)).toBeNull()
   expect(screen.queryAllByTitle("Host")).toHaveLength(0)
   expect(rowHosts()).toEqual([])
-  expect(
-    seen.some(
-      (request) => request.origin.includes("127.0.0.1") && request.url.pathname === "/v1/goals",
-    ),
-  ).toBe(false)
 })
 
 it("names each task's host under a saved pick the daemon no longer lists", async () => {

@@ -20,13 +20,22 @@ import {
   Fragment,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
 } from "react"
 import { Link } from "react-router-dom"
 
-import { type GoalDto, type Host, type HostRow, type TaskDto, useHostLists } from "@/api"
+import {
+  type GoalDto,
+  type Host,
+  type HostRow,
+  type RunHostRow,
+  runHostOf,
+  type TaskDto,
+  useHostLists,
+} from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { StatusIcon } from "@/components/status-icon"
@@ -99,14 +108,18 @@ const BOARD_FRAME = "relative min-h-0 flex-1"
 /** The list: the board's columns, a gap between groups, none inside one. */
 const BOARD_LIST = cn(BOARD_COLUMNS, "min-w-[33.9rem] gap-y-2 px-3 pb-3")
 
-type BoardTask = HostRow<TaskDto & { executionHost: string }>
+type BoardTask = HostRow<RunHostRow<TaskDto & { executionHost: string }>>
 
 /** Every task of the hosts the board reads, goal-less ones too. */
 function useBoardTasks(hosts: readonly Host[]) {
   return useHostLists(hosts, (host) => ({
     ...taskListQueryOptions(host, {}),
     select: (rows: TaskDto[]) =>
-      rows.map((row) => ({ ...row, executionHost: row.host ?? "local" })),
+      rows.map((row) => ({
+        ...row,
+        executionHost: row.host ?? "local",
+        runHost: runHostOf(host, row.host),
+      })),
   }))
 }
 
@@ -117,7 +130,8 @@ type BoardGroup =
 
 export function GoalBoard({
   hosts,
-  goals,
+  selected,
+  goals: allGoals,
   pending = false,
   activeOnly = false,
   query = "",
@@ -126,6 +140,11 @@ export function GoalBoard({
 }: {
   /** The hosts the board reads; each goal's tasks are read on its own host. */
   hosts: readonly Host[]
+  /**
+   * The hosts whose tasks the board shows, by where each task runs: a goal's
+   * daemon lists the tasks it runs elsewhere. Every task, when not given.
+   */
+  selected?: ReadonlySet<Host>
   goals: HostRow<GoalDto>[]
   pending?: boolean
   activeOnly?: boolean
@@ -137,7 +156,25 @@ export function GoalBoard({
   empty?: ReactNode
 }) {
   const tasks = useBoardTasks(hosts)
-  const byGoal = useMemo(() => groupByGoal(tasks.rows, goals), [tasks.rows, goals])
+  // The rows that run on a selected host; a worker copy is left out by its
+  // source copy, which can run elsewhere, so that cut comes first.
+  const runsOnSelected = useCallback(
+    (task: BoardTask) => !selected || selected.has(task.runHost),
+    [selected],
+  )
+  const byGoal = useMemo(
+    () => groupByGoal(tasks.rows.filter(runsOnSelected), allGoals),
+    [tasks.rows, runsOnSelected, allGoals],
+  )
+  // A goal is shown where it lives on a selected host, and where a task of it
+  // runs on one.
+  const goals = useMemo(
+    () =>
+      allGoals.filter(
+        (goal) => !selected || selected.has(goal.host) || byGoal.has(rowKey(goal.host, goal.id)),
+      ),
+    [allGoals, byGoal, selected],
+  )
   // Which rows — and which goals — are asking for a person, off the sessions
   // query the attention strip above the board already holds.
   const attentionByHost = useBoardAttention(hosts)
@@ -169,11 +206,11 @@ export function GoalBoard({
         withoutWorkerCopies(
           tasks.rows.filter((row) => !row.execution_context || !identitiesLoading),
           daemonIds,
-        ),
+        ).filter(runsOnSelected),
         activeOnly,
         query,
       ),
-    [tasks.rows, daemonIds, identitiesLoading, activeOnly, query],
+    [tasks.rows, daemonIds, identitiesLoading, runsOnSelected, activeOnly, query],
   )
   // Active work first: what is asking for a person, then what is still
   // running, then what is done with — goals and goal-less tasks by one rule.
