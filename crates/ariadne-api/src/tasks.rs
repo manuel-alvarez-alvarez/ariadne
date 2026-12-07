@@ -68,6 +68,11 @@ pub struct TaskDto {
     #[serde(default = "local_host")]
     #[schema(example = "local")]
     pub host: String,
+    /// The durable id of the daemon that runs the task: this daemon's own id
+    /// for local work, else the id of the worker, as its
+    /// `execution_owner` and `/v1/remote-tasks/protocol` give it.
+    #[serde(default)]
+    pub host_daemon_id: String,
     /// True while source progress is stale after host or event-stream loss.
     /// The source keeps the last acknowledged worker state.
     /// Direct local and worker reads retain their established semantics.

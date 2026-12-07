@@ -388,6 +388,7 @@ mod tests {
                 ended_at: Some("2026-09-12T12:00:00Z".into()),
                 pull_request_id: None,
                 host: "local".into(),
+                host_daemon_id: String::new(),
             }
         }
 

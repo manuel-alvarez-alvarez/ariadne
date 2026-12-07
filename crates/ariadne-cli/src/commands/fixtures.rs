@@ -75,6 +75,7 @@ pub(crate) fn task(id: &str, goal_id: &str) -> TaskDto {
         created_at: NOW.into(),
         updated_at: NOW.into(),
         host: "local".into(),
+        host_daemon_id: String::new(),
         host_unreachable: false,
     }
 }
@@ -109,6 +110,7 @@ pub(crate) fn session(id: &str, goal_id: &str, task_id: Option<&str>) -> Session
         switched_from: None,
         pull_request_id: None,
         host: "local".into(),
+        host_daemon_id: String::new(),
     }
 }
 

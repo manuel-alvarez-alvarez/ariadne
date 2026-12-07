@@ -95,6 +95,7 @@ async fn host_rows(
                                 (!reference.goal_id.is_empty()).then(|| reference.goal_id.clone());
                             entry.task_id = Some(reference.id.clone());
                             entry.host = reference.host.clone();
+                            entry.host_daemon_id = reference.worker_id.clone();
                             entry
                         })
                         .collect(),

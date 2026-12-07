@@ -58,6 +58,10 @@ pub struct SessionDto {
     #[serde(default = "local_host")]
     #[schema(example = "local")]
     pub host: String,
+    /// The durable id of the daemon that runs the session: this daemon's own
+    /// id, else the id of the worker that runs the far task of the session.
+    #[serde(default)]
+    pub host_daemon_id: String,
 }
 
 /// Switch a session to another model or agent: the old session ends, and a
@@ -116,6 +120,10 @@ pub struct SessionEntryDto {
     #[serde(default = "local_host")]
     #[schema(example = "local")]
     pub host: String,
+    /// The durable id of the daemon that runs the session: this daemon's own
+    /// id, else the id of the worker that runs the far task of the session.
+    #[serde(default)]
+    pub host_daemon_id: String,
 }
 
 /// One page of `GET /v1/sessions`, newest activity first.

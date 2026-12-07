@@ -133,6 +133,8 @@ and the ACP runtime that reports the agent events (021).
    `SessionPageDto` carries `sessions`, `next_cursor`, `total` and `unreachable_hosts` after filters.
    Each entry carries its session fields and the title of its task, goal or request.
    Each entry and each `SessionDto` carries `host`: `local`, or the host of its far task.
+   Each entry, each `SessionDto` and each `TaskDto` carries `host_daemon_id`: the durable ID of the
+   daemon that runs it, this daemon's own, or the worker's for a far task (037 rule 105).
    `SessionPageQuery` keeps `agent`, `dir`, `since`, `until`, `q`, `status`,
    `seat`, `goal`, `task`, `pull_request`, `attention`, `all`, `limit` and `cursor`.
    `dir` requires an absolute path and matches that path and its descendants.
@@ -536,8 +538,11 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
   `::the_doctor_reports_the_interpreter_the_model_needs`), and a change of
   the status reaches the stream
   (`::turning_the_model_on_starts_the_install_and_reports_it_ready`).
-- The session query, the page DTO and the session `host` appear in OpenAPI
+- The session query, the page DTO, the session `host` and `host_daemon_id` appear in OpenAPI
   (`session_list.rs::the_query_and_the_page_are_in_the_openapi_document`).
+- A far task row and a far session row carry the worker's daemon ID, and a local row this daemon's
+  (`far_tasks::source_references::a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own`,
+  `::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`).
 - Removed creation routes refuse posts (`session_list.rs::removed_session_creation_routes_refuse_posts`).
 - Five sessions at limit two produce three ordered pages
   (`session_list.rs::five_sessions_at_limit_two_are_three_pages_newest_first`).

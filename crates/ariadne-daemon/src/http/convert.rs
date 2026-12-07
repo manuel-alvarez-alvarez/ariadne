@@ -152,6 +152,7 @@ dto! {
         stalled: t.is_stalled(),
         host_unreachable: t.is_host_unreachable(),
         host: t.host.clone().unwrap_or_else(|| ariadne_api::tasks::LOCAL_HOST.into()),
+        host_daemon_id: String::new(),
         agents: agents
             .into_iter()
             .map(|(a, skills)| {
@@ -180,6 +181,7 @@ dto! {
         usage: usage,
         step: step,
         host: ariadne_api::tasks::LOCAL_HOST.into(),
+        host_daemon_id: String::new(),
         context_used: s.context_used.and_then(|value| u64::try_from(value).ok()),
         context_size: s.context_size.and_then(|value| u64::try_from(value).ok()),
         .. id, goal_id, task_id, task_agent_id, model, effort, internal_session_id,
@@ -323,6 +325,7 @@ pub(crate) async fn task_dto_of(store: &Store, task: store::Task) -> Result<Task
         Vec::new()
     };
     let mut dto = task_dto(task, agents, sessions, depends_on, usage, reason, operation);
+    dto.host_daemon_id = store.daemon_id().await?;
     dto.stacked_on = stacked_on;
     dto.workflow = workflow;
     dto.steps = steps;
@@ -370,7 +373,9 @@ pub(crate) async fn session_dto_of(
         Some(id) => store.get_task_agent(id).await.ok().map(|agent| agent.step),
         None => None,
     };
-    Ok(session_dto(session, usage.into(), step))
+    let mut dto = session_dto(session, usage.into(), step);
+    dto.host_daemon_id = store.daemon_id().await?;
+    Ok(dto)
 }
 
 /// One row of the session listing: the session as its own endpoint answers
@@ -404,6 +409,7 @@ pub(crate) async fn session_entry_of(
         ended_at: session.ended_at,
         pull_request_id: session.pull_request_id,
         host: ariadne_api::tasks::LOCAL_HOST.into(),
+        host_daemon_id: session.host_daemon_id,
     })
 }
 

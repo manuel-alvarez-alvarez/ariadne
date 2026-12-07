@@ -275,6 +275,7 @@ mod tests {
             ended_at: None,
             pull_request_id: None,
             host: "local".into(),
+            host_daemon_id: String::new(),
         }
     }
 

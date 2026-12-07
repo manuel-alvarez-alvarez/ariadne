@@ -226,6 +226,10 @@ async fn the_query_and_the_page_are_in_the_openapi_document() {
             schemas[name]["properties"]["host"]["type"], "string",
             "{name}"
         );
+        assert_eq!(
+            schemas[name]["properties"]["host_daemon_id"]["type"], "string",
+            "{name}"
+        );
     }
 }
 

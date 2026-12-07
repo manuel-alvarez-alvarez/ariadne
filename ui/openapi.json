@@ -13099,6 +13099,10 @@
             "description": "The host the session runs on: `local` for this daemon, else the name\nof the host (`GET /v1/hosts`) that runs the far task of the session.",
             "example": "local"
           },
+          "host_daemon_id": {
+            "type": "string",
+            "description": "The durable id of the daemon that runs the session: this daemon's own\nid, else the id of the worker that runs the far task of the session."
+          },
           "id": {
             "type": "string"
           },
@@ -13254,6 +13258,10 @@
             "type": "string",
             "description": "The host the session runs on: `local` for this daemon, else the name\nof the host (`GET /v1/hosts`) that runs the far task of the session.",
             "example": "local"
+          },
+          "host_daemon_id": {
+            "type": "string",
+            "description": "The durable id of the daemon that runs the session: this daemon's own\nid, else the id of the worker that runs the far task of the session."
           },
           "id": {
             "type": "string",
@@ -14625,6 +14633,10 @@
             "type": "string",
             "description": "The host the task runs on: `local` for a task on the goal's own\ndaemon, else the name of a host (`GET /v1/hosts`).",
             "example": "local"
+          },
+          "host_daemon_id": {
+            "type": "string",
+            "description": "The durable id of the daemon that runs the task: this daemon's own id\nfor local work, else the id of the worker, as its\n`execution_owner` and `/v1/remote-tasks/protocol` give it."
           },
           "host_unreachable": {
             "type": "boolean",
