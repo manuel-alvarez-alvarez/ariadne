@@ -254,19 +254,11 @@ it("names the host that still loads while another has answered", async () => {
   expect(await screen.findByRole("row", { name: /local/ })).toBeTruthy()
 })
 
-it("keeps the host of a goal chip and applies it only while that host is selected", async () => {
+it("keeps the host of a goal chip and applies it to that host's sessions under another pick", async () => {
   useSettingsStore.setState({ hostFilter: "local" })
   const seen = stubDaemons(BOTH)
   renderScreen(<SessionsPage />, { route: `/sessions?goal=${GOAL.id}&goal_host=box` })
 
-  await screen.findByRole("row", { name: /local/ })
-  expect(screen.queryByRole("button", { name: "Show sessions for every goal" })).toBeNull()
-  const asked = seen.filter((one) => one.url.pathname === "/v1/sessions")
-  expect(asked.every((one) => one.url.searchParams.get("goal") === null)).toBe(true)
-  // The chip is kept for when its host is selected again.
-  expect(useSettingsStore.getState().sessionGoalHost).toBe("box")
-
-  act(() => useSettingsStore.setState({ hostFilter: "" }))
   expect(await screen.findByRole("button", { name: "Show sessions for every goal" })).toBeTruthy()
   await waitFor(() =>
     expect(
@@ -278,6 +270,10 @@ it("keeps the host of a goal chip and applies it only while that host is selecte
       ),
     ).toBe(true),
   )
+  // The goal is box's id: no other daemon is asked with it.
+  const asked = seen.filter((one) => one.url.pathname === "/v1/sessions" && one.origin !== BOX)
+  expect(asked.every((one) => one.url.searchParams.get("goal") === null)).toBe(true)
+  expect(useSettingsStore.getState().sessionGoalHost).toBe("box")
 })
 
 it("takes the host of a goal picked in a row, and Clear filters removes both chips", async () => {
@@ -590,4 +586,27 @@ it("names a worker session by the task's saved workflow", async () => {
   renderScreen(<SessionsPage />, { route: "/sessions" })
   expect(await screen.findByText("Saved column")).toBeTruthy()
   expect(screen.getByText("Source")).toBeTruthy()
+})
+
+it("applies the goal of a source daemon under a worker pick, and hides the sessions of other daemons", async () => {
+  const user = userEvent.setup({ delay: null })
+  useSettingsStore.setState({ hostFilter: "box" })
+  const sourceGoal = aGoal({ id: "g-local", title: "Goal on local" })
+  stubDaemons({
+    local: {
+      "/v1/sessions": aSessionPage([FAR]),
+      "/v1/goals": [sourceGoal],
+      "/v1/tasks": [],
+    },
+    box: { "/v1/sessions": aSessionPage([REMOTE]), "/v1/goals": [GOAL], "/v1/tasks": [TASK] },
+  })
+  renderScreen(<SessionsPage />, { route: "/sessions" })
+
+  expect(await screen.findByText("2 of 2 sessions")).toBeTruthy()
+  await user.click(
+    await screen.findByRole("button", { name: "Show the sessions of the goal Goal on local" }),
+  )
+  expect(await screen.findByRole("button", { name: "Show sessions for every goal" })).toBeTruthy()
+  expect(await screen.findByText("1 of 1 sessions")).toBeTruthy()
+  expect(useSettingsStore.getState().sessionGoalHost).toBe("local")
 })

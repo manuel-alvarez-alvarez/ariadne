@@ -150,18 +150,24 @@ export function SessionsPage() {
   // A far task's sessions are listed by its goal's daemon, so every reachable
   // host is read, and the screen shows the sessions that run on the selected ones.
   const hosts = selection.scope
-  // A chip is one host's id: it applies only while that host is selected, and
-  // the URL and the remembered pick keep it for when it is again.
-  const selected = (host: Host) => selection.listed.some((listed) => listed.name === host)
-  const goalScope = goal !== null && selected(goalHost) ? goal : null
-  const taskScope = task !== null && selected(taskHost) ? task : null
-  const filters: SessionListFilters = {
+  // A chip is one host's id: it applies while that host is read, even when the
+  // selected host is a worker, since the daemon of the goal lists its sessions.
+  // The URL and the remembered pick keep it for when it is read again.
+  const goalScope = goal !== null && hosts.includes(goalHost) ? goal : null
+  const taskScope = task !== null && hosts.includes(taskHost) ? task : null
+  const baseFilters: SessionListFilters = {
     ...statusFilters(status),
     seat: seat ?? undefined,
-    goal: goalScope ?? undefined,
-    task: taskScope ?? undefined,
   }
-  const read = useHostLists(hosts, (host) => sessionsQueryOptions(host, filters))
+  // The goal and the task are ids of one daemon: ask only it, and show no
+  // session another daemon lists, which is of other goals and tasks.
+  const read = useHostLists(hosts, (host) =>
+    sessionsQueryOptions(host, {
+      ...baseFilters,
+      goal: goalScope !== null && host === goalHost ? goalScope : undefined,
+      task: taskScope !== null && host === taskHost ? taskScope : undefined,
+    }),
+  )
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
   const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
   const pending = selection.isPending || read.pending.length > 0
@@ -175,6 +181,8 @@ export function SessionsPage() {
     ...read,
     rows: read.rows.flatMap((row): SessionRow[] => {
       const runHost = runHostOf(row.host_daemon_id)
+      if (goalScope !== null && row.host !== goalHost) return []
+      if (taskScope !== null && row.host !== taskHost) return []
       return selection.selected.has(runHost) ? [{ ...row, runHost }] : []
     }),
   }

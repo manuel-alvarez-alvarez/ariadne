@@ -1554,10 +1554,12 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `useHostLists`, by rule 57a. Each row names its host by rule 74. The status and seat
     chips apply to every selected host. The goal chip and the task chip each
     keep the host of their id, in `?goal_host=` and `?task_host=` and in the
-    remembered pick, and `local` when it is absent. A chip applies only while
-    its host is selected; while it does not, the screen shows no chip and does
-    not narrow the list, and the pick stays for when its host is selected
-    again. Clear filters removes the goal chip and the task chip too. The
+    remembered pick, and `local` when it is absent. A chip applies while
+    its host is read, even under a pick of a worker host, since the daemon of
+    a goal lists the sessions of its far tasks. Only that daemon is asked with
+    the id, and the screen shows no session another daemon lists. While its
+    host is not read, the screen shows no chip and does not narrow the list,
+    and the pick stays for when its host is read again. Clear filters removes the goal chip and the task chip too. The
     screen also follows rule 80.
     The Agent filter lists the agents of each selected host.
 62. The session panel and the console open their streams on the session's
@@ -3412,9 +3414,10 @@ content blocks that are not text.
   `::names the host that still loads while another has answered`,
   `ui/src/features/sessions/hosts.test.tsx::says which listed host is not shown and why, with host badges on the rows`,
   `::names the host that still loads while another has answered`).
-- The goal and task chips keep their host, apply only while it is selected,
-  and Clear filters removes them (rule 61)
-  (`ui/src/features/sessions/hosts.test.tsx::keeps the host of a goal chip and applies it only while that host is selected`,
+- The goal and task chips keep their host, apply while it is read, and
+  Clear filters removes them (rule 61)
+  (`ui/src/features/sessions/hosts.test.tsx::keeps the host of a goal chip and applies it to that host's sessions under another pick`,
+  `::applies the goal of a source daemon under a worker pick, and hides the sessions of other daemons`,
   `::takes the host of a goal picked in a row, and Clear filters removes both chips`).
 - The board says the tasks of a host are not loaded, and its warning names the
   host (rules 58 and 75)
