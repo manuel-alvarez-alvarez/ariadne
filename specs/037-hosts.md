@@ -1101,8 +1101,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 104: `far_tasks::source_references::dependency_failure_and_retry_preserve_one_authoritative_worker_draft`.
 - Rules 105, 106, and 110: `far_tasks::source_references::source_sessions_history_diffs_and_usage_resolve_the_worker_identity`.
 - Rule 105 session list: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`.
-- Rule 105 `host_daemon_id` of a far task row, a local task row and a local session row: `far_tasks::source_references::a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own`.
-- Rule 105 `host_daemon_id` of far and local session rows: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`, `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
+- Rule 105 `host_daemon_id` of a far task row and a local task row: `far_tasks::source_references::a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own`.
+- Rule 105 `host_daemon_id` of a local session row (list entry and `SessionDto`) and of far session rows: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`, `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
 - Rule 105 far session host: `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
 - Rule 105 paging: `far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`.
 - Rule 105 unreachable worker: `far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`.
