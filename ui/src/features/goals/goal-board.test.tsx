@@ -754,14 +754,50 @@ it("shows each goal state as its own coloured icon", async () => {
   expect(shapes.size).toBe(4)
 })
 
-it("shows an unresolved execution owner on a row as a warning icon", async () => {
+it("labels a far task on its row by the host that holds its daemon id, not its execution owner", async () => {
+  const goal = aGoal({ id: "g-far", title: GOAL_TITLE })
+  stubHosts({
+    local: {
+      ...EMPTY_DAEMON,
+      "/v1/tasks": [
+        aTask({
+          id: "t1",
+          goal_id: goal.id,
+          title: "Remote",
+          host_daemon_id: BOX_ID,
+          execution_context: {
+            source_goal: {
+              daemon_id: LOCAL_ID,
+              goal_id: goal.id,
+              title: GOAL_TITLE,
+              description: "",
+            },
+            execution_owner: LOCAL_ID,
+            workflow: { name: "saved", steps: [] },
+            revision: 1,
+            authorized: true,
+            authorized_revision: 1,
+          },
+        }),
+      ],
+      "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
+    },
+    box: { ...EMPTY_DAEMON, "/v1/remote-tasks/protocol": protocol(BOX_ID) },
+  })
+  renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} />)
+
+  const row = (await screen.findByText("Remote")).closest("[data-task-row]") as HTMLElement
+  await waitFor(() => expect(row.querySelector("[data-column=host]")?.textContent).toBe("box"))
+})
+
+it("labels a far task of an unconfigured worker as an unknown host on its row", async () => {
   const goal = aGoal({ id: "g-owner", title: GOAL_TITLE })
   stubDaemon([
     aTask({
       id: "t1",
       goal_id: goal.id,
       title: "Remote",
-      host: "gpu",
+      host_daemon_id: "unknown-worker",
       execution_context: {
         source_goal: { daemon_id: "source", goal_id: "goal", title: "Source", description: "" },
         execution_owner: "unknown-worker",
@@ -775,9 +811,7 @@ it("shows an unresolved execution owner on a row as a warning icon", async () =>
   board([goal])
 
   const row = (await screen.findByText("Remote")).closest("[data-task-row]") as HTMLElement
-  const icon = within(row).getByRole("img", { name: "Unconfigured worker" })
-  expect(icon.className).toContain("text-status-warn-fg")
-  expect(within(row).queryByText("Unconfigured worker")).toBeNull()
+  expect(row.querySelector("[data-column=host]")?.textContent).toBe("unknown host")
 })
 
 it("names a waiting task's icon by its state word and keeps the dependencies in the tooltip", async () => {

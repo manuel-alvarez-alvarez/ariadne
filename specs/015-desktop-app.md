@@ -986,7 +986,7 @@ Out: the daemon endpoints themselves (012).
     (`ui/src/features/goals/goal-board.test.tsx::shows each task state as its own coloured icon with the word as its name and tooltip`,
     `::shows a stalled task as a warning icon`,
     `::names a waiting task's icon by its state word and keeps the dependencies in the tooltip`,
-    `::shows an unresolved execution owner on a row as a warning icon`,
+    `::labels a far task of an unconfigured worker as an unknown host on its row`,
     `::shows each goal state as its own coloured icon`,
     `ui/src/features/tasks/task-panel.test.tsx::shows the task's state in the pane as a pill with its word`,
     `ui/src/features/goals/goal-panel.test.tsx::shows the goal's state in the pane as a pill with its word`).
@@ -1485,6 +1485,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/api/run-host.test.ts::names the configured host that holds the daemon id of a row`,
     `::labels a row whose daemon id no configured host holds as an unknown host`,
     `ui/src/features/goals/goal-board.test.tsx::names the host that holds the daemon id of a goal-less task, not the host that lists it`,
+    `::labels a far task on its row by the host that holds its daemon id, not its execution owner`,
+    `::labels a far task of an unconfigured worker as an unknown host on its row`,
     `ui/src/features/sessions/hosts.test.tsx::shows under a pick the sessions that run on it, those of a goal on local included`,
     `::shows under the local pick only the sessions that run on this machine`,
     `::shows a session of an unknown host only under All, with the label unknown host`,

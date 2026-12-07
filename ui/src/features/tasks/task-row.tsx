@@ -1,4 +1,3 @@
-import { Skeleton } from "@/components/ui/skeleton"
 /**
  * One task as one line of the goals board: the facts of the {@link TaskCard}
  * — title, attention badge, state icon, host, step track, tokens, pull
@@ -19,7 +18,6 @@ import { Skeleton } from "@/components/ui/skeleton"
  * of their own, outside the row's link, with no tab stop of their own.
  */
 
-import { TriangleAlertIcon } from "lucide-react"
 import { useId } from "react"
 import { Link } from "react-router-dom"
 
@@ -32,7 +30,6 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
-import { useSourceHost } from "./source-host"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack, stepDotsWidth } from "./step-track"
@@ -113,14 +110,9 @@ export function TaskRow({
   showHost?: boolean
   activeOnly?: boolean
 }) {
-  const { host: executionHost, isPending: executionPending } = useSourceHost(
-    task.execution_context?.execution_owner,
-  )
   // `task.host` is the host the task runs on, as the board resolves it from the
   // task's daemon id. A row names it only where the screen shows hosts (rule 74).
-  const displayedHost = task.execution_context
-    ? (executionHost ?? "Unconfigured worker")
-    : task.host || host
+  const displayedHost = task.host || host
   const labelled = task.execution_context || showHost
   const activity =
     lastActivityAt && Date.parse(lastActivityAt) > Date.parse(task.updated_at)
@@ -190,16 +182,7 @@ export function TaskRow({
           />
         </span>
         <span data-column="host" className={cn(HOST_CELL, "min-w-0")}>
-          {task.execution_context && executionPending ? (
-            <Skeleton aria-label="Loading worker" className="h-3 w-24" />
-          ) : task.execution_context && !executionHost ? (
-            <StatusIcon
-              icon={TriangleAlertIcon}
-              label="Unconfigured worker"
-              tone={STALLED_META.text}
-              hintTabIndex={NOT_A_STOP}
-            />
-          ) : displayedHost && labelled ? (
+          {displayedHost && labelled ? (
             <HostLabel
               host={displayedHost}
               className="block max-w-full truncate"
