@@ -9,9 +9,8 @@ import { renderScreen } from "@/test/harness"
 import { stubHosts } from "@/test/hosts"
 import { TaskCard } from "./task-card"
 import { TaskPanel } from "./task-panel"
-import { TaskRow } from "./task-row"
 
-it.each([TaskCard, TaskRow])("shows a skeleton while the worker identity loads: %s", (View) => {
+it("shows a skeleton while the worker identity loads", () => {
   stubHosts({})
   const task = aTask({
     execution_context: {
@@ -23,7 +22,7 @@ it.each([TaskCard, TaskRow])("shows a skeleton while the worker identity loads: 
       authorized_revision: 1,
     },
   })
-  renderScreen(<View host="local" task={task} steps={[]} />)
+  renderScreen(<TaskCard host="local" task={task} steps={[]} />)
   expect(document.querySelector('[aria-label="Loading worker"][data-slot="skeleton"]')).toBeTruthy()
   expect(screen.queryByText("Unconfigured worker")).toBeNull()
 })

@@ -23,6 +23,7 @@ import {
   type HostRow,
   type SessionDto,
   type TaskDto,
+  UNKNOWN_HOST,
   useHostLists,
 } from "@/api"
 import { HostListErrors } from "@/components/error-state"
@@ -40,6 +41,7 @@ import { goalsQueryOptions } from "@/features/goals/queries"
 import { parseModelRef, pinLabel } from "@/features/models/model-ref"
 import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskListQueryOptions } from "@/features/tasks/queries"
+import { useRunHostResolver } from "@/features/tasks/source-host"
 import { sessionColumn } from "@/features/tasks/steps"
 import { useHostSelection } from "@/hooks/use-host-filter"
 import { useRowsShowHost } from "@/hooks/use-host-label"
@@ -80,6 +82,9 @@ const SESSION_COLUMNS = [
   { key: "tokens", header: "Tokens", className: "text-right" },
   { key: "activity", header: "Last activity", className: "text-right" },
 ]
+/** A session row: the host that listed it, and the host it runs on. */
+type SessionRow = HostRow<SessionDto & { runHost: Host }>
+
 function movedAt(session: SessionDto): string {
   return session.last_activity_at ?? session.created_at
 }
@@ -142,26 +147,45 @@ export function SessionsPage() {
 
   // Every host the header's picker selected: the chips and filters apply to each.
   const selection = useHostSelection()
-  const hosts = selection.read
-  // A chip is one host's id: it applies only while that host is selected, and
-  // the URL and the remembered pick keep it for when it is again.
-  const selected = (host: Host) => selection.listed.some((listed) => listed.name === host)
-  const goalScope = goal !== null && selected(goalHost) ? goal : null
-  const taskScope = task !== null && selected(taskHost) ? task : null
-  const filters: SessionListFilters = {
+  // A far task's sessions are listed by its goal's daemon, so every reachable
+  // host is read, and the screen shows the sessions that run on the selected ones.
+  const hosts = selection.scope
+  // A chip is one host's id: it applies while that host is read, even when the
+  // selected host is a worker, since the daemon of the goal lists its sessions.
+  // The URL and the remembered pick keep it for when it is read again.
+  const goalScope = goal !== null && hosts.includes(goalHost) ? goal : null
+  const taskScope = task !== null && hosts.includes(taskHost) ? task : null
+  const baseFilters: SessionListFilters = {
     ...statusFilters(status),
     seat: seat ?? undefined,
-    goal: goalScope ?? undefined,
-    task: taskScope ?? undefined,
   }
-  const sessions = useHostLists(hosts, (host) => sessionsQueryOptions(host, filters))
+  // The goal and the task are ids of one daemon: ask only it, and show no
+  // session another daemon lists, which is of other goals and tasks.
+  const read = useHostLists(hosts, (host) =>
+    sessionsQueryOptions(host, {
+      ...baseFilters,
+      goal: goalScope !== null && host === goalHost ? goalScope : undefined,
+      task: taskScope !== null && host === taskHost ? taskScope : undefined,
+    }),
+  )
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
   const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
-  const pending = selection.isPending || sessions.pending.length > 0
+  const pending = selection.isPending || read.pending.length > 0
   const titlesPending = goals.pending.length > 0 || tasks.pending.length > 0
   const showHost = useRowsShowHost()
   const goalsById = byHostId(goals.rows)
   const tasksById = byHostId(tasks.rows)
+  // The sessions that run on a selected host, by `host_daemon_id`.
+  const runHostOf = useRunHostResolver()
+  const sessions = {
+    ...read,
+    rows: read.rows.flatMap((row): SessionRow[] => {
+      const runHost = runHostOf(row.host_daemon_id)
+      if (goalScope !== null && row.host !== goalHost) return []
+      if (taskScope !== null && row.host !== taskHost) return []
+      return selection.selected.has(runHost) ? [{ ...row, runHost }] : []
+    }),
+  }
 
   const rows = useMemo(
     () =>
@@ -181,7 +205,7 @@ export function SessionsPage() {
     BROWSE_FILTER_PARAMS.some((param) => browse.values[param])
   const clearFilters = () => clearSessionFilters(BROWSE_FILTER_PARAMS)
 
-  function handleSelect(session: HostRow<SessionDto>) {
+  function handleSelect(session: SessionRow) {
     void navigate(sessionPanelFrom(paths.sessions(), search, session.id, session.host))
   }
 
@@ -227,7 +251,7 @@ export function SessionsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <AgentFilter
             value={browse.values.agent}
-            hosts={hosts}
+            hosts={selection.read}
             onSelect={(agent) => browse.filterBy("agent", agent)}
           />
           <FilterMenu
@@ -316,13 +340,13 @@ function SessionsTable({
   onSelect,
   onScope,
 }: {
-  rows: HostRow<SessionDto>[]
+  rows: SessionRow[]
   pending: boolean
   titlesPending: boolean
   showHost: boolean
   goalsById: Map<string, GoalDto>
   tasksById: Map<string, TaskDto>
-  onSelect: (session: HostRow<SessionDto>) => void
+  onSelect: (session: SessionRow) => void
   onScope: (param: FilterParam, id: string, host: Host) => void
 }) {
   return (
@@ -402,7 +426,7 @@ function SessionRow({
   onSelect,
   onScope,
 }: {
-  session: HostRow<SessionDto>
+  session: SessionRow
   /** Name the host the session runs on, under All. */
   showHost: boolean
   title: string
@@ -437,7 +461,9 @@ function SessionRow({
           <span className="truncate" title={title}>
             {title || <Skeleton aria-label="Loading title" className="h-4 w-40" />}
           </span>
-          {showHost ? <HostLabel host={session.host} /> : null}
+          {showHost || session.runHost === UNKNOWN_HOST ? (
+            <HostLabel host={session.runHost} />
+          ) : null}
         </span>
         {/* Where the agent ran: a goal's or a task's worktree. It rides under
             the title rather than taking a column of its own. */}

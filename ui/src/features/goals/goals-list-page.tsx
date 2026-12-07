@@ -102,7 +102,10 @@ export function GoalsListPage() {
   // Every host the header's picker selected, merged newest first: ids are
   // ULIDs, so their order is their creation order whichever daemon minted them.
   const selection = useHostSelection()
-  const hosts = selection.read
+  // A goal's daemon lists the tasks it runs on another host, so the goals and
+  // their tasks are read from every reachable host, and the board shows what
+  // runs on the selected ones.
+  const hosts = selection.scope
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host, { statuses }))
   const pending = selection.isPending || goals.pending.length > 0
   const merged = useMemo(
@@ -110,6 +113,11 @@ export function GoalsListPage() {
     [goals.rows],
   )
   const shown = useMemo(() => searchGoals(merged, query), [merged, query])
+  // The goals that live on a selected host: what the empty states are about.
+  const own = useMemo(
+    () => merged.filter((goal) => selection.selected.has(goal.host)),
+    [merged, selection.selected],
+  )
   const showHost = useRowsShowHost()
   const failedEverywhere = goals.errors.length > 0 && goals.errors.length === hosts.length
   const empty = emptyBoardCopy(statuses)
@@ -236,7 +244,7 @@ export function GoalsListPage() {
         what="goals"
         errors={goals.errors}
         hostCount={hosts.length}
-        hasRows={merged.length > 0}
+        hasRows={own.length > 0}
         onRetry={goals.refetch}
         showIcon
       />
@@ -245,7 +253,7 @@ export function GoalsListPage() {
         <HostCoverage absent={selection.absent} loading={goals.pending} hostCount={hosts.length} />
       ) : null}
 
-      {!pending && merged.length && shown.length === 0 ? (
+      {!pending && own.length && shown.length === 0 ? (
         <EmptyState
           icon={<TargetIcon className="size-5" />}
           title="No goals match"
@@ -255,6 +263,7 @@ export function GoalsListPage() {
 
       <GoalBoard
         hosts={hosts}
+        selected={selection.selected}
         pending={pending}
         goals={shown}
         activeOnly={active}
@@ -264,7 +273,7 @@ export function GoalsListPage() {
         // screen is the one the user is here to fill, so the empty state
         // carries the way to fill it rather than only naming the gap.
         empty={
-          !pending && !failedEverywhere && merged.length === 0 ? (
+          !pending && !failedEverywhere && own.length === 0 ? (
             <EmptyState
               icon={<TargetIcon className="size-5" />}
               title={empty.title}

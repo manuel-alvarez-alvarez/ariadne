@@ -1,5 +1,15 @@
 import { useQueries } from "@tanstack/react-query"
-import { api, type Host, type HostRow, qk, type TaskDto, unwrap, useHosts } from "@/api"
+import { useMemo } from "react"
+import {
+  api,
+  type Host,
+  type HostRow,
+  qk,
+  resolveRunHost,
+  type TaskDto,
+  unwrap,
+  useHosts,
+} from "@/api"
 
 /** Discover identities for configured connections and retain them through outages. */
 export function useDaemonIdentities(
@@ -71,4 +81,21 @@ export function withoutWorkerCopies<T extends HostRow<TaskDto>>(
       isSourceCopy(task) ||
       !listedSources.has(`${task.execution_context.execution_owner}:${task.id}`),
   )
+}
+
+/**
+ * Where a task or session runs, as one of the app's hosts, from its
+ * `host_daemon_id`: the configured host whose daemon id it is, else the
+ * unknown host. A row waits as unknown until its host answers with its id, so
+ * a named pick shows it once it is known, and All shows it at once.
+ */
+export function useRunHostResolver(): (daemonId: string | null | undefined) => Host {
+  const identities = useDaemonIdentities(true)
+  const entries = [...identities].flatMap(([host, id]) => (id === undefined ? [] : [[id, host]]))
+  const key = entries.map(([id, host]) => `${id}\t${host}`).join("\n")
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is `entries`, spelled stably
+  return useMemo(() => {
+    const owners = new Map(entries as [string, Host][])
+    return (daemonId) => resolveRunHost(owners, daemonId)
+  }, [key])
 }

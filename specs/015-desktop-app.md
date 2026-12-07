@@ -986,7 +986,7 @@ Out: the daemon endpoints themselves (012).
     (`ui/src/features/goals/goal-board.test.tsx::shows each task state as its own coloured icon with the word as its name and tooltip`,
     `::shows a stalled task as a warning icon`,
     `::names a waiting task's icon by its state word and keeps the dependencies in the tooltip`,
-    `::shows an unresolved execution owner on a row as a warning icon`,
+    `::labels a far task of an unconfigured worker as an unknown host on its row`,
     `::shows each goal state as its own coloured icon`,
     `ui/src/features/tasks/task-panel.test.tsx::shows the task's state in the pane as a pill with its word`,
     `ui/src/features/goals/goal-panel.test.tsx::shows the goal's state in the pane as a pill with its word`).
@@ -1450,9 +1450,53 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `?host=` beside them for a named host. A link without `?host=` resolves to
     `local`.
 57. `useHostLists` runs one list query per selected host. It returns the rows
-    tagged with `host`, and one error per host that failed.
-58. The goals board merges the goals of the selected hosts, and each task
-    row names its host by rule 74. A goal of a host whose tasks did not load, or
+    tagged with `host`, the host each was read from, and one error per host
+    that failed.
+57a. The host filter selects the host where a task or session runs, not the
+    daemon that lists it. The goals board and the sessions screen read every
+    reachable host, each goal from its own daemon, and show a row when its run
+    host is in the selection. A daemon names the run host of a row it lists
+    by `host_daemon_id` (`TaskDto.host_daemon_id`, `SessionDto.host_daemon_id`):
+    its own id for work it runs, and the worker's id for a far task or session.
+    The app maps that id to the configured host whose `daemon_id`
+    (`/v1/remote-tasks/protocol`) is equal (`resolveRunHost`). It reads no
+    `host` name and no address to place a row.
+    - With "malvarez" picked, the board shows the tasks that run on malvarez,
+      under the goal that lives on `local` too, and the sessions screen shows
+      the sessions that run there.
+    - With "local" picked, both show only what runs on this machine.
+    - Work whose `host_daemon_id` is absent or matches no configured host runs
+      on the "unknown host". It shows, with that label, only under All, even
+      when only `local` is configured. No named pick shows it.
+    - A goal shows when it lives on a selected host or a task of it runs on
+      one.
+    - The board shows a far task once, as its goal's daemon lists it, and no
+      worker copy beside it, under every pick. A worker copy stays only where
+      its source daemon is not a configured host (rule 40a).
+    - A session of a far task has the id `far~TASK~SESSION` on its goal's
+      daemon. The sessions screen names the host it runs on, and opens it on
+      the daemon that lists it. The task panel's Sessions tab lists those
+      sessions, ended ones too, and each opens.
+    Tests: `ui/src/features/goals/hosts.test.tsx::reads each goal from its own daemon, and shows under a pick the tasks that run on it`,
+    `::shows under the local pick only the tasks that run on this machine`,
+    `::shows work of an unknown host only under All, with the label unknown host`,
+    `::shows a far task once under every pick, with no worker copy beside its source`,
+    `::shows only the picked host's goals and tasks, and names no host on them`,
+    `ui/src/api/run-host.test.ts::names the configured host that holds the daemon id of a row`,
+    `::labels a row whose daemon id no configured host holds as an unknown host`,
+    `ui/src/features/goals/goal-board.test.tsx::names the host that holds the daemon id of a goal-less task, not the host that lists it`,
+    `::labels unresolved work as an unknown host on a row even with only local configured`,
+    `::labels a far task on its row by the host that holds its daemon id, not its execution owner`,
+    `::labels a far task of an unconfigured worker as an unknown host on its row`,
+    `ui/src/features/sessions/hosts.test.tsx::shows under a pick the sessions that run on it, those of a goal on local included`,
+    `::shows under the local pick only the sessions that run on this machine`,
+    `::shows a session of an unknown host only under All, with the label unknown host`,
+    `::labels a session of an unknown host even with only local configured`,
+    `::names the host a far session runs on, and opens it on the goal's daemon`,
+    `ui/src/features/tasks/hosts.test.tsx::lists the sessions of a far task, ended ones too, and opens a live one on the goal's daemon`,
+    `::opens an ended session of a far task on the goal's daemon`.
+58. The goals board merges the goals and tasks of the selected hosts by rule
+    57a, and each task row names its host by rule 74. A goal of a host whose tasks did not load, or
     have not loaded yet, says "Tasks are not loaded" and never "No tasks". The board also follows rule 80. A goal's panel
     opens on its host, with its tasks and orchestrator sessions read there. A
     goal lives on one host. The goal dialog has no host select: its model
@@ -1507,13 +1551,15 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     and its model pin pickers read that host. A task card of a named host
     links to its panel on that host.
 61. The sessions screen merges the sessions of the selected hosts with
-    `useHostLists`. Each row names its host by rule 74. The status and seat
+    `useHostLists`, by rule 57a. Each row names its host by rule 74. The status and seat
     chips apply to every selected host. The goal chip and the task chip each
     keep the host of their id, in `?goal_host=` and `?task_host=` and in the
-    remembered pick, and `local` when it is absent. A chip applies only while
-    its host is selected; while it does not, the screen shows no chip and does
-    not narrow the list, and the pick stays for when its host is selected
-    again. Clear filters removes the goal chip and the task chip too. The
+    remembered pick, and `local` when it is absent. A chip applies while
+    its host is read, even under a pick of a worker host, since the daemon of
+    a goal lists the sessions of its far tasks. Only that daemon is asked with
+    the id, and the screen shows no session another daemon lists. While its
+    host is not read, the screen shows no chip and does not narrow the list,
+    and the pick stays for when its host is read again. Clear filters removes the goal chip and the task chip too. The
     screen also follows rule 80.
     The Agent filter lists the agents of each selected host.
 62. The session panel and the console open their streams on the session's
@@ -3368,9 +3414,10 @@ content blocks that are not text.
   `::names the host that still loads while another has answered`,
   `ui/src/features/sessions/hosts.test.tsx::says which listed host is not shown and why, with host badges on the rows`,
   `::names the host that still loads while another has answered`).
-- The goal and task chips keep their host, apply only while it is selected,
-  and Clear filters removes them (rule 61)
-  (`ui/src/features/sessions/hosts.test.tsx::keeps the host of a goal chip and applies it only while that host is selected`,
+- The goal and task chips keep their host, apply while it is read, and
+  Clear filters removes them (rule 61)
+  (`ui/src/features/sessions/hosts.test.tsx::keeps the host of a goal chip and applies it to that host's sessions under another pick`,
+  `::applies the goal of a source daemon under a worker pick, and hides the sessions of other daemons`,
   `::takes the host of a goal picked in a row, and Clear filters removes both chips`).
 - The board says the tasks of a host are not loaded, and its warning names the
   host (rules 58 and 75)

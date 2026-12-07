@@ -1,4 +1,3 @@
-import { Skeleton } from "@/components/ui/skeleton"
 /**
  * One task as one line of the goals board: the facts of the {@link TaskCard}
  * — title, attention badge, state icon, host, step track, tokens, pull
@@ -19,11 +18,10 @@ import { Skeleton } from "@/components/ui/skeleton"
  * of their own, outside the row's link, with no tab stop of their own.
  */
 
-import { TriangleAlertIcon } from "lucide-react"
 import { useId } from "react"
 import { Link } from "react-router-dom"
 
-import type { Host, TaskDto, WorkflowStepDto } from "@/api"
+import { type Host, type TaskDto, UNKNOWN_HOST, type WorkflowStepDto } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { PrLink } from "@/components/pr-link"
 import { StatusIcon } from "@/components/status-icon"
@@ -32,7 +30,6 @@ import { When } from "@/components/when"
 import { type SessionAttention, SessionAttentionBadge } from "@/features/sessions/session-display"
 import { cn } from "@/lib/format"
 import { useTaskPanelTo } from "@/routes/paths"
-import { useSourceHost } from "./source-host"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack, stepDotsWidth } from "./step-track"
@@ -97,7 +94,7 @@ export function TaskRow({
   showHost = false,
   activeOnly = false,
 }: {
-  /** The host the task runs on, which its panel link carries. */
+  /** The host that lists the task, which its panel link carries. */
   host: Host
   task: TaskDto
   /** The workflow columns the step track draws one dot for each. */
@@ -113,17 +110,11 @@ export function TaskRow({
   showHost?: boolean
   activeOnly?: boolean
 }) {
-  const { host: executionHost, isPending: executionPending } = useSourceHost(
-    task.execution_context?.execution_owner,
-  )
-  const runsHere = !task.host || task.host === "local"
-  const displayedHost = task.execution_context
-    ? (executionHost ?? "Unconfigured worker")
-    : runsHere && showHost
-      ? host
-      : task.host
-  // A task that runs on its own host names none, unless the caller asks.
-  const labelled = task.execution_context || !runsHere || showHost
+  // `task.host` is the host the task runs on, as the board resolves it from the
+  // task's daemon id. A row names it only where the screen shows hosts (rule 74).
+  const displayedHost = task.host || host
+  // Work of an unknown host names it even where no host is listed: only All shows it.
+  const labelled = task.execution_context || showHost || displayedHost === UNKNOWN_HOST
   const activity =
     lastActivityAt && Date.parse(lastActivityAt) > Date.parse(task.updated_at)
       ? lastActivityAt
@@ -192,16 +183,7 @@ export function TaskRow({
           />
         </span>
         <span data-column="host" className={cn(HOST_CELL, "min-w-0")}>
-          {task.execution_context && executionPending ? (
-            <Skeleton aria-label="Loading worker" className="h-3 w-24" />
-          ) : task.execution_context && !executionHost ? (
-            <StatusIcon
-              icon={TriangleAlertIcon}
-              label="Unconfigured worker"
-              tone={STALLED_META.text}
-              hintTabIndex={NOT_A_STOP}
-            />
-          ) : displayedHost && labelled ? (
+          {displayedHost && labelled ? (
             <HostLabel
               host={displayedHost}
               className="block max-w-full truncate"
