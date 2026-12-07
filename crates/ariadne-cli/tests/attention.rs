@@ -58,6 +58,7 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         created_at: "2026-01-01T00:00:00Z".into(),
         updated_at: "2026-01-01T00:00:00Z".into(),
         host: "local".into(),
+        host_daemon_id: String::new(),
         host_unreachable: false,
     };
     let mut sessions: Vec<SessionEntryDto> = [

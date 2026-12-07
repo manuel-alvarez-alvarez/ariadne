@@ -35,6 +35,7 @@ fn task(id: &str, title: &str, host: &str, host_unreachable: bool) -> Value {
         created_at: NOW.into(),
         updated_at: NOW.into(),
         host: host.into(),
+        host_daemon_id: String::new(),
         host_unreachable,
     })
     .unwrap()
@@ -333,6 +334,7 @@ async fn move_to_a_host_posts_that_host_and_prints_the_task_and_its_host() {
         StatusCode::OK,
         serde_json::to_value(TaskDto {
             host: "build".into(),
+            host_daemon_id: String::new(),
             ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()
         })
         .unwrap(),
@@ -357,6 +359,7 @@ async fn move_without_to_posts_no_host_and_prints_the_host_the_daemon_chose() {
         StatusCode::OK,
         serde_json::to_value(TaskDto {
             host: "build".into(),
+            host_daemon_id: String::new(),
             ..serde_json::from_value(task(MOVED, "moved-task", "build", false)).unwrap()
         })
         .unwrap(),

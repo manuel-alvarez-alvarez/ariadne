@@ -845,6 +845,9 @@ picker, the Hosts screen and one stream per host — is spec
      `total` and the cursor cover the merged rows. A `pull_request` filter adds no far rows.
      Each far row has the `far~` session ID, the source goal and task, and the host of the task.
      `SessionDto` and the session list entry carry `host`. A session of this daemon has `local`.
+     `TaskDto`, `SessionDto` and the session list entry also carry `host_daemon_id`, the durable
+     ID of the daemon that runs the work. A row of this daemon has its own ID. A far task row and
+     a far session row have the worker's ID, the `execution_owner` and protocol `daemon_id` of the worker.
      A far session read, resume, kill, switch or event names the host of its task.
      A worker that does not answer does not fail the list. The source keeps its own rows.
      The source reads the hosts at the same time. Each host has `far_call` to send all its answers, bodies included.
@@ -1098,6 +1101,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 104: `far_tasks::source_references::dependency_failure_and_retry_preserve_one_authoritative_worker_draft`.
 - Rules 105, 106, and 110: `far_tasks::source_references::source_sessions_history_diffs_and_usage_resolve_the_worker_identity`.
 - Rule 105 session list: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`.
+- Rule 105 `host_daemon_id` of a far task row and a local task row: `far_tasks::source_references::a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own`.
+- Rule 105 `host_daemon_id` of a local session row (list entry and `SessionDto`) and of far session rows: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`, `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
 - Rule 105 far session host: `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
 - Rule 105 paging: `far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`.
 - Rule 105 unreachable worker: `far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`.

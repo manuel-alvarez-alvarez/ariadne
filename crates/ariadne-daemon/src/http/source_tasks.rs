@@ -210,6 +210,7 @@ pub(crate) async fn project_reference(
     let mut dto: TaskDto =
         serde_json::from_str(&reference.cache).map_err(|e| StoreError::Invalid(e.to_string()))?;
     dto.host = reference.host;
+    dto.host_daemon_id = reference.worker_id;
     dto.repo_id = reference.repo_id;
     dto.host_unreachable = reference.stale != 0;
     dto.depends_on = store.list_task_dependencies(id).await?;

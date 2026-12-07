@@ -1500,11 +1500,16 @@ async fn a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks() {
     assert_eq!(sorted_ids(&goal), expected);
     assert_eq!(goal.total, 3);
     assert!(goal.unreachable_hosts.is_empty());
+    let source_id = l.p.local.store.daemon_id().await.unwrap();
+    let worker_id = l.p.far.store.daemon_id().await.unwrap();
+    assert_ne!(source_id, worker_id);
     for entry in &goal.sessions {
         if entry.id == l.orchestrator {
             assert_eq!(entry.host, "local");
+            assert_eq!(entry.host_daemon_id, source_id);
         } else {
             assert_eq!(entry.host, "far", "{}", entry.id);
+            assert_eq!(entry.host_daemon_id, worker_id, "{}", entry.id);
             assert_eq!(entry.task_id.as_deref(), Some(l.task.id.as_str()));
             assert_eq!(entry.goal_id.as_deref(), Some(l.goal.id.as_str()));
         }
@@ -1534,12 +1539,45 @@ async fn a_listed_far_session_opens_through_its_far_route_on_its_host() {
         assert_eq!(opened.id, entry.id);
         assert_eq!(opened.task_id.as_deref(), Some(l.task.id.as_str()));
         assert_eq!(opened.host, "far");
+        assert_eq!(opened.host_daemon_id, entry.host_daemon_id);
     }
     let own: ariadne_api::sessions::SessionDto =
         l.p.local
             .get(&format!("/v1/sessions/{}", l.orchestrator))
             .await;
     assert_eq!(own.host, "local");
+    assert_eq!(
+        own.host_daemon_id,
+        l.p.local.store.daemon_id().await.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own() {
+    let l = listed().await;
+    let worker_id = l.p.far.store.daemon_id().await.unwrap();
+    let source_id = l.p.local.store.daemon_id().await.unwrap();
+    let far = task(&l.p.local, &l.task.id).await;
+    assert_eq!(far.host, "far");
+    assert_eq!(far.host_daemon_id, worker_id);
+    assert_eq!(
+        far.execution_context.map(|c| c.execution_owner),
+        Some(worker_id.clone())
+    );
+    let on_worker = task(&l.p.far, &l.task.id).await;
+    assert_eq!(on_worker.host_daemon_id, worker_id);
+    let own: TaskDto =
+        l.p.local
+            .json(
+                post_json(
+                    &format!("/v1/goals/{}/tasks", l.goal.id),
+                    task_body(&l.goal, "Own", &l.p.model, json!({"host": "local"})),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+    assert_eq!(own.host, "local");
+    assert_eq!(own.host_daemon_id, source_id);
 }
 
 #[tokio::test]

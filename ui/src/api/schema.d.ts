@@ -6027,6 +6027,11 @@ export interface components {
              * @example local
              */
             host?: string;
+            /**
+             * @description The durable id of the daemon that runs the session: this daemon's own
+             *     id, else the id of the worker that runs the far task of the session.
+             */
+            host_daemon_id?: string;
             id: string;
             /** @description The ACP agent's own session id. */
             internal_session_id?: string | null;
@@ -6090,6 +6095,11 @@ export interface components {
              * @example local
              */
             host?: string;
+            /**
+             * @description The durable id of the daemon that runs the session: this daemon's own
+             *     id, else the id of the worker that runs the far task of the session.
+             */
+            host_daemon_id?: string;
             /** @description Ariadne's session id. */
             id: string;
             /** @description The ACP agent's own session id. */
@@ -6569,6 +6579,12 @@ export interface components {
              * @example local
              */
             host?: string;
+            /**
+             * @description The durable id of the daemon that runs the task: this daemon's own id
+             *     for local work, else the id of the worker, as its
+             *     `execution_owner` and `/v1/remote-tasks/protocol` give it.
+             */
+            host_daemon_id?: string;
             /**
              * @description True while source progress is stale after host or event-stream loss.
              *     The source keeps the last acknowledged worker state.
