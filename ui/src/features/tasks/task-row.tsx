@@ -97,7 +97,7 @@ export function TaskRow({
   showHost = false,
   activeOnly = false,
 }: {
-  /** The host the task runs on, which its panel link carries. */
+  /** The host that lists the task, which its panel link carries. */
   host: Host
   task: TaskDto
   /** The workflow columns the step track draws one dot for each. */
@@ -116,14 +116,12 @@ export function TaskRow({
   const { host: executionHost, isPending: executionPending } = useSourceHost(
     task.execution_context?.execution_owner,
   )
-  const runsHere = !task.host || task.host === "local"
+  // `task.host` is the host the task runs on, as the board resolves it from the
+  // task's daemon id. A row names it only where the screen shows hosts (rule 74).
   const displayedHost = task.execution_context
     ? (executionHost ?? "Unconfigured worker")
-    : runsHere && showHost
-      ? host
-      : task.host
-  // A task that runs on its own host names none, unless the caller asks.
-  const labelled = task.execution_context || !runsHere || showHost
+    : task.host || host
+  const labelled = task.execution_context || showHost
   const activity =
     lastActivityAt && Date.parse(lastActivityAt) > Date.parse(task.updated_at)
       ? lastActivityAt

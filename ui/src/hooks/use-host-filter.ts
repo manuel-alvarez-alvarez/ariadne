@@ -9,7 +9,7 @@
 
 import { useMemo } from "react"
 
-import { type Host, type HostView, LOCAL_HOST, useHosts } from "@/api"
+import { type Host, type HostView, LOCAL_HOST, UNKNOWN_HOST, useHosts } from "@/api"
 import { useSettingsStore } from "@/stores/settings"
 
 /** The hosts the picker selected, and which of them the app reads. */
@@ -23,7 +23,10 @@ interface HostSelection {
    * another host.
    */
   scope: Host[]
-  /** The names of the listed hosts: the hosts whose tasks and sessions a screen shows. */
+  /**
+   * Where the tasks and sessions a screen shows run: the names of the listed
+   * hosts, and under All `UNKNOWN_HOST`, which no named pick includes.
+   */
   selected: ReadonlySet<Host>
   /** Every listed host the selection means; a saved pick that is not listed means All. */
   listed: HostView[]
@@ -53,9 +56,13 @@ export function useHostSelection(): HostSelection {
   const scopeKey = scopeNames.join("\n")
   // biome-ignore lint/correctness/useExhaustiveDependencies: `scopeKey` is `scopeNames`, spelled stably
   const scope = useMemo(() => scopeNames, [scopeKey])
+  const everything = !isPending && !picked
   const selectedKey = listed.map((host) => host.name).join("\n")
   // biome-ignore lint/correctness/useExhaustiveDependencies: `selectedKey` is `listed`, spelled stably
-  const selected = useMemo(() => new Set(listed.map((host) => host.name)), [selectedKey])
+  const selected = useMemo(
+    () => new Set([...listed.map((host) => host.name), ...(everything ? [UNKNOWN_HOST] : [])]),
+    [selectedKey, everything],
+  )
   return {
     isPending,
     read,

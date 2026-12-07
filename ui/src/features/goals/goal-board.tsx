@@ -27,14 +27,7 @@ import {
 } from "react"
 import { Link } from "react-router-dom"
 
-import {
-  type GoalDto,
-  type Host,
-  type HostRow,
-  type RunNamedRow,
-  type TaskDto,
-  useHostLists,
-} from "@/api"
+import { type GoalDto, type Host, type HostRow, type TaskDto, useHostLists } from "@/api"
 import { RefreshWarning } from "@/components/error-state"
 import { HostLabel } from "@/components/host-label"
 import { StatusIcon } from "@/components/status-icon"
@@ -111,15 +104,18 @@ const BOARD_FRAME = "relative min-h-0 flex-1"
 /** The list: the board's columns, a gap between groups, none inside one. */
 const BOARD_LIST = cn(BOARD_COLUMNS, "min-w-[33.9rem] gap-y-2 px-3 pb-3")
 
-type BoardTask = HostRow<RunNamedRow<TaskDto>>
+/** A task row and the host it runs on, by the daemon id the listing sends with it. */
+type BoardTask = HostRow<TaskDto & { executionHost: string }>
 
 /** Every task of the hosts the board reads, goal-less ones too. */
 function useBoardTasks(hosts: readonly Host[]) {
-  return useHostLists(hosts, (host) => ({
-    ...taskListQueryOptions(host, {}),
-    select: (rows: TaskDto[]) =>
-      rows.map((row) => ({ ...row, executionHost: row.host ?? "local" })),
-  }))
+  const read = useHostLists(hosts, (host) => taskListQueryOptions(host, {}))
+  const runHostOf = useRunHostResolver()
+  const rows = useMemo(
+    () => read.rows.map((row) => ({ ...row, executionHost: runHostOf(row.host_daemon_id) })),
+    [read.rows, runHostOf],
+  )
+  return { ...read, rows }
 }
 
 /** One group of the list: a goal with its tasks, or one task with no goal. */
@@ -155,16 +151,11 @@ export function GoalBoard({
   empty?: ReactNode
 }) {
   const tasks = useBoardTasks(hosts)
-  // The rows that run on a selected host; a worker copy is left out by its
-  // source copy, which can run elsewhere, so that cut comes first.
-  const runHostOf = useRunHostResolver()
+  // The rows that run on a selected host, by `host_daemon_id`; a worker copy
+  // is left out by its source copy, so that cut comes first.
   const runsOnSelected = useCallback(
-    (task: BoardTask) => {
-      if (!selected) return true
-      const run = runHostOf(task.host, task.executionHost, task.execution_context?.execution_owner)
-      return selected.has(run)
-    },
-    [selected, runHostOf],
+    (task: BoardTask) => !selected || selected.has(task.executionHost),
+    [selected],
   )
   const byGoal = useMemo(
     () => groupByGoal(tasks.rows.filter(runsOnSelected), allGoals),

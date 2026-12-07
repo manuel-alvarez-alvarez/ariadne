@@ -1,16 +1,13 @@
 import { useQueries } from "@tanstack/react-query"
+import { useMemo } from "react"
 import {
-  addressKey,
   api,
   type Host,
   type HostRow,
-  LOCAL_HOST,
   qk,
-  type RunHostContext,
   resolveRunHost,
   type TaskDto,
   unwrap,
-  useDaemonHostLists,
   useHosts,
 } from "@/api"
 
@@ -87,34 +84,18 @@ export function withoutWorkerCopies<T extends HostRow<TaskDto>>(
 }
 
 /**
- * Where a task or session runs, as one of the app's hosts: `read` is the host
- * that listed it, `name` the host the listing daemon names, and `owner` the
- * daemon id of its execution owner, when it has one.
+ * Where a task or session runs, as one of the app's hosts, from its
+ * `host_daemon_id`: the configured host whose daemon id it is, else the
+ * unknown host. A row waits as unknown until its host answers with its id, so
+ * a named pick shows it once it is known, and All shows it at once.
  */
-export function useRunHostResolver(): (
-  read: Host,
-  name: string | null | undefined,
-  owner?: string | null,
-) => Host {
-  const { hosts } = useHosts()
+export function useRunHostResolver(): (daemonId: string | null | undefined) => Host {
   const identities = useDaemonIdentities(true)
-  const named = hosts.filter((host) => host.name !== LOCAL_HOST && host.url !== null)
-  const listed = useDaemonHostLists(named.map((host) => host.name))
-  const context: RunHostContext = {
-    owners: new Map(
-      [...identities].flatMap(([host, id]) => (id === undefined ? [] : [[id, host] as const])),
-    ),
-    addresses: new Map(
-      hosts.flatMap((host) =>
-        host.url === null ? [] : [[addressKey(host.url), host.name] as const],
-      ),
-    ),
-    listings: new Map(
-      [...listed].map(([daemon, rows]) => [
-        daemon,
-        new Map(rows.map((row) => [row.name, row.endpoint] as const)),
-      ]),
-    ),
-  }
-  return (read, name, owner) => resolveRunHost(context, read, name, owner)
+  const entries = [...identities].flatMap(([host, id]) => (id === undefined ? [] : [[id, host]]))
+  const key = entries.map(([id, host]) => `${id}\t${host}`).join("\n")
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is `entries`, spelled stably
+  return useMemo(() => {
+    const owners = new Map(entries as [string, Host][])
+    return (daemonId) => resolveRunHost(owners, daemonId)
+  }, [key])
 }

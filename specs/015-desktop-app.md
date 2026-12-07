@@ -1456,24 +1456,18 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     daemon that lists it. The goals board and the sessions screen read every
     reachable host, each goal from its own daemon, and show a row when its run
     host is in the selection. A daemon names the run host of a row it lists
-    in `host` (`TaskDto.host`, `SessionDto.host`): `local` is the listing
-    daemon, and any other name is one of that daemon's own hosts. The app
-    resolves it to one of its hosts (`resolveRunHost`). Read from `local`,
-    the name is the app's own. Read from a named host, `local` is that host,
-    and any other name is the app's host that holds the daemon id of the
-    row's `execution_context.execution_owner` (a session's is its task's), else the one the listing
-    daemon lists at an address the app calls. A name that neither finds is
-    taken as this machine, because a daemon reaches this machine at an
-    address the app does not call. A named host the app and a daemon reach
-    at different addresses, such as an `ssh` host, is taken the same way until
-    the daemon names its hosts by daemon id.
+    by `host_daemon_id` (`TaskDto.host_daemon_id`, `SessionDto.host_daemon_id`):
+    its own id for work it runs, and the worker's id for a far task or session.
+    The app maps that id to the configured host whose `daemon_id`
+    (`/v1/remote-tasks/protocol`) is equal (`resolveRunHost`). It reads no
+    `host` name and no address to place a row.
     - With "malvarez" picked, the board shows the tasks that run on malvarez,
       under the goal that lives on `local` too, and the sessions screen shows
       the sessions that run there.
     - With "local" picked, both show only what runs on this machine.
-    - With a remote goal's daemon that lists a task or session running on
-      another host, the row shows under that host's pick and not the listing
-      host's. Work such a daemon runs on this machine shows under "local".
+    - Work whose `host_daemon_id` is absent or matches no configured host runs
+      on the "unknown host". It shows, with that label, only under All. No
+      named pick shows it.
     - A goal shows when it lives on a selected host or a task of it runs on
       one.
     - The board shows a far task once, as its goal's daemon lists it, and no
@@ -1483,20 +1477,17 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       daemon. The sessions screen names the host it runs on, and opens it on
       the daemon that lists it. The task panel's Sessions tab lists those
       sessions, ended ones too, and each opens.
-    Tests: `ui/src/features/goals/hosts.test.tsx::reads the goals of every host, and shows under a pick the tasks that run on it`,
+    Tests: `ui/src/features/goals/hosts.test.tsx::reads each goal from its own daemon, and shows under a pick the tasks that run on it`,
     `::shows under the local pick only the tasks that run on this machine`,
-    `::shows only the picked host's goals and tasks, and names no host on them`,
+    `::shows work of an unknown host only under All, with the label unknown host`,
     `::shows a far task once under every pick, with no worker copy beside its source`,
-    `::shows a task of a remote goal's daemon under the host that daemon runs it on`,
-    `::shows under the local pick the work a remote goal's daemon runs on this machine`,
-    `::shows under the local pick the work a remote daemon runs at an address the app does not call`,
-    `ui/src/api/run-host.test.ts::names the host a row runs on when local lists it`,
-    `::resolves the host a remote daemon names by the address the app calls`,
-    `::resolves work that a remote daemon runs on this machine by its execution owner`,
-    `::takes a name the app cannot resolve for this machine`,
-    `ui/src/features/sessions/hosts.test.tsx::shows a session of a remote goal's daemon under the host that daemon runs it on`,
+    `::shows only the picked host's goals and tasks, and names no host on them`,
+    `ui/src/api/run-host.test.ts::names the configured host that holds the daemon id of a row`,
+    `::labels a row whose daemon id no configured host holds as an unknown host`,
+    `ui/src/features/goals/goal-board.test.tsx::names the host that holds the daemon id of a goal-less task, not the host that lists it`,
     `ui/src/features/sessions/hosts.test.tsx::shows under a pick the sessions that run on it, those of a goal on local included`,
     `::shows under the local pick only the sessions that run on this machine`,
+    `::shows a session of an unknown host only under All, with the label unknown host`,
     `::names the host a far session runs on, and opens it on the goal's daemon`,
     `ui/src/features/tasks/hosts.test.tsx::lists the sessions of a far task, ended ones too, and opens a live one on the goal's daemon`,
     `::opens an ended session of a far task on the goal's daemon`.

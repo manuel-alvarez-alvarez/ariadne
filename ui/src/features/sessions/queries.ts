@@ -141,6 +141,7 @@ function ariadneSession(entry: SessionEntryDto): SessionDto {
     created_at: entry.created_at ?? "",
     ended_at: entry.ended_at,
     host: entry.host,
+    host_daemon_id: entry.host_daemon_id,
     pull_request_id: entry.pull_request_id,
   }
 }

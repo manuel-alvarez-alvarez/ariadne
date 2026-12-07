@@ -160,17 +160,7 @@ export function SessionsPage() {
     goal: goalScope ?? undefined,
     task: taskScope ?? undefined,
   }
-  const read = useHostLists(hosts, (host) => {
-    const options = sessionsQueryOptions(host, filters)
-    return {
-      ...options,
-      select: (rows: SessionDto[]) =>
-        (options.select ? options.select(rows) : rows).map((row) => ({
-          ...row,
-          executionHost: row.host ?? "local",
-        })),
-    }
-  })
+  const read = useHostLists(hosts, (host) => sessionsQueryOptions(host, filters))
   const goals = useHostLists(hosts, (host) => goalsQueryOptions(host))
   const tasks = useHostLists(hosts, (host) => taskListQueryOptions(host))
   const pending = selection.isPending || read.pending.length > 0
@@ -178,17 +168,12 @@ export function SessionsPage() {
   const showHost = useRowsShowHost()
   const goalsById = byHostId(goals.rows)
   const tasksById = byHostId(tasks.rows)
-  // The sessions that run on a selected host, by where each runs.
+  // The sessions that run on a selected host, by `host_daemon_id`.
   const runHostOf = useRunHostResolver()
   const sessions = {
     ...read,
-    rows: read.rows.flatMap((row) => {
-      const task = tasksById.get(hostKey(row.host, row.task_id ?? ""))
-      const runHost = runHostOf(
-        row.host,
-        row.executionHost,
-        task?.execution_context?.execution_owner,
-      )
+    rows: read.rows.flatMap((row): SessionRow[] => {
+      const runHost = runHostOf(row.host_daemon_id)
       return selection.selected.has(runHost) ? [{ ...row, runHost }] : []
     }),
   }

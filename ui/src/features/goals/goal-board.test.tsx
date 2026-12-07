@@ -12,12 +12,21 @@ import { BOX as BOX_HOST, forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
 import { GoalBoard } from "./goal-board"
 
 const GOAL_TITLE = "Ship the board"
+/** The daemon id of `local` here, and of the other host `box`. */
+const LOCAL_ID = "local-daemon"
+const BOX_ID = "box-daemon"
+const protocol = (daemon_id: string) => ({ protocol: "remote-tasks-v1", daemon_id })
 
 afterEach(() => {
   forgetHosts()
   vi.restoreAllMocks()
 })
 beforeEach(() => localStorage.clear())
+
+const EMPTY_DAEMON = {
+  "/v1/attention": { items: [], complete: true },
+  "/v1/sessions": aSessionPage([]),
+}
 
 /** The daemon of one host: these tasks, sessions and attention items, nothing else. */
 function stubDaemon(
@@ -30,6 +39,8 @@ function stubDaemon(
       typeof input === "string" ? input : input instanceof URL ? input : input.url,
     )
     if (url.pathname === "/v1/tasks") return Promise.resolve(jsonResponse(tasks))
+    if (url.pathname === "/v1/remote-tasks/protocol")
+      return Promise.resolve(jsonResponse(protocol(LOCAL_ID)))
     if (url.pathname === "/v1/attention") return Promise.resolve(jsonResponse(attention))
     if (url.pathname === "/v1/sessions")
       return Promise.resolve(jsonResponse(aSessionPage(sessions)))
@@ -252,17 +263,24 @@ it("sizes the dots floor to an unfolded workflow of five steps", async () => {
 
 it("names the host in each task row of a goal, and none on the goal line", async () => {
   const goal = aGoal({ title: GOAL_TITLE })
-  stubDaemon([
-    aTask({ id: "here", goal_id: goal.id, title: "Here", host: "local" }),
-    aTask({ id: "there", goal_id: goal.id, title: "There", host: "worker" }),
-  ])
-  board([goal], { showHost: true })
+  stubHosts({
+    local: {
+      ...EMPTY_DAEMON,
+      "/v1/tasks": [
+        aTask({ id: "here", goal_id: goal.id, title: "Here", host_daemon_id: LOCAL_ID }),
+        aTask({ id: "there", goal_id: goal.id, title: "There", host_daemon_id: BOX_ID }),
+      ],
+      "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
+    },
+    box: { ...EMPTY_DAEMON, "/v1/remote-tasks/protocol": protocol(BOX_ID) },
+  })
+  renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} showHost />)
 
   const host = async (title: string) =>
     (await screen.findByText(title)).closest("[data-task-row]")?.querySelector("[data-column=host]")
       ?.textContent
   expect(await host("Here")).toBe("local")
-  expect(await host("There")).toBe("worker")
+  expect(await host("There")).toBe("box")
   const line = document.querySelector("[data-goal-line]") as HTMLElement
   expect(within(line).queryByTitle("Host")).toBeNull()
   expect(within(line).queryByText("local")).toBeNull()
@@ -427,10 +445,19 @@ it("draws a goal with no shown task as its goal line, then one muted line with t
 
 it("shows the execution host of a projected task in its row", async () => {
   const goal = aGoal({ title: GOAL_TITLE })
-  stubDaemon([aTask({ id: "remote", goal_id: goal.id, title: "Remote work", host: "worker" })])
-  board([goal])
+  stubHosts({
+    local: {
+      ...EMPTY_DAEMON,
+      "/v1/tasks": [
+        aTask({ id: "remote", goal_id: goal.id, title: "Remote work", host_daemon_id: BOX_ID }),
+      ],
+      "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
+    },
+    box: { ...EMPTY_DAEMON, "/v1/remote-tasks/protocol": protocol(BOX_ID) },
+  })
+  renderScreen(<GoalBoard hosts={["local"]} goals={[{ ...goal, host: "local" }]} showHost />)
   expect(await screen.findByText("Remote work")).toBeTruthy()
-  expect(screen.getByText("worker")).toBeTruthy()
+  expect(await screen.findByText("box")).toBeTruthy()
 })
 
 it("draws each goal-less task as a group of one row, in no goal's group", async () => {
@@ -451,7 +478,9 @@ it("draws each goal-less task as a group of one row, in no goal's group", async 
 })
 
 it("names a goal-less task's host in its row, as a goal's task row does", async () => {
-  stubDaemon([aTask({ id: "n1", goal_id: null, title: "Loose here", host: "local", steps: [] })])
+  stubDaemon([
+    aTask({ id: "n1", goal_id: null, title: "Loose here", host_daemon_id: LOCAL_ID, steps: [] }),
+  ])
   board([], { showHost: true })
 
   const row = (await screen.findByText("Loose here")).closest("[data-task-row]") as HTMLElement
@@ -459,16 +488,16 @@ it("names a goal-less task's host in its row, as a goal's task row does", async 
   expect(cell.textContent).toBe("local")
 })
 
-it("names the host that lists a goal-less task, not the task's own host", async () => {
-  const EMPTY = { "/v1/attention": { items: [], complete: true }, "/v1/sessions": aSessionPage([]) }
+it("names the host that holds the daemon id of a goal-less task, not the host that lists it", async () => {
   stubHosts({
-    local: { ...EMPTY, "/v1/tasks": [] },
-    box: {
-      ...EMPTY,
+    local: {
+      ...EMPTY_DAEMON,
       "/v1/tasks": [
-        aTask({ id: "n1", goal_id: null, title: "Loose there", host: "local", steps: [] }),
+        aTask({ id: "n1", goal_id: null, title: "Loose there", host_daemon_id: BOX_ID, steps: [] }),
       ],
+      "/v1/remote-tasks/protocol": protocol(LOCAL_ID),
     },
+    box: { ...EMPTY_DAEMON, "/v1/tasks": [], "/v1/remote-tasks/protocol": protocol(BOX_ID) },
   })
   renderScreen(<GoalBoard hosts={["local", "box"]} goals={[]} showHost />)
 
@@ -477,7 +506,9 @@ it("names the host that lists a goal-less task, not the task's own host", async 
 })
 
 it("names no host on a goal-less task's row while the goals name none", async () => {
-  stubDaemon([aTask({ id: "n1", goal_id: null, title: "Loose here", host: "local", steps: [] })])
+  stubDaemon([
+    aTask({ id: "n1", goal_id: null, title: "Loose here", host_daemon_id: LOCAL_ID, steps: [] }),
+  ])
   board([])
 
   const row = (await screen.findByText("Loose here")).closest("[data-task-row]") as HTMLElement

@@ -21,6 +21,26 @@ import { byContent, contentOf } from "@/test/text-content"
 import { AttentionPopover } from "./attention-strip"
 import { GoalsListPage } from "./goals-list-page"
 
+/** The daemon id each host answers with at `/v1/remote-tasks/protocol`. */
+const LOCAL_ID = "local-daemon"
+const BOX_ID = "box-daemon"
+const protocol = (daemon_id: string) => ({ protocol: "remote-tasks-v1", daemon_id })
+
+/** `stubHosts`, with `local` and `box` each answering its own daemon id. */
+function stubDaemons(
+  answers: Parameters<typeof stubHosts>[0],
+  hosts?: Parameters<typeof stubHosts>[1],
+) {
+  return stubHosts(
+    {
+      ...answers,
+      local: { "/v1/remote-tasks/protocol": protocol(LOCAL_ID), ...answers.local },
+      box: { "/v1/remote-tasks/protocol": protocol(BOX_ID), ...answers.box },
+    },
+    hosts,
+  )
+}
+
 const MINE = aGoal({ id: "01JLOCALGOAL0000000000000A", title: "Goal on local" })
 const THEIRS = aGoal({ id: "01JBOXGOAL000000000000000B", title: "Goal on box" })
 /** A task of each goal, run on the goal's own host. */
@@ -28,11 +48,13 @@ const MY_TASK = aTask({
   id: "01JLOCALTASK00000000000000",
   goal_id: MINE.id,
   title: "Task on local",
+  host_daemon_id: LOCAL_ID,
 })
 const THEIR_TASK = aTask({
   id: "01JBOXTASK0000000000000000",
   goal_id: THEIRS.id,
   title: "Task on box",
+  host_daemon_id: BOX_ID,
 })
 
 type ToastOptions = { description: string; action: { label: string; onClick: () => void } }
@@ -63,7 +85,7 @@ afterEach(() => {
 })
 
 it("merges the goals of every host under All, each task row naming its host and no goal line", async () => {
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
     box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
@@ -78,15 +100,15 @@ it("merges the goals of every host under All, each task row naming its host and 
   expect(screen.queryAllByTitle("Host")).toHaveLength(0)
 })
 
-it("reads the goals of every host, and shows under a pick the tasks that run on it", async () => {
+it("reads each goal from its own daemon, and shows under a pick the tasks that run on it", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
   const FAR_TASK = aTask({
     id: "01JFARTASK0000000000000000",
     goal_id: MINE.id,
     title: "Far task of a local goal",
-    host: "box",
+    host_daemon_id: BOX_ID,
   })
-  const seen = stubHosts({
+  const seen = stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, FAR_TASK] },
     box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
@@ -111,9 +133,9 @@ it("shows under the local pick only the tasks that run on this machine", async (
     id: "01JFARTASK0000000000000000",
     goal_id: MINE.id,
     title: "Far task of a local goal",
-    host: "box",
+    host_daemon_id: BOX_ID,
   })
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, FAR_TASK] },
     box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
@@ -125,100 +147,43 @@ it("shows under the local pick only the tasks that run on this machine", async (
   expect(screen.queryByRole("link", { name: THEIRS.title })).toBeNull()
 })
 
-const FAR_HOST = { ...BOX, name: "far", endpoint: "http://far.test:7676" }
-const FAR_ORIGIN = "http://far.test:7676"
-
-it("shows a task of a remote goal's daemon under the host that daemon runs it on", async () => {
-  // Box names the app's host `far` its own way: `worker`, at the same address.
-  const task = aTask({ ...THEIR_TASK, title: "Run on the worker", host: "worker" })
+it("shows work of an unknown host only under All, with the label unknown host", async () => {
+  const STRANGER = aTask({
+    id: "01JSTRANGER000000000000000",
+    goal_id: MINE.id,
+    title: "Task of a stranger",
+    host_daemon_id: "stranger-daemon",
+  })
+  const UNSTAMPED = aTask({
+    id: "01JUNSTAMPED00000000000000",
+    goal_id: MINE.id,
+    title: "Task without a daemon id",
+    host_daemon_id: undefined,
+  })
   const answers = {
-    local: { ...EMPTY, "/v1/goals": [] },
-    box: {
-      ...EMPTY,
-      "/v1/goals": [THEIRS],
-      "/v1/tasks": [task],
-      "/v1/hosts": [{ ...FAR_HOST, name: "worker" }],
-    },
-    at: { [FAR_ORIGIN]: { ...EMPTY, "/v1/goals": [] } },
+    local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK, STRANGER, UNSTAMPED] },
+    box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   }
-  for (const [pick, shown] of [
-    ["far", true],
-    ["box", false],
-  ] as const) {
+  for (const pick of ["local", "box"]) {
     useSettingsStore.setState({ hostFilter: pick })
-    stubHosts(answers, [LOCAL, BOX, FAR_HOST])
+    stubDaemons(answers)
     renderScreen(<GoalsListPage />, { route: "/goals" })
-    if (shown) expect(await screen.findByText(task.title)).toBeTruthy()
-    else await screen.findByRole("link", { name: THEIRS.title })
-    expect(screen.queryByText(task.title) !== null).toBe(shown)
+    await screen.findByText(pick === "local" ? MY_TASK.title : THEIR_TASK.title)
+    expect(screen.queryByText(STRANGER.title)).toBeNull()
+    expect(screen.queryByText(UNSTAMPED.title)).toBeNull()
     cleanup()
     forgetHosts()
   }
-})
 
-it("shows under the local pick the work a remote goal's daemon runs on this machine", async () => {
-  useSettingsStore.setState({ hostFilter: "local" })
-  const task = aTask({
-    ...THEIR_TASK,
-    title: "Run on the Mac",
-    host: "mac",
-    execution_context: {
-      source_goal: {
-        daemon_id: "box-id",
-        goal_id: THEIRS.id,
-        title: THEIRS.title,
-        description: "",
-      },
-      execution_owner: "mac-id",
-      workflow: { name: "saved", steps: [] },
-      revision: 1,
-      authorized: true,
-      authorized_revision: 1,
-    },
-  })
-  stubHosts({
-    local: {
-      ...EMPTY,
-      "/v1/goals": [],
-      "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "mac-id" },
-    },
-    box: {
-      ...EMPTY,
-      "/v1/goals": [THEIRS],
-      "/v1/tasks": [task],
-      "/v1/remote-tasks/protocol": { protocol: "remote-tasks-v1", daemon_id: "box-id" },
-    },
-  })
+  useSettingsStore.setState({ hostFilter: "" })
+  stubDaemons(answers)
   renderScreen(<GoalsListPage />, { route: "/goals" })
-
-  expect(await screen.findByText(task.title)).toBeTruthy()
-})
-
-it("shows under the local pick the work a remote daemon runs at an address the app does not call", async () => {
-  // Box reaches this machine as `mac`, at an address no host of the app has, and names no owner.
-  const task = aTask({ ...THEIR_TASK, title: "Run on the Mac, unowned", host: "mac" })
-  const answers = {
-    local: { ...EMPTY, "/v1/goals": [] },
-    box: {
-      ...EMPTY,
-      "/v1/goals": [THEIRS],
-      "/v1/tasks": [task],
-      "/v1/hosts": [{ ...BOX, name: "mac", endpoint: "http://192.168.1.5:7676" }],
-    },
-  }
-  for (const [pick, shown] of [
-    ["local", true],
-    ["box", false],
-  ] as const) {
-    useSettingsStore.setState({ hostFilter: pick })
-    stubHosts(answers)
-    renderScreen(<GoalsListPage />, { route: "/goals" })
-    if (shown) expect(await screen.findByText(task.title)).toBeTruthy()
-    else await screen.findByRole("link", { name: THEIRS.title })
-    expect(screen.queryByText(task.title) !== null).toBe(shown)
-    cleanup()
-    forgetHosts()
-  }
+  const label = async (title: string) =>
+    (await screen.findByText(title)).closest("[data-task-row]")?.querySelector("[data-column=host]")
+      ?.textContent
+  expect(await label(STRANGER.title)).toBe("unknown host")
+  expect(await label(UNSTAMPED.title)).toBe("unknown host")
+  expect(await label(MY_TASK.title)).toBe("local")
 })
 
 it("shows a far task once under every pick, with no worker copy beside its source", async () => {
@@ -226,33 +191,23 @@ it("shows a far task once under every pick, with no worker copy beside its sourc
     id: "01JFARLOOSE000000000000000",
     goal_id: null,
     title: "Loose far task",
-    host: "box",
+    host_daemon_id: BOX_ID,
     execution_context: {
-      source_daemon_id: "source",
-      execution_owner: "worker",
+      source_daemon_id: LOCAL_ID,
+      execution_owner: BOX_ID,
       workflow: { name: "saved", steps: [] },
       revision: 1,
       authorized: true,
       authorized_revision: 1,
     },
   })
-  const protocol = (daemon_id: string) => ({ protocol: "remote-tasks-v1", daemon_id })
   const titles = () => screen.queryAllByText(far.title)
   for (const pick of ["", "box", "local"]) {
     useSettingsStore.setState({ hostFilter: pick })
-    stubHosts({
-      local: {
-        ...EMPTY,
-        "/v1/goals": [],
-        "/v1/tasks": [far],
-        "/v1/remote-tasks/protocol": protocol("source"),
-      },
-      box: {
-        ...EMPTY,
-        "/v1/goals": [],
-        "/v1/tasks": [{ ...far, host: "local" }],
-        "/v1/remote-tasks/protocol": protocol("worker"),
-      },
+    stubDaemons({
+      local: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [far] },
+      // The worker lists its own copy of the task, under the same id.
+      box: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [far] },
     })
     renderScreen(<GoalsListPage />, { route: "/goals" })
     if (pick === "local") {
@@ -273,7 +228,7 @@ it("shows a far task once under every pick, with no worker copy beside its sourc
 
 it("shows only the picked host's goals and tasks, and names no host on them", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
     box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
@@ -289,7 +244,7 @@ it("shows only the picked host's goals and tasks, and names no host on them", as
 
 it("names each task's host under a saved pick the daemon no longer lists", async () => {
   useSettingsStore.setState({ hostFilter: "gone" })
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] },
     box: { ...EMPTY, "/v1/goals": [THEIRS], "/v1/tasks": [THEIR_TASK] },
   })
@@ -301,7 +256,7 @@ it("names each task's host under a saved pick the daemon no longer lists", async
 })
 
 it("keeps the host of the tasks that stay when a named host goes down", async () => {
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [
+  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [
     LOCAL,
     { ...BOX, status: "down", error: "connection refused" },
   ])
@@ -312,7 +267,7 @@ it("keeps the host of the tasks that stay when a named host goes down", async ()
 })
 
 it("names no host on the goals or tasks with only local listed", async () => {
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [LOCAL])
+  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": [MY_TASK] } }, [LOCAL])
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
   await screen.findByText(MY_TASK.title)
@@ -333,7 +288,7 @@ const STUCK: AttentionItemDto = {
 }
 
 it("names local on a local attention row under All", async () => {
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [], "/v1/attention": { items: [STUCK], complete: true } },
     box: { ...EMPTY, "/v1/goals": [] },
   })
@@ -346,7 +301,7 @@ it("names local on a local attention row under All", async () => {
 
 it("lists the attention rows of every host under one picked host, each naming its host", async () => {
   useSettingsStore.setState({ hostFilter: "box" })
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [], "/v1/attention": { items: [STUCK], complete: true } },
     box: { ...EMPTY, "/v1/goals": [] },
   })
@@ -359,7 +314,7 @@ it("lists the attention rows of every host under one picked host, each naming it
 
 it("names the goal panel's host, local included, while a named host is listed", async () => {
   stubEventSource()
-  stubHosts({ local: { ...EMPTY, [`/v1/goals/${MINE.id}`]: MINE } })
+  stubDaemons({ local: { ...EMPTY, [`/v1/goals/${MINE.id}`]: MINE } })
   renderScreen(<DetailPanels />, { route: `/goals?goal=${MINE.id}` })
 
   await screen.findByRole("heading", { name: MINE.title })
@@ -370,7 +325,7 @@ it("names the goal panel's host, local included, while a named host is listed", 
 
 it("names no host in the goal panel with only local listed", async () => {
   stubEventSource()
-  stubHosts({ local: { ...EMPTY, [`/v1/goals/${MINE.id}`]: MINE } }, [LOCAL])
+  stubDaemons({ local: { ...EMPTY, [`/v1/goals/${MINE.id}`]: MINE } }, [LOCAL])
   renderScreen(<DetailPanels />, { route: `/goals?goal=${MINE.id}` })
 
   await screen.findByRole("heading", { name: MINE.title })
@@ -380,7 +335,7 @@ it("names no host in the goal panel with only local listed", async () => {
 it("copies the attach command of a goal of a named host with its host", async () => {
   const user = userEvent.setup({ delay: null })
   stubEventSource()
-  stubHosts({ box: { ...EMPTY, [`/v1/goals/${THEIRS.id}`]: THEIRS } })
+  stubDaemons({ box: { ...EMPTY, [`/v1/goals/${THEIRS.id}`]: THEIRS } })
   renderScreen(
     <EventStreamProvider>
       <DetailPanels />
@@ -397,7 +352,7 @@ it("copies the attach command of a goal of a named host with its host", async ()
 })
 
 it("opens a goal's panel on the host its link names", async () => {
-  const seen = stubHosts({
+  const seen = stubDaemons({
     box: { ...EMPTY, [`/v1/goals/${THEIRS.id}`]: THEIRS },
   })
   stubEventSource()
@@ -428,7 +383,7 @@ it("shows a question a remote host's stream delivers, and answers it on that hos
     target: { kind: "console", session_id: "s-box" },
   }
   let asked: AttentionItemDto[] = []
-  const seen = stubHosts({
+  const seen = stubDaemons({
     local: { ...EMPTY, "/v1/goals": [] },
     box: {
       ...EMPTY,
@@ -503,7 +458,7 @@ function failing(message: string) {
 }
 
 it("says which listed host is not shown and why", async () => {
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE] } }, [
+  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE] } }, [
     LOCAL,
     { ...BOX, status: "down", error: "connection refused" },
   ])
@@ -515,7 +470,7 @@ it("says which listed host is not shown and why", async () => {
 })
 
 it("names the host that still loads while another has answered", async () => {
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE] },
     box: { "/v1/tasks": [], "/v1/sessions": aSessionPage([]) },
   })
@@ -527,7 +482,7 @@ it("names the host that still loads while another has answered", async () => {
 })
 
 it("says the tasks of a host are not loaded in its goals, and names the host, local too", async () => {
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": failing("tasks broke on local") },
     box: { ...EMPTY, "/v1/goals": [THEIRS] },
   })
@@ -545,7 +500,7 @@ it("says the tasks of a host are not loaded in its goals, and names the host, lo
 
 it("says the last read may be outdated only while one is on screen", async () => {
   let broken = false
-  stubHosts(
+  stubDaemons(
     {
       local: {
         ...EMPTY,
@@ -565,7 +520,7 @@ it("says the last read may be outdated only while one is on screen", async () =>
 })
 
 it("keeps the goals and says tasks are not loaded when every host's task read fails", async () => {
-  stubHosts({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": failing("tasks broke") } }, [
+  stubDaemons({ local: { ...EMPTY, "/v1/goals": [MINE], "/v1/tasks": failing("tasks broke") } }, [
     LOCAL,
   ])
   renderScreen(<GoalsListPage />, { route: "/goals" })
@@ -577,7 +532,7 @@ it("keeps the goals and says tasks are not loaded when every host's task read fa
 })
 
 it("shows the goals as not loaded while every task read is pending", async () => {
-  stubHosts({ local: { "/v1/goals": [MINE], "/v1/sessions": aSessionPage([]) } }, [LOCAL])
+  stubDaemons({ local: { "/v1/goals": [MINE], "/v1/sessions": aSessionPage([]) } }, [LOCAL])
   renderScreen(<GoalsListPage />, { route: "/goals" })
 
   const goal = await screen.findByRole("group", { name: `${MINE.title}: Tasks` })
@@ -587,7 +542,9 @@ it("shows the goals as not loaded while every task read is pending", async () =>
 
 it("names the host in the title of a goal that failed to load there", async () => {
   stubEventSource()
-  stubHosts({ box: { [`/v1/goals/${THEIRS.id}`]: () => errorResponse(500, "internal", "unwell") } })
+  stubDaemons({
+    box: { [`/v1/goals/${THEIRS.id}`]: () => errorResponse(500, "internal", "unwell") },
+  })
   renderScreen(
     <EventStreamProvider>
       <DetailPanels />
@@ -601,7 +558,7 @@ it("names the host in the title of a goal that failed to load there", async () =
 it("names the host in the toast of a goal action on a named host", async () => {
   const user = userEvent.setup({ delay: null })
   stubEventSource()
-  stubHosts({
+  stubDaemons({
     box: {
       ...EMPTY,
       [`/v1/goals/${THEIRS.id}`]: THEIRS,
@@ -624,7 +581,7 @@ it("names the host in the toast of a goal action on a named host", async () => {
 })
 
 it("keeps skeleton rows below answered goals until every host answers", async () => {
-  stubHosts({
+  stubDaemons({
     local: { ...EMPTY, "/v1/goals": [MINE] },
     box: { "/v1/tasks": [], "/v1/sessions": aSessionPage([]) },
   })

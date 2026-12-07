@@ -12,7 +12,7 @@
  * and from the dispatcher's `host_updated`.
  */
 
-import { queryOptions, useQueries, useQuery } from "@tanstack/react-query"
+import { queryOptions, useQuery } from "@tanstack/react-query"
 
 import {
   api,
@@ -131,21 +131,4 @@ export function useDaemonHosts(daemon: Host): {
     error: query.error,
     refetch: () => void query.refetch(),
   }
-}
-
-/**
- * The hosts each of these daemons lists, by the names it knows them by, keyed
- * by daemon: what resolves the host a far daemon names for one of its rows.
- */
-export function useDaemonHostLists(
-  daemons: readonly Host[],
-): ReadonlyMap<Host, readonly HostDto[]> {
-  const lists = useQueries({
-    queries: daemons.map((daemon) => ({
-      ...hostsQueryOptions(daemon),
-      // A daemon that cannot list its hosts leaves its rows on itself.
-      retry: false,
-    })),
-  })
-  return new Map(daemons.map((daemon, index) => [daemon, lists[index]?.data ?? []] as const))
 }
