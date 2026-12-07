@@ -21,7 +21,7 @@
 import { useId } from "react"
 import { Link } from "react-router-dom"
 
-import type { Host, TaskDto, WorkflowStepDto } from "@/api"
+import { type Host, type TaskDto, UNKNOWN_HOST, type WorkflowStepDto } from "@/api"
 import { HostLabel } from "@/components/host-label"
 import { PrLink } from "@/components/pr-link"
 import { StatusIcon } from "@/components/status-icon"
@@ -113,7 +113,8 @@ export function TaskRow({
   // `task.host` is the host the task runs on, as the board resolves it from the
   // task's daemon id. A row names it only where the screen shows hosts (rule 74).
   const displayedHost = task.host || host
-  const labelled = task.execution_context || showHost
+  // Work of an unknown host names it even where no host is listed: only All shows it.
+  const labelled = task.execution_context || showHost || displayedHost === UNKNOWN_HOST
   const activity =
     lastActivityAt && Date.parse(lastActivityAt) > Date.parse(task.updated_at)
       ? lastActivityAt

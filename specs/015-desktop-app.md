@@ -1466,8 +1466,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       the sessions that run there.
     - With "local" picked, both show only what runs on this machine.
     - Work whose `host_daemon_id` is absent or matches no configured host runs
-      on the "unknown host". It shows, with that label, only under All. No
-      named pick shows it.
+      on the "unknown host". It shows, with that label, only under All, even
+      when only `local` is configured. No named pick shows it.
     - A goal shows when it lives on a selected host or a task of it runs on
       one.
     - The board shows a far task once, as its goal's daemon lists it, and no
@@ -1485,11 +1485,13 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     `ui/src/api/run-host.test.ts::names the configured host that holds the daemon id of a row`,
     `::labels a row whose daemon id no configured host holds as an unknown host`,
     `ui/src/features/goals/goal-board.test.tsx::names the host that holds the daemon id of a goal-less task, not the host that lists it`,
+    `::labels unresolved work as an unknown host on a row even with only local configured`,
     `::labels a far task on its row by the host that holds its daemon id, not its execution owner`,
     `::labels a far task of an unconfigured worker as an unknown host on its row`,
     `ui/src/features/sessions/hosts.test.tsx::shows under a pick the sessions that run on it, those of a goal on local included`,
     `::shows under the local pick only the sessions that run on this machine`,
     `::shows a session of an unknown host only under All, with the label unknown host`,
+    `::labels a session of an unknown host even with only local configured`,
     `::names the host a far session runs on, and opens it on the goal's daemon`,
     `ui/src/features/tasks/hosts.test.tsx::lists the sessions of a far task, ended ones too, and opens a live one on the goal's daemon`,
     `::opens an ended session of a far task on the goal's daemon`.

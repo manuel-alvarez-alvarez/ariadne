@@ -790,6 +790,21 @@ it("labels a far task on its row by the host that holds its daemon id, not its e
   await waitFor(() => expect(row.querySelector("[data-column=host]")?.textContent).toBe("box"))
 })
 
+it("labels unresolved work as an unknown host on a row even with only local configured", async () => {
+  const goal = aGoal({ id: "g-lone", title: GOAL_TITLE })
+  stubDaemon([
+    aTask({ id: "t1", goal_id: goal.id, title: "Mine", host_daemon_id: LOCAL_ID }),
+    aTask({ id: "t2", goal_id: goal.id, title: "Stray", host_daemon_id: undefined }),
+  ])
+  board([goal])
+
+  const label = async (title: string) =>
+    (await screen.findByText(title)).closest("[data-task-row]")?.querySelector("[data-column=host]")
+      ?.textContent
+  expect(await label("Stray")).toBe("unknown host")
+  expect(await label("Mine")).toBe("")
+})
+
 it("labels a far task of an unconfigured worker as an unknown host on its row", async () => {
   const goal = aGoal({ id: "g-owner", title: GOAL_TITLE })
   stubDaemon([

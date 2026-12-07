@@ -23,6 +23,7 @@ import {
   type HostRow,
   type SessionDto,
   type TaskDto,
+  UNKNOWN_HOST,
   useHostLists,
 } from "@/api"
 import { HostListErrors } from "@/components/error-state"
@@ -452,7 +453,9 @@ function SessionRow({
           <span className="truncate" title={title}>
             {title || <Skeleton aria-label="Loading title" className="h-4 w-40" />}
           </span>
-          {showHost ? <HostLabel host={session.runHost} /> : null}
+          {showHost || session.runHost === UNKNOWN_HOST ? (
+            <HostLabel host={session.runHost} />
+          ) : null}
         </span>
         {/* Where the agent ran: a goal's or a task's worktree. It rides under
             the title rather than taking a column of its own. */}

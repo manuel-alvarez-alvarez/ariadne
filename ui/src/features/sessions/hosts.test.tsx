@@ -166,6 +166,30 @@ it("shows a session of an unknown host only under All, with the label unknown ho
   }
 })
 
+it("labels a session of an unknown host even with only local configured", async () => {
+  const stranger = aSession({
+    id: "01JSTRANGER0000000000000S5",
+    goal_id: "g-local",
+    task_id: "t-local",
+    host_daemon_id: undefined,
+  })
+  stubDaemons(
+    {
+      local: {
+        "/v1/sessions": aSessionPage([LOCAL, stranger]),
+        "/v1/goals": [],
+        "/v1/tasks": [],
+      },
+    },
+    [LOCAL_HOST_ROW],
+  )
+  renderScreen(<SessionsPage />, { route: "/sessions" })
+
+  expect(await screen.findByText("2 of 2 sessions")).toBeTruthy()
+  // Only the stray names its host: the session of local names none.
+  expect(screen.getAllByTitle("Host").map((badge) => badge.textContent)).toEqual(["unknown host"])
+})
+
 it("names the host a far session runs on, and opens it on the goal's daemon", async () => {
   const user = userEvent.setup({ delay: null })
   stubDaemons({
