@@ -1642,3 +1642,119 @@ async fn a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its
     assert_eq!(page.unreachable_hosts, ["far"]);
     l.p.front.release();
 }
+
+/// Record a worker event of `session` on the far side.
+async fn worker_event(l: &Listed, session: &str, text: &str) -> String {
+    l.p.far
+        .store
+        .create_event(ariadne_store::NewAgentEvent {
+            session_id: Some(session.to_owned()),
+            task_id: Some(l.task.id.clone()),
+            kind: "agent_message".into(),
+            payload: json!({"text": text}),
+        })
+        .await
+        .unwrap()
+        .id
+}
+
+#[tokio::test]
+async fn far_session_and_task_events_come_from_the_worker_under_far_ids() {
+    let l = listed().await;
+    let worker_session = l.live.rsplit('~').next().unwrap().to_owned();
+    let other_session = l.ended.rsplit('~').next().unwrap().to_owned();
+    let first = worker_event(&l, &worker_session, "one").await;
+    let second = worker_event(&l, &worker_session, "two").await;
+    let other = worker_event(&l, &other_session, "other").await;
+
+    let events: Vec<ariadne_api::events::AgentEventDto> =
+        l.p.local
+            .get(&format!("/v1/events?session={}", l.live))
+            .await;
+    let ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, [first.as_str(), second.as_str()]);
+    for event in &events {
+        assert_eq!(event.session_id.as_deref(), Some(l.live.as_str()));
+        assert_eq!(event.task_id.as_deref(), Some(l.task.id.as_str()));
+    }
+
+    // Paging reaches the worker: newest first, one row, then a step back.
+    let newest: Vec<ariadne_api::events::AgentEventDto> =
+        l.p.local
+            .get(&format!("/v1/events?session={}&order=desc&limit=1", l.live))
+            .await;
+    assert_eq!(newest.len(), 1);
+    assert_eq!(newest[0].id, second);
+    let back: Vec<ariadne_api::events::AgentEventDto> =
+        l.p.local
+            .get(&format!(
+                "/v1/events?session={}&order=desc&before={second}",
+                l.live
+            ))
+            .await;
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].id, first);
+    let after: Vec<ariadne_api::events::AgentEventDto> =
+        l.p.local
+            .get(&format!("/v1/events?session={}&after={first}", l.live))
+            .await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, second);
+
+    // A task read names every worker session of the task by its far id.
+    let task_events: Vec<ariadne_api::events::AgentEventDto> =
+        l.p.local
+            .get(&format!("/v1/events?task={}", l.task.id))
+            .await;
+    let rows: Vec<(&str, Option<&str>)> = task_events
+        .iter()
+        .filter(|e| [&first, &second, &other].contains(&&e.id))
+        .map(|e| (e.id.as_str(), e.session_id.as_deref()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (first.as_str(), Some(l.live.as_str())),
+            (second.as_str(), Some(l.live.as_str())),
+            (other.as_str(), Some(l.ended.as_str())),
+        ]
+    );
+
+    // The source goal is no worker row: a matching goal still answers.
+    let by_goal: Vec<ariadne_api::events::AgentEventDto> =
+        l.p.local
+            .get(&format!("/v1/events?session={}&goal={}", l.live, l.goal.id))
+            .await;
+    assert_eq!(by_goal.len(), 2);
+}
+
+#[tokio::test]
+async fn far_events_of_another_task_goal_or_session_answer_nothing() {
+    let l = listed().await;
+    let worker_session = l.live.rsplit('~').next().unwrap().to_owned();
+    worker_event(&l, &worker_session, "one").await;
+    for query in [
+        format!("session={}&task=another-task", l.live),
+        format!("session={}&goal=another-goal", l.live),
+        format!("task={}&goal=another-goal", l.task.id),
+    ] {
+        let events: Vec<ariadne_api::events::AgentEventDto> =
+            l.p.local.get(&format!("/v1/events?{query}")).await;
+        assert!(events.is_empty(), "{query}");
+    }
+    // A worker session of no such task is refused.
+    let foreign = format!("far~{}~no-such-session", l.task.id);
+    let answer = ariadne_client::Client::tcp(format!(
+        "http://{}",
+        Front::default().serve(&l.p.local).await
+    ))
+    .forward(
+        axum::http::Method::GET,
+        &format!("/v1/events?session={foreign}"),
+        None,
+        Vec::new(),
+    )
+    .await
+    .unwrap();
+    assert!(answer.status >= 400, "{}", answer.status);
+}

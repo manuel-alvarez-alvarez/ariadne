@@ -850,6 +850,14 @@ picker, the Hosts screen and one stream per host — is spec
      a far session row have the worker's ID, the `execution_owner` and protocol `daemon_id` of the worker.
      A far session read, resume, kill, switch or event names the host of its task.
      A worker that does not answer does not fail the list. The source keeps its own rows.
+     `GET /v1/events` with `session=far~TASK_ID~WORKER_SESSION_ID`, or with `task` of a far task and no
+     `session`, reads the events from the worker. The source checks the task scope, the source goal
+     scope and the worker (`execution_owner` is the recorded worker ID) first. For a session it checks
+     that the worker session belongs to the task. A `task` or `goal` that names another task or goal
+     answers an empty list. The source sends `after`, `before`, `limit`, `order`, `task` and the worker
+     `session`, and never `goal`: the worker holds no source goal row. Each event answers
+     `session_id` as `far~TASK_ID~WORKER_SESSION_ID`. An unreachable or different worker gives the far-call error.
+     A `goal` read with no `task` or `session` does not reach any worker.
      The source reads the hosts at the same time. Each host has `far_call` to send all its answers, bodies included.
      A host that fails a read or passes that limit gives no rows.
      `unreachable_hosts` of the page names each host that did not answer.
@@ -1104,6 +1112,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 105 `host_daemon_id` of a far task row and a local task row: `far_tasks::source_references::a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own`.
 - Rule 105 `host_daemon_id` of a local session row (list entry and `SessionDto`) and of far session rows: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`, `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
 - Rule 105 far session host: `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
+- Rule 105 far events: `far_tasks::source_references::far_session_and_task_events_come_from_the_worker_under_far_ids`, `far_tasks::source_references::far_events_of_another_task_goal_or_session_answer_nothing`.
 - Rule 105 paging: `far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`.
 - Rule 105 unreachable worker: `far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`.
 - Rule 105 stalled worker: `far_tasks::source_references::a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its_host`.

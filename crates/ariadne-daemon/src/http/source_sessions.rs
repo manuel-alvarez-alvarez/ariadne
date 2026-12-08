@@ -1,6 +1,7 @@
 //! Route source session aliases to their worker without local session copies.
 use std::collections::{BTreeMap, BTreeSet};
 
+use ariadne_api::events::AgentEventDto;
 use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto};
 use ariadne_store::SourceTaskReference;
 use axum::extract::{FromRequestParts, Request};
@@ -134,6 +135,99 @@ async fn task_rows(
             None => return Ok(rows),
         }
     }
+}
+
+/// `GET /v1/events` of a far session (`far~TASK~SESSION`), or of a far task
+/// with no session, read from the worker under the source scope (037).
+/// The worker holds no source goal, so `goal` is checked here and not sent.
+pub(super) async fn events(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    reference: SourceTaskReference,
+    worker_session: Option<&str>,
+    query: ariadne_api::events::EventListQuery,
+    page: ariadne_api::Page,
+) -> ApiResult<Response> {
+    let ctx = super::caller::call_ctx(&state.store, headers).await?;
+    super::caller::ensure_task_scope(&ctx, &reference.id)?;
+    if ctx
+        .session
+        .as_ref()
+        .is_some_and(|s| s.goal_id.as_deref() != Some(&reference.goal_id))
+    {
+        return Err(ApiError::forbidden(
+            "session belongs to another source goal",
+        ));
+    }
+    if query
+        .task
+        .as_deref()
+        .is_some_and(|task| task != reference.id)
+        || query
+            .goal
+            .as_deref()
+            .is_some_and(|goal| goal != reference.goal_id)
+    {
+        return Ok(axum::Json(Vec::<AgentEventDto>::new()).into_response());
+    }
+    let client = super::tasks::far_client(state, &reference.host)?;
+    let task: ariadne_api::tasks::TaskDto = client
+        .get_json(&format!("/v1/tasks/{}", reference.id))
+        .await
+        .map_err(|e| super::tasks::far_error(&reference.host, e))?;
+    if task.execution_context.as_ref().map(|c| &c.execution_owner) != Some(&reference.worker_id) {
+        return Err(ApiError::conflict(
+            "host names a different worker; restore the original worker",
+        ));
+    }
+    if let Some(session_id) = worker_session {
+        let session: SessionDto = client
+            .get_json(&format!("/v1/sessions/{session_id}"))
+            .await
+            .map_err(|e| super::tasks::far_error(&reference.host, e))?;
+        if session.task_id.as_deref() != Some(&reference.id) {
+            return Err(ApiError::forbidden(
+                "session does not belong to the referenced task",
+            ));
+        }
+    }
+    let forwarded = {
+        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+        pairs.append_pair("task", &reference.id);
+        if let Some(session_id) = worker_session {
+            pairs.append_pair("session", session_id);
+        }
+        if let Some(after) = &page.after {
+            pairs.append_pair("after", after);
+        }
+        if let Some(before) = &query.before {
+            pairs.append_pair("before", before);
+        }
+        if let Some(limit) = page.limit {
+            pairs.append_pair("limit", &limit.to_string());
+        }
+        if let Some(order) = query.order {
+            pairs.append_pair(
+                "order",
+                match order {
+                    ariadne_api::events::EventOrder::Asc => "asc",
+                    ariadne_api::events::EventOrder::Desc => "desc",
+                },
+            );
+        }
+        pairs.finish()
+    };
+    let mut events: Vec<AgentEventDto> = client
+        .get_json(&format!("/v1/events?{forwarded}"))
+        .await
+        .map_err(|e| super::tasks::far_error(&reference.host, e))?;
+    for event in &mut events {
+        if let Some(session) = &mut event.session_id {
+            *session = format!("far~{}~{session}", reference.id);
+        }
+        event.task_id = Some(reference.id.clone());
+    }
+    Ok(axum::Json(events).into_response())
 }
 
 pub(super) async fn route(

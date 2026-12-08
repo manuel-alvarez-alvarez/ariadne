@@ -329,6 +329,9 @@ and the ACP runtime that reports the agent events (021).
     reporter sent. The row is written and read back by one statement, which
     is all the lock that orders the ids covers: every live console chunk of
     every session waits behind that lock.
+    On a source daemon, `session=far~TASK_ID~WORKER_SESSION_ID`, or a `task` that names a far task
+    with no `session`, is read from the worker, and each `session_id` answers under its `far~` id
+    (037 rule 105).
 25. Four endpoints serve the AI permission model, the model the `ai`
     permission mode answers with (022): `GET /v1/permissions/ai` answers its
     settings, its prompts and the state of its install as an
@@ -735,6 +738,9 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
 - `before` walks a descending page further back
   (`events.rs::a_before_page_walks_back_from_the_newest_page`,
   `store.rs::a_before_cursor_pages_back_past_the_newest_page`).
+- A far session or far task read of `GET /v1/events` comes from its worker under `far~` ids
+  (`far_tasks::source_references::far_session_and_task_events_come_from_the_worker_under_far_ids`,
+  `::far_events_of_another_task_goal_or_session_answer_nothing`).
 - A goal's events are the ones its sessions and its tasks reported, an event
   with no session included
   (`events.rs::a_goals_events_are_what_its_sessions_and_its_tasks_reported`),
