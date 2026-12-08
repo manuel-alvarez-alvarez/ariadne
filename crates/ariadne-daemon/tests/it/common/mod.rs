@@ -2520,6 +2520,17 @@ impl Harness {
         .unwrap();
     }
 
+    /// Record `worker` as the daemon that runs the far task `id`, as a host
+    /// that now answers as another daemon would leave it (037).
+    pub(crate) async fn mirrored_task_worker(&self, id: &str, worker: &str) {
+        sqlx::query("UPDATE source_task_references SET worker_id = ? WHERE id = ?")
+            .bind(worker)
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+
     /// The revision of the last fleet state this daemon made, as the store
     /// keeps it (041).
     pub(crate) async fn stored_fleet_revision(&self) -> i64 {

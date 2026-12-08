@@ -1112,7 +1112,7 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 105 `host_daemon_id` of a far task row and a local task row: `far_tasks::source_references::a_far_task_row_names_the_worker_daemon_and_a_local_task_row_its_own`.
 - Rule 105 `host_daemon_id` of a local session row (list entry and `SessionDto`) and of far session rows: `far_tasks::source_references::a_goal_or_task_filter_lists_the_worker_sessions_of_far_tasks`, `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
 - Rule 105 far session host: `far_tasks::source_references::a_listed_far_session_opens_through_its_far_route_on_its_host`.
-- Rule 105 far events: `far_tasks::source_references::far_session_and_task_events_come_from_the_worker_under_far_ids`, `far_tasks::source_references::far_events_of_another_task_goal_or_session_answer_nothing`.
+- Rule 105 far events: `far_tasks::source_references::far_session_and_task_events_come_from_the_worker_under_far_ids`, `far_tasks::source_references::far_events_of_another_task_goal_or_session_answer_nothing`, `far_tasks::source_references::far_events_keep_the_scope_of_the_source_task_and_goal`, `far_tasks::source_references::a_worker_session_of_another_task_is_no_far_event_source`, `far_tasks::source_references::far_events_name_a_different_worker_or_an_unreachable_one_by_error`.
 - Rule 105 paging: `far_tasks::source_references::pages_and_total_cover_the_merged_local_and_far_rows`.
 - Rule 105 unreachable worker: `far_tasks::source_references::a_worker_that_does_not_answer_keeps_the_local_rows_and_names_its_host`.
 - Rule 105 stalled worker: `far_tasks::source_references::a_worker_that_stalls_its_answer_body_keeps_the_local_rows_and_names_its_host`.

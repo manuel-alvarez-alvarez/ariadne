@@ -740,7 +740,10 @@ See [028](028-issues-and-goals.md) for the rule and the event tests.
   `store.rs::a_before_cursor_pages_back_past_the_newest_page`).
 - A far session or far task read of `GET /v1/events` comes from its worker under `far~` ids
   (`far_tasks::source_references::far_session_and_task_events_come_from_the_worker_under_far_ids`,
-  `::far_events_of_another_task_goal_or_session_answer_nothing`).
+  `::far_events_of_another_task_goal_or_session_answer_nothing`,
+  `::far_events_keep_the_scope_of_the_source_task_and_goal`,
+  `::a_worker_session_of_another_task_is_no_far_event_source`,
+  `::far_events_name_a_different_worker_or_an_unreachable_one_by_error`).
 - A goal's events are the ones its sessions and its tasks reported, an event
   with no session included
   (`events.rs::a_goals_events_are_what_its_sessions_and_its_tasks_reported`),

@@ -1742,19 +1742,105 @@ async fn far_events_of_another_task_goal_or_session_answer_nothing() {
             l.p.local.get(&format!("/v1/events?{query}")).await;
         assert!(events.is_empty(), "{query}");
     }
-    // A worker session of no such task is refused.
-    let foreign = format!("far~{}~no-such-session", l.task.id);
-    let answer = ariadne_client::Client::tcp(format!(
-        "http://{}",
-        Front::default().serve(&l.p.local).await
-    ))
-    .forward(
-        axum::http::Method::GET,
-        &format!("/v1/events?session={foreign}"),
-        None,
-        Vec::new(),
-    )
-    .await
-    .unwrap();
-    assert!(answer.status >= 400, "{}", answer.status);
+}
+
+/// A `GET /v1/events` of a far session as `caller`, or as the user.
+fn events_as(query: &str, caller: Option<&str>) -> axum::http::Request<axum::body::Body> {
+    let mut request = axum::http::Request::builder().uri(format!("/v1/events?{query}"));
+    if let Some(caller) = caller {
+        request = request.header(ariadne_api::SESSION_HEADER, caller);
+    }
+    request.body(axum::body::Body::empty()).unwrap()
+}
+
+/// An agent session of the source on no task.
+async fn source_agent(h: &Harness, goal: &str) -> ariadne_store::AgentSession {
+    h.store
+        .create_session(ariadne_store::NewSession {
+            goal_id: Some(goal.to_owned()),
+            task_id: None,
+            seat: Some(ariadne_core::Seat::Agent),
+            task_agent_id: None,
+            model: crate::common::test_pin().model,
+            effort: None,
+            worktree_path: None,
+            pull_request_id: None,
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn far_events_keep_the_scope_of_the_source_task_and_goal() {
+    let l = listed().await;
+    // An agent of the source that works on no far task: a far task has no
+    // row of its own on the source, so no session can name it.
+    let stranger = source_agent(&l.p.local, &l.goal.id).await;
+    // The orchestrator of another source goal.
+    let repos: Vec<RepositoryDto> = l.p.local.get("/v1/repositories").await;
+    let other_goal = goal_on(&l.p.local, &repos[0]).await;
+    let other_orchestrator =
+        l.p.local
+            .orchestrator_session(&l.p.local.store.get_goal(&other_goal.id).await.unwrap())
+            .await;
+    for query in [format!("session={}", l.live), format!("task={}", l.task.id)] {
+        for caller in [&stranger.id, &other_orchestrator.id] {
+            l.p.local
+                .error(events_as(&query, Some(caller)), StatusCode::FORBIDDEN)
+                .await;
+        }
+        // The source orchestrator of the goal reads them.
+        let _: Vec<ariadne_api::events::AgentEventDto> =
+            l.p.local
+                .json(events_as(&query, Some(&l.orchestrator)), StatusCode::OK)
+                .await;
+    }
+}
+
+#[tokio::test]
+async fn a_worker_session_of_another_task_is_no_far_event_source() {
+    let l = listed().await;
+    let other = draft(&l.p, &l.goal, "Another task", &[]).await;
+    let worker_task = l.p.far.store.get_task(&other.id).await.unwrap();
+    let worker_goal = l.p.far.store.task_goal(&worker_task).await.unwrap();
+    let foreign =
+        l.p.far
+            .session(
+                &worker_goal,
+                Some(&worker_task),
+                ariadne_core::Seat::Agent,
+                &other.agents[0].id,
+            )
+            .await;
+    worker_event(&l, &foreign.id, "not of the task").await;
+    l.p.local
+        .error(
+            events_as(&format!("session=far~{}~{}", l.task.id, foreign.id), None),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn far_events_name_a_different_worker_or_an_unreachable_one_by_error() {
+    let l = listed().await;
+    let query = format!("session={}", l.live);
+    let by_task = format!("task={}", l.task.id);
+    go_away(&l.p).await;
+    for query in [&query, &by_task] {
+        let error =
+            l.p.local
+                .error(events_as(query, None), StatusCode::CONFLICT)
+                .await;
+        assert!(error.error.message.contains("far"), "{query}");
+    }
+    back(&l.p).await;
+    l.p.local
+        .mirrored_task_worker(&l.task.id, "another-daemon")
+        .await;
+    for query in [&query, &by_task] {
+        l.p.local
+            .error(events_as(query, None), StatusCode::CONFLICT)
+            .await;
+    }
 }
