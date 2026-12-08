@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-06
+updated: 2026-12-08
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -1184,9 +1184,9 @@ picker, the Hosts screen and one stream per host — is spec
      task with no goal, `goal-less-tasks-v1`. `local` holds its own repositories, and
      lists the models of its own catalog. A model written by hand that no catalog lists
      runs only on a pinned host. A host that does not answer these reads is not eligible.
-130. The eligible hosts rank in this order: pressure `ok` before `warn`; then the fewest
-     active tasks per core; then the lowest `load_per_core`; then the name. A host with
-     no `stats` counts as one core, with a load after every measured one, and a host with
+130. The eligible hosts rank in this order: the fewest active tasks per core; then pressure
+     `ok` before `warn`; then the lowest `load_per_core`; then the name. A host with no
+     `stats` counts as one core, with a load after every measured one, and a host with
      no `pressure` counts as `ok`.
 131. The active tasks of a host are the tasks that this daemon placed on that host, pinned
      or not, and that have not ended: `pending`, `ready` or `in_progress`. A task that
@@ -1375,8 +1375,9 @@ picker, the Hosts screen and one stream per host — is spec
   `::a_task_that_no_host_can_run_is_refused_with_each_reason`,
   `::a_host_without_the_remote_task_protocol_gets_no_task`,
   `::a_host_that_takes_no_goal_less_task_gets_only_tasks_of_a_goal`.
-- Rule 130: `placement.rs::a_host_under_pressure_ranks_after_a_calm_one`,
-  `crates/ariadne-daemon/src/http/placement.rs::a_calm_host_ranks_before_one_that_warns`,
+- Rule 130: `placement.rs::a_host_under_pressure_still_gets_a_task_with_fewer_per_core`,
+  `crates/ariadne-daemon/src/http/placement.rs::a_host_that_warns_with_fewer_tasks_per_core_ranks_before_a_calm_one`,
+  `::a_calm_host_ranks_before_a_warning_one_with_equal_tasks_per_core`,
   `::the_fewest_active_tasks_per_core_rank_before_the_load`,
   `::the_lowest_load_per_core_breaks_a_tie_and_then_the_name`.
 - Rule 131: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`.

@@ -140,12 +140,12 @@ impl Candidate {
         }
     }
 
-    /// Less is better: less pressure, then fewer active tasks per core, then
+    /// Less is better: fewer active tasks per core, then less pressure, then
     /// less load per core, then the name.
     fn rank(&self, other: &Self) -> Ordering {
-        self.pressure
-            .cmp(&other.pressure)
-            .then_with(|| (self.active * other.cores).cmp(&(other.active * self.cores)))
+        (self.active * other.cores)
+            .cmp(&(other.active * self.cores))
+            .then_with(|| self.pressure.cmp(&other.pressure))
             .then_with(|| self.load_per_core.total_cmp(&other.load_per_core))
             .then_with(|| self.name.cmp(&other.name))
     }
@@ -176,10 +176,22 @@ mod tests {
     }
 
     #[test]
-    fn a_calm_host_ranks_before_one_that_warns() {
+    fn a_host_that_warns_with_fewer_tasks_per_core_ranks_before_a_calm_one() {
+        // 0 tasks on 64 cores is fewer per core than 9 on 1, whatever the pressure.
         let hosts = vec![
             candidate("a", PressureLevel::Warn, 0, 64, 0.0),
             candidate("b", PressureLevel::Ok, 9, 1, 2.0),
+        ];
+        assert_eq!(best(hosts), "a");
+    }
+
+    #[test]
+    fn a_calm_host_ranks_before_a_warning_one_with_equal_tasks_per_core() {
+        // Both hold 0.25 tasks per core. The lower load is on the warning
+        // host, so only the pressure can put the calm host first.
+        let hosts = vec![
+            candidate("a", PressureLevel::Warn, 1, 4, 0.1),
+            candidate("b", PressureLevel::Ok, 2, 8, 0.9),
         ];
         assert_eq!(best(hosts), "b");
     }
