@@ -554,6 +554,16 @@ Out: the daemon endpoints themselves (012).
     Leaving the console's tab closes its stream, and coming back opens a
     new one
     (`ui/src/features/sessions/console/composer.test.tsx::holds one open stream for the console shown, and none once it is hidden`).
+    The activity feed of a far session (`far~TASK~SESSION`) stays current.
+    Its source daemon does not relay `agent_event` to this stream, so each
+    `session_updated` of the session refetches its activity. Its tab reads the
+    events again on each mount, and resumes after the newest event it holds,
+    so no event shows twice or is dropped. A local session moves on
+    `agent_event` alone and keeps the cache it has
+    (`ui/src/events/dispatch.test.ts::refetches a far session's activity when its session moves, read from the source daemon`,
+    `::leaves a local session's activity alone on its session_updated, which only agent_event moves`,
+    `ui/src/features/sessions/session-activity.test.tsx::reads a far session's events again when its tab mounts, though the cache holds them`,
+    `::resumes after the cached events on remount, so each event shows once`).
 26. The sessions list shows the pin the session was launched on
     (`<agent>:<model>`): the row cuts the model id in the middle when needed,
     keeps the effort after an `@` readable, and its hint holds the whole pin
