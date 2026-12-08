@@ -103,8 +103,11 @@ async fn a_host_that_turned_a_staffed_model_off_gets_no_task() {
     assert_eq!(task.host, LOCAL_HOST);
 }
 
+/// `far` warns and holds nothing, so it stays eligible. The first task goes
+/// to the calm `local` on the tie of tasks per core. The second one goes to
+/// `far`, which has fewer tasks per core, even though it warns.
 #[tokio::test]
-async fn a_host_under_pressure_ranks_after_a_calm_one() {
+async fn a_host_under_pressure_still_gets_a_task_with_fewer_per_core() {
     let p = pair_limited(WARN).await;
     eventually(TIMEOUT, "far under pressure", async || {
         host(&p.local, "far")
@@ -114,8 +117,10 @@ async fn a_host_under_pressure_ranks_after_a_calm_one() {
     })
     .await;
     let (_, goal) = both(&p).await;
-    let task = create(&p, &goal, "Calm", json!({})).await;
-    assert_eq!(task.host, LOCAL_HOST);
+    let first = create(&p, &goal, "First", json!({})).await;
+    assert_eq!(first.host, LOCAL_HOST);
+    let second = create(&p, &goal, "Second", json!({})).await;
+    assert_eq!(second.host, "far");
 }
 
 #[tokio::test]
