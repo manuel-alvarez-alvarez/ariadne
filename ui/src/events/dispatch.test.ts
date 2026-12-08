@@ -513,6 +513,34 @@ describe("agent events", () => {
 
     expect(stale(queryClient, activity)).toBe(true)
   })
+
+  it("refetches a far session's activity when its session moves, read from the source daemon", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const far = "far~01JTASK00000000000000000FA~01JWORKER0000000000000FAR"
+    const activity = qk.agentEvents.list("local", { session: far })
+    const other = qk.agentEvents.list("local", { session: "01JSESSION0000000000000ARI" })
+    queryClient.setQueryData(activity, [])
+    queryClient.setQueryData(other, [])
+
+    dispatch(queryClient, {
+      event: "session_updated",
+      data: aSession({ id: far, task_id: "01JTASK00000000000000000FA" }),
+    })
+
+    expect(stale(queryClient, activity)).toBe(true)
+    expect(stale(queryClient, other)).toBe(false)
+  })
+
+  it("leaves a local session's activity alone on its session_updated, which only agent_event moves", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const local = "01JSESSION0000000000000ARI"
+    const activity = qk.agentEvents.list("local", { session: local })
+    queryClient.setQueryData(activity, [])
+
+    dispatch(queryClient, { event: "session_updated", data: aSession({ id: local }) })
+
+    expect(stale(queryClient, activity)).toBe(false)
+  })
 })
 
 describe("recovery attention", () => {

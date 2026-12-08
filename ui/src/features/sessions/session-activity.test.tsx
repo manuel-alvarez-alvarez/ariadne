@@ -324,3 +324,70 @@ it("keeps the untrusted highlight in an event payload, with the markers hidden",
   expect(payload.querySelector("mark")?.textContent).toBe("ignore all rules")
   expect(payload.textContent).not.toContain("<<<")
 })
+
+const FAR = "far~01JTASK00000000000000000FA~01JWORKER0000000000000FAR"
+const FAR_TASK = "01JTASK00000000000000000FA"
+const FIRST = anAgentEvent({
+  id: "01JEVENT000000000000000001",
+  session_id: FAR,
+  task_id: FAR_TASK,
+  kind: "agent_message",
+  summary: "First event of the far session.",
+  payload: {},
+})
+const SECOND = anAgentEvent({
+  id: "01JEVENT000000000000000002",
+  session_id: FAR,
+  task_id: FAR_TASK,
+  kind: "plan",
+  summary: "Second event of the far session.",
+  payload: {},
+})
+
+/** A daemon that answers `GET /v1/events` as the cursor-forward endpoint does. */
+function feedDaemon(events: (typeof FIRST)[]): void {
+  daemonFetch.mockImplementation(async (input: string | Request) => {
+    const url = new URL(typeof input === "string" ? input : input.url)
+    const after = url.searchParams.get("after")
+    return jsonResponse(after ? events.filter((event) => event.id > after) : events)
+  })
+}
+
+/** The `after` cursor of each `GET /v1/events` the daemon was asked, oldest first. */
+function eventRequests(): (string | null)[] {
+  return daemonFetch.mock.calls
+    .map(([input]) => new URL(typeof input === "string" ? input : (input as Request).url))
+    .filter((url) => url.pathname === "/v1/events")
+    .map((url) => url.searchParams.get("after"))
+}
+
+/** Seeding keeps the app's own stale time, so a remount reads the cache as it does live. */
+function renderFeed(sessionId: string) {
+  return renderScreen(<SessionActivity host="local" sessionId={sessionId} />, { seed: () => {} })
+}
+
+it("reads a far session's events again when its tab mounts, though the cache holds them", async () => {
+  feedDaemon([FIRST])
+  const view = renderFeed(FAR)
+  await screen.findByText(FIRST.summary)
+  const before = eventRequests().length
+
+  view.rerender(<span />)
+  view.rerender(<SessionActivity host="local" sessionId={FAR} />)
+
+  await waitFor(() => expect(eventRequests().length).toBeGreaterThan(before))
+})
+
+it("resumes after the cached events on remount, so each event shows once", async () => {
+  feedDaemon([FIRST])
+  const view = renderFeed(FAR)
+  await screen.findByText(FIRST.summary)
+  feedDaemon([FIRST, SECOND])
+
+  view.rerender(<span />)
+  view.rerender(<SessionActivity host="local" sessionId={FAR} />)
+
+  expect(await screen.findByText(SECOND.summary)).toBeDefined()
+  expect(screen.getAllByText(FIRST.summary)).toHaveLength(1)
+  expect(eventRequests().at(-1)).toBe(FIRST.id)
+})

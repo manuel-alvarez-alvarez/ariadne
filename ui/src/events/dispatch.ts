@@ -142,6 +142,14 @@ export function dispatchDomainEvent(
       // An `exhausted` flag's own recovery state is a quota item's evidence.
       void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
       invalidateWatchedPullRequest(queryClient, host, event.data.pull_request_id)
+      // A far session's agent events are not relayed on this stream, so its
+      // activity moves with the session row. A local session still moves on
+      // `agent_event` alone.
+      if (event.data.id.startsWith("far~")) {
+        void queryClient.invalidateQueries({
+          queryKey: qk.agentEvents.list(host, { session: event.data.id }),
+        })
+      }
       break
     }
     case "agent_event": {

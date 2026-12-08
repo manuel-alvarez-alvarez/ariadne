@@ -13,7 +13,7 @@
  * each refetch appends to them, and the query's data is that running list.
  */
 
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRightIcon, DotIcon } from "lucide-react"
 import { useRef, useState } from "react"
 
@@ -267,14 +267,27 @@ function diagnosisNotes(events: AgentEventDto[]): Map<string, string> {
 }
 
 export function SessionActivity({ host, sessionId }: { host: Host; sessionId: string }) {
+  const queryClient = useQueryClient()
+  const queryKey = qk.agentEvents.list(host, { session: sessionId })
   // Survives refetches, reset when the screen moves to another session.
   const tail = useRef<Tail>({ sessionId, cursor: undefined, events: [] })
 
   const { data, isPending, isError, error, refetch } = useQuery({
-    queryKey: qk.agentEvents.list(host, { session: sessionId }),
+    queryKey,
+    // A far session's events are read from its source daemon and nothing
+    // refreshes them on mount, so its tab reads them again each time it opens.
+    refetchOnMount: sessionId.startsWith("far~") ? "always" : true,
     queryFn: async () => {
       if (tail.current.sessionId !== sessionId) {
         tail.current = { sessionId, cursor: undefined, events: [] }
+      }
+      if (tail.current.cursor === undefined) {
+        // A tab mounted again starts with an empty tail, but the cache still
+        // holds the events it read: resume after the newest of them, so the
+        // sweep reads only what is new and drops none of them.
+        const cached = queryClient.getQueryData<AgentEventDto[]>(queryKey) ?? []
+        const last = cached.at(-1)
+        if (last) tail.current = { sessionId, cursor: last.id, events: cached }
       }
       const fresh = await sweep(host, sessionId, tail.current.cursor)
       const newest = fresh.at(-1)
