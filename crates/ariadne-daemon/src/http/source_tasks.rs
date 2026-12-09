@@ -248,6 +248,39 @@ async fn route(
         .map(|v| v.as_str())
         .unwrap_or(&path)
         .to_string();
+    if path == "/v1/events" && request.method() == axum::http::Method::GET {
+        let query = request.uri().query().unwrap_or_default();
+        let parsed = serde_urlencoded::from_str::<ariadne_api::events::EventListQuery>(query)
+            .and_then(|events| {
+                serde_urlencoded::from_str::<ariadne_api::Page>(query).map(|page| (events, page))
+            })
+            .ok();
+        // A query that does not parse stays with the local listing, which
+        // refuses it.
+        if let Some((events, page)) = parsed {
+            let far = match (&events.session, &events.task) {
+                (Some(session), _) => session
+                    .strip_prefix("far~")
+                    .and_then(|rest| rest.split_once('~'))
+                    .map(|(task, session)| (task.to_owned(), Some(session.to_owned()))),
+                (None, Some(task)) => Some((task.clone(), None)),
+                (None, None) => None,
+            };
+            if let Some((task_id, session)) = far
+                && let Some(reference) = state.store.source_task_reference(&task_id).await?
+            {
+                return super::source_sessions::events(
+                    state,
+                    request.headers(),
+                    reference,
+                    session.as_deref(),
+                    events,
+                    page,
+                )
+                .await;
+            }
+        }
+    }
     if let Some(rest) = path.strip_prefix("/v1/sessions/far~")
         && let Some((task_id, rest)) = rest.split_once('~')
     {
