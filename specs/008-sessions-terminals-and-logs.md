@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-12-02
+updated: 2026-12-09
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -98,6 +98,7 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
     Switching live questions keeps each form's answers and position.
     Test: `ariadne-console::app::tests::switching_live_questions_keeps_each_forms_answers`.
     When the live item closes, the same default selects the next live item.
+    The desktop console draws the form of every open question, and the live question is only the one that takes the answer keys (015, rule 89c).
     Other open questions show their choices as plain numbered lists.
     A pending permission does not block question selection or answers.
     Tests: `ariadne-console::app::tests::the_live_question_draws_one_picker_inside_its_message`,
@@ -343,6 +344,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     `::the_live_permission_reveals_in_the_lane_of_its_call`.
     An open question takes answers in its transcript message (rule 38).
     While a row of the live question is out of view, a row above the input shows `◇ question waiting`. The same holds for a row of the live permission.
+    The desktop console shows this waiting row in row 1 of its status rows, under the input, and not over the transcript (015, rules 89d and 99b).
     The row shows only then: while the whole live question or permission is in view, no waiting row shows.
     An item taller than the transcript is never whole in view. Its first row in view ends the waiting row, so the key that scrolls to it is not asked twice.
     The waiting row takes the last row of the transcript. The rows above it are drawn one time: no row shows twice, and no row holds characters of two lines.

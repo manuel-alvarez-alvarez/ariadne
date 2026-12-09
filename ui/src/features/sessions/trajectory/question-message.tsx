@@ -4,10 +4,12 @@
  *
  * An open question is a message with the head `◇ Question`: the question as
  * Markdown, then each choice with its description and the `recommended` tag.
- * The live question (`live-request.ts`) holds its form in its message, read
- * from the session's open questions, and answers on the question's own
- * route. Other open questions show their choices as a plain numbered list,
- * and a click on one makes it live.
+ * Each open question holds its form in its message, read from the session's
+ * open questions, and answers on the question's own route. The live question
+ * (`live-request.ts`) is the one that takes the answer keys: a click or the
+ * focus in another question's message makes that one live, and the first
+ * click on a choice also picks it. A question with no form read shows its
+ * choices as a plain numbered list.
  *
  * A question that is over is one folded row of what came of it: `✓ Answered
  * · <answer>`, `⊘ Declined` or `⊘ Cancelled`. Opened, it shows the whole
@@ -144,15 +146,20 @@ function OpenQuestion({ step, form }: { step: QuestionStep; form?: QuestionDto }
   const key = { kind: "question", id: step.id } as const
   const live = requests?.live?.kind === "question" && requests.live.id === step.id
   const listed = requests?.questions.find((one) => one.id === step.request_id)
-  const card = live && listed ? formQuestions([], [listed])[0] : undefined
+  // Every open question draws its form: a click on a choice of one that is
+  // not live picks the choice, and the card does not change under the click.
+  const card = listed ? formQuestions([], [listed])[0] : undefined
+  const select = () => {
+    if (!live) requests?.select(key)
+  }
   return (
     <div
       data-step-id={step.id}
       data-item={requestItem(key)}
       data-live={live || undefined}
-      onClickCapture={() => {
-        if (!live) requests?.select(key)
-      }}
+      onClickCapture={select}
+      // The form that has the focus takes the keys: its question is live.
+      onFocusCapture={select}
     >
       <MessageBox actor="Question" text={step.question}>
         {card && requests ? (

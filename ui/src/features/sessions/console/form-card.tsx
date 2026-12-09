@@ -27,7 +27,7 @@ export interface FormDraft {
 /**
  * The form of an open question: the position and the short title of a
  * question in a form of several, the choices, the own-answer field, Skip and
- * Dismiss. The live question of the transcript holds it in its message
+ * Dismiss. Each open question of the transcript holds it in its message
  * (`trajectory/question-message.tsx`).
  */
 export function FormCard({

@@ -104,10 +104,11 @@ it("shows a waiting row while the live permission is out of view, and a click on
   await frames(2)
   expect(place(callRow)).toBe("above")
   const waiting = await screen.findByRole("button", { name: "permission waiting" })
-  // The row sits over the transcript region, above the input.
+  // The row sits in the status rows under the input, not over the transcript.
   const input = screen.getByRole("textbox", { name: "Message the agent" })
-  expect(waiting.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    input.getBoundingClientRect().top,
+  expect(waiting.closest("[data-status-rows]")).not.toBeNull()
+  expect(waiting.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    input.getBoundingClientRect().bottom,
   )
 
   await userEvent.click(waiting)

@@ -552,11 +552,12 @@ selects text answers nothing and opens nothing. While a permission waits, the
 input box sends no text, because the daemon would take the text as the
 answer; your text stays in the box. A permission that a subagent asked shows
 in the tab of that subagent.
-Once answered, the option you chose is a mark on the row of the call. A
-question the agent asks shows its form inside its message; a question that
-is over folds to one row of its answer. While the request that waits for you
-is out of view, a row at the bottom of the transcript says `◇ permission
-waiting` or `◇ question waiting`; click it to scroll to the request.
+Once answered, the option you chose is a mark on the row of the call. Each
+open question the agent asks shows its form inside its message, and a click
+on a choice answers that question. A question that is over folds to one row
+of its answer. While the request that waits for you is out of view, the first
+status row under the input box says `◇ permission waiting` or `◇ question
+waiting`; click it to scroll to the request.
 
 The strip under the transcript links `main` and the subagents. Click a link,
 or the row of a subagent in the transcript, to open the subagent as a tab in

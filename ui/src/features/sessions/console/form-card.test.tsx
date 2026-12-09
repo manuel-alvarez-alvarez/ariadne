@@ -408,27 +408,32 @@ it("keeps the step and the answers of each form when another question is live, a
   const transcript = () => screen.getByRole("log", { name: "Console transcript" })
   const message = (text: string) =>
     within(transcript()).getByText(text).closest('[data-item^="question:"]') as HTMLElement
+  const form = (text: string) =>
+    within(message(text)).getByRole("region", { name: "Question form" })
+  const head = (text: string) => form(text).firstElementChild?.nextElementSibling?.textContent
 
   // The oldest question is live: its form moves to its second step.
-  fireEvent.click(within(await opened()).getByRole("button", { name: /SQLite/ }))
-  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("2 of 3Extras")
-  fireEvent.click(within(card()).getByRole("checkbox", { name: /Docs/ }))
+  await screen.findAllByRole("region", { name: "Question form" })
+  expect(message("First question").hasAttribute("data-live")).toBe(true)
+  fireEvent.click(within(form("First question")).getByRole("button", { name: /SQLite/ }))
+  expect(head("First question")).toBe("2 of 3Extras")
+  fireEvent.click(within(form("First question")).getByRole("checkbox", { name: /Docs/ }))
 
   // The second question is live, and holds its own form from its start.
   fireEvent.click(within(message("Second question")).getByText("Second question"))
-  expect(
-    within(message("Second question")).getByRole("region", { name: "Question form" }),
-  ).toBeTruthy()
-  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("1 of 3Database")
-  expect(
-    within(message("First question")).queryByRole("region", { name: "Question form" }),
-  ).toBeNull()
+  expect(message("Second question").hasAttribute("data-live")).toBe(true)
+  expect(message("First question").hasAttribute("data-live")).toBe(false)
+  expect(head("Second question")).toBe("1 of 3Database")
 
-  // The first comes back where it was, with its answers.
+  // The first stays where it was, with its answers, and comes back live so.
+  expect(head("First question")).toBe("2 of 3Extras")
   fireEvent.click(within(message("First question")).getByText("First question"))
-  expect(card().firstElementChild?.nextElementSibling?.textContent).toBe("2 of 3Extras")
-  expect(within(card()).getByRole("checkbox", { name: /Docs/ }).getAttribute("aria-checked")).toBe(
-    "true",
-  )
+  expect(message("First question").hasAttribute("data-live")).toBe(true)
+  expect(head("First question")).toBe("2 of 3Extras")
+  expect(
+    within(form("First question"))
+      .getByRole("checkbox", { name: /Docs/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true")
   expect(posts).toEqual([])
 })

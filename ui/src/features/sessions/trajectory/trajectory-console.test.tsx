@@ -483,13 +483,15 @@ it("makes an open question live on a click, and then the input's keys do not ans
     "running",
   )
   openRun()
-  // The permission is live by default: the question shows plain choices, and no form.
+  // The permission is live by default: the question holds its form, and is not live.
   const message = within(transcript()).getByRole("region", { name: "Question message" })
-  expect(within(message).queryByRole("region", { name: "Question form" })).toBeNull()
+  await within(message).findByRole("region", { name: "Question form" })
+  const item = message.closest('[data-item^="question:"]') as HTMLElement
+  expect(item.hasAttribute("data-live")).toBe(false)
   expect(optionsOf(permission)[0]).toBe("❯1.Allow once")
 
   await user.click(within(message).getByText("Which database?"))
-  await within(message).findByRole("region", { name: "Question form" })
+  expect(item.hasAttribute("data-live")).toBe(true)
   expect(optionsOf(permission)[0]).toBe("1.Allow once")
   await user.click(input())
   await user.keyboard("{Enter}")

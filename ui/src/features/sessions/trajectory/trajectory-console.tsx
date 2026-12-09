@@ -20,10 +20,10 @@
  * oldest pending permission, else the oldest open question, unless a click
  * made another one live. Up, Down, 1 to 9 and Enter answer the live
  * permission from an empty input. While the live request is out of view, a
- * waiting row shows it on a click, and the first answer key only shows it. A
- * click on an option answers through the guards of 008, rule 48: with two or
- * more pending it only picks, and with its call out of view it only shows
- * the call.
+ * waiting row in status row 1 shows it on a click, and the first answer key
+ * only shows it. A click on an option answers through the guards of 008,
+ * rule 48: with two or more pending it only picks, and with its call out of
+ * view it only shows the call.
  *
  * A scroll near the top loads the older whole turns. The transcript moves
  * only when the reader moves it, or while the view follows the newest
@@ -1666,17 +1666,6 @@ function TrajectoryPane({
                   revealRef={tab === one.subagent_id ? laneReveal : undefined}
                 />
               ))}
-              {away && liveKey ? (
-                <button
-                  type="button"
-                  data-waiting-row
-                  onClick={() => reveal(liveKey)}
-                  className="absolute bottom-2 left-3 cursor-pointer rounded-md border border-status-warn/60 bg-background px-2 py-1 font-mono text-xs text-status-warn-fg shadow-md hover:bg-muted"
-                >
-                  <span aria-hidden>◇ </span>
-                  {liveKey.kind} waiting
-                </button>
-              ) : null}
             </div>
             <SubagentStrip subagents={strip} />
             {docked ? (
@@ -1721,6 +1710,9 @@ function TrajectoryPane({
         failed={failedCalls}
         waiting={waiting}
         agents={runningSubagents(state).length}
+        request={
+          away && liveKey ? { kind: liveKey.kind, onShow: () => reveal(liveKey) } : undefined
+        }
         session={sessionState}
         onKeys={() => setKeysOpen(true)}
       />
