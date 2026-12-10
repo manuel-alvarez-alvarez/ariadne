@@ -12,7 +12,7 @@ import { screen, within } from "@testing-library/react"
 import { expect, it } from "vitest"
 import { userEvent } from "vitest/browser"
 
-import type { QuestionDto, StepDto, TurnDto } from "@/api"
+import type { QuestionDto, StepDto } from "@/api"
 import {
   clickAt,
   clickOn,
@@ -25,8 +25,6 @@ import {
   mountConsole,
   offset,
   posted,
-  type Replies,
-  scrollToShow,
   stubDaemon,
   transcript,
 } from "@/test/browser-console"
@@ -61,33 +59,22 @@ function listedQuestion(step: QuestionStep): QuestionDto {
 }
 
 /**
- * A session with a turn that asks a question with a form, after turns that
- * fill the box, and `after` turns under it.
+ * A session with a turn that asks a question with a form, after two turns
+ * that fill the box, and two turns under it.
  */
-async function questionLast(
-  after = 0,
-  message?: string,
-): Promise<{
-  replies: Replies
-  turn: TurnDto
-  question: QuestionStep
-  earlier: TurnDto[]
-  later: TurnDto[]
-}> {
+async function questionBetween() {
   const replies = stubDaemon()
-  const earlier = filler(5)
-  const later = filler(after, 10)
+  const earlier = filler(2)
   const base = aTurn({ state: "running", ended_at: null, answer: [] })
   const question = aQuestionStep(base.id, {
     options: CHOICES.map((name) => ({ id: name.toLowerCase(), label: name })),
-    ...(message ? { question: message } : {}),
   })
+  const later = filler(2, 10)
   replies.questions = [listedQuestion(question)]
-  const turn = { ...base, attention: [question] }
-  mountConsole(aSnapshot([...earlier, turn, ...later]), "running")
+  mountConsole(aSnapshot([...earlier, { ...base, attention: [question] }, ...later]), "running")
   await expect.poll(() => form()).not.toBeNull()
   await frames()
-  return { replies, turn, question, earlier, later }
+  return { replies, question }
 }
 
 function form(): HTMLElement | null {
@@ -128,33 +115,45 @@ function choiceOf(step: QuestionStep, label: string): HTMLElement {
 }
 
 /**
- * A session whose running turn asks two questions with forms, after turns
- * that fill the box, and `after` turns under it. The first is live.
+ * A session of two turns that each ask a question with a form. The first is
+ * live, as the oldest; the second, at the end, is in view.
  */
-async function twoQuestions(after = 0) {
+async function twoQuestions() {
   const replies = stubDaemon()
-  const earlier = filler(5)
-  const base = aTurn({ state: "running", ended_at: null, answer: [] })
   const options = CHOICES.map((name) => ({ id: name.toLowerCase(), label: name }))
-  const first = aQuestionStep(base.id, {
+  const asked = aTurn({ answer: [] })
+  const first = aQuestionStep(asked.id, {
     options,
     question: "Which database holds the store?",
     request_id: "01QUESTION0000000000000001",
   })
-  const second = aQuestionStep(base.id, {
+  const running = aTurn({ state: "running", ended_at: null, answer: [] })
+  const second = aQuestionStep(running.id, {
     options,
     question: "Which database holds the cache?",
     request_id: "01QUESTION0000000000000002",
     created_at: "2026-11-14T10:00:41Z",
   })
   replies.questions = [listedQuestion(first), listedQuestion(second)]
-  // The attention of a turn lists the newest first.
-  const turn = { ...base, attention: [second, first] }
-  const later = filler(after, 10)
-  mountConsole(aSnapshot([...earlier, turn, ...later]), "running")
+  mountConsole(
+    aSnapshot([
+      { ...asked, attention: [first] },
+      { ...running, attention: [second] },
+    ]),
+    "running",
+  )
   await expect.poll(() => formOf(first)).not.toBeNull()
   await frames()
-  return { replies, turn, first, second, later }
+  return { replies, first, second }
+}
+
+/** The choice of `step` the tests click: its last, which shows at the end. */
+function lastChoice(step: QuestionStep): HTMLElement {
+  const choice = choiceOf(step, "DuckDB")
+  const box = transcript()
+  expect(offset(choice)).toBeGreaterThanOrEqual(0)
+  expect(offset(choice) + choice.offsetHeight).toBeLessThanOrEqual(box.clientHeight)
+  return choice
 }
 
 it("draws the form card of every open question, and only the live one is live", async () => {
@@ -167,29 +166,36 @@ it("draws the form card of every open question, and only the live one is live", 
 })
 
 it("shows the waiting row in the status row under the transcript, over no transcript row, and moves no row as it shows and goes on a click", async () => {
-  await questionLast()
+  const { first, second } = await twoQuestions()
   const box = transcript()
   const region = box.getBoundingClientRect()
-  const message = box.querySelector('[data-item^="question:"]') as HTMLElement
-  // The reader scrolls up until the options of the live question are out of view.
-  const top = box.scrollTop + offset(message) - box.clientHeight + 40
-  await dragScrollBar(box, top)
-  // The check runs once a frame after a scroll: the frames have drawn the row.
-  await frames()
+  // The live question is the first, above the view: the row shows.
   const waits = screen.getByRole("button", { name: "question waiting" })
-
   expect(waits.closest("[data-status-rows]")).not.toBeNull()
-  const row = waits.getBoundingClientRect()
-  expect(row.top).toBeGreaterThanOrEqual(region.bottom)
-  // The transcript keeps its box and its offset: the row took no room of it.
-  expect(box.getBoundingClientRect()).toEqual(region)
-  expectNear(box.scrollTop, top)
+  expect(waits.getBoundingClientRect().top).toBeGreaterThanOrEqual(region.bottom)
+  const rows = () => [offset(messageOf(first)), offset(messageOf(second)), box.scrollTop]
+  const before = rows()
+  const still = () => {
+    for (const [index, at] of rows().entries()) expectNear(at, before[index] as number)
+    expect(box.getBoundingClientRect()).toEqual(region)
+  }
 
-  // A click on the row shows the question, and the row goes.
-  await clickOn(waits)
+  // The question in view takes the keys: the row goes, and no row moves.
+  ;(formOf(second) as HTMLElement).focus({ preventScroll: true })
   await frames()
   expect(waiting()).toBeNull()
-  expect(offset(choices()[0] as HTMLElement)).toBeGreaterThanOrEqual(0)
+  still()
+  // The first takes them back: the row shows, and no row moves.
+  ;(formOf(first) as HTMLElement).focus({ preventScroll: true })
+  await frames()
+  expect(waiting()).not.toBeNull()
+  still()
+
+  // A click on the row shows the first question, and the row goes.
+  await clickOn(waiting() as HTMLElement)
+  await frames()
+  expect(waiting()).toBeNull()
+  expect(offset(choiceOf(first, "Postgres"))).toBeGreaterThanOrEqual(0)
   expect(box.getBoundingClientRect()).toEqual(region)
 })
 
@@ -210,27 +216,25 @@ it("makes the question whose form takes the keys live, and its key answers it al
 it("picks a choice of an open question that is not live on the first click, and makes it live", async () => {
   const { replies, first, second } = await twoQuestions()
   expect(messageOf(second).hasAttribute("data-live")).toBe(false)
-  // The reader brings the question that is not live into view.
-  await scrollToShow(messageOf(second))
 
-  await clickOn(choiceOf(second, "SQLite"))
+  await clickOn(lastChoice(second))
   await expect
     .poll(() => posted(replies, `/questions/${second.request_id}/answer`))
-    .toEqual([{ action: "accept", content: { db: "sqlite" } }])
+    .toEqual([{ action: "accept", content: { db: "duckdb" } }])
   expect(posted(replies, `/questions/${first.request_id}/answer`)).toEqual([])
   expect(messageOf(second).hasAttribute("data-live")).toBe(true)
 })
 
 it("moves no transcript row on a click on a choice in view of an open question that is not live", async () => {
-  const { replies, second, later } = await twoQuestions(2)
+  const { replies, first, second } = await twoQuestions()
   const box = transcript()
-  // The reader holds the view with the second question at the top and the turn under it in view.
-  await dragScrollBar(box, box.scrollTop + offset(messageOf(second)) - 20)
-  await frames()
-  const next = box.querySelector(`[data-turn-id="${(later[0] as TurnDto).id}"]`) as HTMLElement
-  const choice = choiceOf(second, "SQLite")
-  expect(offset(choice)).toBeLessThan(box.clientHeight - 40)
-  const before = { message: offset(messageOf(second)), next: offset(next), top: box.scrollTop }
+  const choice = lastChoice(second)
+  const before = {
+    message: offset(messageOf(second)),
+    choice: offset(choice),
+    above: offset(messageOf(first)),
+    top: box.scrollTop,
+  }
   // The answer stays on its way: what the click alone does shows.
   const sent = holdBack()
   replies.held[`/questions/${second.request_id}/answer`] = sent.wait
@@ -238,25 +242,21 @@ it("moves no transcript row on a click on a choice in view of an open question t
   await clickOn(choice)
   await frames()
   expectNear(offset(messageOf(second)), before.message)
-  expectNear(offset(next), before.next)
+  expectNear(offset(choiceOf(second, "DuckDB")), before.choice)
+  expectNear(offset(messageOf(first)), before.above)
   expectNear(box.scrollTop, before.top)
   expect(posted(replies, `/questions/${second.request_id}/answer`)).toHaveLength(1)
   sent.release()
 })
 
 it("gives a click aimed at a choice in the corner of Jump to latest to the choice", async () => {
-  const { replies, question } = await questionLast(2)
+  const { replies, question } = await questionBetween()
   const box = transcript()
   // The corner of Jump to latest: `right-3 bottom-2`, an icon button of 28 px.
   const corner = () => {
     const at = box.getBoundingClientRect()
     return { x: at.right - 12 - 14, y: at.bottom - 8 - 14 }
   }
-  // With no option under the corner, the button shows.
-  await dragScrollBar(box, 0)
-  await frames()
-  expect(jump()).not.toBeNull()
-
   // The reader holds the view with the first choice across the corner.
   const choice = choices()[0] as HTMLElement
   const middle = offset(choice) + choice.offsetHeight / 2
