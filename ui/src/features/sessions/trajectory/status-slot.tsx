@@ -5,7 +5,11 @@
  * Row 1 shows the state icon, the state word with the count of the running
  * tools and the title of the newest (`running 2 tools · Run the tests`), the
  * clock of the running turn, the failed calls of the turn (`1 failed`) and
- * the count of the subagents that run now (`2 agents running`). Row 2 shows the seat with its step, the host,
+ * the count of the subagents that run now (`2 agents running`). While the
+ * live request is out of view of the transcript, row 1 also holds the
+ * waiting row, `◇ permission waiting` or `◇ question waiting`: a click on it
+ * shows the request. It never drops, and as row 1 keeps its height, its show
+ * and its hide move no row of the transcript. Row 2 shows the seat with its step, the host,
  * the model and the mode on its left side, and the context meter, the session
  * tokens and the cost against the right edge. Each fact comes from the
  * session state of the trajectory, and a fact the state does not have does
@@ -60,6 +64,7 @@ export function TrajectoryStatus({
   failed = 0,
   waiting,
   agents,
+  request,
   session,
   onKeys,
 }: {
@@ -70,6 +75,8 @@ export function TrajectoryStatus({
   waiting: boolean
   /** How many subagents run now. */
   agents: number
+  /** The live request while it is out of view: a click on its waiting row shows it. */
+  request?: { kind: "permission" | "question"; onShow: () => void }
   /** The session's state from the trajectory, once a snapshot said it. */
   session?: SessionState
   /** Open the list of keys: `? keys` at the right edge of row 1. */
@@ -78,6 +85,23 @@ export function TrajectoryStatus({
   const details = session ? detailFacts(session) : { left: [], right: [] }
   const second = details.left.length + details.right.length > 0
   const facts: StatusFact[] = []
+  if (request)
+    facts.push({
+      key: "request",
+      text: (
+        <button
+          type="button"
+          data-waiting-row
+          onClick={request.onShow}
+          className="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <span aria-hidden>◇ </span>
+          {request.kind} waiting
+        </button>
+      ),
+      name: `Waiting: ${request.kind}`,
+      tone: "text-status-warn-fg",
+    })
   if (failed > 0)
     facts.push({
       key: "failed",

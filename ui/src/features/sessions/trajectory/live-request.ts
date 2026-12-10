@@ -41,6 +41,14 @@ export function liveRequest(
   return question ? { kind: "question", id: question.id } : undefined
 }
 
+/**
+ * The options of the open requests in the DOM: the controls of a question's
+ * form, and the options of a permission's picker. No button of the
+ * transcript region lies over one of them.
+ */
+export const REQUEST_OPTIONS =
+  '[data-form-question] :is(button, input), [data-request] [role="option"]'
+
 /** The key of a request's item in the DOM. */
 export function requestItem(key: RequestKey): string {
   return `${key.kind}:${key.id}`

@@ -592,14 +592,18 @@ no switch and no URL parameter. It lives in
   `permission:`, `run:`, `step:`, `group:`, `notice:`, `plan:`). The console
   reads no page of steps to find a notice.
 - `permission-block.tsx` draws the picker of a pending permission, and
-  `question-message.tsx` a question: the live one holds its form, the other
-  open ones show numbered choices, and one that is over folds to one row.
+  `question-message.tsx` a question: each open one holds its form, and one
+  that is over folds to one row. A click or the focus in an open question
+  makes it live, and the first click on a choice also picks it.
 - `live-request.ts` names the live request, the one that takes the answer
   keys: the oldest pending permission, else the oldest open question,
   unless a click made another one live. `trajectory-console.tsx` applies the
-  guards of 008, rule 48 to a click and a key on it, and shows the waiting
-  row while it is out of view. Change the answer path only with a test for
-  each guard: a wrong answer can allow a call.
+  guards of 008, rule 48 to a click and a key on it. While it is out of
+  view, `status-slot.tsx` shows the waiting row in status row 1, under the
+  input: it covers no transcript row and moves none. `REQUEST_OPTIONS` names
+  the options of the open requests, and no button of the transcript region
+  shows over one. Change the answer path only with a test for each guard: a
+  wrong answer can allow a call.
 - `run-order.ts` holds the order of a turn's steps: `mergeInOrder` joins lists
   that each keep the daemon's order, and `runSteps` cuts a run from them by its
   first step and its `before` cursor. Compare no step ids as text there or in
@@ -621,6 +625,8 @@ no switch and no URL parameter. It lives in
   lane's steps (040): `laneTurn` gives each turn the lane and drops the main
   header's prompt, answer, attention and notices. Write a lane fixture in that
   envelope, with the main lane in its header.
+  `Jump to latest` does not show while its corner lies over an option of
+  an open request, so a click there goes to the option.
   `drag-guard.ts` makes a drag in the box no click: a press and a release
   more than 4 CSS pixels apart, or a release that leaves text selected,
   answers no option and opens no head row.
@@ -656,10 +662,12 @@ no switch and no URL parameter. It lives in
 - The browser tests of the scroll are `trajectory/transcript-follow`,
   `transcript-hold`, `transcript-restore` and `transcript-requests`
   (`.browser.test.tsx`); the last holds the scroll around a question and a
-  permission. They move
+  permission. `request-clicks.browser.test.tsx` proves the first click on an
+  option of an open request and the place of the waiting row. They move
   the view with real input: the wheel (`turnWheel`), keys, and the mouse
   through the `pointer` command of `vitest.browser.config.ts` (`pointer`,
-  `dragScrollBar` and `dragOver` in `src/test/browser-console.tsx`), and
+  `clickAt`, `clickOn`, `dragScrollBar` and `dragOver` in
+  `src/test/browser-console.tsx`), and
   native touch through its `touch` command (`touchDrag`), in Chromium alone. The
   headless browsers draw no scroll bar, so `dragScrollBar` presses and
   releases the real mouse on the edge of the box and moves the box between
@@ -691,7 +699,7 @@ The parts in `console/` are:
   send. `blocks.tsx` draws the message blocks and the prompt box.
   `transcript-find.tsx` is the find control.
 - `form-card.tsx` draws the form of a question the agent asks with its own
-  tool (an ACP form elicitation), in the live question's message.
+  tool (an ACP form elicitation), in the message of each open question.
   `form-questions.ts` reads its schema, lists the open questions with
   `GET /v1/sessions/{id}/questions`, and posts to
   `POST /v1/sessions/{id}/questions/{question_id}/answer`.

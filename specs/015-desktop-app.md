@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-05
+updated: 2026-12-09
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -440,7 +440,7 @@ Out: the daemon endpoints themselves (012).
     no global fold action.
 22f. A question the agent asks with its own tool, an ACP form elicitation
     (021), is answered from its form (`console/form-card.tsx`). The console reads
-    `GET /v1/sessions/{id}/questions` and draws the form of the live question
+    `GET /v1/sessions/{id}/questions` and draws the form of each open question
     in its transcript message, as rule 94 says.
     The transcript draws every field of the form in spec 040, rule 13.
     It keeps field descriptions, choices and the answer after the console opens again.
@@ -2009,19 +2009,30 @@ history and the `?` overlay (rules 120 to 124).
     click on an open question, or on the call or an option of a pending
     permission, makes that request live while it is open. When it closes,
     the default picks the next one. Only the live permission marks its pick
-    with `❯`, and only the live question holds its form. Each form keeps its
-    step and its answers by its question while another question is live
+    with `❯`. Every open question holds its form, and the live question is
+    only the question that takes the answer keys: the focus in the form of
+    another question makes that question live. The first click on a choice
+    of any open question picks the choice and makes that question live. A
+    click on an option in view moves no row of the transcript: the card
+    under the click does not change. Each form keeps its step and its
+    answers by its question while another question is live
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::makes an open question live on a click, and then the input's keys do not answer the permission`,
     `::picks the option and sends nothing on a click or on Enter while two permissions wait`,
-    `ui/src/features/sessions/console/form-card.test.tsx::keeps the step and the answers of each form when another question is live, and back`).
+    `ui/src/features/sessions/console/form-card.test.tsx::keeps the step and the answers of each form when another question is live, and back`,
+    `ui/src/features/sessions/trajectory/request-clicks.browser.test.tsx::draws the form card of every open question, and only the live one is live`,
+    `::makes the question whose form takes the keys live, and its key answers it alone`,
+    `::picks a choice of an open question that is not live on the first click, and makes it live`,
+    `::moves no transcript row on a click on a choice in view of an open question that is not live`).
 89d. A request draws in the lane of its call, and this rule is the one
     place that says so. The daemon puts a permission in the main lane, with
     the subagent that asked it (040): its lane is the subagent's where it has
     one, else main. So a permission that a subagent asked draws under its
     call in the subagent's tab, or as its own block at the end of its turn
     there (rule 93), and main does not draw it. While the live request is out of view of the tab that shows, a
-    waiting row over the bottom of the transcript region shows `◇ permission
-    waiting` or `◇ question waiting`. It checks again on each drawing, each
+    waiting row shows `◇ permission waiting` or `◇ question waiting` in row 1
+    of the status rows (rule 99b), not over the transcript. It covers no row
+    of the transcript, and its show and its hide move no row of the
+    transcript. It checks again on each drawing, each
     scroll and each change of the rows. A click on the row opens the tab of
     the request, brings it into view, and answers nothing. A question whose
     message would leave its options out of view shows from its first option. A tab that is
@@ -2034,7 +2045,9 @@ history and the `?` overlay (rules 120 to 124).
     options are the rows of its form and its own-answer field, or its
     numbered choices. A form whose head alone shows is not in view
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
-    `ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::shows the waiting button while most options of a question are out of view, also with the head of its form in view`,
+    `ui/src/features/sessions/trajectory/request-clicks.browser.test.tsx::shows the waiting row in the status row under the transcript, over no transcript row, and moves no row as it shows and goes on a click`,
+    `ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::puts no waiting button over the last option of a permission at the end`,
+    `::shows the waiting button while most options of a question are out of view, also with the head of its form in view`,
     `::shows the options of a question with a long message on a click on the waiting button`,
     `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`,
     `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`,
@@ -2211,11 +2224,11 @@ history and the `?` overlay (rules 120 to 124).
     `ui/src/features/sessions/trajectory/step-detail.test.tsx::draws the picker of a subagent's permission under its call in the subagent's tab, and the waiting row opens the tab`).
 94. An open question and each error in the `attention` of a turn always
     show, whatever the fold. An open question draws one time in the
-    transcript, as the message of rule 94a. The live question (rule 89c)
-    holds its form in its message (`console/form-card.tsx`), read from
+    transcript, as the message of rule 94a. Each open question holds its
+    form in its message (`console/form-card.tsx`), read from
     `GET /v1/sessions/{id}/questions`, and the form posts its answer to the
-    question's own route. Other open questions show their choices as a plain
-    numbered list. A failed read of the questions shows
+    question's own route. The live question (rule 89c) is the one that
+    takes the answer keys. A failed read of the questions shows
     its error with a Retry that reads them again. Where `attention_more` is
     above zero, one row gives the count. It is a
     disclosure with `aria-expanded`, and it reads the steps of the turn
@@ -2422,10 +2435,12 @@ history and the `?` overlay (rules 120 to 124).
     give no mark. A late read of
     old detail gives no mark, such as a step detail, Raw or a page of older
     turns. A click on `Jump to latest` starts the follow and clears the mark.
-    The rows end with room for `Jump to latest` and the waiting row of rule
-    89d, so at the end neither button covers the last option of a card
+    The rows end with room for `Jump to latest`, so at the end it does not
+    cover the last option of a card. While its corner lies over an option of
+    an open question or a permission, `Jump to latest` does not show, and a
+    click there goes to the option
     (`ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::puts no Jump to latest button over the last option of a permission at the end`,
-    `::puts no waiting button over the last option of a permission at the end`,
+    `ui/src/features/sessions/trajectory/request-clicks.browser.test.tsx::gives a click aimed at a choice in the corner of Jump to latest to the choice`,
     `ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`,
     `::gives no New output mark for a late read of a step detail or a page of older turns`,
     `ui/src/features/sessions/trajectory/console-tabs.browser.test.tsx::marks New output in a held subagent tab when the agent writes in its lane, and follows again on a click`).
@@ -2494,7 +2509,10 @@ plans and the `note` and `compaction` steps of the trajectory (040).
     permission or a question is open, whether a turn runs or not. The text
     of the tools is cut with an ellipsis and takes no more than half of the
     row. Row 1 shows `? keys` at its right edge, as 008, rules 57 and 60
-    state, and a click on it opens the overlay of rule 124
+    state, and a click on it opens the overlay of rule 124. While the live
+    request is out of view, row 1 also shows the waiting row of rule 89d
+    after the clock, in the warning colour. It never drops, and row 1 keeps
+    its height
     (`ui/src/features/sessions/trajectory/console-state.test.tsx::words the state as starting, idle, thinking, running with the tool, failed or ended`,
     `::shows waiting for you in the warning colour while a permission or a question is open`,
     `::shows waiting for you for an open question while no turn runs`,

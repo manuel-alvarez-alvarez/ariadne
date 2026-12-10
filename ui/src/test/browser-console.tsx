@@ -51,7 +51,7 @@ export type Replies = {
   older: TrajectorySnapshotDto[]
   /** The steps of a turn, by turn id: one page holds them all. */
   steps: Record<string, StepDto[]>
-  /** A reply the test holds back, by path end: it answers when the test resolves it. */
+  /** A reply the test holds back, by path end, a post too: it answers when the test resolves it. */
   held: Record<string, Promise<void>>
   /** The trajectory of a subagent's lane, by subagent id. */
   lanes: Record<string, TrajectorySnapshotDto>
@@ -77,12 +77,16 @@ export function stubDaemon(): Replies {
     const request = input instanceof Request ? input : new Request(input, init)
     const url = new URL(request.url)
     const path = url.pathname.replace(/^\/v1\/sessions\/[^/]+/, "")
+    const hold = async () => {
+      for (const [end, wait] of Object.entries(replies.held)) if (path.endsWith(end)) await wait
+    }
     if (request.method === "POST") {
       const body = await request.text()
       replies.posts.push({ path, body: body ? JSON.parse(body) : null })
+      await hold()
       return new Response(null, { status: 204 })
     }
-    for (const [end, wait] of Object.entries(replies.held)) if (path.endsWith(end)) await wait
+    await hold()
     const item = path.match(/^\/trajectory\/items\/([^/]+)$/)?.[1]
     const answer = item ? replies.items[item] : undefined
     if (answer) return answer(url.searchParams.get("raw") === "true")
@@ -361,6 +365,21 @@ export function expectNear(actual: number, expected: number) {
 /** Real mouse input, by the driver. */
 export function pointer(steps: PointerStep[]): Promise<void> {
   return commands.pointer(steps)
+}
+
+/** The reader clicks the mouse at a point of the window: what is drawn on top there takes it. */
+export async function clickAt(x: number, y: number) {
+  await pointer([
+    { type: "move", x, y },
+    { type: "down", x, y },
+    { type: "up", x, y },
+  ])
+}
+
+/** The reader clicks the middle of `element` with the mouse. */
+export async function clickOn(element: Element) {
+  const at = element.getBoundingClientRect()
+  await clickAt(at.left + at.width / 2, at.top + at.height / 2)
 }
 
 /**

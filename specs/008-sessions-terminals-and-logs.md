@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-12-02
+updated: 2026-12-09
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -86,7 +86,7 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 36. `POST /v1/sessions/{id}/console/cancel` takes an optional body, `{"subagent_id"}`. Named, it cancels that subagent's turn (021 rule 16) instead of the session's own, which is left as it is; the body omitted, or `subagent_id` omitted, cancels the session's own turn as before. It refuses with `409` a subagent that is unknown, has already ended, or was never said to be cancellable.
 37. Ended with the inline attach pane. Rule 48 describes the waiting row for an open question.
 38. An agent form uses one question per step inside its transcript message.
-    The live question draws the existing form picker below its message text.
+    In the terminal console, the live question draws the existing form picker below its message text.
     The picker shows choices once, including the own-answer entry and dim descriptions.
     Its top rule shows `◇ question`.
     In a form of several questions, the rule shows the title, position and answer marks.
@@ -98,7 +98,8 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
     Switching live questions keeps each form's answers and position.
     Test: `ariadne-console::app::tests::switching_live_questions_keeps_each_forms_answers`.
     When the live item closes, the same default selects the next live item.
-    Other open questions show their choices as plain numbered lists.
+    The desktop console draws the form of every open question, and the live question is only the one that takes the answer keys (015, rule 89c).
+    In the terminal console, other open questions show their choices as plain numbered lists.
     A pending permission does not block question selection or answers.
     Tests: `ariadne-console::app::tests::the_live_question_draws_one_picker_inside_its_message`,
     `::a_click_selects_any_open_question_and_keeps_it_live_in_the_input_zone`,
@@ -172,7 +173,7 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Messages and questions stay in turn order, with each run between them as one collapsible.
     An open question is a message with the head `◇ Question` in the warning colour and the body indent of the other messages.
     Its body is the question text as Markdown, then the field title of the step where it differs.
-    The live question holds the picker of rule 38. Other open questions show plain numbered choices.
+    In the terminal console, the live question holds the picker of rule 38, and other open questions show plain numbered choices. The desktop console draws the form of every open question (015, rule 89c).
     Each choice keeps its description under it in the dim style.
     The recommended choice has an accent `recommended` tag, and the agent's reason under it where the agent gave one.
     The tag follows the last row of the label where it fits, else it takes a row of its own.
@@ -342,10 +343,11 @@ The inline pane of rules 19 to 22, 28 to 35 and 37 is gone with its code: `attac
     Tests: `ariadne-console::app::tests::permission_call_selection_and_offscreen_keys_use_the_shared_live_item`,
     `::the_live_permission_reveals_in_the_lane_of_its_call`.
     An open question takes answers in its transcript message (rule 38).
-    While a row of the live question is out of view, a row above the input shows `◇ question waiting`. The same holds for a row of the live permission.
+    While a row of the live question is out of view, a waiting row shows `◇ question waiting`. The same holds for a row of the live permission. In the terminal console, the waiting row is a row above the input.
+    The desktop console shows this waiting row in row 1 of its status rows, under the input, and not over the transcript (015, rules 89d and 99b).
     The row shows only then: while the whole live question or permission is in view, no waiting row shows.
     An item taller than the transcript is never whole in view. Its first row in view ends the waiting row, so the key that scrolls to it is not asked twice.
-    The waiting row takes the last row of the transcript. The rows above it are drawn one time: no row shows twice, and no row holds characters of two lines.
+    In the terminal console, the waiting row takes the last row of the transcript. The rows above it are drawn one time: no row shows twice, and no row holds characters of two lines.
     The waiting row goes when the answer is sent, before the daemon holds the answer. A sent question takes no more keys. A sent permission stays drawn with its pick until the daemon marks it.
     A question whose answer was refused waits again.
     A live question or permission with no row in the open tab, as on a subagent tab, is out of view.

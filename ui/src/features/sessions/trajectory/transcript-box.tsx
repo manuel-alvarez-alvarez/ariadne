@@ -12,17 +12,26 @@
  * the head is a control with `aria-expanded`, or the section of the control
  * that shows the folded lines of a text. `Jump to latest` shows while the
  * view does not follow, marked `New output` once the agent wrote output.
- * The box ends with room for that button and the console's waiting row, so
- * neither covers the last row at the end.
+ * The box ends with room for that button, so it does not cover the last row
+ * at the end. While its corner lies over an option of an open question or a
+ * permission, the button does not show: a click there goes to the option.
  */
 
 import { ArrowDownIcon } from "lucide-react"
-import { type ReactNode, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import {
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 
 import { IconButton } from "@/components/icon-button"
 import { cn } from "@/lib/format"
 
 import { useDragGuard } from "./drag-guard"
+import { REQUEST_OPTIONS } from "./live-request"
 import { ViewKeyContext } from "./row-folds"
 import type { TranscriptScroll } from "./transcript-scroll"
 
@@ -45,6 +54,10 @@ export function TranscriptBox({
   const rows = useRef<HTMLDivElement>(null)
   const state = useSyncExternalStore(scroll.subscribe, scroll.state)
   const guard = useDragGuard()
+  const corner = useRef<HTMLDivElement>(null)
+  const jump = active && !state.following
+  /** The corner of `Jump to latest` lies over an option of an open request. */
+  const covering = useOverOption(jump, corner, log, rows)
 
   // The scroll owns the box while it shows. A new key draws a new box.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new key draws a new box
@@ -87,16 +100,68 @@ export function TranscriptBox({
           <ViewKeyContext.Provider value={viewKey}>{children}</ViewKeyContext.Provider>
         </div>
       </div>
-      {active && !state.following ? (
-        <IconButton
-          variant="secondary"
-          icon={<ArrowDownIcon />}
-          label="Jump to latest"
-          mark={state.newOutput ? "New output" : undefined}
-          onClick={() => scroll.follow("jump to latest")}
-          className="absolute right-3 bottom-2 shadow-md"
-        />
+      {jump ? (
+        // The corner keeps its place while the button is not drawn, and takes no click.
+        <div ref={corner} className="pointer-events-none absolute right-3 bottom-2 size-7">
+          {covering ? null : (
+            <IconButton
+              variant="secondary"
+              icon={<ArrowDownIcon />}
+              label="Jump to latest"
+              mark={state.newOutput ? "New output" : undefined}
+              onClick={() => scroll.follow("jump to latest")}
+              className="pointer-events-auto shadow-md"
+            />
+          )}
+        </div>
       ) : null}
     </div>
   )
+}
+
+/**
+ * Whether `corner` lies over an option of an open request in the box: on
+ * each scroll, each change of the rows and each resize, while `shown`.
+ */
+function useOverOption(
+  shown: boolean,
+  corner: RefObject<HTMLElement | null>,
+  log: RefObject<HTMLElement | null>,
+  rows: RefObject<HTMLElement | null>,
+): boolean {
+  const [over, setOver] = useState(false)
+  useLayoutEffect(() => {
+    const box = log.current
+    const button = corner.current
+    if (!shown || !box || !button) {
+      setOver(false)
+      return
+    }
+    const check = () => {
+      const at = button.getBoundingClientRect()
+      setOver(
+        Array.from(box.querySelectorAll(REQUEST_OPTIONS)).some((option) => {
+          const place = option.getBoundingClientRect()
+          return (
+            place.top < at.bottom &&
+            place.bottom > at.top &&
+            place.left < at.right &&
+            place.right > at.left
+          )
+        }),
+      )
+    }
+    check()
+    box.addEventListener("scroll", check, { passive: true })
+    const changes = typeof MutationObserver === "undefined" ? null : new MutationObserver(check)
+    if (rows.current) changes?.observe(rows.current, { childList: true, subtree: true })
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check)
+    sizes?.observe(box)
+    return () => {
+      box.removeEventListener("scroll", check)
+      changes?.disconnect()
+      sizes?.disconnect()
+    }
+  }, [shown, corner, log, rows])
+  return over
 }
