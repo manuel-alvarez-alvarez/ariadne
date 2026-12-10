@@ -2019,7 +2019,7 @@ history and the `?` overlay (rules 120 to 124).
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::makes an open question live on a click, and then the input's keys do not answer the permission`,
     `::picks the option and sends nothing on a click or on Enter while two permissions wait`,
     `ui/src/features/sessions/console/form-card.test.tsx::keeps the step and the answers of each form when another question is live, and back`,
-    `ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::draws the form card of every open question, and only the live one is live`,
+    `ui/src/features/sessions/trajectory/request-clicks.browser.test.tsx::draws the form card of every open question, and only the live one is live`,
     `::makes the question whose form takes the keys live, and its key answers it alone`,
     `::picks a choice of an open question that is not live on the first click, and makes it live`,
     `::moves no transcript row on a click on a choice in view of an open question that is not live`).
@@ -2045,8 +2045,8 @@ history and the `?` overlay (rules 120 to 124).
     options are the rows of its form and its own-answer field, or its
     numbered choices. A form whose head alone shows is not in view
     (`ui/src/features/sessions/trajectory/trajectory-console.test.tsx::shows a waiting row while the live permission is out of view`,
-    `ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::shows the waiting row in the status row under the transcript, over no transcript row, and moves no row as it shows and goes`,
-    `::puts no waiting button over the last option of a permission at the end`,
+    `ui/src/features/sessions/trajectory/request-clicks.browser.test.tsx::shows the waiting row in the status row under the transcript, over no transcript row, and moves no row as it shows and goes on a click`,
+    `ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::puts no waiting button over the last option of a permission at the end`,
     `::shows the waiting button while most options of a question are out of view, also with the head of its form in view`,
     `::shows the options of a question with a long message on a click on the waiting button`,
     `ui/src/features/sessions/trajectory/console-answers.browser.test.tsx::shows a waiting row while the live permission is out of view, and a click on it shows the permission`,
@@ -2440,7 +2440,7 @@ history and the `?` overlay (rules 120 to 124).
     an open question or a permission, `Jump to latest` does not show, and a
     click there goes to the option
     (`ui/src/features/sessions/trajectory/transcript-requests.browser.test.tsx::puts no Jump to latest button over the last option of a permission at the end`,
-    `::gives a click aimed at a choice in the corner of Jump to latest to the choice`,
+    `ui/src/features/sessions/trajectory/request-clicks.browser.test.tsx::gives a click aimed at a choice in the corner of Jump to latest to the choice`,
     `ui/src/features/sessions/trajectory/transcript-restore.browser.test.tsx::shows Jump to latest while the view does not follow, and New output once the agent writes`,
     `::gives no New output mark for a late read of a step detail or a page of older turns`,
     `ui/src/features/sessions/trajectory/console-tabs.browser.test.tsx::marks New output in a held subagent tab when the agent writes in its lane, and follows again on a click`).

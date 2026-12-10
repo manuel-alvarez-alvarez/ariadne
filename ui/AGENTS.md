@@ -662,7 +662,8 @@ no switch and no URL parameter. It lives in
 - The browser tests of the scroll are `trajectory/transcript-follow`,
   `transcript-hold`, `transcript-restore` and `transcript-requests`
   (`.browser.test.tsx`); the last holds the scroll around a question and a
-  permission, the waiting row, and the first click on an option. They move
+  permission. `request-clicks.browser.test.tsx` proves the first click on an
+  option of an open request and the place of the waiting row. They move
   the view with real input: the wheel (`turnWheel`), keys, and the mouse
   through the `pointer` command of `vitest.browser.config.ts` (`pointer`,
   `clickAt`, `clickOn`, `dragScrollBar` and `dragOver` in
