@@ -1,13 +1,14 @@
 ---
 id: posts-to-a-session
 status: current
-updated: 2026-11-25
+updated: 2026-12-10
 areas: [api, daemon, mcp]
 commits: []
 tests:
   - crates/ariadne-daemon/tests/it/posts.rs
   - crates/ariadne-daemon/tests/it/far_tasks/posts.rs
   - crates/ariadne-daemon/tests/it/acp_console.rs
+  - crates/ariadne-daemon/tests/it/questions.rs
   - crates/ariadne-cli/src/commands/mcp/tools.rs
   - crates/ariadne-cli/src/commands/mcp.rs
 ---
@@ -104,17 +105,44 @@ the user across hosts, and the session rules, prompts and skills.
     reconnect or a `resync` makes no second one. A post that reaches the
     orchestrator makes none.
 
+### When a post arrives
+
+21. The daemon that queues a post answers a receipt (`PostReceiptDto`),
+    read off the recipient just before the post is queued. `arrives` is
+    `now` for a recipient between turns and `after_turn` for one in a
+    turn. `waits_on` names what holds that turn open until someone answers
+    it: `question` for an open question of the recipient to the user,
+    `permission` for a permission request that waits for an answer. `note`
+    says the same in one sentence, and for a post that waits it tells the
+    sender not to post it again. The tool returns the receipt with
+    `posted`.
+22. The source passes on the receipt of the worker for a post to a worker
+    column. `arrives` is `unknown` for a post that goes to the orchestrator
+    of the source as a `source_post` frame, and for a worker of an older
+    build that answers no body. A tool that reaches a daemon of an older
+    build that answers no body returns `posted` alone.
+
 ## Acceptance criteria
 
 - A post reaches the live session as a prompt that names the sender, fences
   the body and names the answer address, and writes no row
   (`posts.rs::a_post_reaches_the_live_session_as_a_prompt_and_writes_no_row`).
 - A post to an agent in a turn waits behind it and arrives once, as the next
-  turn
+  turn, and its receipt says `after_turn`
   (`posts.rs::a_post_to_an_agent_in_a_turn_waits_and_arrives_as_the_next_turn`).
 - A post leaves a pending permission and its attention alone, waits behind the
-  blocked turn, and arrives after the console answer
+  blocked turn, and arrives after the console answer; its receipt names the
+  permission
   (`acp_console.rs::a_post_leaves_a_pending_permission_and_its_attention_alone`).
+- Rule 21: a post to an agent between turns says `now`
+  (`posts.rs::a_post_reaches_the_live_session_as_a_prompt_and_writes_no_row`),
+  and a post to an agent held by its own question names the question, tells
+  the sender not to post again, and arrives once after the answer
+  (`questions.rs::a_post_to_an_agent_held_by_its_question_says_it_waits_on_the_question`).
+  The tool returns the receipt with `posted`, and `posted` alone from a
+  daemon that answers no body
+  (`tools.rs::post_to_session_returns_when_the_post_arrives`,
+  `::post_to_session_posts_to_the_posts_route_and_says_to_end_the_turn`).
 - The orchestrator sends and receives a post
   (`posts.rs::the_orchestrator_posts_and_is_posted_to`).
 - A post to a column that is not current, to a column the task does not
@@ -129,7 +157,7 @@ the user across hosts, and the session rules, prompts and skills.
 - The seats list the tool as rule 2 says
   (`mcp.rs::the_agent_seat_lists_its_step_tools_and_nothing_of_a_review`).
 - Rules 13 and 14: the source orchestrator's post reaches the worker column as
-  a turn and writes no row
+  a turn and writes no row, and rule 22: its receipt is the worker's
   (`far_tasks::posts::the_source_orchestrator_posts_to_a_worker_column_as_a_turn`),
   and the worker refuses a column that is not current, not staffed or not
   live with its sentence

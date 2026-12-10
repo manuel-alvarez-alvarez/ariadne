@@ -939,11 +939,23 @@ impl AriadneMcp {
             to: req.to,
             body: body.to_string(),
         };
-        self.client
-            .send_no_content(http::Method::POST, &path, Some(&request))
+        let receipt = match self
+            .client
+            .request::<serde_json::Value, _>(http::Method::POST, &path, Some(&request))
             .await
-            .map_err(to_mcp_err)?;
-        json_result(serde_json::json!({"posted": true}))
+        {
+            Ok(receipt) => receipt,
+            // A daemon of an older build queues the post and answers no body.
+            Err(ariadne_client::ClientError::Decode(_)) => serde_json::json!({}),
+            Err(error) => return Err(to_mcp_err(error)),
+        };
+        let mut result = serde_json::json!({"posted": true});
+        for field in ["arrives", "waits_on", "note"] {
+            if let Some(value) = receipt.get(field) {
+                result[field] = value.clone();
+            }
+        }
+        json_result(result)
     }
 }
 
@@ -1971,6 +1983,42 @@ mod tests {
             .expect("the post_to_session tool");
         assert!(description.contains("question, an answer, or a blocker report only"));
         assert!(description.contains("After a question, end your turn."));
+    }
+
+    /// `post_to_session` hands the sender the receipt of the daemon: when the
+    /// post arrives, what holds it, and the note. A daemon that answers no
+    /// body still reads as posted (039 rule 21).
+    #[tokio::test]
+    async fn post_to_session_returns_when_the_post_arrives() {
+        let (endpoint, _) = recording_daemon_answering(
+            r#"{"arrives":"after_turn","waits_on":"question","note":"Do not post it again."}"#,
+        )
+        .await;
+        let mut mcp = server_at(
+            McpSeat::Orchestrator,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        mcp.task_id = Some("01T".into());
+        let result = mcp
+            .post_to_session(Parameters(PostToSessionReq {
+                to: "develop".into(),
+                task_id: None,
+                body: "The answers.".into(),
+            }))
+            .await
+            .expect("post_to_session");
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("the answer came back as something other than text");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text.text).expect("json"),
+            serde_json::json!({
+                "posted": true,
+                "arrives": "after_turn",
+                "waits_on": "question",
+                "note": "Do not post it again."
+            })
+        );
     }
 
     /// What an orchestrator may write per agent is the schema an agent reads,

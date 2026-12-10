@@ -266,6 +266,61 @@ async fn typed_console_input_waits_behind_the_turn_and_leaves_the_question_open(
     assert_eq!(reply_of(&h).unwrap(), json!({"action": "cancel"}));
 }
 
+/// A post to an agent that waits on its own question says so: it arrives
+/// after the answer, once, and the sender is told not to post it again
+/// (039 rule 21).
+#[tokio::test]
+async fn a_post_to_an_agent_held_by_its_question_says_it_waits_on_the_question() {
+    let h = harness().await;
+    h.agent.reprogram(asking(json!({})));
+    let cast = cast(&h).await;
+    let (session, question) = asked(&h, &cast).await;
+    let orchestrator = h.orchestrator_session(&cast.goal).await;
+
+    let (status, receipt) = h
+        .send(common::as_session(
+            &format!("/v1/tasks/{}/posts", cast.task.id),
+            &orchestrator.id,
+            json!({"to": "develop", "body": "ANSWERS: take main."}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let receipt: Value = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(
+        (&receipt["arrives"], &receipt["waits_on"]),
+        (&json!("after_turn"), &json!("question")),
+        "{receipt}"
+    );
+    assert!(
+        receipt["note"]
+            .as_str()
+            .unwrap()
+            .contains("waits for the user to answer its own question in the console"),
+        "{receipt}"
+    );
+    assert_eq!(open_question(&h, &session).await, question);
+
+    h.send(post_json(
+        &answer_uri(&session, &question),
+        json!({"action": "cancel"}),
+    ))
+    .await;
+    eventually(TIMEOUT, "the post to follow the answered turn", || async {
+        h.agent
+            .prompts_for(&session.id)
+            .iter()
+            .any(|prompt| prompt.contains("ANSWERS: take main."))
+    })
+    .await;
+    let carrying = h
+        .agent
+        .prompts_for(&session.id)
+        .iter()
+        .filter(|prompt| prompt.contains("ANSWERS:"))
+        .count();
+    assert_eq!(carrying, 1);
+}
+
 /// An open question is one Needs attention item on its session's console,
 /// and the item goes when the question closes.
 #[tokio::test]

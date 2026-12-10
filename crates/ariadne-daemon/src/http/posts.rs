@@ -11,10 +11,12 @@
 //! worker ([`crate::source_posts`]). No daemon holds a post for later.
 
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 
-use ariadne_api::messages::{PostToSessionRequest, RemotePostRequest, SourcePostDto};
-use ariadne_core::Seat;
+use ariadne_api::messages::{
+    PostArrival, PostReceiptDto, PostToSessionRequest, PostWait, RemotePostRequest, SourcePostDto,
+};
+use ariadne_core::{AttentionReason, Seat};
 use ariadne_store::{AgentSession, SessionFilter, SourceTaskReference, Task};
 
 use super::AppState;
@@ -30,13 +32,13 @@ use crate::agents::prompts;
 #[utoipa::path(post, path = "/v1/tasks/{id}/posts", tag = "tasks",
     request_body = PostToSessionRequest,
     params(("id" = String, Path, description = "task id")),
-    responses((status = 204), (status = 400), (status = 403)))]
+    responses((status = 200, body = PostReceiptDto), (status = 400), (status = 403)))]
 pub(super) async fn post_to_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(req): Json<PostToSessionRequest>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Json<PostReceiptDto>> {
     let ctx = call_ctx(&state.store, &headers).await?;
     let Some(sender) = &ctx.session else {
         return Err(ApiError::bad_request(
@@ -69,8 +71,8 @@ pub(super) async fn post_to_session(
             task.host.as_deref().unwrap_or_default()
         )));
     }
-    deliver(&state, &task, Sender::Session(sender), req.to.trim(), body).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let receipt = deliver(&state, &task, Sender::Session(sender), req.to.trim(), body).await?;
+    Ok(Json(receipt))
 }
 
 /// Put a post of the source orchestrator into the live session of the agent
@@ -79,13 +81,13 @@ pub(super) async fn post_to_session(
 #[utoipa::path(post, path = "/v1/remote-tasks/{id}/posts", tag = "tasks",
     request_body = RemotePostRequest,
     params(("id" = String, Path, description = "task id")),
-    responses((status = 204), (status = 400), (status = 403)))]
+    responses((status = 200, body = PostReceiptDto), (status = 400), (status = 403)))]
 pub(super) async fn post_from_source(
     State(state): State<AppState>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(req): Json<RemotePostRequest>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Json<PostReceiptDto>> {
     super::remote_tasks::source_only(&headers)?;
     let body = req.body.trim();
     if body.is_empty() {
@@ -102,7 +104,7 @@ pub(super) async fn post_from_source(
             "task {id} is the task of another source, so you cannot post to it"
         )));
     }
-    deliver(
+    let receipt = deliver(
         &state,
         &task,
         Sender::Source(req.dropped.as_deref()),
@@ -110,7 +112,7 @@ pub(super) async fn post_from_source(
         body,
     )
     .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(receipt))
 }
 
 /// Who sends a post: a session of this daemon, or the source orchestrator
@@ -144,7 +146,7 @@ async fn deliver(
     sender: Sender<'_>,
     to: &str,
     body: &str,
-) -> ApiResult<()> {
+) -> ApiResult<PostReceiptDto> {
     let id = &task.id;
     let agents = state.store.list_task_agents(id).await?;
     let source = state.store.remote_task_context(id).await?;
@@ -225,7 +227,9 @@ async fn deliver(
                         "the source of task {id} has no open event stream here, so the post cannot reach the orchestrator. {working}"
                     )));
                 }
-                return Ok(());
+                return Ok(PostReceiptDto::unknown(
+                    "The post went to the orchestrator on the source host, which does not say when it arrives. Do not post it again.",
+                ));
             }
             (None, Some(_)) => {
                 return Err(ApiError::bad_request(format!(
@@ -264,16 +268,20 @@ async fn deliver(
             ))
         })?
     };
+    // Read before the post is queued: a post to a recipient between turns
+    // starts its next turn at once.
+    let receipt = receipt(state, &recipient).await;
     let (from, answer) = match sender {
         Sender::Source(Some(reason)) => {
             let text = prompts::dropped_post_notice(reason, body);
-            return state
+            state
                 .launcher
                 .acp
                 .send_post(&recipient.id, text)
                 .map_err(|_| {
                     ApiError::bad_request("the recipient has no live session to take the notice")
-                });
+                })?;
+            return Ok(receipt);
         }
         Sender::Source(None) => (
             "your orchestrator".to_string(),
@@ -293,7 +301,52 @@ async fn deliver(
         .launcher
         .acp
         .send_post(&recipient.id, text)
-        .map_err(|_| ApiError::bad_request("the recipient has no live session to take the post"))
+        .map_err(|_| ApiError::bad_request("the recipient has no live session to take the post"))?;
+    Ok(receipt)
+}
+
+/// When a post to `recipient` arrives: an open question or a pending
+/// permission holds its turn open until someone answers, a turn under way
+/// holds the post until it ends, and a recipient between turns takes it now.
+async fn receipt(state: &AppState, recipient: &AgentSession) -> PostReceiptDto {
+    let acp = &state.launcher.acp;
+    let (arrives, waits_on, note) = if !acp.open_questions(&recipient.id).await.is_empty() {
+        (
+            PostArrival::AfterTurn,
+            Some(PostWait::Question),
+            "The recipient waits for the user to answer its own question in the console. \
+             The post arrives once, after that answer and the end of the turn. \
+             Do not post it again.",
+        )
+    } else if recipient.attention_reason.as_deref()
+        == Some(AttentionReason::WaitingPermission.as_str())
+    {
+        (
+            PostArrival::AfterTurn,
+            Some(PostWait::Permission),
+            "The recipient waits for an answer to a permission request. \
+             The post arrives once, after that answer and the end of the turn. \
+             Do not post it again.",
+        )
+    } else if acp.in_turn(&recipient.id).await.unwrap_or(false) {
+        (
+            PostArrival::AfterTurn,
+            None,
+            "The recipient is in a turn. The post arrives once, when that turn ends. \
+             Do not post it again.",
+        )
+    } else {
+        (
+            PostArrival::Now,
+            None,
+            "The recipient is between turns. The post is its next turn now.",
+        )
+    };
+    PostReceiptDto {
+        arrives,
+        waits_on,
+        note: note.to_string(),
+    }
 }
 
 /// Send the post of the source orchestrator to the worker of `reference`.
@@ -305,7 +358,7 @@ async fn to_worker(
     reference: &SourceTaskReference,
     to: &str,
     body: &str,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Json<PostReceiptDto>> {
     let id = &reference.id;
     let host = &reference.host;
     if sender.seat() != Some(Seat::Orchestrator) {
@@ -345,15 +398,22 @@ async fn to_worker(
         body: body.to_string(),
         dropped: None,
     };
-    client
-        .send_no_content(
+    let receipt = match client
+        .request::<PostReceiptDto, _>(
             axum::http::Method::POST,
             &format!("/v1/remote-tasks/{id}/posts"),
             Some(&request),
         )
         .await
-        .map_err(|error| super::tasks::far_error(host, error))?;
-    Ok(StatusCode::NO_CONTENT)
+    {
+        Ok(receipt) => receipt,
+        // A worker of an older build queues the post and answers no body.
+        Err(ariadne_client::ClientError::Decode(_)) => PostReceiptDto::unknown(format!(
+            "Host {host} queued the post and does not say when it arrives. Do not post it again."
+        )),
+        Err(error) => return Err(super::tasks::far_error(host, error)),
+    };
+    Ok(Json(receipt))
 }
 
 /// The sender and the answer address of a post from the agent of `column`
