@@ -323,6 +323,11 @@ pub struct CompleteStepRequest {
     pub reason: String,
     /// The commit the task landed as, which the `merged` gate checks.
     pub merge_commit: Option<String>,
+    /// The task has nothing to land: its work is on the base branch
+    /// already. The column's gate then passes only where the task branch
+    /// holds no commit past the base and the worktree is clean.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_change: bool,
 }
 
 /// Body of `POST /v1/tasks/{id}/step/fail`: the current column's agent hands

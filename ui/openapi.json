@@ -7704,6 +7704,10 @@
             ],
             "description": "The commit the task landed as, which the `merged` gate checks."
           },
+          "no_change": {
+            "type": "boolean",
+            "description": "The task has nothing to land: its work is on the base branch\nalready. The column's gate then passes only where the task branch\nholds no commit past the base and the worktree is clean."
+          },
           "reason": {
             "type": "string",
             "description": "What the next column's agent is briefed with."

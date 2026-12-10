@@ -945,6 +945,88 @@ async fn gated_task(h: &Harness, gate: &str) -> (Task, AgentSession) {
 }
 
 #[tokio::test]
+async fn a_task_with_its_work_on_the_base_passes_the_commit_gate_with_no_change() {
+    let h = harness().await;
+    let (task, session) = gated_task(&h, "committed").await;
+    let uri = format!("/v1/tasks/{}/step/complete", task.id);
+    let refused = h
+        .error(
+            as_session(&uri, &session.id, json!({"reason":"The work is on main."})),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(refused.error.code, "step_gate_failed");
+    assert!(refused.error.message.contains("complete with `no_change`"));
+    let finished: Value = h
+        .json(
+            as_session(
+                &uri,
+                &session.id,
+                json!({"reason":"The work is on main.", "no_change": true}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(finished["status"], "finished");
+}
+
+#[tokio::test]
+async fn no_change_is_refused_with_a_commit_past_the_base_or_a_dirty_worktree() {
+    let h = harness().await;
+    let (task, session) = gated_task(&h, "committed").await;
+    let worktree = std::path::Path::new(session.worktree_path.as_deref().unwrap());
+    let uri = format!("/v1/tasks/{}/step/complete", task.id);
+    let no_change = json!({"reason":"Nothing to land.", "no_change": true});
+    std::fs::write(worktree.join("uncommitted"), "x").unwrap();
+    let dirty = h
+        .error(
+            as_session(&uri, &session.id, no_change.clone()),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(dirty.error.code, "step_gate_failed");
+    assert!(
+        dirty
+            .error
+            .message
+            .contains("`no_change` needs a clean worktree")
+    );
+    sh(
+        worktree,
+        "git add uncommitted && git -c user.name=Test -c user.email=test@test commit -qm 'feat: add a file'",
+    );
+    let ahead = h
+        .error(
+            as_session(&uri, &session.id, no_change),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(ahead.error.code, "step_gate_failed");
+    assert_eq!(
+        h.store.get_task(&task.id).await.unwrap().status,
+        TaskStatus::InProgress.as_str()
+    );
+}
+
+#[tokio::test]
+async fn the_request_gate_passes_with_no_change_and_no_request() {
+    let h = harness().await;
+    let (task, session) = gated_task(&h, "request-merged").await;
+    let finished: Value = h
+        .json(
+            as_session(
+                &format!("/v1/tasks/{}/step/complete", task.id),
+                &session.id,
+                json!({"reason":"The work is on main.", "no_change": true}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(finished["status"], "finished");
+    assert!(finished["pr_url"].is_null());
+}
+
+#[tokio::test]
 async fn the_push_gate_requires_the_current_tip_on_the_remote() {
     let h = harness().await;
     let (task, session) = gated_task(&h, "pushed").await;

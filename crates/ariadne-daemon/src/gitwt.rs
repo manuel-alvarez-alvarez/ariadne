@@ -114,6 +114,33 @@ impl GitManager {
         base: &str,
         branch: &str,
     ) -> Result<bool> {
+        let (ahead, clean) = self.ahead_and_clean(repo, worktree, base, branch).await?;
+        Ok(ahead > 0 && clean)
+    }
+
+    /// Whether `branch` holds no commit `base` does not, and the worktree is
+    /// clean: the task has nothing to land, because its work is on `base`
+    /// already.
+    pub async fn nothing_past_base(
+        &self,
+        repo: &Path,
+        worktree: &Path,
+        base: &str,
+        branch: &str,
+    ) -> Result<bool> {
+        let (ahead, clean) = self.ahead_and_clean(repo, worktree, base, branch).await?;
+        Ok(ahead == 0 && clean)
+    }
+
+    /// The count of commits on `branch` that `base` does not hold, and
+    /// whether the worktree is clean.
+    async fn ahead_and_clean(
+        &self,
+        repo: &Path,
+        worktree: &Path,
+        base: &str,
+        branch: &str,
+    ) -> Result<(u64, bool)> {
         let range = match self.has_commit(repo, base).await? {
             true => format!("{base}..{branch}"),
             false => branch.to_string(),
@@ -122,7 +149,7 @@ impl GitManager {
             .git(repo, &["rev-list", "--count", "--end-of-options", &range])
             .await?;
         let status = self.git(worktree, &["status", "--porcelain"]).await?;
-        Ok(ahead.trim().parse::<u64>()? > 0 && status.trim().is_empty())
+        Ok((ahead.trim().parse::<u64>()?, status.trim().is_empty()))
     }
 
     async fn git(&self, repo: &Path, args: &[&str]) -> Result<String> {
