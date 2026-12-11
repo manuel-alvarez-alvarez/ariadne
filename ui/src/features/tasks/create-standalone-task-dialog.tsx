@@ -39,6 +39,7 @@ import { skillsQueryOptions } from "@/features/skills/queries"
 import { SkillsInput } from "@/features/skills/skills-input"
 import { workflowsQueryOptions } from "@/features/workflows/queries"
 import { useCreateStandaloneTask } from "./queries"
+import { SharedColumnNote } from "./shared-column-note"
 import {
   NO_WORKFLOW,
   type StandaloneTaskValues,
@@ -91,6 +92,14 @@ export function CreateStandaloneTaskDialog({
     [skills.data],
   )
   const steps = catalog.find((one) => one.name === workflow)?.steps ?? null
+  // The rows in column order, a column with `session:` among them with no row of its own.
+  const rows = steps
+    ? steps.map((step) => {
+        const index = agentValues.findIndex((agent) => agent.step === step.id)
+        const agent = agentValues[index]
+        return agent ? { shared: undefined, agent, index } : { shared: step }
+      })
+    : agentValues.map((agent, index) => ({ shared: undefined, agent, index }))
   const hasModel = agentValues.every((agent) => agent.model.trim())
 
   async function onSubmit(values: StandaloneTaskValues) {
@@ -226,7 +235,13 @@ export function CreateStandaloneTaskDialog({
           <Field>
             <FieldLabel>Agents</FieldLabel>
             <div className="flex flex-col gap-3">
-              {agentValues.map((agent, index) => {
+              {rows.map((row) => {
+                if (row.shared) {
+                  return (
+                    <SharedColumnNote key={row.shared.id} step={row.shared} steps={steps ?? []} />
+                  )
+                }
+                const { agent, index } = row
                 const title = steps?.find((step) => step.id === agent.step)?.title ?? "Agent"
                 return (
                   <div

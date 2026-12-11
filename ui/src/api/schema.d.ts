@@ -7284,6 +7284,11 @@ export interface components {
              *     staff it on, unordered. Empty where the document named none.
              */
             ranks: components["schemas"]["ModelRank"][];
+            /**
+             * @description The column whose agent works this one, where the document names one.
+             *     Such a column has no agent of its own.
+             */
+            session?: string | null;
             /** @description The skills an agent on this step loads. */
             skills: string[];
             /**

@@ -16,6 +16,7 @@ import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import type { TaskDto, WorkflowStepDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
+import { stepAgent, stepTitle } from "./steps"
 import { SessionLink } from "./task-sessions"
 import { type StepState, stepState } from "./workflow-steps"
 
@@ -64,7 +65,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
     >
       {steps.map((step, index) => {
         const state = stepState(task, index, current)
-        const agent = task.agents.find((candidate) => candidate.step === step.id)
+        const agent = stepAgent(task, step)
         const first = index === 0
         return (
           <li
@@ -96,7 +97,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
               <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                 <span className="font-medium">{step.title}</span>
                 {step.description ? <span>{step.description}</span> : null}
-                <AgentLines agent={agent} />
+                <AgentLines agent={agent} step={step} steps={steps} />
               </TooltipContent>
             </Tooltip>
             <span
@@ -129,7 +130,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
                   <span key={step.id} className="flex flex-col items-start gap-0.5">
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
-                    <AgentLines agent={task.agents.find((agent) => agent.step === step.id)} />
+                    <AgentLines agent={stepAgent(task, step)} step={step} steps={steps} />
                   </span>
                 ) : null,
               )}
@@ -147,10 +148,19 @@ function Arrow() {
 
 type TaskAgent = TaskDto["agents"][number]
 
-function AgentLines({ agent }: { agent: TaskAgent | undefined }) {
+function AgentLines({
+  agent,
+  step,
+  steps,
+}: {
+  agent: TaskAgent | undefined
+  step: WorkflowStepDto
+  steps: readonly WorkflowStepDto[]
+}) {
   if (!agent) return <span className="italic">none staffed</span>
   return (
     <>
+      {step.session ? <span>shares {stepTitle(steps, step.session)}</span> : null}
       <span>
         {agent.model}
         {agent.effort ? ` @ ${agent.effort}` : ""}

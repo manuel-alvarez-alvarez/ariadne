@@ -84,3 +84,18 @@ it("selects one repository and closes the search", async () => {
   expect(screen.queryByPlaceholderText("Search repositories…")).toBeNull()
   expect(screen.getByText("/second")).toBeTruthy()
 })
+
+it("shows no inputs for a column with session, and names the column whose agent works it", async () => {
+  daemonFetch.mockImplementation(async () => jsonResponse([]))
+  const goal = aGoal({
+    steps: [
+      { id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] },
+      { id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" },
+    ],
+  })
+  renderScreen(<CreateTaskDialog host="local" goal={goal} open onOpenChange={vi.fn()} />)
+  expect(await screen.findByText("Worked by the agent of Build.")).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Build runs on" })).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Fix runs on" })).toBeNull()
+  expect(screen.queryByLabelText("Fix skills")).toBeNull()
+})
