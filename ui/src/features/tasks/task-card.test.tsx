@@ -483,7 +483,7 @@ const SHARED_STEPS = [
   { id: "fix", title: "Fix", description: "Fix it.", skills: [], ranks: [], session: "build" },
 ]
 
-function sharedCard(host = "local", taskHost?: string) {
+function sharedCard(host = "local", taskHost?: string, route = "/goals?goal=g1") {
   renderScreen(
     <TaskCard
       host={host}
@@ -505,7 +505,7 @@ function sharedCard(host = "local", taskHost?: string) {
       })}
       steps={SHARED_STEPS}
     />,
-    { route: "/goals?goal=g1" },
+    { route },
   )
 }
 
@@ -527,6 +527,17 @@ it("opens the shared session on the host of the card's own panel link", async ()
   const link = await screen.findByRole("link", { name: /^session …/ })
   expect(link.getAttribute("href")).toContain("host=source")
   expect(link.getAttribute("href")).not.toContain("host=worker")
+})
+
+it("pushes the shared session link where no panel is open", async () => {
+  const user = userEvent.setup({ delay: null })
+  sharedCard("local", "local", "/goals")
+  await user.hover(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByLabelText("Fix"))
+  const before = window.history.length
+  const link = await screen.findByRole("link", { name: /^session …/ })
+  link.click()
+  await waitFor(() => expect(window.location.search).toContain("task=t1"))
+  expect(window.history.length).toBe(before + 1)
 })
 
 it("describes a shared column by its owner's agent for a screen reader", () => {
