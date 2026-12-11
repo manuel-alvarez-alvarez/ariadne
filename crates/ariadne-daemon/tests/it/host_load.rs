@@ -258,7 +258,7 @@ fn the_settings_file_holds_the_limits_and_their_defaults() {
     );
     assert_eq!(
         (limits.load_per_core.warn, limits.load_per_core.hold),
-        (Some(2.0), Some(3.0))
+        (None, None)
     );
     assert_eq!(
         (limits.disk_free_gb.warn, limits.disk_free_gb.hold),
@@ -266,7 +266,7 @@ fn the_settings_file_holds_the_limits_and_their_defaults() {
     );
     assert_eq!(
         (limits.cpu_percent.warn, limits.cpu_percent.hold),
-        (None, None)
+        (Some(80.0), Some(90.0))
     );
     assert_eq!(config.live_settings().host_limits, limits);
 

@@ -10282,10 +10282,10 @@
         "properties": {
           "cpu_percent": {
             "$ref": "#/components/schemas/HostLimitDto",
-            "description": "CPU use in %, at or over. No level by default.",
+            "description": "CPU use in %, at or over. Warn 80, hold 90.",
             "default": {
-              "warn": null,
-              "hold": null
+              "warn": 80,
+              "hold": 90
             }
           },
           "disk_free_gb": {
@@ -10298,10 +10298,10 @@
           },
           "load_per_core": {
             "$ref": "#/components/schemas/HostLimitDto",
-            "description": "The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.",
+            "description": "The 1-minute load per logical core, at or over. No level by default:\nthe load also counts threads that wait on the disk, so it can be high\nwhile the CPU is idle.",
             "default": {
-              "warn": 2,
-              "hold": 3
+              "warn": null,
+              "hold": null
             }
           },
           "memory_percent": {
