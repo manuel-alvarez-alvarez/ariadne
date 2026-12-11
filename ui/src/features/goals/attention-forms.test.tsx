@@ -6,10 +6,10 @@
  * left to the console its row opens.
  */
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, it } from "vitest"
 
-import type { AttentionItemDto } from "@/api"
+import { type AttentionItemDto, qk } from "@/api"
 import { aSessionPage } from "@/test/fixtures"
 import { renderScreen } from "@/test/harness"
 import { forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
@@ -71,22 +71,66 @@ it("answers a form of one single-select question in place", async () => {
 
   fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
   const form = await screen.findByRole("region", { name: "Agent question" })
-  fireEvent.click(within(form).getByRole("button", { name: "Postgres" }))
+  fireEvent.click(within(form).getByRole("button", { name: /Postgres/ }))
 
-  await waitFor(() => expect(within(form).getByRole("status").textContent).toBe("Answer sent."))
+  await waitFor(() => expect(seen.some((request) => request.method === "POST")).toBe(true))
   const answer = seen.find((request) => request.method === "POST")
   expect(answer?.url.pathname).toBe("/v1/sessions/S1/questions/Q1/answer")
   expect(JSON.parse(answer?.body ?? "{}")).toEqual({ action: "accept", content: { db: "pg" } })
 })
 
-it("opens the console of the session for a form it does not answer in place", async () => {
+it("shows the full form card for a form of several questions", async () => {
   open(TWO_FIELDS)
 
   fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
-  const link = await screen.findByRole("link", { name: /Which database should I use\?/ })
+  const form = await screen.findByRole("region", { name: "Agent question" })
 
-  expect(link.getAttribute("href")).toContain("session=S1")
-  expect(screen.queryByRole("region", { name: "Agent question" })).toBeNull()
+  within(form).getByRole("region", { name: "Question form" })
+  within(form).getByText("1 of 2")
+})
+
+it("answers a multi-select form with Send", async () => {
+  const seen = open({
+    type: "object",
+    properties: {
+      dbs: {
+        type: "array",
+        title: "Databases",
+        items: { anyOf: [choice("pg", "Postgres"), choice("my", "MySQL")] },
+      },
+    },
+  })
+
+  fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
+  const form = await screen.findByRole("region", { name: "Agent question" })
+  fireEvent.click(within(form).getByRole("checkbox", { name: /Postgres/ }))
+  fireEvent.click(within(form).getByRole("checkbox", { name: /MySQL/ }))
+  fireEvent.click(within(form).getByRole("button", { name: "Send" }))
+
+  await waitFor(() => expect(seen.some((request) => request.method === "POST")).toBe(true))
+  const answer = seen.find((request) => request.method === "POST")
+  expect(JSON.parse(answer?.body ?? "{}")).toEqual({
+    action: "accept",
+    content: { dbs: ["pg", "my"] },
+  })
+})
+
+it("answers a text form with Send", async () => {
+  const seen = open({ type: "object", properties: { note: { type: "string", title: "Note" } } })
+
+  fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
+  const form = await screen.findByRole("region", { name: "Agent question" })
+  fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), {
+    target: { value: "use pg" },
+  })
+  fireEvent.click(within(form).getByRole("button", { name: "Send" }))
+
+  await waitFor(() => expect(seen.some((request) => request.method === "POST")).toBe(true))
+  const answer = seen.find((request) => request.method === "POST")
+  expect(JSON.parse(answer?.body ?? "{}")).toEqual({
+    action: "accept",
+    content: { note: "use pg" },
+  })
 })
 
 it("answers one Claude question with its companion and Recommended badge in place", async () => {
@@ -119,4 +163,40 @@ it("highlights untrusted prose in an agent question", async () => {
   const form = await screen.findByRole("region", { name: "Agent question" })
   expect(within(form).getByText("unsafe").closest("mark")?.textContent).toBe("unsafe")
   expect(form.textContent).not.toContain("<<<untrusted>>>")
+})
+
+it("shows a second question of a session whose question list is cached", async () => {
+  const dto = (id: string, message: string) => ({
+    id,
+    session_id: "S1",
+    message,
+    schema: SINGLE,
+    created_at: "2026-11-25T10:00:00Z",
+  })
+  let items = [ITEM]
+  let asked = [dto("Q1", "First?")]
+  stubHosts(
+    {
+      local: {
+        "/v1/tasks": [],
+        "/v1/goals": [],
+        "/v1/sessions": aSessionPage([]),
+        "/v1/attention": () => Response.json({ items, complete: true }),
+        "/v1/sessions/S1/questions": () => Response.json(asked),
+      },
+    },
+    [LOCAL],
+  )
+  const { queryClient } = renderScreen(<AttentionPopover />, { route: "/goals" })
+  fireEvent.click(await screen.findByRole("button", { name: /Needs attention, 1 items/ }))
+  await screen.findByRole("region", { name: "Agent question" })
+
+  items = [ITEM, { ...ITEM, id: "question:Q2", occurrence: "Q2", summary: "Second?" }]
+  asked = [dto("Q1", "First?"), dto("Q2", "Second?")]
+  await act(() => queryClient.invalidateQueries({ queryKey: qk.attention.lists("local") }))
+
+  await screen.findAllByText("Second?")
+  await waitFor(() =>
+    expect(screen.getAllByRole("region", { name: "Agent question" })).toHaveLength(2),
+  )
 })

@@ -483,9 +483,9 @@ Out: the daemon endpoints themselves (012).
     Dismissed, withdrawn, cancelled, and session-closed forms show one status line.
     Clicking the summary opens the full form read-only, with picks marked.
     In the transcript, a closed question is the folded row of rule 94a.
-    An attention-strip form with one single-select question, including its companion,
-    answers in place with one click and displays the Recommended badge.
-    Other forms open the console. A failed read of the list shows its
+    An attention block shows the console's form card for every open question, whatever
+    the shape of its form, and answers in place; one single-select question, including
+    its companion, answers with one click and displays the Recommended badge. A failed read of the list shows its
     error with Retry, which reads the list again. A read of the list that lands
     after the console moved to another session draws nothing. A session
     that is not live takes no answer. While a question is open the console's
@@ -1057,9 +1057,8 @@ Out: the daemon endpoints themselves (012).
     and its goal line keeps the attention badge. A block is the drawer row
     (`AttentionBlock`, shared with the popover and the drawer): the reason,
     the summary, the required action, the age, the affected links, the target
-    link and Dismiss. A form of one single-select question (rule 59) shows its
-    message and one button for each choice; every other form links to the
-    console. The blocks come only from `GET /v1/attention`, also during an
+    link and Dismiss. A question of any form (rule 59) shows its
+    message and the console's form card. The blocks come only from `GET /v1/attention`, also during an
     incomplete read, and follow its query with no new polling and no new
     stream. The blocks keep the columns and width rules above, and each link
     and button of a block takes a tab stop.
@@ -1531,10 +1530,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Each row names its host whenever a named host is listed, under any pick;
     rule 74's no-host row under one pick does not apply to it. A toast names its item's
     host, `local` included, whenever a named host is listed. A form question
-    (rule 22f) of one single-select field is answered in the row too, with one
-    button per choice that posts `accept` to that host's
-    `POST /v1/sessions/{id}/questions/{question_id}/answer`; any other form is
-    answered in the console its row opens. A
+    (rule 22f), of any shape, is answered in the row too, with the console's form
+    card, which posts to that host's
+    `POST /v1/sessions/{id}/questions/{question_id}/answer`. The row reads the
+    session's questions again for each move of the host's attention list, so a
+    new question shows its controls with no reload. A
     row of a session that waits for a permission (031, rule 11a) shows the
     oldest pending permission of that session, read from
     `GET /v1/sessions/{id}/trajectory` on the host of the item: the tool, its

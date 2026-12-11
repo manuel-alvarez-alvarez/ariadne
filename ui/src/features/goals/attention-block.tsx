@@ -4,6 +4,7 @@
  */
 
 import {
+  keepPreviousData,
   useIsMutating,
   useMutation,
   useMutationState,
@@ -18,17 +19,11 @@ import { HostLabel } from "@/components/host-label"
 import { IconButton } from "@/components/icon-button"
 import { Markdown } from "@/components/markdown"
 import { StatusBadge } from "@/components/status-badge"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { When } from "@/components/when"
-import {
-  answerQuestion,
-  choiceLabel,
-  formFields,
-  listQuestions,
-  questionSteps,
-} from "@/features/sessions/console/form-questions"
+import { FormCard } from "@/features/sessions/console/form-card"
+import { formQuestions, listQuestions } from "@/features/sessions/console/form-questions"
 import { SessionAttentionBadge } from "@/features/sessions/session-display"
 import {
   applySnapshot,
@@ -306,10 +301,10 @@ function GoalRef({ goalId, goal }: { goalId: string; goal: GoalDto | undefined }
 }
 
 /**
- * A question an agent asked with its own tool, answered in place when its form
- * is one single-select question: one button per choice, posted to the
- * question's own route. Any other form is answered in the console, which the
- * row's own link opens.
+ * A question an agent asked with its own tool, answered in place with the
+ * console's own form card, whatever the shape of its form. The list is read
+ * again for each move of the host's attention list, so a question asked on a
+ * session whose list is already cached shows its controls with no reload.
  */
 function FormAnswers({
   host,
@@ -321,53 +316,34 @@ function FormAnswers({
   questionId: string
 }) {
   const queryClient = useQueryClient()
+  // Observes the list the rows come from; it never fetches it itself.
+  const { dataUpdatedAt } = useQuery({ ...attentionListQueryOptions(host), enabled: false })
   const questions = useQuery({
-    queryKey: qk.sessions.questions(host, sessionId),
+    queryKey: [...qk.sessions.questions(host, sessionId), { stamp: dataUpdatedAt }],
     queryFn: () => listQuestions(host, sessionId),
-  })
-  const answer = useMutation({
-    mutationFn: (content: Record<string, unknown>) =>
-      answerQuestion(host, sessionId, questionId, { action: "accept", content }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: qk.sessions.questions(host, sessionId) })
-      void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
-    },
+    // The card keeps what it was sent while the next read lands.
+    placeholderData: keepPreviousData,
   })
   const asked = questions.data?.find((question) => question.id === questionId)
   if (!asked) return null
-  const [step, ...rest] = questionSteps(formFields(asked.schema))
-  const field = step?.field
-  if (!field || rest.length > 0 || field.kind.type !== "single") return null
-  const settled = answer.isPending || answer.isSuccess
+  const [question] = formQuestions([], [asked])
+  if (!question) return null
   return (
     <section aria-label="Agent question" className="flex flex-col gap-1 px-3 pb-2 text-sm">
       {asked.message === "" ? null : (
         <Markdown className="text-foreground">{asked.message}</Markdown>
       )}
-      <fieldset aria-label={field.title} className="flex flex-wrap gap-1">
-        {field.kind.choices.map((choice) => (
-          <Button
-            key={String(choice.value)}
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={settled}
-            title={choice.description}
-            onClick={() => answer.mutate({ [field.key]: choice.value })}
-          >
-            {choiceLabel(choice.title)}
-            {choiceLabel(choice.title) !== choice.title ? (
-              <Badge className="text-sm">Recommended</Badge>
-            ) : null}
-          </Button>
-        ))}
-      </fieldset>
-      {answer.isSuccess ? <p role="status">Answer sent.</p> : null}
-      {answer.error ? (
-        <p role="alert" className="text-destructive">
-          Could not send the answer: {describeError(answer.error)}
-        </p>
-      ) : null}
+      <FormCard
+        host={host}
+        sessionId={sessionId}
+        question={question}
+        live
+        autoFocus={false}
+        onSent={() => {
+          void queryClient.invalidateQueries({ queryKey: qk.sessions.questions(host, sessionId) })
+          void queryClient.invalidateQueries({ queryKey: qk.attention.lists(host) })
+        }}
+      />
     </section>
   )
 }
