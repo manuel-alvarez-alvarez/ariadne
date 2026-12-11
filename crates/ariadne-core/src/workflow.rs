@@ -83,6 +83,9 @@ pub struct WorkflowStep {
     /// The capability band the step allows: every `ModelRank` planning may
     /// staff it on, unordered. Empty where the document named none.
     pub ranks: Vec<ModelRank>,
+    /// The earlier column whose session this step runs in, where the
+    /// document named one.
+    pub session: Option<String>,
     /// What the step waits for before the next one starts, where the
     /// document named one.
     pub gate: Option<StepGate>,
@@ -174,6 +177,7 @@ struct ColumnBuilder {
     description: Vec<String>,
     skills: Option<Vec<String>>,
     ranks: Option<Vec<ModelRank>>,
+    session: Option<String>,
     gate: Option<StepGate>,
 }
 
@@ -185,11 +189,17 @@ impl ColumnBuilder {
             description: Vec::new(),
             skills: None,
             ranks: None,
+            session: None,
             gate: None,
         }
     }
 
-    fn add_line(&mut self, line: &str, at: usize) -> Result<(), WorkflowParseError> {
+    fn add_line(
+        &mut self,
+        line: &str,
+        at: usize,
+        earlier: &[WorkflowStep],
+    ) -> Result<(), WorkflowParseError> {
         if let Some(value) = key_value(line, "skills") {
             if self.skills.is_some() {
                 return Err(fail(
@@ -207,7 +217,47 @@ impl ColumnBuilder {
             );
             return Ok(());
         }
+        if let Some(value) = key_value(line, "session") {
+            if self.session.is_some() {
+                return Err(fail(
+                    at,
+                    format!("column {} repeats the session key", self.id),
+                ));
+            }
+            if self.ranks.is_some() {
+                return Err(fail(
+                    at,
+                    format!("column {} names both ranks and session", self.id),
+                ));
+            }
+            let Some(target) = earlier.iter().find(|s| s.id == value) else {
+                return Err(fail(
+                    at,
+                    format!(
+                        "column {} names a session that is no earlier column: {value}",
+                        self.id
+                    ),
+                ));
+            };
+            if target.session.is_some() {
+                return Err(fail(
+                    at,
+                    format!(
+                        "column {} names column {value}, which has its own session key",
+                        self.id
+                    ),
+                ));
+            }
+            self.session = Some(value.to_string());
+            return Ok(());
+        }
         if let Some(value) = key_value(line, "ranks") {
+            if self.session.is_some() {
+                return Err(fail(
+                    at,
+                    format!("column {} names both ranks and session", self.id),
+                ));
+            }
             if self.ranks.is_some() {
                 return Err(fail(
                     at,
@@ -260,6 +310,7 @@ impl ColumnBuilder {
             description: self.description.join(" "),
             skills: self.skills.unwrap_or_default(),
             ranks: self.ranks.unwrap_or_default(),
+            session: self.session,
             gate: self.gate,
         }
     }
@@ -301,7 +352,7 @@ pub fn parse(text: &str) -> Result<Workflow, WorkflowParseError> {
             continue;
         }
         match current.as_mut() {
-            Some(column) => column.add_line(line, at)?,
+            Some(column) => column.add_line(line, at, &steps)?,
             None => return Err(fail(at, "a line before the first column")),
         }
     }
@@ -438,6 +489,46 @@ mod tests {
         let err = parse(text).unwrap_err();
         assert_eq!(err.line, 4);
         assert!(err.message.contains("repeats"), "{}", err.message);
+    }
+
+    #[test]
+    fn a_session_key_names_an_earlier_column() {
+        let text = "workflow x\n  a[A]\n  b[B]\n    session: a\n";
+        let workflow = parse(text).unwrap();
+        assert_eq!(workflow.steps[0].session, None);
+        assert_eq!(workflow.steps[1].session.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_session_key_that_names_no_earlier_column_is_refused_naming_its_line() {
+        for text in [
+            "workflow x\n  a[A]\n    session: b\n  b[B]\n",
+            "workflow x\n  a[A]\n    session: a\n",
+            "workflow x\n  a[A]\n    session: nope\n",
+        ] {
+            let err = parse(text).unwrap_err();
+            assert_eq!(err.line, 3, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_session_key_naming_a_column_with_a_session_is_refused_naming_its_line() {
+        let text = "workflow x\n  a[A]\n  b[B]\n    session: a\n  c[C]\n    session: b\n";
+        assert_eq!(parse(text).unwrap_err().line, 6);
+    }
+
+    #[test]
+    fn ranks_and_session_in_one_column_are_refused_in_either_order() {
+        let ranks_first = "workflow x\n  a[A]\n  b[B]\n    ranks: fast\n    session: a\n";
+        let session_first = "workflow x\n  a[A]\n  b[B]\n    session: a\n    ranks: fast\n";
+        assert_eq!(parse(ranks_first).unwrap_err().line, 5);
+        assert_eq!(parse(session_first).unwrap_err().line, 5);
+    }
+
+    #[test]
+    fn a_repeated_session_key_is_refused_naming_its_line() {
+        let text = "workflow x\n  a[A]\n  b[B]\n    session: a\n    session: a\n";
+        assert_eq!(parse(text).unwrap_err().line, 5);
     }
 
     #[test]

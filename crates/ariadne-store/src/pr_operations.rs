@@ -204,8 +204,8 @@ impl Store {
         let step = crate::defaults::pr_operation_step(new.operation);
         let ranks: Vec<&str> = step.ranks.iter().map(|r| r.as_str()).collect();
         sqlx::query(
-            "INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, gate)
-             VALUES (?, 0, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate)
+             VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&step.id)
@@ -213,6 +213,7 @@ impl Store {
         .bind(&step.description)
         .bind(serde_json::to_string(&step.skills).expect("skills serialize"))
         .bind(serde_json::to_string(&ranks).expect("ranks serialize"))
+        .bind(&step.session)
         .bind(step.gate.map(|g| g.as_str()))
         .execute(&mut *tx)
         .await?;

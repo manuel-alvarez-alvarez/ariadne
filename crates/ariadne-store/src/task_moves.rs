@@ -337,9 +337,9 @@ impl Store {
                     .await?;
             }
             for step in &here.steps {
-                sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                     .bind(id).bind(step.ordinal).bind(&step.id).bind(&step.title).bind(&step.description)
-                    .bind(&step.skills).bind(&step.ranks).bind(&step.gate).execute(&mut *tx).await?;
+                    .bind(&step.skills).bind(&step.ranks).bind(&step.session).bind(&step.gate).execute(&mut *tx).await?;
             }
         }
         Self::staff_agents_in_tx(&mut tx, id, &here.agents).await?;

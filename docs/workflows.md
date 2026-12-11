@@ -49,11 +49,15 @@ workflow develop-review-merge
      in the list, or a word none of the four answers to is refused. `rank:`
      (singular) is not a stand-in for it — it is read as a plain
      description line.
+   - `session: <column id>` names the earlier column whose session this
+     column is meant to run in. The key records that intent only: it does
+     not change how a task runs yet. That column must not have a `session:` key of its own,
+     and this column must not have `ranks:`.
    - `gate: <word>` names what the column checks before a task moves on:
      `committed`, `pushed`, `merged` or `request-merged`.
    Each key appears at most once per column. Any other line is a
    description line, and consecutive description lines join with one
-   space. Skills, ranks, gate and description are all optional.
+   space. Skills, ranks, session, gate and description are all optional.
 5. Blank lines and indentation are ignored. At least one column is
    required.
 6. A document that breaks one of these rules is refused, naming the line

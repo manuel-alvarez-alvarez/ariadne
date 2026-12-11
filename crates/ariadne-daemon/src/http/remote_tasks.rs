@@ -162,6 +162,7 @@ pub(super) async fn create(
             description: step.description.clone(),
             skills: serde_json::to_string(&step.skills).expect("skill names serialize"),
             ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
+            session: step.session.clone(),
             gate: step.gate.map(|gate| gate.as_str().to_string()),
         })
         .collect();

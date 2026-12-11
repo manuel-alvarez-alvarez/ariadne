@@ -10,6 +10,7 @@ describe("the workflow language", () => {
       "    Build the task.",
       "    skills: coding",
       "    ranks: balanced",
+      "    session: develop",
       "    gate: committed",
     ].join("\n")
     const cursor = workflowLanguage.parser.parse(document).cursor()
@@ -27,6 +28,8 @@ describe("the workflow language", () => {
       "string",
       "bracket",
       "comment",
+      "keyword",
+      "string",
       "keyword",
       "string",
       "keyword",

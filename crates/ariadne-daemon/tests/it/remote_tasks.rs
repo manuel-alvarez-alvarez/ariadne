@@ -18,6 +18,33 @@ fn draft(repo: &str) -> Value {
 }
 
 #[tokio::test]
+async fn a_remote_task_keeps_the_session_key_of_its_columns() {
+    let h = harness().await;
+    let repo = h.repository(&h.at("repo")).await;
+    let mut body = draft(&repo.id);
+    body["workflow"]["steps"] = json!([
+        {"id":"develop", "title":"Develop", "description":"Build", "skills":["coding"], "ranks":[], "session":null, "gate":null},
+        {"id":"check", "title":"Check", "description":"Check", "skills":["coding"], "ranks":[], "session":"develop", "gate":null}]);
+    body["agents"] = json!([
+        {"step":"develop", "model":test_pin().model},
+        {"step":"check", "model":test_pin().model}]);
+    let task: Value = h
+        .json(
+            put_json(&format!("/v1/remote-tasks/{TASK}"), body),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(task["steps"][1]["session"], "develop", "{task}");
+    let stored = h
+        .store
+        .task_steps(&h.store.get_task(TASK).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(stored[0].session, None);
+    assert_eq!(stored[1].session.as_deref(), Some("develop"));
+}
+
+#[tokio::test]
 async fn a_remote_draft_has_context_without_a_worker_goal() {
     let h = harness().await;
     let repo = h.repository(&h.at("repo")).await;

@@ -1043,6 +1043,7 @@ mod tests {
             description: String::new(),
             skills: vec![skill.into()],
             ranks: Vec::new(),
+            session: None,
             gate: None,
         }
     }

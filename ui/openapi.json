@@ -16683,6 +16683,13 @@
             },
             "description": "The capability band the step allows: every `ModelRank` planning may\nstaff it on, unordered. Empty where the document named none."
           },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The earlier column whose session this column runs in, where the\ndocument named one."
+          },
           "skills": {
             "type": "array",
             "items": {

@@ -20,6 +20,9 @@ pub struct WorkflowStepDto {
     /// The capability band the step allows: every `ModelRank` planning may
     /// staff it on, unordered. Empty where the document named none.
     pub ranks: Vec<ModelRank>,
+    /// The earlier column whose session this column runs in, where the
+    /// document named one.
+    pub session: Option<String>,
     /// What the step waits for before the next one starts, where the
     /// document named one.
     pub gate: Option<StepGate>,

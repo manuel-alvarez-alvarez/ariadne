@@ -18,7 +18,7 @@ function completionsAt(before: string, after = "", firstLine = false) {
 describe("workflowCompletionsAt", () => {
   it("offers the body keys at the start of a body line", () => {
     const match = completionsAt("    ")
-    expect(match?.options.map((o) => o.label)).toEqual(["skills:", "ranks:", "gate:"])
+    expect(match?.options.map((o) => o.label)).toEqual(["skills:", "ranks:", "session:", "gate:"])
   })
 
   it("filters the body keys by what is already typed", () => {

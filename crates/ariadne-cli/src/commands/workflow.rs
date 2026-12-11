@@ -351,6 +351,7 @@ mod tests {
                     description: String::new(),
                     skills: vec!["coding".into()],
                     ranks: Vec::new(),
+                    session: None,
                     gate: None,
                 },
                 WorkflowStepDto {
@@ -359,6 +360,7 @@ mod tests {
                     description: String::new(),
                     skills: vec!["code-review".into()],
                     ranks: Vec::new(),
+                    session: None,
                     gate: None,
                 },
             ],
@@ -421,6 +423,7 @@ mod tests {
             description: String::new(),
             skills: vec!["coding".into()],
             ranks: Vec::new(),
+            session: None,
             gate: None,
         };
         assert_eq!(step_row(&step), ["develop", "Develop", "coding", "-", "-"]);
@@ -438,6 +441,7 @@ mod tests {
             description: String::new(),
             skills: vec!["code-review".into()],
             ranks: vec![ModelRank::Balanced, ModelRank::Frontier],
+            session: None,
             gate: None,
         };
         assert_eq!(
