@@ -93,10 +93,10 @@ icon = "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.s
 [host_limits]                      # the warn and hold levels of each host
                                    # metric (defaults shown); see below
 memory_percent = { warn = 85, hold = 95 }
-load_per_core = { warn = 2.0, hold = 3.0 }
+cpu_percent = { warn = 80, hold = 90 }
 disk_free_gb = { warn = 20, hold = 5 }
 swap_used_gb = { warn = 1 }
-cpu_percent = {}
+load_per_core = {}
 
 ```
 
@@ -109,14 +109,16 @@ The sample has these metrics:
 - `load_per_core`: the 1-minute load average, divided by the logical cores.
 - `disk_free_gb`: the free space of the volume that holds the Ariadne home.
 - `swap_used_gb`: the swap in use.
-- `cpu_percent`: the CPU use of all cores.
+- `cpu_percent`: the CPU use of all cores, since the last sample.
 
 `[host_limits]` gives each metric a `warn` level and a `hold` level. A metric
 reaches a level at or over it. `swap_used_gb` reaches a level over it, and
 `disk_free_gb` reaches a level under it. A
 metric that you leave out keeps its defaults. A level that you leave out of a
 metric's table is not checked. Thus `swap_used_gb = { warn = 1 }` has no hold
-level, and `cpu_percent = {}` has no level at all. A negative level stops the
+level, and `load_per_core = {}` has no level at all. The load has no level
+by default: on macOS it also counts threads that wait on the disk, so it can
+be high while the CPU is idle. A negative level stops the
 daemon at startup and names the key.
 
 While a metric is at its hold level, the host is held:

@@ -13,6 +13,54 @@ pub struct PostToSessionRequest {
     pub body: String,
 }
 
+/// Answer of `POST /v1/tasks/{id}/posts` and of
+/// `POST /v1/remote-tasks/{id}/posts`: when the post arrives, read off its
+/// recipient at the moment the daemon queued it (039 rule 21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PostReceiptDto {
+    pub arrives: PostArrival,
+    /// What holds the turn of the recipient open until someone answers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_on: Option<PostWait>,
+    /// One sentence for the sender: when the post arrives, and that a
+    /// second post of the same body is of no use.
+    pub note: String,
+}
+
+/// When a post arrives in the session of its recipient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PostArrival {
+    /// The recipient is between turns: the post is its next turn now.
+    Now,
+    /// The recipient is in a turn: the post arrives when that turn ends.
+    AfterTurn,
+    /// The daemon that queued the post did not say, or no daemon queued it
+    /// yet: a post to the orchestrator of the source, or to an older worker.
+    Unknown,
+}
+
+/// What holds the turn of a recipient open, so that a post waits behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PostWait {
+    /// An open question of the recipient to the user.
+    Question,
+    /// A permission request of the recipient that waits for an answer.
+    Permission,
+}
+
+impl PostReceiptDto {
+    /// The receipt of a post whose arrival the daemon cannot read.
+    pub fn unknown(note: impl Into<String>) -> Self {
+        Self {
+            arrives: PostArrival::Unknown,
+            waits_on: None,
+            note: note.into(),
+        }
+    }
+}
+
 /// Body of `POST /v1/remote-tasks/{id}/posts`: a post of the source
 /// orchestrator to a column of a worker-protocol task on this worker.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

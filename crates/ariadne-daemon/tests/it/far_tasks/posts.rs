@@ -93,9 +93,10 @@ async fn post_from(
             json!({"to": to, "body": body}),
         ))
         .await;
+    // A refusal's sentence, or the receipt of a post the daemon took.
     let message = serde_json::from_slice::<ErrorBody>(&bytes)
         .map(|e| e.error.message)
-        .unwrap_or_default();
+        .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into_owned());
     (status, message)
 }
 
@@ -106,7 +107,7 @@ pub(crate) async fn worker_posts_to_orchestrator(s: &Posting, body: &str) {
         post_from(&s.p.far, &s.task, &s.worker.id, "orchestrator", body)
             .await
             .0
-            == StatusCode::NO_CONTENT
+            == StatusCode::OK
     })
     .await;
 }
@@ -125,7 +126,13 @@ async fn the_source_orchestrator_posts_to_a_worker_column_as_a_turn() {
         "Use the fixture of 014.",
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{message}");
+    assert_eq!(status, StatusCode::OK, "{message}");
+    // The receipt is the worker's, read off the worker agent.
+    let receipt: serde_json::Value = serde_json::from_str(&message).unwrap();
+    assert!(
+        receipt["arrives"] == "now" || receipt["arrives"] == "after_turn",
+        "{receipt}"
+    );
 
     eventually(TIMEOUT, "the post to reach the worker agent", async || {
         s.p.far

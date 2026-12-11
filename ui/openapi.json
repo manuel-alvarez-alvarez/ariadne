@@ -4072,7 +4072,15 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReceiptDto"
+                }
+              }
+            }
+          },
           "400": {},
           "403": {}
         }
@@ -6053,7 +6061,15 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReceiptDto"
+                }
+              }
+            }
+          },
           "400": {},
           "403": {}
         }
@@ -7703,6 +7719,10 @@
               "null"
             ],
             "description": "The commit the task landed as, which the `merged` gate checks."
+          },
+          "no_change": {
+            "type": "boolean",
+            "description": "The task has nothing to land: its work is on the base branch\nalready. The column's gate then passes only where the task branch\nholds no commit past the base and the worktree is clean."
           },
           "reason": {
             "type": "string",
@@ -10262,10 +10282,10 @@
         "properties": {
           "cpu_percent": {
             "$ref": "#/components/schemas/HostLimitDto",
-            "description": "CPU use in %, at or over. No level by default.",
+            "description": "CPU use in %, at or over. Warn 80, hold 90.",
             "default": {
-              "warn": null,
-              "hold": null
+              "warn": 80,
+              "hold": 90
             }
           },
           "disk_free_gb": {
@@ -10278,10 +10298,10 @@
           },
           "load_per_core": {
             "$ref": "#/components/schemas/HostLimitDto",
-            "description": "The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.",
+            "description": "The 1-minute load per logical core, at or over. No level by default:\nthe load also counts threads that wait on the disk, so it can be high\nwhile the CPU is idle.",
             "default": {
-              "warn": 2,
-              "hold": 3
+              "warn": null,
+              "hold": null
             }
           },
           "memory_percent": {
@@ -11873,6 +11893,43 @@
         },
         "additionalProperties": false
       },
+      "PostArrival": {
+        "type": "string",
+        "description": "When a post arrives in the session of its recipient.",
+        "enum": [
+          "now",
+          "after_turn",
+          "unknown"
+        ]
+      },
+      "PostReceiptDto": {
+        "type": "object",
+        "description": "Answer of `POST /v1/tasks/{id}/posts` and of\n`POST /v1/remote-tasks/{id}/posts`: when the post arrives, read off its\nrecipient at the moment the daemon queued it (039 rule 21).",
+        "required": [
+          "arrives",
+          "note"
+        ],
+        "properties": {
+          "arrives": {
+            "$ref": "#/components/schemas/PostArrival"
+          },
+          "note": {
+            "type": "string",
+            "description": "One sentence for the sender: when the post arrives, and that a\nsecond post of the same body is of no use."
+          },
+          "waits_on": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PostWait",
+                "description": "What holds the turn of the recipient open until someone answers it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "PostToSessionRequest": {
         "type": "object",
         "description": "Body of `POST /v1/tasks/{id}/posts`: text for the live session of another\nagent, with no stored row. The sender is the session header's.",
@@ -11890,6 +11947,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "PostWait": {
+        "type": "string",
+        "description": "What holds the turn of a recipient open, so that a post waits behind it.",
+        "enum": [
+          "question",
+          "permission"
+        ]
       },
       "PrOperation": {
         "type": "string",

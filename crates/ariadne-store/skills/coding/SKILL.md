@@ -59,7 +59,10 @@ Use `documentation` for a prose-only task.
 
    Done when no instance in the task scope remains and excluded instances
    are reported.
-9. Commit the work in the form below. Run the checks of what you changed at
+9. Where the work of the ticket is on the base branch already, commit
+   nothing. Name the base commit that holds it, prove each criterion
+   there, and pass the work with nothing to land. Else commit the work in
+   the form below. Run the checks of what you changed at
    the committed revision. Take them from the repository's rules. Where its
    rules name none, run the tests of the files you changed and the push
    hook's checks. Run each test file you touched whole.

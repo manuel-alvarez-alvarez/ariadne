@@ -483,9 +483,9 @@ Out: the daemon endpoints themselves (012).
     Dismissed, withdrawn, cancelled, and session-closed forms show one status line.
     Clicking the summary opens the full form read-only, with picks marked.
     In the transcript, a closed question is the folded row of rule 94a.
-    An attention-strip form with one single-select question, including its companion,
-    answers in place with one click and displays the Recommended badge.
-    Other forms open the console. A failed read of the list shows its
+    An attention block shows the console's form card for every open question, whatever
+    the shape of its form, and answers in place; one single-select question, including
+    its companion, answers with one click and displays the Recommended badge. A failed read of the list shows its
     error with Retry, which reads the list again. A read of the list that lands
     after the console moved to another session draws nothing. A session
     that is not live takes no answer. While a question is open the console's
@@ -1057,11 +1057,10 @@ Out: the daemon endpoints themselves (012).
     and its goal line keeps the attention badge. A block is the drawer row
     (`AttentionBlock`, shared with the popover and the drawer): the reason,
     the summary, the required action, the age, the affected links, the target
-    link and Dismiss. A form of one single-select question (rule 59) shows its
-    message and one button for each choice; every other form links to the
-    console. The list that holds the blocks has a 2px left border in the
-    `status-warn` token, which both themes define; the drawer row and the
-    header drop down keep their look
+    link and Dismiss. A question of any form (rule 59) shows its
+    message and the console's form card. The list that holds the blocks has a
+    2px left border in the `status-warn` token, which both themes define; the
+    drawer row and the header drop down keep their look
     (`ui/src/features/goals/attention-blocks.test.tsx::marks each attention block with a left border in the warn colour`).
     The blocks come only from `GET /v1/attention`, also during an
     incomplete read, and follow its query with no new polling and no new
@@ -1535,10 +1534,11 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     Each row names its host whenever a named host is listed, under any pick;
     rule 74's no-host row under one pick does not apply to it. A toast names its item's
     host, `local` included, whenever a named host is listed. A form question
-    (rule 22f) of one single-select field is answered in the row too, with one
-    button per choice that posts `accept` to that host's
-    `POST /v1/sessions/{id}/questions/{question_id}/answer`; any other form is
-    answered in the console its row opens. A
+    (rule 22f), of any shape, is answered in the row too, with the console's form
+    card, which posts to that host's
+    `POST /v1/sessions/{id}/questions/{question_id}/answer`. The row reads the
+    session's questions again for each move of the host's attention list, so a
+    new question shows its controls with no reload. A
     row of a session that waits for a permission (031, rule 11a) shows the
     oldest pending permission of that session, read from
     `GET /v1/sessions/{id}/trajectory` on the host of the item: the tool, its
@@ -3858,9 +3858,9 @@ content blocks that are not text.
   `::sends decline when the user dismisses the question`,
   `::shows a failed answer on the card and lets the user try again`).
 - The attention strip answers a one-field single-select form in place, and
-  opens the console for any other (rule 59)
+  shows the console's full form card for any other (rule 59)
   (`ui/src/features/goals/attention-forms.test.tsx::answers a form of one single-select question in place`,
-  `::opens the console of the session for a form it does not answer in place`).
+  `::shows the full form card for a form of several questions`).
 - A refused message keeps its text with Retry and Edit, and the newer draft
   (rule 22d)
   (`ui/src/features/sessions/console/composer.test.tsx::keeps a refused message with Retry, and Retry sends the same text without touching the draft`,
@@ -4112,9 +4112,9 @@ content blocks that are not text.
   (`ui/src/features/goals/attention-blocks.test.tsx::draws the content of a drawer row: summary, action, age, links, target and Dismiss`;
   `::keeps every link and button of a block in the tab order`).
 - A block of a form of one single-select question answers it with one button
-  for each choice, and a block of any other form links to the console
+  for each choice, and a block of any other form shows the console's form card
   (`ui/src/features/goals/attention-blocks.test.tsx::answers a form of one single-select question from its block with one button per choice`;
-  `::links a form of another shape to the console and draws no buttons`).
+  `::shows the form card of a form of another shape in its block`).
 - The blocks read only the shared list, also while its read is incomplete
   (`ui/src/features/goals/attention-blocks.test.tsx::shows blocks from the shared list while the read is incomplete`;
   `ui/src/features/goals/attention-incomplete.test.tsx::retains known items and their board badges while reporting an incomplete read`).

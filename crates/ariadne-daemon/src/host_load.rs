@@ -1,8 +1,8 @@
 //! The load of this daemon's own machine, and the hold it puts on new work
 //! (037).
 //!
-//! The daemon samples its machine at each host check: CPU, the 1-minute load
-//! per logical core, memory used from the available memory, swap used, and
+//! The daemon samples its machine at each host check: CPU use, the 1-minute
+//! load per logical core, memory used from the available memory, swap used, and
 //! the free and total space of the volume that holds the Ariadne home. Each
 //! metric gets a level against the global host limits. A metric at `hold`
 //! leaves it only after it stays below its hold level for the settle time,
@@ -213,39 +213,91 @@ fn pressure(
     }
 }
 
-/// What samples this machine: a [`sysinfo::System`] kept from one sample to
-/// the next, since CPU use is the difference between two of them.
+/// The CPU counters of a machine. Each read gives the CPU use since the
+/// read before it, or since boot for the first read.
+pub(crate) trait CpuCounters: Send {
+    /// Read the counters again.
+    fn read(&mut self);
+    /// The CPU use in percent between the last two reads.
+    fn percent(&self) -> f64;
+    /// The logical cores the counters cover, or 0 where unknown.
+    fn cores(&self) -> usize;
+}
+
+impl CpuCounters for sysinfo::System {
+    fn read(&mut self) {
+        self.refresh_cpu_usage();
+    }
+
+    fn percent(&self) -> f64 {
+        f64::from(self.global_cpu_usage())
+    }
+
+    fn cores(&self) -> usize {
+        self.cpus().len()
+    }
+}
+
+/// What samples this machine: CPU counters kept from one sample to the
+/// next, since CPU use is the difference between two reads of them.
 pub(crate) struct Sampler {
+    cpu: Option<Box<dyn CpuCounters>>,
     system: Option<sysinfo::System>,
     root: PathBuf,
+    /// When the baseline CPU read was taken, until the first sample.
+    baseline: Option<std::time::Instant>,
 }
 
 impl Sampler {
     /// A sampler of this machine, with the disk of the volume of `root`.
     pub(crate) fn new(root: &Path) -> Self {
+        let cpu = sysinfo::System::new()
+            .ok()
+            .map(|system| Box::new(system) as Box<dyn CpuCounters>);
+        Self::with_cpu(root, cpu)
+    }
+
+    /// A sampler that reads `cpu`. It reads the counters once as the
+    /// baseline of the first sample, so that sample is not the use since
+    /// boot.
+    fn with_cpu(root: &Path, mut cpu: Option<Box<dyn CpuCounters>>) -> Self {
+        if let Some(cpu) = cpu.as_mut() {
+            cpu.read();
+        }
         Self {
+            cpu,
             system: sysinfo::System::new().ok(),
             root: root.to_path_buf(),
+            baseline: Some(std::time::Instant::now()),
         }
     }
 
-    /// One sample. It blocks: run it off the async runtime.
+    /// One sample. It blocks: run it off the async runtime. The first one
+    /// waits until the baseline is sysinfo's minimum CPU interval old.
     pub(crate) fn sample(&mut self) -> HostStatsDto {
-        let (cpu_percent, cpus, memory_total, memory_available, swap_used) =
-            match self.system.as_mut() {
-                Some(system) => {
-                    system.refresh_cpu_usage();
-                    system.refresh_memory();
-                    (
-                        f64::from(system.global_cpu_usage()),
-                        system.cpus().len(),
-                        system.total_memory(),
-                        system.available_memory(),
-                        system.used_swap(),
-                    )
-                }
-                None => (0.0, 0, 0, 0, 0),
-            };
+        if let Some(baseline) = self.baseline.take() {
+            std::thread::sleep(
+                sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.saturating_sub(baseline.elapsed()),
+            );
+        }
+        let (cpu_percent, cpus) = match self.cpu.as_mut() {
+            Some(cpu) => {
+                cpu.read();
+                (cpu.percent(), cpu.cores())
+            }
+            None => (0.0, 0),
+        };
+        let (memory_total, memory_available, swap_used) = match self.system.as_mut() {
+            Some(system) => {
+                system.refresh_memory();
+                (
+                    system.total_memory(),
+                    system.available_memory(),
+                    system.used_swap(),
+                )
+            }
+            None => (0, 0, 0),
+        };
         let cores = match cpus {
             0 => std::thread::available_parallelism().map_or(1, usize::from),
             cpus => cpus,
@@ -282,11 +334,13 @@ mod tests {
 
     const GIB: u64 = crate::ai_permissions::hardware::GIB;
 
-    fn stats(memory: f64, load: f64, disk_free_gb: u64, swap_gb: u64) -> HostStatsDto {
+    /// A sample whose load per core is 5.0: the default levels do not check
+    /// the load, so it never moves a level.
+    fn stats(memory: f64, cpu: f64, disk_free_gb: u64, swap_gb: u64) -> HostStatsDto {
         HostStatsDto {
             sampled_at: "2026-11-29T10:00:00Z".into(),
-            cpu_percent: 99.0,
-            load_per_core: load,
+            cpu_percent: cpu,
+            load_per_core: 5.0,
             cores: 8,
             memory_used_percent: memory,
             memory_total_bytes: 16 * GIB,
@@ -307,12 +361,12 @@ mod tests {
         )
     }
 
-    /// The default warn levels: memory 85 %, load per core 2.0, disk free
-    /// under 20 GB and swap over 1 GB. CPU % has none, so 99 % is `ok`.
+    /// The default warn levels: memory 85 %, CPU 80 %, disk free under
+    /// 20 GB and swap over 1 GB. The load has none, so 5.0 per core is `ok`.
     #[test]
-    fn the_default_warn_levels_are_memory_85_load_2_disk_20_gb_and_swap_1_gb() {
+    fn the_default_warn_levels_are_memory_85_cpu_80_disk_20_gb_and_swap_1_gb() {
         use PressureLevel::{Ok, Warn};
-        let calm = levels(&stats(84.0, 1.99, 21, 0));
+        let calm = levels(&stats(84.0, 79.9, 21, 0));
         assert_eq!(
             [
                 calm.level,
@@ -324,7 +378,7 @@ mod tests {
             ],
             [Ok; 6]
         );
-        let warned = levels(&stats(85.0, 2.0, 19, 2));
+        let warned = levels(&stats(85.0, 80.0, 19, 2));
         assert_eq!(
             [
                 warned.level,
@@ -334,7 +388,7 @@ mod tests {
                 warned.swap,
                 warned.disk
             ],
-            [Warn, Ok, Warn, Warn, Warn, Warn]
+            [Warn, Warn, Ok, Warn, Warn, Warn]
         );
     }
 
@@ -342,32 +396,45 @@ mod tests {
     /// warns.
     #[test]
     fn swap_warns_only_over_1_gb() {
-        let mut at = stats(50.0, 0.5, 100, 1);
+        let mut at = stats(50.0, 30.0, 100, 1);
         assert_eq!(levels(&at).swap, PressureLevel::Ok);
         at.swap_used_bytes += 1;
         assert_eq!(levels(&at).swap, PressureLevel::Warn);
     }
 
-    /// The default hold levels: memory 95 %, load per core 3.0 and disk
-    /// free under 5 GB. Swap has no hold level, so 64 GB of it warns only.
+    /// The default hold levels: memory 95 %, CPU 90 % and disk free under
+    /// 5 GB. Swap has no hold level, so 64 GB of it warns only. The load has
+    /// no hold level, so 5.0 per core holds nothing.
     #[test]
-    fn the_default_hold_levels_are_memory_95_load_3_and_disk_5_gb() {
+    fn the_default_hold_levels_are_memory_95_cpu_90_and_disk_5_gb() {
         use PressureLevel::{Hold, Ok, Warn};
-        let memory = levels(&stats(95.0, 0.5, 100, 64));
+        let memory = levels(&stats(95.0, 30.0, 100, 64));
         assert_eq!(
-            (memory.level, memory.memory, memory.swap, memory.cpu),
-            (Hold, Hold, Warn, Ok)
+            (
+                memory.level,
+                memory.memory,
+                memory.swap,
+                memory.cpu,
+                memory.load
+            ),
+            (Hold, Hold, Warn, Ok, Ok)
         );
-        let load = levels(&stats(50.0, 3.0, 100, 0));
-        assert_eq!((load.level, load.load), (Hold, Hold));
-        let disk = levels(&stats(50.0, 0.5, 4, 0));
+        let cpu = levels(&stats(50.0, 90.0, 100, 0));
+        assert_eq!((cpu.level, cpu.cpu, cpu.load), (Hold, Hold, Ok));
+        assert_eq!(
+            cpu.held_reason(&stats(50.0, 93.4, 100, 0)).as_deref(),
+            Some("cpu 93 %")
+        );
+        let busy = levels(&stats(50.0, 89.9, 100, 0));
+        assert_eq!((busy.level, busy.cpu), (Warn, Warn));
+        let disk = levels(&stats(50.0, 30.0, 4, 0));
         assert_eq!((disk.level, disk.disk), (Hold, Hold));
         assert_eq!(
-            disk.held_reason(&stats(50.0, 0.5, 4, 0)).as_deref(),
+            disk.held_reason(&stats(50.0, 30.0, 4, 0)).as_deref(),
             Some("disk 4.0 GB free")
         );
         assert_eq!(
-            memory.held_reason(&stats(96.0, 0.5, 100, 64)).as_deref(),
+            memory.held_reason(&stats(96.0, 30.0, 100, 64)).as_deref(),
             Some("memory 96 %")
         );
     }
@@ -383,22 +450,22 @@ mod tests {
         let at = |secs: u64| start + Duration::from_secs(secs);
         let held = load.subscribe();
 
-        assert!(load.record(stats(95.0, 0.5, 100, 0), &limits, settle, at(0)));
+        assert!(load.record(stats(95.0, 30.0, 100, 0), &limits, settle, at(0)));
         assert_eq!(load.held_reason().as_deref(), Some("memory 95 %"));
         assert!(*held.borrow());
 
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(10));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(10));
         assert_eq!(load.latest().1.unwrap().memory, PressureLevel::Hold);
-        load.record(stats(95.0, 0.5, 100, 0), &limits, settle, at(50));
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(60));
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(119));
+        load.record(stats(95.0, 30.0, 100, 0), &limits, settle, at(50));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(60));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(119));
         assert_eq!(
             load.held_reason().as_deref(),
             Some("memory 70 %"),
             "the wait started again at 60 s"
         );
 
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(120));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(120));
         let pressure = load.latest().1.unwrap();
         assert_eq!(
             (pressure.level, pressure.memory),
@@ -422,5 +489,46 @@ mod tests {
         assert!(sample.disk_total_bytes > 0);
         assert!(sample.disk_free_bytes <= sample.disk_total_bytes);
         assert!(chrono::DateTime::parse_from_rfc3339(&sample.sampled_at).is_ok());
+    }
+
+    /// Counters that give busy and idle ticks since boot, one pair a read.
+    struct Ticks {
+        reads: std::vec::IntoIter<(u64, u64)>,
+        last: (u64, u64),
+        percent: f64,
+    }
+
+    impl CpuCounters for Ticks {
+        fn read(&mut self) {
+            let (busy, idle) = self.reads.next().unwrap();
+            let (last_busy, last_idle) = self.last;
+            let total = (busy - last_busy) + (idle - last_idle);
+            self.percent = 100.0 * (busy - last_busy) as f64 / total as f64;
+            self.last = (busy, idle);
+        }
+
+        fn percent(&self) -> f64 {
+            self.percent
+        }
+
+        fn cores(&self) -> usize {
+            4
+        }
+    }
+
+    /// The first sample measures the CPU from the read at the start, not
+    /// from boot: 950 of 1000 ticks busy since boot, then 10 of 1000 busy.
+    #[test]
+    fn the_first_sample_measures_the_cpu_from_the_baseline_not_from_boot() {
+        let home = tempfile::tempdir().unwrap();
+        let ticks = Ticks {
+            reads: vec![(950, 50), (960, 1040)].into_iter(),
+            last: (0, 0),
+            percent: 0.0,
+        };
+        let mut sampler = Sampler::with_cpu(home.path(), Some(Box::new(ticks)));
+        let sample = sampler.sample();
+        assert_eq!(sample.cpu_percent, 1.0);
+        assert_eq!(sample.cores, 4);
     }
 }

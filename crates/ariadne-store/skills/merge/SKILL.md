@@ -13,6 +13,10 @@ Use `pr-babysit` when the task lands through a request.
 
 ## Steps
 
+The report can say that the work is on the base already. Where the branch
+then holds no commit past `<upstream>`, skip steps 2 to 6. Pass the work with
+nothing to land.
+
 1. Where a remote exists, run `git fetch <remote> <base>`.
 
    Done when the upstream ref is current.

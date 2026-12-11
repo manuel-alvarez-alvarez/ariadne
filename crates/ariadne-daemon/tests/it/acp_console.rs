@@ -789,14 +789,20 @@ async fn a_post_leaves_a_pending_permission_and_its_attention_alone() {
     .await;
     let sender = h.agent_session(&cast, "review").await;
 
-    let (status, _) = h
+    let (status, receipt) = h
         .send(common::as_session(
             &format!("/v1/tasks/{}/posts", cast.task.id),
             &sender.id,
             json!({"to": "develop", "body": "POSTED: yes"}),
         ))
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
+    let receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(
+        (&receipt["arrives"], &receipt["waits_on"]),
+        (&json!("after_turn"), &json!("permission")),
+        "{receipt}"
+    );
     assert_eq!(
         h.attention(&session).await,
         Some(AttentionReason::WaitingPermission),

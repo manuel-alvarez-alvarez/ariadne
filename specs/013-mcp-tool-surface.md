@@ -308,10 +308,13 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
   `::the_pull_request_keeper_seat_lists_its_tools_and_no_task_or_message_tool`,
   `::the_pull_request_reviewer_seat_lists_its_tools_and_no_task_or_message_tool`).
 - Step calls post their bodies to the complete and fail routes
-  (`tools.rs::step_tools_post_their_bodies_to_the_step_routes`).
+  (`tools.rs::step_tools_post_their_bodies_to_the_step_routes`), and
+  `complete_step` sends `no_change` only where the agent sets it
+  (`::complete_step_posts_no_change_only_where_it_is_set`).
 - `complete_step`'s description names the column report's five fields in
   order and its line cap; `fail_step`'s description names the return
-  report's finding fields
+  report's finding fields, and its `no_change` field says when nothing is
+  left to land and asks for the base commit that holds the work
   (`tools.rs::complete_step_and_fail_step_define_their_reports`). No
   description runs past 300 characters
   (`tools.rs::no_tool_is_described_at_length`).

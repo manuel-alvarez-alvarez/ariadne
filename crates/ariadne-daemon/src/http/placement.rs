@@ -121,8 +121,8 @@ struct Candidate {
     active: u64,
     /// The logical cores; 1 for a host that sends no stats.
     cores: u64,
-    /// Infinite for a host that sends no stats.
-    load_per_core: f64,
+    /// The CPU use in %; infinite for a host that sends no stats.
+    cpu_percent: f64,
 }
 
 impl Candidate {
@@ -135,18 +135,18 @@ impl Candidate {
             pressure: host.pressure.map(|p| p.level).unwrap_or_default(),
             active: active.get(stored).copied().unwrap_or(0),
             cores: host.stats.as_ref().map_or(1, |s| u64::from(s.cores.max(1))),
-            load_per_core: host.stats.map_or(f64::INFINITY, |s| s.load_per_core),
+            cpu_percent: host.stats.map_or(f64::INFINITY, |s| s.cpu_percent),
             name: host.name,
         }
     }
 
     /// Less is better: fewer active tasks per core, then less pressure, then
-    /// less load per core, then the name.
+    /// less CPU use, then the name.
     fn rank(&self, other: &Self) -> Ordering {
         (self.active * other.cores)
             .cmp(&(other.active * self.cores))
             .then_with(|| self.pressure.cmp(&other.pressure))
-            .then_with(|| self.load_per_core.total_cmp(&other.load_per_core))
+            .then_with(|| self.cpu_percent.total_cmp(&other.cpu_percent))
             .then_with(|| self.name.cmp(&other.name))
     }
 }
@@ -160,14 +160,14 @@ mod tests {
         pressure: PressureLevel,
         active: u64,
         cores: u64,
-        load_per_core: f64,
+        cpu_percent: f64,
     ) -> Candidate {
         Candidate {
             name: name.into(),
             pressure,
             active,
             cores,
-            load_per_core,
+            cpu_percent,
         }
     }
 
@@ -180,42 +180,42 @@ mod tests {
         // 0 tasks on 64 cores is fewer per core than 9 on 1, whatever the pressure.
         let hosts = vec![
             candidate("a", PressureLevel::Warn, 0, 64, 0.0),
-            candidate("b", PressureLevel::Ok, 9, 1, 2.0),
+            candidate("b", PressureLevel::Ok, 9, 1, 20.0),
         ];
         assert_eq!(best(hosts), "a");
     }
 
     #[test]
     fn a_calm_host_ranks_before_a_warning_one_with_equal_tasks_per_core() {
-        // Both hold 0.25 tasks per core. The lower load is on the warning
+        // Both hold 0.25 tasks per core. The lower CPU use is on the warning
         // host, so only the pressure can put the calm host first.
         let hosts = vec![
-            candidate("a", PressureLevel::Warn, 1, 4, 0.1),
-            candidate("b", PressureLevel::Ok, 2, 8, 0.9),
+            candidate("a", PressureLevel::Warn, 1, 4, 10.0),
+            candidate("b", PressureLevel::Ok, 2, 8, 60.0),
         ];
         assert_eq!(best(hosts), "b");
     }
 
     #[test]
-    fn the_fewest_active_tasks_per_core_rank_before_the_load() {
+    fn the_fewest_active_tasks_per_core_rank_before_the_cpu_use() {
         // 3 tasks on 16 cores are fewer per core than 1 task on 4.
         let hosts = vec![
-            candidate("a", PressureLevel::Ok, 1, 4, 0.1),
-            candidate("b", PressureLevel::Ok, 3, 16, 1.5),
+            candidate("a", PressureLevel::Ok, 1, 4, 10.0),
+            candidate("b", PressureLevel::Ok, 3, 16, 70.0),
         ];
         assert_eq!(best(hosts), "b");
     }
 
     #[test]
-    fn the_lowest_load_per_core_breaks_a_tie_and_then_the_name() {
+    fn the_lowest_cpu_use_breaks_a_tie_and_then_the_name() {
         let loaded = vec![
-            candidate("a", PressureLevel::Ok, 2, 8, 0.9),
-            candidate("b", PressureLevel::Ok, 1, 4, 0.2),
+            candidate("a", PressureLevel::Ok, 2, 8, 60.0),
+            candidate("b", PressureLevel::Ok, 1, 4, 20.0),
         ];
         assert_eq!(best(loaded), "b");
         let even = vec![
-            candidate("b", PressureLevel::Ok, 0, 4, 0.2),
-            candidate("a", PressureLevel::Ok, 0, 8, 0.2),
+            candidate("b", PressureLevel::Ok, 0, 4, 20.0),
+            candidate("a", PressureLevel::Ok, 0, 8, 20.0),
         ];
         assert_eq!(best(even), "a");
     }

@@ -2373,7 +2373,7 @@ mod tests {
         .unwrap();
         assert_eq!(config.host_limits, Default::default());
         let sent = serde_json::to_value(&config).unwrap();
-        assert_eq!(sent["host_limits"]["load_per_core"]["hold"], 3.0);
+        assert_eq!(sent["host_limits"]["cpu_percent"]["hold"], 90.0);
     }
 
     /// Only the refusal of an older worker that does not know `host_limits`

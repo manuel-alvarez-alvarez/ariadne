@@ -26,9 +26,11 @@ Use `pr-reviewer` when the diff is an open forge request.
    `git merge-base --is-ancestor <sha> HEAD`. Where HEAD is after it, run
    `git diff <sha>..HEAD`. Otherwise, read the whole change against its
    base. On a later round, read the diff since your reviewed revision for
-   new findings. Judge every criterion on the whole change.
+   new findings. Judge every criterion on the whole change. The report can
+   say that the work is on the base already. Where the diff is then empty,
+   judge every criterion at the base commit that the report names.
 
-   Done when the diff is not empty.
+   Done when the diff is not empty, or each criterion is judged on the base.
 4. Run the tests of the files the diff changes, once for this verdict.
    Run the checks the repository's rules name for the changed scope too.
    Where its rules name none, run the push hook's checks. Find them in its
