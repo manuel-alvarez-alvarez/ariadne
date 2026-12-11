@@ -12,10 +12,12 @@
  */
 
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
+import { useLocation, useSearchParams } from "react-router-dom"
 
 import type { TaskDto, WorkflowStepDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
+import { taskSessionPanelFrom } from "@/routes/paths"
 import { stepAgent, stepTitle } from "./steps"
 import { SessionLink } from "./task-sessions"
 import { type StepState, stepState } from "./workflow-steps"
@@ -97,7 +99,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
               <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                 <span className="font-medium">{step.title}</span>
                 {step.description ? <span>{step.description}</span> : null}
-                <AgentLines agent={agent} step={step} steps={steps} />
+                <AgentLines task={task} agent={agent} step={step} steps={steps} />
               </TooltipContent>
             </Tooltip>
             <span
@@ -130,7 +132,12 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
                   <span key={step.id} className="flex flex-col items-start gap-0.5">
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
-                    <AgentLines agent={stepAgent(task, step)} step={step} steps={steps} />
+                    <AgentLines
+                      task={task}
+                      agent={stepAgent(task, step)}
+                      step={step}
+                      steps={steps}
+                    />
                   </span>
                 ) : null,
               )}
@@ -149,14 +156,18 @@ function Arrow() {
 type TaskAgent = TaskDto["agents"][number]
 
 function AgentLines({
+  task,
   agent,
   step,
   steps,
 }: {
+  task: TaskDto
   agent: TaskAgent | undefined
   step: WorkflowStepDto
   steps: readonly WorkflowStepDto[]
 }) {
+  const { pathname } = useLocation()
+  const [search] = useSearchParams()
   if (!agent) return <span className="italic">none staffed</span>
   return (
     <>
@@ -166,7 +177,12 @@ function AgentLines({
         {agent.effort ? ` @ ${agent.effort}` : ""}
       </span>
       <span>{agent.skills.length > 0 ? agent.skills.join(", ") : "no skills"}</span>
-      {agent.session_id ? <SessionLink sessionId={agent.session_id} /> : null}
+      {agent.session_id ? (
+        <SessionLink
+          sessionId={agent.session_id}
+          to={taskSessionPanelFrom(pathname, search, task.id, agent.session_id, task.host)}
+        />
+      ) : null}
     </>
   )
 }

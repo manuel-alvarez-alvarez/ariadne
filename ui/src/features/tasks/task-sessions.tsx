@@ -176,8 +176,16 @@ export function TaskSessionView({
  * is within the panel is not a step of its own, and closing the panel has to
  * close it rather than step back out of the session.
  */
-export function SessionLink({ sessionId }: { sessionId: string }) {
-  const to = usePanelSessionTo(sessionId)
+export function SessionLink({
+  sessionId,
+  to: target,
+}: {
+  sessionId: string
+  /** Where the link goes, for a place outside the panel: the board's task cards. */
+  to?: { search: string }
+}) {
+  const inPanel = usePanelSessionTo(sessionId)
+  const to = target ?? inPanel
   return (
     // The short id is what fits in a sentence; the whole one is the hint, and
     // a hint in this app is a tooltip rather than a mouse-only `title=`.

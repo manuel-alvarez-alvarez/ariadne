@@ -16,7 +16,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useEffect, useMemo } from "react"
 import { Controller, useForm } from "react-hook-form"
 import { toast } from "sonner"
-import { ApiError, LOCAL_HOST, type TaskDto, useHosts } from "@/api"
+import { ApiError, LOCAL_HOST, type TaskDto, useHosts, type WorkflowStepDto } from "@/api"
 import {
   FormDialog,
   FormDialogBody,
@@ -47,6 +47,7 @@ import {
   standaloneTaskSchema,
   toCreateStandaloneTaskRequest,
 } from "./standalone-task-values"
+import { isShared } from "./steps"
 
 const DEFAULTS: StandaloneTaskValues = {
   title: "",
@@ -56,6 +57,10 @@ const DEFAULTS: StandaloneTaskValues = {
   host: LOCAL_HOST,
   agents: staffingRows(null),
 }
+
+type StaffingRow =
+  | { shared: WorkflowStepDto }
+  | { shared: undefined; agent: StandaloneTaskValues["agents"][number]; index: number }
 
 export function CreateStandaloneTaskDialog({
   open,
@@ -93,13 +98,25 @@ export function CreateStandaloneTaskDialog({
   )
   const steps = catalog.find((one) => one.name === workflow)?.steps ?? null
   // The rows in column order, a column with `session:` among them with no row of its own.
-  const rows = steps
-    ? steps.map((step) => {
+  const rows: StaffingRow[] = steps
+    ? steps.flatMap((step): StaffingRow[] => {
+        if (isShared(step)) return [{ shared: step }]
         const index = agentValues.findIndex((agent) => agent.step === step.id)
         const agent = agentValues[index]
-        return agent ? { shared: undefined, agent, index } : { shared: step }
+        return agent ? [{ shared: undefined, agent, index }] : []
       })
     : agentValues.map((agent, index) => ({ shared: undefined, agent, index }))
+  // A refreshed catalog can change which columns need an agent: keep the values of the columns
+  // that still do, and start the others on their workflow's skills.
+  useEffect(() => {
+    if (!steps) return
+    const current = form.getValues("agents")
+    const next = staffingRows(steps).map(
+      (row) => current.find((agent) => agent.step === row.step) ?? row,
+    )
+    if (next.length !== current.length || next.some((row, index) => row !== current[index]))
+      form.setValue("agents", next)
+  }, [steps, form])
   const hasModel = agentValues.every((agent) => agent.model.trim())
 
   async function onSubmit(values: StandaloneTaskValues) {

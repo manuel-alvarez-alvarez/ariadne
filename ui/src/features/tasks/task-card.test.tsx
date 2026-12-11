@@ -477,3 +477,50 @@ it("drops the Stacked on badge when task_updated empties stacked_on", async () =
   })
   await waitFor(() => expect(screen.queryByText(/Stacked on/)).toBeNull())
 })
+
+const SHARED_STEPS = [
+  STEPS[0] as (typeof STEPS)[number],
+  { id: "fix", title: "Fix", description: "Fix it.", skills: [], ranks: [], session: "build" },
+]
+
+function sharedCard() {
+  renderScreen(
+    <TaskCard
+      host="local"
+      task={aTask({
+        id: "t1",
+        status: "in_progress",
+        step: "fix",
+        agents: [
+          {
+            id: "a1",
+            step: "build",
+            skills: ["coding"],
+            model: "codex-acp:o3",
+            effort: "high",
+            session_id: SESSION,
+          },
+        ],
+      })}
+      steps={SHARED_STEPS}
+    />,
+    { route: "/goals?goal=g1" },
+  )
+}
+
+it("opens the shared session under the card's task, not the open panel's goal", async () => {
+  sharedCard()
+  await userEvent
+    .setup({ delay: null })
+    .hover(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByLabelText("Fix"))
+  const link = await screen.findByRole("link", { name: /^session …/ })
+  expect(link.getAttribute("href")).toContain("task=t1")
+  expect(link.getAttribute("href")).toContain(`session=${SESSION}`)
+})
+
+it("describes a shared column by its owner's agent for a screen reader", () => {
+  sharedCard()
+  const hints = document.querySelector("p.sr-only")?.textContent ?? ""
+  expect(hints).toContain("Step Fix: Fix it.; shares Build; codex-acp:o3 @ high")
+  expect(hints).not.toContain("none staffed")
+})
