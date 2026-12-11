@@ -82,14 +82,17 @@ async fn a_post_reaches_the_live_session_as_a_prompt_and_writes_no_row() {
     let reviewer = h.agent_session(&cast, "review").await;
     h.advance(&cast.task, TaskStatus::InProgress).await;
 
-    let (status, _) = h
+    let (status, receipt) = h
         .send(as_session(
             &posts_uri(&cast),
             &reviewer.id,
             post("develop", "The retry loop has no bound."),
         ))
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
+    let receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(receipt["arrives"], "now", "{receipt}");
+    assert!(receipt.get("waits_on").is_none(), "{receipt}");
 
     eventually(TIMEOUT, "the post to reach the agent", async || {
         h.prompted(&author).contains("The retry loop has no bound.")
@@ -127,7 +130,7 @@ async fn the_orchestrator_posts_and_is_posted_to() {
             post("orchestrator", "The spec names no CLI."),
         ))
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
     let (status, _) = h
         .send(as_session(
             &posts_uri(&cast),
@@ -135,7 +138,7 @@ async fn the_orchestrator_posts_and_is_posted_to() {
             post("develop", "Use the one in 014."),
         ))
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
 
     eventually(TIMEOUT, "both posts to arrive", async || {
         h.prompted(&orchestrator).contains("The spec names no CLI.")
@@ -230,14 +233,24 @@ async fn a_post_to_an_agent_in_a_turn_waits_and_arrives_as_the_next_turn() {
     let h = harness().await;
     let (cast, author, reviewer, release) = author_held_in_a_turn(&h).await;
 
-    let (status, _) = h
+    let (status, receipt) = h
         .send(as_session(
             &posts_uri(&cast),
             &reviewer.id,
             post("develop", "NEXT: is the bound a limit?"),
         ))
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
+    let receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(receipt["arrives"], "after_turn", "{receipt}");
+    assert!(receipt.get("waits_on").is_none(), "{receipt}");
+    assert!(
+        receipt["note"]
+            .as_str()
+            .unwrap()
+            .contains("The post arrives once, when that turn ends. Do not post it again."),
+        "{receipt}"
+    );
     assert!(
         !h.prompted(&author).contains("NEXT:"),
         "the post must wait behind the turn: {}",

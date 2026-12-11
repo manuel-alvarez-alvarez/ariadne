@@ -979,17 +979,18 @@ pub(crate) mod tests {
     /// up here. The agent seat's `code-review` supplement is 300: the diff
     /// call and the two step calls the skill dropped. The reviewer seat's is
     /// 200: one line that hands the round to `pr-reviewer`, and one that
-    /// skips the step call. The agent seat's `pr-babysit` supplement is 1,100:
+    /// skips the step call. The agent seat's `pr-babysit` supplement is 1,200:
     /// it holds every Ariadne rule the skill gave up for the task seat, which
     /// is how to open the request (the push, the open call, the title and the
     /// body), the read and reply calls, the escalation call, the update of
     /// the base in the primary checkout on a merge, the two ends, the
     /// step call and the failing call, and the retry of a refused open call,
-    /// which holds the turn open until the call succeeds. The keeper seat's is 500: the same
+    /// which holds the turn open until the call succeeds, and the step call that opens no request
+    /// for a branch with nothing past its base. The keeper seat's is 500: the same
     /// read, reply and escalation calls, the push command of the briefing,
     /// the user as the requester, and an end of turn, with no task tool. The
-    /// agent seat's `merge` supplement is 260: the
-    /// step call that passes the work with its `merge_commit`, and the
+    /// agent seat's `merge` supplement is 330: the
+    /// step call that passes the work with its `merge_commit`, or with `no_change`, and the
     /// `fail_step` call for a failed check. Its `conflict-resolution`
     /// supplement is 140: the one step call, for where no skill invoked it.
     /// The reviewer seat's `pr-reviewer` supplement is 1,100: the calls that
@@ -1016,9 +1017,9 @@ pub(crate) mod tests {
             ("code-review", Seat::Agent) => 300,
             ("code-review", Seat::Reviewer) => 200,
             (PR_REVIEWER_SKILL, Seat::Reviewer) => 1_150,
-            ("pr-babysit", Seat::Agent) => 1100,
+            ("pr-babysit", Seat::Agent) => 1200,
             ("pr-babysit", Seat::Keeper) => 500,
-            ("merge", Seat::Agent) => 260,
+            ("merge", Seat::Agent) => 330,
             ("conflict-resolution", Seat::Agent) => 140,
             _ => panic!(
                 "the {skill} supplement of the {} seat has no cap",

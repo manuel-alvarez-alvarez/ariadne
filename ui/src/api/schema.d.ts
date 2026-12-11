@@ -3944,6 +3944,12 @@ export interface components {
         CompleteStepRequest: {
             /** @description The commit the task landed as, which the `merged` gate checks. */
             merge_commit?: string | null;
+            /**
+             * @description The task has nothing to land: its work is on the base branch
+             *     already. The column's gate then passes only where the task branch
+             *     holds no commit past the base and the worktree is clean.
+             */
+            no_change?: boolean;
             /** @description What the next column's agent is briefed with. */
             reason: string;
         };
@@ -5487,6 +5493,25 @@ export interface components {
             telemetry_samples_days: number;
         };
         /**
+         * @description When a post arrives in the session of its recipient.
+         * @enum {string}
+         */
+        PostArrival: "now" | "after_turn" | "unknown";
+        /**
+         * @description Answer of `POST /v1/tasks/{id}/posts` and of
+         *     `POST /v1/remote-tasks/{id}/posts`: when the post arrives, read off its
+         *     recipient at the moment the daemon queued it (039 rule 21).
+         */
+        PostReceiptDto: {
+            arrives: components["schemas"]["PostArrival"];
+            /**
+             * @description One sentence for the sender: when the post arrives, and that a
+             *     second post of the same body is of no use.
+             */
+            note: string;
+            waits_on?: components["schemas"]["PostWait"] | null;
+        };
+        /**
          * @description Body of `POST /v1/tasks/{id}/posts`: text for the live session of another
          *     agent, with no stored row. The sender is the session header's.
          */
@@ -5495,6 +5520,11 @@ export interface components {
             /** @description `orchestrator`, or the column of a staffed agent of the task. */
             to: string;
         };
+        /**
+         * @description What holds the turn of a recipient open, so that a post waits behind it.
+         * @enum {string}
+         */
+        PostWait: "question" | "permission";
         /**
          * @description The work Ariadne does on one pull request as a goal of its own: one active
          *     goal per request and operation, staffed by one task whose single column
@@ -9945,11 +9975,13 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PostReceiptDto"];
+                };
             };
             400: {
                 headers: {
@@ -11548,11 +11580,13 @@ export interface operations {
             };
         };
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PostReceiptDto"];
+                };
             };
             400: {
                 headers: {

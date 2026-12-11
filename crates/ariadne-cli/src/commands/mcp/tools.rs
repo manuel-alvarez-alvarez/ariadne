@@ -148,6 +148,9 @@ pub(super) struct CompleteStepReq {
     pub reason: String,
     /// The base branch merge sha. Pass it only where the last column needs it.
     pub merge_commit: Option<String>,
+    /// True where the work is on the base branch already and nothing is
+    /// left to land. Name the base commit that holds it in `reason`.
+    pub no_change: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -434,6 +437,7 @@ impl AriadneMcp {
                 &CompleteStepRequest {
                     reason: req.reason,
                     merge_commit: req.merge_commit,
+                    no_change: req.no_change.unwrap_or(false),
                 },
             )
             .await?;
@@ -939,11 +943,23 @@ impl AriadneMcp {
             to: req.to,
             body: body.to_string(),
         };
-        self.client
-            .send_no_content(http::Method::POST, &path, Some(&request))
+        let receipt = match self
+            .client
+            .request::<serde_json::Value, _>(http::Method::POST, &path, Some(&request))
             .await
-            .map_err(to_mcp_err)?;
-        json_result(serde_json::json!({"posted": true}))
+        {
+            Ok(receipt) => receipt,
+            // A daemon of an older build queues the post and answers no body.
+            Err(ariadne_client::ClientError::Decode(_)) => serde_json::json!({}),
+            Err(error) => return Err(to_mcp_err(error)),
+        };
+        let mut result = serde_json::json!({"posted": true});
+        for field in ["arrives", "waits_on", "note"] {
+            if let Some(value) = receipt.get(field) {
+                result[field] = value.clone();
+            }
+        }
+        json_result(result)
     }
 }
 
@@ -1610,6 +1626,21 @@ mod tests {
             complete.contains("Fifteen lines at most."),
             "complete_step and the line cap"
         );
+        let no_change = AriadneMcp::tool_router()
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "complete_step")
+            .and_then(|tool| {
+                tool.input_schema["properties"]["no_change"]["description"]
+                    .as_str()
+                    .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+            })
+            .expect("complete_step has a no_change field");
+        assert!(
+            no_change.contains("nothing is left to land")
+                && no_change.contains("Name the base commit that holds it"),
+            "complete_step and a task with nothing to land: {no_change}"
+        );
 
         let fail = tool("fail_step");
         for rule in [
@@ -1973,6 +2004,42 @@ mod tests {
         assert!(description.contains("After a question, end your turn."));
     }
 
+    /// `post_to_session` hands the sender the receipt of the daemon: when the
+    /// post arrives, what holds it, and the note. A daemon that answers no
+    /// body still reads as posted (039 rule 21).
+    #[tokio::test]
+    async fn post_to_session_returns_when_the_post_arrives() {
+        let (endpoint, _) = recording_daemon_answering(
+            r#"{"arrives":"after_turn","waits_on":"question","note":"Do not post it again."}"#,
+        )
+        .await;
+        let mut mcp = server_at(
+            McpSeat::Orchestrator,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        mcp.task_id = Some("01T".into());
+        let result = mcp
+            .post_to_session(Parameters(PostToSessionReq {
+                to: "develop".into(),
+                task_id: None,
+                body: "The answers.".into(),
+            }))
+            .await
+            .expect("post_to_session");
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("the answer came back as something other than text");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text.text).expect("json"),
+            serde_json::json!({
+                "posted": true,
+                "arrives": "after_turn",
+                "waits_on": "question",
+                "note": "Do not post it again."
+            })
+        );
+    }
+
     /// What an orchestrator may write per agent is the schema an agent reads,
     /// and it is one staffing object per column: the column, what the agent
     /// knows, and what it runs on. An agent that still sent the old author
@@ -2188,6 +2255,7 @@ mod tests {
         mcp.complete_step(Parameters(CompleteStepReq {
             reason: "The code is ready.".into(),
             merge_commit: Some("abc".into()),
+            no_change: None,
         }))
         .await
         .expect("complete");
@@ -2202,6 +2270,33 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
             serde_json::json!({"reason": "The code is ready.", "merge_commit": "abc"})
+        );
+    }
+
+    /// `no_change` reaches the route only where the agent sets it, so a
+    /// plain completion keeps its old body.
+    #[tokio::test]
+    async fn complete_step_posts_no_change_only_where_it_is_set() {
+        let (endpoint, seen) = recording_daemon().await;
+        let mcp = server_at(
+            McpSeat::Agent,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        mcp.complete_step(Parameters(CompleteStepReq {
+            reason: "The work is on main in abc.".into(),
+            merge_commit: None,
+            no_change: Some(true),
+        }))
+        .await
+        .expect("complete");
+        let seen = seen.lock().expect("lock").clone();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
+            serde_json::json!({
+                "reason": "The work is on main in abc.",
+                "merge_commit": null,
+                "no_change": true
+            })
         );
     }
 
@@ -2642,6 +2737,7 @@ mod tests {
             .complete_step(Parameters(CompleteStepReq {
                 reason: "Done.".into(),
                 merge_commit: None,
+                no_change: None,
             }))
             .await
             .expect("complete");
