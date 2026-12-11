@@ -89,6 +89,26 @@ pub(super) async fn complete(
     // route has no branch left for cleanup to leave it to read instead.
     let mut verified_merge_commit = None;
     match gate {
+        // A task whose work is on the base already has nothing to commit,
+        // push or merge: every gate then asks that the branch hold nothing
+        // past the base, which a later column judges again.
+        Some(_) if req.no_change => {
+            let worktree = task
+                .worktree_path
+                .as_deref()
+                .ok_or_else(|| gate_failed("the task has no worktree"))?;
+            let base = channel::task_base(&state, &repo, &task).await?;
+            if !git
+                .nothing_past_base(path, std::path::Path::new(worktree), &base, &task.branch)
+                .await
+                .map_err(|_| gate_failed("the gate could not inspect the task branch"))?
+            {
+                return Err(gate_failed(
+                    "`no_change` needs a clean worktree and no commit past the base; \
+                     complete without it to land the commits",
+                ));
+            }
+        }
         Some(StepGate::Committed) => {
             let worktree = task
                 .worktree_path
@@ -101,7 +121,8 @@ pub(super) async fn complete(
                 .map_err(|_| gate_failed("the commit gate could not inspect the task branch"))?
             {
                 return Err(gate_failed(
-                    "commit the task change and leave the worktree clean",
+                    "commit the task change and leave the worktree clean, \
+                     or complete with `no_change` where the work is on the base already",
                 ));
             }
         }

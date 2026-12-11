@@ -148,6 +148,9 @@ pub(super) struct CompleteStepReq {
     pub reason: String,
     /// The base branch merge sha. Pass it only where the last column needs it.
     pub merge_commit: Option<String>,
+    /// True where the work is on the base branch already and nothing is
+    /// left to land. Name the base commit that holds it in `reason`.
+    pub no_change: Option<bool>,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -434,6 +437,7 @@ impl AriadneMcp {
                 &CompleteStepRequest {
                     reason: req.reason,
                     merge_commit: req.merge_commit,
+                    no_change: req.no_change.unwrap_or(false),
                 },
             )
             .await?;
@@ -1622,6 +1626,21 @@ mod tests {
             complete.contains("Fifteen lines at most."),
             "complete_step and the line cap"
         );
+        let no_change = AriadneMcp::tool_router()
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "complete_step")
+            .and_then(|tool| {
+                tool.input_schema["properties"]["no_change"]["description"]
+                    .as_str()
+                    .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+            })
+            .expect("complete_step has a no_change field");
+        assert!(
+            no_change.contains("nothing is left to land")
+                && no_change.contains("Name the base commit that holds it"),
+            "complete_step and a task with nothing to land: {no_change}"
+        );
 
         let fail = tool("fail_step");
         for rule in [
@@ -2236,6 +2255,7 @@ mod tests {
         mcp.complete_step(Parameters(CompleteStepReq {
             reason: "The code is ready.".into(),
             merge_commit: Some("abc".into()),
+            no_change: None,
         }))
         .await
         .expect("complete");
@@ -2250,6 +2270,33 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
             serde_json::json!({"reason": "The code is ready.", "merge_commit": "abc"})
+        );
+    }
+
+    /// `no_change` reaches the route only where the agent sets it, so a
+    /// plain completion keeps its old body.
+    #[tokio::test]
+    async fn complete_step_posts_no_change_only_where_it_is_set() {
+        let (endpoint, seen) = recording_daemon().await;
+        let mcp = server_at(
+            McpSeat::Agent,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        mcp.complete_step(Parameters(CompleteStepReq {
+            reason: "The work is on main in abc.".into(),
+            merge_commit: None,
+            no_change: Some(true),
+        }))
+        .await
+        .expect("complete");
+        let seen = seen.lock().expect("lock").clone();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&seen[0].body).expect("json"),
+            serde_json::json!({
+                "reason": "The work is on main in abc.",
+                "merge_commit": null,
+                "no_change": true
+            })
         );
     }
 
@@ -2690,6 +2737,7 @@ mod tests {
             .complete_step(Parameters(CompleteStepReq {
                 reason: "Done.".into(),
                 merge_commit: None,
+                no_change: None,
             }))
             .await
             .expect("complete");
