@@ -1,7 +1,7 @@
 ---
 id: sessions-terminals-and-logs
 status: current
-updated: 2026-12-09
+updated: 2026-12-11
 areas: [daemon, cli, console, ui]
 commits: [e4816cf6, 39937143, a69b953f, 7880c022, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -45,6 +45,7 @@ Out: ACP process ownership (021), task transitions (001), and prompt wording
 2. A session stores its worktree, model, optional effort, agent session id, and optional place.
 3. A session is starting, running, idle, exited, or failed.
 4. A task reuses one session for each column agent, and a goal reuses one orchestrator session.
+   A column with `session:` has no agent and no session of its own: it runs in the session of the agent of the column it names (030 rule 15).
 5. Each launch has a new launch id, which is stored before the agent starts.
 6. A stale launch report cannot update a later launch of the same session.
 7. Killing a live session kills its process and leaves the row resumable.

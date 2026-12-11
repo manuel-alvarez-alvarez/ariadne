@@ -1218,7 +1218,10 @@ impl Launcher {
                         return Ok(None);
                     };
                     let agent = self.store.get_task_agent(agent_id).await?;
-                    if task.step.as_deref() != Some(agent.step.as_str()) {
+                    // The agent resumes on a column it works: its own, or
+                    // one that runs in its session (030).
+                    let column = task.step.as_deref().unwrap_or_default();
+                    if ariadne_store::agent_column(&steps, column) != agent.step {
                         return Ok(None);
                     }
                 }
@@ -1270,7 +1273,14 @@ impl Launcher {
             .context("session has no staffed agent")?;
         let agent = self.store.get_task_agent(agent_id).await?;
         let steps = self.store.task_steps(&task).await?;
-        let step = steps.iter().find(|s| s.id == agent.step);
+        // A switch while the task is in a column that runs in this agent's
+        // session briefs on that column (030); else on the agent's own.
+        let current = task
+            .step
+            .as_deref()
+            .filter(|step| ariadne_store::agent_column(&steps, step) == agent.step);
+        let column = current.unwrap_or(agent.step.as_str());
+        let step = steps.iter().find(|s| s.id == column);
         if step.is_none() && !steps.is_empty() {
             anyhow::bail!("the agent's column is not one of the task's");
         }

@@ -656,3 +656,33 @@ async fn a_session_with_a_deleted_worktree_revives_in_the_repository_checkout() 
     assert_eq!(call["cwd"], cast.repo.path);
     assert!(!std::path::Path::new(worktree).exists());
 }
+
+/// A shared column whose session went down is worked on in that session
+/// again: the scheduler relaunches the named column's agent in the session
+/// it has, and nudges it on the shared column (030).
+#[tokio::test]
+async fn the_scheduler_relaunches_the_shared_session_on_its_shared_column() {
+    let h = harness().scheduler().await;
+    let (task, develop) = crate::workflow_steps::in_shared_column(&h).await;
+    let heard_once = heard(&h, &develop).await;
+    let launched = heard_once.launched_at.clone();
+
+    h.launcher.kill_session(&develop.id).await.unwrap();
+    h.notify(&task.id);
+
+    eventually(TIMEOUT, "the shared session to be relaunched", || async {
+        h.relaunched(&develop, &launched).await
+    })
+    .await;
+    let sessions = h.sessions_of(&task.id).await;
+    assert_eq!(sessions.len(), 1, "a relaunch, not a sibling: {sessions:?}");
+    assert_eq!(
+        sessions[0].internal_session_id,
+        heard_once.internal_session_id
+    );
+    eventually(TIMEOUT, "the nudge on the shared column", || async {
+        h.prompted(&develop)
+            .contains("Not a new request: continue \"Build the feature\" at Check.")
+    })
+    .await;
+}

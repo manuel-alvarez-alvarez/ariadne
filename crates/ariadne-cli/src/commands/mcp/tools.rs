@@ -65,7 +65,9 @@ pub(super) struct CreateTaskReq {
     pub title: String,
     /// The ticket, with the sections your skill names, in order.
     pub description: String,
-    /// The agents that work the workflow columns, one for each column.
+    /// The agents that work the workflow columns, one for each column. Staff
+    /// no agent on a column with a session: the agent of the column it names
+    /// works it.
     pub agents: Vec<AgentReq>,
     /// Ids of the tasks that must merge before this one starts.
     pub depends_on: Option<Vec<String>>,
@@ -85,8 +87,9 @@ pub(super) struct UpdateTaskReq {
     pub title: Option<String>,
     /// A new ticket. Omit it to keep the ticket.
     pub description: Option<String>,
-    /// Replaces the whole staffing: one agent for each column. A model is
-    /// required; `default` as an effort resets it.
+    /// Replaces the whole staffing: one agent for each column. Staff no agent
+    /// on a column with a session: the agent of the column it names works it.
+    /// A model is required; `default` as an effort resets it.
     pub agents: Option<Vec<AgentReq>>,
     /// The ids of the tasks that must merge first. This list replaces the
     /// whole list.
@@ -463,7 +466,7 @@ impl AriadneMcp {
     // ---- orchestrator ----
 
     #[tool(
-        description = "Create one task in the goal, staffed with one agent per column. Write `title` and `description` as the ticket your skill lays out. Returns the task's `id`, `status`, `step`, `host` and each agent's staffing."
+        description = "Create one task in the goal, staffed with one agent per column. Staff no agent on a column with a session. Write `title` and `description` as the ticket your skill lays out. Returns the task's `id`, `status`, `step`, `host` and each agent's staffing."
     )]
     async fn create_task(
         &self,
@@ -491,7 +494,7 @@ impl AriadneMcp {
     }
 
     #[tool(
-        description = "Edit a task that is pending, ready or failed: its `title`, `description`, `agents` or `depends_on`. Each field you pass replaces the whole value. Returns the task's `id`, `status`, `step` and each agent's staffing."
+        description = "Edit a task that is pending, ready or failed: its `title`, `description`, `agents` or `depends_on`. Each field you pass replaces the whole value. Staff no agent on a column with a session. Returns the task's `id`, `status`, `step` and each agent's staffing."
     )]
     async fn update_task(
         &self,

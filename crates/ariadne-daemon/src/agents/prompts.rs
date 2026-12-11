@@ -273,7 +273,7 @@ fn column_lines(steps: &[GoalStep]) -> String {
                 line.push_str(&format!(" Ranks: {}.", ranks.join(", ")));
             }
             if let Some(session) = &s.session {
-                line.push_str(&format!(" Session: {session}."));
+                line.push_str(&format!(" Session: {session}. Staff no agent on it."));
             }
             line
         })
@@ -411,6 +411,7 @@ pub(crate) fn step_briefing(
     } else {
         fence(previous)
     };
+    let step_skills = step_skills(step);
     render(
         template,
         &[
@@ -423,9 +424,21 @@ pub(crate) fn step_briefing(
             ("step_id", &step.id),
             ("step_title", &step.title),
             ("step_description", &step.description),
+            ("step_skills", &step_skills),
             ("previous_summary", &previous_summary),
         ],
     )
+}
+
+/// The skills a column names, comma-separated, or `none`: a briefing names
+/// them, since one session can work columns with different skills (030).
+pub(crate) fn step_skills(step: &GoalStep) -> String {
+    let skills: Vec<String> = serde_json::from_str(&step.skills).unwrap_or_default();
+    if skills.is_empty() {
+        "none".to_string()
+    } else {
+        skills.join(", ")
+    }
 }
 
 /// The briefing of the one agent of a task with no workflow: the task, where it
@@ -976,6 +989,7 @@ mod tests {
                     ("step_id", "review"),
                     ("step_title", "Review"),
                     ("step_description", "Review the change."),
+                    ("step_skills", "code-review"),
                     ("previous_summary", &fenced_previous),
                 ],
             ),
@@ -1030,7 +1044,7 @@ mod tests {
         );
         assert!(
             briefing.contains(
-                "- review [Review]: Review the change. Skills: code-review. Ranks: frontier. Session: develop.\n"
+                "- review [Review]: Review the change. Skills: code-review. Ranks: frontier. Session: develop. Staff no agent on it.\n"
             ),
             "{briefing}"
         );
@@ -1323,6 +1337,35 @@ mod tests {
         assert!(briefing.contains("Worktree: \n"), "{briefing}");
         assert!(briefing.contains("Previous: none\n"), "{briefing}");
         assert!(!briefing.contains('{'), "{briefing}");
+    }
+
+    /// A step briefing names the skills of the column it enters, or none
+    /// (030): one session can work columns with different skills.
+    #[test]
+    fn a_step_briefing_names_the_skills_of_its_column() {
+        let (task, repo) = (task(), repo());
+        let mut steps = steps();
+        steps[2].skills = "[]".into();
+        steps[1].skills = r#"["code-review","pr-babysit"]"#.into();
+        let review = step_briefing(
+            default(PromptKind::StepBriefing),
+            &task,
+            &repo,
+            &steps[1],
+            "",
+        );
+        assert!(
+            review.contains("\nSkills: code-review, pr-babysit\n"),
+            "{review}"
+        );
+        let merge = step_briefing(
+            default(PromptKind::StepBriefing),
+            &task,
+            &repo,
+            &steps[2],
+            "",
+        );
+        assert!(merge.contains("\nSkills: none\n"), "{merge}");
     }
 
     /// A return names its direction as one sentence and its reason on a line

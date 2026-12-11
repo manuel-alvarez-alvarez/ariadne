@@ -1,7 +1,8 @@
 # Workflows
 
 A workflow is a linear kanban of columns. Every goal runs on one: each task
-of the goal is staffed one agent per column, and it walks the columns on one
+of the goal is staffed one agent per column, except a column that runs in
+another column's session, and it walks the columns on one
 branch, in one worktree, until the last column's gate lets it finish.
 
 Ariadne ships two workflows, `develop-review-merge` and `develop-review-pr`.
@@ -50,9 +51,9 @@ workflow develop-review-merge
      (singular) is not a stand-in for it — it is read as a plain
      description line.
    - `session: <column id>` names the earlier column whose session this
-     column is meant to run in. The key records that intent only: it does
-     not change how a task runs yet. That column must not have a `session:` key of its own,
-     and this column must not have `ranks:`.
+     column runs in (see [Shared sessions](#shared-sessions)). That column
+     must not have a `session:` key of its own, and this column must not
+     have `ranks:`.
    - `gate: <word>` names what the column checks before a task moves on:
      `committed`, `pushed`, `merged` or `request-merged`.
    Each key appears at most once per column. Any other line is a
@@ -244,6 +245,24 @@ column's name. `task update --agent` replaces the whole staffing: an agent
 already on its column keeps its row, its sessions and its usage; a column
 staffed for the first time gets a new row; a column the edit leaves out
 loses its agent only while nothing names it.
+
+### Shared sessions
+
+A column with `session: <column>` takes no agent. Do not staff it: a create
+or an edit that names it is refused, with the column's name. The agent of
+the named column works it, in its own session:
+
+- That agent holds the skills of its own column, then the skills of each
+  column that names it, each skill once. `:SKILLS` replaces only the skills
+  of its own column.
+- When the task enters the column, the daemon sends the column's briefing,
+  with the column's skills, to that session. It starts no other session.
+- That session's `complete_step` and `fail_step` work in each of its
+  columns. Posts, request news and nudges for the column go to it.
+- A model switch of that session applies in each of its columns.
+
+The task's agent list has no entry for the column, and a session's `step`
+stays the column of its agent.
 
 ## Moving between columns
 

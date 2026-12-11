@@ -1858,3 +1858,390 @@ async fn a_cancelled_goal_kills_its_running_turn_at_once() {
     })
     .await;
 }
+
+/// A workflow whose `check` column runs in the session of `develop`, and
+/// whose `land` column has an agent of its own (030). `check` repeats the
+/// `coding` skill of `develop`, so its agent holds that skill once.
+pub(crate) const SHARED_DOC: &str = "workflow shared\n  develop[Develop]\n    Build it.\n    skills: coding\n    gate: committed\n  check[Check]\n    Check it.\n    skills: coding, code-review\n    session: develop\n    gate: merged\n  land[Land]\n    Land it.\n    skills: merge\n";
+
+async fn shared_workflow(h: &Harness) {
+    let _: Value = h
+        .json(
+            post_json(
+                "/v1/workflows",
+                json!({"name": "shared", "document": SHARED_DOC}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+}
+
+/// An active task on [`SHARED_DOC`], with agents on `develop` and `land`.
+pub(crate) async fn shared_task(h: &Harness) -> Task {
+    shared_workflow(h).await;
+    let path = h.git_repo("shared-repo");
+    let repo = h.repository(&path).await;
+    let goal = h
+        .store
+        .create_goal(NewGoal {
+            title: "Run a shared column".into(),
+            description: "Check the change in the session that built it.".into(),
+            issue_url: None,
+            repository_ids: vec![repo.id.clone()],
+            pin: test_pin(),
+            workflow: Some("shared".into()),
+        })
+        .await
+        .unwrap();
+    let agents = ["develop", "land"]
+        .into_iter()
+        .map(|step| {
+            let mut pin = test_pin();
+            pin.model = format!("stub:{step}-model");
+            NewTaskAgent::new(step, Vec::<String>::new(), pin)
+        })
+        .collect();
+    let task = h
+        .store
+        .create_task(NewTask {
+            goal_id: goal.id.clone(),
+            repo_id: repo.id,
+            title: "Build the feature".into(),
+            description: "Commit the change.".into(),
+            agents,
+            depends_on: vec![],
+        })
+        .await
+        .unwrap();
+    h.store
+        .set_goal_status(&goal.id, GoalStatus::Active)
+        .await
+        .unwrap();
+    if h.sched.is_some() {
+        h.notify(&task.id);
+    }
+    task
+}
+
+/// A column with `session:` takes no agent: the create and update routes
+/// refuse one and name the column. The agent of the named column holds its
+/// own skills, then the shared column's, once each; explicit skills replace
+/// its own column's alone. The column counts as staffed, so the plan
+/// finalizes.
+#[tokio::test]
+async fn a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_columns_agent() {
+    let h = harness().await;
+    shared_workflow(&h).await;
+    let path = h.git_repo("shared-staffing");
+    let repo = h.repository(&path).await;
+    let goal: Value = h
+        .json(
+            post_json(
+                "/v1/goals",
+                json!({"title": "Ship it", "repository_ids": [repo.id],
+                       "model": "stub:test-model", "workflow": "shared"}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let goal_id = goal["id"].as_str().unwrap();
+    let tasks = format!("/v1/goals/{goal_id}/tasks");
+    let staffing = |check: bool| {
+        let mut agents = vec![
+            json!({"step": "develop", "model": "stub:test-model"}),
+            json!({"step": "land", "model": "stub:test-model"}),
+        ];
+        if check {
+            agents.push(json!({"step": "check", "model": "stub:test-model"}));
+        }
+        agents
+    };
+    let refused = h
+        .error(
+            post_json(
+                &tasks,
+                json!({"title": "Do it", "host": "local", "agents": staffing(true)}),
+            ),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    assert!(
+        refused.error.message.contains("column check"),
+        "{}",
+        refused.error.message
+    );
+
+    let task: Value = h
+        .json(
+            post_json(
+                &tasks,
+                json!({"title": "Do it", "host": "local", "agents": staffing(false)}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    let agents = task["agents"].as_array().unwrap();
+    let steps: Vec<_> = agents.iter().map(|a| a["step"].as_str().unwrap()).collect();
+    assert_eq!(steps, ["develop", "land"]);
+    assert_eq!(agents[0]["skills"], json!(["coding", "code-review"]));
+    assert_eq!(agents[1]["skills"], json!(["merge"]));
+
+    let uri = format!("/v1/tasks/{}", task["id"].as_str().unwrap());
+    let refused = h
+        .error(
+            crate::common::patch_json(&uri, json!({"agents": staffing(true)})),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    assert!(
+        refused.error.message.contains("column check"),
+        "{}",
+        refused.error.message
+    );
+    let edited: Value = h
+        .json(
+            crate::common::patch_json(
+                &uri,
+                json!({"agents": [
+                    {"step": "develop", "skills": ["research"], "model": "stub:test-model"},
+                    {"step": "land", "model": "stub:test-model"},
+                ]}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(
+        edited["agents"][0]["skills"],
+        json!(["research", "coding", "code-review"])
+    );
+
+    let stored = h.store.get_goal(goal_id).await.unwrap();
+    let orchestrator = h.orchestrator_session(&stored).await;
+    let finalized: Value = h
+        .json(
+            as_session(
+                &format!("/v1/goals/{goal_id}/finalize"),
+                &orchestrator.id,
+                json!({}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(finalized["status"], "active");
+}
+
+/// The task enters the shared column in the session of the named column's
+/// agent: no other session starts, the briefing names the column's skills,
+/// that session's step calls work in both of its columns and its `merged`
+/// gate holds, and each call from another column gets 403.
+#[tokio::test]
+async fn a_column_with_a_session_runs_in_the_session_of_the_named_columns_agent() {
+    let h = harness().scheduler().await;
+    let task = shared_task(&h).await;
+    let develop = session_at(&h, &task, "develop").await;
+    assert!(
+        h.prompted(&develop).contains("\nSkills: coding\n"),
+        "{}",
+        h.prompted(&develop)
+    );
+    let worktree = std::path::Path::new(develop.worktree_path.as_deref().unwrap()).to_owned();
+    sh(
+        &worktree,
+        "echo change > feature && git add feature && git -c user.name=Test -c user.email=test@test commit -qm 'feat: add the feature'",
+    );
+    assert_eq!(
+        call(&h, &task, &develop, "complete", "The feature is committed.").await["step"],
+        "check"
+    );
+    eventually(
+        TIMEOUT,
+        "the check briefing in the develop session",
+        || async {
+            h.prompted(&develop)
+                .contains("\nSkills: coding, code-review\n")
+        },
+    )
+    .await;
+    assert!(h.prompted(&develop).contains("The feature is committed."));
+    let sessions = h
+        .store
+        .list_sessions(SessionFilter {
+            task_id: Some(task.id.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    let dto: SessionDto = h.get(&format!("/v1/sessions/{}", develop.id)).await;
+    assert_eq!(dto.step.as_deref(), Some("develop"));
+
+    // The `merged` gate of the shared column holds for its session.
+    let refused = h
+        .error(
+            as_session(
+                &format!("/v1/tasks/{}/step/complete", task.id),
+                &develop.id,
+                json!({"reason": "Checked."}),
+            ),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(refused.error.code, "step_gate_failed");
+    let repo = h.store.get_repository(&task.repo_id).await.unwrap();
+    sh(
+        std::path::Path::new(&repo.path),
+        &format!("git merge --ff-only {}", task.branch),
+    );
+    let sha = sh(std::path::Path::new(&repo.path), "git rev-parse HEAD");
+    let moved: Value = h
+        .json(
+            as_session(
+                &format!("/v1/tasks/{}/step/complete", task.id),
+                &develop.id,
+                json!({"reason": "Checked and landed.", "merge_commit": sha.trim()}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(moved["step"], "land");
+
+    let land = session_at(&h, &task, "land").await;
+    assert_ne!(land.id, develop.id);
+    h.error(
+        as_session(
+            &format!("/v1/tasks/{}/step/fail", task.id),
+            &develop.id,
+            json!({"reason": "Not my column."}),
+        ),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    // Back in the shared column, the land agent is the one refused.
+    assert_eq!(
+        call(&h, &task, &land, "fail", "Check it again.").await["step"],
+        "check"
+    );
+    h.error(
+        as_session(
+            &format!("/v1/tasks/{}/step/fail", task.id),
+            &land.id,
+            json!({"reason": "Not my column."}),
+        ),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    eventually(TIMEOUT, "the return in the develop session", || async {
+        h.prompted(&develop).contains("Check it again.")
+    })
+    .await;
+    assert_eq!(
+        call(&h, &task, &develop, "fail", "Rebuild it.").await["step"],
+        "develop"
+    );
+}
+
+/// A post to a column with `session:` reaches the session of the named
+/// column's agent while the task is in that column.
+#[tokio::test]
+async fn a_post_to_a_column_with_a_session_reaches_the_shared_session() {
+    let h = harness().scheduler().await;
+    let (task, develop) = in_shared_column(&h).await;
+    let goal = h
+        .store
+        .get_goal(task.goal_id.as_deref().unwrap())
+        .await
+        .unwrap();
+    let orchestrator = h.orchestrator_session(&goal).await;
+    let _: Value = h
+        .json(
+            as_session(
+                &format!("/v1/tasks/{}/posts", task.id),
+                &orchestrator.id,
+                json!({"to": "check", "body": "Check the bound too."}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the post in the develop session", || async {
+        h.prompted(&develop).contains("Check the bound too.")
+    })
+    .await;
+}
+
+/// The task of [`shared_task`] moved into its shared `check` column, with the
+/// develop session briefed on it.
+pub(crate) async fn in_shared_column(h: &Harness) -> (Task, AgentSession) {
+    let task = shared_task(h).await;
+    let develop = session_at(h, &task, "develop").await;
+    let worktree = std::path::Path::new(develop.worktree_path.as_deref().unwrap()).to_owned();
+    sh(
+        &worktree,
+        "echo change > feature && git add feature && git -c user.name=Test -c user.email=test@test commit -qm 'feat: add the feature'",
+    );
+    call(h, &task, &develop, "complete", "The feature is committed.").await;
+    eventually(TIMEOUT, "the check briefing", || async {
+        h.prompted(&develop)
+            .contains("\nSkills: coding, code-review\n")
+    })
+    .await;
+    (task, develop)
+}
+
+/// A model switch of the shared session, made in the shared column, moves
+/// the pin of the named column's agent, briefs the new session on the shared
+/// column, and the new session works both columns.
+#[tokio::test]
+async fn a_switch_of_the_shared_session_applies_in_each_of_its_columns() {
+    let h = harness().second_agent().scheduler().await;
+    let (task, develop) = in_shared_column(&h).await;
+    eventually(TIMEOUT, "the check turn to end", || async {
+        h.store.get_session(&develop.id).await.unwrap().status() == SessionStatus::Idle
+    })
+    .await;
+    let switched: SessionDto = h
+        .json(
+            post_json(
+                &format!("/v1/sessions/{}/switch", develop.id),
+                json!({"model": "other:b"}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_ne!(switched.id, develop.id);
+    assert_eq!(
+        switched.task_agent_id.as_deref(),
+        develop.task_agent_id.as_deref()
+    );
+    let first = h
+        .launch_file(&switched.id)
+        .and_then(|launch| launch.initial_prompt)
+        .unwrap();
+    assert!(
+        first.starts_with("# Build the feature: Check (check)\n"),
+        "{first}"
+    );
+    assert!(
+        first.contains("Not a new request: continue \"Build the feature\" at Check."),
+        "{first}"
+    );
+    let agent = h
+        .store
+        .get_task_agent(develop.task_agent_id.as_deref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(agent.step, "develop");
+    assert_eq!(agent.model, "other:b");
+    let switched = h.store.get_session(&switched.id).await.unwrap();
+    assert_eq!(
+        call(&h, &task, &switched, "fail", "Rebuild it.").await["step"],
+        "develop"
+    );
+    eventually(TIMEOUT, "the return in the switched session", || async {
+        h.prompted(&switched).contains("Rebuild it.")
+    })
+    .await;
+    assert_eq!(
+        call(&h, &task, &switched, "complete", "Rebuilt.").await["step"],
+        "check"
+    );
+}

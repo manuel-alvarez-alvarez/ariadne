@@ -25,9 +25,8 @@ async fn a_remote_task_keeps_the_session_key_of_its_columns() {
     body["workflow"]["steps"] = json!([
         {"id":"develop", "title":"Develop", "description":"Build", "skills":["coding"], "ranks":[], "session":null, "gate":null},
         {"id":"check", "title":"Check", "description":"Check", "skills":["coding"], "ranks":[], "session":"develop", "gate":null}]);
-    body["agents"] = json!([
-        {"step":"develop", "model":test_pin().model},
-        {"step":"check", "model":test_pin().model}]);
+    // A column with `session:` takes no agent (030 rule 15).
+    body["agents"] = json!([{"step":"develop", "model":test_pin().model}]);
     let task: Value = h
         .json(
             put_json(&format!("/v1/remote-tasks/{TASK}"), body),

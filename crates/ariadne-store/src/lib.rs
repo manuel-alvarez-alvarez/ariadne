@@ -67,7 +67,7 @@ pub use source_tasks::SourceTaskReference;
 pub use task_agents::NewTaskAgent;
 pub use task_moves::{MoveHere, MoveSnapshot, RevokedTaskCopy, TaskMove};
 pub use tasks::branch_name;
-pub use tasks::{NewTask, TaskFilter, TaskUpdate, unstaffed_columns};
+pub use tasks::{NewTask, TaskFilter, TaskUpdate, agent_column, unstaffed_columns};
 pub use usage::{AgentUsage, SeatUsage};
 pub use workflows::NewWorkflow;
 

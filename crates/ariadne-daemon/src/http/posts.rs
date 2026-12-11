@@ -171,10 +171,12 @@ async fn deliver(
         .await?
         .map(|session| Orchestrator::Local(Box::new(session))),
     };
-    let current = match agents
-        .iter()
-        .find(|a| task.step.as_deref().unwrap_or_default() == a.step)
-    {
+    // A column with `session:` is worked by the agent of the column it names,
+    // and a post to it reaches that agent's session (030).
+    let steps = state.store.task_steps(task).await?;
+    let current_column = task.step.clone().unwrap_or_default();
+    let current_agent = state.store.current_column_agent(task).await?;
+    let current = match &current_agent {
         Some(agent) => live_session(
             state,
             SessionFilter {
@@ -185,20 +187,28 @@ async fn deliver(
             |s| s.task_agent_id.as_deref() == Some(agent.id.as_str()) && !sender.is(s),
         )
         .await?
-        .map(|session| (agent.step.clone(), session)),
+        .map(|session| (current_column.clone(), session)),
         None => None,
     };
     let working = working_addresses(
         orchestrator.is_some(),
         current.as_ref().map(|c| c.0.as_str()),
     );
+    // The column a session speaks for: the current column where its agent
+    // works it, else the column of its agent.
     let column_of = |session: &AgentSession| {
-        session
+        let agent = session
             .task_agent_id
             .as_ref()
             .and_then(|agent_id| agents.iter().find(|a| &a.id == agent_id))
-            .map(|a| a.step.clone())
-            .ok_or_else(|| ApiError::bad_request("your session is staffed on no column"))
+            .ok_or_else(|| ApiError::bad_request("your session is staffed on no column"))?;
+        Ok::<_, ApiError>(
+            if current_agent.as_ref().is_some_and(|c| c.id == agent.id) {
+                current_column.clone()
+            } else {
+                agent.step.clone()
+            },
+        )
     };
     let recipient = if to.eq_ignore_ascii_case("orchestrator") {
         let Sender::Session(session) = sender else {
@@ -243,15 +253,19 @@ async fn deliver(
             }
         }
     } else {
-        let Some(agent) = agents.iter().find(|a| a.step.eq_ignore_ascii_case(to)) else {
+        let column = steps
+            .iter()
+            .find(|s| s.id.eq_ignore_ascii_case(to))
+            .map_or(to, |s| s.id.as_str());
+        let owner = ariadne_store::agent_column(&steps, column);
+        let Some(agent) = agents.iter().find(|a| a.step.eq_ignore_ascii_case(owner)) else {
             return Err(ApiError::bad_request(format!(
                 "task {id} staffs no column {to}. {working}"
             )));
         };
-        if task.step.as_deref() != Some(agent.step.as_str()) {
+        if current_agent.as_ref().map(|c| c.id.as_str()) != Some(agent.id.as_str()) {
             return Err(ApiError::bad_request(format!(
-                "the {} column is not the current column of task {id}. {working}",
-                agent.step
+                "the {column} column is not the current column of task {id}. {working}"
             )));
         }
         if let Sender::Session(session) = sender
@@ -262,10 +276,7 @@ async fn deliver(
             )));
         }
         current.map(|c| c.1).ok_or_else(|| {
-            ApiError::bad_request(format!(
-                "the {} agent has no live session. {working}",
-                agent.step
-            ))
+            ApiError::bad_request(format!("the {column} agent has no live session. {working}"))
         })?
     };
     // Read before the post is queued: a post to a recipient between turns
