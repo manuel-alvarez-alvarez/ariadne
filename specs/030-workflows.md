@@ -272,6 +272,14 @@ every other kebab-case word in it; the wire spells the same gate
      its base first and checks that fetched tip. If that fetch fails, the
      daemon logs a warning and checks the current remote-base ref instead;
    - `request_merged`: a fresh forge read says the task's request merged.
+   A completion with `no_change` (`CompleteStepRequest.no_change`) says the
+   task has nothing to land, because its work is on the base already. Each
+   gate then passes only where the task branch holds no commit past its
+   base and the worktree is clean, and refuses the completion otherwise. A
+   refused `committed` gate names `no_change` as the way out for such a
+   task. The review column judges the claim, the merge column skips the
+   landing, and the request column opens no request (`coding`,
+   `code-review`, `merge`, `pr-babysit`).
    A column with no gate moves on the reason alone. A gate that fails
    returns 409 `step_gate_failed` and leaves the task in place. A stored
    gate word no `StepGate` answers to refuses the completion without moving
@@ -610,6 +618,12 @@ every other kebab-case word in it; the wire spells the same gate
   each call
   (`workflow_steps.rs::the_push_gate_requires_the_current_tip_on_the_remote`,
   `::a_step_agent_opens_its_request_and_completion_reads_the_forge_now`).
+- A task whose work is on the base passes the commit gate and the request
+  gate with `no_change`, which a commit past the base or a dirty worktree
+  refuses; a plain refused commit gate names `no_change`
+  (`workflow_steps.rs::a_task_with_its_work_on_the_base_passes_the_commit_gate_with_no_change`,
+  `::no_change_is_refused_with_a_commit_past_the_base_or_a_dirty_worktree`,
+  `::the_request_gate_passes_with_no_change_and_no_request`).
 - A merge gate fetches the remote base before it accepts the merge commit and
   task branch. A failed fetch logs a warning and uses the current remote-base
   ref. A refused gate tells the agent to push `HEAD:<base>` and retry

@@ -3944,6 +3944,12 @@ export interface components {
         CompleteStepRequest: {
             /** @description The commit the task landed as, which the `merged` gate checks. */
             merge_commit?: string | null;
+            /**
+             * @description The task has nothing to land: its work is on the base branch
+             *     already. The column's gate then passes only where the task branch
+             *     holds no commit past the base and the worktree is clean.
+             */
+            no_change?: boolean;
             /** @description What the next column's agent is briefed with. */
             reason: string;
         };
