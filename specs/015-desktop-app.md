@@ -1059,7 +1059,11 @@ Out: the daemon endpoints themselves (012).
     the summary, the required action, the age, the affected links, the target
     link and Dismiss. A form of one single-select question (rule 59) shows its
     message and one button for each choice; every other form links to the
-    console. The blocks come only from `GET /v1/attention`, also during an
+    console. The list that holds the blocks has a 2px left border in the
+    `status-warn` token, which both themes define; the drawer row and the
+    header drop down keep their look
+    (`ui/src/features/goals/attention-blocks.test.tsx::marks each attention block with a left border in the warn colour`).
+    The blocks come only from `GET /v1/attention`, also during an
     incomplete read, and follow its query with no new polling and no new
     stream. The blocks keep the columns and width rules above, and each link
     and button of a block takes a tab stop.

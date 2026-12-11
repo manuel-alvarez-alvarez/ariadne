@@ -92,6 +92,18 @@ it("shows a block below the row of the task an item names, and none below the ot
   expect(blockAfter(taskRow("Second task"))).toBeNull()
 })
 
+it("marks each attention block with a left border in the warn colour", async () => {
+  open([goal], [one], [item("a", [{ kind: "task", id: "T1", label: "First task" }])])
+
+  const block = await waitFor(() => {
+    const found = blockAfter(taskRow("First task"))
+    if (!found) throw new Error("no block yet")
+    return found
+  })
+  expect(block.classList).toContain("border-l-2")
+  expect(block.classList).toContain("border-status-warn")
+})
+
 it("shows a block below a task whose session an item names", async () => {
   const session = aSession({ id: "S1", goal_id: "G1", task_id: "T2" })
   open([goal], [one, two], [item("s", [{ kind: "session", id: "S1", label: "agent" }])], {
