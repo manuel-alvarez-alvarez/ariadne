@@ -440,7 +440,7 @@ function GoalGroup({
 function AttentionBlocks({ items }: { items: readonly AttentionItem[] | undefined }) {
   if (!items || items.length === 0) return null
   return (
-    <ul data-attention-blocks className="col-span-full min-w-0 pl-3">
+    <ul data-attention-blocks className="col-span-full min-w-0 border-l-2 border-status-warn pl-3">
       {items.map((item) => (
         <AttentionBlock key={`${item.host}\n${item.id}`} item={item} expanded />
       ))}
