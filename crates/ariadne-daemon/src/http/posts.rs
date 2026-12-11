@@ -16,7 +16,7 @@ use axum::http::HeaderMap;
 use ariadne_api::messages::{
     PostArrival, PostReceiptDto, PostToSessionRequest, PostWait, RemotePostRequest, SourcePostDto,
 };
-use ariadne_core::{AttentionReason, Seat};
+use ariadne_core::Seat;
 use ariadne_store::{AgentSession, SessionFilter, SourceTaskReference, Task};
 
 use super::AppState;
@@ -306,8 +306,9 @@ async fn deliver(
 }
 
 /// When a post to `recipient` arrives: an open question or a pending
-/// permission holds its turn open until someone answers, a turn under way
-/// holds the post until it ends, and a recipient between turns takes it now.
+/// permission holds its turn open until someone answers, a turn under way or
+/// owed, such as the startup prompt, holds the post until it ends, and a
+/// recipient between turns takes it now.
 async fn receipt(state: &AppState, recipient: &AgentSession) -> PostReceiptDto {
     let acp = &state.launcher.acp;
     let (arrives, waits_on, note) = if !acp.open_questions(&recipient.id).await.is_empty() {
@@ -318,9 +319,7 @@ async fn receipt(state: &AppState, recipient: &AgentSession) -> PostReceiptDto {
              The post arrives once, after that answer and the end of the turn. \
              Do not post it again.",
         )
-    } else if recipient.attention_reason.as_deref()
-        == Some(AttentionReason::WaitingPermission.as_str())
-    {
+    } else if acp.permission_pending(&recipient.id) {
         (
             PostArrival::AfterTurn,
             Some(PostWait::Permission),
@@ -328,7 +327,7 @@ async fn receipt(state: &AppState, recipient: &AgentSession) -> PostReceiptDto {
              The post arrives once, after that answer and the end of the turn. \
              Do not post it again.",
         )
-    } else if acp.in_turn(&recipient.id).await.unwrap_or(false) {
+    } else if acp.owes_turn(&recipient.id).await.unwrap_or(false) {
         (
             PostArrival::AfterTurn,
             None,

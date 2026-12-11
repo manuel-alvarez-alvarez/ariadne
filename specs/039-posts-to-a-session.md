@@ -110,7 +110,7 @@ the user across hosts, and the session rules, prompts and skills.
 21. The daemon that queues a post answers a receipt (`PostReceiptDto`),
     read off the recipient just before the post is queued. `arrives` is
     `now` for a recipient between turns and `after_turn` for one in a
-    turn. `waits_on` names what holds that turn open until someone answers
+    turn or one that owes a turn, such as its startup prompt. `waits_on` names what holds that turn open until someone answers
     it: `question` for an open question of the recipient to the user,
     `permission` for a permission request that waits for an answer. `note`
     says the same in one sentence, and for a post that waits it tells the
