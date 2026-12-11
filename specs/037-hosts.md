@@ -893,7 +893,9 @@ picker, the Hosts screen and one stream per host — is spec
 ### Load and hold
 
 112. Each daemon samples its own machine at each `host_check`, off the async
-     runtime. `HostStatsDto` is `sampled_at` (RFC 3339), `cpu_percent`,
+     runtime. `HostStatsDto` is `sampled_at` (RFC 3339), `cpu_percent` (the
+     CPU use since the previous sample; the first sample measures from a
+     reading taken at least 200 ms before it, never from boot),
      `load_per_core` (the 1-minute load divided by `cores`), `cores` (logical),
      `memory_used_percent` (`100 × (total − available) / total`),
      `memory_total_bytes`, `memory_available_bytes`, `swap_used_bytes`, and

@@ -218,19 +218,34 @@ fn pressure(
 pub(crate) struct Sampler {
     system: Option<sysinfo::System>,
     root: PathBuf,
+    /// When the baseline CPU reading was taken, until the first sample.
+    baseline: Option<std::time::Instant>,
 }
 
 impl Sampler {
     /// A sampler of this machine, with the disk of the volume of `root`.
+    /// It reads the CPU counters once as the baseline of the first sample,
+    /// so that sample is not the average since boot.
     pub(crate) fn new(root: &Path) -> Self {
+        let mut system = sysinfo::System::new().ok();
+        if let Some(system) = system.as_mut() {
+            system.refresh_cpu_usage();
+        }
         Self {
-            system: sysinfo::System::new().ok(),
+            system,
             root: root.to_path_buf(),
+            baseline: Some(std::time::Instant::now()),
         }
     }
 
-    /// One sample. It blocks: run it off the async runtime.
+    /// One sample. It blocks: run it off the async runtime. The first one
+    /// waits until the baseline is sysinfo's minimum CPU interval old.
     pub(crate) fn sample(&mut self) -> HostStatsDto {
+        if let Some(baseline) = self.baseline.take() {
+            std::thread::sleep(
+                sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.saturating_sub(baseline.elapsed()),
+            );
+        }
         let (cpu_percent, cpus, memory_total, memory_available, swap_used) =
             match self.system.as_mut() {
                 Some(system) => {
