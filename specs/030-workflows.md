@@ -83,8 +83,9 @@ workflow develop-review-merge
    once — a column that lists more than one lets planning staff it on any
    rank it named. `ranks:` with no word, or a word that repeats another in
    the same list or that names none of the four, is refused naming the
-   line. `session: <column id>` names an earlier column whose session this
-   column runs in. The id must name a column above this one, and that
+   line. `session: <column id>` names the earlier column whose session this
+   column is meant to run in. The key records that intent and changes no
+   execution yet; the staffing rules come with a later task. The id must name a column above this one, and that
    column has no `session:` key of its own. A column with `session:` has no
    `ranks:`, in either order. A breach is refused naming the line of the
    second key. `gate: <word>` names one of `committed`, `pushed`, `merged`,

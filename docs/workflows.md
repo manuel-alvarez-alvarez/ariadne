@@ -49,8 +49,9 @@ workflow develop-review-merge
      in the list, or a word none of the four answers to is refused. `rank:`
      (singular) is not a stand-in for it — it is read as a plain
      description line.
-   - `session: <column id>` names an earlier column whose session this
-     column runs in. That column must not have a `session:` key of its own,
+   - `session: <column id>` names the earlier column whose session this
+     column is meant to run in. The key records that intent only: it does
+     not change how a task runs yet. That column must not have a `session:` key of its own,
      and this column must not have `ranks:`.
    - `gate: <word>` names what the column checks before a task moves on:
      `committed`, `pushed`, `merged` or `request-merged`.

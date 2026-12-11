@@ -12,7 +12,7 @@ function StepBadge({ kind, value }: { kind: "rank" | "session" | "gate"; value: 
     kind === "rank"
       ? "A model capability this column may be staffed on."
       : kind === "session"
-        ? "The earlier column whose session this column runs in."
+        ? "The earlier column whose session this column is meant to run in. It changes no run yet."
         : "The work state required before this column completes."
   const label =
     kind === "gate" ? `Gate: ${value}` : kind === "session" ? `Session: ${value}` : value
