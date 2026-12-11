@@ -213,26 +213,60 @@ fn pressure(
     }
 }
 
-/// What samples this machine: a [`sysinfo::System`] kept from one sample to
-/// the next, since CPU use is the difference between two of them.
+/// The CPU counters of a machine. Each read gives the CPU use since the
+/// read before it, or since boot for the first read.
+pub(crate) trait CpuCounters: Send {
+    /// Read the counters again.
+    fn read(&mut self);
+    /// The CPU use in percent between the last two reads.
+    fn percent(&self) -> f64;
+    /// The logical cores the counters cover, or 0 where unknown.
+    fn cores(&self) -> usize;
+}
+
+impl CpuCounters for sysinfo::System {
+    fn read(&mut self) {
+        self.refresh_cpu_usage();
+    }
+
+    fn percent(&self) -> f64 {
+        f64::from(self.global_cpu_usage())
+    }
+
+    fn cores(&self) -> usize {
+        self.cpus().len()
+    }
+}
+
+/// What samples this machine: CPU counters kept from one sample to the
+/// next, since CPU use is the difference between two reads of them.
 pub(crate) struct Sampler {
+    cpu: Option<Box<dyn CpuCounters>>,
     system: Option<sysinfo::System>,
     root: PathBuf,
-    /// When the baseline CPU reading was taken, until the first sample.
+    /// When the baseline CPU read was taken, until the first sample.
     baseline: Option<std::time::Instant>,
 }
 
 impl Sampler {
     /// A sampler of this machine, with the disk of the volume of `root`.
-    /// It reads the CPU counters once as the baseline of the first sample,
-    /// so that sample is not the average since boot.
     pub(crate) fn new(root: &Path) -> Self {
-        let mut system = sysinfo::System::new().ok();
-        if let Some(system) = system.as_mut() {
-            system.refresh_cpu_usage();
+        let cpu = sysinfo::System::new()
+            .ok()
+            .map(|system| Box::new(system) as Box<dyn CpuCounters>);
+        Self::with_cpu(root, cpu)
+    }
+
+    /// A sampler that reads `cpu`. It reads the counters once as the
+    /// baseline of the first sample, so that sample is not the use since
+    /// boot.
+    fn with_cpu(root: &Path, mut cpu: Option<Box<dyn CpuCounters>>) -> Self {
+        if let Some(cpu) = cpu.as_mut() {
+            cpu.read();
         }
         Self {
-            system,
+            cpu,
+            system: sysinfo::System::new().ok(),
             root: root.to_path_buf(),
             baseline: Some(std::time::Instant::now()),
         }
@@ -246,21 +280,24 @@ impl Sampler {
                 sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.saturating_sub(baseline.elapsed()),
             );
         }
-        let (cpu_percent, cpus, memory_total, memory_available, swap_used) =
-            match self.system.as_mut() {
-                Some(system) => {
-                    system.refresh_cpu_usage();
-                    system.refresh_memory();
-                    (
-                        f64::from(system.global_cpu_usage()),
-                        system.cpus().len(),
-                        system.total_memory(),
-                        system.available_memory(),
-                        system.used_swap(),
-                    )
-                }
-                None => (0.0, 0, 0, 0, 0),
-            };
+        let (cpu_percent, cpus) = match self.cpu.as_mut() {
+            Some(cpu) => {
+                cpu.read();
+                (cpu.percent(), cpu.cores())
+            }
+            None => (0.0, 0),
+        };
+        let (memory_total, memory_available, swap_used) = match self.system.as_mut() {
+            Some(system) => {
+                system.refresh_memory();
+                (
+                    system.total_memory(),
+                    system.available_memory(),
+                    system.used_swap(),
+                )
+            }
+            None => (0, 0, 0),
+        };
         let cores = match cpus {
             0 => std::thread::available_parallelism().map_or(1, usize::from),
             cpus => cpus,
@@ -452,5 +489,46 @@ mod tests {
         assert!(sample.disk_total_bytes > 0);
         assert!(sample.disk_free_bytes <= sample.disk_total_bytes);
         assert!(chrono::DateTime::parse_from_rfc3339(&sample.sampled_at).is_ok());
+    }
+
+    /// Counters that give busy and idle ticks since boot, one pair a read.
+    struct Ticks {
+        reads: std::vec::IntoIter<(u64, u64)>,
+        last: (u64, u64),
+        percent: f64,
+    }
+
+    impl CpuCounters for Ticks {
+        fn read(&mut self) {
+            let (busy, idle) = self.reads.next().unwrap();
+            let (last_busy, last_idle) = self.last;
+            let total = (busy - last_busy) + (idle - last_idle);
+            self.percent = 100.0 * (busy - last_busy) as f64 / total as f64;
+            self.last = (busy, idle);
+        }
+
+        fn percent(&self) -> f64 {
+            self.percent
+        }
+
+        fn cores(&self) -> usize {
+            4
+        }
+    }
+
+    /// The first sample measures the CPU from the read at the start, not
+    /// from boot: 950 of 1000 ticks busy since boot, then 10 of 1000 busy.
+    #[test]
+    fn the_first_sample_measures_the_cpu_from_the_baseline_not_from_boot() {
+        let home = tempfile::tempdir().unwrap();
+        let ticks = Ticks {
+            reads: vec![(950, 50), (960, 1040)].into_iter(),
+            last: (0, 0),
+            percent: 0.0,
+        };
+        let mut sampler = Sampler::with_cpu(home.path(), Some(Box::new(ticks)));
+        let sample = sampler.sample();
+        assert_eq!(sample.cpu_percent, 1.0);
+        assert_eq!(sample.cores, 4);
     }
 }

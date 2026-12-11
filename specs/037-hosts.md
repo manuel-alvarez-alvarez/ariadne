@@ -1078,7 +1078,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rules 112 and 113: `host_load::the_health_and_the_local_host_carry_the_latest_sample_of_the_machine`
   and `host_load::a_daemon_with_no_sample_gives_null_stats_and_no_hold`.
   The sample itself: `host_load::tests::a_sample_reads_the_cores_the_memory_and_the_disk_of_the_home`
-  in `crates/ariadne-daemon/src/host_load.rs`.
+  in `crates/ariadne-daemon/src/host_load.rs`. The CPU baseline of the first sample:
+  `host_load::tests::the_first_sample_measures_the_cpu_from_the_baseline_not_from_boot`.
 - Rule 114: `host_load::the_settings_file_holds_the_limits_and_their_defaults`,
   `host_load::tests::swap_warns_only_over_1_gb`, and
   `host_load::tests::the_default_warn_levels_are_memory_85_cpu_80_disk_20_gb_and_swap_1_gb`
