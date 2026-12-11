@@ -3854,9 +3854,9 @@ content blocks that are not text.
   `::sends decline when the user dismisses the question`,
   `::shows a failed answer on the card and lets the user try again`).
 - The attention strip answers a one-field single-select form in place, and
-  opens the console for any other (rule 59)
+  shows the console's full form card for any other (rule 59)
   (`ui/src/features/goals/attention-forms.test.tsx::answers a form of one single-select question in place`,
-  `::opens the console of the session for a form it does not answer in place`).
+  `::shows the full form card for a form of several questions`).
 - A refused message keeps its text with Retry and Edit, and the newer draft
   (rule 22d)
   (`ui/src/features/sessions/console/composer.test.tsx::keeps a refused message with Retry, and Retry sends the same text without touching the draft`,
@@ -4108,9 +4108,9 @@ content blocks that are not text.
   (`ui/src/features/goals/attention-blocks.test.tsx::draws the content of a drawer row: summary, action, age, links, target and Dismiss`;
   `::keeps every link and button of a block in the tab order`).
 - A block of a form of one single-select question answers it with one button
-  for each choice, and a block of any other form links to the console
+  for each choice, and a block of any other form shows the console's form card
   (`ui/src/features/goals/attention-blocks.test.tsx::answers a form of one single-select question from its block with one button per choice`;
-  `::links a form of another shape to the console and draws no buttons`).
+  `::shows the form card of a form of another shape in its block`).
 - The blocks read only the shared list, also while its read is incomplete
   (`ui/src/features/goals/attention-blocks.test.tsx::shows blocks from the shared list while the read is incomplete`;
   `ui/src/features/goals/attention-incomplete.test.tsx::retains known items and their board badges while reporting an incomplete read`).
