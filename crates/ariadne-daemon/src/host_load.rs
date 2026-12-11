@@ -1,8 +1,8 @@
 //! The load of this daemon's own machine, and the hold it puts on new work
 //! (037).
 //!
-//! The daemon samples its machine at each host check: CPU, the 1-minute load
-//! per logical core, memory used from the available memory, swap used, and
+//! The daemon samples its machine at each host check: CPU use, the 1-minute
+//! load per logical core, memory used from the available memory, swap used, and
 //! the free and total space of the volume that holds the Ariadne home. Each
 //! metric gets a level against the global host limits. A metric at `hold`
 //! leaves it only after it stays below its hold level for the settle time,
@@ -282,11 +282,13 @@ mod tests {
 
     const GIB: u64 = crate::ai_permissions::hardware::GIB;
 
-    fn stats(memory: f64, load: f64, disk_free_gb: u64, swap_gb: u64) -> HostStatsDto {
+    /// A sample whose load per core is 5.0: the default levels do not check
+    /// the load, so it never moves a level.
+    fn stats(memory: f64, cpu: f64, disk_free_gb: u64, swap_gb: u64) -> HostStatsDto {
         HostStatsDto {
             sampled_at: "2026-11-29T10:00:00Z".into(),
-            cpu_percent: 99.0,
-            load_per_core: load,
+            cpu_percent: cpu,
+            load_per_core: 5.0,
             cores: 8,
             memory_used_percent: memory,
             memory_total_bytes: 16 * GIB,
@@ -307,12 +309,12 @@ mod tests {
         )
     }
 
-    /// The default warn levels: memory 85 %, load per core 2.0, disk free
-    /// under 20 GB and swap over 1 GB. CPU % has none, so 99 % is `ok`.
+    /// The default warn levels: memory 85 %, CPU 80 %, disk free under
+    /// 20 GB and swap over 1 GB. The load has none, so 5.0 per core is `ok`.
     #[test]
-    fn the_default_warn_levels_are_memory_85_load_2_disk_20_gb_and_swap_1_gb() {
+    fn the_default_warn_levels_are_memory_85_cpu_80_disk_20_gb_and_swap_1_gb() {
         use PressureLevel::{Ok, Warn};
-        let calm = levels(&stats(84.0, 1.99, 21, 0));
+        let calm = levels(&stats(84.0, 79.9, 21, 0));
         assert_eq!(
             [
                 calm.level,
@@ -324,7 +326,7 @@ mod tests {
             ],
             [Ok; 6]
         );
-        let warned = levels(&stats(85.0, 2.0, 19, 2));
+        let warned = levels(&stats(85.0, 80.0, 19, 2));
         assert_eq!(
             [
                 warned.level,
@@ -334,7 +336,7 @@ mod tests {
                 warned.swap,
                 warned.disk
             ],
-            [Warn, Ok, Warn, Warn, Warn, Warn]
+            [Warn, Warn, Ok, Warn, Warn, Warn]
         );
     }
 
@@ -342,32 +344,45 @@ mod tests {
     /// warns.
     #[test]
     fn swap_warns_only_over_1_gb() {
-        let mut at = stats(50.0, 0.5, 100, 1);
+        let mut at = stats(50.0, 30.0, 100, 1);
         assert_eq!(levels(&at).swap, PressureLevel::Ok);
         at.swap_used_bytes += 1;
         assert_eq!(levels(&at).swap, PressureLevel::Warn);
     }
 
-    /// The default hold levels: memory 95 %, load per core 3.0 and disk
-    /// free under 5 GB. Swap has no hold level, so 64 GB of it warns only.
+    /// The default hold levels: memory 95 %, CPU 90 % and disk free under
+    /// 5 GB. Swap has no hold level, so 64 GB of it warns only. The load has
+    /// no hold level, so 5.0 per core holds nothing.
     #[test]
-    fn the_default_hold_levels_are_memory_95_load_3_and_disk_5_gb() {
+    fn the_default_hold_levels_are_memory_95_cpu_90_and_disk_5_gb() {
         use PressureLevel::{Hold, Ok, Warn};
-        let memory = levels(&stats(95.0, 0.5, 100, 64));
+        let memory = levels(&stats(95.0, 30.0, 100, 64));
         assert_eq!(
-            (memory.level, memory.memory, memory.swap, memory.cpu),
-            (Hold, Hold, Warn, Ok)
+            (
+                memory.level,
+                memory.memory,
+                memory.swap,
+                memory.cpu,
+                memory.load
+            ),
+            (Hold, Hold, Warn, Ok, Ok)
         );
-        let load = levels(&stats(50.0, 3.0, 100, 0));
-        assert_eq!((load.level, load.load), (Hold, Hold));
-        let disk = levels(&stats(50.0, 0.5, 4, 0));
+        let cpu = levels(&stats(50.0, 90.0, 100, 0));
+        assert_eq!((cpu.level, cpu.cpu, cpu.load), (Hold, Hold, Ok));
+        assert_eq!(
+            cpu.held_reason(&stats(50.0, 93.4, 100, 0)).as_deref(),
+            Some("cpu 93 %")
+        );
+        let busy = levels(&stats(50.0, 89.9, 100, 0));
+        assert_eq!((busy.level, busy.cpu), (Warn, Warn));
+        let disk = levels(&stats(50.0, 30.0, 4, 0));
         assert_eq!((disk.level, disk.disk), (Hold, Hold));
         assert_eq!(
-            disk.held_reason(&stats(50.0, 0.5, 4, 0)).as_deref(),
+            disk.held_reason(&stats(50.0, 30.0, 4, 0)).as_deref(),
             Some("disk 4.0 GB free")
         );
         assert_eq!(
-            memory.held_reason(&stats(96.0, 0.5, 100, 64)).as_deref(),
+            memory.held_reason(&stats(96.0, 30.0, 100, 64)).as_deref(),
             Some("memory 96 %")
         );
     }
@@ -383,22 +398,22 @@ mod tests {
         let at = |secs: u64| start + Duration::from_secs(secs);
         let held = load.subscribe();
 
-        assert!(load.record(stats(95.0, 0.5, 100, 0), &limits, settle, at(0)));
+        assert!(load.record(stats(95.0, 30.0, 100, 0), &limits, settle, at(0)));
         assert_eq!(load.held_reason().as_deref(), Some("memory 95 %"));
         assert!(*held.borrow());
 
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(10));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(10));
         assert_eq!(load.latest().1.unwrap().memory, PressureLevel::Hold);
-        load.record(stats(95.0, 0.5, 100, 0), &limits, settle, at(50));
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(60));
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(119));
+        load.record(stats(95.0, 30.0, 100, 0), &limits, settle, at(50));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(60));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(119));
         assert_eq!(
             load.held_reason().as_deref(),
             Some("memory 70 %"),
             "the wait started again at 60 s"
         );
 
-        load.record(stats(70.0, 0.5, 100, 0), &limits, settle, at(120));
+        load.record(stats(70.0, 30.0, 100, 0), &limits, settle, at(120));
         let pressure = load.latest().1.unwrap();
         assert_eq!(
             (pressure.level, pressure.memory),

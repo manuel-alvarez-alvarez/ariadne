@@ -4881,10 +4881,10 @@ export interface components {
          */
         HostLimitsDto: {
             /**
-             * @description CPU use in %, at or over. No level by default.
+             * @description CPU use in %, at or over. Warn 80, hold 90.
              * @default {
-             *       "warn": null,
-             *       "hold": null
+             *       "warn": 80,
+             *       "hold": 90
              *     }
              */
             cpu_percent: components["schemas"]["HostLimitDto"];
@@ -4897,10 +4897,12 @@ export interface components {
              */
             disk_free_gb: components["schemas"]["HostLimitDto"];
             /**
-             * @description The 1-minute load per logical core, at or over. Warn 2.0, hold 3.0.
+             * @description The 1-minute load per logical core, at or over. No level by default:
+             *     the load also counts threads that wait on the disk, so it can be high
+             *     while the CPU is idle.
              * @default {
-             *       "warn": 2,
-             *       "hold": 3
+             *       "warn": null,
+             *       "hold": null
              *     }
              */
             load_per_core: components["schemas"]["HostLimitDto"];

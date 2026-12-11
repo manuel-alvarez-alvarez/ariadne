@@ -47,7 +47,7 @@ The daemon ranks the eligible hosts in this order:
 1. Fewer active tasks per core is better. An active task is a task that this
    daemon placed on the host and that has not ended.
 2. A host with pressure `ok` comes before a host with pressure `warn`.
-3. A lower load per core is better.
+3. A lower CPU use is better.
 4. The host name decides a tie.
 
 When no host is eligible, the daemon refuses the task. The message gives each

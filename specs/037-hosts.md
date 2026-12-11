@@ -1,7 +1,7 @@
 ---
 id: 037
 status: current
-updated: 2026-12-08
+updated: 2026-12-11
 areas: [api, daemon, client, cli, store, docs, ui]
 commits: []
 tests:
@@ -913,10 +913,14 @@ picker, the Hosts screen and one stream per host — is spec
      | Metric | Reaches a level when | Warn | Hold |
      | --- | --- | --- | --- |
      | `memory_percent` | at or over | 85 | 95 |
-     | `load_per_core` | at or over | 2.0 | 3.0 |
+     | `cpu_percent` | at or over | 80 | 90 |
+     | `load_per_core` | at or over | none | none |
      | `disk_free_gb` | under | 20 | 5 |
      | `swap_used_gb` | over | 1 | none |
-     | `cpu_percent` | at or over | none | none |
+
+     The load has no default level. On macOS it also counts threads that
+     wait on the disk, so a machine can show a high load while its CPU is
+     mostly idle.
 
      The daemon pushes the limits to each host in `PortableConfigDto.host_limits`
      with the other settings (rule 64). Every push sends the field, the
@@ -935,7 +939,7 @@ picker, the Hosts screen and one stream per host — is spec
      a host that is not `ready` and for a host that sends no stats. `held` is
      true while `pressure.level` is `hold`. `held_reason` names each metric at
      `hold` with its value, for example `memory 92 %` or
-     `memory 92 %, load 1.62 per core`, and is null while the host is not held.
+     `memory 92 %, cpu 93 %`, and is null while the host is not held.
      The row that says `ready` carries the answer that made it so, after the
      first probe, a recovery and a reconnect. A worker's wait reason on a
      far task is kept for the task, also where its status does not change.
@@ -1075,8 +1079,8 @@ picker, the Hosts screen and one stream per host — is spec
   in `crates/ariadne-daemon/src/host_load.rs`.
 - Rule 114: `host_load::the_settings_file_holds_the_limits_and_their_defaults`,
   `host_load::tests::swap_warns_only_over_1_gb`, and
-  `host_load::tests::the_default_warn_levels_are_memory_85_load_2_disk_20_gb_and_swap_1_gb`
-  and `::the_default_hold_levels_are_memory_95_load_3_and_disk_5_gb`.
+  `host_load::tests::the_default_warn_levels_are_memory_85_cpu_80_disk_20_gb_and_swap_1_gb`
+  and `::the_default_hold_levels_are_memory_95_cpu_90_and_disk_5_gb`.
   The push: `host_load::a_host_reports_its_stats_and_holds_on_the_pushed_limits`,
   `hosts::sync::tests::a_push_sends_the_default_host_limits` and
   `hosts::sync::tests::only_the_default_limits_are_sent_again_without_the_field`.
@@ -1194,8 +1198,8 @@ picker, the Hosts screen and one stream per host — is spec
      lists the models of its own catalog. A model written by hand that no catalog lists
      runs only on a pinned host. A host that does not answer these reads is not eligible.
 130. The eligible hosts rank in this order: the fewest active tasks per core; then pressure
-     `ok` before `warn`; then the lowest `load_per_core`; then the name. A host with no
-     `stats` counts as one core, with a load after every measured one, and a host with
+     `ok` before `warn`; then the lowest `cpu_percent`; then the name. A host with no
+     `stats` counts as one core, with a CPU use after every measured one, and a host with
      no `pressure` counts as `ok`.
 131. The active tasks of a host are the tasks that this daemon placed on that host, pinned
      or not, and that have not ended: `pending`, `ready` or `in_progress`. A task that
@@ -1387,8 +1391,8 @@ picker, the Hosts screen and one stream per host — is spec
 - Rule 130: `placement.rs::a_host_under_pressure_still_gets_a_task_with_fewer_per_core`,
   `crates/ariadne-daemon/src/http/placement.rs::a_host_that_warns_with_fewer_tasks_per_core_ranks_before_a_calm_one`,
   `::a_calm_host_ranks_before_a_warning_one_with_equal_tasks_per_core`,
-  `::the_fewest_active_tasks_per_core_rank_before_the_load`,
-  `::the_lowest_load_per_core_breaks_a_tie_and_then_the_name`.
+  `::the_fewest_active_tasks_per_core_rank_before_the_cpu_use`,
+  `::the_lowest_cpu_use_breaks_a_tie_and_then_the_name`.
 - Rule 131: `placement.rs::a_task_with_no_host_goes_to_the_host_with_the_fewest_active_tasks`.
 - Rule 132: `placement.rs::a_task_that_no_host_can_run_is_refused_with_each_reason`,
   `::a_refusal_names_the_host_whose_own_error_does_not`.
