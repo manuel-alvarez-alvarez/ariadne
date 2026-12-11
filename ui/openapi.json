@@ -16683,6 +16683,13 @@
             },
             "description": "The capability band the step allows: every `ModelRank` planning may\nstaff it on, unordered. Empty where the document named none."
           },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column whose agent works this one, where the document names one.\nSuch a column has no agent of its own."
+          },
           "skills": {
             "type": "array",
             "items": {
