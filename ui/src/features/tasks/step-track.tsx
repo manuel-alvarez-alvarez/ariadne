@@ -14,7 +14,7 @@
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import { useLocation, useSearchParams } from "react-router-dom"
 
-import type { TaskDto, WorkflowStepDto } from "@/api"
+import type { Host, TaskDto, WorkflowStepDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
 import { taskSessionPanelFrom } from "@/routes/paths"
@@ -55,7 +55,16 @@ export function stepDotsWidth(count: number): number {
   return shown * (DOT_REM + LINK_REM) + ELLIPSIS_REM
 }
 
-export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepDto[] }) {
+export function StepTrack({
+  task,
+  steps,
+  host,
+}: {
+  task: TaskDto
+  steps: WorkflowStepDto[]
+  /** The host the card's own panel link carries, which its session links share. */
+  host: Host
+}) {
   const current = steps.findIndex((step) => step.id === task.step)
   const folds = steps.length > FOLD_OVER
   const anchor = Math.max(current, 0)
@@ -99,7 +108,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
               <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                 <span className="font-medium">{step.title}</span>
                 {step.description ? <span>{step.description}</span> : null}
-                <AgentLines task={task} agent={agent} step={step} steps={steps} />
+                <AgentLines task={task} host={host} agent={agent} step={step} steps={steps} />
               </TooltipContent>
             </Tooltip>
             <span
@@ -134,6 +143,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
                     {step.description ? <span>{step.description}</span> : null}
                     <AgentLines
                       task={task}
+                      host={host}
                       agent={stepAgent(task, step)}
                       step={step}
                       steps={steps}
@@ -157,11 +167,13 @@ type TaskAgent = TaskDto["agents"][number]
 
 function AgentLines({
   task,
+  host,
   agent,
   step,
   steps,
 }: {
   task: TaskDto
+  host: Host
   agent: TaskAgent | undefined
   step: WorkflowStepDto
   steps: readonly WorkflowStepDto[]
@@ -180,7 +192,7 @@ function AgentLines({
       {agent.session_id ? (
         <SessionLink
           sessionId={agent.session_id}
-          to={taskSessionPanelFrom(pathname, search, task.id, agent.session_id, task.host)}
+          to={taskSessionPanelFrom(pathname, search, task.id, agent.session_id, host)}
         />
       ) : null}
     </>

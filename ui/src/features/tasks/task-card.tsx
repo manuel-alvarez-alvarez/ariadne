@@ -248,7 +248,7 @@ export function TaskCard({
         </div>
 
         <div className="mt-1.5 flex min-w-0 items-center text-xs text-muted-foreground">
-          <StepTrack task={task} steps={steps} />
+          <StepTrack task={task} steps={steps} host={host} />
         </div>
 
         {stackedOn(task).length > 0 && (

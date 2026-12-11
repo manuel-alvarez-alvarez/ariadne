@@ -203,7 +203,7 @@ export function TaskRow({
             STEP_DOTS,
           )}
         >
-          <StepTrack task={task} steps={steps} />
+          <StepTrack task={task} steps={steps} host={host} />
         </span>
         {/* Never cut: the column is as wide as the widest figure. */}
         <span data-column="tokens" className={TOKEN_CELL}>
