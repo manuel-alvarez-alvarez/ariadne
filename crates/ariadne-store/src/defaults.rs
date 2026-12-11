@@ -297,6 +297,7 @@ pub fn pr_operation_step(
         description: description.to_string(),
         skills: vec![skill.to_string()],
         ranks: vec![ModelRank::Balanced, ModelRank::Frontier],
+        session: None,
         gate: Some(StepGate::RequestMerged),
     }
 }

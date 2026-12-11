@@ -859,6 +859,7 @@ mod tests {
             description: String::new(),
             skills: "[]".into(),
             ranks: "[]".into(),
+            session: None,
             gate: None,
         }
     }

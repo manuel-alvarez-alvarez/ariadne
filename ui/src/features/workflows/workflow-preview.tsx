@@ -7,12 +7,15 @@ import { describeError } from "@/lib/format"
 
 import type { WorkflowParseResult } from "./use-workflow-parse"
 
-function StepBadge({ kind, value }: { kind: "rank" | "gate"; value: string }) {
+function StepBadge({ kind, value }: { kind: "rank" | "session" | "gate"; value: string }) {
   const meaning =
     kind === "rank"
       ? "A model capability this column may be staffed on."
-      : "The work state required before this column completes."
-  const label = kind === "gate" ? `Gate: ${value}` : value
+      : kind === "session"
+        ? "The earlier column whose session this column runs in."
+        : "The work state required before this column completes."
+  const label =
+    kind === "gate" ? `Gate: ${value}` : kind === "session" ? `Session: ${value}` : value
   return (
     <Tooltip>
       <TooltipTrigger render={<Badge variant="outline" />}>{label}</TooltipTrigger>
@@ -40,6 +43,7 @@ function WorkflowCard({ step }: { step: WorkflowStepDto }) {
         {step.ranks.map((rank) => (
           <StepBadge key={rank} kind="rank" value={rank} />
         ))}
+        {step.session ? <StepBadge kind="session" value={step.session} /> : null}
       </div>
     </article>
   )

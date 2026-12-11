@@ -76,7 +76,7 @@ dto! {
     }
 
     pub(crate) fn workflow_step_dto(s: WorkflowStep) -> WorkflowStepDto {
-        .. id, title, description, skills, ranks, gate
+        .. id, title, description, skills, ranks, session, gate
     }
 
     pub(crate) fn repository_dto(r: store::Repository) -> RepositoryDto {
@@ -466,6 +466,7 @@ pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError
     Ok(WorkflowStepDto {
         skills: serde_json::from_str(&s.skills).map_err(|_| invalid("skills"))?,
         ranks: serde_json::from_str(&s.ranks).map_err(|_| invalid("ranks"))?,
+        session: s.session,
         gate: s
             .gate
             .as_deref()
