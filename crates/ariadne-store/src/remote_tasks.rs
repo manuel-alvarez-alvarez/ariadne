@@ -61,7 +61,7 @@ pub enum RevokeOutcome {
     Changed,
 }
 
-const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, gate FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, gate FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
+const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gate FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, session, gate FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
 
 impl Store {
     /// The workflow saved on a goal-less task.
@@ -108,9 +108,9 @@ impl Store {
                 .await?;
         }
         for step in steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(&id).bind(step.ordinal).bind(step.id).bind(step.title).bind(step.description)
-                .bind(step.skills).bind(step.ranks).bind(step.gate).execute(&mut *tx).await?;
+                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gate).execute(&mut *tx).await?;
         }
         Self::staff_agents_in_tx(&mut tx, &id, &agents).await?;
         tx.commit().await?;
@@ -162,6 +162,7 @@ impl Store {
                         description: step.description,
                         skills: serde_json::to_string(&step.skills).expect("skills serialize"),
                         ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
+                        session: step.session,
                         gate: step.gate.map(|gate| gate.as_str().to_string()),
                     })
                     .collect()
@@ -366,9 +367,9 @@ impl Store {
                 .await?;
         }
         for step in new.steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(&new.id).bind(step.ordinal).bind(step.id).bind(step.title).bind(step.description)
-                .bind(step.skills).bind(step.ranks).bind(step.gate).execute(&mut *tx).await?;
+                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gate).execute(&mut *tx).await?;
         }
         Self::staff_agents_in_tx(&mut tx, &new.id, &new.agents).await?;
         if let Some(moved) = &new.moved {
@@ -425,9 +426,9 @@ impl Store {
                 .await?;
         }
         for step in &new.steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .bind(&new.id).bind(step.ordinal).bind(&step.id).bind(&step.title).bind(&step.description)
-                .bind(&step.skills).bind(&step.ranks).bind(&step.gate).execute(&mut *tx).await?;
+                .bind(&step.skills).bind(&step.ranks).bind(&step.session).bind(&step.gate).execute(&mut *tx).await?;
         }
         sqlx::query("DELETE FROM task_agents WHERE task_id = ?")
             .bind(&new.id)

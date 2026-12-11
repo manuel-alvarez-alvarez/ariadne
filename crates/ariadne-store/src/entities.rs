@@ -1003,5 +1003,7 @@ pub struct GoalStep {
     /// `ModelRank` planning may staff it on. `"[]"` where the document
     /// named none.
     pub ranks: String,
+    /// The earlier column whose session this column runs in, if any.
+    pub session: Option<String>,
     pub gate: Option<String>,
 }

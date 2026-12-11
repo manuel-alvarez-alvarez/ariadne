@@ -216,6 +216,72 @@ async fn the_parse_route_answers_the_steps_of_a_good_document_and_the_line_of_a_
     assert_eq!(err.error.details.unwrap()["line"], 1);
 }
 
+const SESSION_DOC: &str = "workflow shared\n  build[Build]\n    Do the work.\n    skills: coding\n  check[Check]\n    Check the work.\n    session: build\n";
+
+#[tokio::test]
+async fn a_session_key_reaches_the_parse_route_the_catalog_and_the_goal_snapshot() {
+    let h = harness().await;
+
+    let parsed: ParsedWorkflowDto = h
+        .json(
+            post_json(
+                "/v1/workflows/parse",
+                serde_json::json!({"document": SESSION_DOC}),
+            ),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(parsed.steps[0].session, None);
+    assert_eq!(parsed.steps[1].session.as_deref(), Some("build"));
+
+    let created: WorkflowDto = h
+        .json(
+            post_json(
+                "/v1/workflows",
+                serde_json::json!({"name": "shared", "document": SESSION_DOC}),
+            ),
+            StatusCode::CREATED,
+        )
+        .await;
+    assert_eq!(created.steps[1].session.as_deref(), Some("build"));
+    let fetched: WorkflowDto = h.get("/v1/workflows/shared").await;
+    assert_eq!(fetched.steps[1].session.as_deref(), Some("build"));
+
+    let goal = goal_on(&h, "shared").await;
+    let goal: GoalDto = h.get(&format!("/v1/goals/{}", goal.id)).await;
+    assert_eq!(goal.steps[0].session, None);
+    assert_eq!(goal.steps[1].session.as_deref(), Some("build"));
+}
+
+#[tokio::test]
+async fn the_parse_route_refuses_each_bad_session_key_naming_its_line() {
+    let h = harness().await;
+    for (document, line) in [
+        ("workflow x\n  a[A]\n    session: b\n  b[B]\n", 3),
+        ("workflow x\n  a[A]\n    session: a\n", 3),
+        (
+            "workflow x\n  a[A]\n  b[B]\n    session: a\n  c[C]\n    session: b\n",
+            6,
+        ),
+        (
+            "workflow x\n  a[A]\n  b[B]\n    ranks: fast\n    session: a\n",
+            5,
+        ),
+    ] {
+        let err = h
+            .error(
+                post_json(
+                    "/v1/workflows/parse",
+                    serde_json::json!({"document": document}),
+                ),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        assert_eq!(err.error.code, "workflow_invalid", "{document}");
+        assert_eq!(err.error.details.unwrap()["line"], line, "{document}");
+    }
+}
+
 /// The catalog holds no workflow for a pull request operation (029, 032):
 /// neither name is listed, read or taken by a new workflow, and no ordinary
 /// goal or repository default can name either.

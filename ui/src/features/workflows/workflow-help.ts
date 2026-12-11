@@ -1,6 +1,6 @@
 /**
  * The autocomplete and hover-help logic for the workflow document: a column's
- * key line (`skills:`, `ranks:`, `gate:`), a rank or gate value, and a skill
+ * key line (`skills:`, `ranks:`, `session:`, `gate:`), a rank or gate value, and a skill
  * name. Kept pure and independent of CodeMirror so each rule is a function on
  * plain text, provable without a browser; `workflow-help-extensions.ts` is
  * the thin adapter that wires these into the editor.
@@ -28,7 +28,7 @@ interface WorkflowHoverMatch {
   text: string
 }
 
-const KEYS = ["skills", "ranks", "gate"] as const
+const KEYS = ["skills", "ranks", "session", "gate"] as const
 const RANK_VALUES = ["fast", "balanced", "frontier", "local"] as const
 const GATE_VALUES = ["committed", "pushed", "merged", "request-merged"] as const
 
@@ -39,6 +39,8 @@ const KEY_HELP: Record<(typeof KEYS)[number], string> = {
   skills: "Names the skills this column's agent loads, comma-separated, from the skill catalog.",
   ranks:
     "Names the capability band for this column: fast, balanced, frontier and local, comma-separated and unordered.",
+  session:
+    "Names the earlier column whose session this column is meant to run in. It records the intent and changes no run yet. That column has no session: key of its own, and this column has no ranks: key.",
   gate: "Names the work state required before this column completes: committed, pushed, merged or request-merged.",
 }
 
@@ -168,7 +170,7 @@ export function workflowHoverAt(
 ): WorkflowHoverMatch | null {
   if (firstLine) return null
 
-  const keyMatch = /^(\s*)(skills|ranks|gate):/.exec(lineText)
+  const keyMatch = /^(\s*)(skills|ranks|session|gate):/.exec(lineText)
   if (keyMatch) {
     const indent = keyMatch[1] ?? ""
     const key = (keyMatch[2] ?? "") as (typeof KEYS)[number]

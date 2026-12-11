@@ -1,7 +1,7 @@
 ---
 id: workflows
 status: current
-updated: 2026-12-05
+updated: 2026-12-11
 areas: [core, store, api, daemon, prompts, cli]
 commits: []
 tests:
@@ -83,10 +83,15 @@ workflow develop-review-merge
    once — a column that lists more than one lets planning staff it on any
    rank it named. `ranks:` with no word, or a word that repeats another in
    the same list or that names none of the four, is refused naming the
-   line. `gate: <word>` names one of `committed`, `pushed`, `merged`,
+   line. `session: <column id>` names the earlier column whose session this
+   column is meant to run in. The key records that intent and changes no
+   execution yet; the staffing rules come with a later task. The id must name a column above this one, and that
+   column has no `session:` key of its own. A column with `session:` has no
+   `ranks:`, in either order. A breach is refused naming the line of the
+   second key. `gate: <word>` names one of `committed`, `pushed`, `merged`,
    `request-merged`. Each key appears at most once per column. Every other
    body line is a description line. The description joins its lines with
-   one space. Skills, ranks, gate and description are all optional; `rank:`
+   one space. Skills, ranks, session, gate and description are all optional; `rank:`
    (singular) is not read as a compatibility alias for `ranks:` and falls
    through to a description line instead. A column's description names
    what its agent does, in one line; what its skill says is the skill
@@ -100,7 +105,8 @@ workflow develop-review-merge
 steps: Vec<WorkflowStep> }`, each step carrying its `id`, `title`,
 `description`, `skills`, its capability band `ranks`
 (`Vec<ariadne_core::models::ModelRank>`, empty where the document named
-none) and an optional `gate` (`ariadne_core::workflow::StepGate`). The
+none), an optional `session` (the id of the earlier column it runs in) and
+an optional `gate` (`ariadne_core::workflow::StepGate`). The
 document spells a gate's fourth word with a hyphen, `request-merged`, like
 every other kebab-case word in it; the wire spells the same gate
 `request_merged`, like every other wire enum (011).
@@ -321,7 +327,8 @@ every other kebab-case word in it; the wire spells the same gate
 8. The orchestrator briefing names the workflow and one line per column — its
    id, title, skills, capability band and gate — where it named the landing
    before (003 rule 1, `ORCHESTRATOR_BRIEFING`'s `{workflow}` and
-   `{columns}`).
+   `{columns}`). A column with a `session:` key ends its line with
+   `Session: <column id>.`
    Step sessions carry seat `agent`, share the task branch, and load their
    assigned skill documents. `TaskUsageDto { total, agents }` names each
    agent's column; `GoalUsageDto { total, orchestrator, agents }` splits the
@@ -496,6 +503,23 @@ every other kebab-case word in it; the wire spells the same gate
   `::an_unknown_gate_is_refused_naming_its_line`,
   `::a_document_with_no_column_is_refused`,
   `::blank_lines_and_indentation_are_ignored`).
+- A `session:` key names an earlier column. The parser refuses a value that
+  names no earlier column, a column with a `session:` key of its own, a
+  repeat of the key, and `ranks:` with `session:` in one column, each
+  naming its line
+  (`workflow.rs::a_session_key_names_an_earlier_column`,
+  `::a_session_key_that_names_no_earlier_column_is_refused_naming_its_line`,
+  `::a_session_key_naming_a_column_with_a_session_is_refused_naming_its_line`,
+  `::ranks_and_session_in_one_column_are_refused_in_either_order`,
+  `::a_repeated_session_key_is_refused_naming_its_line`,
+  `workflows.rs::the_parse_route_refuses_each_bad_session_key_naming_its_line`).
+- The `session` value reaches the workflow routes, the parse route, the
+  goal snapshot and the task snapshot
+  (`workflows.rs::a_session_key_reaches_the_parse_route_the_catalog_and_the_goal_snapshot`,
+  `remote_tasks.rs::a_remote_task_keeps_the_session_key_of_its_columns`).
+- The orchestrator briefing line of a column with a session ends with
+  `Session: <column id>.`
+  (`prompts.rs::a_column_with_a_session_ends_its_briefing_line_with_the_session`).
 - A `ranks:` list's order makes no difference to the capability band it
   defines, and `rank:` is not read as a compatibility alias for it
   (`workflow.rs::rank_order_in_the_ranks_list_does_not_matter`,

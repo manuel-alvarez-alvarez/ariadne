@@ -1402,6 +1402,7 @@ mod tests {
             description: String::new(),
             skills: "[]".into(),
             ranks: "[]".into(),
+            session: None,
             gate: None,
         };
         let steps = [step(0, "develop"), step(1, "review"), step(2, "pr")];

@@ -272,6 +272,9 @@ fn column_lines(steps: &[GoalStep]) -> String {
             if !ranks.is_empty() {
                 line.push_str(&format!(" Ranks: {}.", ranks.join(", ")));
             }
+            if let Some(session) = &s.session {
+                line.push_str(&format!(" Session: {session}."));
+            }
             line
         })
         .collect::<Vec<_>>()
@@ -564,6 +567,7 @@ mod tests {
             description: format!("{title} the change."),
             skills: skills.into(),
             ranks: ranks.into(),
+            session: None,
             gate: None,
         }
     }
@@ -1012,6 +1016,25 @@ mod tests {
                 kind.as_str()
             );
         }
+    }
+
+    #[test]
+    fn a_column_with_a_session_ends_its_briefing_line_with_the_session() {
+        let mut shared = steps();
+        shared[1].session = Some("develop".into());
+        let briefing = orchestrator_briefing(
+            default(PromptKind::OrchestratorBriefing),
+            &goal(),
+            &[repo()],
+            &shared,
+        );
+        assert!(
+            briefing.contains(
+                "- review [Review]: Review the change. Skills: code-review. Ranks: frontier. Session: develop.\n"
+            ),
+            "{briefing}"
+        );
+        assert!(!briefing.contains("Ranks: balanced. Session"), "{briefing}");
     }
 
     /// The orchestrator is briefed with the goal's own workflow and every

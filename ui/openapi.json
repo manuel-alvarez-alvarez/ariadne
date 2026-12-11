@@ -16688,7 +16688,7 @@
               "string",
               "null"
             ],
-            "description": "The column whose agent works this one, where the document names one.\nSuch a column has no agent of its own."
+            "description": "The earlier column whose session this column runs in, where the\ndocument named one."
           },
           "skills": {
             "type": "array",

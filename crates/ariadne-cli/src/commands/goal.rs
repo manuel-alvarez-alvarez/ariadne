@@ -984,6 +984,7 @@ mod tests {
                 description: String::new(),
                 skills: vec!["coding".into()],
                 ranks: vec![ModelRank::Balanced],
+                session: None,
                 gate: Some(StepGate::Committed),
             },
             WorkflowStepDto {
@@ -992,6 +993,7 @@ mod tests {
                 description: String::new(),
                 skills: vec!["code-review".into()],
                 ranks: vec![ModelRank::Balanced, ModelRank::Frontier],
+                session: None,
                 gate: None,
             },
         ];

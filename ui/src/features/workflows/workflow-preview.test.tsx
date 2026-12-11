@@ -70,6 +70,20 @@ describe("the workflow preview", () => {
     expect(within(card).getByText("frontier")).toBeDefined()
   })
 
+  it("shows the session a step runs in as a badge", async () => {
+    const { workflow, steps } = twoSteps()
+    const review = { ...steps[1], ranks: [], session: "develop" }
+    daemonFetch.mockImplementation(async () =>
+      jsonResponse({ name: workflow.name, steps: [steps[0], review] }),
+    )
+    renderScreen(<Preview document={workflow.document} />)
+
+    const heading = await screen.findByRole("heading", { name: "Review" })
+    const card = heading.closest("article")
+    if (!card) throw new Error("expected the step to render as a card")
+    expect(within(card).getByText("Session: develop")).toBeDefined()
+  })
+
   it("shows a step's gate as a chip on its connector, and none where a step has no gate", async () => {
     const { workflow, steps } = twoSteps()
     daemonFetch.mockImplementation(async () => jsonResponse({ name: workflow.name, steps }))

@@ -7285,8 +7285,8 @@ export interface components {
              */
             ranks: components["schemas"]["ModelRank"][];
             /**
-             * @description The column whose agent works this one, where the document names one.
-             *     Such a column has no agent of its own.
+             * @description The earlier column whose session this column runs in, where the
+             *     document named one.
              */
             session?: string | null;
             /** @description The skills an agent on this step loads. */
