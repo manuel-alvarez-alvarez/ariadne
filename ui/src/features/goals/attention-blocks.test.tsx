@@ -276,19 +276,16 @@ it("answers a form of one single-select question from its block with one button 
 
   const form = await screen.findByRole("region", { name: "Agent question" })
   expect(within(form).getByText("Which database should I use?")).toBeTruthy()
-  expect(
-    within(form)
-      .getAllByRole("button")
-      .map((button) => button.textContent),
-  ).toEqual(["Postgres", "MySQL"])
-  fireEvent.click(within(form).getByRole("button", { name: "Postgres" }))
+  expect(within(form).getByRole("button", { name: /Postgres/ })).toBeTruthy()
+  expect(within(form).getByRole("button", { name: /MySQL/ })).toBeTruthy()
+  fireEvent.click(within(form).getByRole("button", { name: /Postgres/ }))
   await waitFor(() => expect(seen.some((request) => request.method === "POST")).toBe(true))
   const answer = seen.find((request) => request.method === "POST")
   expect(answer?.url.pathname).toBe("/v1/sessions/S1/questions/Q1/answer")
   expect(JSON.parse(answer?.body ?? "{}")).toEqual({ action: "accept", content: { db: "pg" } })
 })
 
-it("links a form of another shape to the console and draws no buttons", async () => {
+it("shows the form card of a form of another shape in its block", async () => {
   open([goal], [one], [ASK], {
     sessions: [aSession({ id: "S1", goal_id: "G1", task_id: "T1" })],
     answers: QUESTION({
@@ -310,7 +307,7 @@ it("links a form of another shape to the console and draws no buttons", async ()
       .getByRole("link", { name: /Summary of question:Q1/ })
       .getAttribute("href"),
   ).toContain("session=S1")
-  expect(screen.queryByRole("region", { name: "Agent question" })).toBeNull()
+  within(block).getByRole("region", { name: "Question form" })
 })
 
 it("keeps a standalone row's task dialog open when an attention block appears", async () => {

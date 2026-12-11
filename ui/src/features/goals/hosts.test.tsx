@@ -435,9 +435,11 @@ it("shows a question a remote host's stream delivers, and answers it on that hos
   const card = await screen.findByRole("region", { name: "Agent question" })
   const row = card.closest("li") as HTMLElement
   expect(within(row).getByTitle("Host").textContent).toBe("box")
-  fireEvent.click(within(card).getByRole("button", { name: "Postgres" }))
+  fireEvent.click(within(card).getByRole("button", { name: /Postgres/ }))
 
-  await waitFor(() => expect(within(card).getByRole("status").textContent).toBe("Answer sent."))
+  await waitFor(() =>
+    expect(seen.some((request) => request.url.pathname.endsWith("/answer"))).toBe(true),
+  )
   const answer = seen.find((request) => request.url.pathname.endsWith("/answer"))
   expect(answer?.origin).toBe("http://box.test:7676")
   expect(answer?.method).toBe("POST")

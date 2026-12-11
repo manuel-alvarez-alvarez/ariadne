@@ -365,6 +365,7 @@ the host first; below, the host is left out of each key for brevity:
 ["tasks",        "detail", id, "transitions" | "diff"]
 ["sessions",     "list", filters]   ["sessions", "detail", id]
 ["sessions",     "detail", id, "questions"]
+["sessions",     "detail", id, "questions", { stamp }]
 ["sessions",     "detail", id, "pending-permission", { stamp }]
 ["sessions",     "detail", id, "permission-answer"]  (a mutation key)
 ["sessions",     "detail", id, "trajectory-item", itemId, { rev, raw }]
@@ -702,7 +703,10 @@ The parts in `console/` are:
   tool (an ACP form elicitation), in the message of each open question.
   `form-questions.ts` reads its schema, lists the open questions with
   `GET /v1/sessions/{id}/questions`, and posts to
-  `POST /v1/sessions/{id}/questions/{question_id}/answer`.
+  `POST /v1/sessions/{id}/questions/{question_id}/answer`. An attention block
+  draws the same `FormCard` for each open question of any form shape, and
+  reads the list under the `{ stamp }` key, which moves with the host's
+  attention list.
 
 A prompt and a permission pick both post `{"text"}` to
 `POST /v1/sessions/{id}/console/input`. A cancel posts
