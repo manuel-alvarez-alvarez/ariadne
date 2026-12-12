@@ -27,10 +27,9 @@
  * say so instead of pretending.
  */
 
-import { CheckIcon, CopyIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EllipsisIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
-import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -40,7 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { type CopyEntry, copyText } from "@/lib/clipboard"
+import { copyText, type MenuEntry } from "@/lib/clipboard"
 import { cn, middleTruncate } from "@/lib/format"
 
 /** How long "Copied" stays up before the tooltip goes back to naming the button. */
@@ -127,13 +126,12 @@ export function CopyableIdMenu({
   display,
   truncate,
   face,
-  label = "id",
   wrap,
   entries,
   className,
 }: ValueProps & {
   /** What the menu offers, in order; declared by the call site. */
-  entries: CopyEntry[]
+  entries: MenuEntry[]
 }) {
   return (
     <Value
@@ -144,7 +142,7 @@ export function CopyableIdMenu({
       wrap={wrap}
       className={className}
     >
-      <CopyMenu label={label} entries={entries} />
+      <CopyMenu entries={entries} />
     </Value>
   )
 }
@@ -276,42 +274,29 @@ function CopyButton({
   )
 }
 
-function CopyMenu({ label, entries }: { label: string; entries: CopyEntry[] }) {
+function CopyMenu({ entries }: { entries: MenuEntry[] }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`Copy ${label}`}
-            className={TRIGGER_CLASS}
-          />
+          <Button variant="ghost" size="icon-xs" aria-label="Actions" className={TRIGGER_CLASS} />
         }
       >
-        <CopyIcon />
+        <EllipsisIcon />
       </DropdownMenuTrigger>
       {/* Sized to its entries rather than to the button that opened it, which
           is 20 pixels wide. */}
       <DropdownMenuContent align="start" className="w-auto min-w-44">
         {entries.map((entry) => (
-          <DropdownMenuItem key={entry.label} onClick={() => void copyEntry(entry)}>
+          <DropdownMenuItem
+            key={entry.label}
+            disabled={entry.disabled}
+            onClick={() => void entry.run()}
+          >
             {entry.label}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )
-}
-
-/**
- * The toast quotes the text: it is the only thing left that can say what
- * landed. Exported for the command palette, whose copy actions are the same
- * gesture with the menu left out — what was copied is named nowhere else there
- * either.
- */
-export async function copyEntry(entry: CopyEntry) {
-  const ok = await copyText(entry.text)
-  if (ok) toast.success("Copied", { description: entry.text })
-  else toast.error("Could not copy", { description: entry.text })
 }

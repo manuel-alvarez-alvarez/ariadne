@@ -38,7 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { When, WhenDetail } from "@/components/when"
 import { ModelPin } from "@/features/models/model-pin"
-import { sessionCopyEntries } from "@/lib/clipboard"
+import { sessionMenuEntries } from "@/lib/clipboard"
 import { cn, shortId } from "@/lib/format"
 
 import { type SessionListFilters, sessionsQueryOptions } from "./queries"
@@ -48,6 +48,7 @@ import {
   seatLabel,
   shownAttention,
 } from "./session-display"
+import { useWebConsole } from "./web-console"
 
 /**
  * The rows in the order the table shows them: whatever moved last, first.
@@ -229,6 +230,7 @@ function SessionRow({
   onSelect: () => void
 }) {
   const attention = shownAttention(session)
+  const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
   return (
     <TableRow
       className="cursor-pointer"
@@ -260,7 +262,7 @@ function SessionRow({
             value={session.id}
             display={shortId}
             label="session id"
-            entries={sessionCopyEntries(session.id, host)}
+            entries={sessionMenuEntries(session.id, host, webConsole)}
             className="text-xs"
           />
         </span>

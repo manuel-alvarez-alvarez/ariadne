@@ -61,11 +61,8 @@ type ToastOptions = { description: string; action: { label: string; onClick: () 
 const toasted = vi.hoisted(() => vi.fn<(title: string, options?: ToastOptions) => void>())
 vi.mock("sonner", () => ({ toast: { success: toasted, error: vi.fn(), dismiss: vi.fn() } }))
 
-const copied = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/clipboard", async (original) => ({
-  ...(await original<typeof import("@/lib/clipboard")>()),
-  copyText: copied,
-}))
+const opened = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: opened }))
 
 /** What every list the board and its strip read answers when it has nothing. */
 const EMPTY = {
@@ -332,7 +329,7 @@ it("names no host in the goal panel with only local listed", async () => {
   expect(screen.queryAllByTitle("Host")).toHaveLength(0)
 })
 
-it("copies the attach command of a goal of a named host with its host", async () => {
+it("opens the console of a goal of a named host with its host", async () => {
   const user = userEvent.setup({ delay: null })
   stubEventSource()
   stubDaemons({ box: { ...EMPTY, [`/v1/goals/${THEIRS.id}`]: THEIRS } })
@@ -344,11 +341,11 @@ it("copies the attach command of a goal of a named host with its host", async ()
   )
 
   await screen.findByRole("heading", { name: THEIRS.title })
-  await user.click(screen.getByRole("button", { name: "Copy goal id" }))
-  await user.click(await screen.findByRole("menuitem", { name: "Copy attach command" }))
+  await user.click(screen.getByRole("button", { name: "Actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Open console" }))
 
-  await waitFor(() => expect(copied).toHaveBeenCalled())
-  expect(copied.mock.calls[0]?.[0]).toBe(`ariadne attach ${THEIRS.id} --host box`)
+  await waitFor(() => expect(opened).toHaveBeenCalled())
+  expect(opened).toHaveBeenCalledWith("open_console", { id: THEIRS.id, host: "box" })
 })
 
 it("opens a goal's panel on the host its link names", async () => {

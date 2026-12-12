@@ -39,12 +39,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { When } from "@/components/when"
 import { ModelPin } from "@/features/models/model-pin"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
+import { useWebConsole } from "@/features/sessions/web-console"
 import { taskListQueryOptions } from "@/features/tasks/queries"
 import { stepTitle } from "@/features/tasks/steps"
 import { CreateTaskDialog } from "@/features/tasks/task-form-dialog"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { goalCopyEntries } from "@/lib/clipboard"
+import { goalMenuEntries } from "@/lib/clipboard"
 import { folderName } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, taskPanelFrom, usePanelSessionNavigation } from "@/routes/paths"
@@ -165,6 +166,7 @@ function GoalView({
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const [newTaskOpen, setNewTaskOpen] = useState(false)
+  const webConsole = useWebConsole({ kind: "goal", id: goal.id }, host)
   const tab = TABS.find((value) => value === search.get("tab")) ?? DEFAULT_TAB
   // The two counted tabs, on the very keys their own tabs read, so the numbers
   // cost nothing beyond the first tab that is opened — and stay live with it,
@@ -217,7 +219,7 @@ function GoalView({
           <CopyableIdMenu
             value={goal.id}
             label="goal id"
-            entries={goalCopyEntries(goal.id, host)}
+            entries={goalMenuEntries(goal.id, host, webConsole)}
           />
         }
         stamps={

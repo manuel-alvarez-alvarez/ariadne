@@ -68,7 +68,7 @@ import { PullRequestLink } from "@/features/pull-requests/pull-request-link"
 import { taskQueryOptions } from "@/features/tasks/queries"
 import { useSourceHost } from "@/features/tasks/source-host"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { sessionCopyEntries } from "@/lib/clipboard"
+import { sessionMenuEntries } from "@/lib/clipboard"
 import { cn, SEAT_LABELS } from "@/lib/format"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionTo, useTaskPanelTo, useTerminalFocusRequest } from "@/routes/paths"
@@ -85,6 +85,7 @@ import {
 } from "./session-display"
 import { modeName } from "./trajectory/status-slot"
 import { TrajectoryConsole } from "./trajectory/trajectory-console"
+import { useWebConsole } from "./web-console"
 
 /**
  * The session panel's own header: the breadcrumb back to whichever goal or
@@ -111,6 +112,7 @@ export function SessionPanelHeader({
   /** Where to go once a switch creates a successor session. */
   onSwitched?: (session: SessionDto) => void
 }) {
+  const webConsole = useWebConsole({ kind: "session", id: session.id }, host)
   const task = useQuery({
     ...taskQueryOptions(host, session.task_id ?? ""),
     enabled: Boolean(session.task_id),
@@ -154,7 +156,7 @@ export function SessionPanelHeader({
         <CopyableIdMenu
           value={session.id}
           label="session id"
-          entries={sessionCopyEntries(session.id, host)}
+          entries={sessionMenuEntries(session.id, host, webConsole)}
         />
       }
       stamps={
