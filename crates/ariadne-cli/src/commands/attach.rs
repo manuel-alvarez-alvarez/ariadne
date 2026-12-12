@@ -172,15 +172,45 @@ async fn attach_session(client: &Client, session: SessionDto) -> Result<()> {
     attach_to(client, &session).await
 }
 
+/// The column whose agent runs `step`: the column itself, or, where the
+/// workflow has it run in an earlier column's session, that column's owner.
+pub(crate) fn session_owner<'a>(
+    steps: &'a [ariadne_api::workflows::WorkflowStepDto],
+    step: &'a str,
+) -> &'a str {
+    let mut current = step;
+    for _ in 0..=steps.len() {
+        match steps
+            .iter()
+            .find(|s| s.id == current)
+            .and_then(|s| s.session.as_deref())
+        {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    current
+}
+
 /// The session of one named workflow column of a stepped task, whether or
 /// not it is the current one — unlike [`resolve_live`], `--step` reaches a
 /// column idle between its turns, which carries a session but no live one.
 pub(crate) async fn resolve_step(client: &Client, task_id: &str, step: &str) -> Result<SessionDto> {
     let t: TaskDto = client.get_json(&format!("/v1/tasks/{task_id}")).await?;
+    let steps = match (&t.execution_context, &t.goal_id) {
+        (Some(context), _) => context.workflow.steps.clone(),
+        (None, Some(goal_id)) => client
+            .get_json::<ariadne_api::goals::GoalDto>(&format!("/v1/goals/{goal_id}"))
+            .await
+            .map(|g| g.steps)
+            .unwrap_or_default(),
+        (None, None) => t.steps.clone(),
+    };
+    let owner = session_owner(&steps, step);
     let agent = t
         .agents
         .iter()
-        .find(|a| a.step == step)
+        .find(|a| a.step == owner)
         .ok_or_else(|| anyhow::anyhow!("task {task_id} staffs no agent on column {step}"))?;
     let session_id = agent.session_id.as_deref().ok_or_else(|| {
         anyhow::anyhow!("no session recorded yet for column {step} of task {task_id}")
@@ -250,6 +280,29 @@ mod tests {
 
     use crate::commands::fixtures;
     use crate::commands::fixtures::session;
+
+    /// A column that runs in an earlier column's session resolves to that
+    /// column's agent, and a column with no `session` stays itself.
+    #[test]
+    fn a_shared_column_resolves_to_its_session_owner() {
+        let column = |id: &str, session: Option<&str>| ariadne_api::workflows::WorkflowStepDto {
+            id: id.into(),
+            title: id.into(),
+            description: String::new(),
+            skills: Vec::new(),
+            ranks: Vec::new(),
+            session: session.map(Into::into),
+            gate: None,
+        };
+        let steps = [
+            column("develop", None),
+            column("review", None),
+            column("merge", Some("develop")),
+        ];
+        assert_eq!(session_owner(&steps, "merge"), "develop");
+        assert_eq!(session_owner(&steps, "review"), "review");
+        assert_eq!(session_owner(&steps, "unknown"), "unknown");
+    }
 
     fn entry(id: &str, agent_id: &str) -> SessionEntryDto {
         SessionEntryDto {
