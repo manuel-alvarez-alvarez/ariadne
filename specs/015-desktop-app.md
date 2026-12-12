@@ -249,9 +249,15 @@ Out: the daemon endpoints themselves (012).
    `osascript`; Linux tries `$TERMINAL`, `x-terminal-emulator`,
    gnome-terminal, konsole, kitty, alacritty, then xterm; Windows tries `wt`,
    then `cmd /c start`. The choice is a pure function of the OS, the
-   environment and a probe for each binary. The command returns when a
-   terminal starts, and does not wait for it to close. When none starts, it
-   returns an error that names the terminals it tried. The capabilities file
+   environment and a probe for each binary. A terminal counts as started when
+   it is still running after 1.5 seconds or has exited with success; one that
+   exits with a failure in that time (no display, or `osascript` cannot reach
+   Terminal) hands over to the next. The command returns when a terminal
+   starts, and does not wait for it to close. When none starts, it returns an
+   error that names the terminals it tried, including `Terminal.app` on macOS.
+   For Windows `cmd`, the CLI path is one quoted word, so `&` and `^` in it
+   stay text; `cmd` is not tried for a path with `%` or `"`, and `wt` is not
+   tried for a path with `;`. The capabilities file
    grants it nothing extra, and the shell has no shell plugin.
 8. On Linux, the shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before the
    webview starts, unless the user already set it. WebKitGTK's DMA-BUF
@@ -4264,7 +4270,15 @@ content blocks that are not text.
   `::windows_tries_wt_then_cmd_start`); it returns without waiting for the
   terminal (`::returns_when_the_terminal_starts_without_waiting_for_it`); it
   names the terminals it tried when none starts
-  (`::names_every_terminal_it_tried_when_none_starts`); the capabilities file
+  (`::names_every_terminal_it_tried_when_none_starts`); a launched terminal
+  receives each argument whole, even from a path with spaces, `&`, `;` and
+  `$(` (`::a_launched_terminal_receives_each_argument_whole`); a terminal that
+  starts and then fails hands over to the next
+  (`::a_terminal_that_starts_but_fails_hands_over_to_the_next`); a failing
+  `osascript` returns an error naming Terminal.app
+  (`::an_osascript_that_fails_returns_an_error_naming_terminal_app`); the
+  Windows `cmd` path is quoted or dropped
+  (`::windows_quotes_the_cli_path_for_cmd_and_drops_unsafe_paths`); the capabilities file
   gains no permission and the shell no shell plugin
   (`::grants_no_shell_plugin_and_no_new_permission`).
   `release_update` keeps using the shared `installed_cli` in `cli.rs`.
