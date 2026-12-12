@@ -334,10 +334,14 @@ mod tests {
             let plan = plan(os, no_env, all, &tricky);
             assert!(!plan.launches.is_empty());
             for launch in plan.launches {
-                assert_eq!(
-                    tail(&launch, 5),
-                    ["/o p/ariadne", "attach", "a.b", "--host", "$h"]
-                );
+                // cmd starts in the CLI's directory and names the file alone.
+                let program = if launch.cwd.is_some() {
+                    assert_eq!(launch.cwd, Some(PathBuf::from("/o p")));
+                    "ariadne"
+                } else {
+                    "/o p/ariadne"
+                };
+                assert_eq!(tail(&launch, 5), [program, "attach", "a.b", "--host", "$h"]);
             }
         }
     }
