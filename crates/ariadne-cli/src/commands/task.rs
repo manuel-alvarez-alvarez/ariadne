@@ -95,19 +95,17 @@ const CREATE_EXAMPLES: &str = "\
 Examples:
   ariadne task create <goal-id> --title \"Add the rate limiter middleware\" \\
       --agent develop:coding,testing=claude-acp:claude-sonnet-5 \\
-      --agent review=codex-acp:gpt-5.6-luna \\
-      --agent merge=claude-acp:claude-haiku-4-5
+      --agent review=codex-acp:gpt-5.6-luna
 
   # after another task, reasoned deeply on the develop column
   ariadne task create <goal-id> --title \"Wire it up\" --depends-on <task-id> \\
       --agent develop=codex-acp:gpt-5.6-sol@xhigh \\
-      --agent review=claude-acp:claude-opus-5@high \\
-      --agent merge=claude-acp:claude-haiku-4-5
+      --agent review=claude-acp:claude-opus-5@high
 
   # no goal: a task of its own, in a repository, on a workflow of your choice
   ariadne task create --title \"Fix the flaky test\" --repo ~/projects/api \\
       --workflow default --agent develop=codex-acp:gpt-5.6-sol \\
-      --agent review=claude-acp:claude-opus-5 --agent merge=claude-acp:claude-haiku-4-5
+      --agent review=claude-acp:claude-opus-5
 
   # no goal and no workflow: one agent does it all, and on a ready host
   ariadne task create --title \"Bump the lockfile\" --repo ~/projects/api \\
@@ -119,7 +117,7 @@ const UPDATE_EXAMPLES: &str = "\
 Examples:
   ariadne task update <task-id> --title \"Add the rate limiter middleware\"
   ariadne task update <task-id> --agent develop=claude-acp:claude-opus-5@xhigh \\
-      --agent review=codex-acp:gpt-5.6-luna --agent merge=claude-acp:claude-haiku-4-5
+      --agent review=codex-acp:gpt-5.6-luna
   ariadne task update <task-id> --clear-depends-on     # free it to start now
 ";
 
@@ -916,14 +914,20 @@ fn step_lines(t: &TaskDto, steps: &[WorkflowStepDto]) -> String {
     }
     steps
         .iter()
-        .map(|s| match t.agents.iter().find(|a| a.step == s.id) {
-            Some(a) => format!(
-                "{} · {} · {}",
-                s.title,
-                agent_pin_label(&a.skills, &a.model, a.effort.as_deref()),
-                dash(a.session_id.as_deref())
-            ),
-            None => format!("{} · unstaffed", s.title),
+        .map(|s| {
+            match t
+                .agents
+                .iter()
+                .find(|a| a.step == crate::commands::attach::session_owner(steps, &s.id))
+            {
+                Some(a) => format!(
+                    "{} · {} · {}",
+                    s.title,
+                    agent_pin_label(&a.skills, &a.model, a.effort.as_deref()),
+                    dash(a.session_id.as_deref())
+                ),
+                None => format!("{} · unstaffed", s.title),
+            }
         })
         .collect::<Vec<_>>()
         .join(INDENT)

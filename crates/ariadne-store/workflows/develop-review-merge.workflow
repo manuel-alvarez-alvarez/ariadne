@@ -11,5 +11,5 @@ workflow develop-review-merge
   merge[Merge]
     Land the task on the base branch.
     skills: merge
-    ranks: fast, balanced
+    session: develop
     gate: merged

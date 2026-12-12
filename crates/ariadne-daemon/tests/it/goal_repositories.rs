@@ -65,6 +65,7 @@ async fn task_in(h: &Harness, goal: &GoalDto) -> TaskDto {
     let agents: Vec<_> = goal
         .steps
         .iter()
+        .filter(|step| step.session.is_none())
         .map(|step| serde_json::json!({"step": step.id, "model": pinned()}))
         .collect();
     h.json(

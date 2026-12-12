@@ -916,8 +916,7 @@ STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
 ```sh
 ariadne task create <goal-id> --title "Add the rate limiter" \
     --agent develop:coding=codex-acp:<model-id> \
-    --agent review:code-review=claude-acp:<model-id>@high \
-    --agent merge=codex-acp:<model-id>
+    --agent review:code-review=claude-acp:<model-id>@high
 ariadne task update <task-id> --agent develop=codex-acp:<other-model-id>
 ```
 

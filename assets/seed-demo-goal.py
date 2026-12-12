@@ -19,7 +19,7 @@ import time
 import urllib.request
 
 TITLE = "Add rate limiting to the login endpoint"
-STEPS = ["develop", "review", "merge"]
+STEPS = ["develop", "review"]
 
 
 def call(base_url, method, path, body=None, session=None):

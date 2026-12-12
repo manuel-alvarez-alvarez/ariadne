@@ -50,8 +50,6 @@ async fn task_in(h: &Harness, goal: &GoalDto) -> TaskDto {
                 {"step": "develop", "skills": ["coding"],
                  "model": "stub:test-model"},
                 {"step": "review", "skills": ["code-review"],
-                 "model": "stub:test-model"},
-                {"step": "merge", "skills": ["merge"],
                  "model": "stub:test-model"}]}),
         ),
         StatusCode::CREATED,

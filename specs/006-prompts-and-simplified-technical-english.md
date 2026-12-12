@@ -294,8 +294,8 @@ they describe (003, 030) — what a skill is (017), and the switch itself
     taking the whole room. A supplement rides in the system prompt beside
     the seat text, so it is capped like one: each pair of skill and seat has
     a cap of its own, and one total holds them all (rule 21). The
-    orchestrator seat's `orchestration` supplement is capped at 1,800, and
-    the total at 2,300: it holds every call and model rule the skill
+    orchestrator seat's `orchestration` supplement is capped at 1,850, and
+    the total at 5,900, the eight caps with a sentence of room: it holds every call and model rule the skill
     dropped, and the seat still pays less than the 1,750 its seat text once
     carried with the playbook in it. A pair with no
     cap fails the test, so a new supplement argues its cap first.

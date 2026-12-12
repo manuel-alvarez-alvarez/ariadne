@@ -1345,7 +1345,10 @@ async fn reported_usage_rolls_up_to_the_task_and_the_goal() {
         "one entry per agent with a session, in column order: {agents:?}"
     );
     assert_eq!(agents[0].agent_id, cast.develop().id);
-    assert_eq!(agents[0].skills, vec!["coding".to_string()]);
+    assert_eq!(
+        agents[0].skills,
+        vec!["coding".to_string(), "merge".to_string()]
+    );
     assert_eq!(agents[0].usage, tokens(160, 120, 35));
     assert_eq!(agents[1].agent_id, cast.review().id);
     assert_eq!(agents[1].skills, vec!["code-review".to_string()]);

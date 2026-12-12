@@ -276,7 +276,7 @@ async fn a_goal_created_without_a_workflow_runs_its_first_repositorys_default() 
 async fn finalize_refuses_a_task_with_an_unstaffed_column_by_name_until_it_is_staffed() {
     let h = harness().await;
     let (goal, repo) = h.goal().await;
-    // Staffed on the first two columns and not on the third: what a plan
+    // Staffed on the first column and not on the second: what a plan
     // written column by column, or a task moved onto a workflow, looks like.
     let task = h
         .store
@@ -285,10 +285,11 @@ async fn finalize_refuses_a_task_with_an_unstaffed_column_by_name_until_it_is_st
             repo_id: repo.id.clone(),
             title: "Build the board".into(),
             description: "Render it from the store.".into(),
-            agents: vec![
-                NewTaskAgent::new(String::from("develop"), Vec::<String>::new(), test_pin()),
-                NewTaskAgent::new(String::from("review"), Vec::<String>::new(), test_pin()),
-            ],
+            agents: vec![NewTaskAgent::new(
+                String::from("develop"),
+                Vec::<String>::new(),
+                test_pin(),
+            )],
             depends_on: vec![],
         })
         .await
@@ -306,7 +307,7 @@ async fn finalize_refuses_a_task_with_an_unstaffed_column_by_name_until_it_is_st
         envelope
             .error
             .message
-            .contains("has no agent on column merge"),
+            .contains("has no agent on column review"),
         "the refusal names the column: {}",
         envelope.error.message
     );
@@ -330,7 +331,6 @@ async fn finalize_refuses_a_task_with_an_unstaffed_column_by_name_until_it_is_st
                 json!({"agents": [
                     {"step": "develop", "model": "stub:test-model"},
                     {"step": "review", "model": "stub:test-model"},
-                    {"step": "merge", "model": "stub:test-model"},
                 ]}),
             ),
             StatusCode::OK,
@@ -342,7 +342,7 @@ async fn finalize_refuses_a_task_with_an_unstaffed_column_by_name_until_it_is_st
             .iter()
             .map(|a| a.step.as_str())
             .collect::<Vec<_>>(),
-        ["develop", "review", "merge"]
+        ["develop", "review"]
     );
 
     let finalized: GoalDto = h

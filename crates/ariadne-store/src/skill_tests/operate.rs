@@ -709,7 +709,8 @@ fn the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_ques
         "The workflow stages in your instructions are settled: do not ask for them.",
         "Ask nothing a stage settles, such as review or landing.",
         "Read the skill and model catalogs once for the goal, not once per task.",
-        "Staff one agent on every stage.",
+        "Staff one agent on every stage that takes one.",
+        "Staff none on a stage that runs in the session of another stage.",
         "or none for the stage's own.",
         "\"This task needs no review.\" -> The workflow decides; staff its stage.",
     ] {
@@ -722,7 +723,7 @@ fn the_orchestration_skill_staffs_one_agent_per_column_and_asks_no_reviewer_ques
     for phrase in [
         "Call `list_skills` once for the goal. Give an agent only skills it lists.",
         "Call `list_models` once for each ready host.",
-        "Staff one agent on every column with `create_task`.",
+        "Staff one agent on every column that takes one with `create_task`.",
         "Write each brief as `brief`.",
     ] {
         assert!(

@@ -216,7 +216,7 @@ impl World {
             .await
             .unwrap()
             .into_iter()
-            .find(|a| a.step == step)
+            .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
             .unwrap_or_else(|| panic!("the task has no agent on column {step}"))
             .id
     }
@@ -238,7 +238,6 @@ impl World {
                 agents: vec![
                     NewTaskAgent::new("develop", ["coding"], test_pin()),
                     NewTaskAgent::new("review", ["code-review"], test_pin()),
-                    NewTaskAgent::new("merge", ["merge"], test_pin()),
                 ],
                 depends_on: vec![],
             })

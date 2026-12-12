@@ -72,14 +72,13 @@ until the plan is finalized, and <code>ariadne task update</code> is yours until
 <tr>
 <td width="50%" valign="top">
 <h4>✅ A workflow for every goal</h4>
-A task steps through its workflow's columns in order — build, review, finish — one agent per
-column, failing a step back for changes rather than passing broken work on.
+A task steps through its workflow's columns in order — build, review, finish — failing a step back for changes rather than passing broken work on.
 </td>
 <td width="50%" valign="top">
 <h4>🚢 Two shipped workflows, and your own</h4>
 <code>develop-review-merge</code> squashes and fast-forwards onto the base branch;
 <code>develop-review-pr</code> opens a request through the forge and keeps it until a human
-merges it. Write your own in a plain-text document, column by column.
+merges it. Each shipped workflow runs two agents: the <code>develop</code> agent also lands the task, and the <code>review</code> agent judges it. Write your own in a plain-text document, column by column.
 </td>
 </tr>
 <tr>

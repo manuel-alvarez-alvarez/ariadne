@@ -56,6 +56,7 @@ impl World {
             .await
             .unwrap()
             .into_iter()
+            .filter(|step| step.session.is_none())
             .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
             .collect();
         let second = h

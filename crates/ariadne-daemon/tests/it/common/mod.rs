@@ -1474,13 +1474,29 @@ impl Cast {
         &self.agents[1]
     }
 
-    /// The agent of the column `step`.
+    /// The agent of the column `step`: for the last column of a built-in
+    /// workflow, which runs in the develop session, the develop agent.
     pub(crate) fn agent(&self, step: &str) -> &TaskAgent {
         self.agents
             .iter()
             .find(|a| a.step == step)
+            .or_else(|| {
+                matches!(step, "merge" | "pr")
+                    .then(|| self.agents.iter().find(|a| a.step == "develop"))
+                    .flatten()
+            })
             .unwrap_or_else(|| panic!("the task has no agent on column {step}"))
     }
+}
+
+/// The agent that works column `step`. The last column of a built-in
+/// workflow, `merge` or `pr`, runs in the develop session and has no agent
+/// of its own, so it reads as the develop agent.
+pub(crate) fn agent_on(agents: Vec<TaskAgent>, step: &str) -> Option<TaskAgent> {
+    let fallback = matches!(step, "merge" | "pr")
+        .then(|| agents.iter().find(|a| a.step == "develop").cloned())
+        .flatten();
+    agents.into_iter().find(|a| a.step == step).or(fallback)
 }
 
 /// A bare remote for `repo` named `origin`, and a forge row the daemon can
@@ -1617,6 +1633,7 @@ impl Harness {
             .await
             .unwrap()
             .into_iter()
+            .filter(|step| step.session.is_none())
             .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), pin.clone()))
             .collect();
         self.store
@@ -2148,13 +2165,8 @@ impl Harness {
     /// started it and handed it its briefing: a harness with a scheduler
     /// starts the current column's agent on its own.
     pub(crate) async fn step_session(&self, task: &Task, step: &str) -> AgentSession {
-        let agent = self
-            .store
-            .list_task_agents(&task.id)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|a| a.step == step)
+        let agents = self.store.list_task_agents(&task.id).await.unwrap();
+        let agent = agent_on(agents, step)
             .unwrap_or_else(|| panic!("the task has no agent on column {step}"));
         eventually(
             TIMEOUT,

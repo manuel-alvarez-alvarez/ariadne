@@ -153,7 +153,7 @@ async fn an_agent_below_the_orchestrator_may_not_complete_the_goal() {
     let cast = h.active_cast().await;
     land(&h, &cast).await;
 
-    for step in ["develop", "review", "merge"] {
+    for step in ["develop", "review"] {
         let session = h.agent_session(&cast, step).await;
         let (status, _) = h
             .send(as_session(

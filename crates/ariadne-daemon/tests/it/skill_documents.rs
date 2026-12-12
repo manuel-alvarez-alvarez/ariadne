@@ -555,10 +555,9 @@ fn skill_file(h: &Harness, session: &AgentSession, skill: &str) -> std::path::Pa
 }
 
 /// A column's agent loads the skills it is staffed on, and no other: the
-/// `pr` column of `develop-review-pr` stages `pr-babysit`, so its agent is
-/// indexed on that document and nothing else, over the seat text every
-/// column's agent owes. The `develop` column's agent is indexed on `coding`
-/// and knows nothing of the request.
+/// `pr` column of `develop-review-pr` runs in the develop session, so that
+/// agent is indexed on `coding` and on `pr-babysit`, over the seat text every
+/// column's agent owes.
 #[tokio::test]
 async fn a_columns_agent_loads_its_staffed_skills_and_the_pr_column_loads_pr_babysit() {
     let h = harness().scheduler().await;
@@ -582,8 +581,8 @@ async fn a_columns_agent_loads_its_staffed_skills_and_the_pr_column_loads_pr_bab
         launch.system_prompt
     );
     assert!(
-        !launch.system_prompt.contains("- coding: "),
-        "the request column does not write code: {}",
+        launch.system_prompt.contains("- coding: "),
+        "the request column runs in the develop session, which keeps its own skill: {}",
         launch.system_prompt
     );
     let document = skill_file(&h, &pr, PR_BABYSIT_SKILL);

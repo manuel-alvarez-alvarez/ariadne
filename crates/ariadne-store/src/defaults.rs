@@ -1001,21 +1001,21 @@ pub(crate) mod tests {
     /// every other Ariadne word, the quiet submit, the `stat` and `path` of
     /// the diff, and the resubmit after a refused location. The orchestrator
     /// seat's `orchestration`
-    /// supplement is 1,800: the tool of each playbook step, from
+    /// supplement is 1,850: the tool of each playbook step, from
     /// `list_hosts` to `complete_goal`, and the model rules, which name the
     /// column ranks, `local` and the ACP agents. The skill dropped all of it
     /// to name no Ariadne word, and the orchestrator seat text is 200, so the
     /// seat still pays less than the 1,750 its text once carried with the
-    /// playbook in it. The total is 5,850, the eight caps with a sentence of
-    /// room: it rose from 3,750 by those 1,800, 50 for the reviewer's retry rule and 100 for
+    /// playbook in it. The total is 5,900, the eight caps with a sentence of
+    /// room: it rose from 3,750 by those 1,850, 50 for the reviewer's retry rule and 100 for
     /// the diff filters.
     /// A new pair needs a cap of its own here, argued the same way, and the
     /// total holds them all.
     #[test]
     fn supplement_size_caps_hold() {
-        const TOTAL: usize = 5_850;
+        const TOTAL: usize = 5_900;
         let cap = |skill: &str, seat: Seat| match (skill, seat) {
-            (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_800,
+            (ORCHESTRATION_SKILL, Seat::Orchestrator) => 1_850,
             ("code-review", Seat::Agent) => 300,
             ("code-review", Seat::Reviewer) => 200,
             (PR_REVIEWER_SKILL, Seat::Reviewer) => 1_150,
@@ -1402,7 +1402,7 @@ pub(crate) mod tests {
         "Ask the user every open point",
         "Split the goal into tracer tasks.",
         "Write each ticket in STE",
-        "Staff one agent on every stage.",
+        "Staff one agent on every stage that takes one.",
         "Give each agent one model and one effort that fit its work.",
         "Show the user the tasks and the models.",
         "Revise until the user writes an explicit yes.",
@@ -1420,7 +1420,7 @@ pub(crate) mod tests {
         "Call `list_hosts` once for the goal.",
         "Call `list_skills` once for the goal.",
         "Call `list_models` once for each ready host.",
-        "Staff one agent on every column with `create_task`.",
+        "Staff one agent on every column that takes one with `create_task`.",
         "Call `finalize_plan` to start the plan. Call it only after the user writes an explicit yes.",
         "Answer an agent with `post_to_session`.",
         "Retry a failed task with `retry_task`, rewrite it with `update_task`, or cancel it with `cancel_task`.",
@@ -1653,7 +1653,7 @@ pub(crate) mod tests {
                 vec![
                     vec![ModelRank::Fast, ModelRank::Balanced, ModelRank::Frontier],
                     vec![ModelRank::Balanced, ModelRank::Frontier],
-                    vec![ModelRank::Fast, ModelRank::Balanced],
+                    vec![],
                 ],
             ),
             (
@@ -1661,7 +1661,7 @@ pub(crate) mod tests {
                 vec![
                     vec![ModelRank::Fast, ModelRank::Balanced, ModelRank::Frontier],
                     vec![ModelRank::Balanced, ModelRank::Frontier],
-                    vec![ModelRank::Balanced, ModelRank::Frontier],
+                    vec![],
                 ],
             ),
         ];
@@ -1669,6 +1669,11 @@ pub(crate) mod tests {
         for (name, bands) in expected {
             let document = default_workflow_document(name).unwrap();
             let workflow = ariadne_core::workflow::parse(document).unwrap();
+            assert_eq!(
+                workflow.steps.last().unwrap().session.as_deref(),
+                Some("develop"),
+                "{name} last column session"
+            );
             assert_eq!(
                 workflow
                     .steps

@@ -40,6 +40,7 @@ fn task_body(goal: &Value) -> Value {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|step| step["session"].is_null())
         .map(|step| json!({"step": step["id"], "model": test_pin().model}))
         .collect();
     json!({"title": "Implement it", "host": "local", "agents": agents})
