@@ -3,6 +3,7 @@ import { z } from "zod"
 import type { AgentAssignment, CreateStandaloneTaskRequest, WorkflowStepDto } from "@/api"
 import { modelRefField } from "@/features/models/model-ref"
 import { parseSkillNames as parseSkills } from "@/features/skills/parse"
+import { isShared } from "./steps"
 
 /** The workflow field's value for a task that runs no workflow. */
 export const NO_WORKFLOW = "-"
@@ -26,17 +27,22 @@ export const standaloneTaskSchema = z.object({
 
 export type StandaloneTaskValues = z.infer<typeof standaloneTaskSchema>
 
-/** The staffing rows of a workflow's columns, or the one row of no workflow. */
+/**
+ * The staffing rows of a workflow's columns, or the one row of no workflow. A
+ * column with `session:` has no agent of its own, so it has no row.
+ */
 export function staffingRows(
   steps: readonly WorkflowStepDto[] | null,
 ): StandaloneTaskValues["agents"] {
   if (steps === null) return [{ step: "", skills: "", model: "", effort: "" }]
-  return steps.map((step) => ({
-    step: step.id,
-    skills: step.skills.join(", "),
-    model: "",
-    effort: "",
-  }))
+  return steps
+    .filter((step) => !isShared(step))
+    .map((step) => ({
+      step: step.id,
+      skills: step.skills.join(", "),
+      model: "",
+      effort: "",
+    }))
 }
 
 export function toCreateStandaloneTaskRequest(

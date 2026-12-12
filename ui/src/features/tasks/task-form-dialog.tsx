@@ -28,6 +28,7 @@ import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { SkillsInput } from "@/features/skills/skills-input"
 import { taskListQueryOptions, useCreateTask, useUpdateTask } from "./queries"
+import { SharedColumnNote } from "./shared-column-note"
 import {
   makeTaskFormSchema,
   type TaskFormValues,
@@ -205,41 +206,47 @@ function TaskFormDialog({
             <FieldLabel>Workflow agents</FieldLabel>
             <div className="flex flex-col gap-3">
               {goalPending ? <Skeleton aria-label="Loading steps" className="h-20 w-full" /> : null}
-              {steps.map((step, index) => (
-                <div key={step.id} className="grid gap-2 sm:grid-cols-[10rem_1fr_1fr]">
-                  <span className="pt-2 text-sm font-medium">{step.title}</span>
-                  <SkillsInput
-                    control={form.control}
-                    name={`agents.${index}.skills`}
-                    ariaLabel={`${step.title} skills`}
-                    suggestions={skillNames}
-                  />
-                  <div>
-                    <Controller
+              {steps.map((step) => {
+                const index = agentValues.findIndex((agent) => agent.step === step.id)
+                if (index < 0) {
+                  return <SharedColumnNote key={step.id} step={step} steps={steps} />
+                }
+                return (
+                  <div key={step.id} className="grid gap-2 sm:grid-cols-[10rem_1fr_1fr]">
+                    <span className="pt-2 text-sm font-medium">{step.title}</span>
+                    <SkillsInput
                       control={form.control}
-                      name={`agents.${index}.model`}
-                      render={({ field }) => (
-                        <PinPicker
-                          host={host}
-                          label={`${step.title} runs on`}
-                          model={field.value}
-                          effort={agentValues[index]?.effort ?? ""}
-                          onChange={(pin) => {
-                            field.onChange(pin.model)
-                            form.setValue(`agents.${index}.effort`, pin.effort, {
-                              shouldDirty: true,
-                            })
-                          }}
-                          models={models.data}
-                        />
-                      )}
+                      name={`agents.${index}.skills`}
+                      ariaLabel={`${step.title} skills`}
+                      suggestions={skillNames}
                     />
-                    {!agentValues[index]?.model.trim() ? (
-                      <FieldDescription>Choose a model for {step.title}.</FieldDescription>
-                    ) : null}
+                    <div>
+                      <Controller
+                        control={form.control}
+                        name={`agents.${index}.model`}
+                        render={({ field }) => (
+                          <PinPicker
+                            host={host}
+                            label={`${step.title} runs on`}
+                            model={field.value}
+                            effort={agentValues[index]?.effort ?? ""}
+                            onChange={(pin) => {
+                              field.onChange(pin.model)
+                              form.setValue(`agents.${index}.effort`, pin.effort, {
+                                shouldDirty: true,
+                              })
+                            }}
+                            models={models.data}
+                          />
+                        )}
+                      />
+                      {!agentValues[index]?.model.trim() ? (
+                        <FieldDescription>Choose a model for {step.title}.</FieldDescription>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
             <FieldDescription>Each row staffs one workflow column.</FieldDescription>
           </Field>

@@ -90,3 +90,31 @@ it("marks every column done for a finished task, in the completion colour", () =
     expect(within(column).getByText("Done")).toBeTruthy()
   }
 })
+
+it("shows the shared agent and its session on a column that names another column's session", () => {
+  const steps = [
+    ...STEPS,
+    { id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" },
+  ]
+  const task = aTask({
+    status: "in_progress",
+    step: "fix",
+    agents: [
+      {
+        id: "agent-build",
+        step: "build",
+        skills: ["coding"],
+        model: "codex-acp:o3",
+        session_id: "01JSESSION000000000000009",
+      },
+      { id: "agent-test", step: "test", skills: ["testing"], model: "codex-acp:o4" },
+    ],
+  })
+  renderScreen(<WorkflowSteps task={task} steps={steps} />)
+  const fix = screen.getAllByRole("listitem")[2]
+  if (!fix) throw new Error("expected three columns")
+  expect(within(fix).getByText("shares Build")).toBeTruthy()
+  expect(within(fix).getByTitle("codex-acp:o3")).toBeTruthy()
+  expect(within(fix).getByRole("link", { name: /session/ })).toBeTruthy()
+  expect(within(fix).queryByText("none staffed")).toBeNull()
+})

@@ -1,7 +1,7 @@
 ---
 id: desktop-app
 status: current
-updated: 2026-12-09
+updated: 2026-12-11
 areas: [ui]
 commits: [f37dfd7b, 31bb7611, 10908591, b150ce44, 03f9c8b7, 29e6d84e, 1b09ac10, 66240a5a]
 tests:
@@ -3216,9 +3216,19 @@ content blocks that are not text.
      task, and the count opens a list of the other titles as links. A task
      with an empty `stacked_on` shows no badge, and a `task_updated` event
      that empties it takes the badge away without a reload.
+131. Shared columns. A workflow column with `session:` has no agent of its
+     own. The task form and the standalone task form show no model, effort or
+     skills input for it, and its row says "Worked by the agent of <title>",
+     with the title of the column it names. The forms send no agent for it.
+     The task panel's step track and the board card's step dots show, on that
+     column, the agent of the column it names, with its session link and the
+     line "shares <title>". A workflow with no `session:` shows as before.
 
 ## Acceptance criteria
 
+- Rule 131: `ui/src/features/tasks/task-form-dialog.test.tsx::shows no inputs for a column with session, and names the column whose agent works it`,
+  `ui/src/features/tasks/create-standalone-task-dialog.test.tsx::sends no agent for a column with session, and names the column that works it`,
+  `ui/src/features/tasks/workflow-steps.test.tsx::shows the shared agent and its session on a column that names another column's session`.
 - Rule 130: `ui/src/features/tasks/task-card.test.tsx::shows a Stacked on badge with the upstream title`,
   `::shows the first upstream title and a count of the others, with the full list as its name`,
   `::shows no Stacked on badge when the task is stacked on nothing` and

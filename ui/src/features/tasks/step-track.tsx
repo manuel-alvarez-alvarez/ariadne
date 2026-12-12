@@ -12,10 +12,13 @@
  */
 
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
+import { useLocation, useSearchParams } from "react-router-dom"
 
-import type { TaskDto, WorkflowStepDto } from "@/api"
+import type { Host, TaskDto, WorkflowStepDto } from "@/api"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/format"
+import { taskSessionPanelFrom } from "@/routes/paths"
+import { stepAgent, stepTitle } from "./steps"
 import { SessionLink } from "./task-sessions"
 import { type StepState, stepState } from "./workflow-steps"
 
@@ -52,7 +55,16 @@ export function stepDotsWidth(count: number): number {
   return shown * (DOT_REM + LINK_REM) + ELLIPSIS_REM
 }
 
-export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepDto[] }) {
+export function StepTrack({
+  task,
+  steps,
+  host,
+}: {
+  task: TaskDto
+  steps: WorkflowStepDto[]
+  /** The host the card's own panel link carries, which its session links share. */
+  host: Host
+}) {
   const current = steps.findIndex((step) => step.id === task.step)
   const folds = steps.length > FOLD_OVER
   const anchor = Math.max(current, 0)
@@ -64,7 +76,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
     >
       {steps.map((step, index) => {
         const state = stepState(task, index, current)
-        const agent = task.agents.find((candidate) => candidate.step === step.id)
+        const agent = stepAgent(task, step)
         const first = index === 0
         return (
           <li
@@ -96,7 +108,7 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
               <TooltipContent className="max-w-64 flex-col items-start gap-0.5">
                 <span className="font-medium">{step.title}</span>
                 {step.description ? <span>{step.description}</span> : null}
-                <AgentLines agent={agent} />
+                <AgentLines task={task} host={host} agent={agent} step={step} steps={steps} />
               </TooltipContent>
             </Tooltip>
             <span
@@ -129,7 +141,13 @@ export function StepTrack({ task, steps }: { task: TaskDto; steps: WorkflowStepD
                   <span key={step.id} className="flex flex-col items-start gap-0.5">
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
-                    <AgentLines agent={task.agents.find((agent) => agent.step === step.id)} />
+                    <AgentLines
+                      task={task}
+                      host={host}
+                      agent={stepAgent(task, step)}
+                      step={step}
+                      steps={steps}
+                    />
                   </span>
                 ) : null,
               )}
@@ -147,16 +165,36 @@ function Arrow() {
 
 type TaskAgent = TaskDto["agents"][number]
 
-function AgentLines({ agent }: { agent: TaskAgent | undefined }) {
+function AgentLines({
+  task,
+  host,
+  agent,
+  step,
+  steps,
+}: {
+  task: TaskDto
+  host: Host
+  agent: TaskAgent | undefined
+  step: WorkflowStepDto
+  steps: readonly WorkflowStepDto[]
+}) {
+  const { pathname } = useLocation()
+  const [search] = useSearchParams()
   if (!agent) return <span className="italic">none staffed</span>
   return (
     <>
+      {step.session ? <span>shares {stepTitle(steps, step.session)}</span> : null}
       <span>
         {agent.model}
         {agent.effort ? ` @ ${agent.effort}` : ""}
       </span>
       <span>{agent.skills.length > 0 ? agent.skills.join(", ") : "no skills"}</span>
-      {agent.session_id ? <SessionLink sessionId={agent.session_id} /> : null}
+      {agent.session_id ? (
+        <SessionLink
+          sessionId={agent.session_id}
+          to={taskSessionPanelFrom(pathname, search, task.id, agent.session_id, host)}
+        />
+      ) : null}
     </>
   )
 }

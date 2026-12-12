@@ -341,3 +341,53 @@ it("shows the dot and summary line of each host in the host select, and a held h
   await waitFor(() => expect(trigger.textContent).toContain("box"))
   expect(trigger.querySelector("[data-slot=select-value]")?.textContent).toContain("box")
 })
+
+it("sends no agent for a column with session, and names the column that works it", async () => {
+  const shared = aWorkflow({
+    name: "shared",
+    steps: [
+      { id: "build", title: "Build", description: "", skills: ["coding"], ranks: [] },
+      { id: "fix", title: "Fix", description: "", skills: [], ranks: [], session: "build" },
+    ],
+  })
+  const seen = stubHosts(
+    {
+      local: {
+        "/v1/repositories": [REPO],
+        "/v1/workflows": [shared],
+        "/v1/models": [MODEL],
+        "/v1/skills": [],
+        "/v1/acp-agents": [],
+        "/v1/tasks": (_url: URL, request: Request) =>
+          request.method === "POST" ? jsonResponse(aTask(), 201) : undefined,
+      },
+    },
+    [LOCAL, BOX],
+  )
+  const user = userEvent.setup({ delay: null })
+  renderScreen(<CreateStandaloneTaskDialog open onOpenChange={vi.fn()} />)
+
+  await user.type(await screen.findByLabelText("Title"), "Shared")
+  await user.click(screen.getByRole("combobox", { name: "Repository" }))
+  await user.click(await screen.findByRole("option", { name: /^\/work\/ariadne/ }))
+  await user.click(screen.getByRole("combobox", { name: "Workflow" }))
+  await user.click(await screen.findByRole("option", { name: "shared" }))
+  expect(await screen.findByText("Worked by the agent of Build.")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "Fix runs on" })).toBeNull()
+  await user.click(screen.getByRole("button", { name: "Build runs on" }))
+  await user.click(
+    within(await screen.findByRole("listbox", { name: "Models" })).getByText(MODEL.id),
+  )
+  await user.click(within(screen.getByRole("listbox", { name: "Efforts" })).getByText("high"))
+  await user.click(screen.getByRole("button", { name: "Create task" }))
+
+  await waitFor(() =>
+    expect(seen.some((one) => one.method === "POST" && one.url.pathname === "/v1/tasks")).toBe(
+      true,
+    ),
+  )
+  const post = seen.find((one) => one.method === "POST" && one.url.pathname === "/v1/tasks")
+  expect(JSON.parse(post?.body ?? "{}").agents).toEqual([
+    { step: "build", skills: ["coding"], model: MODEL.id, effort: "high" },
+  ])
+})

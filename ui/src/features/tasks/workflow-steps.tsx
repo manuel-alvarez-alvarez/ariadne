@@ -22,6 +22,7 @@ import { CheckIcon } from "lucide-react"
 import type { TaskDto, WorkflowStepDto } from "@/api"
 import { AgentSummary } from "@/features/models/agent-summary"
 import { cn } from "@/lib/format"
+import { stepAgent, stepTitle } from "./steps"
 import { SessionLink } from "./task-sessions"
 
 export type StepState = "done" | "current" | "ahead"
@@ -60,7 +61,7 @@ export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowS
       {steps.map((step, index) => {
         const state = stepState(task, index, current)
         const meta = STATE_META[state]
-        const agent = task.agents.find((candidate) => candidate.step === step.id)
+        const agent = stepAgent(task, step)
         return (
           <li
             key={step.id}
@@ -105,6 +106,11 @@ export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowS
             <span className="sr-only">{meta.label}</span>
             {agent ? (
               <span className="flex w-full min-w-0 flex-col items-center gap-0.5 px-2">
+                {step.session ? (
+                  <span className="text-muted-foreground">
+                    shares {stepTitle(steps, step.session)}
+                  </span>
+                ) : null}
                 <AgentSummary
                   skills={agent.skills}
                   model={agent.model}

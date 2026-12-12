@@ -37,3 +37,20 @@ export function sessionColumn(
   const step = task?.agents.find((agent) => agent.id === session.task_agent_id)?.step
   return step ? stepTitle(task?.execution_context?.workflow.steps ?? goal?.steps, step) : undefined
 }
+
+/** Whether a column shares the session of another column, and so has no agent of its own. */
+export function isShared(step: Pick<WorkflowStepDto, "session">): boolean {
+  return !!step.session
+}
+
+/**
+ * The agent that works a column: its own, or for a column with `session:`
+ * the agent of the column it names. Undefined where none is staffed.
+ */
+export function stepAgent(
+  task: Pick<TaskDto, "agents">,
+  step: WorkflowStepDto,
+): TaskDto["agents"][number] | undefined {
+  const owner = isShared(step) ? step.session : step.id
+  return task.agents.find((agent) => agent.step === owner)
+}

@@ -55,7 +55,7 @@ import { StackedBadge, stackedOn } from "./stacked"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack } from "./step-track"
-import { findStep, stepTitle } from "./steps"
+import { findStep, stepAgent, stepTitle } from "./steps"
 import { TaskMenu } from "./task-actions"
 
 /**
@@ -180,9 +180,7 @@ export function TaskCard({
   const flagged = attention && !repeatsCard(attention, state) ? attention : null
   const hintsId = useId()
   const currentStep = task.status === "in_progress" ? findStep(steps, task.step) : undefined
-  const currentAgent = currentStep
-    ? task.agents.find((agent) => agent.step === currentStep.id)
-    : undefined
+  const currentAgent = currentStep ? stepAgent(task, currentStep) : undefined
   const hints = cardHints(
     { ...task, host: displayedHost },
     { state, flagged, currentStep, currentAgent, activity, steps, wait },
@@ -250,7 +248,7 @@ export function TaskCard({
         </div>
 
         <div className="mt-1.5 flex min-w-0 items-center text-xs text-muted-foreground">
-          <StepTrack task={task} steps={steps} />
+          <StepTrack task={task} steps={steps} host={host} />
         </div>
 
         {stackedOn(task).length > 0 && (
@@ -432,9 +430,11 @@ export function cardHints(
       `Workflow: ${steps.map((step) => (step.id === currentStep?.id ? `${step.title} (current)` : step.title)).join(", ")}`,
     )
   for (const step of steps) {
-    const staffed = task.agents.find((agent) => agent.step === step.id)
+    const staffed = stepAgent(task, step)
     hints.push(
-      `Step ${step.title}${step.description ? `: ${step.description}` : ""}; ${
+      `Step ${step.title}${step.description ? `: ${step.description}` : ""}${
+        step.session ? `; shares ${stepTitle(steps, step.session)}` : ""
+      }; ${
         staffed
           ? `${staffed.model} @ ${staffed.effort ?? "default"}; skills ${staffed.skills.length > 0 ? staffed.skills.join(", ") : "none"}${staffed.session_id ? `; session ${staffed.session_id}` : ""}`
           : "none staffed"

@@ -9,6 +9,7 @@ import type {
 } from "@/api"
 import { modelRefField } from "@/features/models/model-ref"
 import { parseSkillNames as parseSkills } from "@/features/skills/parse"
+import { isShared } from "./steps"
 
 export function makeTaskFormSchema(opts: { requireRepo: boolean }) {
   return z.object({
@@ -36,15 +37,18 @@ export function taskToFormValues(
   return {
     title: task?.title ?? "",
     description: task?.description ?? "",
-    agents: steps.map((step) => {
-      const agent = task?.agents.find((candidate) => candidate.step === step.id)
-      return {
-        step: step.id,
-        skills: (agent?.skills ?? step.skills).join(", "),
-        model: agent?.model ?? "",
-        effort: agent?.effort ?? "",
-      }
-    }),
+    // A column with `session:` has no agent of its own, so it has no row.
+    agents: steps
+      .filter((step) => !isShared(step))
+      .map((step) => {
+        const agent = task?.agents.find((candidate) => candidate.step === step.id)
+        return {
+          step: step.id,
+          skills: (agent?.skills ?? step.skills).join(", "),
+          model: agent?.model ?? "",
+          effort: agent?.effort ?? "",
+        }
+      }),
     repo_id: "",
     depends_on: (task?.depends_on ?? []).map((dependency) => ({ task: dependency })),
   }

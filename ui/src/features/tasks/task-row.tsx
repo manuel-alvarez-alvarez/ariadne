@@ -33,7 +33,7 @@ import { useTaskPanelTo } from "@/routes/paths"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
 import { StepTrack, stepDotsWidth } from "./step-track"
-import { findStep, stepTitle } from "./steps"
+import { findStep, stepAgent, stepTitle } from "./steps"
 import { TaskMenu } from "./task-actions"
 import { cardBorder, cardHints, cardState, repeatsCard, waitReason } from "./task-card"
 
@@ -126,9 +126,7 @@ export function TaskRow({
   const flagged = attention && !repeatsCard(attention, state) ? attention : null
   const hintsId = useId()
   const currentStep = task.status === "in_progress" ? findStep(steps, task.step) : undefined
-  const currentAgent = currentStep
-    ? task.agents.find((agent) => agent.step === currentStep.id)
-    : undefined
+  const currentAgent = currentStep ? stepAgent(task, currentStep) : undefined
   const hints = cardHints(
     { ...task, host: displayedHost },
     { state, flagged, currentStep, currentAgent, activity, steps, wait },
@@ -205,7 +203,7 @@ export function TaskRow({
             STEP_DOTS,
           )}
         >
-          <StepTrack task={task} steps={steps} />
+          <StepTrack task={task} steps={steps} host={host} />
         </span>
         {/* Never cut: the column is as wide as the widest figure. */}
         <span data-column="tokens" className={TOKEN_CELL}>
