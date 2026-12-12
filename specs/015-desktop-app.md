@@ -179,7 +179,11 @@ Out: the daemon endpoints themselves (012).
    keys with case`, `::offers no key the column already has`, `::keeps ranks
    and session apart`, `::counts keys of the current column alone`,
    `::offers earlier columns without a session after session:`, `::offers no
-   session value in the first column`, `::says a session column runs in the
+   session value in the first column`, `::offers no session: key where no
+   earlier column can be named`, `::offers only kebab-case, distinct earlier
+   column ids after session:`, `::offers no value after ranks: in a column
+   with session:, or after session: in one with ranks:`, `::offers no value
+   on a line whose key the column already has`, `::says a session column runs in the
    session of the named column`, `::shows nothing on a header that follows
    blank lines`, `::offers the rank words after ranks:`, `::offers rank words
    after a comma, excluding the one the line already names`, `::excludes a
