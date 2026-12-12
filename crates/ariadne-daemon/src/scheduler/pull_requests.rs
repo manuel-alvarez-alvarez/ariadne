@@ -653,17 +653,16 @@ impl super::Scheduler {
     }
 
     /// The live session of the agent that keeps a task's request: the agent
-    /// of the column the task is in. None while the task is in no column.
+    /// of the column the task is in, or of the column it runs in the session
+    /// of (030). None while the task is in no column.
     async fn keeper_of(&self, task: &Task) -> anyhow::Result<Option<AgentSession>> {
-        let Some(step) = task.step.as_deref() else {
+        if task.step.is_none() {
             return Ok(None);
-        };
+        }
         let current = self
             .store
-            .list_task_agents(&task.id)
+            .current_column_agent(task)
             .await?
-            .into_iter()
-            .find(|agent| agent.step == step)
             .map(|agent| agent.id);
         let live = self
             .store

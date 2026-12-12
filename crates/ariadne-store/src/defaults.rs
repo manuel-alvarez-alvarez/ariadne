@@ -498,6 +498,7 @@ const AGENT_SYSTEM_PROMPT: &str = r#"Work only in the task's worktree, on its br
 const STEP_BRIEFING: &str = r#"# {task_title}: {step_title} ({step_id})
 {task_description}
 Column: {step_description}
+Skills: {step_skills}
 Worktree: {worktree_path}
 Branch: {branch}
 Base: {base_branch}

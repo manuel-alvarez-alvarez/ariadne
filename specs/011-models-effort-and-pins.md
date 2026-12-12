@@ -1,7 +1,7 @@
 ---
 id: models-effort-and-pins
 status: current
-updated: 2026-12-04
+updated: 2026-12-11
 areas: [core, api, store, daemon, cli, ui, specs]
 commits: [090c5158, e94647fd, d94042f4, c42ebeee, 305ad2fb, a69b953f, 03f9c8b7]
 tests:
@@ -62,7 +62,9 @@ orchestrator decides (003).
 9. An edit that moves the model moves the pin whole: an effort that belonged
    to the model left behind does not travel with it.
 10. A goal carries the orchestrator's pin. Every other pin sits on the agent
-    the task staffs (017), one per column.
+    the task staffs (017), one per column. A column with `session:` has no
+    pin of its own: it runs on the pin of the agent of the column it names,
+    and a switch of that session moves that pin (030 rule 15).
 11. A session freezes its pin at its first launch: a re-pin steers the next
     spawn, never the conversation already running. A column's agent whose
     pin an edit moved gets a session of its own at its next entry — the

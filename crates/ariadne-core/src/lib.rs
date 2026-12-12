@@ -255,6 +255,7 @@ impl PromptKind {
                 "step_id",
                 "step_title",
                 "step_description",
+                "step_skills",
                 "previous_summary",
             ],
             PromptKind::StepReturn => &["task_title", "step_title", "direction", "reason"],

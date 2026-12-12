@@ -1,7 +1,7 @@
 ---
 id: mcp-tool-surface
 status: current
-updated: 2026-12-02
+updated: 2026-12-11
 areas: [mcp, cli]
 commits: [b21bd69e, 20d998bc, 09955c22, 305ad2fb, a69b953f, 03f9c8b7, 29e6d84e, 1b09ac10]
 tests:
@@ -76,7 +76,8 @@ Out: what an agent is told to do with each tool — that is the seat's playbook
    (`McpSeat`): `Orchestrator`, `Agent`, `PullRequestReviewer` and
    `PullRequestKeeper`.
    - **orchestrator**: `get_task`, `create_task` (staffing the task with
-     `agents`, one per column of the goal's workflow, each naming its
+     `agents`, one per column of the goal's workflow and none for a column
+     with `session:` (030 rule 15), each naming its
      `step`, its `skills` — the column's own where empty — its `model`, and
      an `effort` and a `brief` where it wants them; every agent names its
      model: 011), `update_task` (which replaces the staffing whole through

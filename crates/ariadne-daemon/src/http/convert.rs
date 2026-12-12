@@ -582,12 +582,10 @@ pub(crate) async fn pull_request_dto_of(
     let current_agent = match row.origin_task_id.as_deref() {
         Some(task_id) if row.role == "author" => {
             let task = store.get_task(task_id).await?;
-            match task.step.as_deref() {
-                Some(step) => store
-                    .list_task_agents(task_id)
+            match task.step {
+                Some(_) => store
+                    .current_column_agent(&task)
                     .await?
-                    .into_iter()
-                    .find(|agent| agent.step == step)
                     .map(|agent| agent.id),
                 None => None,
             }
