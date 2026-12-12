@@ -203,7 +203,7 @@ export function TaskPanel({
  * replaces this panel with the goal's in the same pane.
  */
 function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
-  const webConsole = useWebConsole({ kind: "task", id: task.id, step: task.step ?? null }, host)
+  const webConsole = useWebConsole({ kind: "task", id: task.id, task }, host)
   const goal = useQuery({
     ...goalQueryOptions(host, task.goal_id ?? ""),
     enabled: !task.execution_context && !!task.goal_id,

@@ -235,6 +235,56 @@ it("offers both consoles for a task panel carried onto the sessions screen", asy
   expect(screen.getByText("Open web console")).toBeTruthy()
 })
 
+it("opens the web console on the session of the open task's current column", async () => {
+  const task = aTask({ goal_id: GOAL.id, step: "build" })
+  const session = aSession({
+    goal_id: GOAL.id,
+    task_id: task.id,
+    task_agent_id: task.agents[0]?.id,
+  })
+  daemonFetch.mockImplementation((input: Request | string | URL) => {
+    const { pathname } = new URL(typeof input === "string" ? input : (input as Request).url)
+    const body =
+      pathname === `/v1/tasks/${task.id}`
+        ? task
+        : pathname === "/v1/sessions"
+          ? aSessionPage([session])
+          : pathname === "/v1/attention"
+            ? { items: [], complete: true }
+            : []
+    return Promise.resolve(jsonResponse(body))
+  })
+  const user = userEvent.setup({ delay: null })
+  const location = renderPalette(`/goals?task=${task.id}`)
+
+  const item = await screen.findByRole("option", { name: /Open web console/ })
+  await waitFor(() => expect(item.getAttribute("aria-disabled")).not.toBe("true"))
+  await user.click(item)
+
+  await waitFor(() => expect(location.url).toContain(`session=${session.id}`))
+  expect(location.url).toContain("tab=terminal")
+})
+
+it("disables the web console of a task with no session in its current column", async () => {
+  const task = aTask({ goal_id: GOAL.id, step: "build" })
+  daemonFetch.mockImplementation((input: Request | string | URL) => {
+    const { pathname } = new URL(typeof input === "string" ? input : (input as Request).url)
+    const body =
+      pathname === `/v1/tasks/${task.id}`
+        ? task
+        : pathname === "/v1/sessions"
+          ? aSessionPage([aSession({ task_id: task.id, task_agent_id: task.agents[1]?.id })])
+          : pathname === "/v1/attention"
+            ? { items: [], complete: true }
+            : []
+    return Promise.resolve(jsonResponse(body))
+  })
+  renderPalette(`/goals?task=${task.id}`)
+
+  const item = await screen.findByRole("option", { name: /Open web console/ })
+  expect(item.getAttribute("aria-disabled")).toBe("true")
+})
+
 it("offers no console where no goal, task or session is open", async () => {
   renderPalette()
 
