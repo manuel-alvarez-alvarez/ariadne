@@ -151,24 +151,38 @@ Out: the daemon endpoints themselves (012).
    editor and preview`, `workflow-editor.test.tsx::marks the line the parser
    refuses in the editor`, and `workflow-language.test.ts::classifies
    workflow names, columns, metadata, and descriptions`). The editor also
-   completes and explains the document as it is typed: at the start of a
-   column's body line it offers
-   `skills:`, `ranks:` and `gate:`; after `ranks:`, or after a comma in its
+   completes and explains the document as it is typed. It reads the whole
+   document, as the parser does: it finds the `workflow` header after leading
+   blank lines, offers and explains nothing on or before it, and matches keys
+   with case. At the start of a column's body line it offers `skills:`,
+   `ranks:`, `session:` and `gate:`, except a key the column already has,
+   `ranks:` in a column with `session:`, and `session:` in a column with
+   `ranks:`. After `ranks:`, or after a comma in its
    capability band, it offers each eligible `fast`, `balanced`, `frontier` or
    `local` rank that the line does not already name. A capability band has no
    preference order. After `gate:` it offers `committed`, `pushed`, `merged`
-   and `request-merged`; and after `skills:`, or after a comma in its list, it
+   and `request-merged`. After `session:` it offers the id of each earlier
+   column that has no `session:` of its own, with the column title as the
+   detail, and never the column's own id, a later column, or a column with
+   `session:`. After `skills:`, or after a comma in its list, it
    offers the skill catalog's names with each one's summary as the detail,
    leaving out `orchestration`, `pr-reviewer` and a skill named anywhere else
    on the same line, on either side of the cursor. Hovering a key, or a rank
    or gate value, shows one sentence on what it means, right up to the
    character before the value starts even with no space after the colon;
-   hovering a skill name shows its summary, or that the catalog has none by
-   that name
+   the sentence of `session:` says that the column runs in the session of the
+   named column. Hovering a skill name shows its summary, or that the catalog
+   has none by that name
    (`workflow-help.test.ts::offers the body keys at the start of a body
-   line`, `::offers the rank words after ranks:`, `::offers rank words after
-   a comma, excluding the one the line already names`, `::excludes a rank
-   already named later on the line, inserting before it`, `::ends a rank
+   line`, `::finds the workflow header after leading blank lines`, `::matches
+   keys with case`, `::offers no key the column already has`, `::keeps ranks
+   and session apart`, `::counts keys of the current column alone`,
+   `::offers earlier columns without a session after session:`, `::offers no
+   session value in the first column`, `::says a session column runs in the
+   session of the named column`, `::shows nothing on a header that follows
+   blank lines`, `::offers the rank words after ranks:`, `::offers rank words
+   after a comma, excluding the one the line already names`, `::excludes a
+   rank already named later on the line, inserting before it`, `::ends a rank
    completion at the end of the token the cursor sits inside, in the first
    segment`, `::ends a rank completion at the end of the token the cursor
    sits inside, in a middle segment`, `::ends a rank completion at the end

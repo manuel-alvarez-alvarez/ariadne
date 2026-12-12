@@ -1,7 +1,9 @@
 /**
  * The autocomplete and hover-help logic for the workflow document: a column's
- * key line (`skills:`, `ranks:`, `session:`, `gate:`), a rank or gate value, and a skill
- * name. Kept pure and independent of CodeMirror so each rule is a function on
+ * key line (`skills:`, `ranks:`, `session:`, `gate:`), a rank, gate or session
+ * value, and a skill name. Both read the whole document, so they see the
+ * header, the earlier columns and the keys the current column already has,
+ * as the parser in `ariadne-core` does. Kept pure and independent of CodeMirror so each rule is a function on
  * plain text, provable without a browser; `workflow-help-extensions.ts` is
  * the thin adapter that wires these into the editor.
  */
@@ -40,7 +42,7 @@ const KEY_HELP: Record<(typeof KEYS)[number], string> = {
   ranks:
     "Names the capability band for this column: fast, balanced, frontier and local, comma-separated and unordered.",
   session:
-    "Names the earlier column whose session this column is meant to run in. It records the intent and changes no run yet. That column has no session: key of its own, and this column has no ranks: key.",
+    "Names the earlier column; this column runs in the session of that column. That column has no session: key of its own, and this column has no ranks: key.",
   gate: "Names the work state required before this column completes: committed, pushed, merged or request-merged.",
 }
 
@@ -96,39 +98,135 @@ function namedElsewhere(value: string, cursor: number): Set<string> {
   return names
 }
 
+interface DocLine {
+  text: string
+  from: number
+}
+
+interface ColumnInfo {
+  id: string
+  title: string
+  keys: Set<string>
+  first: number
+  last: number
+}
+
+/** The lines of a document with their offsets. */
+function docLines(doc: string): DocLine[] {
+  const lines: DocLine[] = []
+  let from = 0
+  for (;;) {
+    const nl = doc.indexOf("\n", from)
+    if (nl === -1) {
+      lines.push({ text: doc.slice(from), from })
+      return lines
+    }
+    lines.push({ text: doc.slice(from, nl), from })
+    from = nl + 1
+  }
+}
+
+function lineIndexAt(lines: DocLine[], offset: number): number {
+  let index = 0
+  for (let i = 0; i < lines.length; i++) {
+    if ((lines[i]?.from ?? 0) <= offset) index = i
+  }
+  return index
+}
+
+/** The parser's header line: the first line that is not blank. */
+function headerIndex(lines: DocLine[]): number {
+  return lines.findIndex((line) => line.text.trim() !== "")
+}
+
+/** A column line, `<id>[<Title>]`, matched as the parser does. */
+function columnHeader(text: string): { id: string; title: string } | null {
+  const line = text.trim()
+  const open = line.indexOf("[")
+  if (open <= 0 || !line.endsWith("]") || open + 1 >= line.length - 1) return null
+  return { id: line.slice(0, open), title: line.slice(open + 1, -1) }
+}
+
+function keyOf(text: string): (typeof KEYS)[number] | null {
+  const match = /^(skills|ranks|session|gate):/.exec(text.trim())
+  return (match?.[1] as (typeof KEYS)[number] | undefined) ?? null
+}
+
 /**
- * The completions the workflow editor offers at the cursor, given the whole
- * line's text, the cursor's offset into it, and whether the line is the
- * document's first line (the `workflow <name>` line, where none of this
- * applies). The line's text past the cursor matters too: a skill named later
- * on the same line, as when a new entry is inserted before or between
- * existing ones, must not be offered again, and a cursor that sits inside an
- * existing token — not only at its end — replaces that token whole, through
- * `to`, rather than inserting in front of what follows it.
+ * The columns after the header and the one that holds line `at`, whose keys
+ * leave out line `at` itself, the line being typed. Null where `at` is the
+ * header, before it, before the first column, or a column line.
+ */
+function columnAt(
+  lines: DocLine[],
+  at: number,
+): { earlier: ColumnInfo[]; current: ColumnInfo } | null {
+  const header = headerIndex(lines)
+  if (header === -1 || at <= header) return null
+  const columns: ColumnInfo[] = []
+  for (let i = header + 1; i < lines.length; i++) {
+    const text = lines[i]?.text ?? ""
+    const column = columnHeader(text)
+    if (column) {
+      if (i === at) return null
+      columns.push({ ...column, keys: new Set(), first: i, last: i })
+      continue
+    }
+    const open = columns[columns.length - 1]
+    if (!open) continue
+    open.last = i
+    const key = i === at ? null : keyOf(text)
+    if (key) open.keys.add(key)
+  }
+  const index = columns.findIndex((column) => column.first < at && at <= column.last)
+  const current = columns[index]
+  if (!current) return null
+  return { earlier: columns.slice(0, index), current }
+}
+
+/**
+ * The completions the workflow editor offers at a character offset into the
+ * whole document. The document says where the cursor is: after the header, in
+ * which column, and which keys that column has, which columns come before it,
+ * and which of them have a `session:` of their own. The line's text past the
+ * cursor matters too: a skill named later on the same line, as when a new
+ * entry is inserted before or between existing ones, must not be offered
+ * again, and a cursor that sits inside an existing token — not only at its
+ * end — replaces that token whole, through `to`, rather than inserting in
+ * front of what follows it. `from` and `to` are offsets into the document.
  */
 export function workflowCompletionsAt(
-  lineText: string,
-  cursor: number,
-  firstLine: boolean,
+  doc: string,
+  offset: number,
   skills: SkillOption[],
 ): WorkflowCompletionMatch | null {
-  if (firstLine) return null
+  const lines = docLines(doc)
+  const at = lineIndexAt(lines, offset)
+  const columns = columnAt(lines, at)
+  if (!columns) return null
+  const line = lines[at] ?? { text: "", from: 0 }
+  const lineText = line.text
+  const cursor = offset - line.from
   const before = lineText.slice(0, cursor)
-  const partial = trailingWord(before).toLowerCase()
-  const from = before.length - partial.length
-  const prefix = before.slice(0, from)
-  const to = cursor + leadingWord(lineText.slice(cursor)).length
+  const word = trailingWord(before)
+  const partial = word.toLowerCase()
+  const from = line.from + before.length - word.length
+  const prefix = before.slice(0, before.length - word.length)
+  const to = offset + leadingWord(lineText.slice(cursor)).length
 
   if (/^\s*$/.test(prefix)) {
-    const options = KEYS.filter((key) => key.startsWith(partial)).map((key) => ({
-      label: `${key}:`,
-    }))
+    const { keys } = columns.current
+    const options = KEYS.filter((key) => key.startsWith(word))
+      .filter((key) => !keys.has(key))
+      .filter((key) => !(key === "ranks" && keys.has("session")))
+      .filter((key) => !(key === "session" && keys.has("ranks")))
+      .map((key) => ({ label: `${key}:` }))
     return options.length ? { from, to, options } : null
   }
 
-  const ranksList = /^\s*ranks:\s*((?:[a-z][a-z0-9-]*\s*,\s*)*)$/i.exec(prefix)
+  const ranksList = /^\s*ranks:\s*((?:[a-z][a-z0-9-]*\s*,\s*)*)$/.exec(prefix)
   if (ranksList) {
-    const valueStart = /^\s*ranks:\s*/i.exec(lineText)?.[0].length ?? 0
+    const valueStart = /^\s*ranks:\s*/.exec(lineText)?.[0].length ?? 0
     const already = namedElsewhere(lineText.slice(valueStart), cursor - valueStart)
     const options = RANK_VALUES.filter((value) => !already.has(value))
       .filter((value) => value.startsWith(partial))
@@ -143,9 +241,17 @@ export function workflowCompletionsAt(
     return options.length ? { from, to, options } : null
   }
 
-  const skillsList = /^\s*skills:\s*((?:[a-z][a-z0-9-]*\s*,\s*)*)$/i.exec(prefix)
+  if (/^\s*session:\s*$/.test(prefix)) {
+    const options = columns.earlier
+      .filter((column) => !column.keys.has("session"))
+      .filter((column) => column.id.startsWith(partial))
+      .map((column) => ({ label: column.id, detail: column.title }))
+    return options.length ? { from, to, options } : null
+  }
+
+  const skillsList = /^\s*skills:\s*((?:[a-z][a-z0-9-]*\s*,\s*)*)$/.exec(prefix)
   if (skillsList) {
-    const valueStart = /^\s*skills:\s*/i.exec(lineText)?.[0].length ?? 0
+    const valueStart = /^\s*skills:\s*/.exec(lineText)?.[0].length ?? 0
     const already = namedElsewhere(lineText.slice(valueStart), cursor - valueStart)
     const options = skills
       .filter((skill) => !FORBIDDEN_SKILLS.has(skill.name))
@@ -159,17 +265,28 @@ export function workflowCompletionsAt(
 }
 
 /**
- * The hover help at a character offset in a line's text, given whether that
- * line is the document's first line (where none of this applies).
+ * The hover help at a character offset in the whole document. Nothing shows
+ * on the header line or before it. `from` and `to` are offsets into the
+ * document.
  */
 export function workflowHoverAt(
-  lineText: string,
-  ch: number,
-  firstLine: boolean,
+  doc: string,
+  offset: number,
   skills: SkillOption[],
 ): WorkflowHoverMatch | null {
-  if (firstLine) return null
+  const lines = docLines(doc)
+  const at = lineIndexAt(lines, offset)
+  if (at <= headerIndex(lines)) return null
+  const line = lines[at] ?? { text: "", from: 0 }
+  const hover = lineHoverAt(line.text, offset - line.from, skills)
+  return hover && { ...hover, from: hover.from + line.from, to: hover.to + line.from }
+}
 
+function lineHoverAt(
+  lineText: string,
+  ch: number,
+  skills: SkillOption[],
+): WorkflowHoverMatch | null {
   const keyMatch = /^(\s*)(skills|ranks|session|gate):/.exec(lineText)
   if (keyMatch) {
     const indent = keyMatch[1] ?? ""

@@ -10,9 +10,16 @@ const skills = [
   { name: "pr-reviewer", summary: "What a reviewer pull request session loads." },
 ]
 
+const HEAD = "workflow demo\n  develop[Develop]\n    Build it.\n"
+
 /** Cursor sits right after `before`; `after` is whatever follows it on the line. */
-function completionsAt(before: string, after = "", firstLine = false) {
-  return workflowCompletionsAt(before + after, before.length, firstLine, skills)
+function completionsAt(before: string, after = "", head = HEAD, tail = "") {
+  return workflowCompletionsAt(head + before + after + tail, head.length + before.length, skills)
+}
+
+/** Hover over `needle` in `line`, a body line of the first column. */
+function hoverOn(line: string, needle: string) {
+  return workflowHoverAt(HEAD + line, HEAD.length + line.indexOf(needle), skills)
 }
 
 describe("workflowCompletionsAt", () => {
@@ -27,7 +34,7 @@ describe("workflowCompletionsAt", () => {
   })
 
   it("offers nothing on the workflow line", () => {
-    expect(completionsAt("", "", true)).toBeNull()
+    expect(workflowCompletionsAt("workflow ", 9, skills)).toBeNull()
   })
 
   it("offers the rank words after ranks:", () => {
@@ -58,21 +65,27 @@ describe("workflowCompletionsAt", () => {
     const line = "    ranks: frontier, local"
     const match = completionsAt("    ranks: fr", "ontier, local")
     expect(match?.options.map((o) => o.label)).toEqual(["frontier"])
-    expect(`${line.slice(0, match?.from)}frontier${line.slice(match?.to)}`).toBe(line)
+    expect(
+      `${line.slice(0, (match?.from ?? 0) - HEAD.length)}frontier${line.slice((match?.to ?? 0) - HEAD.length)}`,
+    ).toBe(line)
   })
 
   it("ends a rank completion at the end of the token the cursor sits inside, in a middle segment", () => {
     const line = "    ranks: balanced, frontier, local"
     const match = completionsAt("    ranks: balanced, fr", "ontier, local")
     expect(match?.options.map((o) => o.label)).toEqual(["frontier"])
-    expect(`${line.slice(0, match?.from)}frontier${line.slice(match?.to)}`).toBe(line)
+    expect(
+      `${line.slice(0, (match?.from ?? 0) - HEAD.length)}frontier${line.slice((match?.to ?? 0) - HEAD.length)}`,
+    ).toBe(line)
   })
 
   it("ends a rank completion at the end of the token the cursor sits inside, in the last segment", () => {
     const line = "    ranks: balanced, frontier, local"
     const match = completionsAt("    ranks: balanced, frontier, lo", "cal")
     expect(match?.options.map((o) => o.label)).toEqual(["local"])
-    expect(`${line.slice(0, match?.from)}local${line.slice(match?.to)}`).toBe(line)
+    expect(
+      `${line.slice(0, (match?.from ?? 0) - HEAD.length)}local${line.slice((match?.to ?? 0) - HEAD.length)}`,
+    ).toBe(line)
   })
 
   it("offers the gate words after gate:", () => {
@@ -128,6 +141,60 @@ describe("workflowCompletionsAt", () => {
     expect(labels).toContain("code-review")
   })
 
+  it("finds the workflow header after leading blank lines", () => {
+    const doc = "\n\nworkflow demo\n  develop[Develop]\n    "
+    expect(workflowCompletionsAt(doc, doc.length, skills)?.options).toHaveLength(4)
+    const header = "\n\nworkflow "
+    expect(workflowCompletionsAt(header, header.length, skills)).toBeNull()
+  })
+
+  it("matches keys with case", () => {
+    expect(completionsAt("    Ra")).toBeNull()
+    expect(completionsAt("    Skills: ")).toBeNull()
+  })
+
+  it("offers no key the column already has", () => {
+    const labels = completionsAt(
+      "    ",
+      "",
+      `${HEAD}    skills: coding\n`,
+      "\n    gate: pushed",
+    )?.options.map((o) => o.label)
+    expect(labels).toEqual(["ranks:", "session:"])
+  })
+
+  it("keeps ranks and session apart", () => {
+    const withSession = completionsAt("    ", "", `${HEAD}    session: x\n`)
+    expect(withSession?.options.map((o) => o.label)).toEqual(["skills:", "gate:"])
+    const withRanks = completionsAt("    ", "", `${HEAD}    ranks: fast\n`)
+    expect(withRanks?.options.map((o) => o.label)).toEqual(["skills:", "gate:"])
+  })
+
+  it("counts keys of the current column alone", () => {
+    const head = `${HEAD}    ranks: fast\n  review[Review]\n`
+    expect(completionsAt("    ", "", head)?.options.map((o) => o.label)).toEqual([
+      "skills:",
+      "ranks:",
+      "session:",
+      "gate:",
+    ])
+  })
+
+  it("offers earlier columns without a session after session:", () => {
+    const head =
+      "workflow demo\n  a[Alpha]\n  b[Beta]\n    session: a\n  c[Gamma]\n    ranks: fast\n  d[Delta]\n"
+    const doc = `${head}    session: \n  e[Echo]\n`
+    const match = workflowCompletionsAt(doc, head.length + "    session: ".length, skills)
+    expect(match?.options).toEqual([
+      { label: "a", detail: "Alpha" },
+      { label: "c", detail: "Gamma" },
+    ])
+  })
+
+  it("offers no session value in the first column", () => {
+    expect(completionsAt("    session: ")).toBeNull()
+  })
+
   it("offers nothing past a description line", () => {
     expect(completionsAt("    Build the task")).toBeNull()
   })
@@ -136,21 +203,31 @@ describe("workflowCompletionsAt", () => {
 describe("workflowHoverAt", () => {
   it("explains the skills key", () => {
     const line = "    skills: coding"
-    const match = workflowHoverAt(line, line.indexOf("skills"), false, skills)
+    const match = hoverOn(line, "skills")
     expect(match?.text).toBe(
       "Names the skills this column's agent loads, comma-separated, from the skill catalog.",
     )
   })
 
+  it("says a session column runs in the session of the named column", () => {
+    const text = hoverOn("    session: develop", "session")?.text
+    expect(text).toContain("runs in the session of")
+    expect(text).not.toContain("changes no run yet")
+  })
+
+  it("shows nothing on a header that follows blank lines", () => {
+    expect(workflowHoverAt("\n\nworkflow demo", 4, skills)).toBeNull()
+  })
+
   it("explains the ranks key", () => {
     const line = "    ranks: balanced"
-    const match = workflowHoverAt(line, line.indexOf("ranks"), false, skills)
+    const match = hoverOn(line, "ranks")
     expect(match?.text).toContain("fast, balanced, frontier and local")
   })
 
   it("explains the gate key", () => {
     const line = "    gate: committed"
-    const match = workflowHoverAt(line, line.indexOf("gate"), false, skills)
+    const match = hoverOn(line, "gate")
     expect(match?.text).toContain("committed, pushed, merged or request-merged")
   })
 
@@ -161,13 +238,13 @@ describe("workflowHoverAt", () => {
     ["local", "Local means off the ladder, staffed only where a task names it."],
   ])("explains the rank value %s", (value, text) => {
     const line = `    ranks: ${value}`
-    const match = workflowHoverAt(line, line.indexOf(value), false, skills)
+    const match = hoverOn(line, value)
     expect(match?.text).toBe(text)
   })
 
   it("explains a rank value named among others on the same ranks: line", () => {
     const line = "    ranks: balanced, frontier"
-    const match = workflowHoverAt(line, line.indexOf("frontier"), false, skills)
+    const match = hoverOn(line, "frontier")
     expect(match?.text).toBe("Frontier means the strongest model, when a task earns it.")
   })
 
@@ -181,19 +258,19 @@ describe("workflowHoverAt", () => {
     ["request-merged", "Request-merged means a fresh forge read says the task's request merged."],
   ])("explains the gate value %s", (value, text) => {
     const line = `    gate: ${value}`
-    const match = workflowHoverAt(line, line.indexOf(value), false, skills)
+    const match = hoverOn(line, value)
     expect(match?.text).toBe(text)
   })
 
   it("explains a rank value directly after the colon, with no space", () => {
     const line = "    ranks:fast"
-    const match = workflowHoverAt(line, line.indexOf("fast"), false, skills)
+    const match = hoverOn(line, "fast")
     expect(match?.text).toBe("Fast means the cheapest model that still earns a task.")
   })
 
   it("explains a gate value directly after the colon, with no space", () => {
     const line = "    gate:merged"
-    const match = workflowHoverAt(line, line.indexOf("merged"), false, skills)
+    const match = hoverOn(line, "merged")
     expect(match?.text).toBe(
       "Merged means the supplied merge commit and the task branch are ancestors of the base branch.",
     )
@@ -201,29 +278,29 @@ describe("workflowHoverAt", () => {
 
   it("explains a skill name directly after the colon, with no space", () => {
     const line = "    skills:coding"
-    const match = workflowHoverAt(line, line.indexOf("coding"), false, skills)
+    const match = hoverOn(line, "coding")
     expect(match?.text).toBe(skills[0]?.summary)
   })
 
   it("shows a known skill's summary", () => {
     const line = "    skills: coding, code-review"
-    const match = workflowHoverAt(line, line.indexOf("code-review"), false, skills)
+    const match = hoverOn(line, "code-review")
     expect(match?.text).toBe(skills[1]?.summary)
   })
 
   it("says when the catalog has no such skill", () => {
     const line = "    skills: made-up"
-    const match = workflowHoverAt(line, line.indexOf("made-up"), false, skills)
+    const match = hoverOn(line, "made-up")
     expect(match?.text).toBe("No skill is called made-up")
   })
 
   it("shows nothing on the workflow line", () => {
     const line = "workflow develop-review-merge"
-    expect(workflowHoverAt(line, line.indexOf("workflow"), true, skills)).toBeNull()
+    expect(workflowHoverAt(line, 3, skills)).toBeNull()
   })
 
   it("shows nothing off a key, value or skill name", () => {
     const line = "    Build the task on its branch."
-    expect(workflowHoverAt(line, line.indexOf("task"), false, skills)).toBeNull()
+    expect(hoverOn(line, "task")).toBeNull()
   })
 })

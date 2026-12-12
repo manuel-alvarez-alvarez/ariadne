@@ -10,13 +10,11 @@ import { type SkillOption, workflowCompletionsAt, workflowHoverAt } from "./work
 
 function completionSource(skills: SkillOption[]) {
   return (context: CompletionContext): CompletionResult | null => {
-    const line = context.state.doc.lineAt(context.pos)
-    const cursor = context.pos - line.from
-    const match = workflowCompletionsAt(line.text, cursor, line.number === 1, skills)
+    const match = workflowCompletionsAt(context.state.doc.toString(), context.pos, skills)
     if (!match) return null
     return {
-      from: line.from + match.from,
-      to: line.from + match.to,
+      from: match.from,
+      to: match.to,
       options: match.options.map((option) => ({
         label: option.label,
         detail: option.detail,
@@ -27,12 +25,11 @@ function completionSource(skills: SkillOption[]) {
 
 function hoverSource(skills: SkillOption[]) {
   return (view: EditorView, pos: number): Tooltip | null => {
-    const line = view.state.doc.lineAt(pos)
-    const match = workflowHoverAt(line.text, pos - line.from, line.number === 1, skills)
+    const match = workflowHoverAt(view.state.doc.toString(), pos, skills)
     if (!match) return null
     return {
-      pos: line.from + match.from,
-      end: line.from + match.to,
+      pos: match.from,
+      end: match.to,
       above: true,
       create() {
         const dom = document.createElement("div")
