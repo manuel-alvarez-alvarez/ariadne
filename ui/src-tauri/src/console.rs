@@ -54,13 +54,13 @@ pub(crate) struct Plan {
 /// The arguments reach it as `argv`, never inside the script text.
 const MACOS_SCRIPT: [&str; 10] = [
     "on run argv",
-    "set command to \"\"",
-    "repeat with word in argv",
-    "set command to command & (quoted form of (word as text)) & \" \"",
+    "set shellLine to \"\"",
+    "repeat with argText in argv",
+    "set shellLine to shellLine & (quoted form of (argText as text)) & \" \"",
     "end repeat",
     "tell application \"Terminal\"",
     "activate",
-    "do script command",
+    "do script shellLine",
     "end tell",
     "end run",
 ];
@@ -606,5 +606,21 @@ mod tests {
             assert_eq!(cmd.cwd, Some(PathBuf::from(dir)), "{cli}");
             assert_eq!(cmd.args, ["/c", "start", "", "ariadne", "attach", "x"]);
         }
+    }
+
+    #[test]
+    fn the_macos_script_names_its_variables_with_no_applescript_class_or_command() {
+        // `word` is a text class and `command` a modifier key; neither compiles as a variable.
+        let script = MACOS_SCRIPT.join("\n");
+        for reserved in ["word", "command"] {
+            assert!(
+                !script
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == reserved),
+                "{reserved}"
+            );
+        }
+        assert!(script.contains("repeat with argText in argv"));
+        assert!(script.contains("do script shellLine"));
     }
 }
