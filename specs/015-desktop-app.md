@@ -1592,8 +1592,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
     reachable host for each host pick, and the skill list of `local`. Each row
     carries its host, names it whenever a named host is listed, under any pick
     (not rule 74's no-host row under one pick), and opens on it. "Open console" and "Open web console"
-    act on the open goal, task or session. "Open console" passes `--host NAME` to
-    the desktop app's `open_console` when the host is not `local`. "New task" is
+    act on the open goal, task or session. "Open console" calls the desktop app's `open_console`
+    with `host` set to NAME, or null for `local`. "New task" is
     offered for the open goal, read on the host of its `?host=` under any pick.
 65. The skills, workflows, learned permissions, AI permission, agents and
     repositories screens write `local`, and the host picker does not change

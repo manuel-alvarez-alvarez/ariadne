@@ -32,7 +32,7 @@ const newest = (sessions: SessionDto[]): SessionDto | undefined =>
   )
 
 /** The session of the column a task is in; of its newest one, a live one first. */
-export function currentColumnSession(
+function currentColumnSession(
   sessions: SessionDto[],
   step: string | null | undefined,
 ): SessionDto | undefined {
@@ -42,7 +42,7 @@ export function currentColumnSession(
 }
 
 /** The session id "Open web console" opens, or null while there is none. */
-export function useConsoleSessionId({ kind, id, step }: ConsoleSubject, host: Host): string | null {
+function useConsoleSessionId({ kind, id, step }: ConsoleSubject, host: Host): string | null {
   const orchestrators = useQuery({
     ...sessionsQueryOptions(host, { goal: id ?? "", seat: "orchestrator" }),
     enabled: kind === "goal" && id !== null,

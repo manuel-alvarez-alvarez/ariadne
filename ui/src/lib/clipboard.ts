@@ -81,14 +81,14 @@ export type MenuEntry = {
  * The toast quotes the text: it is the only thing left that can say what
  * landed. The command palette and the menus share this one gesture.
  */
-export async function copyToast(text: string) {
+async function copyToast(text: string) {
   const ok = await copyText(text)
   if (ok) toast.success("Copied", { description: text })
   else toast.error("Could not copy", { description: text })
 }
 
 /** A menu entry that puts `text` on the clipboard. */
-export function copyEntry(label: string, text: string): MenuEntry {
+function copyEntry(label: string, text: string): MenuEntry {
   return { label, run: () => copyToast(text) }
 }
 
@@ -97,7 +97,7 @@ export function copyEntry(label: string, text: string): MenuEntry {
  * session id. The desktop app runs it in a terminal; a browser tab cannot, so
  * it hands the line over.
  */
-export function attachCommand(id: string, host: string = LOCAL_HOST): string {
+function attachCommand(id: string, host: string = LOCAL_HOST): string {
   return withHost(`ariadne attach ${id}`, host)
 }
 
