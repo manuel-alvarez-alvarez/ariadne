@@ -38,9 +38,6 @@ pub(crate) struct Launch {
     pub(crate) name: String,
     pub(crate) program: String,
     pub(crate) args: Vec<OsString>,
-    /// Text appended to the command line as written, with no quoting added.
-    /// Only the Windows `cmd` fallback uses it, to quote the CLI path itself.
-    pub(crate) raw_args: Option<String>,
 }
 
 /// The terminals to try, in order, and the names of every terminal the OS
@@ -106,7 +103,8 @@ pub(crate) fn plan(
     found: impl Fn(&str) -> bool,
     command: &[OsString],
 ) -> Plan {
-    let mut candidates: Vec<(String, String, Vec<OsString>, Option<String>)> = Vec::new();
+    let mut candidates: Vec<(String, String, Vec<OsString>)> = Vec::new();
+    let mut names_only: Vec<String> = Vec::new();
     let text: Vec<String> = command
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -119,7 +117,7 @@ pub(crate) fn plan(
                 args.push(line.into());
             }
             args.extend(command.iter().cloned());
-            candidates.push(("Terminal.app".into(), "osascript".into(), args, None));
+            candidates.push(("Terminal.app".into(), "osascript".into(), args));
         }
         Os::Linux => {
             let mut terminals: Vec<(String, &str)> = Vec::new();
@@ -133,39 +131,37 @@ pub(crate) fn plan(
                     args.push(flag.into());
                 }
                 args.extend(command.iter().cloned());
-                candidates.push((name.clone(), name, args, None));
+                candidates.push((name.clone(), name, args));
             }
         }
         Os::Windows => {
             // `wt` reads `;` as the end of a command, so it cannot run a path with one.
             if !text[0].contains(';') {
-                candidates.push(("wt".into(), "wt".into(), command.to_vec(), None));
+                candidates.push(("wt".into(), "wt".into(), command.to_vec()));
             }
-            // `cmd` reads `&`, `^` and `%` in a bare word as its own syntax. Quote
-            // the path as one word, and drop it when a quote or `%` could still
-            // break out of the quotes. `id` and `host` hold no such character.
-            let args: Vec<OsString> = vec!["/c".into()];
-            let raw = if text[0].contains(['"', '%']) {
-                None
+            // `cmd` reads its own syntax in a path word, and Rust quotes a word only
+            // for spaces. Offer `cmd` only for a path with no such character, so
+            // each argument stays one process argument. `id` and `host` hold none.
+            if text[0].chars().all(|c| {
+                c.is_alphanumeric() || matches!(c, '\\' | '/' | ':' | '.' | '_' | '-' | ' ')
+            }) {
+                let mut args: Vec<OsString> = vec!["/c".into(), "start".into(), "".into()];
+                args.extend(command.iter().cloned());
+                candidates.push(("cmd /c start".into(), "cmd".into(), args));
             } else {
-                Some(format!(
-                    "start \"\" \"{}\" {}",
-                    text[0],
-                    text[1..].join(" ")
-                ))
-            };
-            candidates.push(("cmd /c start".into(), "cmd".into(), args, raw));
+                names_only.push("cmd /c start".to_owned());
+            }
         }
     }
-    let names = candidates.iter().map(|(name, ..)| name.clone()).collect();
+    let mut names: Vec<String> = candidates.iter().map(|(name, ..)| name.clone()).collect();
+    names.extend(names_only);
     let launches = candidates
         .into_iter()
-        .filter(|(_, program, _, raw)| found(program) && (*program != "cmd" || raw.is_some()))
-        .map(|(name, program, args, raw_args)| Launch {
+        .filter(|(_, program, _)| found(program))
+        .map(|(name, program, args)| Launch {
             name,
             program,
             args,
-            raw_args,
         })
         .collect();
     Plan { launches, names }
@@ -189,21 +185,17 @@ fn no_terminal(names: &[String]) -> String {
     format!("No terminal started. Tried: {}.", names.join(", "))
 }
 
-/// How long a terminal may run before it counts as started. A terminal that
+/// How long a terminal may run before it counts as started. The command
+/// returns at this point at the latest, and never waits for the terminal to close. A terminal that
 /// cannot open a display, or an `osascript` that cannot reach Terminal, exits
 /// with a failure inside this time.
-const SETTLE: Duration = Duration::from_millis(1500);
+const SETTLE: Duration = Duration::from_millis(300);
 
 /// Start one terminal. It started when it is still running after `SETTLE` or
 /// has exited with success.
 fn launch(launch: &Launch) -> bool {
     let mut command = Command::new(&launch.program);
     command.args(&launch.args);
-    #[cfg(windows)]
-    if let Some(raw) = &launch.raw_args {
-        use std::os::windows::process::CommandExt;
-        command.raw_arg(raw);
-    }
     let Ok(mut child) = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -324,11 +316,6 @@ mod tests {
             let plan = plan(os, no_env, all, &tricky);
             assert!(!plan.launches.is_empty());
             for launch in plan.launches {
-                if let Some(raw) = &launch.raw_args {
-                    // cmd gets the path in quotes and each safe word apart.
-                    assert_eq!(raw, "start \"\" \"/o p/ariadne\" attach a;b --host $h");
-                    continue;
-                }
                 assert_eq!(
                     tail(&launch, 5),
                     ["/o p/ariadne", "attach", "a;b", "--host", "$h"]
@@ -390,12 +377,7 @@ mod tests {
         assert_eq!(plan.names, ["wt", "cmd /c start"]);
         assert_eq!(plan.launches[0].program, "wt");
         assert_eq!(plan.launches[1].program, "cmd");
-        assert_eq!(plan.launches[1].args, ["/c"]);
-        assert!(plan.launches[1]
-            .raw_args
-            .as_deref()
-            .unwrap()
-            .starts_with("start \"\" "));
+        assert_eq!(plan.launches[1].args[..3], ["/c", "start", ""]);
     }
 
     #[test]
@@ -422,14 +404,13 @@ mod tests {
                 name: "sleep".into(),
                 program: "sleep".into(),
                 args: vec!["5".into()],
-                raw_args: None,
             }],
             names: vec!["sleep".into()],
         };
         let began = std::time::Instant::now();
         if on_path("sleep") {
             assert!(start(plan).is_ok());
-            assert!(began.elapsed().as_secs() < 3);
+            assert!(began.elapsed().as_secs() < 2);
         }
     }
 
@@ -443,21 +424,34 @@ mod tests {
     }
 
     #[test]
-    fn windows_quotes_the_cli_path_for_cmd_and_drops_unsafe_paths() {
-        let amp = command_line(Path::new("C:\\a&b\\ariadne"), "x", Some("h"));
-        let plan = plan(Os::Windows, no_env, all, &amp);
+    fn windows_passes_each_argument_apart_and_drops_terminals_that_would_parse_the_path() {
+        let plan = plan_for(Os::Windows, "C:\\Program Files\\Ariadne\\ariadne");
         let cmd = plan.launches.iter().find(|l| l.program == "cmd").unwrap();
         assert_eq!(
-            cmd.raw_args.as_deref(),
-            Some("start \"\" \"C:\\a&b\\ariadne\" attach x --host h")
+            cmd.args,
+            [
+                "/c",
+                "start",
+                "",
+                "C:\\Program Files\\Ariadne\\ariadne",
+                "attach",
+                "x"
+            ]
         );
-        for bad in ["C:\\a%PATH%\\ariadne", "C:\\a\"b\\ariadne"] {
+        // cmd reads these in a path as its own syntax, so it never gets the path.
+        for bad in [
+            "C:\\a&b\\ariadne",
+            "C:\\a%PATH%\\ariadne",
+            "C:\\a\"b\\ariadne",
+            "C:\\a^b",
+        ] {
             let plan = plan_for(Os::Windows, bad);
             assert!(plan.launches.iter().all(|l| l.program != "cmd"), "{bad}");
+            assert!(plan.names.contains(&"cmd /c start".to_owned()), "{bad}");
         }
+        // wt reads `;` as the end of a command.
         let plan = plan_for(Os::Windows, "C:\\a;b\\ariadne");
         assert!(plan.launches.iter().all(|l| l.program != "wt"));
-        assert!(plan.launches.iter().any(|l| l.program == "cmd"));
     }
 
     fn plan_for(os: Os, cli: &str) -> Plan {
@@ -502,9 +496,8 @@ mod tests {
         let plan = Plan {
             launches: vec![Launch {
                 name: "t".into(),
-                program: term,
-                args,
-                raw_args: None,
+                program: "sh".into(),
+                args: [vec![term.into()], args].concat(),
             }],
             names: vec!["t".into()],
         };
@@ -523,9 +516,8 @@ mod tests {
         let good = script(&dir, "good", &format!("touch '{}'", marker.display()));
         let launch = |name: &str, program: String| Launch {
             name: name.into(),
-            program,
-            args: vec![],
-            raw_args: None,
+            program: "sh".into(),
+            args: vec![program.into()],
         };
         let plan = Plan {
             launches: vec![launch("bad", bad), launch("good", good)],
@@ -543,9 +535,8 @@ mod tests {
         let plan = Plan {
             launches: vec![Launch {
                 name: "Terminal.app".into(),
-                program: bad,
-                args: vec![],
-                raw_args: None,
+                program: "sh".into(),
+                args: vec![bad.into()],
             }],
             names: vec!["Terminal.app".into()],
         };
