@@ -38,6 +38,8 @@ pub(crate) struct Launch {
     pub(crate) name: String,
     pub(crate) program: String,
     pub(crate) args: Vec<OsString>,
+    /// The directory to start in, when the program name alone has to resolve.
+    pub(crate) cwd: Option<PathBuf>,
 }
 
 /// The terminals to try, in order, and the names of every terminal the OS
@@ -103,12 +105,14 @@ pub(crate) fn plan(
     found: impl Fn(&str) -> bool,
     command: &[OsString],
 ) -> Plan {
-    let mut candidates: Vec<(String, String, Vec<OsString>)> = Vec::new();
+    let mut candidates: Vec<Launch> = Vec::new();
+    let launch = |name: &str, program: &str, args: Vec<OsString>, cwd: Option<PathBuf>| Launch {
+        name: name.into(),
+        program: program.into(),
+        args,
+        cwd,
+    };
     let mut names_only: Vec<String> = Vec::new();
-    let text: Vec<String> = command
-        .iter()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
     match os {
         Os::Macos => {
             let mut args: Vec<OsString> = Vec::new();
@@ -117,7 +121,7 @@ pub(crate) fn plan(
                 args.push(line.into());
             }
             args.extend(command.iter().cloned());
-            candidates.push(("Terminal.app".into(), "osascript".into(), args));
+            candidates.push(launch("Terminal.app", "osascript", args, None));
         }
         Os::Linux => {
             let mut terminals: Vec<(String, &str)> = Vec::new();
@@ -131,38 +135,49 @@ pub(crate) fn plan(
                     args.push(flag.into());
                 }
                 args.extend(command.iter().cloned());
-                candidates.push((name.clone(), name, args));
+                candidates.push(launch(&name, &name, args, None));
             }
         }
         Os::Windows => {
-            // `wt` reads `;` as the end of a command, so it cannot run a path with one.
-            if !text[0].contains(';') {
-                candidates.push(("wt".into(), "wt".into(), command.to_vec()));
-            }
+            // `wt` reads an unescaped `;` as the end of a command, so escape it.
+            let escaped = command
+                .iter()
+                .map(|arg| OsString::from(arg.to_string_lossy().replace(';', "\\;")))
+                .collect();
+            candidates.push(launch("wt", "wt", escaped, None));
             // `cmd` reads its own syntax in a path word, and Rust quotes a word only
-            // for spaces. Offer `cmd` only for a path with no such character, so
-            // each argument stays one process argument. `id` and `host` hold none.
-            if text[0].chars().all(|c| {
-                c.is_alphanumeric() || matches!(c, '\\' | '/' | ':' | '.' | '_' | '-' | ' ')
-            }) {
-                let mut args: Vec<OsString> = vec!["/c".into(), "start".into(), "".into()];
-                args.extend(command.iter().cloned());
-                candidates.push(("cmd /c start".into(), "cmd".into(), args));
-            } else {
-                names_only.push("cmd /c start".to_owned());
+            // for spaces. So start in the CLI's directory and name only the file,
+            // when its name holds no such character. `id` and `host` hold none.
+            // Split by hand on both separators, so the plan is the same on every OS.
+            let cli = command[0].to_string_lossy().into_owned();
+            let split = cli
+                .rsplit_once(['\\', '/'])
+                .filter(|(dir, _)| !dir.is_empty());
+            match split {
+                Some((dir, file))
+                    if file
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')) =>
+                {
+                    let mut args: Vec<OsString> = vec!["/c".into(), "start".into(), "".into()];
+                    args.push(file.into());
+                    args.extend(command[1..].iter().cloned());
+                    candidates.push(launch(
+                        "cmd /c start",
+                        "cmd",
+                        args,
+                        Some(PathBuf::from(dir)),
+                    ));
+                }
+                _ => names_only.push("cmd /c start".to_owned()),
             }
         }
     }
-    let mut names: Vec<String> = candidates.iter().map(|(name, ..)| name.clone()).collect();
+    let mut names: Vec<String> = candidates.iter().map(|l| l.name.clone()).collect();
     names.extend(names_only);
     let launches = candidates
         .into_iter()
-        .filter(|(_, program, _)| found(program))
-        .map(|(name, program, args)| Launch {
-            name,
-            program,
-            args,
-        })
+        .filter(|l| found(&l.program))
         .collect();
     Plan { launches, names }
 }
@@ -196,6 +211,9 @@ const SETTLE: Duration = Duration::from_millis(300);
 fn launch(launch: &Launch) -> bool {
     let mut command = Command::new(&launch.program);
     command.args(&launch.args);
+    if let Some(dir) = &launch.cwd {
+        command.current_dir(dir);
+    }
     let Ok(mut child) = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -311,14 +329,14 @@ mod tests {
     #[test]
     fn keeps_each_argument_whole_on_every_os() {
         // A name that would split or expand in a shell stays one argument.
-        let tricky = command_line(Path::new("/o p/ariadne"), "a;b", Some("$h"));
+        let tricky = command_line(Path::new("/o p/ariadne"), "a.b", Some("$h"));
         for os in [Os::Macos, Os::Linux, Os::Windows] {
             let plan = plan(os, no_env, all, &tricky);
             assert!(!plan.launches.is_empty());
             for launch in plan.launches {
                 assert_eq!(
                     tail(&launch, 5),
-                    ["/o p/ariadne", "attach", "a;b", "--host", "$h"]
+                    ["/o p/ariadne", "attach", "a.b", "--host", "$h"]
                 );
             }
         }
@@ -404,6 +422,7 @@ mod tests {
                 name: "sleep".into(),
                 program: "sleep".into(),
                 args: vec!["5".into()],
+                cwd: None,
             }],
             names: vec!["sleep".into()],
         };
@@ -424,34 +443,27 @@ mod tests {
     }
 
     #[test]
-    fn windows_passes_each_argument_apart_and_drops_terminals_that_would_parse_the_path() {
-        let plan = plan_for(Os::Windows, "C:\\Program Files\\Ariadne\\ariadne");
-        let cmd = plan.launches.iter().find(|l| l.program == "cmd").unwrap();
-        assert_eq!(
-            cmd.args,
-            [
-                "/c",
-                "start",
-                "",
-                "C:\\Program Files\\Ariadne\\ariadne",
-                "attach",
-                "x"
-            ]
-        );
-        // cmd reads these in a path as its own syntax, so it never gets the path.
-        for bad in [
-            "C:\\a&b\\ariadne",
-            "C:\\a%PATH%\\ariadne",
-            "C:\\a\"b\\ariadne",
+    fn windows_runs_a_path_with_cmd_syntax_or_a_semicolon_without_a_shell_string() {
+        for dir in [
+            "C:\\Program Files\\Ariadne",
+            "C:\\a;b",
+            "C:\\a&b",
+            "C:\\a%PATH%",
             "C:\\a^b",
         ] {
-            let plan = plan_for(Os::Windows, bad);
-            assert!(plan.launches.iter().all(|l| l.program != "cmd"), "{bad}");
-            assert!(plan.names.contains(&"cmd /c start".to_owned()), "{bad}");
+            let cli = format!("{dir}\\ariadne");
+            let plan = plan_for(Os::Windows, &cli);
+            assert_eq!(plan.launches.len(), 2, "{dir}");
+            // wt gets the whole path as one argument, with `;` escaped.
+            let wt = &plan.launches[0];
+            assert_eq!(wt.program, "wt");
+            assert_eq!(wt.args, [cli.replace(';', "\\;").as_str(), "attach", "x"]);
+            // cmd starts in the CLI's directory and names only the file.
+            let cmd = &plan.launches[1];
+            assert_eq!(cmd.program, "cmd");
+            assert_eq!(cmd.args, ["/c", "start", "", "ariadne", "attach", "x"]);
+            assert_eq!(cmd.cwd, Some(PathBuf::from(dir)));
         }
-        // wt reads `;` as the end of a command.
-        let plan = plan_for(Os::Windows, "C:\\a;b\\ariadne");
-        assert!(plan.launches.iter().all(|l| l.program != "wt"));
     }
 
     fn plan_for(os: Os, cli: &str) -> Plan {
@@ -498,6 +510,7 @@ mod tests {
                 name: "t".into(),
                 program: "sh".into(),
                 args: [vec![term.into()], args].concat(),
+                cwd: None,
             }],
             names: vec!["t".into()],
         };
@@ -518,6 +531,7 @@ mod tests {
             name: name.into(),
             program: "sh".into(),
             args: vec![program.into()],
+            cwd: None,
         };
         let plan = Plan {
             launches: vec![launch("bad", bad), launch("good", good)],
@@ -537,10 +551,34 @@ mod tests {
                 name: "Terminal.app".into(),
                 program: "sh".into(),
                 args: vec![bad.into()],
+                cwd: None,
             }],
             names: vec!["Terminal.app".into()],
         };
         let error = start(plan).unwrap_err();
         assert!(error.contains("Terminal.app"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_starts_in_its_directory() {
+        let dir = scratch("cwd");
+        let out = dir.join("pwd");
+        let term = script(&dir, "term", &format!("pwd > '{}'", out.display()));
+        let plan = Plan {
+            launches: vec![Launch {
+                name: "t".into(),
+                program: "sh".into(),
+                args: vec![term.into()],
+                cwd: Some(dir.clone()),
+            }],
+            names: vec!["t".into()],
+        };
+        start(plan).unwrap();
+        let got = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(
+            Path::new(got.trim()).canonicalize().unwrap(),
+            dir.canonicalize().unwrap()
+        );
     }
 }

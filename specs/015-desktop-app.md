@@ -255,11 +255,11 @@ Out: the daemon endpoints themselves (012).
    Terminal) hands over to the next. The command returns at that point at the
    latest, and never waits for the terminal to close. When none starts, it
    returns an error that names the terminals it tried, including `Terminal.app`
-   on macOS. On Windows the arguments are never joined into a `cmd` string:
-   `cmd /c start "" <cli> attach <id>` gets one process argument each, so `cmd`
-   is not offered for a CLI path with a character outside letters, digits,
-   `\`, `/`, `:`, `.`, `_`, `-` and space, and `wt` is not tried for a path
-   with `;`. The capabilities file
+   on macOS. On Windows the arguments are never joined into a `cmd`
+   string. `wt` gets each argument apart, with `;` escaped as `\;` so that a
+   CLI path with a semicolon stays one argument. `cmd /c start "" ariadne
+   attach <id>` starts in the CLI's directory and names only the file, so
+   `&`, `^`, `%` and `;` in the directory are never parsed by `cmd`. The capabilities file
    grants it nothing extra, and the shell has no shell plugin.
 8. On Linux, the shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before the
    webview starts, unless the user already set it. WebKitGTK's DMA-BUF
@@ -4279,9 +4279,10 @@ content blocks that are not text.
   (`::a_terminal_that_starts_but_fails_hands_over_to_the_next`); a failing
   `osascript` returns an error naming Terminal.app
   (`::an_osascript_that_fails_returns_an_error_naming_terminal_app`); the
-  Windows `cmd` gets each argument apart, and is not offered a path it would
-  parse
-  (`::windows_passes_each_argument_apart_and_drops_terminals_that_would_parse_the_path`); the capabilities file
+  Windows `wt` and `cmd` both launch for a CLI path with a space, `;`, `&`,
+  `%` or `^`, with each argument apart
+  (`::windows_runs_a_path_with_cmd_syntax_or_a_semicolon_without_a_shell_string`);
+  a launch starts in its directory (`::a_launch_starts_in_its_directory`); the capabilities file
   gains no permission and the shell no shell plugin
   (`::grants_no_shell_plugin_and_no_new_permission`).
   `release_update` keeps using the shared `installed_cli` in `cli.rs`.
