@@ -85,10 +85,12 @@ async fn current_column_agent(client: &Client, task_id: &str) -> Result<Option<S
     let Some(step) = task.step.as_deref() else {
         return Ok(None);
     };
+    let steps = task_steps(client, &task).await;
+    let owner = session_owner(&steps, step);
     Ok(task
         .agents
         .iter()
-        .find(|a| a.step == step)
+        .find(|a| a.step == owner)
         .map(|a| a.id.clone()))
 }
 
@@ -172,6 +174,20 @@ async fn attach_session(client: &Client, session: SessionDto) -> Result<()> {
     attach_to(client, &session).await
 }
 
+/// The columns of the task's workflow: those it ran with, else its goal's,
+/// else its own. Empty where the goal cannot be read.
+async fn task_steps(client: &Client, t: &TaskDto) -> Vec<ariadne_api::workflows::WorkflowStepDto> {
+    match (&t.execution_context, &t.goal_id) {
+        (Some(context), _) => context.workflow.steps.clone(),
+        (None, Some(goal_id)) => client
+            .get_json::<ariadne_api::goals::GoalDto>(&format!("/v1/goals/{goal_id}"))
+            .await
+            .map(|g| g.steps)
+            .unwrap_or_default(),
+        (None, None) => t.steps.clone(),
+    }
+}
+
 /// The column whose agent runs `step`: the column itself, or, where the
 /// workflow has it run in an earlier column's session, that column's owner.
 pub(crate) fn session_owner<'a>(
@@ -197,15 +213,7 @@ pub(crate) fn session_owner<'a>(
 /// column idle between its turns, which carries a session but no live one.
 pub(crate) async fn resolve_step(client: &Client, task_id: &str, step: &str) -> Result<SessionDto> {
     let t: TaskDto = client.get_json(&format!("/v1/tasks/{task_id}")).await?;
-    let steps = match (&t.execution_context, &t.goal_id) {
-        (Some(context), _) => context.workflow.steps.clone(),
-        (None, Some(goal_id)) => client
-            .get_json::<ariadne_api::goals::GoalDto>(&format!("/v1/goals/{goal_id}"))
-            .await
-            .map(|g| g.steps)
-            .unwrap_or_default(),
-        (None, None) => t.steps.clone(),
-    };
+    let steps = task_steps(client, &t).await;
     let owner = session_owner(&steps, step);
     let agent = t
         .agents
