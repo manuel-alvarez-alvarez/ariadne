@@ -279,8 +279,10 @@ src/
     system/        the daemon-logs drawer and the log stream behind it
   test/            setup, fresh modules per file, render harness, DTO fixtures
                    and the browser stand-ins the suite shares
-src-tauri/         the Tauri shell: no commands, only the per-OS webview setup
-                   it needs before it opens (`lib.rs`)
+src-tauri/         the Tauri shell: the per-OS webview setup it needs before it
+                   opens (`lib.rs`), `release_update` (`update.rs`),
+                   `open_console` (`console.rs`) and the installed-CLI lookup
+                   they share (`cli.rs`)
 ```
 
 Every screen renders under one header bar (`components/app-shell.tsx`), not a

@@ -4,6 +4,8 @@
 //! it gets over HTTP from the daemon's TCP listener. Release updates use the
 //! installed CLI so Desktop can also check and update its own machine.
 
+mod cli;
+mod console;
 mod update;
 
 /// WebKitGTK's DMA-BUF renderer aborts on some Linux systems with
@@ -45,7 +47,10 @@ pub fn run() {
 
     // Windows uses WebView2, and CI does not build this shell on Windows.
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![update::release_update])
+        .invoke_handler(tauri::generate_handler![
+            console::open_console,
+            update::release_update
+        ])
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             app.handle().plugin(

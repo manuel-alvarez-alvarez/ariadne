@@ -235,9 +235,24 @@ Out: the daemon endpoints themselves (012).
    Development event payload debug lines are outside telemetry.
 7. Query keys follow one convention, so an event knows which caches it
    invalidates.
-7. The Tauri shell is deliberately empty — no commands — and `ui/src-tauri` is
-   excluded from the cargo workspace, so a workspace build never builds the
-   app.
+7. The Tauri shell holds only two commands, `release_update` and
+   `open_console`, and `ui/src-tauri` is excluded from the cargo workspace, so
+   a workspace build never builds the app. Both find the CLI that the installer
+   recorded (`cli.rs`).
+   `open_console(id, host)` opens a terminal on this machine that runs
+   `<cli> attach <id>`, with `--host <host>` when `host` is set (`null` is the
+   local host). It refuses an empty `id` or `host`, or one with a character
+   outside `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`, and the error names the bad
+   argument. It passes each argument as one process argument and never builds a
+   shell string; on macOS the arguments reach AppleScript as `argv`. The OS
+   picks the terminal, with no setting: macOS runs Terminal.app through
+   `osascript`; Linux tries `$TERMINAL`, `x-terminal-emulator`,
+   gnome-terminal, konsole, kitty, alacritty, then xterm; Windows tries `wt`,
+   then `cmd /c start`. The choice is a pure function of the OS, the
+   environment and a probe for each binary. The command returns when a
+   terminal starts, and does not wait for it to close. When none starts, it
+   returns an error that names the terminals it tried. The capabilities file
+   grants it nothing extra, and the shell has no shell plugin.
 8. On Linux, the shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before the
    webview starts, unless the user already set it. WebKitGTK's DMA-BUF
    renderer aborts with `EGL_BAD_PARAMETER` on some systems; this stops that
@@ -4235,6 +4250,24 @@ content blocks that are not text.
   `::offers no file index in the compact view`,
   `::offers no file index in the raw view`,
   `::shows the empty state without a file index when the open expanded diff becomes empty`).
+- The `open_console` command is registered with `id` and `host`
+  (`ui/src-tauri/src/console.rs::tests::registers_open_console_with_id_and_host`);
+  it refuses an `id` or `host` outside the allowed characters and names the
+  argument
+  (`::refuses_an_id_or_host_outside_the_allowed_characters`); it builds
+  `<cli> attach <id>` with `--host <host>` only when set
+  (`::builds_attach_with_the_host_only_when_set`); it keeps each argument whole
+  on every OS (`::keeps_each_argument_whole_on_every_os`); it picks the
+  terminal by OS (`::macos_runs_terminal_app_through_osascript`,
+  `::linux_tries_terminal_variable_then_the_fixed_list_in_order`,
+  `::linux_skips_a_terminal_that_is_not_installed`,
+  `::windows_tries_wt_then_cmd_start`); it returns without waiting for the
+  terminal (`::returns_when_the_terminal_starts_without_waiting_for_it`); it
+  names the terminals it tried when none starts
+  (`::names_every_terminal_it_tried_when_none_starts`); the capabilities file
+  gains no permission and the shell no shell plugin
+  (`::grants_no_shell_plugin_and_no_new_permission`).
+  `release_update` keeps using the shared `installed_cli` in `cli.rs`.
 - The Tauri configuration has the restrictive content security policy that
   permits the configurable daemon and Tauri IPC connections without evaluated
   script
