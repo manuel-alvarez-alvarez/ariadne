@@ -157,10 +157,7 @@ function keyOf(text: string): (typeof KEYS)[number] | null {
  * leave out line `at` itself, the line being typed. Null where `at` is the
  * header, before it, before the first column, or a column line.
  */
-function columnAt(
-  lines: DocLine[],
-  at: number,
-): { earlier: ColumnInfo[]; current: ColumnInfo } | null {
+function columnAt(lines: DocLine[], at: number): ColumnContext | null {
   const header = headerIndex(lines)
   if (header === -1 || at <= header) return null
   const columns: ColumnInfo[] = []
@@ -182,6 +179,30 @@ function columnAt(
   const current = columns[index]
   if (!current) return null
   return { earlier: columns.slice(0, index), current }
+}
+
+type ColumnContext = { earlier: ColumnInfo[]; current: ColumnInfo }
+
+/** Kebab-case, as the parser requires of a column id. */
+const KEBAB_CASE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** The earlier columns a `session:` may name: kebab-case, once each, with no `session:` of their own. */
+function sessionTargets(columns: ColumnContext): ColumnInfo[] {
+  const seen = new Set<string>()
+  return columns.earlier.filter((column) => {
+    if (!KEBAB_CASE.test(column.id) || seen.has(column.id)) return false
+    seen.add(column.id)
+    return !column.keys.has("session")
+  })
+}
+
+/** Whether the parser accepts one more `key:` line in the column, for a key or its value. */
+function canUseKey(key: (typeof KEYS)[number], columns: ColumnContext): boolean {
+  const { keys } = columns.current
+  if (keys.has(key)) return false
+  if (key === "ranks") return !keys.has("session")
+  if (key === "session") return !keys.has("ranks") && sessionTargets(columns).length > 0
+  return true
 }
 
 /**
@@ -215,14 +236,14 @@ export function workflowCompletionsAt(
   const to = offset + leadingWord(lineText.slice(cursor)).length
 
   if (/^\s*$/.test(prefix)) {
-    const { keys } = columns.current
     const options = KEYS.filter((key) => key.startsWith(word))
-      .filter((key) => !keys.has(key))
-      .filter((key) => !(key === "ranks" && keys.has("session")))
-      .filter((key) => !(key === "session" && keys.has("ranks")))
+      .filter((key) => canUseKey(key, columns))
       .map((key) => ({ label: `${key}:` }))
     return options.length ? { from, to, options } : null
   }
+
+  const lineKey = keyOf(prefix)
+  if (lineKey && !canUseKey(lineKey, columns)) return null
 
   const ranksList = /^\s*ranks:\s*((?:[a-z][a-z0-9-]*\s*,\s*)*)$/.exec(prefix)
   if (ranksList) {
@@ -242,8 +263,7 @@ export function workflowCompletionsAt(
   }
 
   if (/^\s*session:\s*$/.test(prefix)) {
-    const options = columns.earlier
-      .filter((column) => !column.keys.has("session"))
+    const options = sessionTargets(columns)
       .filter((column) => column.id.startsWith(partial))
       .map((column) => ({ label: column.id, detail: column.title }))
     return options.length ? { from, to, options } : null

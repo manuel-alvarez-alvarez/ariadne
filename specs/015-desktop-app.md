@@ -156,14 +156,15 @@ Out: the daemon endpoints themselves (012).
    blank lines, offers and explains nothing on or before it, and matches keys
    with case. At the start of a column's body line it offers `skills:`,
    `ranks:`, `session:` and `gate:`, except a key the column already has,
-   `ranks:` in a column with `session:`, and `session:` in a column with
-   `ranks:`. After `ranks:`, or after a comma in its
+   `ranks:` in a column with `session:`, `session:` in a column with
+   `ranks:`, and `session:` where no earlier column can be named. It offers
+   no value on a line of a key it would not offer. After `ranks:`, or after a comma in its
    capability band, it offers each eligible `fast`, `balanced`, `frontier` or
    `local` rank that the line does not already name. A capability band has no
    preference order. After `gate:` it offers `committed`, `pushed`, `merged`
    and `request-merged`. After `session:` it offers the id of each earlier
-   column that has no `session:` of its own, with the column title as the
-   detail, and never the column's own id, a later column, or a column with
+   column that has a kebab-case id, once, and no `session:` of its own, with
+   the column title as the detail, and never the column's own id, a later column, or a column with
    `session:`. After `skills:`, or after a comma in its list, it
    offers the skill catalog's names with each one's summary as the detail,
    leaving out `orchestration`, `pr-reviewer` and a skill named anywhere else

@@ -188,8 +188,8 @@ describe("the editor and the preview", () => {
     const view = editorView()
     let pos = view.state.doc.length
     view.dispatch({
-      changes: { from: pos, insert: "\n    skills" },
-      selection: { anchor: pos + "\n    skills".length },
+      changes: { from: pos, insert: "\n  extra[Extra]\n    skills" },
+      selection: { anchor: pos + "\n  extra[Extra]\n    skills".length },
     })
     pos = view.state.doc.length
     view.dispatch({

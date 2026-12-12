@@ -11,6 +11,13 @@ const skills = [
 ]
 
 const HEAD = "workflow demo\n  develop[Develop]\n    Build it.\n"
+/** A second column, so `session:` has an earlier column to name. */
+const HEAD2 = "workflow demo\n  develop[Develop]\n  review[Review]\n"
+
+/** The document `head`, then `line`, with the cursor at the end of `line`. */
+function completionsAfter(head: string, line: string) {
+  return workflowCompletionsAt(head + line, head.length + line.length, skills)
+}
 
 /** Cursor sits right after `before`; `after` is whatever follows it on the line. */
 function completionsAt(before: string, after = "", head = HEAD, tail = "") {
@@ -24,8 +31,41 @@ function hoverOn(line: string, needle: string) {
 
 describe("workflowCompletionsAt", () => {
   it("offers the body keys at the start of a body line", () => {
-    const match = completionsAt("    ")
+    const match = completionsAt("    ", "", HEAD2)
     expect(match?.options.map((o) => o.label)).toEqual(["skills:", "ranks:", "session:", "gate:"])
+  })
+
+  it("offers no session: key where no earlier column can be named", () => {
+    expect(completionsAt("    ")?.options.map((o) => o.label)).toEqual([
+      "skills:",
+      "ranks:",
+      "gate:",
+    ])
+    const head = "workflow demo\n  a[A]\n  b[B]\n    session: a\n  c[C]\n"
+    const labels = completionsAfter(head, "    ")?.options.map((o) => o.label)
+    expect(labels).toContain("session:")
+  })
+
+  it("offers only kebab-case, distinct earlier column ids after session:", () => {
+    const head =
+      "workflow demo\n  Develop[Develop]\n  a[Alpha]\n  a[Again]\n  b[Beta]\n  c[Gamma]\n"
+    expect(completionsAfter(head, "    session: ")?.options).toEqual([
+      { label: "a", detail: "Alpha" },
+      { label: "b", detail: "Beta" },
+    ])
+  })
+
+  it("offers no value after ranks: in a column with session:, or after session: in one with ranks:", () => {
+    expect(completionsAfter(`${HEAD2}    session: develop\n`, "    ranks: ")).toBeNull()
+    expect(completionsAfter(`${HEAD2}    ranks: fast\n`, "    session: ")).toBeNull()
+  })
+
+  it("offers no value on a line whose key the column already has", () => {
+    const head = `${HEAD}    gate: committed\n`
+    expect(completionsAfter(head, "    gate: ")).toBeNull()
+    expect(completionsAfter(`${HEAD}    ranks: fast\n`, "    ranks: ")).toBeNull()
+    expect(completionsAfter(`${HEAD}    skills: coding\n`, "    skills: ")).toBeNull()
+    expect(completionsAfter(`${HEAD2}    session: develop\n`, "    session: ")).toBeNull()
   })
 
   it("filters the body keys by what is already typed", () => {
@@ -143,7 +183,7 @@ describe("workflowCompletionsAt", () => {
 
   it("finds the workflow header after leading blank lines", () => {
     const doc = "\n\nworkflow demo\n  develop[Develop]\n    "
-    expect(workflowCompletionsAt(doc, doc.length, skills)?.options).toHaveLength(4)
+    expect(workflowCompletionsAt(doc, doc.length, skills)?.options).toHaveLength(3)
     const header = "\n\nworkflow "
     expect(workflowCompletionsAt(header, header.length, skills)).toBeNull()
   })
@@ -157,16 +197,16 @@ describe("workflowCompletionsAt", () => {
     const labels = completionsAt(
       "    ",
       "",
-      `${HEAD}    skills: coding\n`,
+      `${HEAD2}    skills: coding\n`,
       "\n    gate: pushed",
     )?.options.map((o) => o.label)
     expect(labels).toEqual(["ranks:", "session:"])
   })
 
   it("keeps ranks and session apart", () => {
-    const withSession = completionsAt("    ", "", `${HEAD}    session: x\n`)
+    const withSession = completionsAt("    ", "", `${HEAD2}    session: x\n`)
     expect(withSession?.options.map((o) => o.label)).toEqual(["skills:", "gate:"])
-    const withRanks = completionsAt("    ", "", `${HEAD}    ranks: fast\n`)
+    const withRanks = completionsAt("    ", "", `${HEAD2}    ranks: fast\n`)
     expect(withRanks?.options.map((o) => o.label)).toEqual(["skills:", "gate:"])
   })
 
