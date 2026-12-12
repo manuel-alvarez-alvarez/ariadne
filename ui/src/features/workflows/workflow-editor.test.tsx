@@ -126,7 +126,7 @@ describe("workflowAutocomplete, applied through CodeMirror", () => {
   })
 
   it("replaces only the rank token the cursor sits inside, keeping the rest of the band", async () => {
-    const text = "workflow develop-review\n    ranks: balanced, frontier, local"
+    const text = "workflow develop-review\n  develop[Develop]\n    ranks: balanced, frontier, local"
     const cursor = text.indexOf("frontier") + 2 // "fr|ontier"
     // `interactionDelay` (CodeMirror's own anti-click-through guard on
     // `acceptCompletion`) is irrelevant here; the config facet combines
