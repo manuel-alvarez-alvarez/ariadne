@@ -210,7 +210,7 @@ async fn a_task_cancelled_before_its_first_column_names_no_column() {
 async fn a_finished_task_names_the_model_of_its_committed_gate_column() {
     let h = harness().await;
     let cast = h.active_cast().await;
-    h.move_agent(&cast.agent("merge").id, "stub:sonnet").await;
+    h.move_agent(&cast.review().id, "stub:sonnet").await;
     h.advance_to(&cast.task, "merge").await;
     h.store
         .transition_task(

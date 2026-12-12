@@ -64,8 +64,7 @@ async fn admission_refuses_missing_context_dependencies_and_reserved_workflows()
     let valid = json!({"title":"Work", "host":"local", "repo_id":repo.id,
         "workflow":"develop-review-merge", "agents":[
             {"step":"develop","model":test_pin().model},
-            {"step":"review","model":test_pin().model},
-            {"step":"merge","model":test_pin().model}]});
+            {"step":"review","model":test_pin().model}]});
     for (field, value, status, reason) in [
         (
             "repo_id",
@@ -140,8 +139,7 @@ async fn a_refused_dependency_edit_leaves_the_rest_of_the_patch_unsaved() {
     let body = json!({"title":"Original", "host":"local", "repo_id":repo.id,
         "workflow":"develop-review-merge", "agents":[
             {"step":"develop","model":test_pin().model},
-            {"step":"review","model":test_pin().model},
-            {"step":"merge","model":test_pin().model}]});
+            {"step":"review","model":test_pin().model}]});
     let created: Value = h
         .json(post_json("/v1/tasks", body), StatusCode::CREATED)
         .await;

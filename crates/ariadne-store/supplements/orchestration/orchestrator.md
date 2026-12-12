@@ -2,7 +2,7 @@ With `orchestration`, do its steps with these calls, in this order:
 - Call `list_hosts` once for the goal.
 - Call `list_skills` once for the goal. Give an agent only skills it lists.
 - Call `list_models` once for each ready host. Staff models that at least one ready host lists.
-- Staff one agent on every column with `create_task`. Write each dependency as `depends_on`. Write each brief as `brief`.
+- Staff one agent on every column that takes one with `create_task`. Write each dependency as `depends_on`. Write each brief as `brief`.
 - Omit `host` unless the task must run on one host.
 - Call `finalize_plan` to start the plan. Call it only after the user writes an explicit yes. Then end the turn.
 - Read a task with `get_task` before a post.

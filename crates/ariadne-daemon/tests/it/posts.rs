@@ -293,6 +293,7 @@ async fn a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused() {
     let agents: Vec<_> = goal
         .steps
         .iter()
+        .filter(|step| step.session.is_none())
         .map(|step| json!({"step": step.id, "model": common::test_pin().model}))
         .collect();
     let task: ariadne_api::tasks::TaskDto = h

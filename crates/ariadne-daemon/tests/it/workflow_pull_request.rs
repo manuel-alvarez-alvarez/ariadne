@@ -108,7 +108,7 @@ async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
         .await
         .unwrap()
         .into_iter()
-        .find(|a| a.step == step)
+        .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
         .unwrap();
     eventually(
         TIMEOUT,
@@ -204,7 +204,7 @@ async fn request_column_with_full_reconcile(
     let steps: &[&str] = if deploy_after {
         &["develop", "review", "pr", "deploy"]
     } else {
-        &["develop", "review", "pr"]
+        &["develop", "review"]
     };
     let agents = steps
         .iter()
@@ -227,6 +227,23 @@ async fn request_column_with_full_reconcile(
         .set_goal_status(&goal.id, GoalStatus::Active)
         .await
         .unwrap();
+    // A script is read when its process starts, so the held prompt is set
+    // before the agents launch. Without a column of its own, the request
+    // column runs in the develop session: its briefing is the second prompt
+    // and the news is the third.
+    let release = hold_news.then(|| h.at("release-merge-news"));
+    if let Some(release) = &release {
+        let mut held = crate::common::acp::script();
+        let first = held["prompts"][0].clone();
+        let hold = json!({"wait_for": release.display().to_string(),
+            "updates": [], "stop_reason": "end_turn"});
+        held["prompts"] = if deploy_after {
+            json!([first, hold])
+        } else {
+            json!([first.clone(), first, hold])
+        };
+        h.agent.reprogram(held);
+    }
     h.notify(&task.id);
     let develop = session_at(&h, &task, "develop").await;
     let worktree = std::path::Path::new(develop.worktree_path.as_deref().unwrap());
@@ -245,14 +262,6 @@ async fn request_column_with_full_reconcile(
         .json(step(&develop, "The change is committed."), StatusCode::OK)
         .await;
     let review = session_at(&h, &task, "review").await;
-    let release = hold_news.then(|| h.at("release-merge-news"));
-    if let Some(release) = &release {
-        let mut held = crate::common::acp::script();
-        let first = held["prompts"][0].clone();
-        held["prompts"] = json!([first, {"wait_for": release.display().to_string(),
-            "updates": [], "stop_reason": "end_turn"}]);
-        h.agent.reprogram(held);
-    }
     let _: Value = h
         .json(step(&review, "The change passes review."), StatusCode::OK)
         .await;

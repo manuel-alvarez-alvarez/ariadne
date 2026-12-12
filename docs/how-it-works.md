@@ -2,7 +2,8 @@
 
 Ariadne turns a goal into finished work without taking over your checkout.
 The daemon drives an orchestrator and, for every task, one agent per column
-of the goal's workflow, each as an ACP session; a task's columns all work in
+of the goal's workflow that has its own session — two in each shipped
+workflow, `develop` and `review` — each as an ACP session; a task's columns all work in
 its own git worktree.
 
 ## From goal to change
@@ -18,8 +19,10 @@ its own git worktree.
 3. Once you agree the plan, the daemon starts every task's first column. It
    sends prompts, receives events, and keeps each conversation alive between
    turns.
-4. A task walks its workflow's columns in order, one agent per column,
-   sharing one branch and one worktree throughout. The current column's
+4. A task walks its workflow's columns in order, one agent per column
+   except a last column that runs in the develop session, sharing one
+   branch and one worktree throughout. In the two shipped workflows a task
+   has two agents and two sessions: `develop` and `review`. The current column's
    agent calls `complete_step`, with a reason, to move the task to the next
    column or finish it from the last one; it calls `fail_step` to send the
    task back one column for changes, with what to change. A development

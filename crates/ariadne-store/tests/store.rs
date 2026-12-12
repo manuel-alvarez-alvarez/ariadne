@@ -899,6 +899,7 @@ async fn column_agents(store: &Store, goal: &Goal) -> Vec<NewTaskAgent> {
         .await
         .unwrap()
         .into_iter()
+        .filter(|step| step.session.is_none())
         .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), default_pin()))
         .collect()
 }
@@ -3338,7 +3339,7 @@ async fn a_dropped_shipped_skill_leaves_an_existing_database_on_reopen() {
         .collect();
     assert_eq!(
         names,
-        ["coding", "dependency-upgrade"],
+        ["coding", "dependency-upgrade", "merge"],
         "and the task still names it"
     );
     assert_eq!(
@@ -3467,7 +3468,11 @@ async fn a_dropped_skill_only_an_ended_goal_names_leaves_on_reopen() {
         .into_iter()
         .map(|s| s.name)
         .collect();
-    assert_eq!(names, ["coding"], "the task keeps its other skills");
+    assert_eq!(
+        names,
+        ["coding", "merge"],
+        "the task keeps its other skills"
+    );
 }
 
 /// A skill that merged into another takes its staffings with it: the rows
@@ -3539,7 +3544,11 @@ async fn a_merged_skill_hands_its_staffings_to_the_skill_that_absorbed_it() {
                 .into_iter()
                 .map(|s| s.name)
                 .collect();
-            assert_eq!(names, [absorbing], "the staffing reads as the merged skill");
+            assert_eq!(
+                names,
+                [absorbing, "merge"],
+                "the staffing reads as the merged skill"
+            );
         }
         assert!(
             matches!(store.get_skill(old).await, Err(StoreError::NotFound { .. })),
@@ -3715,7 +3724,6 @@ async fn an_agent_is_written_on_the_pin_it_was_given_whole() {
                     ..NewTaskAgent::new("develop", ["coding"], default_pin())
                 },
                 NewTaskAgent::new("review", ["code-review"], default_pin()),
-                NewTaskAgent::new("merge", ["merge"], default_pin()),
             ],
             depends_on: vec![],
         })
@@ -4976,7 +4984,7 @@ async fn an_edit_replaces_the_whole_column_staffing() {
     let w = World::new().await;
     let store = &w.store;
     let before = store.list_task_agents(&w.task.id).await.unwrap();
-    assert_eq!(before.len(), 3);
+    assert_eq!(before.len(), 2);
     // A session of the develop agent: what a re-staffing has to keep.
     let develop_session = w.agent_session().await;
     let restaffed = || {
@@ -4987,7 +4995,6 @@ async fn an_edit_replaces_the_whole_column_staffing() {
                 pin("codex-acp:gpt-5.6-terra"),
             ),
             NewTaskAgent::new("review", Vec::<String>::new(), default_pin()),
-            NewTaskAgent::new("merge", Vec::<String>::new(), default_pin()),
         ]
     };
     let staffing = async |task_id: &str| {
@@ -5039,17 +5046,16 @@ async fn an_edit_replaces_the_whole_column_staffing() {
             (
                 "develop".to_string(),
                 "codex-acp:gpt-5.6-terra".to_string(),
-                vec!["coding".to_string(), "research".to_string()]
+                vec![
+                    "coding".to_string(),
+                    "research".to_string(),
+                    "merge".to_string()
+                ]
             ),
             (
                 "review".to_string(),
                 "stub:test-model".to_string(),
                 vec!["code-review".to_string()]
-            ),
-            (
-                "merge".to_string(),
-                "stub:test-model".to_string(),
-                vec!["merge".to_string()]
             ),
         ]
     );
@@ -5140,12 +5146,9 @@ async fn an_edit_replaces_the_whole_column_staffing() {
         .await
         .unwrap();
     let failed = w.task().await;
-    assert_eq!(
-        store.unstaffed_columns(&failed).await.unwrap(),
-        ["review", "merge"]
-    );
+    assert_eq!(store.unstaffed_columns(&failed).await.unwrap(), ["review"]);
     // The develop agent kept its row through the edit that dropped the other
-    // two columns.
+    // column.
     assert_eq!(
         store.list_task_agents(&w.task.id).await.unwrap()[0].id,
         before[0].id
@@ -5197,7 +5200,7 @@ async fn an_edit_replaces_the_whole_column_staffing() {
         matches!(&refused, Err(StoreError::Conflict(message)) if message.contains("column review")),
         "{refused:?}"
     );
-    assert_eq!(store.list_task_agents(&w.task.id).await.unwrap().len(), 3);
+    assert_eq!(store.list_task_agents(&w.task.id).await.unwrap().len(), 2);
     assert!(store.get_session(&review_session.id).await.is_ok());
 }
 
@@ -6694,7 +6697,7 @@ async fn stepped_goal(store: &Store) -> (Goal, Repository) {
 /// One agent per column of `develop-review-merge`, each on its column's own
 /// skills.
 fn step_agents() -> Vec<NewTaskAgent> {
-    ["develop", "review", "merge"]
+    ["develop", "review"]
         .into_iter()
         .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), default_pin()))
         .collect()
@@ -6758,9 +6761,8 @@ async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_lat
             .map(|s| s.name)
             .collect()
     };
-    assert_eq!(skills_of("develop").await, ["coding", "research"]);
+    assert_eq!(skills_of("develop").await, ["coding", "research", "merge"]);
     assert_eq!(skills_of("review").await, ["code-review"]);
-    assert_eq!(skills_of("merge").await, ["merge"]);
     assert!(store.unstaffed_columns(&task).await.unwrap().is_empty());
 
     // A partial staffing is accepted, and what it lacks is named in column
@@ -6775,17 +6777,17 @@ async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_lat
         .unwrap();
     assert_eq!(
         store.unstaffed_columns(&partial).await.unwrap(),
-        ["develop", "merge"]
+        ["develop"]
     );
     let mut reversed = step_agents();
     reversed.reverse();
-    reversed.remove(1);
+    reversed.remove(0);
     let gapped = store.create_task(new(reversed)).await.unwrap();
     assert_eq!(store.unstaffed_columns(&gapped).await.unwrap(), ["review"]);
     let empty = store.create_task(new(vec![])).await.unwrap();
     assert_eq!(
         store.unstaffed_columns(&empty).await.unwrap(),
-        ["develop", "review", "merge"]
+        ["develop", "review"]
     );
 
     // On an active goal nothing may be left for later: a task written then
@@ -6805,7 +6807,7 @@ async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_lat
             .await
             .unwrap_err()
     );
-    assert!(refused.contains("none staffs develop, merge"), "{refused}");
+    assert!(refused.contains("none staffs develop"), "{refused}");
     assert!(refused.contains("active"), "{refused}");
     let refused = format!(
         "{:?}",
@@ -6824,7 +6826,7 @@ async fn a_staffing_names_the_goals_columns_once_each_and_may_leave_some_for_lat
             .await
             .unwrap_err()
     );
-    assert!(refused.contains("none staffs review, merge"), "{refused}");
+    assert!(refused.contains("none staffs review"), "{refused}");
     assert!(store.unstaffed_columns(&task).await.unwrap().is_empty());
     store
         .update_task(

@@ -133,7 +133,7 @@ async fn stepped(h: &Harness) -> Task {
         })
         .await
         .unwrap();
-    let agents = ["develop", "review", "merge"]
+    let agents = ["develop", "review"]
         .into_iter()
         .map(|step| {
             let mut pin = test_pin();
@@ -170,7 +170,7 @@ async fn session_at(h: &Harness, task: &Task, step: &str) -> AgentSession {
         .await
         .unwrap()
         .into_iter()
-        .find(|a| a.step == step)
+        .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
         .unwrap();
     eventually(
         TIMEOUT,
@@ -307,11 +307,14 @@ async fn a_task_walks_develop_review_merge_with_one_agent_per_column() {
     );
     call(&h, &task, &review, "complete", "The change passes review.").await;
     let merge = session_at(&h, &task, "merge").await;
-    assert_eq!(merge.worktree_path, develop.worktree_path);
+    assert_eq!(
+        merge.id, develop.id,
+        "the merge column runs in the develop session"
+    );
     for (session, step, skill) in [
         (&develop, "develop", "coding"),
         (&review, "review", "code-review"),
-        (&merge, "merge", "merge"),
+        (&develop, "develop", "merge"),
     ] {
         assert_eq!(session.model, format!("stub:{step}-model"));
         let launch = h.launch_file(&session.id).unwrap();
@@ -425,7 +428,7 @@ async fn a_task_walks_develop_review_merge_with_one_agent_per_column() {
         ]
     );
     eventually(TIMEOUT, "all task agents to stop", || async {
-        [&develop, &review, &merge]
+        [&develop, &review]
             .iter()
             .all(|s| !h.launcher.acp.is_running(&s.id))
     })
@@ -439,7 +442,8 @@ async fn a_task_walks_develop_review_merge_with_one_agent_per_column() {
             .await
             .unwrap()
             .len(),
-        3
+        2,
+        "two agents, two sessions"
     );
     let env = h.launch_file(&develop.id).unwrap().mcp_servers[0]
         .env
@@ -509,13 +513,13 @@ async fn a_retry_refuses_a_task_with_an_unstaffed_column_by_name() {
         )
         .await
         .unwrap();
-    // The merge column has no agent, the way a database written before
+    // The review column has no agent, the way a database written before
     // workflows leaves a task of a request goal with no agent on `pr`
     // (0023). No edit produces that on an active goal, so the row goes the
     // way the migration left it: straight from the table.
-    h.unstaff_column(&task, "merge").await;
+    h.unstaff_column(&task, "review").await;
     let unstaffed: Value = h.get(&format!("/v1/tasks/{}", task.id)).await;
-    assert_eq!(unstaffed["agents"].as_array().unwrap().len(), 2);
+    assert_eq!(unstaffed["agents"].as_array().unwrap().len(), 1);
 
     let refused = h
         .error(
@@ -524,7 +528,7 @@ async fn a_retry_refuses_a_task_with_an_unstaffed_column_by_name() {
         )
         .await;
     assert!(
-        refused.error.message.contains("no agent on column merge"),
+        refused.error.message.contains("no agent on column review"),
         "{}",
         refused.error.message
     );
@@ -542,7 +546,6 @@ async fn a_retry_refuses_a_task_with_an_unstaffed_column_by_name() {
                 json!({"agents": [
                     {"step": "develop", "model": "stub:develop-model"},
                     {"step": "review", "model": "stub:review-model"},
-                    {"step": "merge", "model": "stub:merge-model"},
                 ]}),
             ),
             StatusCode::OK,
@@ -615,7 +618,7 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
         )
         .await;
     assert!(
-        refused.error.message.contains("none staffs develop, merge"),
+        refused.error.message.contains("none staffs develop"),
         "{}",
         refused.error.message
     );
@@ -629,7 +632,7 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
         )
         .await;
     assert!(
-        refused.error.message.contains("none staffs review, merge"),
+        refused.error.message.contains("none staffs review"),
         "{}",
         refused.error.message
     );
@@ -645,7 +648,7 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
     assert!(
         failed["reason"]
             .as_str()
-            .is_some_and(|r| r.contains("no agent on column review, merge")),
+            .is_some_and(|r| r.contains("no agent on column review")),
         "{}",
         failed["reason"]
     );
@@ -662,7 +665,6 @@ async fn a_runnable_task_with_an_unstaffed_column_fails_before_it_starts() {
                 json!({"agents": [
                     {"step": "develop", "model": "stub:test-model"},
                     {"step": "review", "model": "stub:test-model"},
-                    {"step": "merge", "model": "stub:test-model"},
                 ]}),
             ),
             StatusCode::OK,
@@ -867,7 +869,12 @@ async fn a_pass_behind_a_completion_hands_the_next_entry_to_nobody() {
     h.flush_scheduler().await;
 
     let merge = session_at(&h, &task, "merge").await;
-    assert!(h.prompted(&merge).contains("The column is done."));
+    eventually(
+        TIMEOUT,
+        "the merge entry to reach the develop session",
+        || async { h.prompted(&merge).contains("The column is done.") },
+    )
+    .await;
     assert_eq!(
         h.prompts_to(&review).len(),
         1,

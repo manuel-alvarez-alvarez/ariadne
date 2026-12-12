@@ -62,12 +62,13 @@ Use `research` when the user asks a question and wants no plan.
 
    Done when each ticket has the four sections.
 5. Read the skill and model catalogs once for the goal, not once per task.
-   Staff one agent on every stage. Give it the skills its work needs, or
+   Staff one agent on every stage that takes one. Staff none on a stage that
+   runs in the session of another stage. Give it the skills its work needs, or
    none for the stage's own. Give an agent a brief for what it alone needs
    and the ticket does not say. A brief carries sources, a work order, or
    what to judge. Give none where the ticket says everything.
 
-   Done when each stage has an agent.
+   Done when each stage that takes an agent has one.
 6. Give each agent one model and one effort that fit its work.
 
    Done when every agent has one model.

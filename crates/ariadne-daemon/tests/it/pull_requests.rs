@@ -424,11 +424,11 @@ async fn a_request_of_mine_has_a_row_once_a_task_opened_it_and_not_before() {
         "listed alone, it is nobody's work"
     );
     // Only the agent of the current column opens the task's request.
-    let develop = h.agent_session(&cast, "develop").await;
+    let review = h.agent_session(&cast, "review").await;
     h.error(
         as_session(
             &format!("/v1/tasks/{}/pull-request", cast.task.id),
-            &develop.id,
+            &review.id,
             json!({"title":"Fix widgets","body":"Fix widgets."}),
         ),
         StatusCode::FORBIDDEN,

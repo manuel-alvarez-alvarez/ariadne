@@ -176,7 +176,6 @@ async fn a_retry_after_a_staffing_edit_starts_a_new_session_on_the_new_pin() {
                 serde_json::json!({"agents": [
                     {"step": "develop", "model": "stub:sonnet", "effort": "high"},
                     {"step": "review", "model": "stub:opus"},
-                    {"step": "merge", "model": "stub:opus"},
                 ]}),
             ),
             StatusCode::OK,

@@ -652,6 +652,7 @@ pub(crate) fn task_body(goal: &GoalDto, title: &str, model: &str, extra: Value) 
     let agents: Vec<Value> = goal
         .steps
         .iter()
+        .filter(|step| step.session.is_none())
         .map(|step| json!({"step": step.id, "model": model}))
         .collect();
     let mut body = json!({"title": title, "agents": agents});

@@ -94,7 +94,7 @@ the ACP runtime that takes a prompt (021).
    1800 s the agent killed and put back on its feet (`QUIET_NUDGE_SECS`,
    `QUIET_FLAG_SECS`, `QUIET_RELAUNCH_SECS`).
 10. The flag clears 600 s because it is spent whatever the agent is doing,
-    and a merge column's agent waits on a suite that runs for minutes. The
+    and the agent in a merge column waits on a suite that runs for minutes. The
     build fails if the three thresholds fall out of that order.
 11. Only an idle agent is nudged. An agent inside a turn is left to the
     thresholds behind the nudge, since a nudge would only queue behind the

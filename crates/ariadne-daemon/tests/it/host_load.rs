@@ -96,7 +96,7 @@ async fn stepped(h: &Harness) -> Task {
         })
         .await
         .unwrap();
-    let agents = ["develop", "review", "merge"]
+    let agents = ["develop", "review"]
         .into_iter()
         .map(|step| {
             let mut pin = test_pin();
@@ -475,7 +475,7 @@ async fn the_first_sample_is_in_before_the_scheduler_starts() {
         })
         .await
         .unwrap();
-    let agents = ["develop", "review", "merge"]
+    let agents = ["develop", "review"]
         .into_iter()
         .map(|step| NewTaskAgent::new(step, Vec::<String>::new(), test_pin()))
         .collect();

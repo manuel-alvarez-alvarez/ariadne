@@ -2303,6 +2303,7 @@ async fn a_frame_during_the_look_for_what_the_host_made_is_held() {
     let agents = far_goal
         .steps
         .iter()
+        .filter(|step| step.session.is_none())
         .map(|step| {
             ariadne_store::NewTaskAgent::new(
                 &step.id,

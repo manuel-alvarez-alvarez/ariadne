@@ -274,7 +274,7 @@ async fn kept_request(script: Value) -> Kept {
         .await
         .unwrap()
         .into_iter()
-        .find(|agent| agent.step == "pr")
+        .find(|agent| agent.step == "develop")
         .expect("the request column is staffed")
         .id;
     let agent = h

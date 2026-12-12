@@ -75,6 +75,7 @@ async fn stack_in(workflow: &str, upstreams: &[&str], apart: bool) -> Stack {
         .await
         .unwrap()
         .into_iter()
+        .filter(|step| step.session.is_none())
         .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
         .collect();
     let dependent = h
@@ -106,7 +107,7 @@ async fn agent_session(h: &Harness, task: &Task, step: &str) -> AgentSession {
         .await
         .unwrap()
         .into_iter()
-        .find(|a| a.step == step)
+        .rfind(|a| a.step == step || (a.step == "develop" && matches!(step, "merge" | "pr")))
         .unwrap();
     let briefed = async || {
         h.store
@@ -271,20 +272,11 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
         h.store.task_wait(&held).as_deref(),
         Some("waits for every upstream request to merge")
     );
-    let pr_agent = h
-        .store
-        .list_task_agents(&s.dependent.id)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|a| a.step == "pr")
-        .unwrap();
     assert!(
-        !h.sessions_of(&s.dependent.id)
-            .await
+        !h.prompts_to(&develop)
             .iter()
-            .any(|session| session.task_agent_id.as_ref() == Some(&pr_agent.id)),
-        "the request column started before its upstream merged"
+            .any(|prompt| prompt.contains("Pull request")),
+        "the request column was briefed before its upstream merged"
     );
 
     // The upstream request merges as one squashed commit on the base.
@@ -308,6 +300,14 @@ async fn the_request_column_waits_for_every_upstream_and_then_takes_the_base_in(
         .unwrap();
 
     let opens = agent_session(h, &s.dependent, "pr").await;
+    // The develop session already runs: the request column's briefing, which
+    // follows the merge of the base, is what shows the column started.
+    eventually(TIMEOUT, "the request column's briefing", || async {
+        h.prompts_to(&opens)
+            .iter()
+            .any(|prompt| prompt.contains("Pull request"))
+    })
+    .await;
     let tree = worktree(&opens);
     sh(tree, "git merge-base --is-ancestor main HEAD");
     assert_eq!(sh(tree, "git diff --name-only main...HEAD"), "driver");
@@ -526,6 +526,7 @@ async fn a_retry_with_new_dependencies_keeps_what_the_task_started_on() {
         .await
         .unwrap()
         .into_iter()
+        .filter(|step| step.session.is_none())
         .map(|step| NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin()))
         .collect();
     let dependent = h

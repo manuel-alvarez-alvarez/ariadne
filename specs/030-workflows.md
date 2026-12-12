@@ -71,7 +71,7 @@ workflow develop-review-merge
   merge[Merge]
     Land the task on the base branch.
     skills: merge
-    ranks: fast, balanced
+    session: develop
     gate: merged
 ```
 
@@ -123,10 +123,15 @@ every other kebab-case word in it; the wire spells the same gate
    holds nothing of anybody's.
 2. Ariadne ships `develop-review-merge` with `develop` (`fast`, `balanced`,
    `frontier`; `committed`), `review` (`balanced`, `frontier`; no gate), and
-   `merge` (`fast`, `balanced`; `merged`) columns, and `develop-review-pr`
+   `merge` (`session: develop`, no ranks; `merged`) columns, and `develop-review-pr`
    with the same `develop` and `review` bands and gates, then `pr[Pull request]`
-   (`balanced`, `frontier`; `request-merged`). `merge` stages `merge`, `pr` stages
-   `pr-babysit`, and `develop-review-merge` is the default of every repository
+   (`session: develop`, no ranks; `request-merged`). `merge` stages `merge`, `pr` stages
+   `pr-babysit`. The last column of each runs in the develop session (rule 15),
+   so a task of either has two agents and two sessions, `develop` and
+   `review`: the develop session lands the task in `merge`, and keeps the
+   request in `pr` until it merges or closes; a return from `review` to
+   `develop` continues it. The develop agent holds `coding` then `merge`
+   (or `pr-babysit`). `develop-review-merge` is the default of every repository
    that names none (`DEFAULT_WORKFLOW`). Ariadne ships no other workflow: a
    pull request operation runs on no workflow of the catalog (rule 11
    below). The orchestrator assesses each task
@@ -584,6 +589,13 @@ every other kebab-case word in it; the wire spells the same gate
   `store.rs::pull_request_operations_run_on_no_workflow_of_the_catalog`,
   `::the_upgrade_drops_both_pull_request_operation_workflows`,
   `tests/it/workflows.rs::the_catalog_holds_no_pull_request_operation_workflow`).
+- The last column of each shipped workflow has `session: develop` and no
+  ranks, and a task of either runs with two agents and two sessions, in
+  which a return from `review` continues the develop session, `merge`
+  lands in it and `pr` keeps the request in it
+  (`defaults.rs::shipped_workflow_rank_bands_match_the_catalog_contract`,
+  `workflow_steps.rs::a_task_walks_develop_review_merge_with_one_agent_per_column`,
+  `workflow_pull_request.rs::the_pr_column_opens_the_request_once_and_keeps_it`).
 - Every shipped workflow parses, stages shipped skills, and carries its
   approved rank bands. The `merge` skill passes the shipped-skill tests:
   named once, describes itself, STE, within its cap, lands in order and merges

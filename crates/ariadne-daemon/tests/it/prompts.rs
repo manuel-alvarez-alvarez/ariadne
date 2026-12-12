@@ -142,6 +142,9 @@ async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_lan
             if !ranks.is_empty() {
                 line.push_str(&format!(" Ranks: {}.", ranks.join(", ")));
             }
+            if let Some(session) = &s.session {
+                line.push_str(&format!(" Session: {session}. Staff no agent on it."));
+            }
             line
         })
         .collect::<Vec<_>>()
@@ -199,7 +202,7 @@ async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_lan
     // happen to share.
     let edited = ariadne_store::defaults::default_workflow_document(&goal.workflow)
         .unwrap()
-        .replacen("ranks: fast, balanced\n", "ranks: local\n", 1);
+        .replacen("ranks: fast, balanced, frontier\n", "ranks: local\n", 1);
     h.store
         .set_workflow_document(&goal.workflow, &edited)
         .await
@@ -219,7 +222,7 @@ async fn the_orchestrator_briefing_names_the_workflow_and_its_columns_and_no_lan
     assert!(
         edited_briefing
             .lines()
-            .any(|line| line.starts_with("- merge [Merge]:") && line.contains("Ranks: local.")),
+            .any(|line| line.starts_with("- develop [Develop]:") && line.contains("Ranks: local.")),
         "{edited_briefing}"
     );
 }
@@ -295,17 +298,27 @@ async fn a_started_column_agent_is_briefed_from_the_builtin_template() {
         .expect("a skill index");
     assert_eq!(
         owed,
-        ariadne_store::defaults::default_system_prompt(Seat::Agent).trim(),
-        "the seat's own text, word for word out of the code"
+        format!(
+            "{}\n\n{}",
+            ariadne_store::defaults::default_system_prompt(Seat::Agent).trim(),
+            ariadne_store::defaults::skill_supplement("merge", Seat::Agent)
+                .expect("the agent seat has a merge supplement")
+                .trim()
+        ),
+        "the seat's own text and the supplement of the merge skill the develop agent also loads"
     );
     let shipped = ariadne_store::defaults::default_skill_document("coding").unwrap();
+    let merge = ariadne_store::defaults::default_skill_document("merge").unwrap();
     let document = run_dir.join("skills").join("coding").join("SKILL.md");
+    let merge_document = run_dir.join("skills").join("merge").join("SKILL.md");
     assert_eq!(
         index.trim(),
         format!(
-            "- coding: {} ({})",
+            "- coding: {} ({})\n- merge: {} ({})",
             ariadne_store::defaults::skill_summary(shipped).unwrap(),
-            document.display()
+            document.display(),
+            ariadne_store::defaults::skill_summary(merge).unwrap(),
+            merge_document.display()
         ),
         "one line per skill: its summary, and where its document is"
     );
@@ -354,21 +367,18 @@ async fn a_review_columns_agent_is_launched_with_the_code_review_supplement() {
         "{env:?}"
     );
 
-    // The develop column loads `coding`, which has no supplement.
+    // The develop agent loads `coding`, which has no supplement, and `merge`
+    // for the last column that runs in its session: only the `merge` one.
+    let merge_supplement = ariadne_store::defaults::skill_supplement("merge", Seat::Agent)
+        .expect("the agent seat has a merge supplement")
+        .trim();
     let develop_launch = h.launch_file(&develop.id).expect("a launch file");
     assert!(
         develop_launch
             .system_prompt
-            .starts_with(&format!("{seat_text}\n\n{header}")),
+            .starts_with(&format!("{seat_text}\n\n{merge_supplement}\n\n{header}")),
         "{}",
         develop_launch.system_prompt
-    );
-    assert!(
-        !develop_launch.mcp_servers[0]
-            .env
-            .iter()
-            .any(|variable| variable.name == "ARIADNE_SKILL_SUPPLEMENTS"),
-        "the develop agent got a supplement"
     );
 }
 
@@ -443,6 +453,7 @@ async fn an_agents_brief_reaches_it_in_plain_text() {
     let steps = h.store.goal_steps(&goal.id).await.unwrap();
     let agents = steps
         .into_iter()
+        .filter(|step| step.session.is_none())
         .map(|step| NewTaskAgent {
             brief: (step.id == "develop").then(|| brief.to_string()),
             ..NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin())
@@ -482,6 +493,7 @@ async fn briefed_task(h: &Harness) -> (ariadne_store::Task, ariadne_store::Agent
     let steps = h.store.goal_steps(&goal.id).await.unwrap();
     let agents = steps
         .into_iter()
+        .filter(|step| step.session.is_none())
         .map(|step| NewTaskAgent {
             brief: matches!(step.id.as_str(), "develop" | "review").then(|| BRIEF.to_string()),
             ..NewTaskAgent::new(step.id, Vec::<String>::new(), test_pin())

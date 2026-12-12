@@ -32,7 +32,7 @@ workflow develop-review-merge
   merge[Merge]
     Rebase onto the base branch, squash, fast-forward and push.
     skills: merge
-    ranks: fast, balanced
+    session: develop
     gate: merged
 ```
 
@@ -68,11 +68,16 @@ workflow develop-review-merge
 
 `develop-review-merge` — the document shown above — lands a task on the
 base branch itself: its `merge` column rebases the task, squashes,
-fast-forwards and pushes.
+fast-forwards and pushes. The `merge` column runs in the `develop` session,
+so a task has two agents and two sessions: one for `develop` and `merge`,
+and one for `review`. The develop agent loads `coding` and `merge`. When
+`review` fails the step back to `develop`, the develop session continues.
 
 `develop-review-pr` shares its first two columns, and ends at a pull
 request instead: its `pr` column pushes the branch, opens the request, and
-keeps it until it merges or closes.
+keeps it until it merges or closes. It runs the same way: the `pr` column
+runs in the `develop` session, and that session keeps the request until it
+merges or closes. Its agent loads `coding` and `pr-babysit`.
 
 ```
 workflow develop-review-pr
@@ -89,7 +94,7 @@ workflow develop-review-pr
   pr[Pull request]
     Push the branch, open the request and keep it until it merges or closes.
     skills: pr-babysit
-    ranks: balanced, frontier
+    session: develop
     gate: request-merged
 ```
 

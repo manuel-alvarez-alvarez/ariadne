@@ -70,9 +70,10 @@ written into the system prompt (006), and the lifecycle the seats sit in
    `<agent>:<model>`, where `<agent>` is the id of an agent in the daemon's
    ACP registry (011). The agent and the model are both required, so every
    agent names both. No agent kind is stored beside the pin. A **seat** says
-   only where it sits. The agent of a develop column, of a review column and
-   of a merge column are all `agent`, and differ only in the column they
-   staff and the skills they hold.
+   only where it sits. The agent of a develop column and of a review column
+   are both `agent`, and differ only in the column they staff and the
+   skills they hold. In a shipped workflow the develop agent also works
+   the last column, `merge` or `pr`, in its own session (030 rule 15).
 3. There are four seats. `orchestrator` belongs to a goal; `agent` belongs
    to one column of one task; `reviewer` belongs to a pull request (029,
    rule 14); `keeper` belongs to a request of the user's own asked for by
@@ -94,7 +95,7 @@ written into the system prompt (006), and the lifecycle the seats sit in
 
    `pull-request` left the catalog once opening a request became the
    daemon's own tool (`open_pull_request`) rather than an agent's to read a
-   procedure for: the `pr` column's agent makes that one call (030).
+   procedure for: the agent that works the `pr` column makes that one call (030).
 
    The catalog holds what Ariadne is staffed on, so a skill nothing is ever
    staffed on leaves it. `release`, `dependency-upgrade`, `security-review`
@@ -520,7 +521,7 @@ written into the system prompt (006), and the lifecycle the seats sit in
   `::a_task_agent_cannot_be_staffed_on_the_reviewer_sessions_skill`). Only
   `pr-reviewer` has the pull request seat; `pr-babysit` is a task skill
   (`skill_tests/review.rs::the_pr_reviewer_skill_ranks_its_findings_and_never_approves`).
-- The `pr` column's agent indexes `pr-babysit`
+- The agent that works the `pr` column indexes `pr-babysit`
   (`workflow_pull_request.rs::the_pr_column_opens_the_request_once_and_keeps_it`),
   and the skill, with the agent seat's supplement, opens the request and ends on the merge or the close, and names no Ariadne word
   (`skill_tests/operate.rs::the_pr_babysit_skill_opens_the_request_and_ends_on_the_merge_or_the_close`,
