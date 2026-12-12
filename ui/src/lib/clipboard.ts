@@ -8,7 +8,7 @@
  * panel and both places a session id shows up offer the same entries — and so
  * that a change to the CLI's surface is a change to one file. Only commands
  * that take *this* id are listed; `ariadne attach` is the one that takes all
- * three kinds, which is why it appears in every list.
+ * three kinds, which is why the console actions appear in every list.
  *
  * Getting the text there has two routes. `navigator.clipboard` is the modern
  * one and the only one worth using in a browser tab, but it exists solely in a
@@ -58,24 +58,71 @@ function copyViaTextarea(text: string): boolean {
   }
 }
 
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { toast } from "sonner"
+
 import { LOCAL_HOST } from "@/api/client"
 
-/** One line of a copy menu: what it says, and what it puts on the clipboard. */
-export type CopyEntry = {
-  /** What the menu item reads, imperatively: "Copy attach command". */
+/**
+ * One line of an id menu: what it says, and what it does. Most copy something;
+ * the console ones open a terminal, so the menu runs an action and not only a
+ * piece of text.
+ */
+export type MenuEntry = {
+  /** What the menu item reads, imperatively: "Copy session ID". */
   label: string
-  /** Exactly what lands on the clipboard — the full id, never the shortened one. */
-  text: string
+  /** What a pick does. */
+  run: () => void | Promise<void>
+  /** Greyed out, for an action with nothing to act on. */
+  disabled?: boolean
+}
+
+/**
+ * The toast quotes the text: it is the only thing left that can say what
+ * landed. The command palette and the menus share this one gesture.
+ */
+export async function copyToast(text: string) {
+  const ok = await copyText(text)
+  if (ok) toast.success("Copied", { description: text })
+  else toast.error("Could not copy", { description: text })
+}
+
+/** A menu entry that puts `text` on the clipboard. */
+export function copyEntry(label: string, text: string): MenuEntry {
+  return { label, run: () => copyToast(text) }
 }
 
 /**
  * `ariadne attach <id>` — the one command that takes a goal, a task or a
- * session id, which is why it is spelled once here rather than in each of the
- * three lists below. The command palette offers it for whatever is open, from
- * this same spelling.
+ * session id. The desktop app runs it in a terminal; a browser tab cannot, so
+ * it hands the line over.
  */
 export function attachCommand(id: string, host: string = LOCAL_HOST): string {
   return withHost(`ariadne attach ${id}`, host)
+}
+
+/**
+ * "Open console": the desktop app's `open_console` command opens a terminal
+ * on `ariadne attach <id>`, and shows its error, if it has one, in a toast. A
+ * browser tab has no terminal to open, so the line is copied and the toast says
+ * where to paste it.
+ */
+export async function openConsole(id: string, host: string = LOCAL_HOST): Promise<void> {
+  if (isTauri()) {
+    try {
+      await invoke("open_console", { id, host: host === LOCAL_HOST ? null : host })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    }
+    return
+  }
+  const command = attachCommand(id, host)
+  const ok = await copyText(command)
+  if (ok)
+    toast.success("Copied the attach command", {
+      description: `Paste it in a terminal: ${command}`,
+    })
+  else toast.error("Could not copy", { description: `Paste it in a terminal: ${command}` })
 }
 
 /** The command line, aimed at a named host with the CLI's global `--host`. */
@@ -83,26 +130,40 @@ function withHost(command: string, host: string): string {
   return host === LOCAL_HOST ? command : `${command} --host ${host}`
 }
 
-export function goalCopyEntries(goalId: string, host: string = LOCAL_HOST): CopyEntry[] {
+/** What "Open web console" does, or null where there is no session to open. */
+export type WebConsole = { open: () => void } | null
+
+function consoleEntries(id: string, host: string, web: WebConsole): MenuEntry[] {
   return [
-    { label: "Copy goal ID", text: goalId },
-    { label: "Copy attach command", text: attachCommand(goalId, host) },
+    { label: "Open console", run: () => openConsole(id, host) },
+    { label: "Open web console", run: () => web?.open(), disabled: web === null },
   ]
 }
 
-export function taskCopyEntries(taskId: string, host: string = LOCAL_HOST): CopyEntry[] {
+export function goalMenuEntries(
+  goalId: string,
+  host: string = LOCAL_HOST,
+  web: WebConsole = null,
+): MenuEntry[] {
+  return [copyEntry("Copy goal ID", goalId), ...consoleEntries(goalId, host, web)]
+}
+
+export function taskMenuEntries(
+  taskId: string,
+  host: string = LOCAL_HOST,
+  web: WebConsole = null,
+): MenuEntry[] {
   return [
-    { label: "Copy task ID", text: taskId },
-    { label: "Copy attach command", text: attachCommand(taskId, host) },
-    { label: "Copy logs command", text: withHost(`ariadne task logs ${taskId}`, host) },
-    { label: "Copy diff command", text: withHost(`ariadne task diff ${taskId}`, host) },
+    copyEntry("Copy task ID", taskId),
+    ...consoleEntries(taskId, host, web),
+    copyEntry("Copy diff command", withHost(`ariadne task diff ${taskId}`, host)),
   ]
 }
 
-export function sessionCopyEntries(sessionId: string, host: string = LOCAL_HOST): CopyEntry[] {
-  return [
-    { label: "Copy session ID", text: sessionId },
-    { label: "Copy attach command", text: attachCommand(sessionId, host) },
-    { label: "Copy logs command", text: withHost(`ariadne session logs ${sessionId}`, host) },
-  ]
+export function sessionMenuEntries(
+  sessionId: string,
+  host: string = LOCAL_HOST,
+  web: WebConsole = null,
+): MenuEntry[] {
+  return [copyEntry("Copy session ID", sessionId), ...consoleEntries(sessionId, host, web)]
 }

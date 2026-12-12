@@ -1,6 +1,24 @@
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { copyText, goalCopyEntries, sessionCopyEntries, taskCopyEntries } from "./clipboard"
+import {
+  copyText,
+  goalMenuEntries,
+  openConsole,
+  sessionMenuEntries,
+  taskMenuEntries,
+} from "./clipboard"
+
+const native = vi.hoisted(() => ({ tauri: false, invoke: vi.fn() }))
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => native.tauri, invoke: native.invoke }))
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock("sonner", () => ({ toast: toasts }))
+
+beforeEach(() => {
+  native.tauri = false
+  native.invoke.mockReset()
+  toasts.success.mockReset()
+  toasts.error.mockReset()
+})
 
 /**
  * The tests run in node, where neither API exists, so both routes are stubbed:
@@ -60,61 +78,95 @@ describe("copyText", () => {
 })
 
 /**
- * These strings are pasted into a shell, so they are checked whole: a wrong
- * subcommand fails only in the user's terminal, long after it was copied. The
- * id is the 26-character ULID in full — the menu is reached from a display that
- * may have shortened it.
+ * What each menu offers, in order, and what a pick does. The ids are the
+ * 26-character ULID in full — the menu is reached from a display that may have
+ * shortened it.
  */
 
 const ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+const WEB = { open: vi.fn() }
 
-describe("goalCopyEntries", () => {
-  it("offers the id and the command that attaches to it", () => {
-    expect(goalCopyEntries(ID)).toEqual([
-      { label: "Copy goal ID", text: ID },
-      { label: "Copy attach command", text: `ariadne attach ${ID}` },
+describe("the id menus", () => {
+  it("offers the goal's id and both consoles", () => {
+    expect(goalMenuEntries(ID, "local", WEB).map((e) => e.label)).toEqual([
+      "Copy goal ID",
+      "Open console",
+      "Open web console",
     ])
+  })
+
+  it("offers the task's id, both consoles and the diff command, and no logs command", () => {
+    expect(taskMenuEntries(ID, "local", WEB).map((e) => e.label)).toEqual([
+      "Copy task ID",
+      "Open console",
+      "Open web console",
+      "Copy diff command",
+    ])
+  })
+
+  it("offers the session's id and both consoles", () => {
+    expect(sessionMenuEntries(ID, "local", WEB).map((e) => e.label)).toEqual([
+      "Copy session ID",
+      "Open console",
+      "Open web console",
+    ])
+  })
+
+  it("disables the web console where there is no session to open", () => {
+    const entry = goalMenuEntries(ID).find((e) => e.label === "Open web console")
+    expect(entry?.disabled).toBe(true)
+    expect(
+      goalMenuEntries(ID, "local", WEB).find((e) => e.label === "Open web console")?.disabled,
+    ).toBe(false)
+  })
+
+  it("runs the web console of the entry", async () => {
+    const open = vi.fn()
+    const entry = sessionMenuEntries(ID, "local", { open }).find(
+      (e) => e.label === "Open web console",
+    )
+    await entry?.run()
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it("copies the full diff command, aimed at the host", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stub({ writeText })
+    const entry = taskMenuEntries(ID, "box").find((e) => e.label === "Copy diff command")
+    await entry?.run()
+    expect(writeText).toHaveBeenCalledWith(`ariadne task diff ${ID} --host box`)
   })
 })
 
-describe("taskCopyEntries", () => {
-  it("offers the id and every command that takes a task id", () => {
-    expect(taskCopyEntries(ID)).toEqual([
-      { label: "Copy task ID", text: ID },
-      { label: "Copy attach command", text: `ariadne attach ${ID}` },
-      { label: "Copy logs command", text: `ariadne task logs ${ID}` },
-      { label: "Copy diff command", text: `ariadne task diff ${ID}` },
-    ])
+describe("openConsole", () => {
+  it("asks the desktop app to open the console, with a null host for local", async () => {
+    native.tauri = true
+    await openConsole(ID)
+    expect(native.invoke).toHaveBeenCalledWith("open_console", { id: ID, host: null })
   })
-})
 
-describe("taskCopyEntries on a named host", () => {
-  it("aims every command at the host", () => {
-    expect(taskCopyEntries(ID, "box").map((e) => e.text)).toEqual([
-      ID,
-      `ariadne attach ${ID} --host box`,
-      `ariadne task logs ${ID} --host box`,
-      `ariadne task diff ${ID} --host box`,
-    ])
+  it("names the host of a named host", async () => {
+    native.tauri = true
+    await openConsole(ID, "box")
+    expect(native.invoke).toHaveBeenCalledWith("open_console", { id: ID, host: "box" })
   })
-})
 
-describe("sessionCopyEntries on a named host", () => {
-  it("aims every command at the host", () => {
-    expect(sessionCopyEntries(ID, "box").map((e) => e.text)).toEqual([
-      ID,
-      `ariadne attach ${ID} --host box`,
-      `ariadne session logs ${ID} --host box`,
-    ])
+  it("shows the error of the desktop app in a toast", async () => {
+    native.tauri = true
+    native.invoke.mockRejectedValue("no terminal found")
+    await openConsole(ID)
+    expect(toasts.error).toHaveBeenCalledWith("no terminal found")
   })
-})
 
-describe("sessionCopyEntries", () => {
-  it("offers the id and every command that takes a session id", () => {
-    expect(sessionCopyEntries(ID)).toEqual([
-      { label: "Copy session ID", text: ID },
-      { label: "Copy attach command", text: `ariadne attach ${ID}` },
-      { label: "Copy logs command", text: `ariadne session logs ${ID}` },
-    ])
+  it("copies the attach command in a browser and says where to paste it", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stub({ writeText })
+    await openConsole(ID, "box")
+    expect(native.invoke).not.toHaveBeenCalled()
+    expect(writeText).toHaveBeenCalledWith(`ariadne attach ${ID} --host box`)
+    expect(toasts.success).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ description: expect.stringContaining("Paste it in a terminal") }),
+    )
   })
 })

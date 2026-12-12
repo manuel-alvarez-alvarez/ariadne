@@ -36,9 +36,10 @@ import { goalQueryOptions } from "@/features/goals/queries"
 // Not the barrel: `@/features/sessions` re-exports the sessions table, which
 // imports this feature back (see `sessions-list.tsx`).
 import { sessionsQueryOptions } from "@/features/sessions/queries"
+import { useWebConsole } from "@/features/sessions/web-console"
 import { useFocusReturn } from "@/hooks/use-focus-return"
 import { usePanelShowsHost } from "@/hooks/use-host-label"
-import { taskCopyEntries } from "@/lib/clipboard"
+import { taskMenuEntries } from "@/lib/clipboard"
 import { TAB_ICONS } from "@/lib/tab-icons"
 import { paths, usePanelSessionNavigation } from "@/routes/paths"
 import { taskQueryOptions } from "./queries"
@@ -202,6 +203,7 @@ export function TaskPanel({
  * replaces this panel with the goal's in the same pane.
  */
 function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
+  const webConsole = useWebConsole({ kind: "task", id: task.id, step: task.step ?? null }, host)
   const goal = useQuery({
     ...goalQueryOptions(host, task.goal_id ?? ""),
     enabled: !task.execution_context && !!task.goal_id,
@@ -267,7 +269,11 @@ function TaskHeader({ host, task }: { host: Host; task: TaskDto }) {
         </>
       }
       id={
-        <CopyableIdMenu value={task.id} label="task id" entries={taskCopyEntries(task.id, host)} />
+        <CopyableIdMenu
+          value={task.id}
+          label="task id"
+          entries={taskMenuEntries(task.id, host, webConsole)}
+        />
       }
       stamps={
         <>

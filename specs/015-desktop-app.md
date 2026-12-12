@@ -1591,8 +1591,9 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
 64. The command palette searches the goal, task and session lists of every
     reachable host for each host pick, and the skill list of `local`. Each row
     carries its host, names it whenever a named host is listed, under any pick
-    (not rule 74's no-host row under one pick), and opens on it. The `ariadne attach <id>`
-    action copies `--host NAME` when the host is not `local`. "New task" is
+    (not rule 74's no-host row under one pick), and opens on it. "Open console" and "Open web console"
+    act on the open goal, task or session. "Open console" passes `--host NAME` to
+    the desktop app's `open_console` when the host is not `local`. "New task" is
     offered for the open goal, read on the host of its `?host=` under any pick.
 65. The skills, workflows, learned permissions, AI permission, agents and
     repositories screens write `local`, and the host picker does not change
@@ -1778,8 +1779,8 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       listed, under any pick. The session panel names it in its open facts
       (rule 99e1), and in its heading while the facts are folded.
     - With only `local` listed, no row and no panel shows a host.
-    The goal panel's copy menu copies `ariadne attach <id> --host NAME` for a
-    goal of a named host.
+    The goal panel's menu "Open console" passes the host NAME to `open_console`
+    for a goal of a named host.
 75. An error of a named host names the host and gives its reason; the hint
     "Check the URL in settings" shows only for `local`. A list over many hosts
     (the goals board, the sessions screen and the agents screen) shows one
@@ -1800,8 +1801,7 @@ all models are selected (`ui/src/features/tasks/task-form-dialog.test.tsx::shows
       delete) does the same.
     - A dependency row in a task's Execution summary opens the task on the
       host of the panel.
-    - "Copy attach command" of a goal on a named host copies `--host NAME`
-      (rule 74).
+    - "Open console" of a goal on a named host passes the host NAME (rule 74).
     - The request link of a session reads the host of the session. The
       sessions table and the session panel show the request's title and its
       forge link.
@@ -3396,7 +3396,7 @@ content blocks that are not text.
   `ui/src/features/goals/goal-panel-carried.test.tsx::opens a task made in a goal panel on Sessions on the board, filtering nothing`).
 - The command palette acts on the goal or task of a carried panel
   (`ui/src/features/command-palette/command-palette.test.tsx::acts on the goal and the task of a panel carried onto the sessions screen`,
-  `::offers the attach command for a task panel carried onto the sessions screen`).
+  `::offers both consoles for a task panel carried onto the sessions screen`).
 - The pin stays from goal to task, back by the breadcrumb and from row to row
   (`ui/src/components/pinned-navigation.test.tsx::keeps the pin from goal to task, back by the breadcrumb, and from row to row`).
 - A close keeps the pin, and the next pane opens pinned
@@ -3482,17 +3482,17 @@ content blocks that are not text.
   `::raises no toast for what a returning host raised while it was away, once its fresh answer lands`,
   `::opens the agents of a named host with the pick set to All hosts`,
   `ui/src/features/command-palette/hosts.test.tsx::opens the agents of a named host from Needs attention with the pick set to All hosts`).
-- The goal panel names its host and copies `--host`
+- The goal panel names its host and opens its console on it
   (`ui/src/features/goals/hosts.test.tsx::names the goal panel's host, local included, while a named host is listed`,
   `::names no host in the goal panel with only local listed`,
-  `::copies the attach command of a goal of a named host with its host`).
+  `::opens the console of a goal of a named host with its host`).
 - The task panel and the session panel name their host
   (`ui/src/features/tasks/hosts.test.tsx::names the host of the task panel under any pick while a named host is listed`,
   `ui/src/features/sessions/hosts.test.tsx::names the host of the session panel while a named host is listed`).
 - A goal, task and session of a named host keep their host (rule 77)
   (`ui/src/features/goals/hosts.test.tsx::names the host in the title of a goal that failed to load there`,
   `::names the host in the toast of a goal action on a named host`,
-  `::copies the attach command of a goal of a named host with its host`,
+  `::opens the console of a goal of a named host with its host`,
   `ui/src/features/tasks/hosts.test.tsx::names the host of the task panel under any pick while a named host is listed`,
   `::names the host in the title of a task that failed to load there`,
   `::opens a dependency of a task of a named host on that host`,
@@ -3518,11 +3518,12 @@ content blocks that are not text.
   `::names the host of every row under one picked host`,
   `::offers New task for the open goal on its own host under another pick`).
 - The palette searches every reachable host, opens a row on its host and
-  copies `--host`
+  opens the console with its host
   (`ui/src/features/command-palette/hosts.test.tsx::lists the tasks of every selected host, and opens a row on its own host`,
   `::searches the hosts outside the pick too`,
-  `::copies the attach command with the host of the open session`,
-  `::copies the attach command of a local task with no host flag`).
+  `::opens the console with the host of the open session`,
+  `::opens the web console of the open session on its host, focused`,
+  `::opens the console of a local task with no host`).
 - The planning guide words the recorded orchestrator session, a recorded wait
   before its status, and opens it
   (`ui/src/features/goals/planning-guide.test.tsx::words a recorded %j session as %s`);

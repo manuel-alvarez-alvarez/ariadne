@@ -26,7 +26,6 @@ import { useQuery } from "@tanstack/react-query"
 import { defaultFilter, useCommandState } from "cmdk"
 import {
   BotIcon,
-  CopyIcon,
   CpuIcon,
   FolderGit2Icon,
   KeyboardIcon,
@@ -40,8 +39,10 @@ import {
   ScrollTextIcon,
   ServerIcon,
   SettingsIcon,
+  SquareTerminalIcon,
   SunIcon,
   TargetIcon,
+  TerminalIcon,
   TriangleAlertIcon,
   WorkflowIcon,
 } from "lucide-react"
@@ -50,7 +51,6 @@ import { type ReactNode, useMemo, useState } from "react"
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 
 import { type GoalDto, type Host, type HostRow, useHostLists } from "@/api"
-import { copyEntry } from "@/components/copyable-id"
 import { HostLabel } from "@/components/host-label"
 import {
   Command,
@@ -68,6 +68,7 @@ import { goalQueryOptions, goalsQueryOptions } from "@/features/goals/queries"
 import { isTerminalGoalStatus } from "@/features/goals/status"
 import { repositoriesQueryOptions } from "@/features/repositories/queries"
 import { sessionsQueryOptions } from "@/features/sessions/queries"
+import { type ConsoleSubject, useWebConsole } from "@/features/sessions/web-console"
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { CreateStandaloneTaskDialog } from "@/features/tasks/create-standalone-task-dialog"
 import { taskListQueryOptions } from "@/features/tasks/queries"
@@ -83,7 +84,7 @@ import {
   screenShortcut,
 } from "@/hooks/use-global-shortcuts"
 import { useHasNamedHosts, useReachableHosts } from "@/hooks/use-host-filter"
-import { attachCommand } from "@/lib/clipboard"
+import { openConsole } from "@/lib/clipboard"
 import { shortId } from "@/lib/format"
 import { keySequenceLabel, shortcutLabel } from "@/lib/shortcuts"
 import { hostOf, paths, shownPanel, taskPanelFrom } from "@/routes/paths"
@@ -100,13 +101,6 @@ import { bestScore, preferLiteralMatches } from "./score"
 
 /** cmdk's subsequence scoring, with the rows the query names pulled on top. */
 const PALETTE_FILTER = preferLiteralMatches(defaultFilter)
-
-/**
- * The one copy the palette offers, named the way the copy menus name it (see
- * `@/lib/clipboard`) — the row, the toast and the menu entry are the same
- * action, so they read the same.
- */
-const ATTACH = { label: "Copy attach command" }
 
 export function CommandPalette({
   open,
@@ -148,7 +142,16 @@ export function CommandPalette({
   const panel = shownPanel(pathname, search)
   const goalId = panel?.kind === "goal" ? panel.id : search.get("goal")
   const openGoal = useOpenGoal(open, goalId, panelHost)
-  const attachTo = search.get("session") ?? (panel?.kind === "task" ? panel.id : search.get("task"))
+  // The console actions act on the most specific thing the screen has open.
+  const sessionId = search.get("session")
+  const taskId = panel?.kind === "task" ? panel.id : search.get("task")
+  const subject: ConsoleSubject = sessionId
+    ? { kind: "session", id: sessionId }
+    : taskId
+      ? { kind: "task", id: taskId }
+      : { kind: "goal", id: goalId }
+  const consoleTo = subject.id
+  const webConsole = useWebConsole(subject, panelHost)
   // A screen with a goal open already has a "New task" for it, so the one for
   // a task outside any goal goes by another name there. Read off the URL, not
   // off the goal's own query, so the name does not change as that loads.
@@ -240,27 +243,32 @@ export function CommandPalette({
                 <ListPlusIcon />
                 {standaloneLabel}
               </CommandItem>
-              {attachTo ? (
-                // The id is on its way into a terminal, which is the one place
-                // the app cannot take the user: `ariadne attach <id>` is what
-                // gets them there, for whatever this screen has open.
-                <CommandItem
-                  value={ATTACH.label}
-                  keywords={["ariadne", "attach", "console", "terminal", attachTo]}
-                  onSelect={() =>
-                    run(
-                      () => void copyEntry({ ...ATTACH, text: attachCommand(attachTo, panelHost) }),
-                    )
-                  }
-                >
-                  <CopyIcon />
-                  {ATTACH.label}
-                  {/* Whose id is about to land on the clipboard, since the
-                      row is the same for a task and for a session. */}
-                  <CommandShortcut className="font-mono tracking-normal">
-                    {shortId(attachTo)}
-                  </CommandShortcut>
-                </CommandItem>
+              {consoleTo ? (
+                // The id is on its way into a terminal. "Open console" takes
+                // the user there; "Open web console" is the same session in
+                // the app, where there is one.
+                <>
+                  <CommandItem
+                    value="Open console"
+                    keywords={["ariadne", "attach", "terminal", consoleTo]}
+                    onSelect={() => run(() => void openConsole(consoleTo, panelHost))}
+                  >
+                    <TerminalIcon />
+                    Open console
+                    <CommandShortcut className="font-mono tracking-normal">
+                      {shortId(consoleTo)}
+                    </CommandShortcut>
+                  </CommandItem>
+                  <CommandItem
+                    value="Open web console"
+                    keywords={["session", "terminal", consoleTo]}
+                    disabled={webConsole === null}
+                    onSelect={() => run(() => webConsole?.open())}
+                  >
+                    <SquareTerminalIcon />
+                    Open web console
+                  </CommandItem>
+                </>
               ) : null}
               <CommandItem
                 value="Open daemon logs"

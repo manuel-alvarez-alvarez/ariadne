@@ -16,11 +16,8 @@ import { renderScreen } from "@/test/harness"
 import { forgetHosts, stubHosts } from "@/test/hosts"
 import { CommandPalette } from "./command-palette"
 
-const copied = vi.hoisted(() => vi.fn())
-vi.mock("@/components/copyable-id", async (original) => ({
-  ...(await original<typeof import("@/components/copyable-id")>()),
-  copyEntry: copied,
-}))
+const opened = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: opened }))
 
 const GOAL = aGoal({ id: "01JBOXGOAL000000000000000B", title: "Goal on box" })
 const TASK = aTask({ id: "01JBOXTASK000000000000000T", goal_id: GOAL.id, title: "Zebra on box" })
@@ -41,7 +38,7 @@ const EMPTY = { "/v1/attention": { items: [], complete: true }, "/v1/repositorie
 beforeEach(() => {
   localStorage.clear()
   useSettingsStore.setState({ hostFilter: "" })
-  copied.mockClear()
+  opened.mockClear()
   stubHosts({
     local: { ...EMPTY, "/v1/goals": [], "/v1/tasks": [MINE], "/v1/sessions": aSessionPage([]) },
     box: {
@@ -151,26 +148,39 @@ it("opens the agents of a named host from Needs attention with the pick set to A
   expect(useSettingsStore.getState().hostFilter).toBe("")
 })
 
-it("copies the attach command with the host of the open session", async () => {
+it("opens the console with the host of the open session", async () => {
   const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, {
     route: `/sessions?session=${SESSION.id}&host=box`,
   })
 
-  await user.click(await screen.findByText("Copy attach command"))
+  await user.click(await screen.findByText("Open console"))
 
-  await waitFor(() => expect(copied).toHaveBeenCalled())
-  expect(copied.mock.calls[0]?.[0].text).toBe(`ariadne attach ${SESSION.id} --host box`)
+  await waitFor(() => expect(opened).toHaveBeenCalled())
+  expect(opened).toHaveBeenCalledWith("open_console", { id: SESSION.id, host: "box" })
 })
 
-it("copies the attach command of a local task with no host flag", async () => {
+it("opens the web console of the open session on its host, focused", async () => {
+  const user = userEvent.setup({ delay: null })
+  const { location } = renderScreen(<CommandPalette open {...handlers} />, {
+    route: `/sessions?session=${SESSION.id}&host=box`,
+  })
+
+  await user.click(await screen.findByText("Open web console"))
+
+  await waitFor(() => expect(location.url).toContain("tab=terminal"))
+  expect(location.url).toContain(`session=${SESSION.id}`)
+  expect(location.url).toContain("host=box")
+})
+
+it("opens the console of a local task with no host", async () => {
   const user = userEvent.setup({ delay: null })
   renderScreen(<CommandPalette open {...handlers} />, { route: `/goals?task=${MINE.id}` })
 
-  await user.click(await screen.findByText("Copy attach command"))
+  await user.click(await screen.findByText("Open console"))
 
-  await waitFor(() => expect(copied).toHaveBeenCalled())
-  expect(copied.mock.calls[0]?.[0].text).toBe(`ariadne attach ${MINE.id}`)
+  await waitFor(() => expect(opened).toHaveBeenCalled())
+  expect(opened).toHaveBeenCalledWith("open_console", { id: MINE.id, host: null })
 })
 
 it("shows a source projection and worker response as one task", async () => {

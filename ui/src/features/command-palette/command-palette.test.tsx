@@ -214,10 +214,11 @@ it("offers the goal-less task beside the goal's own when a goal is open", async 
   expect(screen.getByText("Add a task outside any goal")).toBeTruthy()
 })
 
-it("offers the attach command for the session the screen has open", async () => {
+it("offers both consoles for the session the screen has open", async () => {
   renderPalette(`/sessions?session=${SESSION.id}`)
 
-  expect(await screen.findByText("Copy attach command")).toBeTruthy()
+  expect(await screen.findByText("Open console")).toBeTruthy()
+  expect(screen.getByText("Open web console")).toBeTruthy()
 })
 
 it("acts on the goal and the task of a panel carried onto the sessions screen", async () => {
@@ -227,17 +228,19 @@ it("acts on the goal and the task of a panel carried onto the sessions screen", 
   expect(screen.getByText("Add a task outside any goal")).toBeTruthy()
 })
 
-it("offers the attach command for a task panel carried onto the sessions screen", async () => {
+it("offers both consoles for a task panel carried onto the sessions screen", async () => {
   renderPalette(`/sessions?panel_task=${TASK.id}`)
 
-  expect(await screen.findByText("Copy attach command")).toBeTruthy()
+  expect(await screen.findByText("Open console")).toBeTruthy()
+  expect(screen.getByText("Open web console")).toBeTruthy()
 })
 
-it("has nothing to attach to where neither a task nor a session is open", async () => {
+it("offers no console where no goal, task or session is open", async () => {
   renderPalette()
 
   await screen.findByText("Actions")
-  expect(screen.queryByText("Copy attach command")).toBeNull()
+  expect(screen.queryByText("Open console")).toBeNull()
+  expect(screen.queryByText("Open web console")).toBeNull()
 })
 
 it("keeps the retry out of the way while the daemon is answering", async () => {
