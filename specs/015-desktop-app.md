@@ -4279,9 +4279,12 @@ content blocks that are not text.
   (`::a_terminal_that_starts_but_fails_hands_over_to_the_next`); a failing
   `osascript` returns an error naming Terminal.app
   (`::an_osascript_that_fails_returns_an_error_naming_terminal_app`); the
-  Windows `wt` and `cmd` both launch for a CLI path with a space, `;`, `&`,
-  `%` or `^`, with each argument apart
-  (`::windows_runs_a_path_with_cmd_syntax_or_a_semicolon_without_a_shell_string`);
+  Windows plan offers `wt` and `cmd` for a CLI path with a space, `;`, `&`,
+  `%` or `^`, each with its arguments apart, and `cmd` starts in the root
+  of a CLI at a drive or filesystem root
+  (`::windows_runs_a_path_with_cmd_syntax_or_a_semicolon_without_a_shell_string`,
+  `::windows_cmd_in_a_root_directory_keeps_the_root`; both prove the plan, not
+  a Windows launch, which no test starts);
   a launch starts in its directory (`::a_launch_starts_in_its_directory`); the capabilities file
   gains no permission and the shell no shell plugin
   (`::grants_no_shell_plugin_and_no_new_permission`).

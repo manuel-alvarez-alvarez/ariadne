@@ -150,9 +150,17 @@ pub(crate) fn plan(
             // when its name holds no such character. `id` and `host` hold none.
             // Split by hand on both separators, so the plan is the same on every OS.
             let cli = command[0].to_string_lossy().into_owned();
-            let split = cli
-                .rsplit_once(['\\', '/'])
-                .filter(|(dir, _)| !dir.is_empty());
+            // A root keeps its separator: `C:\ariadne` starts in `C:\`, never in `C:`,
+            // the current directory of drive C.
+            let split = cli.rfind(['\\', '/']).map(|at| {
+                let dir = &cli[..at];
+                let dir = if dir.is_empty() || dir.ends_with(':') {
+                    &cli[..=at]
+                } else {
+                    dir
+                };
+                (dir, &cli[at + 1..])
+            });
             match split {
                 Some((dir, file))
                     if file
@@ -584,5 +592,19 @@ mod tests {
             Path::new(got.trim()).canonicalize().unwrap(),
             dir.canonicalize().unwrap()
         );
+    }
+
+    #[test]
+    fn windows_cmd_in_a_root_directory_keeps_the_root() {
+        for (cli, dir) in [
+            ("C:\\ariadne", "C:\\"),
+            ("/ariadne", "/"),
+            ("C:/ariadne", "C:/"),
+        ] {
+            let plan = plan_for(Os::Windows, cli);
+            let cmd = plan.launches.iter().find(|l| l.program == "cmd").unwrap();
+            assert_eq!(cmd.cwd, Some(PathBuf::from(dir)), "{cli}");
+            assert_eq!(cmd.args, ["/c", "start", "", "ariadne", "attach", "x"]);
+        }
     }
 }
