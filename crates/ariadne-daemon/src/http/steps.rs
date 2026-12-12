@@ -19,15 +19,14 @@ pub(super) async fn current_agent(state: &AppState, ctx: &CallCtx, task: &Task) 
     if session.seat() != Some(Seat::Agent) || session.task_id.as_deref() != Some(&task.id) {
         return Err(refused());
     }
-    let agent = state
-        .store
-        .get_task_agent(session.task_agent_id.as_deref().ok_or_else(refused)?)
-        .await?;
-    // A task with no workflow has no column, and its one agent has no step.
-    if task.step.as_deref().unwrap_or_default() != agent.step || agent.task_id != task.id {
-        return Err(refused());
+    let agent_id = session.task_agent_id.as_deref().ok_or_else(refused)?;
+    // The agent of the current column, or of the column it runs in the
+    // session of (030). A task with no workflow has no column, and its one
+    // agent works it whole.
+    match state.store.current_column_agent(task).await? {
+        Some(current) if current.id == agent_id => Ok(()),
+        _ => Err(refused()),
     }
-    Ok(())
 }
 
 fn gate_failed(message: impl Into<String>) -> ApiError {

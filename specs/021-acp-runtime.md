@@ -1,7 +1,7 @@
 ---
 id: acp-runtime
 status: current
-updated: 2026-12-02
+updated: 2026-12-11
 areas: [daemon]
 commits: [8163676d, e078d730, c47870a8, b8cfd6bb, 21a4d426, 90f6a584, 354c0aaa, 04dd0fed, 47b8acdf, efb3e62a, 7b19d49a, b2c18f4f, 87db0081]
 tests:
@@ -443,6 +443,8 @@ it leaves nothing to delete.
    at once between turns and queued in order behind a running one. Console
    input (008) arrives the same way, except that a pending permission question takes it as
    the answer (rule 9): only a person's input selects a console choice.
+   The step briefing of a column with `session:` goes to the session of the
+   agent of the column it names (030 rule 15).
    A prompt that carries a step briefing or a request's news is claimed
    right before it goes out, and skipped when the claim fails. A delivery
    already in the queue is not queued again. The runtime

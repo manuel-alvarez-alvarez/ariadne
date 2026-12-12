@@ -261,10 +261,13 @@ impl super::Scheduler {
         {
             return Ok(());
         }
+        // A column with `session:` is worked by the agent of the column it
+        // names, in that agent's session (030).
+        let column = ariadne_store::agent_column(&steps, &step.id);
         let agents = self.store.list_task_agents(&task.id).await?;
         let agent = agents
             .iter()
-            .find(|a| Some(&a.step) == task.step.as_ref())
+            .find(|a| a.step == column)
             .ok_or_else(|| anyhow::anyhow!("column {} has no agent", step.id))?;
         let sessions = self
             .store

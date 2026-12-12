@@ -1,7 +1,7 @@
 ---
 id: skills-and-staffed-agents
 status: current
-updated: 2026-12-05
+updated: 2026-12-11
 areas: [store, api, cli, ui, daemon, prompts]
 commits: [03f9c8b7, 29e6d84e]
 tests:
@@ -28,7 +28,9 @@ Ariadne defines one agent type, the orchestrator — and even its playbook is a
 skill, fixed by name rather than staffed. Every other agent is generic, and
 becomes what its task needs by loading skills.
 
-A task is staffed one agent per column of its goal's workflow (030).
+A task is staffed one agent per column of its goal's workflow (030). A
+column with `session:` takes no agent: the agent of the column it names
+works it (030 rule 15).
 
 ## Scope
 
@@ -74,7 +76,10 @@ written into the system prompt (006), and the lifecycle the seats sit in
 3. There are four seats. `orchestrator` belongs to a goal; `agent` belongs
    to one column of one task; `reviewer` belongs to a pull request (029,
    rule 14); `keeper` belongs to a request of the user's own asked for by
-   hand (032). A task has one agent per column of its goal's workflow (030):
+   hand (032). A task has one agent per column of its goal's workflow (030),
+   and none for a column with `session:`. That agent also holds the skills
+   of each column that names its column, after its own, each once
+   (030 rule 15):
    a task agent is written with its column (`step`) and its ordinal, which
    is the column's position in the task's staffing list. Whether a task is
    reviewed, and how it lands, is the workflow's to say, so the orchestrator

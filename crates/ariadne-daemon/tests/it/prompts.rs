@@ -255,6 +255,7 @@ async fn a_started_column_agent_is_briefed_from_the_builtin_template() {
             ("step_id", &step.id),
             ("step_title", &step.title),
             ("step_description", &step.description),
+            ("step_skills", "coding"),
             // A first column has nothing before it.
             ("previous_summary", "none"),
         ],

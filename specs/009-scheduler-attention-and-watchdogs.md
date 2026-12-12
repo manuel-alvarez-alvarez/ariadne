@@ -1,7 +1,7 @@
 ---
 id: scheduler-attention-and-watchdogs
 status: current
-updated: 2026-12-05
+updated: 2026-12-11
 areas: [daemon]
 commits: [f68b8ec1, 506e9d76, 7add2a61, a69b953f, 29e6d84e]
 tests:
@@ -141,7 +141,8 @@ the ACP runtime that takes a prompt (021).
 22. An agent that vanished while its work is still active is flagged
     `disconnected`. One nobody is waiting on is retired and not raised.
 23. The current column's agent of an active task with no live session is
-    resumed. Where its last launch died on arrival (rule 27), a fresh agent
+    resumed. For a column with `session:`, that is the agent of the column
+    it names (030 rule 15). Where its last launch died on arrival (rule 27), a fresh agent
     is spawned instead, briefed on the task and the column and then told
     what the resume would have said: an agent that would not reopen a
     conversation will not reopen it the next time either. When even that

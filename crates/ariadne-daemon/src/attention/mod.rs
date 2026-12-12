@@ -137,9 +137,9 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
             };
             task.status() == TaskStatus::InProgress
                 && store
-                    .get_task_agent(id)
+                    .current_column_agent(&task)
                     .await
-                    .is_ok_and(|a| a.step == task.step.as_deref().unwrap_or_default())
+                    .is_ok_and(|a| a.is_some_and(|a| &a.id == id))
         }
         // The goal is the orchestrator's whole job, and it holds that job
         // for the whole goal: the plan is a hand-off, not an ending. It is
@@ -187,9 +187,11 @@ pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession
             let Some(id) = &session.task_agent_id else {
                 return Ok(false);
             };
-            let agent = store.get_task_agent(id).await?;
             task.status() == TaskStatus::InProgress
-                && agent.step == task.step.as_deref().unwrap_or_default()
+                && store
+                    .current_column_agent(&task)
+                    .await?
+                    .is_some_and(|a| &a.id == id)
         }
         Some(Seat::Orchestrator) => {
             let goal_id = session.goal_id.as_deref().unwrap_or_default();

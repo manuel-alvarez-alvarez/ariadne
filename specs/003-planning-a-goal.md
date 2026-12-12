@@ -1,7 +1,7 @@
 ---
 id: planning-a-goal
 status: current
-updated: 2026-11-28
+updated: 2026-12-11
 areas: [prompts, daemon, mcp]
 commits: [d421e30b, fdd0c5b6, 09955c22, 305ad2fb, 7bcb30a0, 31bb7611, 29e6d84e, 1b09ac10, a4d7da95]
 tests:
@@ -97,7 +97,8 @@ Out: the columns and their gates (030), the model catalog the sizing reads
    time. The `orchestration` skill says "a dependency"; the orchestrator
    seat's `orchestration` supplement says it is `depends_on` (rule 19).
 6. It reads the skill and model catalogs once for the whole plan, not once
-   per task. It staffs one agent on every column of each task (030), and
+   per task. It staffs one agent on every column of each task (030), but
+   none on a column with `session:` (030 rule 15), and
    gives every agent one model from the catalog (011) — a model is
    required, so no agent is staffed without one. A column's agent runs on
    the column's skills unless the task names others. An agent gets a brief

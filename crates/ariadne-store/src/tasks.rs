@@ -9,8 +9,8 @@ use ariadne_core::{Actor, AttentionReason, GoalStatus, TaskStatus, check_transit
 
 use crate::query::Filtered;
 use crate::{
-    Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskTransition,
-    not_found, now,
+    Change, Goal, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskAgent,
+    TaskTransition, not_found, now,
 };
 
 #[derive(Debug, Clone)]
@@ -116,12 +116,24 @@ fn slug(title: &str) -> String {
 
 /// The columns of `steps` that no agent of `agents` works, in column order:
 /// what a plan cannot start with, and what a retry cannot start without.
+/// A column that names another in `session:` runs in that column's session
+/// and takes no agent of its own (030).
 pub fn unstaffed_columns<'a>(steps: &'a [GoalStep], staffed: &[String]) -> Vec<&'a str> {
     steps
         .iter()
-        .filter(|step| !staffed.contains(&step.id))
+        .filter(|step| step.session.is_none() && !staffed.contains(&step.id))
         .map(|step| step.id.as_str())
         .collect()
+}
+
+/// The column whose agent works `step` (030): the column its `session:` key
+/// names, else `step` itself. A step that is no column of `steps` is its own.
+pub fn agent_column<'a>(steps: &'a [GoalStep], step: &'a str) -> &'a str {
+    steps
+        .iter()
+        .find(|s| s.id == step)
+        .and_then(|s| s.session.as_deref())
+        .unwrap_or(step)
 }
 
 impl Store {
@@ -185,6 +197,11 @@ impl Store {
                 )),
             };
         }
+        let skills_of = |step: &GoalStep| -> Result<Vec<String>> {
+            serde_json::from_str(&step.skills).map_err(|_| {
+                StoreError::Invalid(format!("column {} has an invalid skills list", step.id))
+            })
+        };
         let mut staffed = HashSet::new();
         for agent in agents.iter_mut() {
             let step = steps.iter().find(|s| s.id == agent.step).ok_or_else(|| {
@@ -198,6 +215,13 @@ impl Store {
                         .join(", ")
                 ))
             })?;
+            if let Some(owner) = &step.session {
+                return Err(StoreError::Invalid(format!(
+                    "column {} runs in the session of column {owner} and takes no agent; \
+                     staff column {owner} only",
+                    step.id
+                )));
+            }
             if !staffed.insert(step.id.clone()) {
                 return Err(StoreError::Invalid(format!(
                     "column {} is staffed twice",
@@ -205,9 +229,19 @@ impl Store {
                 )));
             }
             if agent.skills.is_empty() {
-                agent.skills = serde_json::from_str(&step.skills).map_err(|_| {
-                    StoreError::Invalid(format!("column {} has an invalid skills list", step.id))
-                })?;
+                agent.skills = skills_of(step)?;
+            }
+            // The agent works each column that runs in its session, so it
+            // holds the skills of those columns too, after its own (030).
+            for shared in steps
+                .iter()
+                .filter(|s| s.session.as_deref() == Some(step.id.as_str()))
+            {
+                for skill in skills_of(shared)? {
+                    if !agent.skills.contains(&skill) {
+                        agent.skills.push(skill);
+                    }
+                }
             }
         }
         if let Some(status) = status {
@@ -260,6 +294,20 @@ impl Store {
             .into_iter()
             .map(str::to_string)
             .collect())
+    }
+
+    /// The agent that works the task's current column (030): the agent of
+    /// the column its `session:` key names, else the column's own agent. The
+    /// one agent of a task with no workflow works it whole. None while the
+    /// task is in no column, or where no agent staffs it.
+    pub async fn current_column_agent(&self, task: &Task) -> Result<Option<TaskAgent>> {
+        let steps = self.task_steps(task).await?;
+        let column = agent_column(&steps, task.step.as_deref().unwrap_or_default());
+        Ok(self
+            .list_task_agents(&task.id)
+            .await?
+            .into_iter()
+            .find(|agent| agent.step == column))
     }
 
     /// Start or retry at the first column, with the status and audit in one write.
@@ -1421,5 +1469,14 @@ mod tests {
             )
             .is_empty()
         );
+        // A column with `session:` takes no agent, so it is never unstaffed,
+        // and the column it names works it (030).
+        let mut shared = steps.clone();
+        shared[1].session = Some("develop".into());
+        assert_eq!(unstaffed_columns(&shared, &["pr".to_string()]), ["develop"]);
+        assert!(unstaffed_columns(&shared, &["develop".to_string(), "pr".to_string()]).is_empty());
+        assert_eq!(agent_column(&shared, "review"), "develop");
+        assert_eq!(agent_column(&shared, "pr"), "pr");
+        assert_eq!(agent_column(&shared, ""), "");
     }
 }

@@ -18,6 +18,8 @@ tests:
   - crates/ariadne-daemon/src/agents/prompts.rs
   - crates/ariadne-daemon/tests/it/workflows.rs
   - crates/ariadne-daemon/tests/it/workflow_steps.rs
+  - crates/ariadne-daemon/tests/it/resume.rs
+  - crates/ariadne-store/src/tasks.rs
   - crates/ariadne-daemon/tests/it/workflow_pull_request.rs
   - crates/ariadne-daemon/tests/it/stacked_dependencies.rs
   - crates/ariadne-daemon/tests/it/prompts.rs
@@ -30,7 +32,8 @@ tests:
 # Workflows
 
 A workflow is a linear kanban of columns. Every goal runs on one: the goal
-snapshots the columns, every task is staffed one agent per column, and a task
+snapshots the columns, every task is staffed one agent per column that has
+no `session:` key, and a task
 walks the columns on one branch in one worktree until the last column's gate
 lets it finish. This spec is the whole account of that engine: the document
 that defines a workflow, the catalog Ariadne ships, the routes over it, the
@@ -84,8 +87,7 @@ workflow develop-review-merge
    rank it named. `ranks:` with no word, or a word that repeats another in
    the same list or that names none of the four, is refused naming the
    line. `session: <column id>` names the earlier column whose session this
-   column is meant to run in. The key records that intent and changes no
-   execution yet; the staffing rules come with a later task. The id must name a column above this one, and that
+   column runs in (Running a goal, rule 15). The id must name a column above this one, and that
    column has no `session:` key of its own. A column with `session:` has no
    `ranks:`, in either order. A breach is refused naming the line of the
    second key. `gate: <word>` names one of `committed`, `pushed`, `merged`,
@@ -228,9 +230,11 @@ every other kebab-case word in it; the wire spells the same gate
    default changes no existing goal.
 2. A task is staffed one `agent` per column, each with its own model, effort,
    skills and brief (`AgentAssignment { step, skills, model, effort, brief
-   }`; `CreateTaskRequest.agents`, `UpdateTaskRequest.agents`). An agent
-   naming a column the goal's workflow has none of, or a column staffed
-   twice, is refused by name. Empty skills inherit the column's. A step agent
+   }`; `CreateTaskRequest.agents`, `UpdateTaskRequest.agents`). A column
+   with a `session:` key takes no agent (rule 15). An agent
+   naming a column the goal's workflow has none of, a column staffed
+   twice, or a column with `session:`, is refused by name. Empty skills
+   inherit the column's. A step agent
    can load `pr-babysit`; `orchestration` and `pr-reviewer` are refused
    (017 rule 10). While the goal is in `planning` a task may leave columns
    unstaffed, so the orchestrator can staff in several calls; `finalize_plan`
@@ -256,14 +260,17 @@ every other kebab-case word in it; the wire spells the same gate
 3. All columns share the task's branch and worktree (002). The task starts
    in the first column and stays `in_progress` between columns: the column
    it is on is `TaskDto.step`. Only the current column's agent receives work
-   or watchdog attention (009 rule 5). Other column agents remain idle until
-   their column becomes current.
+   or watchdog attention (009 rule 5). The agent of a column with
+   `session:` is the agent of the column it names (rule 15). Other column
+   agents remain idle until their column becomes current.
 4. `POST /v1/tasks/{id}/step/complete` takes `reason` and optional
    `merge_commit`. It moves forward one column, or finishes the task from
    the last column. `POST /v1/tasks/{id}/step/fail` takes `reason`. It moves
    back one column, or fails the task from the first column. Every call
    needs a nonempty reason. Only the current column's agent can call either
    route; another column's agent, the orchestrator and the user receive 403.
+   The shared session of rule 15 calls them in each of its columns, and
+   receives 403 in each other column.
    Every move writes its source column, target column and reason into one
    transition (`TransitionDto.from_step`, `to_step`). A move that reaches a
    status — `finished`, `failed` — is a transition of the table (001 rule
@@ -292,7 +299,8 @@ every other kebab-case word in it; the wire spells the same gate
    the task. The current agent can open the task's request before completing
    its column.
 6. First entry to a column uses `StepBriefing`, carrying the task, the
-   column's title, description and skills, the base branch and the summary
+   column's title, description and skills (`Skills:`, the column's own,
+   or `none`), the base branch and the summary
    the previous column completed with. A later entry uses `StepReturn`, with
    `forward`, `back` or `retry` and the reason of the move. `AgentResume`
    nudges the current column alone. Each entry's transition owns its
@@ -328,7 +336,8 @@ every other kebab-case word in it; the wire spells the same gate
    id, title, skills, capability band and gate — where it named the landing
    before (003 rule 1, `ORCHESTRATOR_BRIEFING`'s `{workflow}` and
    `{columns}`). A column with a `session:` key ends its line with
-   `Session: <column id>.`
+   `Session: <column id>. Staff no agent on it.` The `create_task` and
+   `update_task` texts tell the orchestrator the same (013).
    Step sessions carry seat `agent`, share the task branch, and load their
    assigned skill documents. `TaskUsageDto { total, agents }` names each
    agent's column; `GoalUsageDto { total, orchestrator, agents }` splits the
@@ -469,6 +478,26 @@ every other kebab-case word in it; the wire spells the same gate
 14. A goal-less task on any ready host may have no workflow, with the behavior of 001 rule 26.
     `agents[].step` is optional in the request: a task with a workflow refuses an agent that names none.
     A task of a goal still requires a workflow and keeps rules 1 through 13.
+15. A column with `session: <column>` runs in the session of the agent of
+    the named column. The task takes no agent for it: the create and update
+    routes refuse one and name the column, and the task's agent list has no
+    entry for it. It does not count as unstaffed, so `finalize_plan`, a
+    retry and the scheduler accept the task without it.
+    The agent of the named column holds the skills of its own column, then
+    the skills of each column that names it, with no repeat. Explicit
+    skills in the staffing replace only the skills of its own column.
+    When the task enters the column, the daemon sends the step briefing to
+    the session of that agent and starts no other session. Where that agent
+    has no live process, the daemon resumes or replaces its conversation by
+    the rules of any column agent (011 rule 11, 009 rule 23). The step calls
+    of that session succeed in each of its columns. Request news, posts and
+    resume messages for the column go to that session. A model switch of
+    the session moves the pin of that agent, so it applies in each of its
+    columns, and the successor is briefed on the current column. The gates
+    of the column, `merged` and `request-merged` included, work as in rule
+    5. A session's `step` stays the column of its agent while the task is
+    in a column that names it. A workflow with no `session:` key runs as
+    before.
 
 ## Acceptance criteria
 
@@ -614,6 +643,24 @@ every other kebab-case word in it; the wire spells the same gate
   `resume.rs::a_retry_after_a_staffing_edit_starts_a_new_session_on_the_new_pin`).
 - Another column and the orchestrator receive 403
   (`workflow_steps.rs::another_column_and_the_orchestrator_cannot_move_a_step`).
+- Rule 15: a column with `session:` takes no agent, and the routes refuse
+  one naming the column. The named column's agent holds both columns'
+  skills once each, explicit skills replace its own column's alone, the
+  column counts as staffed and the plan finalizes
+  (`workflow_steps.rs::a_column_with_a_session_takes_no_agent_and_its_skills_join_the_named_columns_agent`,
+  `tasks.rs::unstaffed_columns_are_named_in_column_order`).
+- Rule 15: the task enters the column in the named column's session and
+  starts no other. The briefing names the column's skills. The session's
+  step calls and its `merged` gate work in both columns, and each other
+  column gets 403
+  (`workflow_steps.rs::a_column_with_a_session_runs_in_the_session_of_the_named_columns_agent`,
+  `prompts.rs::a_step_briefing_names_the_skills_of_its_column`).
+- Rule 15: a post to the column reaches the shared session, a dead shared
+  session is relaunched in its conversation and nudged on the column, and a
+  model switch made in the column applies in both columns
+  (`workflow_steps.rs::a_post_to_a_column_with_a_session_reaches_the_shared_session`,
+  `resume.rs::the_scheduler_relaunches_the_shared_session_on_its_shared_column`,
+  `workflow_steps.rs::a_switch_of_the_shared_session_applies_in_each_of_its_columns`).
 - The agent seat text states the stop rule once, and no skill repeats it
   (`defaults.rs::the_agent_seat_text_moves_the_task_with_the_two_step_calls`,
   `::each_rule_is_stated_in_exactly_one_briefing`).
